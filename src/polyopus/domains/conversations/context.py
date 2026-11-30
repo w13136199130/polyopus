@@ -48,15 +48,43 @@ MAX_FILE_PROMPT_CHARS = 32_000
 
 
 def _compose_prompt(base: str, files: dict[str, str]) -> str:
-    """Legacy systemPrompt first, then the expert's prompt files.
+    """Legacy systemPrompt, expert config files, then enabled skills.
 
-    Only agent-scoped files are injected: USER.md / MEMORY.md belong to the
-    user and are handled by the memory pipeline, not by a shared agent dir."""
+    USER.md / MEMORY.md stay user-scoped and are handled by the memory
+    pipeline; skills live under config/skills/<slug>/ and are injected only
+    when their manifest does not disable them."""
     parts = [base.strip()] if base.strip() else []
     for name in PROMPT_FILES:
         content = str(files.get(name) or "").strip()
         if content:
             parts.append(f"## {name}\n\n{content}")
+
+    slugs = {
+        key.split("/")[1]
+        for key in files
+        if key.startswith("skills/") and key.count("/") >= 1
+    }
+    skills: list[tuple[str, str]] = []
+    for slug in sorted(slugs):
+        manifest: dict[str, object] = {}
+        raw = files.get(f"skills/{slug}/manifest.json")
+        if raw:
+            try:
+                parsed = json.loads(raw)
+                if isinstance(parsed, dict):
+                    manifest = parsed
+            except ValueError:
+                manifest = {}
+        if manifest.get("enabled") is False:
+            continue
+        body = str(files.get(f"skills/{slug}/SKILL.md") or "").strip()
+        if not body:
+            continue
+        skills.append((str(manifest.get("name") or slug), body))
+    if skills:
+        parts.append("## Skills")
+        for name, body in skills:
+            parts.append(f"### {name}\n\n{body}")
     return "\n\n".join(parts)[:MAX_FILE_PROMPT_CHARS]
 
 
@@ -130,6 +158,10 @@ def agent_context(
             conn, tenant_id=tenant_id, agent_id=agent_id,
             workspace_root=workspace_root,
         )
+        if workspace_root is not None:
+            files.update(agent_workspace.read_skill_files(
+                workspace_root, tenant_id=tenant_id, agent_id=agent_id,
+            ))
     elif workspace_root is not None:
         on_disk = agent_workspace.read_version_files(
             workspace_root, tenant_id=tenant_id, agent_id=agent_id,

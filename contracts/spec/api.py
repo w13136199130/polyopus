@@ -197,6 +197,22 @@ MODELS: tuple[Model, ...] = (
     Model("AgentFileList", (f("agentId", "ref:ag"), f("items", "arr:obj:AgentFile"))),
     Model("AgentFileWrite", (f("content", "str"),)),
     Model("AgentFileRename", (f("to", "str"),)),
+    Model("AgentSkill", (
+        f("slug", "str"), f("name", "str"), f("description", "str"),
+        f("enabled", "bool"), f("updatedAt", "ts"),
+        f("content", "str", required=False),
+    )),
+    Model("AgentSkillList", (f("items", "arr:obj:AgentSkill"),)),
+    Model("AgentSkillCreate", (
+        f("slug", "str"), f("name", "str"),
+        f("description", "str", required=False), f("content", "str"),
+    )),
+    Model("AgentSkillUpdate", (
+        f("name", "str", required=False),
+        f("description", "str", required=False),
+        f("content", "str", required=False),
+    )),
+    Model("AgentSkillToggle", (f("enabled", "bool"),)),
     Model("AgentVersion", (
         f("version", "int"), f("publishedAt", "ts"),
         f("publishedBy", "str", required=False), f("isCurrent", "bool"),
@@ -964,6 +980,28 @@ OPS: tuple[Op, ...] = (
        "Rename a config file", "agents", "AgentFile",
        params=(Param("agentId", "path", "str", required=True),
                Param("name", "path", "str", required=True)), body="AgentFileRename"),
+    Op("GET", "/agents/{agentId}/skills", "listAgentSkills", "List expert skills",
+       "agents", "AgentSkillList",
+       params=(Param("agentId", "path", "str", required=True),)),
+    Op("POST", "/agents/{agentId}/skills", "createAgentSkill", "Create an expert skill",
+       "agents", "AgentSkill", body="AgentSkillCreate",
+       params=(Param("agentId", "path", "str", required=True),)),
+    Op("GET", "/agents/{agentId}/skills/{slug}", "getAgentSkill", "Read one skill",
+       "agents", "AgentSkill",
+       params=(Param("agentId", "path", "str", required=True),
+               Param("slug", "path", "str", required=True))),
+    Op("PUT", "/agents/{agentId}/skills/{slug}", "updateAgentSkill", "Update a skill",
+       "agents", "AgentSkill", body="AgentSkillUpdate",
+       params=(Param("agentId", "path", "str", required=True),
+               Param("slug", "path", "str", required=True))),
+    Op("PATCH", "/agents/{agentId}/skills/{slug}", "toggleAgentSkill", "Enable/disable a skill",
+       "agents", "AgentSkill", body="AgentSkillToggle",
+       params=(Param("agentId", "path", "str", required=True),
+               Param("slug", "path", "str", required=True))),
+    Op("DELETE", "/agents/{agentId}/skills/{slug}", "deleteAgentSkill", "Delete a skill",
+       "agents", "Ok",
+       params=(Param("agentId", "path", "str", required=True),
+               Param("slug", "path", "str", required=True))),
     Op("GET", "/agents/{agentId}/versions", "listAgentVersions", "List published versions",
        "agents", "AgentVersionList",
        params=(Param("agentId", "path", "str", required=True),)),
@@ -1576,7 +1614,7 @@ def assert_valid_name(name: str, where: str) -> None:
 
 
 def validate_spec() -> None:
-    assert len(MODELS) == 243, len(MODELS)
+    assert len(MODELS) == 248, len(MODELS)
     names = {m.name for m in MODELS}
     for m in MODELS:
         assert_valid_name(m.name, "model name")

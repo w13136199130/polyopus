@@ -1,5 +1,5 @@
 {
-  "count": 190,
+  "count": 196,
   "ops": [
     {
       "method": "DELETE",
@@ -20,6 +20,10 @@
     {
       "method": "DELETE",
       "path": "/api/v1/agents/{agent_id}/files/{name}"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/agents/{agent_id}/skills/{slug}"
     },
     {
       "method": "DELETE",
@@ -160,6 +164,14 @@
     {
       "method": "GET",
       "path": "/api/v1/agents/{agent_id}/files/{name}"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/agents/{agent_id}/skills"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/agents/{agent_id}/skills/{slug}"
     },
     {
       "method": "GET",
@@ -391,6 +403,10 @@
     },
     {
       "method": "PATCH",
+      "path": "/api/v1/agents/{agent_id}/skills/{slug}"
+    },
+    {
+      "method": "PATCH",
       "path": "/api/v1/agents/{agent_id}/tools"
     },
     {
@@ -492,6 +508,10 @@
     {
       "method": "POST",
       "path": "/api/v1/agents/{agent_id}/rollback"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/agents/{agent_id}/skills"
     },
     {
       "method": "POST",
@@ -752,6 +772,10 @@
     {
       "method": "PUT",
       "path": "/api/v1/agents/{agent_id}/files/{name}"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/agents/{agent_id}/skills/{slug}"
     },
     {
       "method": "PUT",

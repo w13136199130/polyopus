@@ -53,6 +53,8 @@ def _replace_db_files(
     )
     now = _now()
     for name, content in files.items():
+        if "/" in name:
+            continue  # skills stay in config/skills + version snapshots
         conn.execute(
             "INSERT INTO agent_files (tenant_id, agent_id, name, content, updated_at)"
             " VALUES (?, ?, ?, ?, ?)",

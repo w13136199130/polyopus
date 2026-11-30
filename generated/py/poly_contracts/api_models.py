@@ -332,6 +332,36 @@ class AgentFileRename(BaseModel):
     model_config = ConfigDict(extra="forbid")
     to: str
 
+class AgentSkill(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    slug: str
+    name: str
+    description: str
+    enabled: bool
+    updatedAt: datetime
+    content: str | None = None
+
+class AgentSkillList(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    items: list[AgentSkill]
+
+class AgentSkillCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    slug: str
+    name: str
+    description: str | None = None
+    content: str
+
+class AgentSkillUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str | None = None
+    description: str | None = None
+    content: str | None = None
+
+class AgentSkillToggle(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    enabled: bool
+
 class AgentVersion(BaseModel):
     model_config = ConfigDict(extra="forbid")
     version: int

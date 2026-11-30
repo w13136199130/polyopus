@@ -318,6 +318,36 @@ export interface AgentFileRename {
   to: string;
 }
 
+export interface AgentSkill {
+  slug: string;
+  name: string;
+  description: string;
+  enabled: boolean;
+  updatedAt: string;
+  content?: string;
+}
+
+export interface AgentSkillList {
+  items: AgentSkill[];
+}
+
+export interface AgentSkillCreate {
+  slug: string;
+  name: string;
+  description?: string;
+  content: string;
+}
+
+export interface AgentSkillUpdate {
+  name?: string;
+  description?: string;
+  content?: string;
+}
+
+export interface AgentSkillToggle {
+  enabled: boolean;
+}
+
 export interface AgentVersion {
   version: number;
   publishedAt: string;

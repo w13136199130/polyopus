@@ -246,11 +246,16 @@ def publish_agent(
                  "AND agent_id = ? ORDER BY name", (tenant_id, agent_id),
              ).fetchall()}
     if workspace_root is not None:
+        from polyopus.domains.agents import skills as agent_skills
+
         on_disk = agent_workspace.read_draft_files(
             workspace_root, tenant_id=tenant_id, agent_id=agent_id,
         )
         if on_disk is not None:
             files = on_disk
+        files.update(agent_skills.read_skill_files(
+            workspace_root, tenant_id=tenant_id, agent_id=agent_id,
+        ))
     next_version = int(row["published_version"] or 0) + 1
     now = _now()
     conn.execute(
@@ -272,6 +277,8 @@ def publish_agent(
         (tenant_id, agent_id),
     )
     for name, content in files.items():
+        if "/" in name:
+            continue  # skills live in the snapshot, not the flat file index
         conn.execute(
             "INSERT INTO agent_files (tenant_id, agent_id, name, content, updated_at)"
             " VALUES (?, ?, ?, ?, ?)",

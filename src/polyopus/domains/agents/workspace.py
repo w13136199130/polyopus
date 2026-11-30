@@ -45,6 +45,18 @@ def check_file_name(name: str) -> str:
     return clean
 
 
+def relative_parts(name: str) -> list[str]:
+    """Validate a nested config path (config files, skills/...)."""
+    clean = name.replace("\\", "/").strip().strip("/")
+    parts = clean.split("/")
+    if not parts or any(not part or part.startswith(".") for part in parts):
+        raise AppError("VALIDATION_FAILED", details={"field": "name"})
+    for part in parts:
+        if not _SEGMENT.match(part):
+            raise AppError("VALIDATION_FAILED", details={"field": "name"})
+    return parts
+
+
 def _segment(value: str, field: str) -> str:
     if not _SEGMENT.match(value or ""):
         raise AppError("VALIDATION_FAILED", details={"field": field})
@@ -225,26 +237,27 @@ def publish_version(
     tenant_id: str, agent_id: str, version: int, files: dict[str, str],
 ) -> Path | None:
     """Materialise one immutable version directory from the DB snapshot."""
-    target = version_dir(
+    final = version_dir(
         workspace_root, tenant_id=tenant_id, agent_id=agent_id, version=version,
     )
-    if target.exists():
-        return target
-    parent = target.parent
+    if final.exists():
+        return final
+    parent = final.parent
     parent.mkdir(parents=True, exist_ok=True)
     staging = Path(tempfile.mkdtemp(dir=parent, prefix=f".tmp-v{version}-"))
     try:
         for name, content in files.items():
-            clean = check_file_name(name)
+            destination = staging.joinpath(*relative_parts(name))
             data = str(content).encode("utf-8")
             if len(data) > MAX_FILE_BYTES:
                 continue
-            (staging / clean).write_bytes(data)
-        os.replace(staging, target)
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes(data)
+        os.replace(staging, final)
     except Exception:
         shutil.rmtree(staging, ignore_errors=True)
         raise
-    return target
+    return final
 
 
 def read_version_files(
@@ -257,13 +270,14 @@ def read_version_files(
     if not directory.is_dir():
         return {}
     files: dict[str, str] = {}
-    for path in directory.iterdir():
-        if not path.is_file() or not _FILE_NAME.match(path.name):
+    for path in directory.rglob("*"):
+        if not path.is_file():
             continue
         try:
             if path.stat().st_size > MAX_FILE_BYTES:
                 continue
-            files[path.name] = path.read_text(encoding="utf-8")
+            rel = path.relative_to(directory).as_posix()
+            files[rel] = path.read_text(encoding="utf-8")
         except OSError:
             continue
     return files
@@ -305,7 +319,7 @@ def read_draft_files(
         return None
     files: dict[str, str] = {}
     for path in directory.iterdir():
-        if not path.is_file() or not _FILE_NAME.match(path.name):
+        if not path.is_file():
             continue
         try:
             if path.stat().st_size > MAX_FILE_BYTES:
@@ -326,14 +340,15 @@ def replace_draft_files(
     staging = Path(tempfile.mkdtemp(dir=parent, prefix=".tmp-draft-"))
     try:
         for name, content in files.items():
-            clean = check_file_name(name)
+            target = staging.joinpath(*relative_parts(name))
             data = str(content).encode("utf-8")
             if len(data) > MAX_FILE_BYTES:
                 raise AppError(
                     "VALIDATION_FAILED",
                     details={"field": "content", "reason": "too_large"},
                 )
-            (staging / clean).write_bytes(data)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
         target = draft_dir(
             workspace_root, tenant_id=tenant_id, agent_id=agent_id,
         )
@@ -507,3 +522,23 @@ def migrate_layout(workspace_root: Path) -> None:
             base.rmdir()
         except OSError:
             pass
+
+
+def read_skill_files(
+    workspace_root: Path, *, tenant_id: str, agent_id: str,
+) -> dict[str, str]:
+    """Skill files (skills/<slug>/...) under the expert's config dir."""
+    root = draft_dir(workspace_root, tenant_id=tenant_id, agent_id=agent_id) / "skills"
+    files: dict[str, str] = {}
+    if not root.is_dir():
+        return files
+    for path in sorted(root.rglob("*")):
+        if not path.is_file():
+            continue
+        try:
+            files[path.relative_to(root.parent).as_posix()] = path.read_text(
+                encoding="utf-8",
+            )
+        except OSError:
+            continue
+    return files

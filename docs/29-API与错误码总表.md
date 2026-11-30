@@ -414,6 +414,8 @@
 | GET | `/agents/{id}/files` | 配置文件列表 |
 | GET/PUT/DELETE | `/agents/{id}/files/{name}` | 配置文件读写删 |
 | POST | `/agents/{id}/files/{name}/rename` | 配置文件重命名（`{to}`） |
+| GET/POST | `/agents/{id}/skills` | 技能列表 / 创建 |
+| GET/PUT/PATCH/DELETE | `/agents/{id}/skills/{slug}` | 技能读取/更新/启停/删除 |
 | GET/PUT | `/agents/{id}/skills` | 技能绑定 |
 | GET/PUT | `/agents/{id}/subagents` | 子智能体 |
 | GET | `/workspace/tree?scope=` | 作用域目录树；`user` 或 `agent:<id>` |
