@@ -1,6 +1,7 @@
 /**
  * Agent edit drawer (P1-4): sectioned editing over the real agent draft.
- * Files/skills/workspace/heartbeat/personality remain v1.1 placeholders;
+ * Files/workspace/heartbeat/personality remain v1.1 placeholders; skills are
+ * assembled from the tenant skill library and snapshotted on publish;
  * subagents are real v1.1 defaults used when a new conversation starts.
  */
 
@@ -8,7 +9,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { Button, Dialog, Drawer } from "@/components/ui";
 import { useCan } from "@/lib/auth/permissions";
-import type { AgentRow, AgentToolBinding } from "@/lib/api/wire";
+import type { AgentRow, AgentToolBinding, Skill } from "@/lib/api/wire";
 import {
   useAgentFiles,
   useAgentSubagents,
@@ -23,7 +24,11 @@ import {
   useUpdateAgent,
 } from "@/features/agents/api";
 import { useAgentTools, useSetAgentTools } from "@/features/tools/api";
-import { useAgentSkills, useToggleSkill } from "@/features/skills/api";
+import {
+  useAgentSkills,
+  useSetAgentSkills,
+  useSkillCatalog,
+} from "@/features/skills/api";
 import styles from "./AgentsPage.module.css";
 
 type Section =
@@ -60,7 +65,8 @@ export function AgentEditDrawer({
   const saveSubagents = useSetAgentSubagents(agent?.agentId ?? "");
   const filesQuery = useAgentFiles(agent?.agentId ?? null);
   const skillsQuery = useAgentSkills(agent?.agentId ?? null);
-  const toggleSkill = useToggleSkill(agent?.agentId ?? "");
+  const catalogQuery = useSkillCatalog();
+  const saveSkills = useSetAgentSkills(agent?.agentId ?? "");
   const saveFile = useSaveAgentFile(agent?.agentId ?? "");
   const deleteFile = useDeleteAgentFile(agent?.agentId ?? "");
   const versionsQuery = useAgentVersions(agent?.agentId ?? null);
@@ -73,6 +79,7 @@ export function AgentEditDrawer({
   const [prompt, setPrompt] = useState("");
   const [draftTools, setDraftTools] = useState<AgentToolBinding[]>([]);
   const [draftSubagents, setDraftSubagents] = useState<string[]>([]);
+  const [draftSkills, setDraftSkills] = useState<string[]>([]);
   const [testMessage, setTestMessage] = useState("你好，介绍一下你自己");
   const [baseline, setBaseline] = useState("");
   const [confirmDiscard, setConfirmDiscard] = useState(false);
@@ -132,7 +139,12 @@ export function AgentEditDrawer({
   const subagentsDirty = subagentsQuery.data !== undefined
     && savedSubagents !== draftSubagentsKey;
   const fileDirty = activeFile !== null && fileDraft !== fileBaseline;
-  const dirty = (baseline !== "" && draft !== baseline) || subagentsDirty || fileDirty;
+  const savedSkillsKey = (skillsQuery.data?.items ?? [])
+    .map((item) => item.skillId).sort().join("|");
+  const skillsDirty = skillsQuery.data !== undefined
+    && savedSkillsKey !== [...draftSkills].sort().join("|");
+  const dirty = (baseline !== "" && draft !== baseline)
+    || subagentsDirty || fileDirty || skillsDirty;
 
   function handleOpenChange(next: boolean) {
     if (!next && dirty) {
@@ -151,6 +163,12 @@ export function AgentEditDrawer({
       setDraftSubagents(subagentsQuery.data.items.map((item) => item.agentId));
     }
   }, [subagentsQuery.data]);
+
+  useEffect(() => {
+    if (skillsQuery.data?.items) {
+      setDraftSkills(skillsQuery.data.items.map((item) => item.skillId));
+    }
+  }, [skillsQuery.data]);
 
   if (!agent) return null;
 
@@ -185,6 +203,15 @@ export function AgentEditDrawer({
     try {
       await saveSubagents.mutateAsync(draftSubagents);
       onNotice("已保存子智能体默认配置");
+    } catch (err) {
+      onError(err instanceof Error ? err.message : "保存失败");
+    }
+  }
+
+  async function saveSkillAssembly() {
+    try {
+      await saveSkills.mutateAsync(draftSkills);
+      onNotice("已保存技能装配");
     } catch (err) {
       onError(err instanceof Error ? err.message : "保存失败");
     }
@@ -512,38 +539,70 @@ export function AgentEditDrawer({
           {section === "skills" ? (
             <div className={styles.filesPanel} data-testid="agent-skills">
               <div className={styles.panelHead}>
-                <b>技能</b>
-                <span>启用后注入该专家的系统提示；发布后随版本生效。</span>
+                <b>技能装配</b>
+                <span>从技能包中选择；装配并发布后注入系统提示。</span>
                 <span className={styles.spacer} />
-                <Link to={`/skills?agent=${encodeURIComponent(agent.agentId)}`}>
-                  <Button size="sm" variant="outline">在技能包中管理</Button>
+                <Link to="/skills">
+                  <Button size="sm" variant="outline">管理技能包</Button>
                 </Link>
               </div>
-              {skillsQuery.isLoading ? (
+              {catalogQuery.isLoading ? (
                 <p className={styles.muted}>载入技能…</p>
-              ) : (skillsQuery.data?.items ?? []).length === 0 ? (
-                <p className={styles.muted}>还没有技能；到技能包中创建。</p>
+              ) : (catalogQuery.data?.items ?? []).length === 0 ? (
+                <p className={styles.muted}>
+                  技能库为空；先到「技能包」创建技能，再回来装配。
+                </p>
               ) : (
-                <div className={styles.fileList}>
-                  {(skillsQuery.data?.items ?? []).map((skill) => (
-                    <div key={skill.slug} className={styles.fileRow}>
-                      <span className={styles.fileName}>
-                        <b>{skill.name}</b>
-                        <small>{skill.description || skill.slug}</small>
-                      </span>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        loading={toggleSkill.isPending}
-                        onClick={() => toggleSkill.mutate({
-                          slug: skill.slug, enabled: !skill.enabled,
-                        })}
-                      >
-                        {skill.enabled ? "停用" : "启用"}
-                      </Button>
-                    </div>
-                  ))}
-                </div>
+                <>
+                  {(() => {
+                    const groups = new Map<string, Skill[]>();
+                    for (const skill of catalogQuery.data?.items ?? []) {
+                      const key = skill.packName || "未命名技能包";
+                      groups.set(key, [...(groups.get(key) ?? []), skill]);
+                    }
+                    return [...groups.entries()].map(([packName, skills]) => (
+                      <div key={packName} className={styles.skillGroup}>
+                        <small className={styles.skillGroupName}>{packName}</small>
+                        <div className={styles.skillList}>
+                          {skills.map((skill) => (
+                            <label key={skill.skillId} className={styles.skillRow}>
+                              <input
+                                type="checkbox"
+                                data-testid="agent-skill-check"
+                                checked={draftSkills.includes(skill.skillId)}
+                                disabled={!canWrite}
+                                onChange={(event) => setDraftSkills((prev) => (
+                                  event.target.checked
+                                    ? [...prev, skill.skillId]
+                                    : prev.filter((id) => id !== skill.skillId)
+                                ))}
+                              />
+                              <span className={styles.fileName}>
+                                <b>{skill.emoji || "✦"} {skill.name}</b>
+                                <small>{skill.description || skill.path}</small>
+                              </span>
+                            </label>
+                          ))}
+                        </div>
+                      </div>
+                    ));
+                  })()}
+                  <div className={styles.panelFoot}>
+                    <span className={styles.muted}>
+                      已装配 {draftSkills.length} 个技能
+                    </span>
+                    <span className={styles.spacer} />
+                    <Button
+                      size="sm"
+                      data-testid="agent-skills-save"
+                      loading={saveSkills.isPending}
+                      disabled={!canWrite || !skillsDirty}
+                      onClick={saveSkillAssembly}
+                    >
+                      保存装配
+                    </Button>
+                  </div>
+                </>
               )}
             </div>
           ) : null}

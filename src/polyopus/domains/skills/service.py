@@ -1,0 +1,429 @@
+"""Reusable skill packs + expert assembly (file-based, version-snapshotted).
+
+Packs live outside an expert:
+
+    tenants/<tenant>/skill-packs/<packId>/
+      pack.json
+      skills/<skillId>/{skill.json,SKILL.md}
+
+Experts bind skill ids in `config/SKILLS.json`; publishing materialises the
+bound skills into the version snapshot so pinned conversations keep working
+even after the library changes.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import secrets
+import shutil
+import sqlite3
+import tempfile
+import time
+from pathlib import Path
+from typing import Any
+
+from polyopus.domains.agents import files as agent_files
+from polyopus.domains.agents import workspace as agent_workspace
+from polyopus.domains.agents.service import get_agent
+from polyopus.platform.errors import AppError
+
+_ID = re.compile(r"^[a-z]{2}_[a-z0-9]{8,32}$")
+BINDINGS_FILE = "SKILLS.json"
+
+
+def _now() -> int:
+    return int(time.time())
+
+
+def _new_id(prefix: str) -> str:
+    return f"{prefix}_{secrets.token_hex(8)}"
+
+
+def _check_id(value: str, field: str) -> str:
+    clean = value.strip()
+    if not _ID.match(clean):
+        raise AppError("VALIDATION_FAILED", details={"field": field})
+    return clean
+
+
+def _library_root(workspace_root: Path, tenant_id: str) -> Path:
+    return agent_workspace.tenant_dir(
+        workspace_root, tenant_id=tenant_id,
+    ) / "skill-packs"
+
+
+def _pack_dir(workspace_root: Path, tenant_id: str, pack_id: str) -> Path:
+    return _library_root(workspace_root, tenant_id) / _check_id(pack_id, "packId")
+
+
+def _skill_dir(
+    workspace_root: Path, tenant_id: str, pack_id: str, skill_id: str,
+) -> Path:
+    return (
+        _pack_dir(workspace_root, tenant_id, pack_id)
+        / "skills"
+        / _check_id(skill_id, "skillId")
+    )
+
+
+def _write_json(path: Path, payload: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle, temp_name = tempfile.mkstemp(dir=path.parent, prefix=".tmp-")
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8", newline="") as stream:
+            json.dump(payload, stream, ensure_ascii=False, indent=2)
+        os.replace(temp_name, path)
+    finally:
+        if os.path.exists(temp_name):
+            os.unlink(temp_name)
+
+
+def _read_json(path: Path) -> dict[str, Any]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _write_text(path: Path, content: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle, temp_name = tempfile.mkstemp(dir=path.parent, prefix=".tmp-")
+    try:
+        with os.fdopen(handle, "wb") as stream:
+            stream.write(content.encode("utf-8"))
+        os.replace(temp_name, path)
+    finally:
+        if os.path.exists(temp_name):
+            os.unlink(temp_name)
+
+
+def _skill_dirs(
+    workspace_root: Path, tenant_id: str, pack_id: str,
+) -> list[Path]:
+    root = _pack_dir(workspace_root, tenant_id, pack_id) / "skills"
+    if not root.is_dir():
+        return []
+    return [path for path in sorted(root.iterdir()) if path.is_dir()]
+
+
+def _pack_view(
+    workspace_root: Path, tenant_id: str, directory: Path,
+) -> dict[str, Any]:
+    data = _read_json(directory / "pack.json")
+    skills = _skill_dirs(workspace_root, tenant_id, directory.name)
+    return {
+        "packId": directory.name,
+        "name": str(data.get("name") or directory.name),
+        "description": str(data.get("description") or ""),
+        "shared": bool(data.get("shared", False)),
+        "ownerName": str(data.get("ownerName") or ""),
+        "skillCount": len(skills),
+        "createdAt": int(data.get("createdAt") or 0),
+        "updatedAt": int(data.get("updatedAt") or 0),
+    }
+
+
+def list_packs(
+    workspace_root: Path, *, tenant_id: str,
+) -> list[dict[str, Any]]:
+    root = _library_root(workspace_root, tenant_id)
+    if not root.is_dir():
+        return []
+    return [
+        _pack_view(workspace_root, tenant_id, path)
+        for path in sorted(root.iterdir())
+        if path.is_dir() and _ID.match(path.name)
+    ]
+
+
+def get_pack(
+    workspace_root: Path, *, tenant_id: str, pack_id: str,
+) -> dict[str, Any]:
+    clean = _check_id(pack_id, "packId")
+    directory = _pack_dir(workspace_root, tenant_id, clean)
+    if not (directory / "pack.json").is_file():
+        raise AppError("NOT_FOUND", details={"packId": clean})
+    return _pack_view(workspace_root, tenant_id, directory)
+
+
+def create_pack(
+    workspace_root: Path, *, tenant_id: str, name: str, description: str,
+    shared: bool, owner_id: str, owner_name: str,
+) -> dict[str, Any]:
+    clean = name.strip()
+    if not clean:
+        raise AppError("VALIDATION_FAILED", details={"field": "name"})
+    pack_id = _new_id("kp")
+    directory = _pack_dir(workspace_root, tenant_id, pack_id)
+    directory.mkdir(parents=True)
+    (directory / "skills").mkdir()
+    now = _now()
+    _write_json(directory / "pack.json", {
+        "packId": pack_id, "name": clean, "description": description.strip(),
+        "shared": bool(shared), "ownerId": owner_id, "ownerName": owner_name,
+        "createdAt": now, "updatedAt": now,
+    })
+    return get_pack(workspace_root, tenant_id=tenant_id, pack_id=pack_id)
+
+
+def update_pack(
+    workspace_root: Path, *, tenant_id: str, pack_id: str,
+    name: str | None, description: str | None, shared: bool | None,
+) -> dict[str, Any]:
+    pack = get_pack(workspace_root, tenant_id=tenant_id, pack_id=pack_id)
+    directory = _pack_dir(workspace_root, tenant_id, pack["packId"])
+    data = _read_json(directory / "pack.json")
+    if name is not None:
+        if not name.strip():
+            raise AppError("VALIDATION_FAILED", details={"field": "name"})
+        data["name"] = name.strip()
+    if description is not None:
+        data["description"] = description.strip()
+    if shared is not None:
+        data["shared"] = bool(shared)
+    data["updatedAt"] = _now()
+    _write_json(directory / "pack.json", data)
+    return _pack_view(workspace_root, tenant_id, directory)
+
+
+def delete_pack(
+    workspace_root: Path, *, tenant_id: str, pack_id: str,
+) -> None:
+    clean = _check_id(pack_id, "packId")
+    directory = _pack_dir(workspace_root, tenant_id, clean)
+    if not (directory / "pack.json").is_file():
+        raise AppError("NOT_FOUND", details={"packId": clean})
+    shutil.rmtree(directory)
+
+
+def _skill_view(directory: Path, *, with_content: bool) -> dict[str, Any]:
+    data = _read_json(directory / "skill.json")
+    pack_data = _read_json(directory.parent.parent / "pack.json")
+    name = str(data.get("name") or directory.name)
+    view: dict[str, Any] = {
+        "skillId": directory.name,
+        "packId": str(data.get("packId") or ""),
+        "packName": str(pack_data.get("name") or ""),
+        "name": name,
+        "description": str(data.get("description") or ""),
+        "emoji": str(data.get("emoji") or ""),
+        "updatedAt": int(data.get("updatedAt") or 0),
+        "path": f"/skills/{name}/SKILL.md",
+    }
+    if with_content:
+        try:
+            view["content"] = (directory / "SKILL.md").read_text(encoding="utf-8")
+        except OSError:
+            view["content"] = ""
+    return view
+
+
+def list_skills(
+    workspace_root: Path, *, tenant_id: str, pack_id: str,
+) -> list[dict[str, Any]]:
+    get_pack(workspace_root, tenant_id=tenant_id, pack_id=pack_id)
+    return [
+        _skill_view(path, with_content=False)
+        for path in _skill_dirs(workspace_root, tenant_id, pack_id)
+        if (path / "skill.json").is_file()
+    ]
+
+
+def get_skill(
+    workspace_root: Path, *, tenant_id: str, pack_id: str, skill_id: str,
+) -> dict[str, Any]:
+    get_pack(workspace_root, tenant_id=tenant_id, pack_id=pack_id)
+    directory = _skill_dir(workspace_root, tenant_id, pack_id, skill_id)
+    if not directory.is_dir():
+        raise AppError("NOT_FOUND", details={"skillId": skill_id})
+    return _skill_view(directory, with_content=True)
+
+
+def create_skill(
+    workspace_root: Path, *, tenant_id: str, pack_id: str, name: str,
+    description: str, emoji: str, content: str,
+) -> dict[str, Any]:
+    get_pack(workspace_root, tenant_id=tenant_id, pack_id=pack_id)
+    clean = name.strip()
+    if not clean:
+        raise AppError("VALIDATION_FAILED", details={"field": "name"})
+    if not content.strip():
+        raise AppError("VALIDATION_FAILED", details={"field": "content"})
+    skill_id = _new_id("sk")
+    directory = _skill_dir(workspace_root, tenant_id, pack_id, skill_id)
+    directory.mkdir(parents=True)
+    now = _now()
+    _write_json(directory / "skill.json", {
+        "skillId": skill_id, "packId": pack_id, "name": clean,
+        "description": description.strip(), "emoji": emoji.strip(),
+        "createdAt": now, "updatedAt": now,
+    })
+    _write_text(directory / "SKILL.md", content)
+    return _skill_view(directory, with_content=True)
+
+
+def update_skill(
+    workspace_root: Path, *, tenant_id: str, pack_id: str, skill_id: str,
+    name: str | None, description: str | None, emoji: str | None,
+    content: str | None,
+) -> dict[str, Any]:
+    get_pack(workspace_root, tenant_id=tenant_id, pack_id=pack_id)
+    directory = _skill_dir(workspace_root, tenant_id, pack_id, skill_id)
+    if not directory.is_dir():
+        raise AppError("NOT_FOUND", details={"skillId": skill_id})
+    data = _read_json(directory / "skill.json")
+    if name is not None:
+        if not name.strip():
+            raise AppError("VALIDATION_FAILED", details={"field": "name"})
+        data["name"] = name.strip()
+    if description is not None:
+        data["description"] = description.strip()
+    if emoji is not None:
+        data["emoji"] = emoji.strip()
+    data["updatedAt"] = _now()
+    _write_json(directory / "skill.json", data)
+    if content is not None:
+        _write_text(directory / "SKILL.md", content)
+    return _skill_view(directory, with_content=True)
+
+
+def delete_skill(
+    workspace_root: Path, *, tenant_id: str, pack_id: str, skill_id: str,
+) -> None:
+    get_pack(workspace_root, tenant_id=tenant_id, pack_id=pack_id)
+    directory = _skill_dir(workspace_root, tenant_id, pack_id, skill_id)
+    if not directory.is_dir():
+        raise AppError("NOT_FOUND", details={"skillId": skill_id})
+    shutil.rmtree(directory)
+
+
+def all_skills(
+    workspace_root: Path, *, tenant_id: str,
+) -> dict[str, dict[str, Any]]:
+    result: dict[str, dict[str, Any]] = {}
+    for pack in list_packs(workspace_root, tenant_id=tenant_id):
+        for skill in list_skills(
+            workspace_root, tenant_id=tenant_id, pack_id=pack["packId"],
+        ):
+            result[skill["skillId"]] = {
+                **skill,
+                "packName": pack["name"],
+            }
+    return result
+
+
+def read_bindings(
+    conn: sqlite3.Connection, *, tenant_id: str, agent_id: str,
+    workspace_root: Path | None,
+) -> list[str]:
+    text = ""
+    if workspace_root is not None:
+        on_disk = agent_workspace.read_draft_files(
+            workspace_root, tenant_id=tenant_id, agent_id=agent_id,
+        )
+        if on_disk is not None:
+            text = on_disk.get(BINDINGS_FILE, "")
+    if not text:
+        row = conn.execute(
+            "SELECT content FROM agent_files WHERE tenant_id = ? AND agent_id = ?"
+            " AND name = ?", (tenant_id, agent_id, BINDINGS_FILE),
+        ).fetchone()
+        text = str(row["content"]) if row else ""
+    try:
+        data = json.loads(text or "{}")
+    except ValueError:
+        return []
+    ids = data.get("skillIds") if isinstance(data, dict) else None
+    if not isinstance(ids, list):
+        return []
+    return [str(item) for item in ids if isinstance(item, str)]
+
+
+def agent_bindings(
+    conn: sqlite3.Connection, *, tenant_id: str, agent_id: str,
+    workspace_root: Path | None,
+) -> list[dict[str, Any]]:
+    get_agent(conn, tenant_id=tenant_id, agent_id=agent_id)
+    if workspace_root is None:
+        return []
+    library = all_skills(workspace_root, tenant_id=tenant_id)
+    items = []
+    for skill_id in read_bindings(
+        conn, tenant_id=tenant_id, agent_id=agent_id,
+        workspace_root=workspace_root,
+    ):
+        skill = library.get(skill_id)
+        if skill:
+            items.append({**skill, "enabled": True})
+    return items
+
+
+def set_agent_bindings(
+    conn: sqlite3.Connection, *, tenant_id: str, agent_id: str,
+    skill_ids: list[str], by: str, workspace_root: Path | None,
+) -> list[dict[str, Any]]:
+    get_agent(conn, tenant_id=tenant_id, agent_id=agent_id)
+    if workspace_root is None:
+        raise AppError("VALIDATION_FAILED", details={"field": "workspace"})
+    library = all_skills(workspace_root, tenant_id=tenant_id)
+    clean: list[str] = []
+    for raw in skill_ids:
+        skill_id = str(raw)
+        if skill_id not in library:
+            raise AppError(
+                "VALIDATION_FAILED",
+                details={"field": "skillIds", "unknown": skill_id},
+            )
+        if skill_id not in clean:
+            clean.append(skill_id)
+    payload = json.dumps({"skillIds": clean}, ensure_ascii=False)
+    agent_files.put_file(
+        conn, tenant_id=tenant_id, agent_id=agent_id, name=BINDINGS_FILE,
+        content=payload, by=by, workspace_root=workspace_root,
+    )
+    return [
+        {**library[skill_id], "enabled": True} for skill_id in clean
+    ]
+
+
+def binding_files(
+    conn: sqlite3.Connection, *, tenant_id: str, agent_id: str,
+    workspace_root: Path | None,
+) -> dict[str, str]:
+    """Materialise bound skills into publish / runtime prompt files."""
+    if workspace_root is None:
+        return {}
+    library = all_skills(workspace_root, tenant_id=tenant_id)
+    files: dict[str, str] = {}
+    for skill_id in read_bindings(
+        conn, tenant_id=tenant_id, agent_id=agent_id,
+        workspace_root=workspace_root,
+    ):
+        skill = library.get(skill_id)
+        if not skill:
+            continue
+        directory = None
+        for pack in list_packs(workspace_root, tenant_id=tenant_id):
+            candidate = _skill_dir(
+                workspace_root, tenant_id, pack["packId"], skill_id,
+            )
+            if candidate.is_dir():
+                directory = candidate
+                break
+        if directory is None:
+            continue
+        try:
+            content = (directory / "SKILL.md").read_text(encoding="utf-8")
+        except OSError:
+            continue
+        files[f"skills/{skill_id}/SKILL.md"] = content
+        files[f"skills/{skill_id}/manifest.json"] = json.dumps({
+            "name": skill["name"],
+            "description": skill["description"],
+            "emoji": skill["emoji"],
+            "enabled": True,
+        }, ensure_ascii=False)
+    return files

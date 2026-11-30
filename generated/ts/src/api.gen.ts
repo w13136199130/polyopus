@@ -318,48 +318,131 @@ export interface AgentFileRename {
   to: string;
 }
 
-export interface AgentSkill {
-  slug: string;
+export interface SkillPack {
+  packId: string;
   name: string;
   description: string;
-  enabled: boolean;
+  shared: boolean;
+  ownerName: string;
+  skillCount: number;
+  createdAt: string;
   updatedAt: string;
+}
+
+export interface SkillPackList {
+  items: SkillPack[];
+}
+
+export interface SkillPackCreate {
+  name: string;
+  description?: string;
+  shared?: boolean;
+}
+
+export interface SkillPackPatch {
+  name?: string;
+  description?: string;
+  shared?: boolean;
+}
+
+export interface Skill {
+  skillId: string;
+  packId: string;
+  packName: string;
+  name: string;
+  description: string;
+  emoji: string;
+  updatedAt: string;
+  path: string;
   content?: string;
 }
 
-export interface AgentSkillList {
-  items: AgentSkill[];
+export interface SkillList {
+  items: Skill[];
 }
 
-export interface SkillCatalogItem {
-  slug: string;
-  name: string;
-  description: string;
-  enabled: boolean;
-  updatedAt: string;
-  agentId: string;
-  agentName: string;
-}
-
-export interface SkillCatalog {
-  items: SkillCatalogItem[];
-}
-
-export interface AgentSkillCreate {
-  slug: string;
+export interface SkillCreate {
   name: string;
   description?: string;
+  emoji?: string;
   content: string;
 }
 
-export interface AgentSkillUpdate {
+export interface SkillPatch {
   name?: string;
   description?: string;
+  emoji?: string;
   content?: string;
 }
 
-export interface AgentSkillToggle {
+export interface AgentSkillBinding {
+  skillId: string;
+  packId: string;
+  packName: string;
+  name: string;
+  description: string;
+  emoji: string;
+  path: string;
   enabled: boolean;
+}
+
+export interface AgentSkillBindingList {
+  items: AgentSkillBinding[];
+}
+
+export interface AgentSkillBindingPut {
+  skillIds: string[];
+}
+
+export interface WorkspaceEntry {
+  name: string;
+  path: string;
+  type: "file" | "dir";
+  size: number;
+  modified: string;
+  children?: Record<string, unknown>[];
+}
+
+export interface WorkspaceTree {
+  root: string;
+  path: string;
+  items: WorkspaceEntry[];
+  truncated: boolean;
+}
+
+export interface WorkspaceFile {
+  path: string;
+  content: string;
+  size: number;
+}
+
+export interface WorkspaceFileWrite {
+  scope?: string;
+  path: string;
+  content: string;
+}
+
+export interface WorkspaceUploadBody {
+  name: string;
+  contentBase64: string;
+  contentType?: string;
+  scope?: string;
+}
+
+export interface WorkspaceUpload {
+  name: string;
+  path: string;
+  size: number;
+  contentType: string;
+}
+
+export interface WorkspaceDeleteResult {
+  ok: boolean;
+  path: string;
+}
+
+export interface WorkspaceTidyResult {
+  moved: Record<string, unknown>[];
 }
 
 export interface AgentVersion {

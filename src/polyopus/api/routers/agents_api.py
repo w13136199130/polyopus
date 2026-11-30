@@ -10,9 +10,9 @@ from pydantic import AliasChoices, BaseModel, Field
 from polyopus.api.deps import get_db, get_store, require_permission
 from polyopus.domains.agents import files as files_service
 from polyopus.domains.agents import service
-from polyopus.domains.agents import skills as skills_service
 from polyopus.domains.conversations import service as conversations
 from polyopus.domains.identity.service import User
+from polyopus.domains.skills import service as skills_service
 from polyopus.platform.events.store import EventStore
 
 router = APIRouter(prefix="/agents", tags=["agents"])
@@ -187,21 +187,11 @@ class AgentFileWriteBody(BaseModel):
     content: str = Field(max_length=200_000)
 
 
-class AgentSkillCreateBody(BaseModel):
-    slug: str = Field(min_length=1, max_length=64)
-    name: str = Field(min_length=1, max_length=120)
-    description: str = ""
-    content: str = Field(max_length=200_000)
-
-
-class AgentSkillUpdateBody(BaseModel):
-    name: str | None = Field(default=None, max_length=120)
-    description: str | None = None
-    content: str | None = Field(default=None, max_length=200_000)
-
-
-class AgentSkillToggleBody(BaseModel):
-    enabled: bool
+class AgentBindingsBody(BaseModel):
+    skill_ids: list[str] = Field(
+        default_factory=list,
+        validation_alias=AliasChoices("skillIds", "skill_ids"),
+    )
 
 
 class AgentFileRenameBody(BaseModel):
@@ -294,89 +284,25 @@ def list_agent_skills(
     user: User = Depends(require_permission("agent:read")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
-    return {"items": skills_service.list_skills(
+    return {"items": skills_service.agent_bindings(
         conn, tenant_id=user.tenant_id, agent_id=agent_id,
         workspace_root=request.app.state.settings.workspace_dir,
     )}
 
 
-@router.post("/{agent_id}/skills", status_code=201)
-def create_agent_skill(
+@router.put("/{agent_id}/skills")
+def set_agent_skills(
     agent_id: str,
-    body: AgentSkillCreateBody,
+    body: AgentBindingsBody,
     request: Request,
     user: User = Depends(require_permission("agent:write")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
-    return skills_service.create_skill(
+    return {"items": skills_service.set_agent_bindings(
         conn, tenant_id=user.tenant_id, agent_id=agent_id,
-        slug=body.slug, name=body.name, description=body.description,
-        content=body.content, by=user.user_id,
+        skill_ids=body.skill_ids, by=user.user_id,
         workspace_root=request.app.state.settings.workspace_dir,
-    )
-
-
-@router.get("/{agent_id}/skills/{slug}")
-def get_agent_skill(
-    agent_id: str,
-    slug: str,
-    request: Request,
-    user: User = Depends(require_permission("agent:read")),
-    conn: Connection = Depends(get_db),
-) -> dict[str, object]:
-    return skills_service.get_skill(
-        conn, tenant_id=user.tenant_id, agent_id=agent_id, slug=slug,
-        workspace_root=request.app.state.settings.workspace_dir,
-    )
-
-
-@router.put("/{agent_id}/skills/{slug}")
-def update_agent_skill(
-    agent_id: str,
-    slug: str,
-    body: AgentSkillUpdateBody,
-    request: Request,
-    user: User = Depends(require_permission("agent:write")),
-    conn: Connection = Depends(get_db),
-) -> dict[str, object]:
-    return skills_service.update_skill(
-        conn, tenant_id=user.tenant_id, agent_id=agent_id, slug=slug,
-        name=body.name, description=body.description, content=body.content,
-        by=user.user_id,
-        workspace_root=request.app.state.settings.workspace_dir,
-    )
-
-
-@router.patch("/{agent_id}/skills/{slug}")
-def toggle_agent_skill(
-    agent_id: str,
-    slug: str,
-    body: AgentSkillToggleBody,
-    request: Request,
-    user: User = Depends(require_permission("agent:write")),
-    conn: Connection = Depends(get_db),
-) -> dict[str, object]:
-    return skills_service.set_enabled(
-        conn, tenant_id=user.tenant_id, agent_id=agent_id, slug=slug,
-        enabled=body.enabled, by=user.user_id,
-        workspace_root=request.app.state.settings.workspace_dir,
-    )
-
-
-@router.delete("/{agent_id}/skills/{slug}")
-def delete_agent_skill(
-    agent_id: str,
-    slug: str,
-    request: Request,
-    user: User = Depends(require_permission("agent:write")),
-    conn: Connection = Depends(get_db),
-) -> dict[str, object]:
-    skills_service.delete_skill(
-        conn, tenant_id=user.tenant_id, agent_id=agent_id, slug=slug,
-        by=user.user_id,
-        workspace_root=request.app.state.settings.workspace_dir,
-    )
-    return {"ok": True, "slug": slug}
+    )}
 
 
 @router.get("/{agent_id}/versions")

@@ -13,6 +13,10 @@ interface Props {
   mode?: string;
   dockOpen: boolean;
   onToggleDock: () => void;
+  railOpen: boolean;
+  onToggleRail: () => void;
+  /** Chat column is narrow because the workspace side panel is open. */
+  compact?: boolean;
   onShare: (thread: Thread) => void;
   onRename: (thread: Thread) => void;
   onPin: (thread: Thread) => void;
@@ -31,12 +35,16 @@ function initials(name: string | undefined): string {
  */
 export function ChatHeader({
   thread, fallbackTitle, agent, modelLabel, mode = "Act", dockOpen,
-  onToggleDock, onShare, onRename, onPin, onBranch, onDelete, onOpenSessions,
+  onToggleDock, railOpen, onToggleRail, compact = false, onShare, onRename,
+  onPin, onBranch, onDelete, onOpenSessions,
 }: Props) {
   const agentName = agent?.name ?? "默认助手";
   const title = thread?.title || fallbackTitle || "新对话";
   return (
-    <header className={styles.bar} data-testid="chat-header">
+    <header
+      className={`${styles.bar} ${compact ? styles.compact : ""}`}
+      data-testid="chat-header"
+    >
       <Button
         size="sm"
         variant="ghost"
@@ -46,6 +54,20 @@ export function ChatHeader({
       >
         会话
       </Button>
+      <button
+        type="button"
+        className={styles.railToggle}
+        data-testid="rail-toggle"
+        aria-pressed={railOpen}
+        aria-label={railOpen ? "收起会话列表" : "展开会话列表"}
+        title={railOpen ? "收起会话列表" : "展开会话列表"}
+        onClick={onToggleRail}
+      >
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <rect x="3" y="4" width="18" height="16" rx="2" />
+          <path d="M9 4v16" />
+        </svg>
+      </button>
       <div className={styles.who}>
         <span className={styles.avatar} aria-hidden="true">
           {initials(agent?.name)}
@@ -108,7 +130,9 @@ export function ChatHeader({
           <rect x="3" y="4" width="18" height="16" rx="2" />
           <path d="M15 4v16" />
         </svg>
-        {dockOpen ? "收起 Dock" : "打开 Dock"}
+        <span className={styles.dockLabel}>
+          {dockOpen ? "收起 Dock" : "打开 Dock"}
+        </span>
       </button>
     </header>
   );

@@ -12,7 +12,7 @@ import type {
   AgentFile,
   AgentFileListResponse,
   AgentListResponse,
-  AgentSkill,
+  AgentSkillBinding,
   AgentVersion,
   AgentVersionListResponse,
   BackupAutoSettings,
@@ -78,7 +78,10 @@ import type {
   UsageSummaryResponse,
   WebhookAccepted,
   WorkspaceFile,
-  SkillCatalog,
+  Skill,
+  SkillList,
+  SkillPack,
+  SkillPackList,
   WorkspaceTree,
   WorkspaceUpload,
 } from "../wire";
@@ -877,39 +880,14 @@ export const agents = {
     { method: "POST", body: JSON.stringify({ to }) },
   )),
   listSkills: op("GET", "/agents/{agent_id}/skills", (agentId: string) =>
-    apiFetch<{ items: AgentSkill[] }>(
+    apiFetch<{ items: AgentSkillBinding[] }>(
       `/agents/${encodeURIComponent(agentId)}/skills`,
     )),
-  createSkill: op("POST", "/agents/{agent_id}/skills", (
-    agentId: string,
-    body: { slug: string; name: string; description?: string; content: string },
-  ) => apiFetch<AgentSkill>(
+  setSkills: op("PUT", "/agents/{agent_id}/skills", (
+    agentId: string, skillIds: string[],
+  ) => apiFetch<{ items: AgentSkillBinding[] }>(
     `/agents/${encodeURIComponent(agentId)}/skills`,
-    { method: "POST", body: JSON.stringify(body) },
-  )),
-  getSkill: op("GET", "/agents/{agent_id}/skills/{slug}", (
-    agentId: string, slug: string,
-  ) => apiFetch<AgentSkill>(
-    `/agents/${encodeURIComponent(agentId)}/skills/${encodeURIComponent(slug)}`,
-  )),
-  updateSkill: op("PUT", "/agents/{agent_id}/skills/{slug}", (
-    agentId: string, slug: string,
-    body: { name?: string; description?: string; content?: string },
-  ) => apiFetch<AgentSkill>(
-    `/agents/${encodeURIComponent(agentId)}/skills/${encodeURIComponent(slug)}`,
-    { method: "PUT", body: JSON.stringify(body) },
-  )),
-  toggleSkill: op("PATCH", "/agents/{agent_id}/skills/{slug}", (
-    agentId: string, slug: string, enabled: boolean,
-  ) => apiFetch<AgentSkill>(
-    `/agents/${encodeURIComponent(agentId)}/skills/${encodeURIComponent(slug)}`,
-    { method: "PATCH", body: JSON.stringify({ enabled }) },
-  )),
-  deleteSkill: op("DELETE", "/agents/{agent_id}/skills/{slug}", (
-    agentId: string, slug: string,
-  ) => apiFetch<{ ok: boolean; slug: string }>(
-    `/agents/${encodeURIComponent(agentId)}/skills/${encodeURIComponent(slug)}`,
-    { method: "DELETE" },
+    { method: "PUT", body: JSON.stringify({ skillIds }) },
   )),
   listVersions: op("GET", "/agents/{agent_id}/versions", (agentId: string) =>
     apiFetch<AgentVersionListResponse>(
@@ -957,7 +935,50 @@ export const models = {
 
 /** Read-only workspace viewer behind the chat Dock (文件/工作区 tabs). */
 export const skills = {
-  list: op("GET", "/skills", () => apiFetch<SkillCatalog>("/skills")),
+  list: op("GET", "/skills", () => apiFetch<SkillList>("/skills")),
+  listPacks: op("GET", "/skill-packs", () => apiFetch<SkillPackList>("/skill-packs")),
+  createPack: op("POST", "/skill-packs", (body: {
+    name: string; description?: string; shared?: boolean;
+  }) => apiFetch<SkillPack>("/skill-packs", {
+    method: "POST", body: JSON.stringify(body),
+  })),
+  updatePack: op("PATCH", "/skill-packs/{pack_id}", (
+    packId: string, body: { name?: string; description?: string; shared?: boolean },
+  ) => apiFetch<SkillPack>(`/skill-packs/${encodeURIComponent(packId)}`, {
+    method: "PATCH", body: JSON.stringify(body),
+  })),
+  deletePack: op("DELETE", "/skill-packs/{pack_id}", (packId: string) =>
+    apiFetch<{ ok: boolean; packId: string }>(
+      `/skill-packs/${encodeURIComponent(packId)}`, { method: "DELETE" },
+    )),
+  listPackSkills: op("GET", "/skill-packs/{pack_id}/skills", (packId: string) =>
+    apiFetch<SkillList>(`/skill-packs/${encodeURIComponent(packId)}/skills`)),
+  createSkill: op("POST", "/skill-packs/{pack_id}/skills", (
+    packId: string, body: {
+      name: string; description?: string; emoji?: string; content: string;
+    },
+  ) => apiFetch<Skill>(`/skill-packs/${encodeURIComponent(packId)}/skills`, {
+    method: "POST", body: JSON.stringify(body),
+  })),
+  getSkill: op("GET", "/skill-packs/{pack_id}/skills/{skill_id}", (
+    packId: string, skillId: string,
+  ) => apiFetch<Skill>(
+    `/skill-packs/${encodeURIComponent(packId)}/skills/${encodeURIComponent(skillId)}`,
+  )),
+  updateSkill: op("PUT", "/skill-packs/{pack_id}/skills/{skill_id}", (
+    packId: string, skillId: string, body: {
+      name?: string; description?: string; emoji?: string; content?: string;
+    },
+  ) => apiFetch<Skill>(
+    `/skill-packs/${encodeURIComponent(packId)}/skills/${encodeURIComponent(skillId)}`,
+    { method: "PUT", body: JSON.stringify(body) },
+  )),
+  deleteSkill: op("DELETE", "/skill-packs/{pack_id}/skills/{skill_id}", (
+    packId: string, skillId: string,
+  ) => apiFetch<{ ok: boolean; skillId: string }>(
+    `/skill-packs/${encodeURIComponent(packId)}/skills/${encodeURIComponent(skillId)}`,
+    { method: "DELETE" },
+  )),
 };
 
 export const workspace = {

@@ -20,6 +20,7 @@ import { KitPage } from "@/routes/kit/KitPage";
 import { TasksPage } from "@/routes/tasks/TasksPage";
 import { InboxPage } from "@/routes/tasks/InboxPage";
 import { UsagePage } from "@/routes/usage/UsagePage";
+import { WorkspacePage } from "@/routes/workspace/WorkspacePage";
 import { RouteError } from "./route-error";
 import { RequirePermission } from "@/routes/RequirePermission";
 
@@ -48,6 +49,7 @@ export const appRoutes: RouteObject[] = [
       { path: "inbox", element: <RequirePermission permission="attention:read"><InboxPage /></RequirePermission> },
       { path: "automation", element: <RequirePermission permission="cron:read"><AutomationPage /></RequirePermission> },
       { path: "usage", element: <RequirePermission permission="usage:read"><UsagePage /></RequirePermission> },
+      { path: "workspace", element: <RequirePermission permission="chat:read"><WorkspacePage /></RequirePermission> },
       { path: "agents", element: <RequirePermission permission="agent:read"><AgentsPage /></RequirePermission> },
       { path: "teams", element: <RequirePermission permission="team:read"><Navigate to="/agents?tab=team" replace /></RequirePermission> },
       { path: "knowledge", element: <RequirePermission permission="knowledge:read"><KnowledgePage /></RequirePermission> },

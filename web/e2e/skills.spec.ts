@@ -10,51 +10,75 @@ async function login(page: import("@playwright/test").Page) {
   await page.waitForURL("**/chat");
 }
 
-test("skills: create, toggle, edit from catalog and expert drawer", async ({ page }) => {
+test("skills: packs, skills, and expert assembly", async ({ page }) => {
   await login(page);
   const stamp = Date.now();
+  const packName = `运维技能包 ${stamp}`;
   const expertName = `技能专家 ${stamp}`;
-  const created = await page.request.post("/api/v1/agents", {
+
+  const createdAgent = await page.request.post("/api/v1/agents", {
     data: { name: expertName },
   });
-  const agentId = (await created.json()).agentId as string;
+  const agentId = (await createdAgent.json()).agentId as string;
 
   await page.goto("/skills");
   await expect(page.getByRole("heading", { name: "技能包", level: 1 })).toBeVisible();
-  await page.getByTestId("skill-new").click();
-  const drawer = page.getByRole("dialog", { name: "新建技能" });
-  await drawer.getByTestId("skill-agent").selectOption({ label: expertName });
-  await drawer.getByTestId("skill-slug").fill("log-triage");
-  await drawer.getByTestId("skill-name").fill("日志排查");
-  await drawer.getByTestId("skill-description").fill("先看错误日志");
-  await drawer.getByTestId("skill-content").fill("## 何时使用\n\n- 线上报错");
-  await drawer.getByTestId("skill-save").click();
-  await expect(page.getByText("日志排查")).toBeVisible();
 
-  const row = page.getByTestId("skill-row").filter({ hasText: "日志排查" });
-  await expect(row.getByTestId("skill-status")).toHaveText("已启用");
-  await row.getByTestId("skill-toggle").click();
-  await expect(row.getByTestId("skill-status")).toHaveText("已停用");
-  await row.getByTestId("skill-toggle").click();
-  await expect(row.getByTestId("skill-status")).toHaveText("已启用");
+  // Pack + skill are library objects; no expert is chosen here.
+  await page.getByTestId("pack-new").click();
+  const packDialog = page.getByRole("dialog", { name: "创建技能包" });
+  await packDialog.getByTestId("pack-name").fill(packName);
+  await packDialog.getByTestId("pack-description").fill("线上排障常用技能");
+  await packDialog.getByTestId("pack-save").click();
+  await expect(page.getByTestId("pack-title")).toHaveText(packName);
 
-  await row.getByTestId("skill-edit").click();
+  await page.getByTestId("skill-add").click();
+  const form = page.getByRole("dialog", { name: "添加技能" });
+  await form.getByTestId("skill-name").fill("日志排查");
+  await form.getByTestId("skill-description").fill("先看错误日志");
+  await form.getByTestId("skill-content").fill("## 何时使用\n\n- 线上报错");
+  await form.getByTestId("skill-save").click();
+  await expect(page.getByTestId("skill-card").filter({ hasText: "日志排查" }))
+    .toBeVisible();
+
+  // View preview, then edit from the drawer.
+  const card = page.getByTestId("skill-card").filter({ hasText: "日志排查" });
+  await card.getByTestId("skill-view").click();
+  const view = page.getByRole("dialog", { name: "查看技能" });
+  await expect(view).toContainText("线上报错");
+  await view.getByTestId("skill-edit").click();
   const edit = page.getByRole("dialog", { name: "编辑技能" });
   await expect(edit.getByTestId("skill-content")).toHaveValue(/线上报错/);
   await edit.getByTestId("skill-name").fill("日志排查 v2");
   await edit.getByTestId("skill-save").click();
-  await expect(page.getByText("日志排查 v2")).toBeVisible();
+  await expect(page.getByTestId("skill-card").filter({ hasText: "日志排查 v2" }))
+    .toBeVisible();
 
-  // expert drawer exposes the same skills with a link to the catalog
+  // Experts assemble skills in the agent drawer.
   await page.goto(`/agents?agent=${encodeURIComponent(agentId)}`);
-  const agentDrawer = page.getByRole("dialog", { name: new RegExp("编辑专家") });
+  const agentDrawer = page.getByRole("dialog", { name: /编辑专家/ });
   await agentDrawer.getByTestId("agent-section-skills").click();
-  await expect(agentDrawer.getByTestId("agent-skills")).toContainText("日志排查 v2");
+  const check = agentDrawer.getByRole("checkbox", { name: /日志排查 v2/ });
+  await check.check();
+  await agentDrawer.getByTestId("agent-skills-save").click();
+  await expect.poll(async () => {
+    const response = await page.request.get(`/api/v1/agents/${agentId}/skills`);
+    const body = await response.json() as { items: Array<{ name: string }> };
+    return body.items.map((item) => item.name);
+  }).toContain("日志排查 v2");
   await page.keyboard.press("Escape");
 
+  // Clean up the skill, then the pack.
   await page.goto("/skills");
-  const finalRow = page.getByTestId("skill-row").filter({ hasText: "日志排查 v2" });
-  await finalRow.getByTestId("skill-delete").click();
+  const packCard = page.getByTestId("pack-card").filter({ hasText: packName });
+  await packCard.click();
+  await expect(page.getByTestId("pack-title")).toHaveText(packName);
+  const finalCard = page.getByTestId("skill-card").filter({ hasText: "日志排查 v2" });
+  await finalCard.getByTestId("skill-delete").click();
   await page.getByTestId("skill-delete-confirm").click();
   await expect(page.getByText("日志排查 v2")).toHaveCount(0);
+
+  await page.getByTestId("pack-delete").click();
+  await page.getByTestId("pack-delete-confirm").click();
+  await expect(page.getByTestId("pack-card").filter({ hasText: packName })).toHaveCount(0);
 });

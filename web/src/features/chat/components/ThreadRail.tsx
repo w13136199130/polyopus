@@ -35,6 +35,8 @@ interface Props {
   className?: string;
   /** Render inside the mobile session drawer (full width, not hidden). */
   embedded?: boolean;
+  /** Desktop rail width in px (drag handle in ChatPage). */
+  width?: number;
 }
 
 interface ExpertGroup {
@@ -84,7 +86,7 @@ function sortThreads(list: Thread[], mode: SortMode): Thread[] {
 export function ThreadRail({
   threads, loading, activeId, error, agents, teams = [], teamsLoading,
   onSelect, onCreate, onRetry, onRename, onPin, onBranch, onDelete,
-  selectedAgentId, onSelectAgent, onOpenTeam, className, embedded,
+  selectedAgentId, onSelectAgent, onOpenTeam, className, embedded, width,
 }: Props) {
   const [query, setQuery] = useState("");
   const [tab, setTab] = useState<RailTab>("expert");
@@ -205,6 +207,7 @@ export function ThreadRail({
     <aside
       className={`${styles.rail} ${embedded ? styles.mobileRail : ""} ${className ?? ""}`}
       aria-label="会话列表"
+      style={!embedded && width ? { width, flexBasis: width } : undefined}
     >
       <div className={styles.searchRow}>
         <input

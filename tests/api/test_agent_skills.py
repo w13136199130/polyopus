@@ -1,4 +1,4 @@
-"""Expert skills: config/skills CRUD, publish snapshot and prompt injection."""
+"""Skill packs, expert assembly, publish snapshots and prompt injection."""
 
 # covers: T-EXP-04
 
@@ -44,94 +44,85 @@ def login(client: TestClient) -> None:
     assert response.status_code == 200, response.text
 
 
-def test_skill_crud_and_publish_snapshot(client: TestClient, tmp_path: Path) -> None:
+def test_pack_and_skill_crud(client: TestClient) -> None:
     login(client)
-    agent = client.post("/api/v1/agents", json={"name": "技能专家"}).json()
-    agent_id = agent["agentId"]
+    pack = client.post(
+        "/api/v1/skill-packs", json={"name": "运维技能包", "description": "共用"},
+    )
+    assert pack.status_code == 201, pack.text
+    pack_id = pack.json()["packId"]
+    assert pack.json()["skillCount"] == 0
+    fetched = client.get(f"/api/v1/skill-packs/{pack_id}")
+    assert fetched.status_code == 200
+    assert fetched.json()["name"] == "运维技能包"
 
     created = client.post(
-        f"/api/v1/agents/{agent_id}/skills",
+        f"/api/v1/skill-packs/{pack_id}/skills",
         json={
-            "slug": "log-triage", "name": "日志排查",
-            "description": "排障流程", "content": "先看错误日志，再查最近变更。",
+            "name": "查询天气", "description": "按位置查询天气",
+            "emoji": "🌤️", "content": "## 步骤\n\n1. 查询天气\n",
         },
     )
     assert created.status_code == 201, created.text
-    assert created.json()["enabled"] is True
+    skill_id = created.json()["skillId"]
+    assert created.json()["path"] == "/skills/查询天气/SKILL.md"
 
-    listing = client.get(f"/api/v1/agents/{agent_id}/skills")
-    assert listing.status_code == 200
-    assert listing.json()["items"][0]["slug"] == "log-triage"
-
-    catalog = client.get("/api/v1/skills")
-    assert catalog.status_code == 200
-    item = catalog.json()["items"][0]
-    assert item["agentId"] == agent_id
-    assert item["agentName"] == "技能专家"
-    assert item["slug"] == "log-triage"
-    one = client.get(f"/api/v1/agents/{agent_id}/skills/log-triage")
-    assert one.json()["content"].startswith("先看错误日志")
+    listing = client.get(f"/api/v1/skill-packs/{pack_id}/skills")
+    assert listing.json()["items"][0]["name"] == "查询天气"
+    assert client.get("/api/v1/skill-packs").json()["items"][0]["skillCount"] == 1
 
     updated = client.put(
-        f"/api/v1/agents/{agent_id}/skills/log-triage",
-        json={"name": "日志排查 v2", "content": "先备份，再看日志。"},
+        f"/api/v1/skill-packs/{pack_id}/skills/{skill_id}",
+        json={"name": "天气查询", "content": "## 步骤\n\n2. 输出表格\n"},
     )
     assert updated.status_code == 200
-    assert updated.json()["name"] == "日志排查 v2"
-
-    disabled = client.patch(
-        f"/api/v1/agents/{agent_id}/skills/log-triage",
-        json={"enabled": False},
-    )
-    assert disabled.status_code == 200
-    assert disabled.json()["enabled"] is False
-
-    published = client.post(f"/api/v1/agents/{agent_id}/publish")
-    assert published.status_code == 200
-    snapshot = client.get(f"/api/v1/agents/{agent_id}/versions/1").json()
-    assert snapshot["files"]["skills/log-triage/SKILL.md"] == "先备份，再看日志。"
-    assert "日志排查 v2" in snapshot["files"]["skills/log-triage/manifest.json"]
-
-    root = tmp_path / "workspace" / "tenants" / "default" / "agents" / agent_id
-    assert (root / "config" / "skills" / "log-triage" / "SKILL.md").is_file()
-    assert (root / "versions" / "v1" / "skills" / "log-triage" / "SKILL.md").is_file()
+    assert updated.json()["name"] == "天气查询"
+    assert "输出表格" in client.get(
+        f"/api/v1/skill-packs/{pack_id}/skills/{skill_id}"
+    ).json()["content"]
 
     assert client.delete(
-        f"/api/v1/agents/{agent_id}/skills/log-triage"
+        f"/api/v1/skill-packs/{pack_id}/skills/{skill_id}"
     ).status_code == 200
     assert client.get(
-        f"/api/v1/agents/{agent_id}/skills/log-triage"
+        f"/api/v1/skill-packs/{pack_id}/skills/{skill_id}"
     ).status_code == 404
-    assert client.post(
-        f"/api/v1/agents/{agent_id}/rollback", json={"version": 1},
-    ).status_code == 200
-    restored = client.get(f"/api/v1/agents/{agent_id}/skills/log-triage")
-    assert restored.status_code == 200
-    assert restored.json()["content"] == "先备份，再看日志。"
+    assert client.delete(f"/api/v1/skill-packs/{pack_id}").status_code == 200
+    assert client.get(f"/api/v1/skill-packs/{pack_id}").status_code == 404
 
 
-def test_skills_are_injected_and_respect_publish_pins(
+def test_expert_assembly_survives_publish_and_injects_prompt(
     client: TestClient, tmp_path: Path,
 ) -> None:
     from polyopus.domains.conversations import context
     from polyopus.domains.conversations import service as conversations
 
     login(client)
-    agent = client.post("/api/v1/agents", json={"name": "注入专家"}).json()
+    pack = client.post("/api/v1/skill-packs", json={"name": "共享包"}).json()
+    pack_id = pack["packId"]
+    skill = client.post(
+        f"/api/v1/skill-packs/{pack_id}/skills",
+        json={"name": "发布手册", "emoji": "🚀", "content": "发布前先跑回归测试。"},
+    ).json()
+    skill_id = skill["skillId"]
+
+    agent = client.post("/api/v1/agents", json={"name": "装配专家"}).json()
     agent_id = agent["agentId"]
-    assert client.post(
-        f"/api/v1/agents/{agent_id}/skills",
-        json={
-            "slug": "runbook", "name": "发布手册",
-            "content": "发布前先跑回归测试。",
-        },
-    ).status_code == 201
+    bound = client.put(
+        f"/api/v1/agents/{agent_id}/skills", json={"skillIds": [skill_id]},
+    )
+    assert bound.status_code == 200, bound.text
+    assert bound.json()["items"][0]["name"] == "发布手册"
+
     assert client.post(f"/api/v1/agents/{agent_id}/publish").status_code == 200
+    snapshot = client.get(f"/api/v1/agents/{agent_id}/versions/1").json()
+    assert snapshot["files"][f"skills/{skill_id}/SKILL.md"] == "发布前先跑回归测试。"
+    assert "发布手册" in snapshot["files"][f"skills/{skill_id}/manifest.json"]
 
     with m.connect(tmp_path / "app.db") as conn:
         thread = conversations.create_thread(
             conn, tenant_id="default", owner_id="us_test",
-            title="技能会话", agent_id=agent_id,
+            title="装配会话", agent_id=agent_id,
         )
         ctx = context.agent_context(
             conn, tenant_id="default", thread_id=thread.thread_id,
@@ -139,42 +130,4 @@ def test_skills_are_injected_and_respect_publish_pins(
         )
     assert "## Skills" in ctx.system_prompt
     assert "发布前先跑回归测试。" in ctx.system_prompt
-
-    # Disabling the draft must not affect a thread pinned to v1.
-    client.patch(
-        f"/api/v1/agents/{agent_id}/skills/runbook", json={"enabled": False},
-    )
-    with m.connect(tmp_path / "app.db") as conn:
-        pinned = conversations.create_thread(
-            conn, tenant_id="default", owner_id="us_test",
-            title="固定 v1", agent_id=agent_id,
-        )
-        pinned_ctx = context.agent_context(
-            conn, tenant_id="default", thread_id=pinned.thread_id,
-            workspace_root=tmp_path / "workspace",
-        )
-    assert "发布前先跑回归测试。" in pinned_ctx.system_prompt
-
-    # A draft expert (version 0) sees the disabled manifest and skips the skill.
-    draft_agent = client.post("/api/v1/agents", json={"name": "草稿技能专家"}).json()
-    draft_id = draft_agent["agentId"]
-    assert client.post(
-        f"/api/v1/agents/{draft_id}/skills",
-        json={
-            "slug": "runbook", "name": "发布手册",
-            "content": "发布前先跑回归测试。",
-        },
-    ).status_code == 201
-    client.patch(
-        f"/api/v1/agents/{draft_id}/skills/runbook", json={"enabled": False},
-    )
-    with m.connect(tmp_path / "app.db") as conn:
-        draft = conversations.create_thread(
-            conn, tenant_id="default", owner_id="us_test",
-            title="草稿", agent_id=draft_id,
-        )
-        draft_ctx = context.agent_context(
-            conn, tenant_id="default", thread_id=draft.thread_id,
-            workspace_root=tmp_path / "workspace",
-        )
-    assert "发布前先跑回归测试。" not in draft_ctx.system_prompt
+    assert "🚀" not in ctx.system_prompt

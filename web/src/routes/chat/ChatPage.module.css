@@ -184,3 +184,69 @@
   outline: 2px solid var(--primary);
   outline-offset: -2px;
 }
+
+/* Conversation rail resize handle (left of the chat column). */
+.railResizer {
+  width: 6px;
+  flex: none;
+  cursor: col-resize;
+  position: relative;
+  background: transparent;
+}
+
+.railResizer::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 2px;
+  width: 2px;
+  border-radius: 2px;
+  background: transparent;
+  transition: background 0.12s ease;
+}
+
+.railResizer:hover::after,
+.railResizing::after {
+  background: var(--primary);
+}
+
+.railResizer:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+
+@media (max-width: 960px) {
+  .railResizer { display: none; }
+}
+
+/* Workspace side panel resize handle (between chat and workspace). */
+.workspaceResizer {
+  width: 6px;
+  flex: none;
+  cursor: col-resize;
+  position: relative;
+  background: transparent;
+}
+
+.workspaceResizer::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 2px;
+  width: 2px;
+  border-radius: 2px;
+  background: transparent;
+  transition: background 0.12s ease;
+}
+
+.workspaceResizer:hover::after,
+.workspaceResizing::after {
+  background: var(--primary);
+}
+
+.workspaceResizer:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}

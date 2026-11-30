@@ -246,15 +246,16 @@ def publish_agent(
                  "AND agent_id = ? ORDER BY name", (tenant_id, agent_id),
              ).fetchall()}
     if workspace_root is not None:
-        from polyopus.domains.agents import skills as agent_skills
+        from polyopus.domains.skills import service as skill_service
 
         on_disk = agent_workspace.read_draft_files(
             workspace_root, tenant_id=tenant_id, agent_id=agent_id,
         )
         if on_disk is not None:
             files = on_disk
-        files.update(agent_skills.read_skill_files(
-            workspace_root, tenant_id=tenant_id, agent_id=agent_id,
+        files.update(skill_service.binding_files(
+            conn, tenant_id=tenant_id, agent_id=agent_id,
+            workspace_root=workspace_root,
         ))
     next_version = int(row["published_version"] or 0) + 1
     now = _now()

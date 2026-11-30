@@ -332,49 +332,132 @@ class AgentFileRename(BaseModel):
     model_config = ConfigDict(extra="forbid")
     to: str
 
-class AgentSkill(BaseModel):
+class SkillPack(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    slug: str
+    packId: str
     name: str
     description: str
-    enabled: bool
+    shared: bool
+    ownerName: str
+    skillCount: int
+    createdAt: datetime
     updatedAt: datetime
-    content: str | None = None
 
-class AgentSkillList(BaseModel):
+class SkillPackList(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    items: list[AgentSkill]
+    items: list[SkillPack]
 
-class SkillCatalogItem(BaseModel):
+class SkillPackCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    slug: str
-    name: str
-    description: str
-    enabled: bool
-    updatedAt: datetime
-    agentId: str
-    agentName: str
-
-class SkillCatalog(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    items: list[SkillCatalogItem]
-
-class AgentSkillCreate(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    slug: str
     name: str
     description: str | None = None
-    content: str
+    shared: bool | None = None
 
-class AgentSkillUpdate(BaseModel):
+class SkillPackPatch(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str | None = None
     description: str | None = None
+    shared: bool | None = None
+
+class Skill(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    skillId: str
+    packId: str
+    packName: str
+    name: str
+    description: str
+    emoji: str
+    updatedAt: datetime
+    path: str
     content: str | None = None
 
-class AgentSkillToggle(BaseModel):
+class SkillList(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    items: list[Skill]
+
+class SkillCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str
+    description: str | None = None
+    emoji: str | None = None
+    content: str
+
+class SkillPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str | None = None
+    description: str | None = None
+    emoji: str | None = None
+    content: str | None = None
+
+class AgentSkillBinding(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    skillId: str
+    packId: str
+    packName: str
+    name: str
+    description: str
+    emoji: str
+    path: str
     enabled: bool
+
+class AgentSkillBindingList(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    items: list[AgentSkillBinding]
+
+class AgentSkillBindingPut(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    skillIds: list[str]
+
+class WorkspaceEntry(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str
+    path: str
+    type: Literal["file", "dir"]
+    size: int
+    modified: datetime
+    children: list[dict[str, Any]] | None = None
+
+class WorkspaceTree(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    root: str
+    path: str
+    items: list[WorkspaceEntry]
+    truncated: bool
+
+class WorkspaceFile(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    path: str
+    content: str
+    size: int
+
+class WorkspaceFileWrite(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    scope: str | None = None
+    path: str
+    content: str
+
+class WorkspaceUploadBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str
+    contentBase64: str
+    contentType: str | None = None
+    scope: str | None = None
+
+class WorkspaceUpload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str
+    path: str
+    size: int
+    contentType: str
+
+class WorkspaceDeleteResult(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    ok: bool
+    path: str
+
+class WorkspaceTidyResult(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    moved: list[dict[str, Any]]
 
 class AgentVersion(BaseModel):
     model_config = ConfigDict(extra="forbid")

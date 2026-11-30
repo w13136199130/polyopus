@@ -973,7 +973,7 @@
     "/skills": {
       "get": {
         "operationId": "listSkills",
-        "summary": "List all expert skills for the tenant",
+        "summary": "List all skills in the tenant",
         "tags": [
           "skills"
         ],
@@ -983,7 +983,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SkillCatalog"
+                  "$ref": "#/components/schemas/SkillList"
                 }
               }
             }
@@ -1009,12 +1009,12 @@
         }
       }
     },
-    "/agents/{agentId}/skills": {
+    "/skill-packs": {
       "get": {
-        "operationId": "listAgentSkills",
-        "summary": "List expert skills",
+        "operationId": "listSkillPacks",
+        "summary": "List reusable skill packs",
         "tags": [
-          "agents"
+          "skills"
         ],
         "responses": {
           "200": {
@@ -1022,7 +1022,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AgentSkillList"
+                  "$ref": "#/components/schemas/SkillPackList"
                 }
               }
             }
@@ -1045,23 +1045,13 @@
           "422": {
             "$ref": "#/components/responses/Unprocessable"
           }
-        },
-        "parameters": [
-          {
-            "name": "agentId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ]
+        }
       },
       "post": {
-        "operationId": "createAgentSkill",
-        "summary": "Create an expert skill",
+        "operationId": "createSkillPack",
+        "summary": "Create a skill pack",
         "tags": [
-          "agents"
+          "skills"
         ],
         "responses": {
           "200": {
@@ -1069,7 +1059,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AgentSkill"
+                  "$ref": "#/components/schemas/SkillPack"
                 }
               }
             }
@@ -1093,34 +1083,24 @@
             "$ref": "#/components/responses/Unprocessable"
           }
         },
-        "parameters": [
-          {
-            "name": "agentId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/AgentSkillCreate"
+                "$ref": "#/components/schemas/SkillPackCreate"
               }
             }
           }
         }
       }
     },
-    "/agents/{agentId}/skills/{slug}": {
+    "/skill-packs/{packId}": {
       "get": {
-        "operationId": "getAgentSkill",
-        "summary": "Read one skill",
+        "operationId": "getSkillPack",
+        "summary": "Read a skill pack",
         "tags": [
-          "agents"
+          "skills"
         ],
         "responses": {
           "200": {
@@ -1128,7 +1108,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AgentSkill"
+                  "$ref": "#/components/schemas/SkillPack"
                 }
               }
             }
@@ -1154,15 +1134,7 @@
         },
         "parameters": [
           {
-            "name": "agentId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "slug",
+            "name": "packId",
             "in": "path",
             "required": true,
             "schema": {
@@ -1171,76 +1143,11 @@
           }
         ]
       },
-      "put": {
-        "operationId": "updateAgentSkill",
-        "summary": "Update a skill",
-        "tags": [
-          "agents"
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AgentSkill"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/BadRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "409": {
-            "$ref": "#/components/responses/Conflict"
-          },
-          "422": {
-            "$ref": "#/components/responses/Unprocessable"
-          }
-        },
-        "parameters": [
-          {
-            "name": "agentId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "slug",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/AgentSkillUpdate"
-              }
-            }
-          }
-        }
-      },
       "patch": {
-        "operationId": "toggleAgentSkill",
-        "summary": "Enable/disable a skill",
+        "operationId": "updateSkillPack",
+        "summary": "Edit a skill pack",
         "tags": [
-          "agents"
+          "skills"
         ],
         "responses": {
           "200": {
@@ -1248,7 +1155,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AgentSkill"
+                  "$ref": "#/components/schemas/SkillPack"
                 }
               }
             }
@@ -1274,15 +1181,7 @@
         },
         "parameters": [
           {
-            "name": "agentId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "slug",
+            "name": "packId",
             "in": "path",
             "required": true,
             "schema": {
@@ -1295,17 +1194,17 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/AgentSkillToggle"
+                "$ref": "#/components/schemas/SkillPackPatch"
               }
             }
           }
         }
       },
       "delete": {
-        "operationId": "deleteAgentSkill",
-        "summary": "Delete a skill",
+        "operationId": "deleteSkillPack",
+        "summary": "Delete a skill pack",
         "tags": [
-          "agents"
+          "skills"
         ],
         "responses": {
           "200": {
@@ -1339,7 +1238,162 @@
         },
         "parameters": [
           {
-            "name": "agentId",
+            "name": "packId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/skill-packs/{packId}/skills": {
+      "get": {
+        "operationId": "listPackSkills",
+        "summary": "List skills in a pack",
+        "tags": [
+          "skills"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "packId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "createPackSkill",
+        "summary": "Create a skill",
+        "tags": [
+          "skills"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Skill"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "packId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SkillCreate"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/skill-packs/{packId}/skills/{skillId}": {
+      "get": {
+        "operationId": "getPackSkill",
+        "summary": "Read a skill",
+        "tags": [
+          "skills"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Skill"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "packId",
             "in": "path",
             "required": true,
             "schema": {
@@ -1347,9 +1401,549 @@
             }
           },
           {
-            "name": "slug",
+            "name": "skillId",
             "in": "path",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "put": {
+        "operationId": "updatePackSkill",
+        "summary": "Update a skill",
+        "tags": [
+          "skills"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Skill"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "packId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "skillId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SkillPatch"
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deletePackSkill",
+        "summary": "Delete a skill",
+        "tags": [
+          "skills"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "packId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "skillId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/agents/{agentId}/skills": {
+      "get": {
+        "operationId": "listAgentSkills",
+        "summary": "List assembled skills",
+        "tags": [
+          "agents"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentSkillBindingList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "put": {
+        "operationId": "setAgentSkills",
+        "summary": "Replace assembled skills",
+        "tags": [
+          "agents"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentSkillBindingList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentSkillBindingPut"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/workspace/tree": {
+      "get": {
+        "operationId": "workspaceTree",
+        "summary": "Scoped workspace tree",
+        "tags": [
+          "workspace"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceTree"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/workspace/file": {
+      "get": {
+        "operationId": "workspaceFile",
+        "summary": "Read a scoped text file",
+        "tags": [
+          "workspace"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceFile"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "put": {
+        "operationId": "workspaceWriteFile",
+        "summary": "Save a scoped text file",
+        "tags": [
+          "workspace"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceFile"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkspaceFileWrite"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/workspace/uploads": {
+      "post": {
+        "operationId": "workspaceUpload",
+        "summary": "Upload an attachment",
+        "tags": [
+          "workspace"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceUpload"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkspaceUploadBody"
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "workspaceDeleteUpload",
+        "summary": "Delete an uploaded file",
+        "tags": [
+          "workspace"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceDeleteResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/workspace/tidy-root": {
+      "post": {
+        "operationId": "workspaceTidyRoot",
+        "summary": "Move loose root files to outputs",
+        "tags": [
+          "workspace"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceTidyResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -12962,11 +13556,11 @@
           "to"
         ]
       },
-      "AgentSkill": {
+      "SkillPack": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "slug": {
+          "packId": {
             "type": "string"
           },
           "name": {
@@ -12975,33 +13569,43 @@
           "description": {
             "type": "string"
           },
-          "enabled": {
+          "shared": {
             "type": "boolean"
+          },
+          "ownerName": {
+            "type": "string"
+          },
+          "skillCount": {
+            "type": "integer"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
           },
           "updatedAt": {
             "type": "string",
             "format": "date-time"
-          },
-          "content": {
-            "type": "string"
           }
         },
         "required": [
-          "slug",
+          "packId",
           "name",
           "description",
-          "enabled",
+          "shared",
+          "ownerName",
+          "skillCount",
+          "createdAt",
           "updatedAt"
         ]
       },
-      "AgentSkillList": {
+      "SkillPackList": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
           "items": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/AgentSkill"
+              "$ref": "#/components/schemas/SkillPack"
             }
           }
         },
@@ -13009,11 +13613,50 @@
           "items"
         ]
       },
-      "SkillCatalogItem": {
+      "SkillPackCreate": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "slug": {
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "shared": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "SkillPackPatch": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "shared": {
+            "type": "boolean"
+          }
+        }
+      },
+      "Skill": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "skillId": {
+            "type": "string"
+          },
+          "packId": {
+            "type": "string"
+          },
+          "packName": {
             "type": "string"
           },
           "name": {
@@ -13022,57 +13665,14 @@
           "description": {
             "type": "string"
           },
-          "enabled": {
-            "type": "boolean"
+          "emoji": {
+            "type": "string"
           },
           "updatedAt": {
             "type": "string",
             "format": "date-time"
           },
-          "agentId": {
-            "type": "string",
-            "x-id-prefix": "ag"
-          },
-          "agentName": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "slug",
-          "name",
-          "description",
-          "enabled",
-          "updatedAt",
-          "agentId",
-          "agentName"
-        ]
-      },
-      "SkillCatalog": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-          "items": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/SkillCatalogItem"
-            }
-          }
-        },
-        "required": [
-          "items"
-        ]
-      },
-      "AgentSkillCreate": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-          "slug": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          },
-          "description": {
+          "path": {
             "type": "string"
           },
           "content": {
@@ -13080,12 +13680,54 @@
           }
         },
         "required": [
-          "slug",
+          "skillId",
+          "packId",
+          "packName",
+          "name",
+          "description",
+          "emoji",
+          "updatedAt",
+          "path"
+        ]
+      },
+      "SkillList": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Skill"
+            }
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "SkillCreate": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "emoji": {
+            "type": "string"
+          },
+          "content": {
+            "type": "string"
+          }
+        },
+        "required": [
           "name",
           "content"
         ]
       },
-      "AgentSkillUpdate": {
+      "SkillPatch": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
@@ -13093,6 +13735,9 @@
             "type": "string"
           },
           "description": {
+            "type": "string"
+          },
+          "emoji": {
             "type": "string"
           },
           "content": {
@@ -13100,16 +13745,258 @@
           }
         }
       },
-      "AgentSkillToggle": {
+      "AgentSkillBinding": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "skillId": {
+            "type": "string"
+          },
+          "packId": {
+            "type": "string"
+          },
+          "packName": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "emoji": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
           "enabled": {
             "type": "boolean"
           }
         },
         "required": [
+          "skillId",
+          "packId",
+          "packName",
+          "name",
+          "description",
+          "emoji",
+          "path",
           "enabled"
+        ]
+      },
+      "AgentSkillBindingList": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentSkillBinding"
+            }
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "AgentSkillBindingPut": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "skillIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "skillIds"
+        ]
+      },
+      "WorkspaceEntry": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "file",
+              "dir"
+            ]
+          },
+          "size": {
+            "type": "integer"
+          },
+          "modified": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "children": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          }
+        },
+        "required": [
+          "name",
+          "path",
+          "type",
+          "size",
+          "modified"
+        ]
+      },
+      "WorkspaceTree": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "root": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkspaceEntry"
+            }
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "root",
+          "path",
+          "items",
+          "truncated"
+        ]
+      },
+      "WorkspaceFile": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "content": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "path",
+          "content",
+          "size"
+        ]
+      },
+      "WorkspaceFileWrite": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "scope": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "content": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "content"
+        ]
+      },
+      "WorkspaceUploadBody": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "contentBase64": {
+            "type": "string"
+          },
+          "contentType": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "contentBase64"
+        ]
+      },
+      "WorkspaceUpload": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer"
+          },
+          "contentType": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "path",
+          "size",
+          "contentType"
+        ]
+      },
+      "WorkspaceDeleteResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "path"
+        ]
+      },
+      "WorkspaceTidyResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "moved": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          }
+        },
+        "required": [
+          "moved"
         ]
       },
       "AgentVersion": {

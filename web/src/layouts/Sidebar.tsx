@@ -39,28 +39,50 @@ function NavButton({
   const title = collapsed
     ? `${item.label}${item.soon ? "（规划中）" : ""}`
     : undefined;
+  const chatRailToggle = item.path === "/chat" && active && !collapsed;
   return (
-    <Link
-      to={navHref(item)}
-      title={title}
-      className={`${styles.item} ${active ? styles.active : ""}`}
-      aria-current={active ? "page" : undefined}
-    >
-      <svg className={styles.icon} viewBox="0 0 24 24" aria-hidden="true">
-        <path d={icons[item.icon as IconName]} />
-      </svg>
-      <span className={styles.label}>{item.label}</span>
-      {item.soon ? <span className={styles.soon}>规划中</span> : null}
-      {badge ? (
-        <span
-          className={styles.badge}
-          data-testid="nav-badge"
-          aria-label={`${badge} 条待决定`}
+    <div className={styles.navRow}>
+      <Link
+        to={navHref(item)}
+        title={title}
+        className={`${styles.item} ${active ? styles.active : ""} ${
+          chatRailToggle ? styles.itemWithToggle : ""
+        }`}
+        aria-current={active ? "page" : undefined}
+      >
+        <svg className={styles.icon} viewBox="0 0 24 24" aria-hidden="true">
+          <path d={icons[item.icon as IconName]} />
+        </svg>
+        <span className={styles.label}>{item.label}</span>
+        {item.soon ? <span className={styles.soon}>规划中</span> : null}
+        {badge ? (
+          <span
+            className={styles.badge}
+            data-testid="nav-badge"
+            aria-label={`${badge} 条待决定`}
+          >
+            {badge > 99 ? "99+" : badge}
+          </span>
+        ) : null}
+      </Link>
+      {chatRailToggle ? (
+        <button
+          type="button"
+          className={styles.chatRailToggle}
+          data-testid="nav-chat-rail-toggle"
+          title="展开 / 收起会话列表"
+          aria-label="展开或收起会话列表"
+          onClick={() => window.dispatchEvent(
+            new CustomEvent("poly:toggle-chat-rail"),
+          )}
         >
-          {badge > 99 ? "99+" : badge}
-        </span>
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="3" y="4" width="18" height="16" rx="2" />
+            <path d="M9 4v16" />
+          </svg>
+        </button>
       ) : null}
-    </Link>
+    </div>
   );
 }
 

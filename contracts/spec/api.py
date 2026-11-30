@@ -35,7 +35,7 @@ class Param:
 
 @dataclass(frozen=True)
 class Op:
-    method: Literal["GET", "POST", "PATCH", "DELETE"]
+    method: Literal["GET", "POST", "PUT", "PATCH", "DELETE"]
     path: str
     op_id: str
     summary: str
@@ -197,28 +197,65 @@ MODELS: tuple[Model, ...] = (
     Model("AgentFileList", (f("agentId", "ref:ag"), f("items", "arr:obj:AgentFile"))),
     Model("AgentFileWrite", (f("content", "str"),)),
     Model("AgentFileRename", (f("to", "str"),)),
-    Model("AgentSkill", (
-        f("slug", "str"), f("name", "str"), f("description", "str"),
-        f("enabled", "bool"), f("updatedAt", "ts"),
-        f("content", "str", required=False),
+    Model("SkillPack", (
+        f("packId", "str"), f("name", "str"), f("description", "str"),
+        f("shared", "bool"), f("ownerName", "str"), f("skillCount", "int"),
+        f("createdAt", "ts"), f("updatedAt", "ts"),
     )),
-    Model("AgentSkillList", (f("items", "arr:obj:AgentSkill"),)),
-    Model("SkillCatalogItem", (
-        f("slug", "str"), f("name", "str"), f("description", "str"),
-        f("enabled", "bool"), f("updatedAt", "ts"),
-        f("agentId", "ref:ag"), f("agentName", "str"),
+    Model("SkillPackList", (f("items", "arr:obj:SkillPack"),)),
+    Model("SkillPackCreate", (
+        f("name", "str"), f("description", "str", required=False),
+        f("shared", "bool", required=False),
     )),
-    Model("SkillCatalog", (f("items", "arr:obj:SkillCatalogItem"),)),
-    Model("AgentSkillCreate", (
-        f("slug", "str"), f("name", "str"),
-        f("description", "str", required=False), f("content", "str"),
+    Model("SkillPackPatch", (
+        f("name", "str", required=False), f("description", "str", required=False),
+        f("shared", "bool", required=False),
     )),
-    Model("AgentSkillUpdate", (
-        f("name", "str", required=False),
-        f("description", "str", required=False),
-        f("content", "str", required=False),
+    Model("Skill", (
+        f("skillId", "str"), f("packId", "str"), f("packName", "str"),
+        f("name", "str"),
+        f("description", "str"), f("emoji", "str"), f("updatedAt", "ts"),
+        f("path", "str"), f("content", "str", required=False),
     )),
-    Model("AgentSkillToggle", (f("enabled", "bool"),)),
+    Model("SkillList", (f("items", "arr:obj:Skill"),)),
+    Model("SkillCreate", (
+        f("name", "str"), f("description", "str", required=False),
+        f("emoji", "str", required=False), f("content", "str"),
+    )),
+    Model("SkillPatch", (
+        f("name", "str", required=False), f("description", "str", required=False),
+        f("emoji", "str", required=False), f("content", "str", required=False),
+    )),
+    Model("AgentSkillBinding", (
+        f("skillId", "str"), f("packId", "str"), f("packName", "str"),
+        f("name", "str"), f("description", "str"), f("emoji", "str"),
+        f("path", "str"), f("enabled", "bool"),
+    )),
+    Model("AgentSkillBindingList", (f("items", "arr:obj:AgentSkillBinding"),)),
+    Model("AgentSkillBindingPut", (f("skillIds", "arr:str"),)),
+    Model("WorkspaceEntry", (
+        f("name", "str"), f("path", "str"), f("type", "enum:file|dir"),
+        f("size", "int"), f("modified", "ts"),
+        f("children", "arr:json", required=False),
+    )),
+    Model("WorkspaceTree", (
+        f("root", "str"), f("path", "str"),
+        f("items", "arr:obj:WorkspaceEntry"), f("truncated", "bool"),
+    )),
+    Model("WorkspaceFile", (f("path", "str"), f("content", "str"), f("size", "int"))),
+    Model("WorkspaceFileWrite", (
+        f("scope", "str", required=False), f("path", "str"), f("content", "str"),
+    )),
+    Model("WorkspaceUploadBody", (
+        f("name", "str"), f("contentBase64", "str"),
+        f("contentType", "str", required=False), f("scope", "str", required=False),
+    )),
+    Model("WorkspaceUpload", (
+        f("name", "str"), f("path", "str"), f("size", "int"),
+        f("contentType", "str"),
+    )),
+    Model("WorkspaceDeleteResult", (f("ok", "bool"), f("path", "str"))),
+    Model("WorkspaceTidyResult", (f("moved", "arr:json"),)),
     Model("AgentVersion", (
         f("version", "int"), f("publishedAt", "ts"),
         f("publishedBy", "str", required=False), f("isCurrent", "bool"),
@@ -986,30 +1023,61 @@ OPS: tuple[Op, ...] = (
        "Rename a config file", "agents", "AgentFile",
        params=(Param("agentId", "path", "str", required=True),
                Param("name", "path", "str", required=True)), body="AgentFileRename"),
-    Op("GET", "/skills", "listSkills", "List all expert skills for the tenant",
-       "skills", "SkillCatalog"),
-    Op("GET", "/agents/{agentId}/skills", "listAgentSkills", "List expert skills",
-       "agents", "AgentSkillList",
+    Op("GET", "/skills", "listSkills", "List all skills in the tenant",
+       "skills", "SkillList"),
+    Op("GET", "/skill-packs", "listSkillPacks", "List reusable skill packs",
+       "skills", "SkillPackList"),
+    Op("POST", "/skill-packs", "createSkillPack", "Create a skill pack",
+       "skills", "SkillPack", body="SkillPackCreate"),
+    Op("GET", "/skill-packs/{packId}", "getSkillPack", "Read a skill pack",
+       "skills", "SkillPack",
+       params=(Param("packId", "path", "str", required=True),)),
+    Op("PATCH", "/skill-packs/{packId}", "updateSkillPack", "Edit a skill pack",
+       "skills", "SkillPack", body="SkillPackPatch",
+       params=(Param("packId", "path", "str", required=True),)),
+    Op("DELETE", "/skill-packs/{packId}", "deleteSkillPack", "Delete a skill pack",
+       "skills", "Ok",
+       params=(Param("packId", "path", "str", required=True),)),
+    Op("GET", "/skill-packs/{packId}/skills", "listPackSkills", "List skills in a pack",
+       "skills", "SkillList",
+       params=(Param("packId", "path", "str", required=True),)),
+    Op("POST", "/skill-packs/{packId}/skills", "createPackSkill", "Create a skill",
+       "skills", "Skill", body="SkillCreate",
+       params=(Param("packId", "path", "str", required=True),)),
+    Op("GET", "/skill-packs/{packId}/skills/{skillId}", "getPackSkill", "Read a skill",
+       "skills", "Skill",
+       params=(Param("packId", "path", "str", required=True),
+               Param("skillId", "path", "str", required=True))),
+    Op("PUT", "/skill-packs/{packId}/skills/{skillId}", "updatePackSkill", "Update a skill",
+       "skills", "Skill", body="SkillPatch",
+       params=(Param("packId", "path", "str", required=True),
+               Param("skillId", "path", "str", required=True))),
+    Op("DELETE", "/skill-packs/{packId}/skills/{skillId}", "deletePackSkill", "Delete a skill",
+       "skills", "Ok",
+       params=(Param("packId", "path", "str", required=True),
+               Param("skillId", "path", "str", required=True))),
+    Op("GET", "/agents/{agentId}/skills", "listAgentSkills", "List assembled skills",
+       "agents", "AgentSkillBindingList",
        params=(Param("agentId", "path", "str", required=True),)),
-    Op("POST", "/agents/{agentId}/skills", "createAgentSkill", "Create an expert skill",
-       "agents", "AgentSkill", body="AgentSkillCreate",
+    Op("PUT", "/agents/{agentId}/skills", "setAgentSkills", "Replace assembled skills",
+       "agents", "AgentSkillBindingList", body="AgentSkillBindingPut",
        params=(Param("agentId", "path", "str", required=True),)),
-    Op("GET", "/agents/{agentId}/skills/{slug}", "getAgentSkill", "Read one skill",
-       "agents", "AgentSkill",
-       params=(Param("agentId", "path", "str", required=True),
-               Param("slug", "path", "str", required=True))),
-    Op("PUT", "/agents/{agentId}/skills/{slug}", "updateAgentSkill", "Update a skill",
-       "agents", "AgentSkill", body="AgentSkillUpdate",
-       params=(Param("agentId", "path", "str", required=True),
-               Param("slug", "path", "str", required=True))),
-    Op("PATCH", "/agents/{agentId}/skills/{slug}", "toggleAgentSkill", "Enable/disable a skill",
-       "agents", "AgentSkill", body="AgentSkillToggle",
-       params=(Param("agentId", "path", "str", required=True),
-               Param("slug", "path", "str", required=True))),
-    Op("DELETE", "/agents/{agentId}/skills/{slug}", "deleteAgentSkill", "Delete a skill",
-       "agents", "Ok",
-       params=(Param("agentId", "path", "str", required=True),
-               Param("slug", "path", "str", required=True))),
+    Op("GET", "/workspace/tree", "workspaceTree", "Scoped workspace tree", "workspace",
+       "WorkspaceTree",
+       params=(Param("scope", "query", "str"), Param("path", "query", "str"))),
+    Op("GET", "/workspace/file", "workspaceFile", "Read a scoped text file", "workspace",
+       "WorkspaceFile",
+       params=(Param("scope", "query", "str"), Param("path", "query", "str"))),
+    Op("PUT", "/workspace/file", "workspaceWriteFile", "Save a scoped text file",
+       "workspace", "WorkspaceFile", body="WorkspaceFileWrite"),
+    Op("POST", "/workspace/uploads", "workspaceUpload", "Upload an attachment",
+       "workspace", "WorkspaceUpload", body="WorkspaceUploadBody"),
+    Op("DELETE", "/workspace/uploads", "workspaceDeleteUpload", "Delete an uploaded file",
+       "workspace", "WorkspaceDeleteResult",
+       params=(Param("scope", "query", "str"), Param("path", "query", "str"))),
+    Op("POST", "/workspace/tidy-root", "workspaceTidyRoot", "Move loose root files to outputs",
+       "workspace", "WorkspaceTidyResult",
+       params=(Param("scope", "query", "str"),)),
     Op("GET", "/agents/{agentId}/versions", "listAgentVersions", "List published versions",
        "agents", "AgentVersionList",
        params=(Param("agentId", "path", "str", required=True),)),
@@ -1622,7 +1690,7 @@ def assert_valid_name(name: str, where: str) -> None:
 
 
 def validate_spec() -> None:
-    assert len(MODELS) == 250, len(MODELS)
+    assert len(MODELS) == 262, len(MODELS)
     names = {m.name for m in MODELS}
     for m in MODELS:
         assert_valid_name(m.name, "model name")

@@ -53,16 +53,62 @@ import { Dock, type DockTab } from "@/features/chat/components/Dock";
 import { TraceExplorer } from "@/features/chat/components/TraceExplorer";
 import { MessageList } from "@/features/chat/components/MessageList";
 import { ThreadRail } from "@/features/chat/components/ThreadRail";
+import { WorkspacePage } from "@/routes/workspace/WorkspacePage";
 import styles from "./ChatPage.module.css";
 
 const DOCK_KEY = "poly:chat-dock";
 const DOCK_TAB_KEY = "poly:chat-dock-tab";
 const DOCK_WIDTH_KEY = "poly:chat-dock-width";
+const RAIL_OPEN_KEY = "poly:chat-rail-open";
+const RAIL_WIDTH_KEY = "poly:chat-rail-width";
+const WORKSPACE_WIDTH_KEY = "poly:chat-workspace-width";
 const DOCK_MIN = 320;
 const DOCK_MAX = 760;
+const RAIL_MIN = 240;
+const RAIL_MAX = 420;
+const WORKSPACE_MIN = 420;
+const WORKSPACE_MAX = 760;
+/** App sidebar + minimum readable chat column + breathing room. */
+const APP_SIDEBAR = 232;
+const CHAT_MIN = 320;
+const LAYOUT_GAP = 32;
 
-function maxDockWidth(): number {
-  return Math.max(DOCK_MIN, Math.min(DOCK_MAX, window.innerWidth - 800));
+function maxDockWidth(railWidth: number, railOpen: boolean): number {
+  const rail = railOpen ? railWidth : 0;
+  return Math.max(
+    DOCK_MIN,
+    Math.min(
+      DOCK_MAX,
+      window.innerWidth - APP_SIDEBAR - rail - CHAT_MIN - LAYOUT_GAP,
+    ),
+  );
+}
+
+function maxRailWidth(
+  dockOpen: boolean, dockWidth: number,
+  workspaceOpen = false, workspaceWidth = 0,
+): number {
+  return Math.max(
+    RAIL_MIN,
+    Math.min(
+      RAIL_MAX,
+      window.innerWidth - APP_SIDEBAR
+        - (dockOpen ? dockWidth : 0)
+        - (workspaceOpen ? workspaceWidth : 0)
+        - CHAT_MIN - LAYOUT_GAP,
+    ),
+  );
+}
+
+function maxWorkspaceWidth(railWidth: number, railOpen: boolean): number {
+  return Math.max(
+    WORKSPACE_MIN,
+    Math.min(
+      WORKSPACE_MAX,
+      window.innerWidth - APP_SIDEBAR - (railOpen ? railWidth : 0)
+        - CHAT_MIN - LAYOUT_GAP,
+    ),
+  );
 }
 
 function readDockWidth(): number {
@@ -73,6 +119,28 @@ function readDockWidth(): number {
     /* private mode */
   }
   return 400;
+}
+
+function readRailWidth(): number {
+  try {
+    const raw = Number(localStorage.getItem(RAIL_WIDTH_KEY));
+    if (Number.isFinite(raw) && raw >= RAIL_MIN && raw <= RAIL_MAX) return raw;
+  } catch {
+    /* private mode */
+  }
+  return 280;
+}
+
+function readWorkspaceWidth(): number {
+  try {
+    const raw = Number(localStorage.getItem(WORKSPACE_WIDTH_KEY));
+    if (Number.isFinite(raw) && raw >= WORKSPACE_MIN && raw <= WORKSPACE_MAX) {
+      return raw;
+    }
+  } catch {
+    /* private mode */
+  }
+  return 560;
 }
 
 function readBool(key: string, fallback: boolean): boolean {
@@ -138,9 +206,15 @@ export function ChatPage() {
   const [dockOpen, setDockOpen] = useState(() => readBool(DOCK_KEY, false));
   const [dockWidth, setDockWidth] = useState(readDockWidth);
   const [dockResizing, setDockResizing] = useState(false);
+  const [railOpen, setRailOpen] = useState(() => readBool(RAIL_OPEN_KEY, true));
+  const [railWidth, setRailWidth] = useState(readRailWidth);
+  const [railResizing, setRailResizing] = useState(false);
+  const [workspaceWidth, setWorkspaceWidth] = useState(readWorkspaceWidth);
+  const [workspaceResizing, setWorkspaceResizing] = useState(false);
   const [traceOpen, setTraceOpen] = useState(false);
   const [sessionsOpen, setSessionsOpen] = useState(false);
   const [dockTab, setDockTab] = useState<DockTab>(readTab);
+  const [workspaceOpen, setWorkspaceOpen] = useState(false);
   const [requestedPreview, setRequestedPreview] = useState<{
     path: string; key: number;
   } | null>(null);
@@ -223,18 +297,58 @@ export function ChatPage() {
   }, [dockWidth]);
 
   useEffect(() => {
+    const toggle = () => setRailOpen((open) => !open);
+    window.addEventListener("poly:toggle-chat-rail", toggle);
+    return () => window.removeEventListener("poly:toggle-chat-rail", toggle);
+  }, []);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(RAIL_OPEN_KEY, railOpen ? "1" : "0");
+    } catch {
+      /* ignore */
+    }
+  }, [railOpen]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(RAIL_WIDTH_KEY, String(railWidth));
+    } catch {
+      /* ignore */
+    }
+  }, [railWidth]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(WORKSPACE_WIDTH_KEY, String(workspaceWidth));
+    } catch {
+      /* ignore */
+    }
+  }, [workspaceWidth]);
+
+  useEffect(() => {
     function clamp() {
-      setDockWidth((current) => Math.min(current, maxDockWidth()));
+      setDockWidth((current) => Math.min(
+        current, maxDockWidth(railWidth, railOpen),
+      ));
+      setRailWidth((current) => Math.min(
+        current, maxRailWidth(dockOpen, dockWidth, workspaceOpen, workspaceWidth),
+      ));
+      setWorkspaceWidth((current) => Math.min(
+        current, maxWorkspaceWidth(railWidth, railOpen),
+      ));
     }
     clamp();
     window.addEventListener("resize", clamp);
     return () => window.removeEventListener("resize", clamp);
-  }, []);
+  }, [
+    railWidth, railOpen, dockOpen, dockWidth, workspaceOpen, workspaceWidth,
+  ]);
 
   function beginDockResize(event: ReactPointerEvent<HTMLDivElement>) {
     event.preventDefault();
     setDockResizing(true);
-    const max = maxDockWidth();
+    const max = maxDockWidth(railWidth, railOpen);
     document.body.style.cursor = "col-resize";
     document.body.style.userSelect = "none";
     function move(moveEvent: PointerEvent) {
@@ -255,7 +369,59 @@ export function ChatPage() {
     window.addEventListener("pointerup", stop);
   }
 
-  // auto-dismiss toasts; a click also clears them
+  function beginRailResize(event: ReactPointerEvent<HTMLDivElement>) {
+    event.preventDefault();
+    setRailResizing(true);
+    const startX = event.clientX;
+    const startWidth = railWidth;
+    const max = maxRailWidth(
+      dockOpen, dockWidth, workspaceOpen, workspaceWidth,
+    );
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+    function move(moveEvent: PointerEvent) {
+      const next = Math.max(
+        RAIL_MIN,
+        Math.min(max, startWidth + moveEvent.clientX - startX),
+      );
+      setRailWidth(next);
+    }
+    function stop() {
+      setRailResizing(false);
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", stop);
+    }
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", stop);
+  }
+
+  function beginWorkspaceResize(event: ReactPointerEvent<HTMLDivElement>) {
+    event.preventDefault();
+    setWorkspaceResizing(true);
+    const startX = event.clientX;
+    const startWidth = workspaceWidth;
+    const max = maxWorkspaceWidth(railWidth, railOpen);
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+    function move(moveEvent: PointerEvent) {
+      const next = Math.max(
+        WORKSPACE_MIN,
+        Math.min(max, startWidth + startX - moveEvent.clientX),
+      );
+      setWorkspaceWidth(next);
+    }
+    function stop() {
+      setWorkspaceResizing(false);
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", stop);
+    }
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", stop);
+  }
   useEffect(() => {
     if (!notice) return;
     const timer = window.setTimeout(() => setNotice(null), 4_000);
@@ -613,25 +779,52 @@ export function ChatPage() {
 
   return (
     <div className={styles.root}>
-      <ThreadRail
-        threads={threadsQuery.data?.items}
-        loading={threadsQuery.isLoading}
-        activeId={threadId}
-        error={threadsQuery.isError}
-        agents={agentsQuery.data?.items ?? []}
-        teams={teamsQuery.data?.items ?? []}
-        teamsLoading={teamsQuery.isLoading}
-        selectedAgentId={draftAgent}
-        onSelectAgent={selectDraftAgent}
-        onSelect={(id) => setParams({ threadId: id })}
-        onCreate={handleCreate}
-        onOpenTeam={() => navigate("/agents?tab=team")}
-        onRetry={() => void threadsQuery.refetch()}
-        onRename={openRename}
-        onPin={togglePin}
-        onBranch={handleBranch}
-        onDelete={setDeleteTarget}
-      />
+      {railOpen ? (
+        <ThreadRail
+          width={railWidth}
+          threads={threadsQuery.data?.items}
+          loading={threadsQuery.isLoading}
+          activeId={threadId}
+          error={threadsQuery.isError}
+          agents={agentsQuery.data?.items ?? []}
+          teams={teamsQuery.data?.items ?? []}
+          teamsLoading={teamsQuery.isLoading}
+          selectedAgentId={draftAgent}
+          onSelectAgent={selectDraftAgent}
+          onSelect={(id) => setParams({ threadId: id })}
+          onCreate={handleCreate}
+          onOpenTeam={() => navigate("/agents?tab=team")}
+          onRetry={() => void threadsQuery.refetch()}
+          onRename={openRename}
+          onPin={togglePin}
+          onBranch={handleBranch}
+          onDelete={setDeleteTarget}
+        />
+      ) : null}
+
+      {railOpen ? (
+        <div
+          role="separator"
+          aria-label="调整会话列表宽度"
+          aria-orientation="vertical"
+          tabIndex={0}
+          className={`${styles.railResizer} ${railResizing ? styles.railResizing : ""}`}
+          onPointerDown={beginRailResize}
+          onDoubleClick={() => setRailWidth(280)}
+          onKeyDown={(event) => {
+            if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+            event.preventDefault();
+            const delta = event.key === "ArrowLeft" ? -16 : 16;
+            setRailWidth((current) => Math.max(
+              RAIL_MIN,
+              Math.min(
+                maxRailWidth(dockOpen, dockWidth, workspaceOpen, workspaceWidth),
+                current + delta,
+              ),
+            ));
+          }}
+        />
+      ) : null}
 
       <section className={styles.main}>
         <ChatHeader
@@ -640,7 +833,13 @@ export function ChatPage() {
           modelLabel={session.model || modelLabel}
           mode={mode === "ask" ? "Ask" : mode === "plan" ? "Plan" : "Act"}
           dockOpen={dockOpen}
-          onToggleDock={() => setDockOpen((open) => !open)}
+          onToggleDock={() => {
+            if (!dockOpen) setWorkspaceOpen(false);
+            setDockOpen(!dockOpen);
+          }}
+          railOpen={railOpen}
+          onToggleRail={() => setRailOpen((open) => !open)}
+          compact={workspaceOpen}
           onShare={handleShare}
           onRename={openRename}
           onPin={togglePin}
@@ -821,7 +1020,9 @@ export function ChatPage() {
               onKeyDown={(event) => {
                 if (event.key === "ArrowLeft") {
                   event.preventDefault();
-                  setDockWidth((current) => Math.min(maxDockWidth(), current + 20));
+                  setDockWidth((current) => Math.min(
+                    maxDockWidth(railWidth, railOpen), current + 20,
+                  ));
                 } else if (event.key === "ArrowRight") {
                   event.preventDefault();
                   setDockWidth((current) => Math.max(DOCK_MIN, current - 20));
@@ -846,6 +1047,13 @@ export function ChatPage() {
               tree={workspaceQuery.data}
               treeLoading={workspaceQuery.isLoading}
               onRefreshTree={() => void workspaceQuery.refetch()}
+              onExpandWorkspace={() => {
+                setDockOpen(false);
+                setWorkspaceWidth((current) => Math.min(
+                  current, maxWorkspaceWidth(railWidth, railOpen),
+                ));
+                setWorkspaceOpen(true);
+              }}
             />
           ) : null}
         </div>
@@ -984,6 +1192,41 @@ export function ChatPage() {
           <b>只删除：</b>先把会话从列表隐藏，审计记录保留；后续维护再回收空间。
         </p>
       </Dialog>
+
+      {workspaceOpen ? (
+        <>
+          <div
+            role="separator"
+            aria-label="调整工作区宽度"
+            aria-orientation="vertical"
+            tabIndex={0}
+            className={`${styles.workspaceResizer} ${
+              workspaceResizing ? styles.workspaceResizing : ""
+            }`}
+            data-testid="workspace-resizer"
+            onPointerDown={beginWorkspaceResize}
+            onDoubleClick={() => setWorkspaceWidth(560)}
+            onKeyDown={(event) => {
+              if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+              event.preventDefault();
+              const delta = event.key === "ArrowLeft" ? 16 : -16;
+              setWorkspaceWidth((current) => Math.max(
+                WORKSPACE_MIN,
+                Math.min(
+                  maxWorkspaceWidth(railWidth, railOpen),
+                  current + delta,
+                ),
+              ));
+            }}
+          />
+          <WorkspacePage
+            scope={workspaceScope}
+            label={workspaceLabel}
+            width={workspaceWidth}
+            onClose={() => setWorkspaceOpen(false)}
+          />
+        </>
+      ) : null}
     </div>
   );
 }

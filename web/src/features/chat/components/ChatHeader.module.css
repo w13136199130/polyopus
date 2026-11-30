@@ -165,3 +165,47 @@
   background: var(--primary);
   color: #fff;
 }
+
+.railToggle {
+  width: 30px;
+  height: 30px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+}
+
+.railToggle svg {
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.railToggle:hover { background: var(--surface-2); color: var(--text); }
+.railToggle[aria-pressed="false"] { color: var(--primary); }
+
+@media (max-width: 960px) {
+  .railToggle { display: none; }
+}
+
+/* Workspace side panel open: the chat column is narrow, keep the bar usable. */
+.compact { gap: 6px; padding: 0 10px; }
+.compact .whoSub,
+.compact .modeTag,
+.compact .stateTag,
+.compact .shareBtn { display: none; }
+.compact .who { max-width: 110px; }
+.compact .title { max-width: 90px; }
+.compact .titleBlock { padding-left: 0; border-left: 0; }
+.compact .dockLabel { display: none; }
+.compact .dockBtn { width: 32px; padding: 0; justify-content: center; }

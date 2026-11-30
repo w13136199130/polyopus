@@ -29,6 +29,7 @@
     "GET /skill-packages",
     "GET /usage/export",
     "GET /usage/summary",
+    "GET /workspace/download",
     "PATCH /admin/providers/{}",
     "PATCH /admin/security",
     "PATCH /connectors/instances/{}",

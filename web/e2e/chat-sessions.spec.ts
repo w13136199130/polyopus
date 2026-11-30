@@ -514,3 +514,39 @@ test("chat: rail sort modes reorder conversations inside an expert", async ({ pa
   await expect(rows).toHaveCount(3);
   await expect.poll(firstTitle).toContain("最早会话");
 });
+
+test("chat: rail drags with a cap, collapses and restores", async ({ page }) => {
+  await login(page);
+  const rail = page.getByRole("complementary", { name: "会话列表" });
+  const resizer = page.getByRole("separator", { name: "调整会话列表宽度" });
+  const before = (await rail.boundingBox())?.width ?? 0;
+
+  const handle = await resizer.boundingBox();
+  if (handle) {
+    await page.mouse.move(handle.x + 2, handle.y + 200);
+    await page.mouse.down();
+    await page.mouse.move(handle.x + 90, handle.y + 200);
+    await page.mouse.up();
+  }
+  const grown = (await rail.boundingBox())?.width ?? 0;
+  expect(grown).toBeGreaterThan(before);
+
+  // Dragging far right is capped; the chat stays visible.
+  const far = await resizer.boundingBox();
+  if (far) {
+    await page.mouse.move(far.x + 2, far.y + 200);
+    await page.mouse.down();
+    await page.mouse.move(1200, far.y + 200);
+    await page.mouse.up();
+  }
+  expect((await rail.boundingBox())?.width ?? 0).toBeLessThan(460);
+  await expect(page.getByLabel("消息输入框")).toBeVisible();
+
+  await page.getByTestId("nav-chat-rail-toggle").click();
+  await expect(page.getByRole("complementary", { name: "会话列表" })).toHaveCount(0);
+  await expect(page.getByTestId("chat-header")).toBeVisible();
+  await page.getByTestId("rail-toggle").click();
+  await expect(page.getByRole("complementary", { name: "会话列表" })).toBeVisible();
+  expect((await page.getByRole("complementary", { name: "会话列表" }).boundingBox())?.width ?? 0)
+    .toBeGreaterThan(200);
+});

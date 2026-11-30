@@ -414,15 +414,18 @@
 | GET | `/agents/{id}/files` | 配置文件列表 |
 | GET/PUT/DELETE | `/agents/{id}/files/{name}` | 配置文件读写删 |
 | POST | `/agents/{id}/files/{name}/rename` | 配置文件重命名（`{to}`） |
-| GET/POST | `/agents/{id}/skills` | 技能列表 / 创建 |
-| GET/PUT/PATCH/DELETE | `/agents/{id}/skills/{slug}` | 技能读取/更新/启停/删除 |
-| GET/PUT | `/agents/{id}/skills` | 技能绑定 |
+| GET/PUT | `/agents/{id}/skills` | 专家装配的技能列表 / 覆盖装配（`{skillIds}`） |
+| GET | `/skills` | 全租户技能目录（跨包） |
+| GET/POST | `/skill-packs` | 技能包列表 / 创建 |
+| GET/PATCH/DELETE | `/skill-packs/{pack_id}` | 技能包读取 / 更新 / 删除 |
+| GET/POST | `/skill-packs/{pack_id}/skills` | 包内技能列表 / 创建 |
+| GET/PUT/DELETE | `/skill-packs/{pack_id}/skills/{skill_id}` | 包内技能读取 / 更新 / 删除 |
 | GET/PUT | `/agents/{id}/subagents` | 子智能体 |
 | GET | `/workspace/tree?scope=` | 作用域目录树；`user` 或 `agent:<id>` |
 | GET | `/workspace/file?scope=&path=` | 文本文件预览（二进制/过大拒绝） |
 | PUT | `/workspace/file` | 保存作用域内文本文件（`scope`/`path`/`content`） |
 | POST | `/workspace/uploads` | 附件上传（base64，≤10MB，存作用域 `uploads/`，body 带 `scope`） |
-| GET | `/workspace/download?scope=&path=` | 作用域内原文件下载 |
+| GET | `/workspace/download?scope=&path=` | 作用域内原文件下载（二进制流，不在 JSON 契约） |
 | DELETE | `/workspace/uploads?scope=&path=` | 删除作用域内的上传文件 |
 | POST | `/workspace/tidy-root?scope=` | 作用域根文件整理到 `outputs/`，同步 artifact ref |
 | POST | `/agents/{id}/publish` | 发布版本 |

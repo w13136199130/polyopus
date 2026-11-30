@@ -1,19 +1,120 @@
-/** Expert skills: catalog + per-agent CRUD. */
+/** Skill packs (library) + expert assembly. */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { agents, skills } from "@/lib/api/endpoints";
 
 export const skillKeys = {
+  packs: ["skill-packs"] as const,
   catalog: ["skill-catalog"] as const,
+  packSkills: (packId: string) => ["pack-skills", packId] as const,
+  skill: (packId: string, skillId: string) =>
+    ["pack-skill", packId, skillId] as const,
   agent: (agentId: string) => ["agent-skills", agentId] as const,
-  one: (agentId: string, slug: string) =>
-    ["agent-skill", agentId, slug] as const,
 };
 
+export function useSkillPacks() {
+  return useQuery({ queryKey: skillKeys.packs, queryFn: () => skills.listPacks() });
+}
+
 export function useSkillCatalog() {
+  return useQuery({ queryKey: skillKeys.catalog, queryFn: () => skills.list() });
+}
+
+export function usePackSkills(packId: string | null) {
   return useQuery({
-    queryKey: skillKeys.catalog,
-    queryFn: () => skills.list(),
+    queryKey: skillKeys.packSkills(packId ?? "none"),
+    queryFn: () => skills.listPackSkills(packId as string),
+    enabled: packId !== null,
+  });
+}
+
+export function usePackSkill(packId: string | null, skillId: string | null) {
+  return useQuery({
+    queryKey: skillKeys.skill(packId ?? "none", skillId ?? "none"),
+    queryFn: () => skills.getSkill(packId as string, skillId as string),
+    enabled: packId !== null && skillId !== null,
+  });
+}
+
+function invalidateLibrary(client: ReturnType<typeof useQueryClient>) {
+  void client.invalidateQueries({ queryKey: skillKeys.packs });
+  void client.invalidateQueries({ queryKey: skillKeys.catalog });
+}
+
+export function useCreatePack() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { name: string; description?: string; shared?: boolean }) =>
+      skills.createPack(body),
+    onSuccess: () => invalidateLibrary(client),
+  });
+}
+
+export function useUpdatePack() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: {
+      packId: string; name?: string; description?: string; shared?: boolean;
+    }) => skills.updatePack(input.packId, {
+      name: input.name,
+      description: input.description,
+      shared: input.shared,
+    }),
+    onSuccess: () => invalidateLibrary(client),
+  });
+}
+
+export function useDeletePack() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (packId: string) => skills.deletePack(packId),
+    onSuccess: () => invalidateLibrary(client),
+  });
+}
+
+export function useCreateSkill(packId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (body: {
+      name: string; description?: string; emoji?: string; content: string;
+    }) => skills.createSkill(packId, body),
+    onSuccess: () => {
+      invalidateLibrary(client);
+      void client.invalidateQueries({ queryKey: skillKeys.packSkills(packId) });
+    },
+  });
+}
+
+export function useUpdateSkill(packId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: {
+      skillId: string; name?: string; description?: string;
+      emoji?: string; content?: string;
+    }) => skills.updateSkill(packId, input.skillId, {
+      name: input.name,
+      description: input.description,
+      emoji: input.emoji,
+      content: input.content,
+    }),
+    onSuccess: (_data, input) => {
+      invalidateLibrary(client);
+      void client.invalidateQueries({ queryKey: skillKeys.packSkills(packId) });
+      void client.invalidateQueries({
+        queryKey: skillKeys.skill(packId, input.skillId),
+      });
+    },
+  });
+}
+
+export function useDeleteSkill(packId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (skillId: string) => skills.deleteSkill(packId, skillId),
+    onSuccess: () => {
+      invalidateLibrary(client);
+      void client.invalidateQueries({ queryKey: skillKeys.packSkills(packId) });
+    },
   });
 }
 
@@ -25,66 +126,12 @@ export function useAgentSkills(agentId: string | null) {
   });
 }
 
-export function useAgentSkill(agentId: string | null, slug: string | null) {
-  return useQuery({
-    queryKey: skillKeys.one(agentId ?? "none", slug ?? "none"),
-    queryFn: () => agents.getSkill(agentId as string, slug as string),
-    enabled: agentId !== null && slug !== null,
-  });
-}
-
-function invalidate(
-  client: ReturnType<typeof useQueryClient>, agentId: string,
-) {
-  void client.invalidateQueries({ queryKey: skillKeys.catalog });
-  void client.invalidateQueries({ queryKey: skillKeys.agent(agentId) });
-}
-
-export function useCreateSkill(agentId: string) {
+export function useSetAgentSkills(agentId: string) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (input: {
-      slug: string; name: string; description?: string; content: string;
-    }) => agents.createSkill(agentId, input),
-    onSuccess: () => invalidate(client, agentId),
-  });
-}
-
-export function useUpdateSkill(agentId: string) {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: (input: {
-      slug: string;
-      name?: string;
-      description?: string;
-      content?: string;
-    }) => agents.updateSkill(agentId, input.slug, {
-      name: input.name,
-      description: input.description,
-      content: input.content,
-    }),
-    onSuccess: (_data, input) => {
-      invalidate(client, agentId);
-      void client.invalidateQueries({
-        queryKey: skillKeys.one(agentId, input.slug),
-      });
+    mutationFn: (skillIds: string[]) => agents.setSkills(agentId, skillIds),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: skillKeys.agent(agentId) });
     },
-  });
-}
-
-export function useToggleSkill(agentId: string) {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: (input: { slug: string; enabled: boolean }) =>
-      agents.toggleSkill(agentId, input.slug, input.enabled),
-    onSuccess: () => invalidate(client, agentId),
-  });
-}
-
-export function useDeleteSkill(agentId: string) {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: (slug: string) => agents.deleteSkill(agentId, slug),
-    onSuccess: () => invalidate(client, agentId),
   });
 }

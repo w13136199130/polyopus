@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from polyopus.domains.agents import workspace as agent_workspace
+from polyopus.domains.skills import service as skill_service
 from polyopus.kernel.models.gateway import ChatMessage
 
 DEFAULT_HISTORY_LIMIT = 60
@@ -159,8 +160,9 @@ def agent_context(
             workspace_root=workspace_root,
         )
         if workspace_root is not None:
-            files.update(agent_workspace.read_skill_files(
-                workspace_root, tenant_id=tenant_id, agent_id=agent_id,
+            files.update(skill_service.binding_files(
+                conn, tenant_id=tenant_id, agent_id=agent_id,
+                workspace_root=workspace_root,
             ))
     elif workspace_root is not None:
         on_disk = agent_workspace.read_version_files(

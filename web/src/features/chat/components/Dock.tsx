@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useNavigate } from "react-router";
 import { Button, Dialog, Empty, Loading } from "@/components/ui";
 import { useCan } from "@/lib/auth/permissions";
 import { workspace, workspaceDownloadUrl } from "@/lib/api/endpoints";
@@ -32,6 +33,8 @@ interface Props {
   treeLoading: boolean;
   /** Refresh the workspace tree after files change. */
   onRefreshTree?: () => void;
+  /** Open the full workspace overlay (chat stays mounted behind it). */
+  onExpandWorkspace?: () => void;
   /** Current width in px (drag handle in ChatPage). */
   width?: number;
   /** Open a file from a chat file card. */
@@ -156,7 +159,7 @@ function fileTree(
   });
 }
 
-function FilePreview({
+export function FilePreview({
   path, scope, onClose, onSaved,
 }: {
   path: string;
@@ -174,12 +177,14 @@ function FilePreview({
   const displayPath = path.replace(/^uploads\/[0-9a-f]{8}-/, "uploads/");
   const editorRef = useRef<HTMLTextAreaElement | null>(null);
   const [editing, setEditing] = useState(false);
+  const [source, setSource] = useState(false);
   const [text, setText] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     setEditing(false);
+    setSource(false);
     setError(null);
   }, [path]);
 
@@ -240,6 +245,26 @@ function FilePreview({
     <div className={styles.preview}>
       <div className={styles.previewHead}>
         <code>{displayPath}</code>
+        {!editing && !file.isLoading && !file.isError ? (
+          <span className={styles.viewToggle}>
+            <button
+              type="button"
+              className={!source ? styles.viewToggleOn : undefined}
+              data-testid="workspace-file-preview"
+              onClick={() => setSource(false)}
+            >
+              预览
+            </button>
+            <button
+              type="button"
+              className={source ? styles.viewToggleOn : undefined}
+              data-testid="workspace-file-source"
+              onClick={() => setSource(true)}
+            >
+              源码
+            </button>
+          </span>
+        ) : null}
         {!editing && !file.isLoading && !file.isError ? (
           <Button
             size="sm"
@@ -335,6 +360,10 @@ function FilePreview({
             </>
           ) : null}
         </>
+      ) : source ? (
+        <pre className={styles.pre} data-testid="workspace-file-source-view">
+          {file.data?.content}
+        </pre>
       ) : isMarkdown ? (
         <div className={styles.mdPreview} data-testid="markdown-preview">
           <MarkdownView content={file.data?.content ?? ""} compact />
@@ -464,9 +493,19 @@ function payloadText(event: TraceEvent): string {
 export function Dock({
   threadId, scope, scopeLabel, tab, onTab, onClose, trace, traceLoading, tree,
   treeLoading, onOpenTrace, onRefreshTree, width, requestedPreview,
-  onConsumedPreview,
+  onConsumedPreview, onExpandWorkspace,
 }: Props) {
+  const navigate = useNavigate();
   const [preview, setPreview] = useState<string | null>(null);
+  const openFullWorkspace = () => {
+    if (onExpandWorkspace) {
+      onExpandWorkspace();
+      return;
+    }
+    navigate(
+      `/workspace?scope=${encodeURIComponent(scope)}&label=${encodeURIComponent(scopeLabel)}`,
+    );
+  };
 
   useEffect(() => {
     if (!requestedPreview) return;
@@ -523,6 +562,16 @@ export function Dock({
           </button>
         ))}
         <span className={styles.spacer} />
+        <button
+          type="button"
+          className={styles.expand}
+          title="在全屏工作区打开"
+          aria-label="在全屏工作区打开"
+          data-testid="dock-expand-workspace"
+          onClick={openFullWorkspace}
+        >
+          ⤢
+        </button>
         <button type="button" className={styles.close} onClick={onClose} aria-label="关闭 Dock">
           ×
         </button>
@@ -620,6 +669,15 @@ export function Dock({
                     整理
                   </button>
                 ) : null}
+                <button
+                  type="button"
+                  className={styles.tidyBtn}
+                  data-testid="workspace-expand"
+                  title="在全屏工作区打开"
+                  onClick={openFullWorkspace}
+                >
+                  展开
+                </button>
               </div>
               {tidyNote ? <p className={styles.tidyNote}>{tidyNote}</p> : null}
               {treeQuery.trim() ? (

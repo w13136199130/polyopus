@@ -856,22 +856,46 @@ export interface AgentFile {
   updatedAt: number;
 }
 
-export interface AgentSkill {
-  slug: string;
+export interface SkillPack {
+  packId: string;
   name: string;
   description: string;
-  enabled: boolean;
+  shared: boolean;
+  ownerName: string;
+  skillCount: number;
+  createdAt: number;
   updatedAt: number;
+}
+
+export interface SkillPackList {
+  items: SkillPack[];
+}
+
+export interface Skill {
+  skillId: string;
+  packId: string;
+  packName: string;
+  name: string;
+  description: string;
+  emoji: string;
+  updatedAt: number;
+  path: string;
   content?: string;
 }
 
-export interface SkillCatalogItem extends AgentSkill {
-  agentId: string;
-  agentName: string;
+export interface SkillList {
+  items: Skill[];
 }
 
-export interface SkillCatalog {
-  items: SkillCatalogItem[];
+export interface AgentSkillBinding {
+  skillId: string;
+  packId: string;
+  packName: string;
+  name: string;
+  description: string;
+  emoji: string;
+  path: string;
+  enabled: boolean;
 }
 
 export interface AgentFileListResponse {

@@ -1,5 +1,5 @@
 {
-  "count": 197,
+  "count": 203,
   "ops": [
     {
       "method": "DELETE",
@@ -20,10 +20,6 @@
     {
       "method": "DELETE",
       "path": "/api/v1/agents/{agent_id}/files/{name}"
-    },
-    {
-      "method": "DELETE",
-      "path": "/api/v1/agents/{agent_id}/skills/{slug}"
     },
     {
       "method": "DELETE",
@@ -64,6 +60,14 @@
     {
       "method": "DELETE",
       "path": "/api/v1/plugins/{plugin_id}"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/skill-packs/{pack_id}"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/skill-packs/{pack_id}/skills/{skill_id}"
     },
     {
       "method": "DELETE",
@@ -168,10 +172,6 @@
     {
       "method": "GET",
       "path": "/api/v1/agents/{agent_id}/skills"
-    },
-    {
-      "method": "GET",
-      "path": "/api/v1/agents/{agent_id}/skills/{slug}"
     },
     {
       "method": "GET",
@@ -315,6 +315,22 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/skill-packs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/skill-packs/{pack_id}"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/skill-packs/{pack_id}/skills"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/skill-packs/{pack_id}/skills/{skill_id}"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/skills"
     },
     {
@@ -407,10 +423,6 @@
     },
     {
       "method": "PATCH",
-      "path": "/api/v1/agents/{agent_id}/skills/{slug}"
-    },
-    {
-      "method": "PATCH",
       "path": "/api/v1/agents/{agent_id}/tools"
     },
     {
@@ -444,6 +456,10 @@
     {
       "method": "PATCH",
       "path": "/api/v1/plugins/{plugin_id}"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/skill-packs/{pack_id}"
     },
     {
       "method": "PATCH",
@@ -512,10 +528,6 @@
     {
       "method": "POST",
       "path": "/api/v1/agents/{agent_id}/rollback"
-    },
-    {
-      "method": "POST",
-      "path": "/api/v1/agents/{agent_id}/skills"
     },
     {
       "method": "POST",
@@ -667,6 +679,14 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/skill-packs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/skill-packs/{pack_id}/skills"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/sources"
     },
     {
@@ -779,11 +799,15 @@
     },
     {
       "method": "PUT",
-      "path": "/api/v1/agents/{agent_id}/skills/{slug}"
+      "path": "/api/v1/agents/{agent_id}/skills"
     },
     {
       "method": "PUT",
       "path": "/api/v1/agents/{agent_id}/subagents"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/skill-packs/{pack_id}/skills/{skill_id}"
     },
     {
       "method": "PUT",
