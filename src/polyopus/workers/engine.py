@@ -17,7 +17,7 @@ import re
 import secrets
 import sqlite3
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import cast
 
@@ -70,6 +70,9 @@ class EngineConfig:
     delay_seconds: float = 0.0
     model_hint: str | None = None
     workspace: Path | None = None
+    # Production turns pass the workspace root and ask the engine to narrow it
+    # to users/<owner>/workspaces/agents/<agent>; tests pass a tmp root as-is.
+    workspace_scoped: bool = False
     max_tool_rounds: int = 2
     policy_rules: tuple[Rule, ...] = ()  # empty -> default_rules()
     # v1.1 single-level delegation: cap how many children one turn may spawn
@@ -1448,6 +1451,11 @@ async def run_turn(
     turn = _turn(conn, turn_id)
     thread_id = str(turn["thread_id"])
     tenant_id = str(turn["tenant_id"])
+    if cfg.workspace_scoped:
+        cfg = replace(cfg, workspace=_scoped_workspace(
+            conn, tenant_id=tenant_id, thread_id=thread_id,
+            base=cfg.workspace or _workspace_default(),
+        ), workspace_scoped=False)
     mode = str(turn["mode"] or "act")
     if mode not in ("act", "ask", "plan"):
         mode = "act"
@@ -1865,6 +1873,11 @@ def resume_after_approval(
     turn = _turn(conn, turn_id)
     thread_id = str(turn["thread_id"])
     tenant_id = str(turn["tenant_id"])
+    if cfg.workspace_scoped:
+        cfg = replace(cfg, workspace=_scoped_workspace(
+            conn, tenant_id=tenant_id, thread_id=thread_id,
+            base=cfg.workspace or _workspace_default(),
+        ), workspace_scoped=False)
     mode = str(turn["mode"] or "act")
     if mode not in ("act", "ask", "plan"):
         mode = "act"
@@ -2147,6 +2160,23 @@ def resume_after_approval(
     _harvest_memory(conn, tenant_id=tenant_id, thread_id=thread_id,
                     turn_id=turn_id)
     return "completed"
+
+
+def _scoped_workspace(
+    conn: sqlite3.Connection, *, tenant_id: str, thread_id: str, base: Path,
+) -> Path:
+    from polyopus.domains.agents import workspace as agent_workspace
+
+    row = conn.execute(
+        "SELECT owner_id, agent_id FROM threads WHERE tenant_id = ? AND thread_id = ?",
+        (tenant_id, thread_id),
+    ).fetchone()
+    owner_id = str(row["owner_id"]) if row and row["owner_id"] else "unknown"
+    agent_id = str(row["agent_id"]) if row and row["agent_id"] else None
+    scope = agent_workspace.scope_root(
+        base, tenant_id=tenant_id, user_id=owner_id, agent_id=agent_id,
+    )
+    return agent_workspace.ensure_scope_layout(scope)
 
 
 def _workspace_default() -> Path:

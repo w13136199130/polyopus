@@ -22,7 +22,7 @@ def test_write_and_delete_are_confined(tmp_path: Path) -> None:
         name="AGENTS.md", content="你是一名运维专家。",
     )
     assert path.read_text(encoding="utf-8") == "你是一名运维专家。"
-    assert path.parent.parts[-2:] == ("ag_test", "draft")
+    assert path.parent.parts[-2:] == ("ag_test", "config")
 
     workspace.delete_file(
         tmp_path, tenant_id="default", agent_id="ag_test", name="AGENTS.md",
@@ -84,3 +84,30 @@ def test_sync_mirrors_rows_and_prunes_stale_files(tmp_path: Path) -> None:
         assert sorted(path.name for path in draft.iterdir()) == ["AGENTS.md"]
     finally:
         conn.close()
+
+
+def test_legacy_layout_migrates_to_scoped_paths(tmp_path: Path) -> None:
+    legacy = tmp_path / ".polyopus" / "tenants" / "default" / "agents" / "ag_old"
+    (legacy / "draft").mkdir(parents=True)
+    (legacy / "draft" / "AGENTS.md").write_text("guide", encoding="utf-8")
+    (legacy / "versions" / "v1").mkdir(parents=True)
+    (legacy / "versions" / "v1" / "AGENTS.md").write_text("v1", encoding="utf-8")
+    old_upload = tmp_path / "uploads" / "default" / "us_old"
+    old_upload.mkdir(parents=True)
+    (old_upload / "note.txt").write_text("note", encoding="utf-8")
+
+    workspace.migrate_layout(tmp_path)
+
+    assert (
+        tmp_path / "tenants" / "default" / "agents" / "ag_old"
+        / "config" / "AGENTS.md"
+    ).read_text(encoding="utf-8") == "guide"
+    assert (
+        tmp_path / "tenants" / "default" / "agents" / "ag_old"
+        / "versions" / "v1" / "AGENTS.md"
+    ).read_text(encoding="utf-8") == "v1"
+    scope = workspace.scope_root(
+        tmp_path, tenant_id="default", user_id="us_old",
+    )
+    assert (scope / "uploads" / "note.txt").read_text(encoding="utf-8") == "note"
+    assert not (tmp_path / ".polyopus").exists()

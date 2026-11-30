@@ -113,7 +113,7 @@ export function TicketDetailPanel({ ticketId, onBack, onDeleted }: Props) {
   const [previewArtifact, setPreviewArtifact] = useState<TicketArtifact | null>(null);
   const previewQuery = useQuery({
     queryKey: ["workspace-file", previewArtifact?.ref ?? ""],
-    queryFn: () => workspace.file(previewArtifact?.ref ?? ""),
+    queryFn: () => workspace.file("auto", previewArtifact?.ref ?? ""),
     enabled: previewArtifact !== null && previewArtifact.kind === "file",
   });
 

@@ -174,16 +174,6 @@ export function ChatPage() {
     }
     return { input, output, cached, costMicros };
   }, [traceQuery.data]);
-  const workspaceQuery = useWorkspaceTree(Boolean(threadId));
-
-  // Files written during this turn may land after the initial tree fetch;
-  // refresh when the user opens a file tab instead of showing a stale tree.
-  useEffect(() => {
-    if (!dockOpen) return;
-    if (dockTab === "workspace") void workspaceQuery.refetch();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dockOpen, dockTab]);
-
 
   useEffect(() => {
     try {
@@ -257,6 +247,18 @@ export function ChatPage() {
   const activeAgent = (agentsQuery.data?.items ?? []).find(
     (agent) => agent.agentId === activeThread?.agentId,
   );
+  const workspaceAgentId = activeThread?.agentId ?? draftAgent ?? null;
+  const workspaceScope = workspaceAgentId ? `agent:${workspaceAgentId}` : "user";
+  const workspaceQuery = useWorkspaceTree(workspaceScope, Boolean(threadId));
+
+  // Files written during this turn may land after the initial tree fetch;
+  // refresh when the user opens a file tab instead of showing a stale tree.
+  useEffect(() => {
+    if (!dockOpen) return;
+    if (dockTab === "workspace") void workspaceQuery.refetch();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dockOpen, dockTab, workspaceScope]);
+
   const session: ThreadSettings = activeThread?.settings ?? {};
   const kbIds = session.kbIds ?? [];
   const connectorIds = session.connectorIds ?? [];
@@ -720,6 +722,7 @@ export function ChatPage() {
               }
               mode={mode}
               onModeChange={(next) => patchSession({ mode: next })}
+              workspaceScope={workspaceScope}
               mentionFiles={workspaceQuery.data?.items ?? []}
               onNewThread={newThreadFromComposer}
               onExport={exportTranscript}
@@ -737,6 +740,7 @@ export function ChatPage() {
           {dockOpen ? (
             <Dock
               threadId={threadId}
+              scope={workspaceScope}
               tab={dockTab}
               onTab={setDockTab}
               onClose={() => setDockOpen(false)}

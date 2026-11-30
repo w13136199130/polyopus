@@ -149,7 +149,19 @@ test("subagents: child write waits for approval, then writes", async ({ page }) 
   await expect(card).toBeVisible({ timeout: 20_000 });
   await expect(card).toContainText("子智能体 · fs.write");
 
-  const target = path.resolve(process.cwd(), "..", "data", "e2e-chat-ws", filename);
-  await expect.poll(() => fs.existsSync(target), { timeout: 20_000 }).toBe(true);
-  fs.rmSync(target, { force: true });
+  const workspace = path.resolve(process.cwd(), "..", "data", "e2e-chat-ws");
+  const find = (dir: string): string | null => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        const nested = find(full);
+        if (nested) return nested;
+      } else if (entry.name === filename) {
+        return full;
+      }
+    }
+    return null;
+  };
+  await expect.poll(() => find(workspace), { timeout: 20_000 }).not.toBeNull();
+  fs.rmSync(find(workspace)!, { force: true });
 });

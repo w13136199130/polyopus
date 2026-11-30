@@ -65,7 +65,7 @@ def test_approval_survives_server_restart(tmp_path: Path) -> None:
         # 0.2s); only then does shutting it down count as "restart while paused"
         _wait_status(db, turn_id, "waiting_approval")
     # context exit = server shutdown (lifespan stops the embedded worker)
-    assert not (ws / "drill.txt").exists()
+    assert not any(ws.rglob("drill.txt"))
 
     # --- instance 2: a fresh process answers the approval ---
     with TestClient(create_app(_settings(db, ws))) as c2:
@@ -81,8 +81,9 @@ def test_approval_survives_server_restart(tmp_path: Path) -> None:
         assert answered.status_code == 200, answered.text
 
     _wait_status(db, turn_id, "completed")
-    content = (ws / "drill.txt").read_text(encoding="utf-8")
-    assert "drill.txt" in str(ws / "drill.txt")
+    written = next(ws.rglob("drill.txt"))
+    content = written.read_text(encoding="utf-8")
+    assert "drill.txt" in str(written)
     assert "写入" in content or "内容" in content
 
     conn = sqlite3.connect(str(db))
@@ -122,6 +123,6 @@ def test_workspace_isolation_no_leak_into_repo(tmp_path: Path) -> None:
                     json={"decision": "approve"})
     _wait_status(db, turn_id, "completed")
 
-    assert (ws / "iso-check.txt").exists()
+    assert any(ws.rglob("iso-check.txt"))
     after = set(repo_ws.glob("iso-*.txt")) if repo_ws.exists() else set()
     assert after == before  # nothing leaked into the repo workspace

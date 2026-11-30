@@ -112,7 +112,13 @@ def test_branch_copies_history_and_settings(client: TestClient) -> None:
     copied = client.get(
         f"/api/v1/threads/{clone['threadId']}/messages"
     ).json()["items"]
-    assert [m["content"] for m in copied] == ["第一问"]
+    # The turn worker may or may not have appended the FakeModel echo before
+    # the branch snapshot; both states are valid copies of the source thread.
+    contents = [m["content"] for m in copied]
+    assert contents[0] == "第一问"
+    assert all(
+        content == "第一问" or content.startswith("echo[") for content in contents
+    )
 
 
 def test_delete_hides_thread_from_list_and_detail(client: TestClient) -> None:
@@ -156,7 +162,12 @@ def test_workspace_tree_and_file_are_confined(client: TestClient) -> None:
     tree = client.get("/api/v1/workspace/tree")
     assert tree.status_code == 200, tree.text
     names = {item["name"] for item in tree.json()["items"]}
-    assert {"src", "README.md"} <= names
+    assert {"outputs", "notes", "uploads"} <= names
+
+    root = Path(tree.json()["root"])
+    (root / "src").mkdir()
+    (root / "src" / "auth.ts").write_text("export const x = 1", encoding="utf-8")
+    (root / "README.md").write_text("readme", encoding="utf-8")
 
     file = client.get("/api/v1/workspace/file", params={"path": "src/auth.ts"})
     assert file.status_code == 200

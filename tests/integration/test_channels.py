@@ -580,7 +580,7 @@ def test_approve_command_resumes_ticket_and_replies(
             "SELECT state FROM tickets WHERE ticket_id = ?", (ticket_id,)
         ).fetchone()
         assert row[0] == "ended"
-        assert (ws / "out.txt").is_file()
+        assert any(ws.rglob("out.txt"))
 
         fake = FakeFeishu()
         fake.install(monkeypatch)
@@ -657,7 +657,7 @@ def test_reject_command_denies_and_replies(
         )
         assert command.status_code == 200, command.text
         assert command.json()["decision"] == "denied"
-        assert not (ws / "out.txt").exists()
+        assert not any(ws.rglob("out.txt"))
 
         fake = FakeFeishu()
         fake.install(monkeypatch)
@@ -713,7 +713,7 @@ def test_command_requires_creator_or_listed_approver(
         ))
         assert denied.status_code == 200, denied.text
         assert denied.json()["denied"] == "not_approver"
-        assert not (ws / "out.txt").exists()
+        assert not any(ws.rglob("out.txt"))
         state = conn.execute(
             "SELECT state FROM tickets WHERE ticket_id = ?", (ticket_id,)
         ).fetchone()[0]
@@ -734,7 +734,7 @@ def test_command_requires_creator_or_listed_approver(
         ))
         assert allowed.status_code == 200, allowed.text
         assert allowed.json()["decision"] == "approved"
-        assert (ws / "out.txt").is_file()
+        assert any(ws.rglob("out.txt"))
     finally:
         conn.close()
 
@@ -766,7 +766,7 @@ def test_listed_approver_can_approve_another_users_ticket(
         )
         assert allowed.status_code == 200, allowed.text
         assert allowed.json()["decision"] == "approved"
-        assert (ws / "out.txt").is_file()
+        assert any(ws.rglob("out.txt"))
         state = conn.execute(
             "SELECT state FROM tickets WHERE ticket_id = ?", (ticket_id,)
         ).fetchone()[0]
@@ -811,7 +811,7 @@ def test_card_action_approves_and_resumes(
         assert "已批准，正在执行" in updated
         assert "写入文件" in updated
         assert "actions" not in updated
-        assert (ws / "out.txt").is_file()
+        assert any(ws.rglob("out.txt"))
         state = conn.execute(
             "SELECT state FROM tickets WHERE ticket_id = ?", (ticket_id,),
         ).fetchone()[0]
@@ -858,7 +858,7 @@ def test_card_action_session_approval_remembers_the_tool(
         assert "本会话" in payload["toast"]["content"]
         updated = json.dumps(payload["card"]["data"], ensure_ascii=False)
         assert "本会话允许" in updated
-        assert (ws / "out.txt").is_file()
+        assert any(ws.rglob("out.txt"))
         assert conn.execute(
             "SELECT status FROM approvals WHERE approval_id ="
             " (SELECT source_id FROM attentions WHERE attention_id = ?)",
@@ -907,7 +907,7 @@ def test_card_action_denies_and_updates_card_in_place(
         updated = json.dumps(payload["card"]["data"], ensure_ascii=False)
         assert "已拒绝" in updated and "这次操作不会执行" in updated
         assert "approve" not in updated.lower()
-        assert not (ws / "out.txt").exists()
+        assert not any(ws.rglob("out.txt"))
         attention_status = conn.execute(
             "SELECT status FROM attentions WHERE attention_id = ?", (attention_id,),
         ).fetchone()[0]
@@ -1145,7 +1145,7 @@ def test_stop_dismisses_pending_approval_and_late_click_is_inert(
         assert "停止" in late.json()["toast"]["content"]
         updated = json.dumps(late.json()["card"]["data"], ensure_ascii=False)
         assert "任务已取消" in updated
-        assert not (ws / "out.txt").exists()
+        assert not any(ws.rglob("out.txt"))
         assert conn.execute(
             "SELECT state FROM tickets WHERE ticket_id = ?", (ticket_id,),
         ).fetchone()[0] == "ended"
@@ -1288,7 +1288,7 @@ def test_card_action_repeat_click_does_not_overwrite_result(
         assert second.json()["toast"]["type"] == "info"
         assert "已处理" in second.json()["toast"]["content"]
         assert "card" not in second.json()
-        assert (ws / "out.txt").is_file()
+        assert any(ws.rglob("out.txt"))
     finally:
         conn.close()
 
@@ -1374,7 +1374,7 @@ def test_card_action_expired_approval_denies_and_marks_card(
         assert "过期" in payload["toast"]["content"]
         updated = json.dumps(payload["card"]["data"], ensure_ascii=False)
         assert "审批已过期" in updated and "这次操作没有执行" in updated
-        assert not (ws / "out.txt").exists()
+        assert not any(ws.rglob("out.txt"))
         assert conn.execute(
             "SELECT status FROM approvals WHERE approval_id ="
             " (SELECT source_id FROM attentions WHERE attention_id = ?)",
@@ -1427,7 +1427,7 @@ def test_approve_command_after_expiry_is_denied(
         )
         assert response.status_code == 200, response.text
         assert response.json()["decision"] == "denied"
-        assert not (ws / "out.txt").exists()
+        assert not any(ws.rglob("out.txt"))
         assert conn.execute(
             "SELECT state FROM tickets WHERE ticket_id = ?", (ticket_id,),
         ).fetchone()[0] == "ended"
@@ -1573,6 +1573,6 @@ def test_card_action_rejects_non_approver(
             "SELECT status FROM attentions WHERE attention_id = ?", (attention_id,),
         ).fetchone()[0]
         assert status == "pending"
-        assert not (ws / "out.txt").exists()
+        assert not any(ws.rglob("out.txt"))
     finally:
         conn.close()

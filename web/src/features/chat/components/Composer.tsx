@@ -80,6 +80,8 @@ export interface ComposerProps {
   onRemoveQueued?: (index: number) => void;
   /** Token usage for the current thread (trace usage.recorded sum). */
   usage?: ChatUsage;
+  /** Workspace scope for uploads: `user` or `agent:<id>`. */
+  workspaceScope?: string;
 }
 
 const MAX_HEIGHT = 180;
@@ -137,7 +139,7 @@ export function Composer({
   approvalPolicy, onApprovalPolicyChange,
   mode, onModeChange,
   mentionFiles = [], onNewThread, onExport, onNotice, streaming = false, onStop,
-  queued = [], onQueue, onRemoveQueued, usage,
+  queued = [], onQueue, onRemoveQueued, usage, workspaceScope = "user",
 }: ComposerProps) {
   const [value, setValue] = useState("");
   const [attachments, setAttachments] = useState<Attachment[]>([]);
@@ -250,7 +252,7 @@ export function Composer({
         try {
           const bytes = new Uint8Array(await file.arrayBuffer());
           const uploaded = await workspace.upload(
-            file.name, toBase64(bytes), file.type || undefined,
+            workspaceScope, file.name, toBase64(bytes), file.type || undefined,
           );
           let content: string | undefined;
           if (looksTextual(file) && file.size <= TEXT_EMBED_BYTES) {
@@ -356,7 +358,7 @@ export function Composer({
                   const removed = attachments[index];
                   setAttachments((current) => current.filter((_, i) => i !== index));
                   if (removed?.path) {
-                    void workspace.deleteUpload(removed.path).catch(() => {
+                    void workspace.deleteUpload(workspaceScope, removed.path).catch(() => {
                       /* best-effort cleanup; the workspace still hides it */
                     });
                   }

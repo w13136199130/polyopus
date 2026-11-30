@@ -76,7 +76,7 @@ def process_next(
         try:
             state = tickets.run_assignment(
                 conn, store, ticket_id,
-                engine_config=engine.EngineConfig(workspace=_workspace()),
+                engine_config=engine.EngineConfig(workspace=_workspace(), workspace_scoped=True),
             )
             tlog.log(logger, 20, "ticket.processed", ticket_id=ticket_id, state=state)
             return state
@@ -177,7 +177,7 @@ def expire_pending_approvals(conn: sqlite3.Connection) -> int:
         try:
             status = engine.resume_after_approval(
                 conn, store, turn_id, decision="denied",
-                config=engine.EngineConfig(workspace=_workspace()),
+                config=engine.EngineConfig(workspace=_workspace(), workspace_scoped=True),
             )
             resumed += 1
             ticket_id = item.get("ticketId")

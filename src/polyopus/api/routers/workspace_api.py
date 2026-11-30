@@ -1,9 +1,13 @@
-"""Read-only workspace browser for the chat Dock (prototype 文件/工作区).
+"""Scoped workspace browser for the chat Dock.
 
-Everything is confined to `settings.workspace_dir`: `_resolve` rejects any
-path that escapes the root (including symlinks), and the tree walk has hard
-caps so a huge workspace cannot stall a request. This is a viewer, not a
-file manager — writes go through the policy-gated `fs.write` tool.
+Every conversation sees one sandbox root:
+
+    user scope   -> tenants/<tenant>/users/<user>/workspaces/default
+    agent scope  -> tenants/<tenant>/users/<user>/workspaces/agents/<agent>
+
+The tree only exposes that root (outputs/notes/uploads + files). Expert config
+and published versions live under tenants/<tenant>/agents/<agent>/ and are
+edited through the agent drawer, never through the file manager.
 """
 
 from __future__ import annotations
@@ -11,24 +15,25 @@ from __future__ import annotations
 import base64
 import binascii
 import mimetypes
-from pathlib import Path, PurePosixPath
+import os
+from pathlib import Path
+from sqlite3 import Connection
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import FileResponse
 from pydantic import AliasChoices, BaseModel, Field
 
-from polyopus.api.deps import require_permission
+from polyopus.api.deps import get_db, require_permission
 from polyopus.domains.agents import workspace as agent_workspace
+from polyopus.domains.audit import service as audit
 from polyopus.domains.identity.service import User
 from polyopus.platform.errors import AppError
 
 router = APIRouter(prefix="/workspace", tags=["workspace"])
 
 MAX_ENTRIES = 500
-MAX_DEPTH = 3
-MAX_SYSTEM_DEPTH = 6
+MAX_DEPTH = 4
 MAX_PREVIEW_BYTES = 200_000
-SYSTEM_DIR = ".polyopus"
 UPLOADS_DIR = "uploads"
 
 
@@ -41,14 +46,59 @@ class WorkspaceUploadBody(BaseModel):
         default=None,
         validation_alias=AliasChoices("contentType", "content_type"),
     )
+    scope: str = "user"
 
 
-def _root(request: Request) -> Path:
-    return Path(request.app.state.settings.workspace_dir).resolve()
+def _scope(
+    request: Request, conn: Connection, user: User, scope: str,
+) -> Path:
+    raw = (scope or "user").strip()
+    workspace = Path(request.app.state.request_settings.workspace_dir) \
+        if hasattr(request.app.state, "request_settings") else Path(
+            request.app.state.settings.workspace_dir,
+        )
+    agent_id: str | None = None
+    if raw.startswith("agent:"):
+        agent_id = raw.split(":", 1)[1].strip()
+        row = conn.execute(
+            "SELECT 1 FROM agents WHERE tenant_id = ? AND agent_id = ?"
+            " AND deleted_at IS NULL",
+            (user.tenant_id, agent_id),
+        ).fetchone()
+        if row is None:
+            raise AppError("NOT_FOUND", details={"agentId": agent_id})
+    root = agent_workspace.ensure_scope_layout(
+        agent_workspace.scope_root(
+            workspace, tenant_id=user.tenant_id, user_id=user.user_id,
+            agent_id=agent_id,
+        )
+    )
+    return root.resolve()
 
 
-def _resolve(request: Request, rel: str) -> Path:
-    root = _root(request)
+def _auto_roots(request: Request, user: User) -> list[Path]:
+    """Current user's default scope plus every agent scope (ticket artifacts)."""
+    workspace = Path(request.app.state.settings.workspace_dir)
+    roots: list[Path] = []
+    # Ticket turns run as the system owner; their artifacts stay readable so
+    # the ticket detail can preview them for any tenant user.
+    for owner in (user.user_id, "system"):
+        roots.append(agent_workspace.scope_root(
+            workspace, tenant_id=user.tenant_id, user_id=owner,
+        ))
+        agents = (
+            agent_workspace.user_dir(
+                workspace, tenant_id=user.tenant_id, user_id=owner,
+            )
+            / "workspaces"
+            / "agents"
+        )
+        if agents.is_dir():
+            roots.extend(sorted(path for path in agents.iterdir() if path.is_dir()))
+    return [path for path in roots if path.is_dir()]
+
+
+def _resolve(root: Path, rel: str) -> Path:
     target = (root / rel).resolve() if rel else root
     if target != root and not target.is_relative_to(root):
         raise AppError("FORBIDDEN", details={"reason": "outside_workspace"})
@@ -68,9 +118,8 @@ def _entry(root: Path, path: Path) -> dict[str, object]:
 
 def _walk(
     root: Path, current: Path, depth: int, budget: list[int],
-    *, max_depth: int = MAX_DEPTH,
 ) -> list[dict[str, object]]:
-    if depth > max_depth or budget[0] <= 0:
+    if depth > MAX_DEPTH or budget[0] <= 0:
         return []
     try:
         children = sorted(
@@ -85,7 +134,6 @@ def _walk(
         if child.name.startswith("."):
             continue
         try:
-            # Never follow a link outside the root or into a loop.
             if child.is_symlink():
                 resolved = child.resolve()
                 if not resolved.is_relative_to(root):
@@ -95,190 +143,65 @@ def _walk(
             continue
         budget[0] -= 1
         if item["type"] == "dir":
-            item["children"] = _walk(
-                root, child, depth + 1, budget, max_depth=max_depth,
-            )
+            item["children"] = _walk(root, child, depth + 1, budget)
         out.append(item)
     return out
 
 
-def _system_tree(
-    root: Path, *, tenant_id: str, budget: list[int],
-) -> list[dict[str, object]]:
-    """Expose only the current tenant's expert workspace under `.polyopus`."""
-    base = root / SYSTEM_DIR
-    tenant_root = base / "tenants" / tenant_id
-    agents_dir = tenant_root / "agents"
-    if not agents_dir.is_dir():
-        return []
-    agents = _entry(root, agents_dir)
-    agents["children"] = _walk(
-        root, agents_dir, 1, budget, max_depth=MAX_SYSTEM_DEPTH,
-    )
-    tenant = _entry(root, tenant_root)
-    tenant["children"] = [agents]
-    tenants = _entry(root, base / "tenants")
-    tenants["children"] = [tenant]
-    system = _entry(root, base)
-    system["children"] = [tenants]
-    return [system]
-
-
-def _check_uploads_preview(
-    rel: str, *, tenant_id: str, user_id: str, root: Path,
-) -> None:
-    normalized = rel.replace("\\", "/")
-    parts = PurePosixPath(normalized).parts
-    if not parts or parts[0] != UPLOADS_DIR:
-        return
-    if ".." in parts or len(parts) < 3 or parts[1] != tenant_id or parts[2] != user_id:
-        raise AppError("FORBIDDEN", details={"reason": "outside_user_uploads"})
-    allowed = (root / UPLOADS_DIR / tenant_id / user_id).resolve()
-    target = (root / normalized).resolve()
-    if target != allowed and allowed not in target.parents:
-        raise AppError("FORBIDDEN", details={"reason": "outside_user_uploads"})
-
-
-def _uploads_tree(
-    root: Path, *, tenant_id: str, user_id: str, budget: list[int],
-) -> list[dict[str, object]]:
-    base = root / UPLOADS_DIR
-    if not base.is_dir():
-        return []
-    user_dir = base / tenant_id / user_id
-    mine: dict[str, object] = {
-        "name": "我",
-        "path": f"{UPLOADS_DIR}/{tenant_id}/{user_id}",
-        "type": "dir",
-        "size": 0,
-        "modified": 0,
-        "children": _walk(root, user_dir, 1, budget, max_depth=3)
-        if user_dir.is_dir() else [],
-    }
-    node = _entry(root, base)
-    node["children"] = [mine]
-    return [node]
-
-
-def _check_system_preview(rel: str, *, tenant_id: str, root: Path) -> None:
-    normalized = rel.replace("\\", "/")
-    parts = PurePosixPath(normalized).parts
-    if not parts or parts[0] != SYSTEM_DIR:
-        return
-    if ".." in parts or len(parts) < 4 or parts[1] != "tenants" or parts[2] != tenant_id:
-        raise AppError("FORBIDDEN", details={"reason": "outside_tenant_workspace"})
-    allowed = (root / SYSTEM_DIR / "tenants" / tenant_id).resolve()
-    target = (root / normalized).resolve()
-    if target != allowed and allowed not in target.parents:
-        raise AppError("FORBIDDEN", details={"reason": "outside_tenant_workspace"})
+def _unique_target(directory: Path, name: str) -> Path:
+    target = directory / name
+    if not target.exists():
+        return target
+    stem = target.stem or name
+    suffix = target.suffix
+    index = 1
+    while True:
+        candidate = directory / f"{stem}-{index}{suffix}"
+        if not candidate.exists():
+            return candidate
+        index += 1
 
 
 @router.get("/tree")
 def workspace_tree(
     request: Request,
+    scope: str = Query(default="user", max_length=120),
     path: str = Query(default="", max_length=500),
-    _user: User = Depends(require_permission("chat:read")),
+    user: User = Depends(require_permission("chat:read")),
+    conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
-    root = _root(request)
-    root.mkdir(parents=True, exist_ok=True)
-    normalized = path.replace("\\", "/")
-    if normalized.startswith(SYSTEM_DIR) or normalized.startswith(UPLOADS_DIR):
-        raise AppError("FORBIDDEN", details={"reason": "system_tree_not_browsable"})
-    start = _resolve(request, path)
+    root = _scope(request, conn, user, scope)
+    start = _resolve(root, path)
     if not start.is_dir():
         raise AppError("NOT_FOUND", details={"reason": "not_a_directory"})
     budget = [MAX_ENTRIES]
-    items = _walk(root, start, 1, budget)
-    if start == root:
-        items = [item for item in items if item["name"] != UPLOADS_DIR]
-        items.extend(_system_tree(root, tenant_id=_user.tenant_id, budget=budget))
-        items.extend(_uploads_tree(
-            root, tenant_id=_user.tenant_id, user_id=_user.user_id, budget=budget,
-        ))
     return {
         "root": str(root),
         "path": start.relative_to(root).as_posix() if start != root else "",
-        "items": items,
+        "items": _walk(root, start, 1, budget),
         "truncated": budget[0] <= 0,
     }
-
-
-@router.post("/uploads", status_code=201)
-def upload_file(
-    body: WorkspaceUploadBody,
-    request: Request,
-    user: User = Depends(require_permission("chat:write")),
-) -> dict[str, object]:
-    try:
-        data = base64.b64decode(body.content_base64, validate=True)
-    except (binascii.Error, ValueError) as exc:
-        raise AppError(
-            "VALIDATION_FAILED", details={"field": "contentBase64"},
-        ) from exc
-    meta = agent_workspace.save_upload(
-        Path(request.app.state.settings.workspace_dir),
-        tenant_id=user.tenant_id, user_id=user.user_id,
-        name=body.name, data=data,
-    )
-    meta["contentType"] = (
-        body.content_type
-        or mimetypes.guess_type(body.name)[0]
-        or "application/octet-stream"
-    )
-    return meta
-
-
-@router.delete("/uploads")
-def delete_upload(
-    request: Request,
-    path: str = Query(min_length=1, max_length=500),
-    user: User = Depends(require_permission("chat:write")),
-) -> dict[str, object]:
-    normalized = path.replace("\\", "/")
-    if not normalized.startswith(f"{UPLOADS_DIR}/"):
-        raise AppError("FORBIDDEN", details={"reason": "not_an_upload"})
-    _check_uploads_preview(
-        path, tenant_id=user.tenant_id, user_id=user.user_id, root=_root(request),
-    )
-    target = _resolve(request, path)
-    if not target.is_file():
-        raise AppError("NOT_FOUND", details={"reason": "not_a_file"})
-    target.unlink(missing_ok=True)
-    return {"ok": True, "path": path}
-
-
-@router.get("/download")
-def download_file(
-    request: Request,
-    path: str = Query(min_length=1, max_length=500),
-    user: User = Depends(require_permission("chat:read")),
-) -> FileResponse:
-    root = _root(request)
-    _check_system_preview(path, tenant_id=user.tenant_id, root=root)
-    _check_uploads_preview(
-        path, tenant_id=user.tenant_id, user_id=user.user_id, root=root,
-    )
-    target = _resolve(request, path)
-    if not target.is_file():
-        raise AppError("NOT_FOUND", details={"reason": "not_a_file"})
-    return FileResponse(
-        target, media_type=mimetypes.guess_type(target.name)[0],
-        filename=target.name,
-    )
 
 
 @router.get("/file")
 def workspace_file(
     request: Request,
+    scope: str = Query(default="user", max_length=120),
     path: str = Query(min_length=1, max_length=500),
-    _user: User = Depends(require_permission("chat:read")),
+    user: User = Depends(require_permission("chat:read")),
+    conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
-    root = _root(request)
-    _check_system_preview(path, tenant_id=_user.tenant_id, root=root)
-    _check_uploads_preview(
-        path, tenant_id=_user.tenant_id, user_id=_user.user_id, root=root,
-    )
-    target = _resolve(request, path)
+    if scope == "auto":
+        for candidate in _auto_roots(request, user):
+            target = _resolve(candidate, path)
+            if target.is_file():
+                root = candidate
+                break
+        else:
+            raise AppError("NOT_FOUND", details={"reason": "not_a_file"})
+    else:
+        root = _scope(request, conn, user, scope)
+        target = _resolve(root, path)
     if not target.is_file():
         raise AppError("NOT_FOUND", details={"reason": "not_a_file"})
     if target.stat().st_size > MAX_PREVIEW_BYTES:
@@ -294,3 +217,106 @@ def workspace_file(
         "content": raw.decode("utf-8", errors="replace"),
         "size": len(raw),
     }
+
+
+@router.get("/download")
+def download_file(
+    request: Request,
+    scope: str = Query(default="user", max_length=120),
+    path: str = Query(min_length=1, max_length=500),
+    user: User = Depends(require_permission("chat:read")),
+    conn: Connection = Depends(get_db),
+) -> FileResponse:
+    if scope == "auto":
+        for candidate in _auto_roots(request, user):
+            target = _resolve(candidate, path)
+            if target.is_file():
+                break
+        else:
+            raise AppError("NOT_FOUND", details={"reason": "not_a_file"})
+    else:
+        root = _scope(request, conn, user, scope)
+        target = _resolve(root, path)
+    if not target.is_file():
+        raise AppError("NOT_FOUND", details={"reason": "not_a_file"})
+    return FileResponse(
+        target, media_type=mimetypes.guess_type(target.name)[0],
+        filename=target.name,
+    )
+
+
+@router.post("/uploads", status_code=201)
+def upload_file(
+    body: WorkspaceUploadBody,
+    request: Request,
+    user: User = Depends(require_permission("chat:write")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    try:
+        data = base64.b64decode(body.content_base64, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise AppError(
+            "VALIDATION_FAILED", details={"field": "contentBase64"},
+        ) from exc
+    root = _scope(request, conn, user, body.scope)
+    meta = agent_workspace.save_upload(root, name=body.name, data=data)
+    meta["contentType"] = (
+        body.content_type
+        or mimetypes.guess_type(body.name)[0]
+        or "application/octet-stream"
+    )
+    return meta
+
+
+@router.delete("/uploads")
+def delete_upload(
+    request: Request,
+    scope: str = Query(default="user", max_length=120),
+    path: str = Query(min_length=1, max_length=500),
+    user: User = Depends(require_permission("chat:write")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    normalized = path.replace("\\", "/")
+    if not normalized.startswith(f"{UPLOADS_DIR}/"):
+        raise AppError("FORBIDDEN", details={"reason": "not_an_upload"})
+    root = _scope(request, conn, user, scope)
+    target = _resolve(root, path)
+    if not target.is_file():
+        raise AppError("NOT_FOUND", details={"reason": "not_a_file"})
+    target.unlink(missing_ok=True)
+    return {"ok": True, "path": path}
+
+
+@router.post("/tidy-root")
+def tidy_root(
+    request: Request,
+    scope: str = Query(default="user", max_length=120),
+    user: User = Depends(require_permission("chat:write")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    """Move loose files in the scope root into outputs/ (refs updated)."""
+    root = _scope(request, conn, user, scope)
+    output = root / "outputs"
+    output.mkdir(exist_ok=True)
+    moved: list[dict[str, object]] = []
+    for path in sorted(root.iterdir(), key=lambda item: item.name.lower()):
+        if not path.is_file() or path.name.startswith("."):
+            continue
+        target = _unique_target(output, path.name)
+        old_ref = path.name
+        new_ref = target.relative_to(root).as_posix()
+        size = path.stat().st_size
+        os.replace(path, target)
+        conn.execute(
+            "UPDATE artifacts SET ref = ? WHERE ref = ? AND kind = 'file'",
+            (new_ref, old_ref),
+        )
+        moved.append({"from": old_ref, "to": new_ref, "size": size})
+    if moved:
+        conn.commit()
+        audit.record(
+            conn, tenant_id=user.tenant_id, action="workspace.tidy_root",
+            result="ok", actor_id=user.user_id, resource_type="workspace",
+            resource_id="workspace", detail={"moved": len(moved)},
+        )
+    return {"moved": moved}

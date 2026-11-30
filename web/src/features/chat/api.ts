@@ -216,11 +216,11 @@ export function useModels(enabled = true) {
   });
 }
 
-/** Workspace tree is only fetched when the Dock is open on a file tab. */
-export function useWorkspaceTree(enabled: boolean) {
+/** Scoped workspace tree for the current user / expert sandbox. */
+export function useWorkspaceTree(scope: string, enabled: boolean) {
   return useQuery({
-    queryKey: chatKeys.workspace(""),
-    queryFn: () => workspace.tree(),
+    queryKey: chatKeys.workspace(scope),
+    queryFn: () => workspace.tree(scope),
     enabled,
     staleTime: 5_000,
   });

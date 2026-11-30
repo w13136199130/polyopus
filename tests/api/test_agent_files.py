@@ -64,8 +64,8 @@ def test_agent_files_publish_versions_and_rollback(
     assert put.json()["content"] == "v1 prompt"
 
     draft = (
-        tmp_path / "workspace" / ".polyopus" / "tenants" / "default"
-        / "agents" / agent_id / "draft"
+        tmp_path / "workspace" / "tenants" / "default"
+        / "agents" / agent_id / "config"
     )
     assert (draft / "USER.md").read_text(encoding="utf-8") == "v1 prompt"
 
@@ -127,8 +127,8 @@ def test_delete_agent_purges_workspace_draft(
         json={"content": "guide"},
     ).status_code == 200
     draft = (
-        tmp_path / "workspace" / ".polyopus" / "tenants" / "default"
-        / "agents" / agent_id / "draft"
+        tmp_path / "workspace" / "tenants" / "default"
+        / "agents" / agent_id / "config"
     )
     assert (draft / "AGENTS.md").exists()
 
@@ -143,8 +143,8 @@ def test_workspace_draft_is_the_authority(
     agent = client.post("/api/v1/agents", json={"name": "文件权威"}).json()
     agent_id = agent["agentId"]
     draft = (
-        tmp_path / "workspace" / ".polyopus" / "tenants" / "default"
-        / "agents" / agent_id / "draft"
+        tmp_path / "workspace" / "tenants" / "default"
+        / "agents" / agent_id / "config"
     )
 
     assert client.put(
@@ -183,8 +183,8 @@ def test_rename_agent_file_updates_disk_and_index(
     agent = client.post("/api/v1/agents", json={"name": "重命名测试"}).json()
     agent_id = agent["agentId"]
     draft = (
-        tmp_path / "workspace" / ".polyopus" / "tenants" / "default"
-        / "agents" / agent_id / "draft"
+        tmp_path / "workspace" / "tenants" / "default"
+        / "agents" / agent_id / "config"
     )
     assert client.put(
         f"/api/v1/agents/{agent_id}/files/OLD.md",

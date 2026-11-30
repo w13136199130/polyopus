@@ -920,31 +920,38 @@ export const models = {
 
 /** Read-only workspace viewer behind the chat Dock (文件/工作区 tabs). */
 export const workspace = {
-  tree: op("GET", "/workspace/tree", (path?: string) => {
-    const suffix = path ? `?path=${encodeURIComponent(path)}` : "";
-    return apiFetch<WorkspaceTree>(`/workspace/tree${suffix}`);
+  tree: op("GET", "/workspace/tree", (scope: string = "user", path?: string) => {
+    const query = new URLSearchParams({ scope });
+    if (path) query.set("path", path);
+    return apiFetch<WorkspaceTree>(`/workspace/tree?${query.toString()}`);
   }),
-  file: op("GET", "/workspace/file", (path: string) =>
+  file: op("GET", "/workspace/file", (scope: string, path: string) =>
     apiFetch<WorkspaceFile>(
-      `/workspace/file?path=${encodeURIComponent(path)}`,
+      `/workspace/file?scope=${encodeURIComponent(scope)}&path=${encodeURIComponent(path)}`,
     )),
   upload: op("POST", "/workspace/uploads", (
-    name: string, contentBase64: string, contentType?: string,
+    scope: string, name: string, contentBase64: string, contentType?: string,
   ) => apiFetch<WorkspaceUpload>("/workspace/uploads", {
     method: "POST",
-    body: JSON.stringify({ name, contentBase64, contentType }),
+    body: JSON.stringify({ name, contentBase64, contentType, scope }),
   })),
-  deleteUpload: op("DELETE", "/workspace/uploads", (path: string) =>
+  deleteUpload: op("DELETE", "/workspace/uploads", (scope: string, path: string) =>
     apiFetch<{ ok: boolean; path: string }>(
-      `/workspace/uploads?path=${encodeURIComponent(path)}`,
+      `/workspace/uploads?scope=${encodeURIComponent(scope)}&path=${encodeURIComponent(path)}`,
       { method: "DELETE" },
+    )),
+  tidyRoot: op("POST", "/workspace/tidy-root", (scope: string = "user") =>
+    apiFetch<{ moved: Array<{ from: string; to: string; size: number }> }>(
+      `/workspace/tidy-root?scope=${encodeURIComponent(scope)}`,
+      { method: "POST" },
     )),
 };
 
 /** Direct browser URL for a workspace download (cookie auth). */
-export function workspaceDownloadUrl(path: string): string {
-  return `/api/v1/workspace/download?path=${encodeURIComponent(path)}`;
+export function workspaceDownloadUrl(scope: string, path: string): string {
+  return `/api/v1/workspace/download?scope=${encodeURIComponent(scope)}&path=${encodeURIComponent(path)}`;
 }
+
 
 export const adminOverview = {
   get: op("GET", "/admin/overview", () =>

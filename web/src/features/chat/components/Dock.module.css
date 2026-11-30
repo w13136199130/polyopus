@@ -440,3 +440,138 @@
 }
 
 .downloadLink:hover { text-decoration: underline; }
+
+.dirToggle {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.dirToggle:hover .name { color: var(--primary); }
+
+.treeSearch {
+  padding: 0 6px 6px;
+}
+
+.searchInput {
+  width: 100%;
+  height: 28px;
+  padding: 0 9px;
+  font-size: 11.5px;
+  background: var(--surface-2);
+}
+
+.searchPath {
+  flex: 0 1 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-4);
+  font-size: 9.5px;
+  text-align: right;
+}
+
+.treeSearch {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.refreshBtn {
+  width: 28px;
+  height: 28px;
+  flex: none;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text-3);
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.refreshBtn:hover { color: var(--primary); border-color: var(--primary-border); }
+
+.treeHead {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 46px 74px;
+  gap: 6px;
+  padding: 4px 6px 5px;
+  border-bottom: 1px solid var(--line);
+  color: var(--text-4);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.treeHead span:nth-child(2),
+.treeHead span:nth-child(3) { text-align: right; }
+
+.treeRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 46px 74px;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--text-2);
+  min-width: 0;
+}
+
+.treeRow:hover { background: var(--surface-2); }
+
+.nameCell {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.nameCell .name,
+.nameCell .fileLink { flex: 1; min-width: 0; }
+
+.sizeCell,
+.timeCell {
+  color: var(--text-4);
+  font-size: 10px;
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.tidyBtn {
+  height: 28px;
+  flex: none;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text-3);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.tidyBtn:hover { color: var(--primary); border-color: var(--primary-border); }
+
+.tidyNote {
+  margin: 0;
+  padding: 0 6px 6px;
+  color: var(--text-3);
+  font-size: 10.5px;
+}
+
+.tidyOn {
+  border-color: var(--primary-border);
+  background: var(--primary-soft);
+  color: var(--primary);
+}

@@ -122,7 +122,7 @@ def _resolve_and_resume(
     workspace.mkdir(parents=True, exist_ok=True)
     resumed = engine.resume_after_approval(
         conn, store, turn_id, decision=actual,
-        config=engine.EngineConfig(workspace=workspace),
+        config=engine.EngineConfig(workspace=workspace, workspace_scoped=True),
     )
     # 交互还原 (prototype task-q): an approval answered on a TICKET turn must
     # also close the ticket — the resume path never re-enters the assignment

@@ -57,7 +57,7 @@ def test_draft_files_and_published_versions_shape_the_prompt(
     )
     assert published["version"] == 1
     version_file = (
-        workspace / ".polyopus" / "tenants" / TENANT / "agents" / agent_id
+        workspace / "tenants" / TENANT / "agents" / agent_id
         / "versions" / "v1" / "AGENTS.md"
     )
     assert version_file.read_text(encoding="utf-8") == "先读日志再改配置。"

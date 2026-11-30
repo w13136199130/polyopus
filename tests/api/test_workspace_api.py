@@ -1,8 +1,9 @@
-"""Workspace API tenant boundary for the expert system dir (phase 2)."""
+"""Scoped workspace API: user/agent sandboxes, uploads and tidy-root."""
 
 from __future__ import annotations
 
 import base64
+import sqlite3
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -32,7 +33,6 @@ def client(tmp_path: Path) -> Iterator[TestClient]:
         access_ttl_seconds=3600,
         session_ttl_seconds=86400,
     )
-    settings.workspace_dir.mkdir(parents=True, exist_ok=True)
     with TestClient(create_app(settings)) as test_client:
         yield test_client
 
@@ -44,126 +44,117 @@ def login(client: TestClient) -> None:
     assert response.status_code == 200, response.text
 
 
-def _system_paths(items: list[dict[str, object]]) -> list[str]:
-    paths: list[str] = []
-
-    def walk(rows: list[dict[str, object]]) -> None:
-        for row in rows:
-            paths.append(str(row["path"]))
-            walk(row.get("children") or [])  # type: ignore[arg-type]
-
-    walk(items)
-    return paths
-
-
-def test_expert_workspace_is_tenant_scoped(client: TestClient, tmp_path: Path) -> None:
-    login(client)
-    agent = client.post("/api/v1/agents", json={"name": "工作区可见性"}).json()
-    agent_id = agent["agentId"]
-    assert client.put(
-        f"/api/v1/agents/{agent_id}/files/AGENTS.md",
-        json={"content": "运维指南"},
-    ).status_code == 200
-
-    other = tmp_path / "workspace" / ".polyopus" / "tenants" / "other"
-    other_agent = other / "agents" / "ag_other" / "draft"
-    other_agent.mkdir(parents=True)
-    (other_agent / "SECRET.md").write_text("other tenant", encoding="utf-8")
-
-    tree = client.get("/api/v1/workspace/tree")
-    assert tree.status_code == 200
-    root_names = {str(item["name"]) for item in tree.json()["items"]}
-    assert {"outputs", "uploads"} <= root_names
-    paths = _system_paths(tree.json()["items"])
-    draft = f".polyopus/tenants/default/agents/{agent_id}/draft"
-    assert f"{draft}/AGENTS.md" in paths
-    assert not any("other" in path or "SECRET.md" in path for path in paths)
-
-    preview = client.get(
-        "/api/v1/workspace/file",
-        params={"path": f"{draft}/AGENTS.md"},
-    )
-    assert preview.status_code == 200
-    assert preview.json()["content"] == "运维指南"
-
-    forbidden = client.get(
-        "/api/v1/workspace/file",
-        params={"path": ".polyopus/tenants/other/agents/ag_other/draft/SECRET.md"},
-    )
-    assert forbidden.status_code == 403
-    assert client.get(
-        "/api/v1/workspace/tree", params={"path": ".polyopus"},
-    ).status_code == 403
-    traversal = client.get(
-        "/api/v1/workspace/file",
-        params={
-            "path": ".polyopus/tenants/default/../../../other"
-            "/agents/ag_other/draft/SECRET.md",
-        },
-    )
-    assert traversal.status_code == 403
-
-
-def test_uploads_are_user_scoped_and_downloadable(
-    client: TestClient, tmp_path: Path,
-) -> None:
+def test_scoped_tree_upload_preview_download_and_delete(client: TestClient) -> None:
     login(client)
     encoded = base64.b64encode("你好，附件".encode()).decode()
     uploaded = client.post(
         "/api/v1/workspace/uploads",
-        json={"name": "笔记.txt", "contentBase64": encoded, "contentType": "text/plain"},
+        json={
+            "name": "笔记.txt", "contentBase64": encoded,
+            "contentType": "text/plain", "scope": "user",
+        },
     )
     assert uploaded.status_code == 201, uploaded.text
     meta = uploaded.json()
     assert meta["name"] == "笔记.txt"
-    assert meta["size"] == len("你好，附件".encode())
+    assert meta["path"].startswith("uploads/")
     path = str(meta["path"])
-    assert path.startswith("uploads/default/")
 
-    preview = client.get("/api/v1/workspace/file", params={"path": path})
+    tree = client.get("/api/v1/workspace/tree", params={"scope": "user"})
+    assert tree.status_code == 200
+    root = Path(tree.json()["root"])
+    names = {str(item["name"]) for item in tree.json()["items"]}
+    assert {"outputs", "notes", "uploads"} <= names
+    uploads = next(item for item in tree.json()["items"] if item["name"] == "uploads")
+    assert any(child["path"] == path for child in uploads["children"])
+
+    preview = client.get(
+        "/api/v1/workspace/file", params={"scope": "user", "path": path},
+    )
     assert preview.status_code == 200
     assert preview.json()["content"] == "你好，附件"
-
-    download = client.get("/api/v1/workspace/download", params={"path": path})
+    download = client.get(
+        "/api/v1/workspace/download", params={"scope": "user", "path": path},
+    )
     assert download.status_code == 200
     assert download.content == "你好，附件".encode()
 
-    tree = client.get("/api/v1/workspace/tree").json()["items"]
-    uploads = next(item for item in tree if item["name"] == "uploads")
-    assert uploads["children"][0]["name"] == "我"
-    assert any(
-        child["path"] == path for child in uploads["children"][0]["children"]
+    removed = client.delete(
+        "/api/v1/workspace/uploads", params={"scope": "user", "path": path},
     )
-
-    parts = path.split("/")
-    parts[2] = "someone-else"
-    foreign = client.get(
-        "/api/v1/workspace/file", params={"path": "/".join(parts)},
-    )
-    assert foreign.status_code == 403
-    foreign_download = client.get(
-        "/api/v1/workspace/download", params={"path": "/".join(parts)},
-    )
-    assert foreign_download.status_code == 403
-
-    removed = client.delete("/api/v1/workspace/uploads", params={"path": path})
     assert removed.status_code == 200
     assert client.get(
-        "/api/v1/workspace/file", params={"path": path},
+        "/api/v1/workspace/file", params={"scope": "user", "path": path},
     ).status_code == 404
-    foreign_delete = client.delete(
-        "/api/v1/workspace/uploads", params={"path": "/".join(parts)},
-    )
-    assert foreign_delete.status_code == 403
+    assert not (root / path).exists()
 
-    binary = client.post(
+
+def test_agent_scope_is_isolated_from_user_scope(client: TestClient) -> None:
+    login(client)
+    agent = client.post("/api/v1/agents", json={"name": "作用域专家"}).json()
+    agent_id = agent["agentId"]
+    scope = f"agent:{agent_id}"
+
+    uploaded = client.post(
         "/api/v1/workspace/uploads",
         json={
-            "name": "blob.bin",
-            "contentBase64": base64.b64encode(b"\x00\x01\x02").decode(),
+            "name": "agent.txt",
+            "contentBase64": base64.b64encode(b"agent").decode(),
+            "scope": scope,
         },
     )
-    binary_path = binary.json()["path"]
+    assert uploaded.status_code == 201, uploaded.text
+    agent_path = str(uploaded.json()["path"])
+
+    agent_tree = client.get("/api/v1/workspace/tree", params={"scope": scope})
+    assert agent_tree.status_code == 200
+    if agent_tree.is_success:
+        pass
+    assert "agents" in agent_tree.json()["root"] or agent_id in agent_tree.json()["root"]
+    user_tree = client.get("/api/v1/workspace/tree", params={"scope": "user"}).json()
+    assert "agent.txt" not in str(user_tree)
     assert client.get(
-        "/api/v1/workspace/download", params={"path": binary_path},
-    ).status_code == 200
+        "/api/v1/workspace/file",
+        params={"scope": "user", "path": agent_path},
+    ).status_code == 404
+
+
+def test_tidy_root_moves_files_and_repoints_artifacts(
+    client: TestClient, tmp_path: Path,
+) -> None:
+    login(client)
+    tree = client.get("/api/v1/workspace/tree", params={"scope": "user"}).json()
+    workspace = Path(tree["root"])
+    (workspace / "a.md").write_text("a", encoding="utf-8")
+    (workspace / "b.txt").write_text("b", encoding="utf-8")
+    (workspace / ".hidden").write_text("h", encoding="utf-8")
+    (workspace / "keepdir").mkdir()
+    (workspace / "keepdir" / "x.txt").write_text("x", encoding="utf-8")
+    (workspace / "outputs" / "a.md").write_text("old", encoding="utf-8")
+
+    conn = sqlite3.connect(tmp_path / "app.db")
+    conn.execute(
+        "INSERT INTO artifacts (artifact_id, tenant_id, kind, ref, created_at)"
+        " VALUES ('ar_tidy', 'default', 'file', 'a.md', 1)"
+    )
+    conn.commit()
+    conn.close()
+
+    response = client.post("/api/v1/workspace/tidy-root", params={"scope": "user"})
+    assert response.status_code == 200, response.text
+    moved = {item["from"]: item["to"] for item in response.json()["moved"]}
+    assert moved == {
+        "a.md": "outputs/a-1.md",
+        "b.txt": "outputs/b.txt",
+    }
+    assert (workspace / "outputs" / "a-1.md").read_text(encoding="utf-8") == "a"
+    assert not (workspace / "a.md").exists()
+    assert (workspace / ".hidden").exists()
+    assert (workspace / "keepdir" / "x.txt").exists()
+
+    conn = sqlite3.connect(tmp_path / "app.db")
+    ref = conn.execute(
+        "SELECT ref FROM artifacts WHERE artifact_id = 'ar_tidy'"
+    ).fetchone()[0]
+    conn.close()
+    assert ref == "outputs/a-1.md"

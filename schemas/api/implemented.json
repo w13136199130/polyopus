@@ -1,5 +1,5 @@
 {
-  "count": 188,
+  "count": 189,
   "ops": [
     {
       "method": "DELETE",
@@ -732,6 +732,10 @@
     {
       "method": "POST",
       "path": "/api/v1/webhooks/{source_id}"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/workspace/tidy-root"
     },
     {
       "method": "POST",

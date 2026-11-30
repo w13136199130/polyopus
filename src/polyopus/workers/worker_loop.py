@@ -62,7 +62,7 @@ def process_one(conn: Connection, turn_id: str) -> str:
         engine.run_turn(
             conn, EventStore(conn), turn_id,
             owner="worker",
-            config=engine.EngineConfig(chunk_words=2, workspace=_workspace()),
+            config=engine.EngineConfig(chunk_words=2, workspace=_workspace(), workspace_scoped=True),
         )
     )
 

@@ -1086,7 +1086,7 @@ def _handle_command(
         status = engine.resume_after_approval(
             conn, store, str(attention["turn_id"]), owner="channel",
             decision=effective_decision,
-            config=engine.EngineConfig(workspace=_workspace()),
+            config=engine.EngineConfig(workspace=_workspace(), workspace_scoped=True),
         )
         expired = effective_decision == "denied" and decision == "approved"
         if expired:
@@ -1136,7 +1136,7 @@ def _resume_after_card(
         store = EventStore(conn)
         status = engine.resume_after_approval(
             conn, store, turn_id, owner="channel-card", decision=decision,
-            config=engine.EngineConfig(workspace=_workspace()),
+            config=engine.EngineConfig(workspace=_workspace(), workspace_scoped=True),
         )
         if status != "waiting_approval":
             tickets.finish_after_attention(

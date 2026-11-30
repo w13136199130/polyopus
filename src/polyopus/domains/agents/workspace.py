@@ -28,7 +28,10 @@ from polyopus.platform.errors import AppError
 
 logger = logging.getLogger(__name__)
 
-SYSTEM_DIR = ".polyopus"
+SYSTEM_DIR = ".polyopus"          # legacy layout (migrated on startup)
+TENANTS_DIR = "tenants"
+SHARED_DIR = "shared"
+SCOPE_DIRS = ("outputs", "notes", "uploads")
 MAX_FILE_BYTES = 1_000_000
 MAX_UPLOAD_BYTES = 10_000_000
 _FILE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
@@ -48,21 +51,25 @@ def _segment(value: str, field: str) -> str:
     return value
 
 
+def tenant_dir(workspace_root: Path, *, tenant_id: str) -> Path:
+    return Path(workspace_root).resolve() / TENANTS_DIR / _segment(
+        tenant_id, "tenant_id",
+    )
+
+
 def agent_dir(
     workspace_root: Path, *, tenant_id: str, agent_id: str,
 ) -> Path:
     return (
-        Path(workspace_root).resolve()
-        / SYSTEM_DIR
-        / "tenants"
-        / _segment(tenant_id, "tenant_id")
+        tenant_dir(workspace_root, tenant_id=tenant_id)
         / "agents"
         / _segment(agent_id, "agent_id")
     )
 
 
 def draft_dir(workspace_root: Path, *, tenant_id: str, agent_id: str) -> Path:
-    return agent_dir(workspace_root, tenant_id=tenant_id, agent_id=agent_id) / "draft"
+    """Draft config files (was `.polyopus/.../draft` before the layout move)."""
+    return agent_dir(workspace_root, tenant_id=tenant_id, agent_id=agent_id) / "config"
 
 
 def ensure_agent_dir(
@@ -71,6 +78,34 @@ def ensure_agent_dir(
     path = draft_dir(workspace_root, tenant_id=tenant_id, agent_id=agent_id)
     path.mkdir(parents=True, exist_ok=True)
     return path
+
+
+def user_dir(
+    workspace_root: Path, *, tenant_id: str, user_id: str,
+) -> Path:
+    return (
+        tenant_dir(workspace_root, tenant_id=tenant_id)
+        / "users"
+        / _segment(user_id, "user_id")
+    )
+
+
+def scope_root(
+    workspace_root: Path, *, tenant_id: str, user_id: str,
+    agent_id: str | None = None,
+) -> Path:
+    """Tool sandbox for one user, optionally narrowed to one expert."""
+    base = user_dir(workspace_root, tenant_id=tenant_id, user_id=user_id) / "workspaces"
+    if agent_id:
+        return base / "agents" / _segment(agent_id, "agent_id")
+    return base / "default"
+
+
+def ensure_scope_layout(scope: Path) -> Path:
+    scope.mkdir(parents=True, exist_ok=True)
+    for name in SCOPE_DIRS:
+        (scope / name).mkdir(exist_ok=True)
+    return scope
 
 
 def write_file(
@@ -299,7 +334,9 @@ def replace_draft_files(
                     details={"field": "content", "reason": "too_large"},
                 )
             (staging / clean).write_bytes(data)
-        target = parent / "draft"
+        target = draft_dir(
+            workspace_root, tenant_id=tenant_id, agent_id=agent_id,
+        )
         if target.exists():
             shutil.rmtree(target)
         os.replace(staging, target)
@@ -341,22 +378,15 @@ def rename_file(
 
 
 def ensure_layout(workspace_root: Path) -> None:
-    """Create the stable top-level conventions (outputs/, uploads/)."""
+    """Create the tenants/ and shared/ roots (empty scopes are created lazily)."""
     root = Path(workspace_root)
     root.mkdir(parents=True, exist_ok=True)
-    for name in ("outputs", "uploads"):
-        (root / name).mkdir(exist_ok=True)
+    (root / TENANTS_DIR).mkdir(exist_ok=True)
+    (root / SHARED_DIR / "legacy").mkdir(parents=True, exist_ok=True)
 
 
-def upload_dir(
-    workspace_root: Path, *, tenant_id: str, user_id: str,
-) -> Path:
-    return (
-        Path(workspace_root).resolve()
-        / "uploads"
-        / _segment(tenant_id, "tenant_id")
-        / _segment(user_id, "user_id")
-    )
+def upload_dir(scope: Path) -> Path:
+    return Path(scope) / "uploads"
 
 
 def _safe_upload_name(name: str) -> str:
@@ -368,16 +398,15 @@ def _safe_upload_name(name: str) -> str:
 
 
 def save_upload(
-    workspace_root: Path, *, tenant_id: str, user_id: str,
-    name: str, data: bytes,
+    scope: Path, *, name: str, data: bytes,
 ) -> dict[str, object]:
     if len(data) > MAX_UPLOAD_BYTES:
         raise AppError(
             "PAYLOAD_TOO_LARGE", details={"limit": MAX_UPLOAD_BYTES},
         )
     safe = _safe_upload_name(name)
-    directory = upload_dir(workspace_root, tenant_id=tenant_id, user_id=user_id)
-    directory.mkdir(parents=True, exist_ok=True)
+    ensure_scope_layout(Path(scope))
+    directory = upload_dir(Path(scope))
     stored = f"{secrets.token_hex(4)}-{safe}"
     target = directory / stored
     handle, temp_name = tempfile.mkstemp(dir=directory, prefix=".tmp-")
@@ -390,6 +419,91 @@ def save_upload(
             os.unlink(temp_name)
     return {
         "name": safe,
-        "path": target.relative_to(Path(workspace_root).resolve()).as_posix(),
+        "path": target.relative_to(Path(scope).resolve()).as_posix(),
         "size": len(data),
     }
+
+
+def _move_tree(source: Path, target: Path) -> None:
+    """Merge source into target; existing target files win."""
+    if not source.is_dir():
+        return
+    target.mkdir(parents=True, exist_ok=True)
+    for entry in source.iterdir():
+        destination = target / entry.name
+        if entry.is_dir():
+            _move_tree(entry, destination)
+        elif not destination.exists():
+            shutil.move(str(entry), str(destination))
+
+
+def migrate_layout(workspace_root: Path) -> None:
+    """One-way, idempotent move from `.polyopus/...` to the scoped layout."""
+    root = Path(workspace_root)
+    legacy = root / SYSTEM_DIR / "tenants"
+    if legacy.is_dir():
+        for tenant_path in legacy.iterdir():
+            if not tenant_path.is_dir():
+                continue
+            tenant_id = tenant_path.name
+            agents = tenant_path / "agents"
+            if agents.is_dir():
+                for agent_path in agents.iterdir():
+                    if not agent_path.is_dir():
+                        continue
+                    agent_id = agent_path.name
+                    try:
+                        _move_tree(
+                            agent_path / "draft",
+                            draft_dir(
+                                root, tenant_id=tenant_id, agent_id=agent_id,
+                            ),
+                        )
+                        _move_tree(
+                            agent_path / "versions",
+                            agent_dir(
+                                root, tenant_id=tenant_id, agent_id=agent_id,
+                            ) / "versions",
+                        )
+                    except (OSError, AppError):
+                        logger.warning(
+                            "agent workspace migration failed tenant=%s agent=%s",
+                            tenant_id, agent_id, exc_info=True,
+                        )
+
+    # Old global uploads/<tenant>/<user>/... -> the user's default scope.
+    old_uploads = root / "uploads"
+    if old_uploads.is_dir():
+        for tenant_path in old_uploads.iterdir():
+            if not tenant_path.is_dir():
+                continue
+            for user_path in tenant_path.iterdir():
+                if not user_path.is_dir():
+                    continue
+                try:
+                    scope = ensure_scope_layout(scope_root(
+                        root, tenant_id=tenant_path.name,
+                        user_id=user_path.name,
+                    ))
+                    _move_tree(user_path, scope / "uploads")
+                except (OSError, AppError):
+                    logger.warning(
+                        "upload migration failed tenant=%s user=%s",
+                        tenant_path.name, user_path.name, exc_info=True,
+                    )
+
+    for base in (root / SYSTEM_DIR, old_uploads):
+        if not base.exists():
+            continue
+        for path in sorted(
+            (item for item in base.rglob("*") if item.is_dir()),
+            key=lambda item: len(item.parts), reverse=True,
+        ):
+            try:
+                path.rmdir()
+            except OSError:
+                pass
+        try:
+            base.rmdir()
+        except OSError:
+            pass

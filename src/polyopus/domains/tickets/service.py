@@ -423,7 +423,7 @@ def _default_engine_config() -> EngineConfig:
 
     path = Path(load_settings().workspace_dir)
     path.mkdir(parents=True, exist_ok=True)
-    return EngineConfig(workspace=path)
+    return EngineConfig(workspace=path, workspace_scoped=True)
 
 
 def _usage_of_thread(conn: sqlite3.Connection, thread_id: str) -> int:

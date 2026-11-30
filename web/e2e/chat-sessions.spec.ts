@@ -193,7 +193,8 @@ test("chat: composer KB/approval/attachment/@// menus work and persist", async (
   await page.getByTestId("dock-toggle").click();
   await page.getByTestId("dock-workspace").click();
   const dock = page.getByRole("complementary", { name: "会话 Dock" });
-  await expect(dock.getByText("我")).toBeVisible();
+  await expect(dock.getByRole("button", { name: "uploads" })).toBeVisible();
+  await page.getByTestId("workspace-search").fill("笔记.txt");
   await expect(dock.getByRole("button", { name: "笔记.txt" }).first()).toBeVisible();
   await dock.getByRole("button", { name: "笔记.txt" }).first().click();
   await expect(page.getByText("附件里的内容")).toBeVisible();
@@ -219,16 +220,15 @@ test("chat: composer KB/approval/attachment/@// menus work and persist", async (
 test("chat: Dock opens files/trace/terminal and persists its state", async ({ page }) => {
   await login(page);
   const stamp = Date.now();
-  const uniqueFile = `WORKSPACE-E2E-${stamp}.md`;
-  const agent = await page.request.post("/api/v1/agents", {
-    data: { name: `工作区专家 ${stamp}` },
+  const uniqueFile = `DOCK-E2E-${stamp}.txt`;
+  const uploaded = await page.request.post("/api/v1/workspace/uploads", {
+    data: {
+      name: uniqueFile,
+      contentBase64: Buffer.from("dock upload").toString("base64"),
+      scope: "user",
+    },
   });
-  const agentId = (await agent.json()).agentId as string;
-  await page.request.post(`/api/v1/agents/${agentId}/publish`);
-  expect((await page.request.put(
-    `/api/v1/agents/${agentId}/files/${uniqueFile}`,
-    { data: { content: "workspace e2e" } },
-  )).status()).toBe(200);
+  expect(uploaded.status()).toBe(201);
   await newThread(page);
 
   const box = page.getByLabel("消息输入框");
@@ -242,44 +242,17 @@ test("chat: Dock opens files/trace/terminal and persists its state", async ({ pa
   await page.getByTestId("dock-toggle").click();
   await expect(page.getByTestId("dock-files")).toHaveAttribute("aria-selected", "true");
 
-  // 工作区 exposes the tenant-scoped expert system dir, and files preview
+  // 工作区 is the scoped sandbox: outputs/notes/uploads, no internal agent ids
   await page.getByTestId("dock-workspace").click();
-  await expect(page.getByText(".polyopus")).toBeVisible();
-  await page.getByRole("button", { name: uniqueFile }).click();
-  await expect(page.getByText("workspace e2e")).toBeVisible();
-
-  // expert draft files are editable from the workspace: save updates the API
-  await page.getByTestId("workspace-file-edit").click();
-  await page.getByTestId("workspace-file-editor").fill("workspace e2e updated");
-  await page.getByTestId("workspace-file-save").click();
-  await expect(page.getByText("workspace e2e updated")).toBeVisible();
-  const saved = await page.request.get(
-    `/api/v1/agents/${agentId}/files/${uniqueFile}`,
-  );
-  expect((await saved.json()).content).toBe("workspace e2e updated");
-
+  const dock = page.getByRole("complementary", { name: "会话 Dock" });
+  await expect(dock.getByRole("button", { name: "outputs" })).toBeVisible();
+  await expect(dock.getByRole("button", { name: "uploads" })).toBeVisible();
+  await expect(dock.getByText("ag_")).toHaveCount(0);
+  await page.getByTestId("workspace-search").fill(uniqueFile);
+  await dock.getByRole("button", { name: uniqueFile }).click();
+  await expect(page.getByText("dock upload")).toBeVisible();
+  await expect(page.getByRole("link", { name: "下载" })).toBeVisible();
   await page.getByRole("button", { name: "关闭预览" }).click();
-
-  // create from the draft dir row, then rename and delete from the preview
-  const createdFile = `CREATED-E2E-${stamp}.md`;
-  const renamedFile = `RENAMED-E2E-${stamp}.md`;
-  await page.getByTestId(`workspace-draft-add-${agentId}`).click();
-  const createDialog = page.getByRole("dialog", { name: "新建专家文件" });
-  await createDialog.getByTestId("workspace-create-name").fill(createdFile);
-  await createDialog.getByTestId("workspace-create-content").fill("created via dock");
-  await createDialog.getByTestId("workspace-create-save").click();
-  await expect(page.getByText("created via dock")).toBeVisible();
-
-  await page.getByTestId("workspace-file-rename").click();
-  const renameDialog = page.getByRole("dialog", { name: "重命名文件" });
-  await renameDialog.getByTestId("workspace-rename-input").fill(renamedFile);
-  await renameDialog.getByTestId("workspace-rename-save").click();
-  await expect(page.getByRole("button", { name: renamedFile })).toBeVisible();
-
-  await page.getByRole("button", { name: renamedFile }).click();
-  await page.getByTestId("workspace-file-delete").click();
-  await page.getByTestId("workspace-delete-confirm").click();
-  await expect(page.getByRole("button", { name: renamedFile })).toHaveCount(0);
 
   await page.getByTestId("dock-trace").click();
   await expect(page.getByTestId("dock-trace")).toHaveAttribute("aria-selected", "true");
