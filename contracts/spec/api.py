@@ -196,6 +196,7 @@ MODELS: tuple[Model, ...] = (
     )),
     Model("AgentFileList", (f("agentId", "ref:ag"), f("items", "arr:obj:AgentFile"))),
     Model("AgentFileWrite", (f("content", "str"),)),
+    Model("AgentFileRename", (f("to", "str"),)),
     Model("AgentVersion", (
         f("version", "int"), f("publishedAt", "ts"),
         f("publishedBy", "str", required=False), f("isCurrent", "bool"),
@@ -959,6 +960,10 @@ OPS: tuple[Op, ...] = (
        "agents", "Ok",
        params=(Param("agentId", "path", "str", required=True),
                Param("name", "path", "str", required=True))),
+    Op("POST", "/agents/{agentId}/files/{name}/rename", "renameAgentFile",
+       "Rename a config file", "agents", "AgentFile",
+       params=(Param("agentId", "path", "str", required=True),
+               Param("name", "path", "str", required=True)), body="AgentFileRename"),
     Op("GET", "/agents/{agentId}/versions", "listAgentVersions", "List published versions",
        "agents", "AgentVersionList",
        params=(Param("agentId", "path", "str", required=True),)),
@@ -1571,7 +1576,7 @@ def assert_valid_name(name: str, where: str) -> None:
 
 
 def validate_spec() -> None:
-    assert len(MODELS) == 242, len(MODELS)
+    assert len(MODELS) == 243, len(MODELS)
     names = {m.name for m in MODELS}
     for m in MODELS:
         assert_valid_name(m.name, "model name")

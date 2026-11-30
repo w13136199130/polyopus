@@ -380,3 +380,54 @@
 @media (max-width: 960px) {
   .dock { display: none; }
 }
+
+.dirAction {
+  width: 22px;
+  height: 22px;
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-4);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.dirAction:hover {
+  background: var(--surface-3);
+  color: var(--primary);
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.field input,
+.field textarea {
+  font-size: 13px;
+  background: var(--surface);
+}
+
+.field textarea {
+  resize: vertical;
+  font-family: var(--font-mono);
+}
+
+.dialogText {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.6;
+}

@@ -18,7 +18,7 @@ FS_WRITE_MAX_BYTES = 64 * 1024
 
 FS_WRITE_SPEC = ToolSpec(
     name="fs.write",
-    description="向工作区写入一个文本文件（高危：需要审批）。",
+    description="向工作区写入一个文本文件（高危：需要审批）。生成/导出的产物建议放在 outputs/ 下，不要写 .polyopus/。",
     parameters_json_schema={
         "type": "object",
         "properties": {

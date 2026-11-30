@@ -199,6 +199,58 @@ def delete_file(
     conn.commit()
 
 
+def rename_file(
+    conn: sqlite3.Connection, *, tenant_id: str, agent_id: str,
+    name: str, new_name: str, by: str, workspace_root: Path | None = None,
+) -> dict[str, Any]:
+    get_agent(conn, tenant_id=tenant_id, agent_id=agent_id)
+    old = _check_file_name(name)
+    new = _check_file_name(new_name)
+    if old == new:
+        return get_file(
+            conn, tenant_id=tenant_id, agent_id=agent_id, name=old,
+            workspace_root=workspace_root,
+        )
+    db_files = _db_files(conn, tenant_id=tenant_id, agent_id=agent_id)
+    on_disk = _draft_files(workspace_root, tenant_id=tenant_id, agent_id=agent_id)
+    source = on_disk if on_disk is not None else db_files
+    if old not in source:
+        raise AppError("NOT_FOUND", details={"file": old})
+    if new in db_files or (on_disk is not None and new in on_disk):
+        raise AppError("CONFLICT", details={"reason": "file_exists", "file": new})
+    content = source[old]
+    if workspace_root is not None:
+        agent_workspace.ensure_draft_files(
+            workspace_root, tenant_id=tenant_id, agent_id=agent_id,
+            db_files=db_files,
+        )
+        agent_workspace.rename_file(
+            workspace_root, tenant_id=tenant_id, agent_id=agent_id,
+            old=old, new=new,
+        )
+    now = _now()
+    index = dict(source)
+    index.pop(old, None)
+    index[new] = content
+    _replace_db_files(
+        conn, tenant_id=tenant_id, agent_id=agent_id, files=index,
+    )
+    conn.execute(
+        "UPDATE agents SET updated_at = ?, version = version + 1 WHERE agent_id = ?",
+        (now, agent_id),
+    )
+    audit.record(
+        conn, tenant_id=tenant_id, action="agent.file.rename", result="ok",
+        actor_id=by, resource_type="agent", resource_id=agent_id,
+        detail={"from": old, "to": new},
+    )
+    conn.commit()
+    return get_file(
+        conn, tenant_id=tenant_id, agent_id=agent_id, name=new,
+        workspace_root=workspace_root,
+    )
+
+
 def list_versions(
     conn: sqlite3.Connection, *, tenant_id: str, agent_id: str,
 ) -> list[dict[str, Any]]:

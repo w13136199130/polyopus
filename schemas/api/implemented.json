@@ -1,5 +1,5 @@
 {
-  "count": 184,
+  "count": 185,
   "ops": [
     {
       "method": "DELETE",
@@ -472,6 +472,10 @@
     {
       "method": "POST",
       "path": "/api/v1/agents"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/agents/{agent_id}/files/{name}/rename"
     },
     {
       "method": "POST",

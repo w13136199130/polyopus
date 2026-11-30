@@ -261,3 +261,53 @@
   .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .search { width: 100%; }
 }
+
+
+/* 文件视图：用户级 USER.md / MEMORY.md（只读） */
+.filesGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 12px;
+}
+
+.fileCard {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.fileCardHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+.fileCardHead b {
+  font-size: 12.5px;
+  font-family: var(--font-mono);
+}
+
+.fileNote {
+  color: var(--text-4);
+  font-size: 10px;
+}
+
+.filePre {
+  margin: 0;
+  padding: 10px 12px;
+  max-height: 420px;
+  overflow: auto;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.65;
+  color: var(--text-2);
+  white-space: pre-wrap;
+}
+
+.spacer { flex: 1; }

@@ -101,6 +101,7 @@ export function useSaveAgentFile(agentId: string) {
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: ["agent-files", agentId] });
       void client.invalidateQueries({ queryKey: agentKeys.list });
+      void client.invalidateQueries({ queryKey: ["workspace-tree"] });
     },
   });
 }
@@ -112,6 +113,20 @@ export function useDeleteAgentFile(agentId: string) {
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: ["agent-files", agentId] });
       void client.invalidateQueries({ queryKey: agentKeys.list });
+      void client.invalidateQueries({ queryKey: ["workspace-tree"] });
+    },
+  });
+}
+
+export function useRenameAgentFile(agentId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { name: string; to: string }) =>
+      agents.renameFile(agentId, input.name, input.to),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ["agent-files", agentId] });
+      void client.invalidateQueries({ queryKey: agentKeys.list });
+      void client.invalidateQueries({ queryKey: ["workspace-tree"] });
     },
   });
 }

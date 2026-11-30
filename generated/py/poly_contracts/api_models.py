@@ -328,6 +328,10 @@ class AgentFileWrite(BaseModel):
     model_config = ConfigDict(extra="forbid")
     content: str
 
+class AgentFileRename(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    to: str
+
 class AgentVersion(BaseModel):
     model_config = ConfigDict(extra="forbid")
     version: int

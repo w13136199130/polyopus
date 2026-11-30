@@ -867,6 +867,12 @@ export const agents = {
     `/agents/${encodeURIComponent(agentId)}/files/${encodeURIComponent(name)}`,
     { method: "DELETE" },
   )),
+  renameFile: op("POST", "/agents/{agent_id}/files/{name}/rename", (
+    agentId: string, name: string, to: string,
+  ) => apiFetch<AgentFile>(
+    `/agents/${encodeURIComponent(agentId)}/files/${encodeURIComponent(name)}/rename`,
+    { method: "POST", body: JSON.stringify({ to }) },
+  )),
   listVersions: op("GET", "/agents/{agent_id}/versions", (agentId: string) =>
     apiFetch<AgentVersionListResponse>(
       `/agents/${encodeURIComponent(agentId)}/versions`,

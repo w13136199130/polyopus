@@ -320,3 +320,27 @@ def ensure_draft_files(
         workspace_root, tenant_id=tenant_id, agent_id=agent_id, files=db_files,
     )
     return dict(db_files)
+
+
+def rename_file(
+    workspace_root: Path, *, tenant_id: str, agent_id: str,
+    old: str, new: str,
+) -> None:
+    source_name = check_file_name(old)
+    target_name = check_file_name(new)
+    directory = ensure_agent_dir(workspace_root, tenant_id=tenant_id, agent_id=agent_id)
+    source = directory / source_name
+    target = directory / target_name
+    if not source.is_file():
+        raise AppError("NOT_FOUND", details={"file": source_name})
+    if target.exists():
+        raise AppError("CONFLICT", details={"reason": "file_exists", "file": target_name})
+    os.replace(source, target)
+
+
+def ensure_layout(workspace_root: Path) -> None:
+    """Create the stable top-level conventions (outputs/, uploads/)."""
+    root = Path(workspace_root)
+    root.mkdir(parents=True, exist_ok=True)
+    for name in ("outputs", "uploads"):
+        (root / name).mkdir(exist_ok=True)

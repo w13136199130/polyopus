@@ -71,6 +71,8 @@ def test_expert_workspace_is_tenant_scoped(client: TestClient, tmp_path: Path) -
 
     tree = client.get("/api/v1/workspace/tree")
     assert tree.status_code == 200
+    root_names = {str(item["name"]) for item in tree.json()["items"]}
+    assert {"outputs", "uploads"} <= root_names
     paths = _system_paths(tree.json()["items"])
     draft = f".polyopus/tenants/default/agents/{agent_id}/draft"
     assert f"{draft}/AGENTS.md" in paths

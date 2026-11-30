@@ -1,8 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { Button, Empty, Loading } from "@/components/ui";
+import { Button, Dialog, Empty, Loading } from "@/components/ui";
 import { useCan } from "@/lib/auth/permissions";
-import { useSaveAgentFile } from "@/features/agents/api";
+import {
+  useDeleteAgentFile,
+  useRenameAgentFile,
+  useSaveAgentFile,
+} from "@/features/agents/api";
 import { workspace } from "@/lib/api/endpoints";
 import { summarizeTrace } from "../message-trace";
 import type { TraceEvent, WorkspaceEntry, WorkspaceTree } from "@/lib/api/wire";
@@ -32,33 +36,54 @@ interface Props {
   onRefreshTree?: () => void;
 }
 
+const DRAFT_DIR = /\.polyopus\/tenants\/[^/]+\/agents\/([^/]+)\/draft$/;
+
 function fileTree(
   items: WorkspaceEntry[],
   onOpen: (path: string) => void,
+  canWrite: boolean,
+  onCreateDraft: ((dir: string, agentId: string) => void) | undefined,
   depth = 0,
 ): ReactNode {
-  return items.map((item) => (
-    <div key={item.path}>
-      <div className={styles.row} style={{ paddingLeft: 6 + depth * 14 }}>
-        <span className={styles.icon} aria-hidden="true">
-          {item.type === "dir" ? "▸" : "▤"}
-        </span>
-        {item.type === "dir" ? (
-          <span className={styles.name}>{item.name}</span>
-        ) : (
-          <button
-            type="button"
-            className={styles.fileLink}
-            onClick={() => onOpen(item.path)}
-          >
-            {item.name}
-          </button>
-        )}
-        {item.size ? <span className={styles.hint}>{formatSize(item.size)}</span> : null}
+  return items.map((item) => {
+    const draft = item.type === "dir" ? DRAFT_DIR.exec(item.path) : null;
+    return (
+      <div key={item.path}>
+        <div className={styles.row} style={{ paddingLeft: 6 + depth * 14 }}>
+          <span className={styles.icon} aria-hidden="true">
+            {item.type === "dir" ? "▸" : "▤"}
+          </span>
+          {item.type === "dir" ? (
+            <span className={styles.name}>{item.name}</span>
+          ) : (
+            <button
+              type="button"
+              className={styles.fileLink}
+              onClick={() => onOpen(item.path)}
+            >
+              {item.name}
+            </button>
+          )}
+          {canWrite && draft && onCreateDraft ? (
+            <button
+              type="button"
+              className={styles.dirAction}
+              data-testid={`workspace-draft-add-${draft[1]}`}
+              title="在 draft 中新建文件"
+              aria-label={`在 ${item.name} 中新建文件`}
+              onClick={() => onCreateDraft(item.path, draft[1])}
+            >
+              ＋
+            </button>
+          ) : null}
+          {item.size ? <span className={styles.hint}>{formatSize(item.size)}</span> : null}
+        </div>
+        {item.children?.length
+          ? fileTree(item.children, onOpen, canWrite, onCreateDraft, depth + 1)
+          : null}
       </div>
-      {item.children?.length ? fileTree(item.children, onOpen, depth + 1) : null}
-    </div>
-  ));
+    );
+  });
 }
 
 const DRAFT_FILE = /\.polyopus\/tenants\/[^/]+\/agents\/([^/]+)\/draft\/([^/]+)$/;
@@ -83,12 +108,19 @@ function FilePreview({
   const target = draftTarget(path);
   const canWrite = useCan("agent:write");
   const save = useSaveAgentFile(target?.agentId ?? "");
+  const rename = useRenameAgentFile(target?.agentId ?? "");
+  const remove = useDeleteAgentFile(target?.agentId ?? "");
   const [editing, setEditing] = useState(false);
+  const [renaming, setRenaming] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [renameTo, setRenameTo] = useState("");
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     setEditing(false);
+    setRenaming(false);
+    setDeleting(false);
     setError(null);
   }, [path]);
 
@@ -118,6 +150,39 @@ function FilePreview({
     );
   }
 
+  function submitRename() {
+    if (!target || !renameTo.trim()) return;
+    setError(null);
+    rename.mutate(
+      { name: target.name, to: renameTo.trim() },
+      {
+        onSuccess: () => {
+          setRenaming(false);
+          onSaved?.();
+          onClose();
+        },
+        onError: (cause) => {
+          setError(cause instanceof Error ? cause.message : "重命名失败");
+        },
+      },
+    );
+  }
+
+  function submitDelete() {
+    if (!target) return;
+    setError(null);
+    remove.mutate(target.name, {
+      onSuccess: () => {
+        setDeleting(false);
+        onSaved?.();
+        onClose();
+      },
+      onError: (cause) => {
+        setError(cause instanceof Error ? cause.message : "删除失败");
+      },
+    });
+  }
+
   return (
     <div className={styles.preview}>
       <div className={styles.previewHead}>
@@ -139,15 +204,38 @@ function FilePreview({
         ) : (
           <>
             {editable ? (
-              <Button
-                size="sm"
-                variant="outline"
-                data-testid="workspace-file-edit"
-                disabled={file.isLoading || file.isError}
-                onClick={startEdit}
-              >
-                编辑
-              </Button>
+              <>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  data-testid="workspace-file-edit"
+                  disabled={file.isLoading || file.isError}
+                  onClick={startEdit}
+                >
+                  编辑
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  data-testid="workspace-file-rename"
+                  disabled={file.isLoading || file.isError}
+                  onClick={() => {
+                    setRenameTo(target?.name ?? "");
+                    setRenaming(true);
+                  }}
+                >
+                  重命名
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outlineDanger"
+                  data-testid="workspace-file-delete"
+                  disabled={file.isLoading || file.isError}
+                  onClick={() => setDeleting(true)}
+                >
+                  删除
+                </Button>
+              </>
             ) : null}
             <button
               type="button"
@@ -178,6 +266,61 @@ function FilePreview({
       ) : (
         <pre className={styles.pre}>{file.data?.content}</pre>
       )}
+
+      <Dialog
+        open={renaming}
+        onOpenChange={setRenaming}
+        title="重命名文件"
+        width={380}
+        align="top"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setRenaming(false)}>取消</Button>
+            <Button
+              data-testid="workspace-rename-save"
+              loading={rename.isPending}
+              disabled={!renameTo.trim()}
+              onClick={submitRename}
+            >
+              保存
+            </Button>
+          </>
+        }
+      >
+        <label className={styles.field}>
+          新文件名
+          <input
+            data-testid="workspace-rename-input"
+            value={renameTo}
+            onChange={(event) => setRenameTo(event.target.value)}
+          />
+        </label>
+        {error ? <p className={styles.errorText}>{error}</p> : null}
+      </Dialog>
+
+      <Dialog
+        open={deleting}
+        onOpenChange={setDeleting}
+        title="删除文件？"
+        width={380}
+        align="top"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setDeleting(false)}>取消</Button>
+            <Button
+              variant="danger"
+              data-testid="workspace-delete-confirm"
+              loading={remove.isPending}
+              onClick={submitDelete}
+            >
+              删除
+            </Button>
+          </>
+        }
+      >
+        <p className={styles.dialogText}>将删除草稿文件 {target?.name}；发布版本不受影响。</p>
+        {error ? <p className={styles.errorText}>{error}</p> : null}
+      </Dialog>
     </div>
   );
 }
@@ -302,6 +445,34 @@ export function Dock({
   onOpenTrace, onRefreshTree,
 }: Props) {
   const [preview, setPreview] = useState<string | null>(null);
+  const canWrite = useCan("agent:write");
+  const [createDraft, setCreateDraft] = useState<{ dir: string; agentId: string } | null>(null);
+  const [createName, setCreateName] = useState("");
+  const [createContent, setCreateContent] = useState("");
+  const [createError, setCreateError] = useState<string | null>(null);
+  const createFile = useSaveAgentFile(createDraft?.agentId ?? "");
+
+  function submitCreate() {
+    const name = createName.trim();
+    if (!createDraft || !name) return;
+    setCreateError(null);
+    createFile.mutate(
+      { name, content: createContent },
+      {
+        onSuccess: (file) => {
+          const directory = createDraft.dir;
+          setCreateDraft(null);
+          setCreateName("");
+          setCreateContent("");
+          onRefreshTree?.();
+          setPreview(`${directory}/${file.name}`);
+        },
+        onError: (cause) => {
+          setCreateError(cause instanceof Error ? cause.message : "创建失败");
+        },
+      },
+    );
+  }
   const rows = (trace ?? [])
     .map((event) => ({ event, row: traceRow(event) }))
     .filter((item) => item.row !== null)
@@ -393,7 +564,17 @@ export function Dock({
           ) : (
             <>
               <p className={styles.crumb}>工作区 / {tree?.root.split(/[\\/]/).pop()}</p>
-              {fileTree(tree.items, setPreview)}
+              {fileTree(
+                tree.items,
+                setPreview,
+                canWrite,
+                (dir, agentId) => {
+                  setCreateDraft({ dir, agentId });
+                  setCreateName("");
+                  setCreateContent("");
+                  setCreateError(null);
+                },
+              )}
               {tree?.truncated ? <p className={styles.hint}>仅显示前 500 项。</p> : null}
             </>
           )
@@ -494,6 +675,52 @@ export function Dock({
           )
         ) : null}
       </div>
+
+      <Dialog
+        open={createDraft !== null}
+        onOpenChange={(open) => {
+          if (!open) setCreateDraft(null);
+        }}
+        title="新建专家文件"
+        description={createDraft?.dir}
+        width={460}
+        align="top"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setCreateDraft(null)}>取消</Button>
+            <Button
+              data-testid="workspace-create-save"
+              loading={createFile.isPending}
+              disabled={!createName.trim()}
+              onClick={submitCreate}
+            >
+              创建
+            </Button>
+          </>
+        }
+      >
+        <div className={styles.form}>
+          <label className={styles.field}>
+            文件名
+            <input
+              data-testid="workspace-create-name"
+              value={createName}
+              placeholder="AGENTS.md"
+              onChange={(event) => setCreateName(event.target.value)}
+            />
+          </label>
+          <label className={styles.field}>
+            内容
+            <textarea
+              data-testid="workspace-create-content"
+              rows={6}
+              value={createContent}
+              onChange={(event) => setCreateContent(event.target.value)}
+            />
+          </label>
+          {createError ? <p className={styles.errorText}>{createError}</p> : null}
+        </div>
+      </Dialog>
     </aside>
   );
 }

@@ -40,6 +40,13 @@ test("personalization: memory create, correct, pause and delete", async ({ page 
   await page.getByTestId("memory-pause").click();
   await expect(page.getByText("已恢复记忆写入")).toBeVisible();
 
+  // user-level file view: generated USER.md / MEMORY.md (read-only)
+  await page.getByTestId("personalization-tab-files").click();
+  await expect(page.getByTestId("profile-files")).toBeVisible();
+  await expect(page.getByTestId("profile-file-USER.md")).toContainText("admin");
+  await expect(page.getByTestId("profile-file-MEMORY.md")).toContainText("再给依据");
+
+  await page.getByTestId("personalization-tab-memory").click();
   const correctedRow = page.getByTestId("memory-row").filter({ hasText: corrected });
   await correctedRow.getByTestId("memory-delete").click();
   await page.getByRole("dialog", { name: "删除记忆" })

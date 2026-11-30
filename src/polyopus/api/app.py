@@ -73,6 +73,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        from contextlib import suppress
+
+        from polyopus.domains.agents import workspace as agent_workspace
+
+        with suppress(OSError):
+            agent_workspace.ensure_layout(effective.workspace_dir)
         stops: list[threading.Event] = []
         if effective.embedded_worker:
             from polyopus.workers.channels_loop import start_embedded as start_channels

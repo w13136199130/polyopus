@@ -2,6 +2,7 @@ import { useSearchParams } from "react-router";
 import { Tabs } from "@/components/ui";
 import { PageShell } from "@/layouts/PageShell";
 import { MemoryPanel } from "./MemoryPanel";
+import { ProfileFilesPanel } from "./ProfileFilesPanel";
 import {
   ChannelsPanel,
   MbtiPanel,
@@ -12,10 +13,13 @@ import {
 } from "./PersonalizationPanels";
 import styles from "./PersonalizationPage.module.css";
 
-type Tab = "memory" | "tools" | "plugins" | "subagents" | "channels" | "skills" | "mbti";
+type Tab =
+  | "memory" | "files" | "tools" | "plugins" | "subagents"
+  | "channels" | "skills" | "mbti";
 
 const TABS: Array<[Tab, string]> = [
   ["memory", "记忆"],
+  ["files", "文件视图"],
   ["tools", "工具"],
   ["plugins", "插件"],
   ["subagents", "子智能体"],
@@ -56,6 +60,7 @@ export function PersonalizationPage() {
     >
       <div className={styles.page}>
         {tab === "memory" ? <MemoryPanel /> : null}
+        {tab === "files" ? <ProfileFilesPanel /> : null}
         {tab === "tools" ? <ToolsPanel /> : null}
         {tab === "plugins" ? <PluginsPanel /> : null}
         {tab === "subagents" ? <SubagentsPanel /> : null}

@@ -231,6 +231,27 @@ test("chat: Dock opens files/trace/terminal and persists its state", async ({ pa
 
   await page.getByRole("button", { name: "关闭预览" }).click();
 
+  // create from the draft dir row, then rename and delete from the preview
+  const createdFile = `CREATED-E2E-${stamp}.md`;
+  const renamedFile = `RENAMED-E2E-${stamp}.md`;
+  await page.getByTestId(`workspace-draft-add-${agentId}`).click();
+  const createDialog = page.getByRole("dialog", { name: "新建专家文件" });
+  await createDialog.getByTestId("workspace-create-name").fill(createdFile);
+  await createDialog.getByTestId("workspace-create-content").fill("created via dock");
+  await createDialog.getByTestId("workspace-create-save").click();
+  await expect(page.getByText("created via dock")).toBeVisible();
+
+  await page.getByTestId("workspace-file-rename").click();
+  const renameDialog = page.getByRole("dialog", { name: "重命名文件" });
+  await renameDialog.getByTestId("workspace-rename-input").fill(renamedFile);
+  await renameDialog.getByTestId("workspace-rename-save").click();
+  await expect(page.getByRole("button", { name: renamedFile })).toBeVisible();
+
+  await page.getByRole("button", { name: renamedFile }).click();
+  await page.getByTestId("workspace-file-delete").click();
+  await page.getByTestId("workspace-delete-confirm").click();
+  await expect(page.getByRole("button", { name: renamedFile })).toHaveCount(0);
+
   await page.getByTestId("dock-trace").click();
   await expect(page.getByTestId("dock-trace")).toHaveAttribute("aria-selected", "true");
   await expect(page.getByTestId("trace-row").first()).toBeVisible();

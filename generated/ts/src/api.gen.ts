@@ -314,6 +314,10 @@ export interface AgentFileWrite {
   content: string;
 }
 
+export interface AgentFileRename {
+  to: string;
+}
+
 export interface AgentVersion {
   version: number;
   publishedAt: string;

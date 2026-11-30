@@ -413,6 +413,7 @@
 | DELETE | `/agents/{id}` | 删除 |
 | GET | `/agents/{id}/files` | 配置文件列表 |
 | GET/PUT/DELETE | `/agents/{id}/files/{name}` | 配置文件读写删 |
+| POST | `/agents/{id}/files/{name}/rename` | 配置文件重命名（`{to}`） |
 | GET/PUT | `/agents/{id}/skills` | 技能绑定 |
 | GET/PUT | `/agents/{id}/subagents` | 子智能体 |
 | GET | `/agents/{id}/workspace` | 文件列表 |

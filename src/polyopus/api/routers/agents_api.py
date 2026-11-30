@@ -186,6 +186,10 @@ class AgentFileWriteBody(BaseModel):
     content: str = Field(max_length=200_000)
 
 
+class AgentFileRenameBody(BaseModel):
+    to: str = Field(min_length=1, max_length=100)
+
+
 class AgentRollbackBody(BaseModel):
     version: int = Field(ge=1)
 
@@ -247,6 +251,22 @@ def delete_agent_file(
         workspace_root=request.app.state.settings.workspace_dir,
     )
     return {"ok": True, "name": name}
+
+
+@router.post("/{agent_id}/files/{name}/rename")
+def rename_agent_file(
+    agent_id: str,
+    name: str,
+    body: AgentFileRenameBody,
+    request: Request,
+    user: User = Depends(require_permission("agent:write")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    return files_service.rename_file(
+        conn, tenant_id=user.tenant_id, agent_id=agent_id,
+        name=name, new_name=body.to, by=user.user_id,
+        workspace_root=request.app.state.settings.workspace_dir,
+    )
 
 
 @router.get("/{agent_id}/versions")

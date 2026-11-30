@@ -174,3 +174,45 @@ def test_workspace_draft_is_the_authority(
     assert client.get(
         f"/api/v1/agents/{agent_id}/files/AGENTS.md"
     ).json()["content"] == "disk version"
+
+
+def test_rename_agent_file_updates_disk_and_index(
+    client: TestClient, tmp_path: Path,
+) -> None:
+    login(client)
+    agent = client.post("/api/v1/agents", json={"name": "重命名测试"}).json()
+    agent_id = agent["agentId"]
+    draft = (
+        tmp_path / "workspace" / ".polyopus" / "tenants" / "default"
+        / "agents" / agent_id / "draft"
+    )
+    assert client.put(
+        f"/api/v1/agents/{agent_id}/files/OLD.md",
+        json={"content": "renamed content"},
+    ).status_code == 200
+    assert client.put(
+        f"/api/v1/agents/{agent_id}/files/TAKEN.md",
+        json={"content": "taken"},
+    ).status_code == 200
+
+    conflict = client.post(
+        f"/api/v1/agents/{agent_id}/files/OLD.md/rename",
+        json={"to": "TAKEN.md"},
+    )
+    assert conflict.status_code == 409
+
+    renamed = client.post(
+        f"/api/v1/agents/{agent_id}/files/OLD.md/rename",
+        json={"to": "NEW.md"},
+    )
+    assert renamed.status_code == 200, renamed.text
+    assert renamed.json()["name"] == "NEW.md"
+    assert not (draft / "OLD.md").exists()
+    assert (draft / "NEW.md").read_text(encoding="utf-8") == "renamed content"
+    assert client.get(
+        f"/api/v1/agents/{agent_id}/files/OLD.md"
+    ).status_code == 404
+    names = [item["name"] for item in client.get(
+        f"/api/v1/agents/{agent_id}/files"
+    ).json()["items"]]
+    assert names == ["NEW.md", "TAKEN.md"]
