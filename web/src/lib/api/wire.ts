@@ -856,6 +856,24 @@ export interface AgentFile {
   updatedAt: number;
 }
 
+export interface AgentSkill {
+  slug: string;
+  name: string;
+  description: string;
+  enabled: boolean;
+  updatedAt: number;
+  content?: string;
+}
+
+export interface SkillCatalogItem extends AgentSkill {
+  agentId: string;
+  agentName: string;
+}
+
+export interface SkillCatalog {
+  items: SkillCatalogItem[];
+}
+
 export interface AgentFileListResponse {
   agentId: string;
   items: AgentFile[];

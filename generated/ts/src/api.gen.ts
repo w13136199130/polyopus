@@ -331,6 +331,20 @@ export interface AgentSkillList {
   items: AgentSkill[];
 }
 
+export interface SkillCatalogItem {
+  slug: string;
+  name: string;
+  description: string;
+  enabled: boolean;
+  updatedAt: string;
+  agentId: string;
+  agentName: string;
+}
+
+export interface SkillCatalog {
+  items: SkillCatalogItem[];
+}
+
 export interface AgentSkillCreate {
   slug: string;
   name: string;

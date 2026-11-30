@@ -59,8 +59,9 @@ test("agents: edit drawer saves draft and publishes v2", async ({ page }) => {
   await expect(drawer).toBeVisible();
   await expect(drawer.getByTestId("agent-section-basic")).toBeVisible();
 
-  // planned sections stay disabled with a v1.1 tag — never fake inputs
-  await expect(drawer.getByRole("button", { name: /技能/ })).toBeDisabled();
+  // skills are real now; planned sections (workspace/heartbeat) stay disabled
+  await expect(drawer.getByTestId("agent-section-skills")).toBeEnabled();
+  await expect(drawer.getByRole("button", { name: /工作区/ })).toBeDisabled();
 
   // basic section edits the description
   await drawer.getByTestId("agent-drawer-desc").fill("抽屉编辑的描述");

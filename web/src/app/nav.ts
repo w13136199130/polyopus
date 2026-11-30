@@ -135,10 +135,9 @@ export const NAV_ITEMS: readonly NavItem[] = [
     path: "/skills",
     label: "技能包",
     icon: "package",
-    milestone: "v1.1",
+    milestone: "v1.0",
     group: "setup",
-    permission: "extension:read",
-    soon: true,
+    permission: "agent:read",
   }),
   item({
     path: "/knowledge",

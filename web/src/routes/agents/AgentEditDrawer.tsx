@@ -5,6 +5,7 @@
  */
 
 import { useEffect, useState } from "react";
+import { Link } from "react-router";
 import { Button, Dialog, Drawer } from "@/components/ui";
 import { useCan } from "@/lib/auth/permissions";
 import type { AgentRow, AgentToolBinding } from "@/lib/api/wire";
@@ -22,6 +23,7 @@ import {
   useUpdateAgent,
 } from "@/features/agents/api";
 import { useAgentTools, useSetAgentTools } from "@/features/tools/api";
+import { useAgentSkills, useToggleSkill } from "@/features/skills/api";
 import styles from "./AgentsPage.module.css";
 
 type Section =
@@ -30,6 +32,7 @@ type Section =
   | "prompt"
   | "tools"
   | "files"
+  | "skills"
   | "subagents"
   | "versions"
   | "test";
@@ -56,6 +59,8 @@ export function AgentEditDrawer({
   const subagentsQuery = useAgentSubagents(agent?.agentId ?? null);
   const saveSubagents = useSetAgentSubagents(agent?.agentId ?? "");
   const filesQuery = useAgentFiles(agent?.agentId ?? null);
+  const skillsQuery = useAgentSkills(agent?.agentId ?? null);
+  const toggleSkill = useToggleSkill(agent?.agentId ?? "");
   const saveFile = useSaveAgentFile(agent?.agentId ?? "");
   const deleteFile = useDeleteAgentFile(agent?.agentId ?? "");
   const versionsQuery = useAgentVersions(agent?.agentId ?? null);
@@ -246,12 +251,12 @@ export function AgentEditDrawer({
     ["prompt", "系统提示词"],
     ["tools", "工具"],
     ["files", "配置文件"],
+    ["skills", "技能"],
     ["subagents", "子智能体"],
     ["versions", "版本"],
     ["test", "测试对话"],
   ];
   const planned: Array<[string, string]> = [
-    ["skills", "技能"],
     ["workspace", "工作区"],
     ["heartbeat", "心跳与主动"],
     ["personality", "人格与记忆"],
@@ -502,6 +507,45 @@ export function AgentEditDrawer({
                 </div>
               </div>
             )
+          ) : null}
+
+          {section === "skills" ? (
+            <div className={styles.filesPanel} data-testid="agent-skills">
+              <div className={styles.panelHead}>
+                <b>技能</b>
+                <span>启用后注入该专家的系统提示；发布后随版本生效。</span>
+                <span className={styles.spacer} />
+                <Link to={`/skills?agent=${encodeURIComponent(agent.agentId)}`}>
+                  <Button size="sm" variant="outline">在技能包中管理</Button>
+                </Link>
+              </div>
+              {skillsQuery.isLoading ? (
+                <p className={styles.muted}>载入技能…</p>
+              ) : (skillsQuery.data?.items ?? []).length === 0 ? (
+                <p className={styles.muted}>还没有技能；到技能包中创建。</p>
+              ) : (
+                <div className={styles.fileList}>
+                  {(skillsQuery.data?.items ?? []).map((skill) => (
+                    <div key={skill.slug} className={styles.fileRow}>
+                      <span className={styles.fileName}>
+                        <b>{skill.name}</b>
+                        <small>{skill.description || skill.slug}</small>
+                      </span>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        loading={toggleSkill.isPending}
+                        onClick={() => toggleSkill.mutate({
+                          slug: skill.slug, enabled: !skill.enabled,
+                        })}
+                      >
+                        {skill.enabled ? "停用" : "启用"}
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           ) : null}
 
           {section === "subagents" ? (

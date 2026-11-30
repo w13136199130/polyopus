@@ -12,6 +12,7 @@ import type {
   AgentFile,
   AgentFileListResponse,
   AgentListResponse,
+  AgentSkill,
   AgentVersion,
   AgentVersionListResponse,
   BackupAutoSettings,
@@ -77,6 +78,7 @@ import type {
   UsageSummaryResponse,
   WebhookAccepted,
   WorkspaceFile,
+  SkillCatalog,
   WorkspaceTree,
   WorkspaceUpload,
 } from "../wire";
@@ -874,6 +876,41 @@ export const agents = {
     `/agents/${encodeURIComponent(agentId)}/files/${encodeURIComponent(name)}/rename`,
     { method: "POST", body: JSON.stringify({ to }) },
   )),
+  listSkills: op("GET", "/agents/{agent_id}/skills", (agentId: string) =>
+    apiFetch<{ items: AgentSkill[] }>(
+      `/agents/${encodeURIComponent(agentId)}/skills`,
+    )),
+  createSkill: op("POST", "/agents/{agent_id}/skills", (
+    agentId: string,
+    body: { slug: string; name: string; description?: string; content: string },
+  ) => apiFetch<AgentSkill>(
+    `/agents/${encodeURIComponent(agentId)}/skills`,
+    { method: "POST", body: JSON.stringify(body) },
+  )),
+  getSkill: op("GET", "/agents/{agent_id}/skills/{slug}", (
+    agentId: string, slug: string,
+  ) => apiFetch<AgentSkill>(
+    `/agents/${encodeURIComponent(agentId)}/skills/${encodeURIComponent(slug)}`,
+  )),
+  updateSkill: op("PUT", "/agents/{agent_id}/skills/{slug}", (
+    agentId: string, slug: string,
+    body: { name?: string; description?: string; content?: string },
+  ) => apiFetch<AgentSkill>(
+    `/agents/${encodeURIComponent(agentId)}/skills/${encodeURIComponent(slug)}`,
+    { method: "PUT", body: JSON.stringify(body) },
+  )),
+  toggleSkill: op("PATCH", "/agents/{agent_id}/skills/{slug}", (
+    agentId: string, slug: string, enabled: boolean,
+  ) => apiFetch<AgentSkill>(
+    `/agents/${encodeURIComponent(agentId)}/skills/${encodeURIComponent(slug)}`,
+    { method: "PATCH", body: JSON.stringify({ enabled }) },
+  )),
+  deleteSkill: op("DELETE", "/agents/{agent_id}/skills/{slug}", (
+    agentId: string, slug: string,
+  ) => apiFetch<{ ok: boolean; slug: string }>(
+    `/agents/${encodeURIComponent(agentId)}/skills/${encodeURIComponent(slug)}`,
+    { method: "DELETE" },
+  )),
   listVersions: op("GET", "/agents/{agent_id}/versions", (agentId: string) =>
     apiFetch<AgentVersionListResponse>(
       `/agents/${encodeURIComponent(agentId)}/versions`,
@@ -919,6 +956,10 @@ export const models = {
 };
 
 /** Read-only workspace viewer behind the chat Dock (文件/工作区 tabs). */
+export const skills = {
+  list: op("GET", "/skills", () => apiFetch<SkillCatalog>("/skills")),
+};
+
 export const workspace = {
   tree: op("GET", "/workspace/tree", (scope: string = "user", path?: string) => {
     const query = new URLSearchParams({ scope });
@@ -1115,6 +1156,6 @@ export const memories = {
 export const ENDPOINT_GROUPS = [
   auth, threads, attentions, sources, channels, cronJobs, tickets, usage,
   users, roles, invites, notifications, agents, teams, tools, knowledge,
-  connectors, plugins, settings, adminOps, models, workspace, memories,
+  connectors, plugins, settings, adminOps, models, workspace, memories, skills,
   adminModels, adminStorage, adminSecurity, adminOverview,
 ];

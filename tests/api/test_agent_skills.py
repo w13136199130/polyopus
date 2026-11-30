@@ -62,6 +62,13 @@ def test_skill_crud_and_publish_snapshot(client: TestClient, tmp_path: Path) -> 
     listing = client.get(f"/api/v1/agents/{agent_id}/skills")
     assert listing.status_code == 200
     assert listing.json()["items"][0]["slug"] == "log-triage"
+
+    catalog = client.get("/api/v1/skills")
+    assert catalog.status_code == 200
+    item = catalog.json()["items"][0]
+    assert item["agentId"] == agent_id
+    assert item["agentName"] == "技能专家"
+    assert item["slug"] == "log-triage"
     one = client.get(f"/api/v1/agents/{agent_id}/skills/log-triage")
     assert one.json()["content"].startswith("先看错误日志")
 

@@ -203,6 +203,12 @@ MODELS: tuple[Model, ...] = (
         f("content", "str", required=False),
     )),
     Model("AgentSkillList", (f("items", "arr:obj:AgentSkill"),)),
+    Model("SkillCatalogItem", (
+        f("slug", "str"), f("name", "str"), f("description", "str"),
+        f("enabled", "bool"), f("updatedAt", "ts"),
+        f("agentId", "ref:ag"), f("agentName", "str"),
+    )),
+    Model("SkillCatalog", (f("items", "arr:obj:SkillCatalogItem"),)),
     Model("AgentSkillCreate", (
         f("slug", "str"), f("name", "str"),
         f("description", "str", required=False), f("content", "str"),
@@ -980,6 +986,8 @@ OPS: tuple[Op, ...] = (
        "Rename a config file", "agents", "AgentFile",
        params=(Param("agentId", "path", "str", required=True),
                Param("name", "path", "str", required=True)), body="AgentFileRename"),
+    Op("GET", "/skills", "listSkills", "List all expert skills for the tenant",
+       "skills", "SkillCatalog"),
     Op("GET", "/agents/{agentId}/skills", "listAgentSkills", "List expert skills",
        "agents", "AgentSkillList",
        params=(Param("agentId", "path", "str", required=True),)),
@@ -1614,7 +1622,7 @@ def assert_valid_name(name: str, where: str) -> None:
 
 
 def validate_spec() -> None:
-    assert len(MODELS) == 248, len(MODELS)
+    assert len(MODELS) == 250, len(MODELS)
     names = {m.name for m in MODELS}
     for m in MODELS:
         assert_valid_name(m.name, "model name")

@@ -970,6 +970,45 @@
         }
       }
     },
+    "/skills": {
+      "get": {
+        "operationId": "listSkills",
+        "summary": "List all expert skills for the tenant",
+        "tags": [
+          "skills"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillCatalog"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          }
+        }
+      }
+    },
     "/agents/{agentId}/skills": {
       "get": {
         "operationId": "listAgentSkills",
@@ -12963,6 +13002,59 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/AgentSkill"
+            }
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "SkillCatalogItem": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "slug": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "agentId": {
+            "type": "string",
+            "x-id-prefix": "ag"
+          },
+          "agentName": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "name",
+          "description",
+          "enabled",
+          "updatedAt",
+          "agentId",
+          "agentName"
+        ]
+      },
+      "SkillCatalog": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SkillCatalogItem"
             }
           }
         },

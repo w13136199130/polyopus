@@ -1,5 +1,5 @@
 {
-  "count": 196,
+  "count": 197,
   "ops": [
     {
       "method": "DELETE",
@@ -312,6 +312,10 @@
     {
       "method": "GET",
       "path": "/api/v1/roles"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/skills"
     },
     {
       "method": "GET",

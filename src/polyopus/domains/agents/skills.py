@@ -277,3 +277,25 @@ def read_skill_files(
         except OSError:
             continue
     return files
+
+
+def catalog(
+    conn: sqlite3.Connection, *, tenant_id: str, workspace_root: Path | None,
+) -> list[dict[str, Any]]:
+    """All expert skills in the tenant, annotated with the owning expert."""
+    if workspace_root is None:
+        return []
+    rows = conn.execute(
+        "SELECT agent_id, name FROM agents WHERE tenant_id = ?"
+        " AND deleted_at IS NULL ORDER BY name",
+        (tenant_id,),
+    ).fetchall()
+    items: list[dict[str, Any]] = []
+    for row in rows:
+        agent_id = str(row["agent_id"])
+        for skill in list_skills(
+            conn, tenant_id=tenant_id, agent_id=agent_id,
+            workspace_root=workspace_root,
+        ):
+            items.append({**skill, "agentId": agent_id, "agentName": str(row["name"])})
+    return items

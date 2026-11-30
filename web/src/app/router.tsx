@@ -4,6 +4,7 @@ import { AgentsPage } from "@/routes/agents/AgentsPage";
 import { AutomationPage } from "@/routes/automation/AutomationPage";
 import { LoginPage } from "@/routes/auth/LoginPage";
 import { ComingSoonPage } from "@/routes/ComingSoonPage";
+import { SkillsPage } from "@/routes/skills/SkillsPage";
 import { NotFoundPage } from "@/routes/NotFoundPage";
 import { ChatPage } from "@/routes/chat/ChatPage";
 import { AdminPage } from "@/routes/admin/AdminPage";
@@ -53,7 +54,7 @@ export const appRoutes: RouteObject[] = [
       { path: "connections", element: <RequirePermission permission="connector:read"><ConnectionsPage /></RequirePermission> },
       { path: "channels", element: <RequirePermission permission="source:read"><ChannelsPage /></RequirePermission> },
       { path: "sources", element: <RequirePermission permission="source:read"><SourcesPage /></RequirePermission> },
-      { path: "skills", element: <RequirePermission permission="extension:read"><ComingSoonPage title="技能包" milestone="v1.1" note="技能包的安装、创建与技能市场依赖技能域接口，随 v1.1 提供。" /></RequirePermission> },
+      { path: "skills", element: <RequirePermission permission="agent:read"><SkillsPage /></RequirePermission> },
       { path: "personalization", element: <RequirePermission permission="settings:read"><PersonalizationPage /></RequirePermission> },
       { path: "bridge", element: <ComingSoonPage title="云端协同" milestone="v1.1" note="跨实例共享专家与会话需要控制器和端到端鉴权，随 v1.1 提供。" /> },
       { path: "remote", element: <ComingSoonPage title="远程桌面" milestone="v1.1" note="服务器/手机远程控制需要配对与串流通道，随 v1.1 提供。" /> },

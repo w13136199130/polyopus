@@ -345,6 +345,20 @@ class AgentSkillList(BaseModel):
     model_config = ConfigDict(extra="forbid")
     items: list[AgentSkill]
 
+class SkillCatalogItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    slug: str
+    name: str
+    description: str
+    enabled: bool
+    updatedAt: datetime
+    agentId: str
+    agentName: str
+
+class SkillCatalog(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    items: list[SkillCatalogItem]
+
 class AgentSkillCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     slug: str
