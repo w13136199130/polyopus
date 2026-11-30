@@ -12,6 +12,7 @@ import type {
   ModelRow,
   WorkspaceEntry,
 } from "@/lib/api/wire";
+import { workspace } from "@/lib/api/endpoints";
 import styles from "./Composer.module.css";
 
 type MenuKey =
@@ -28,7 +29,12 @@ type MenuKey =
 
 interface Attachment {
   name: string;
-  content: string;
+  /** Workspace-relative path returned by the upload endpoint. */
+  path: string;
+  size: number;
+  contentType: string;
+  /** Text files are also embedded so the model sees them without a tool call. */
+  content?: string;
 }
 
 export interface ChatUsage {
@@ -78,7 +84,23 @@ export interface ComposerProps {
 
 const MAX_HEIGHT = 180;
 const MAX_FILES = 5;
-const MAX_FILE_BYTES = 200_000;
+const MAX_FILE_BYTES = 10_000_000;
+const TEXT_EMBED_BYTES = 200_000;
+
+const TEXT_EXTENSIONS = /\.(md|markdown|txt|csv|tsv|json|ya?ml|xml|log|py|ts|tsx|js|jsx|css|html|sh)$/i;
+
+function looksTextual(file: File): boolean {
+  return file.type.startsWith("text/") || TEXT_EXTENSIONS.test(file.name);
+}
+
+function toBase64(bytes: Uint8Array): string {
+  let binary = "";
+  const chunk = 0x8000;
+  for (let index = 0; index < bytes.length; index += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(index, index + chunk));
+  }
+  return btoa(binary);
+}
 
 const COMMANDS = [
   { name: "new", hint: "新建一个会话" },
@@ -121,6 +143,7 @@ export function Composer({
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [menu, setMenu] = useState<MenuKey>(null);
   const [fileError, setFileError] = useState<string | null>(null);
+  const [uploading, setUploading] = useState(0);
   const root = useRef<HTMLDivElement | null>(null);
   const ref = useRef<HTMLTextAreaElement | null>(null);
   const fileInput = useRef<HTMLInputElement | null>(null);
@@ -176,10 +199,11 @@ export function Composer({
 
   function submit() {
     const text = value.trim();
-    if ((!text && attachments.length === 0) || disabled) return;
+    if ((!text && attachments.length === 0) || disabled || uploading > 0) return;
     let content = text;
     for (const file of attachments) {
-      content += `\n\n--- 附件：${file.name} ---\n${file.content}`;
+      content += `\n\n--- 附件：${file.name}（${file.path}）---\n`;
+      content += file.content ?? "已上传到工作区；需要时用 fs.read 读取该路径。";
     }
     setValue("");
     setAttachments([]);
@@ -216,22 +240,37 @@ export function Composer({
     if (!files?.length) return;
     const picked = Array.from(files).slice(0, MAX_FILES);
     const problems: string[] = [];
+    setUploading((current) => current + picked.length);
     const loaded = await Promise.all(
-      picked.map(async (file) => {
+      picked.map(async (file): Promise<Attachment | null> => {
         if (file.size > MAX_FILE_BYTES) {
-          problems.push(`${file.name} 超过 200KB，未加入`);
+          problems.push(`${file.name} 超过 10MB，未加入`);
           return null;
         }
         try {
-          const content = await file.text();
-          if (content.includes("\u0000")) {
-            problems.push(`${file.name} 不是文本文件，未加入`);
-            return null;
+          const bytes = new Uint8Array(await file.arrayBuffer());
+          const uploaded = await workspace.upload(
+            file.name, toBase64(bytes), file.type || undefined,
+          );
+          let content: string | undefined;
+          if (looksTextual(file) && file.size <= TEXT_EMBED_BYTES) {
+            const text = await file.text();
+            if (!text.includes("\u0000")) content = text;
           }
-          return { name: file.name, content };
-        } catch {
-          problems.push(`${file.name} 读取失败`);
+          return {
+            name: uploaded.name,
+            path: uploaded.path,
+            size: uploaded.size,
+            contentType: uploaded.contentType,
+            content,
+          } satisfies Attachment;
+        } catch (error) {
+          problems.push(
+            `${file.name} 上传失败${error instanceof Error ? `：${error.message}` : ""}`,
+          );
           return null;
+        } finally {
+          setUploading((current) => Math.max(0, current - 1));
         }
       }),
     );
@@ -304,20 +343,33 @@ export function Composer({
       {attachments.length ? (
         <div className={styles.attachRow}>
           {attachments.map((file, index) => (
-            <span key={`${file.name}-${index}`} className={styles.attachChip}>
+            <span
+              key={`${file.name}-${index}`}
+              className={styles.attachChip}
+              title={file.path}
+            >
               <span aria-hidden="true">▤</span> {file.name}
               <button
                 type="button"
                 aria-label={`移除附件 ${file.name}`}
-                onClick={() =>
-                  setAttachments((current) => current.filter((_, i) => i !== index))
-                }
+                onClick={() => {
+                  const removed = attachments[index];
+                  setAttachments((current) => current.filter((_, i) => i !== index));
+                  if (removed?.path) {
+                    void workspace.deleteUpload(removed.path).catch(() => {
+                      /* best-effort cleanup; the workspace still hides it */
+                    });
+                  }
+                }}
               >
                 ×
               </button>
             </span>
           ))}
         </div>
+      ) : null}
+      {uploading > 0 ? (
+        <p className={styles.fileError}>正在上传 {uploading} 个附件…</p>
       ) : null}
       {fileError ? <p className={styles.fileError}>{fileError}</p> : null}
 
@@ -697,7 +749,7 @@ export function Composer({
             <button
               type="button"
               className={styles.iconBtn}
-              title="添加附件（文本类，≤200KB）"
+              title="添加附件（≤10MB；文本内联，其他上传到工作区）"
               aria-label="添加附件"
               data-testid="composer-attach"
               onClick={() => fileInput.current?.click()}
@@ -741,7 +793,7 @@ export function Composer({
                 type="button"
                 className={styles.send}
                 onClick={submit}
-                disabled={busy || (!value.trim() && attachments.length === 0)}
+                disabled={busy || uploading > 0 || (!value.trim() && attachments.length === 0)}
                 aria-label="发送"
               >
                 <svg viewBox="0 0 24 24" aria-hidden="true">

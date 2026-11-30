@@ -8,11 +8,17 @@ file manager — writes go through the policy-gated `fs.write` tool.
 
 from __future__ import annotations
 
+import base64
+import binascii
+import mimetypes
 from pathlib import Path, PurePosixPath
 
 from fastapi import APIRouter, Depends, Query, Request
+from fastapi.responses import FileResponse
+from pydantic import AliasChoices, BaseModel, Field
 
 from polyopus.api.deps import require_permission
+from polyopus.domains.agents import workspace as agent_workspace
 from polyopus.domains.identity.service import User
 from polyopus.platform.errors import AppError
 
@@ -23,6 +29,18 @@ MAX_DEPTH = 3
 MAX_SYSTEM_DEPTH = 6
 MAX_PREVIEW_BYTES = 200_000
 SYSTEM_DIR = ".polyopus"
+UPLOADS_DIR = "uploads"
+
+
+class WorkspaceUploadBody(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    content_base64: str = Field(
+        validation_alias=AliasChoices("contentBase64", "content_base64"),
+    )
+    content_type: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("contentType", "content_type"),
+    )
 
 
 def _root(request: Request) -> Path:
@@ -106,6 +124,42 @@ def _system_tree(
     return [system]
 
 
+def _check_uploads_preview(
+    rel: str, *, tenant_id: str, user_id: str, root: Path,
+) -> None:
+    normalized = rel.replace("\\", "/")
+    parts = PurePosixPath(normalized).parts
+    if not parts or parts[0] != UPLOADS_DIR:
+        return
+    if ".." in parts or len(parts) < 3 or parts[1] != tenant_id or parts[2] != user_id:
+        raise AppError("FORBIDDEN", details={"reason": "outside_user_uploads"})
+    allowed = (root / UPLOADS_DIR / tenant_id / user_id).resolve()
+    target = (root / normalized).resolve()
+    if target != allowed and allowed not in target.parents:
+        raise AppError("FORBIDDEN", details={"reason": "outside_user_uploads"})
+
+
+def _uploads_tree(
+    root: Path, *, tenant_id: str, user_id: str, budget: list[int],
+) -> list[dict[str, object]]:
+    base = root / UPLOADS_DIR
+    if not base.is_dir():
+        return []
+    user_dir = base / tenant_id / user_id
+    mine: dict[str, object] = {
+        "name": "我",
+        "path": f"{UPLOADS_DIR}/{tenant_id}/{user_id}",
+        "type": "dir",
+        "size": 0,
+        "modified": 0,
+        "children": _walk(root, user_dir, 1, budget, max_depth=3)
+        if user_dir.is_dir() else [],
+    }
+    node = _entry(root, base)
+    node["children"] = [mine]
+    return [node]
+
+
 def _check_system_preview(rel: str, *, tenant_id: str, root: Path) -> None:
     normalized = rel.replace("\\", "/")
     parts = PurePosixPath(normalized).parts
@@ -127,7 +181,8 @@ def workspace_tree(
 ) -> dict[str, object]:
     root = _root(request)
     root.mkdir(parents=True, exist_ok=True)
-    if path.replace("\\", "/").startswith(SYSTEM_DIR):
+    normalized = path.replace("\\", "/")
+    if normalized.startswith(SYSTEM_DIR) or normalized.startswith(UPLOADS_DIR):
         raise AppError("FORBIDDEN", details={"reason": "system_tree_not_browsable"})
     start = _resolve(request, path)
     if not start.is_dir():
@@ -135,13 +190,81 @@ def workspace_tree(
     budget = [MAX_ENTRIES]
     items = _walk(root, start, 1, budget)
     if start == root:
+        items = [item for item in items if item["name"] != UPLOADS_DIR]
         items.extend(_system_tree(root, tenant_id=_user.tenant_id, budget=budget))
+        items.extend(_uploads_tree(
+            root, tenant_id=_user.tenant_id, user_id=_user.user_id, budget=budget,
+        ))
     return {
         "root": str(root),
         "path": start.relative_to(root).as_posix() if start != root else "",
         "items": items,
         "truncated": budget[0] <= 0,
     }
+
+
+@router.post("/uploads", status_code=201)
+def upload_file(
+    body: WorkspaceUploadBody,
+    request: Request,
+    user: User = Depends(require_permission("chat:write")),
+) -> dict[str, object]:
+    try:
+        data = base64.b64decode(body.content_base64, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise AppError(
+            "VALIDATION_FAILED", details={"field": "contentBase64"},
+        ) from exc
+    meta = agent_workspace.save_upload(
+        Path(request.app.state.settings.workspace_dir),
+        tenant_id=user.tenant_id, user_id=user.user_id,
+        name=body.name, data=data,
+    )
+    meta["contentType"] = (
+        body.content_type
+        or mimetypes.guess_type(body.name)[0]
+        or "application/octet-stream"
+    )
+    return meta
+
+
+@router.delete("/uploads")
+def delete_upload(
+    request: Request,
+    path: str = Query(min_length=1, max_length=500),
+    user: User = Depends(require_permission("chat:write")),
+) -> dict[str, object]:
+    normalized = path.replace("\\", "/")
+    if not normalized.startswith(f"{UPLOADS_DIR}/"):
+        raise AppError("FORBIDDEN", details={"reason": "not_an_upload"})
+    _check_uploads_preview(
+        path, tenant_id=user.tenant_id, user_id=user.user_id, root=_root(request),
+    )
+    target = _resolve(request, path)
+    if not target.is_file():
+        raise AppError("NOT_FOUND", details={"reason": "not_a_file"})
+    target.unlink(missing_ok=True)
+    return {"ok": True, "path": path}
+
+
+@router.get("/download")
+def download_file(
+    request: Request,
+    path: str = Query(min_length=1, max_length=500),
+    user: User = Depends(require_permission("chat:read")),
+) -> FileResponse:
+    root = _root(request)
+    _check_system_preview(path, tenant_id=user.tenant_id, root=root)
+    _check_uploads_preview(
+        path, tenant_id=user.tenant_id, user_id=user.user_id, root=root,
+    )
+    target = _resolve(request, path)
+    if not target.is_file():
+        raise AppError("NOT_FOUND", details={"reason": "not_a_file"})
+    return FileResponse(
+        target, media_type=mimetypes.guess_type(target.name)[0],
+        filename=target.name,
+    )
 
 
 @router.get("/file")
@@ -152,6 +275,9 @@ def workspace_file(
 ) -> dict[str, object]:
     root = _root(request)
     _check_system_preview(path, tenant_id=_user.tenant_id, root=root)
+    _check_uploads_preview(
+        path, tenant_id=_user.tenant_id, user_id=_user.user_id, root=root,
+    )
     target = _resolve(request, path)
     if not target.is_file():
         raise AppError("NOT_FOUND", details={"reason": "not_a_file"})

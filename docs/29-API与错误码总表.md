@@ -416,8 +416,11 @@
 | POST | `/agents/{id}/files/{name}/rename` | 配置文件重命名（`{to}`） |
 | GET/PUT | `/agents/{id}/skills` | 技能绑定 |
 | GET/PUT | `/agents/{id}/subagents` | 子智能体 |
-| GET | `/agents/{id}/workspace` | 文件列表 |
-| POST | `/agents/{id}/workspace/upload` | 上传 |
+| GET | `/workspace/tree` | 工作区目录树（含当前租户 `.polyopus`、当前用户 `uploads`） |
+| GET | `/workspace/file` | 文本文件预览（二进制/过大拒绝） |
+| POST | `/workspace/uploads` | 附件上传（base64，≤10MB，存 `uploads/<tenant>/<user>/`） |
+| GET | `/workspace/download` | 原文件下载（按租户/用户校验） |
+| DELETE | `/workspace/uploads?path=` | 删除当前用户的上传文件 |
 | POST | `/agents/{id}/publish` | 发布版本 |
 | GET | `/experts` | 专家模板库 |
 | POST | `/agents/from-template` | 从模板创建 |

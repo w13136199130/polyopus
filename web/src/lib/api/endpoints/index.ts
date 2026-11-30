@@ -78,6 +78,7 @@ import type {
   WebhookAccepted,
   WorkspaceFile,
   WorkspaceTree,
+  WorkspaceUpload,
 } from "../wire";
 
 type Routed = { route: [method: string, path: string] };
@@ -927,7 +928,23 @@ export const workspace = {
     apiFetch<WorkspaceFile>(
       `/workspace/file?path=${encodeURIComponent(path)}`,
     )),
+  upload: op("POST", "/workspace/uploads", (
+    name: string, contentBase64: string, contentType?: string,
+  ) => apiFetch<WorkspaceUpload>("/workspace/uploads", {
+    method: "POST",
+    body: JSON.stringify({ name, contentBase64, contentType }),
+  })),
+  deleteUpload: op("DELETE", "/workspace/uploads", (path: string) =>
+    apiFetch<{ ok: boolean; path: string }>(
+      `/workspace/uploads?path=${encodeURIComponent(path)}`,
+      { method: "DELETE" },
+    )),
 };
+
+/** Direct browser URL for a workspace download (cookie auth). */
+export function workspaceDownloadUrl(path: string): string {
+  return `/api/v1/workspace/download?path=${encodeURIComponent(path)}`;
+}
 
 export const adminOverview = {
   get: op("GET", "/admin/overview", () =>

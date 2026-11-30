@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -101,3 +102,68 @@ def test_expert_workspace_is_tenant_scoped(client: TestClient, tmp_path: Path) -
         },
     )
     assert traversal.status_code == 403
+
+
+def test_uploads_are_user_scoped_and_downloadable(
+    client: TestClient, tmp_path: Path,
+) -> None:
+    login(client)
+    encoded = base64.b64encode("你好，附件".encode()).decode()
+    uploaded = client.post(
+        "/api/v1/workspace/uploads",
+        json={"name": "笔记.txt", "contentBase64": encoded, "contentType": "text/plain"},
+    )
+    assert uploaded.status_code == 201, uploaded.text
+    meta = uploaded.json()
+    assert meta["name"] == "笔记.txt"
+    assert meta["size"] == len("你好，附件".encode())
+    path = str(meta["path"])
+    assert path.startswith("uploads/default/")
+
+    preview = client.get("/api/v1/workspace/file", params={"path": path})
+    assert preview.status_code == 200
+    assert preview.json()["content"] == "你好，附件"
+
+    download = client.get("/api/v1/workspace/download", params={"path": path})
+    assert download.status_code == 200
+    assert download.content == "你好，附件".encode()
+
+    tree = client.get("/api/v1/workspace/tree").json()["items"]
+    uploads = next(item for item in tree if item["name"] == "uploads")
+    assert uploads["children"][0]["name"] == "我"
+    assert any(
+        child["path"] == path for child in uploads["children"][0]["children"]
+    )
+
+    parts = path.split("/")
+    parts[2] = "someone-else"
+    foreign = client.get(
+        "/api/v1/workspace/file", params={"path": "/".join(parts)},
+    )
+    assert foreign.status_code == 403
+    foreign_download = client.get(
+        "/api/v1/workspace/download", params={"path": "/".join(parts)},
+    )
+    assert foreign_download.status_code == 403
+
+    removed = client.delete("/api/v1/workspace/uploads", params={"path": path})
+    assert removed.status_code == 200
+    assert client.get(
+        "/api/v1/workspace/file", params={"path": path},
+    ).status_code == 404
+    foreign_delete = client.delete(
+        "/api/v1/workspace/uploads", params={"path": "/".join(parts)},
+    )
+    assert foreign_delete.status_code == 403
+
+    binary = client.post(
+        "/api/v1/workspace/uploads",
+        json={
+            "name": "blob.bin",
+            "contentBase64": base64.b64encode(b"\x00\x01\x02").decode(),
+        },
+    )
+    binary_path = binary.json()["path"]
+    assert client.get(
+        "/api/v1/workspace/download", params={"path": binary_path},
+    ).status_code == 200

@@ -1,5 +1,5 @@
 {
-  "count": 185,
+  "count": 188,
   "ops": [
     {
       "method": "DELETE",
@@ -84,6 +84,10 @@
     {
       "method": "DELETE",
       "path": "/api/v1/users/{user_id}"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/workspace/uploads"
     },
     {
       "method": "GET",
@@ -356,6 +360,10 @@
     {
       "method": "GET",
       "path": "/api/v1/users"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/workspace/download"
     },
     {
       "method": "GET",
@@ -724,6 +732,10 @@
     {
       "method": "POST",
       "path": "/api/v1/webhooks/{source_id}"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/workspace/uploads"
     },
     {
       "method": "PUT",

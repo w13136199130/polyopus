@@ -172,6 +172,35 @@ test("chat: composer KB/approval/attachment/@// menus work and persist", async (
   await page.getByRole("button", { name: "移除附件 笔记.txt" }).click();
   await expect(page.getByText("笔记.txt")).toHaveCount(0);
 
+  // re-attach and send: text is inlined and the file is stored under uploads/
+  await page.getByTestId("composer-file").setInputFiles({
+    name: "笔记.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("附件里的内容"),
+  });
+  await expect(page.getByText("笔记.txt")).toBeVisible();
+  await page.getByLabel("消息输入框").fill("看看附件");
+  await page.getByLabel("消息输入框").press("Enter");
+  await expect(page.getByTestId("bubble-user").last()).toContainText("附件：笔记.txt");
+  await expect(page.getByTestId("bubble-user").last()).toContainText("附件里的内容");
+
+  const tree = await (await page.request.get("/api/v1/workspace/tree")).json() as {
+    items: Array<{ name: string; children?: unknown[] }>;
+  };
+  const uploads = tree.items.find((item) => item.name === "uploads");
+  expect(JSON.stringify(uploads)).toContain("笔记.txt");
+
+  await page.getByTestId("dock-toggle").click();
+  await page.getByTestId("dock-workspace").click();
+  const dock = page.getByRole("complementary", { name: "会话 Dock" });
+  await expect(dock.getByText("我")).toBeVisible();
+  await expect(dock.getByRole("button", { name: "笔记.txt" }).first()).toBeVisible();
+  await dock.getByRole("button", { name: "笔记.txt" }).first().click();
+  await expect(page.getByText("附件里的内容")).toBeVisible();
+  await expect(page.getByRole("link", { name: "下载" })).toBeVisible();
+  await page.getByRole("button", { name: "关闭预览" }).click();
+  await page.getByRole("button", { name: "关闭 Dock" }).click();
+
   // @ menu inserts a reference at the caret
   await page.getByRole("button", { name: "提及" }).click();
   await page.getByRole("dialog", { name: "输入选项" })

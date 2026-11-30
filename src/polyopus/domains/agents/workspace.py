@@ -18,6 +18,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import secrets
 import shutil
 import sqlite3
 import tempfile
@@ -29,6 +30,7 @@ logger = logging.getLogger(__name__)
 
 SYSTEM_DIR = ".polyopus"
 MAX_FILE_BYTES = 1_000_000
+MAX_UPLOAD_BYTES = 10_000_000
 _FILE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
 _SEGMENT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
@@ -344,3 +346,50 @@ def ensure_layout(workspace_root: Path) -> None:
     root.mkdir(parents=True, exist_ok=True)
     for name in ("outputs", "uploads"):
         (root / name).mkdir(exist_ok=True)
+
+
+def upload_dir(
+    workspace_root: Path, *, tenant_id: str, user_id: str,
+) -> Path:
+    return (
+        Path(workspace_root).resolve()
+        / "uploads"
+        / _segment(tenant_id, "tenant_id")
+        / _segment(user_id, "user_id")
+    )
+
+
+def _safe_upload_name(name: str) -> str:
+    base = Path(name.replace("\\", "/")).name.strip()
+    base = "".join(ch for ch in base if ch >= " " and ch != "\x7f")
+    if not base or base in {".", ".."}:
+        raise AppError("VALIDATION_FAILED", details={"field": "name"})
+    return base[:120]
+
+
+def save_upload(
+    workspace_root: Path, *, tenant_id: str, user_id: str,
+    name: str, data: bytes,
+) -> dict[str, object]:
+    if len(data) > MAX_UPLOAD_BYTES:
+        raise AppError(
+            "PAYLOAD_TOO_LARGE", details={"limit": MAX_UPLOAD_BYTES},
+        )
+    safe = _safe_upload_name(name)
+    directory = upload_dir(workspace_root, tenant_id=tenant_id, user_id=user_id)
+    directory.mkdir(parents=True, exist_ok=True)
+    stored = f"{secrets.token_hex(4)}-{safe}"
+    target = directory / stored
+    handle, temp_name = tempfile.mkstemp(dir=directory, prefix=".tmp-")
+    try:
+        with os.fdopen(handle, "wb") as stream:
+            stream.write(data)
+        os.replace(temp_name, target)
+    finally:
+        if os.path.exists(temp_name):
+            os.unlink(temp_name)
+    return {
+        "name": safe,
+        "path": target.relative_to(Path(workspace_root).resolve()).as_posix(),
+        "size": len(data),
+    }

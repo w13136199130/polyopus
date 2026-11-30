@@ -97,6 +97,13 @@ export interface WorkspaceTree {
   truncated: boolean;
 }
 
+export interface WorkspaceUpload {
+  name: string;
+  path: string;
+  size: number;
+  contentType: string;
+}
+
 export interface WorkspaceFile {
   path: string;
   content: string;

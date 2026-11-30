@@ -7,7 +7,7 @@ import {
   useRenameAgentFile,
   useSaveAgentFile,
 } from "@/features/agents/api";
-import { workspace } from "@/lib/api/endpoints";
+import { workspace, workspaceDownloadUrl } from "@/lib/api/endpoints";
 import { summarizeTrace } from "../message-trace";
 import type { TraceEvent, WorkspaceEntry, WorkspaceTree } from "@/lib/api/wire";
 import styles from "./Dock.module.css";
@@ -47,6 +47,9 @@ function fileTree(
 ): ReactNode {
   return items.map((item) => {
     const draft = item.type === "dir" ? DRAFT_DIR.exec(item.path) : null;
+    const displayName = item.path.startsWith("uploads/")
+      ? item.name.replace(/^[0-9a-f]{8}-/, "")
+      : item.name;
     return (
       <div key={item.path}>
         <div className={styles.row} style={{ paddingLeft: 6 + depth * 14 }}>
@@ -59,9 +62,10 @@ function fileTree(
             <button
               type="button"
               className={styles.fileLink}
+              title={item.path}
               onClick={() => onOpen(item.path)}
             >
-              {item.name}
+              {displayName}
             </button>
           )}
           {canWrite && draft && onCreateDraft ? (
@@ -106,6 +110,7 @@ function FilePreview({
     staleTime: 5_000,
   });
   const target = draftTarget(path);
+  const isUpload = path.startsWith("uploads/");
   const canWrite = useCan("agent:write");
   const save = useSaveAgentFile(target?.agentId ?? "");
   const rename = useRenameAgentFile(target?.agentId ?? "");
@@ -188,6 +193,15 @@ function FilePreview({
       <div className={styles.previewHead}>
         <code>{path}</code>
         {target ? <span className={styles.previewBadge}>草稿 · 可编辑</span> : null}
+        {isUpload ? (
+          <a
+            className={styles.downloadLink}
+            href={workspaceDownloadUrl(path)}
+            download
+          >
+            下载
+          </a>
+        ) : null}
         {editing ? (
           <>
             <Button size="sm" variant="ghost" onClick={() => setEditing(false)}>取消</Button>
@@ -251,7 +265,9 @@ function FilePreview({
       {file.isLoading ? (
         <Loading label="读取文件…" />
       ) : file.isError ? (
-        <p className={styles.errorText}>无法预览（二进制或过大）。</p>
+        <p className={styles.errorText}>
+          {isUpload ? "无法预览（二进制或过大），可点击下载查看。" : "无法预览（二进制或过大）。"}
+        </p>
       ) : editing ? (
         <>
           {error ? <p className={styles.errorText}>{error}</p> : null}
