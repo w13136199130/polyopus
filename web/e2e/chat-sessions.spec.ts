@@ -218,6 +218,17 @@ test("chat: Dock opens files/trace/terminal and persists its state", async ({ pa
   await expect(page.getByText(".polyopus")).toBeVisible();
   await page.getByRole("button", { name: uniqueFile }).click();
   await expect(page.getByText("workspace e2e")).toBeVisible();
+
+  // expert draft files are editable from the workspace: save updates the API
+  await page.getByTestId("workspace-file-edit").click();
+  await page.getByTestId("workspace-file-editor").fill("workspace e2e updated");
+  await page.getByTestId("workspace-file-save").click();
+  await expect(page.getByText("workspace e2e updated")).toBeVisible();
+  const saved = await page.request.get(
+    `/api/v1/agents/${agentId}/files/${uniqueFile}`,
+  );
+  expect((await saved.json()).content).toBe("workspace e2e updated");
+
   await page.getByRole("button", { name: "关闭预览" }).click();
 
   await page.getByTestId("dock-trace").click();

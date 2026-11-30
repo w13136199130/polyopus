@@ -134,3 +134,43 @@ def test_delete_agent_purges_workspace_draft(
 
     assert client.delete(f"/api/v1/agents/{agent_id}").status_code == 200
     assert not draft.exists()
+
+
+def test_workspace_draft_is_the_authority(
+    client: TestClient, tmp_path: Path,
+) -> None:
+    login(client)
+    agent = client.post("/api/v1/agents", json={"name": "文件权威"}).json()
+    agent_id = agent["agentId"]
+    draft = (
+        tmp_path / "workspace" / ".polyopus" / "tenants" / "default"
+        / "agents" / agent_id / "draft"
+    )
+
+    assert client.put(
+        f"/api/v1/agents/{agent_id}/files/AGENTS.md",
+        json={"content": "api version"},
+    ).status_code == 200
+
+    # A file changed directly in the workspace wins over the DB index.
+    (draft / "AGENTS.md").write_text("disk version", encoding="utf-8")
+    read = client.get(f"/api/v1/agents/{agent_id}/files/AGENTS.md")
+    assert read.json()["content"] == "disk version"
+
+    assert client.post(f"/api/v1/agents/{agent_id}/publish").json()["version"] == 1
+    snapshot = client.get(f"/api/v1/agents/{agent_id}/versions/1").json()
+    assert snapshot["files"]["AGENTS.md"] == "disk version"
+
+    # Rollback restores both the draft dir and the DB index from v1.
+    client.put(
+        f"/api/v1/agents/{agent_id}/files/AGENTS.md",
+        json={"content": "v2 version"},
+    )
+    assert client.post(f"/api/v1/agents/{agent_id}/publish").json()["version"] == 2
+    assert client.post(
+        f"/api/v1/agents/{agent_id}/rollback", json={"version": 1},
+    ).status_code == 200
+    assert (draft / "AGENTS.md").read_text(encoding="utf-8") == "disk version"
+    assert client.get(
+        f"/api/v1/agents/{agent_id}/files/AGENTS.md"
+    ).json()["content"] == "disk version"

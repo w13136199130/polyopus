@@ -163,9 +163,8 @@ def create_agent(
         (tenant_id, agent_id, json.dumps(config, ensure_ascii=False), now),
     )
     conn.commit()
-    agent_workspace.sync_best_effort(
-        conn, tenant_id=tenant_id, agent_id=agent_id, workspace_root=workspace_root,
-    )
+    # No files yet: the draft dir is materialised on the first file write so
+    # "missing dir" can still mean "legacy DB rows" during migration.
     return get_agent(conn, tenant_id=tenant_id, agent_id=agent_id)
 
 
@@ -246,6 +245,12 @@ def publish_agent(
                  "SELECT name, content FROM agent_files WHERE tenant_id = ? "
                  "AND agent_id = ? ORDER BY name", (tenant_id, agent_id),
              ).fetchall()}
+    if workspace_root is not None:
+        on_disk = agent_workspace.read_draft_files(
+            workspace_root, tenant_id=tenant_id, agent_id=agent_id,
+        )
+        if on_disk is not None:
+            files = on_disk
     next_version = int(row["published_version"] or 0) + 1
     now = _now()
     conn.execute(
@@ -260,6 +265,18 @@ def publish_agent(
          json.dumps(config, ensure_ascii=False),
          json.dumps(files, ensure_ascii=False), by, now),
     )
+    # The workspace draft is authoritative: publish also refreshes the DB
+    # index so list/version APIs and the next rollback see the same files.
+    conn.execute(
+        "DELETE FROM agent_files WHERE tenant_id = ? AND agent_id = ?",
+        (tenant_id, agent_id),
+    )
+    for name, content in files.items():
+        conn.execute(
+            "INSERT INTO agent_files (tenant_id, agent_id, name, content, updated_at)"
+            " VALUES (?, ?, ?, ?, ?)",
+            (tenant_id, agent_id, name, content, now),
+        )
     conn.execute(
         "UPDATE agents SET published_version = ?, draft_version = ?,"
         " status = 'published', updated_at = ?, version = version + 1"

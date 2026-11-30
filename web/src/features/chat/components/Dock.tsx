@@ -1,6 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
-import { useMemo, useState, type ReactNode } from "react";
-import { Empty, Loading } from "@/components/ui";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { Button, Empty, Loading } from "@/components/ui";
+import { useCan } from "@/lib/auth/permissions";
+import { useSaveAgentFile } from "@/features/agents/api";
 import { workspace } from "@/lib/api/endpoints";
 import { summarizeTrace } from "../message-trace";
 import type { TraceEvent, WorkspaceEntry, WorkspaceTree } from "@/lib/api/wire";
@@ -26,6 +28,8 @@ interface Props {
   onOpenTrace: () => void;
   tree: WorkspaceTree | undefined;
   treeLoading: boolean;
+  /** Refresh the workspace tree after an expert file is saved from here. */
+  onRefreshTree?: () => void;
 }
 
 function fileTree(
@@ -57,22 +61,120 @@ function fileTree(
   ));
 }
 
-function FilePreview({ path, onClose }: { path: string; onClose: () => void }) {
+const DRAFT_FILE = /\.polyopus\/tenants\/[^/]+\/agents\/([^/]+)\/draft\/([^/]+)$/;
+
+function draftTarget(path: string): { agentId: string; name: string } | null {
+  const match = DRAFT_FILE.exec(path);
+  return match ? { agentId: match[1], name: match[2] } : null;
+}
+
+function FilePreview({
+  path, onClose, onSaved,
+}: {
+  path: string;
+  onClose: () => void;
+  onSaved?: () => void;
+}) {
   const file = useQuery({
     queryKey: ["workspace-file", path],
     queryFn: () => workspace.file(path),
     staleTime: 5_000,
   });
+  const target = draftTarget(path);
+  const canWrite = useCan("agent:write");
+  const save = useSaveAgentFile(target?.agentId ?? "");
+  const [editing, setEditing] = useState(false);
+  const [text, setText] = useState("");
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setEditing(false);
+    setError(null);
+  }, [path]);
+
+  const editable = Boolean(target && canWrite);
+
+  function startEdit() {
+    setText(file.data?.content ?? "");
+    setError(null);
+    setEditing(true);
+  }
+
+  function submit() {
+    if (!target) return;
+    setError(null);
+    save.mutate(
+      { name: target.name, content: text },
+      {
+        onSuccess: () => {
+          setEditing(false);
+          void file.refetch();
+          onSaved?.();
+        },
+        onError: (cause) => {
+          setError(cause instanceof Error ? cause.message : "保存失败");
+        },
+      },
+    );
+  }
+
   return (
     <div className={styles.preview}>
       <div className={styles.previewHead}>
         <code>{path}</code>
-        <button type="button" onClick={onClose} aria-label="关闭预览">×</button>
+        {target ? <span className={styles.previewBadge}>草稿 · 可编辑</span> : null}
+        {editing ? (
+          <>
+            <Button size="sm" variant="ghost" onClick={() => setEditing(false)}>取消</Button>
+            <Button
+              size="sm"
+              data-testid="workspace-file-save"
+              loading={save.isPending}
+              disabled={!text.trim()}
+              onClick={submit}
+            >
+              保存
+            </Button>
+          </>
+        ) : (
+          <>
+            {editable ? (
+              <Button
+                size="sm"
+                variant="outline"
+                data-testid="workspace-file-edit"
+                disabled={file.isLoading || file.isError}
+                onClick={startEdit}
+              >
+                编辑
+              </Button>
+            ) : null}
+            <button
+              type="button"
+              className={styles.previewClose}
+              onClick={onClose}
+              aria-label="关闭预览"
+            >
+              ×
+            </button>
+          </>
+        )}
       </div>
       {file.isLoading ? (
         <Loading label="读取文件…" />
       ) : file.isError ? (
         <p className={styles.errorText}>无法预览（二进制或过大）。</p>
+      ) : editing ? (
+        <>
+          {error ? <p className={styles.errorText}>{error}</p> : null}
+          <textarea
+            className={styles.editor}
+            data-testid="workspace-file-editor"
+            value={text}
+            onChange={(event) => setText(event.target.value)}
+            spellCheck={false}
+          />
+        </>
       ) : (
         <pre className={styles.pre}>{file.data?.content}</pre>
       )}
@@ -197,7 +299,7 @@ function payloadText(event: TraceEvent): string {
  */
 export function Dock({
   threadId, tab, onTab, onClose, trace, traceLoading, tree, treeLoading,
-  onOpenTrace,
+  onOpenTrace, onRefreshTree,
 }: Props) {
   const [preview, setPreview] = useState<string | null>(null);
   const rows = (trace ?? [])
@@ -246,7 +348,11 @@ export function Dock({
 
       <div className={styles.body}>
         {preview ? (
-          <FilePreview path={preview} onClose={() => setPreview(null)} />
+          <FilePreview
+            path={preview}
+            onClose={() => setPreview(null)}
+            onSaved={onRefreshTree}
+          />
         ) : null}
 
         {!preview && tab === "files" ? (

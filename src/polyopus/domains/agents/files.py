@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 import time
 from pathlib import Path
@@ -14,16 +15,69 @@ from polyopus.domains.audit import service as audit
 from polyopus.platform.errors import AppError
 
 _check_file_name = agent_workspace.check_file_name
+logger = logging.getLogger(__name__)
 
 
 def _now() -> int:
     return int(time.time())
 
 
+def _db_files(
+    conn: sqlite3.Connection, *, tenant_id: str, agent_id: str,
+) -> dict[str, str]:
+    rows = conn.execute(
+        "SELECT name, content FROM agent_files WHERE tenant_id = ? AND agent_id = ?",
+        (tenant_id, agent_id),
+    ).fetchall()
+    return {str(row["name"]): str(row["content"]) for row in rows}
+
+
+def _draft_files(
+    workspace_root: Path | None, *, tenant_id: str, agent_id: str,
+) -> dict[str, str] | None:
+    """Draft directory is authoritative once it exists."""
+    if workspace_root is None:
+        return None
+    return agent_workspace.read_draft_files(
+        workspace_root, tenant_id=tenant_id, agent_id=agent_id,
+    )
+
+
+def _replace_db_files(
+    conn: sqlite3.Connection, *, tenant_id: str, agent_id: str,
+    files: dict[str, str],
+) -> None:
+    conn.execute(
+        "DELETE FROM agent_files WHERE tenant_id = ? AND agent_id = ?",
+        (tenant_id, agent_id),
+    )
+    now = _now()
+    for name, content in files.items():
+        conn.execute(
+            "INSERT INTO agent_files (tenant_id, agent_id, name, content, updated_at)"
+            " VALUES (?, ?, ?, ?, ?)",
+            (tenant_id, agent_id, name, content, now),
+        )
+
+
 def list_files(
     conn: sqlite3.Connection, *, tenant_id: str, agent_id: str,
+    workspace_root: Path | None = None,
 ) -> list[dict[str, Any]]:
     get_agent(conn, tenant_id=tenant_id, agent_id=agent_id)
+    on_disk = _draft_files(workspace_root, tenant_id=tenant_id, agent_id=agent_id)
+    if on_disk is not None:
+        directory = agent_workspace.draft_dir(
+            workspace_root, tenant_id=tenant_id, agent_id=agent_id,  # type: ignore[arg-type]
+        )
+        rows: list[dict[str, Any]] = []
+        for name in sorted(on_disk):
+            try:
+                updated = int((directory / name).stat().st_mtime)
+            except OSError:
+                updated = 0
+            rows.append({"name": name, "content": on_disk[name], "updatedAt": updated})
+        return rows
     rows = conn.execute(
         "SELECT name, content, updated_at FROM agent_files "
         "WHERE tenant_id = ? AND agent_id = ? ORDER BY name",
@@ -38,9 +92,22 @@ def list_files(
 
 def get_file(
     conn: sqlite3.Connection, *, tenant_id: str, agent_id: str, name: str,
+    workspace_root: Path | None = None,
 ) -> dict[str, Any]:
     get_agent(conn, tenant_id=tenant_id, agent_id=agent_id)
     clean = _check_file_name(name)
+    on_disk = _draft_files(workspace_root, tenant_id=tenant_id, agent_id=agent_id)
+    if on_disk is not None:
+        if clean not in on_disk:
+            raise AppError("NOT_FOUND", details={"file": clean})
+        directory = agent_workspace.draft_dir(
+            workspace_root, tenant_id=tenant_id, agent_id=agent_id,  # type: ignore[arg-type]
+        )
+        try:
+            updated = int((directory / clean).stat().st_mtime)
+        except OSError:
+            updated = 0
+        return {"name": clean, "content": on_disk[clean], "updatedAt": updated}
     row = conn.execute(
         "SELECT name, content, updated_at FROM agent_files "
         "WHERE tenant_id = ? AND agent_id = ? AND name = ?",
@@ -56,8 +123,21 @@ def put_file(
     conn: sqlite3.Connection, *, tenant_id: str, agent_id: str,
     name: str, content: str, by: str, workspace_root: Path | None = None,
 ) -> dict[str, Any]:
+    """Draft dir is authoritative; the DB row is only the index.
+
+    The disk write happens first so a failed write never leaves a DB row
+    claiming content the workspace does not have."""
     get_agent(conn, tenant_id=tenant_id, agent_id=agent_id)
     clean = _check_file_name(name)
+    if workspace_root is not None:
+        agent_workspace.ensure_draft_files(
+            workspace_root, tenant_id=tenant_id, agent_id=agent_id,
+            db_files=_db_files(conn, tenant_id=tenant_id, agent_id=agent_id),
+        )
+        agent_workspace.write_file(
+            workspace_root, tenant_id=tenant_id, agent_id=agent_id,
+            name=clean, content=content,
+        )
     now = _now()
     conn.execute(
         """
@@ -78,10 +158,10 @@ def put_file(
         detail={"name": clean},
     )
     conn.commit()
-    agent_workspace.sync_best_effort(
-        conn, tenant_id=tenant_id, agent_id=agent_id, workspace_root=workspace_root,
+    return get_file(
+        conn, tenant_id=tenant_id, agent_id=agent_id, name=clean,
+        workspace_root=workspace_root,
     )
-    return get_file(conn, tenant_id=tenant_id, agent_id=agent_id, name=clean)
 
 
 def delete_file(
@@ -90,12 +170,18 @@ def delete_file(
 ) -> None:
     get_agent(conn, tenant_id=tenant_id, agent_id=agent_id)
     clean = _check_file_name(name)
-    row = conn.execute(
-        "SELECT name FROM agent_files WHERE tenant_id = ? AND agent_id = ? AND name = ?",
-        (tenant_id, agent_id, clean),
-    ).fetchone()
-    if row is None:
+    db_files = _db_files(conn, tenant_id=tenant_id, agent_id=agent_id)
+    on_disk = _draft_files(workspace_root, tenant_id=tenant_id, agent_id=agent_id)
+    if clean not in db_files and (on_disk is None or clean not in on_disk):
         raise AppError("NOT_FOUND", details={"file": clean})
+    if workspace_root is not None:
+        agent_workspace.ensure_draft_files(
+            workspace_root, tenant_id=tenant_id, agent_id=agent_id,
+            db_files=db_files,
+        )
+        agent_workspace.delete_file(
+            workspace_root, tenant_id=tenant_id, agent_id=agent_id, name=clean,
+        )
     now = _now()
     conn.execute(
         "DELETE FROM agent_files WHERE tenant_id = ? AND agent_id = ? AND name = ?",
@@ -111,9 +197,6 @@ def delete_file(
         detail={"name": clean},
     )
     conn.commit()
-    agent_workspace.sync_best_effort(
-        conn, tenant_id=tenant_id, agent_id=agent_id, workspace_root=workspace_root,
-    )
 
 
 def list_versions(
@@ -175,6 +258,16 @@ def rollback_agent(
     snapshot = get_version(
         conn, tenant_id=tenant_id, agent_id=agent_id, version=version,
     )
+    files = {str(name): str(content)
+             for name, content in (snapshot.get("files") or {}).items()}
+    if workspace_root is not None:
+        on_disk = agent_workspace.read_version_files(
+            workspace_root, tenant_id=tenant_id, agent_id=agent_id,
+            version=version,
+        )
+        if on_disk:
+            files = on_disk
+
     now = _now()
     conn.execute(
         "UPDATE agent_versions SET config_json = ?, published_at = ?"
@@ -182,16 +275,9 @@ def rollback_agent(
         (json.dumps(snapshot["config"], ensure_ascii=False), now,
          tenant_id, agent_id),
     )
-    conn.execute(
-        "DELETE FROM agent_files WHERE tenant_id = ? AND agent_id = ?",
-        (tenant_id, agent_id),
+    _replace_db_files(
+        conn, tenant_id=tenant_id, agent_id=agent_id, files=files,
     )
-    for name, content in (snapshot.get("files") or {}).items():
-        conn.execute(
-            "INSERT INTO agent_files (tenant_id, agent_id, name, content, updated_at)"
-            " VALUES (?, ?, ?, ?, ?)",
-            (tenant_id, agent_id, str(name), str(content), now),
-        )
     conn.execute(
         "UPDATE agents SET updated_at = ?, version = version + 1 WHERE agent_id = ?",
         (now, agent_id),
@@ -202,7 +288,15 @@ def rollback_agent(
         detail={"version": version, "draftOnly": True},
     )
     conn.commit()
-    agent_workspace.sync_best_effort(
-        conn, tenant_id=tenant_id, agent_id=agent_id, workspace_root=workspace_root,
-    )
+    if workspace_root is not None:
+        try:
+            agent_workspace.replace_draft_files(
+                workspace_root, tenant_id=tenant_id, agent_id=agent_id,
+                files=files,
+            )
+        except (OSError, AppError):
+            logger.warning(
+                "agent rollback draft restore failed tenant=%s agent=%s",
+                tenant_id, agent_id, exc_info=True,
+            )
     return get_agent(conn, tenant_id=tenant_id, agent_id=agent_id)

@@ -745,6 +745,7 @@ export function ChatPage() {
               onOpenTrace={() => setTraceOpen(true)}
               tree={workspaceQuery.data}
               treeLoading={workspaceQuery.isLoading}
+              onRefreshTree={() => void workspaceQuery.refetch()}
             />
           ) : null}
         </div>

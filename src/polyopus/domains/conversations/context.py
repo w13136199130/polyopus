@@ -62,7 +62,14 @@ def _compose_prompt(base: str, files: dict[str, str]) -> str:
 
 def _draft_files(
     conn: sqlite3.Connection, *, tenant_id: str, agent_id: str,
+    workspace_root: Path | None = None,
 ) -> dict[str, str]:
+    if workspace_root is not None:
+        on_disk = agent_workspace.read_draft_files(
+            workspace_root, tenant_id=tenant_id, agent_id=agent_id,
+        )
+        if on_disk is not None:
+            return on_disk
     rows = conn.execute(
         "SELECT name, content FROM agent_files WHERE tenant_id = ? AND agent_id = ?",
         (tenant_id, agent_id),
@@ -119,7 +126,10 @@ def agent_context(
     # Draft threads (version 0) read the live expert files; published threads
     # read the immutable version snapshot (workspace dir, DB fallback).
     if version_no == 0:
-        files = _draft_files(conn, tenant_id=tenant_id, agent_id=agent_id)
+        files = _draft_files(
+            conn, tenant_id=tenant_id, agent_id=agent_id,
+            workspace_root=workspace_root,
+        )
     elif workspace_root is not None:
         on_disk = agent_workspace.read_version_files(
             workspace_root, tenant_id=tenant_id, agent_id=agent_id,

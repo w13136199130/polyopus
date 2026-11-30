@@ -248,3 +248,75 @@ def publish_version_best_effort(
             "agent version snapshot failed tenant=%s agent=%s version=%s",
             tenant_id, agent_id, version, exc_info=True,
         )
+
+
+def draft_exists(
+    workspace_root: Path, *, tenant_id: str, agent_id: str,
+) -> bool:
+    return draft_dir(workspace_root, tenant_id=tenant_id, agent_id=agent_id).is_dir()
+
+
+def read_draft_files(
+    workspace_root: Path, *, tenant_id: str, agent_id: str,
+) -> dict[str, str] | None:
+    """Draft files, or None when the directory has not been materialised yet.
+
+    An existing but empty directory means the user deleted everything: it is
+    authoritative and must not fall back to stale DB rows."""
+    directory = draft_dir(workspace_root, tenant_id=tenant_id, agent_id=agent_id)
+    if not directory.is_dir():
+        return None
+    files: dict[str, str] = {}
+    for path in directory.iterdir():
+        if not path.is_file() or not _FILE_NAME.match(path.name):
+            continue
+        try:
+            if path.stat().st_size > MAX_FILE_BYTES:
+                continue
+            files[path.name] = path.read_text(encoding="utf-8")
+        except OSError:
+            continue
+    return files
+
+
+def replace_draft_files(
+    workspace_root: Path, *, tenant_id: str, agent_id: str,
+    files: dict[str, str],
+) -> None:
+    """Replace the whole draft directory (rollback / migration)."""
+    parent = agent_dir(workspace_root, tenant_id=tenant_id, agent_id=agent_id)
+    parent.mkdir(parents=True, exist_ok=True)
+    staging = Path(tempfile.mkdtemp(dir=parent, prefix=".tmp-draft-"))
+    try:
+        for name, content in files.items():
+            clean = check_file_name(name)
+            data = str(content).encode("utf-8")
+            if len(data) > MAX_FILE_BYTES:
+                raise AppError(
+                    "VALIDATION_FAILED",
+                    details={"field": "content", "reason": "too_large"},
+                )
+            (staging / clean).write_bytes(data)
+        target = parent / "draft"
+        if target.exists():
+            shutil.rmtree(target)
+        os.replace(staging, target)
+    except Exception:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
+
+
+def ensure_draft_files(
+    workspace_root: Path, *, tenant_id: str, agent_id: str,
+    db_files: dict[str, str],
+) -> dict[str, str]:
+    """Materialise legacy DB rows once; afterwards the directory wins."""
+    on_disk = read_draft_files(
+        workspace_root, tenant_id=tenant_id, agent_id=agent_id,
+    )
+    if on_disk is not None:
+        return on_disk
+    replace_draft_files(
+        workspace_root, tenant_id=tenant_id, agent_id=agent_id, files=db_files,
+    )
+    return dict(db_files)

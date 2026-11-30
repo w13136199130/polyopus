@@ -193,11 +193,13 @@ class AgentRollbackBody(BaseModel):
 @router.get("/{agent_id}/files")
 def list_agent_files(
     agent_id: str,
+    request: Request,
     user: User = Depends(require_permission("agent:read")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     return {"agentId": agent_id, "items": files_service.list_files(
         conn, tenant_id=user.tenant_id, agent_id=agent_id,
+        workspace_root=request.app.state.settings.workspace_dir,
     )}
 
 
@@ -205,11 +207,13 @@ def list_agent_files(
 def get_agent_file(
     agent_id: str,
     name: str,
+    request: Request,
     user: User = Depends(require_permission("agent:read")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     return files_service.get_file(
         conn, tenant_id=user.tenant_id, agent_id=agent_id, name=name,
+        workspace_root=request.app.state.settings.workspace_dir,
     )
 
 

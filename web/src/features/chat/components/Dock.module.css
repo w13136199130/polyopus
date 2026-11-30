@@ -155,12 +155,37 @@
 
 .previewHead code { flex: 1; overflow: hidden; text-overflow: ellipsis; }
 
-.previewHead button {
+.previewClose {
   border: 0;
   background: transparent;
   color: var(--text-3);
   cursor: pointer;
   font-size: 14px;
+  padding: 2px 4px;
+}
+
+.previewBadge {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-size: 9.5px;
+  line-height: 16px;
+}
+
+.editor {
+  width: 100%;
+  min-height: 260px;
+  max-height: 480px;
+  margin: 0;
+  padding: 10px;
+  border: 0;
+  background: var(--surface);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.6;
+  resize: vertical;
 }
 
 .pre {
