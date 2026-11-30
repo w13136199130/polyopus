@@ -96,16 +96,20 @@ export function ChatHeader({
           ↗ 分享
         </Button>
       ) : null}
-      <Button
-        size="sm"
-        variant="secondary"
+      <button
+        type="button"
+        className={`${styles.dockBtn} ${dockOpen ? styles.dockOn : ""}`}
         data-testid="dock-toggle"
         onClick={onToggleDock}
         aria-pressed={dockOpen}
         title={dockOpen ? "收起右侧 Dock" : "打开右侧 Dock（文件/轨迹/终端）"}
       >
-        {dockOpen ? "▤ 收起 Dock" : "▤ 打开 Dock"}
-      </Button>
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <rect x="3" y="4" width="18" height="16" rx="2" />
+          <path d="M15 4v16" />
+        </svg>
+        {dockOpen ? "收起 Dock" : "打开 Dock"}
+      </button>
     </header>
   );
 }

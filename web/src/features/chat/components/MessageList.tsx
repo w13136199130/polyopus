@@ -6,6 +6,7 @@ import type { AttentionItem, Message, TraceEvent } from "@/lib/api/wire";
 import { ApprovalCard } from "@/components/attention/ApprovalCard";
 import { ChatTaskCard } from "./ChatTaskCard";
 import { MarkdownView } from "@/components/markdown/MarkdownView";
+import { workspaceDownloadUrl } from "@/lib/api/endpoints";
 import icons, { type IconName } from "@/layouts/icons";
 import { formatAnswers, parseAskContent, type AskQuestion } from "../ask-format";
 import styles from "./MessageList.module.css";
@@ -42,6 +43,9 @@ interface Props {
   ) => void;
   /** turnId → ticketId persisted in thread settings. */
   taskCards?: Record<string, string>;
+  /** Workspace scope for file preview/download from the file card. */
+  workspaceScope?: string;
+  onPreviewFile?: (path: string) => void;
   /** Turns whose "建议创建任务" card the user ignored (thread settings). */
   dismissedTaskTurns?: string[];
   onDismissTaskCard?: (turnId: string) => void;
@@ -278,7 +282,13 @@ function ToolCard({ trace }: { trace: TurnTrace }) {
   );
 }
 
-function FileCard({ trace }: { trace: TurnTrace }) {
+function FileCard({
+  trace, scope, onPreview,
+}: {
+  trace: TurnTrace;
+  scope?: string;
+  onPreview?: (path: string) => void;
+}) {
   if (!trace.files.length) return null;
   return (
     <div className={styles.fileCard} data-testid="file-card">
@@ -293,6 +303,31 @@ function FileCard({ trace }: { trace: TurnTrace }) {
           <span className={styles.fileName}>{file.path}</span>
           <span className={styles.spacer} />
           {file.bytes ? <span className={styles.hint}>{file.bytes} B</span> : null}
+          <button
+            type="button"
+            className={styles.fileAction}
+            title="预览"
+            aria-label={`预览 ${file.path}`}
+            onClick={() => onPreview?.(file.path)}
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" />
+              <circle cx="12" cy="12" r="3" />
+            </svg>
+          </button>
+          {scope ? (
+            <a
+              className={styles.fileAction}
+              href={workspaceDownloadUrl(scope, file.path)}
+              download
+              title="下载"
+              aria-label={`下载 ${file.path}`}
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M12 3v12M7 10l5 5 5-5M5 21h14" />
+              </svg>
+            </a>
+          ) : null}
         </div>
       ))}
     </div>
@@ -535,6 +570,7 @@ const UserRow = memo(function UserRow({
 const AssistantRow = memo(function AssistantRow({
   bubble, trace, agentName, onNotice, onRegenerate, onBranch, turnActive,
   latestTurnId, onModeAction, taskCard, onCreateTask, onDismissTask, onOpenTicket,
+  workspaceScope, onPreviewFile,
 }: {
   bubble: Bubble;
   trace: TurnTrace;
@@ -558,6 +594,8 @@ const AssistantRow = memo(function AssistantRow({
   onCreateTask?: (turnId: string, title: string, content: string) => Promise<void>;
   onDismissTask?: () => void;
   onOpenTicket?: (ticketId: string) => void;
+  workspaceScope?: string;
+  onPreviewFile?: (path: string) => void;
 }) {
   const ask = !bubble.streaming && trace.mode === "ask"
     ? parseAskContent(bubble.content)
@@ -611,7 +649,11 @@ const AssistantRow = memo(function AssistantRow({
           />
         ) : null}
         <ToolCard trace={trace} />
-        <FileCard trace={trace} />
+        <FileCard
+          trace={trace}
+          scope={workspaceScope}
+          onPreview={onPreviewFile}
+        />
         <Citations trace={trace} />
         {taskCard && bubble.turnId && onCreateTask && onOpenTicket ? (
           <ChatTaskCard
@@ -669,7 +711,7 @@ export function MessageList({
   onFollowUp, onNotice, onRegenerate, onBranch, onEditMessage, turnActive,
   latestTurnId, approvals = [], approvalBusy = false, onApprovalAnswer,
   onModeAction, taskCards = {}, dismissedTaskTurns = [], onDismissTaskCard,
-  onCreateTask, onOpenTicket,
+  onCreateTask, onOpenTicket, workspaceScope, onPreviewFile,
 }: Props) {
   const rawBubbles = buildBubbles(messages, snapshot);
   const dismissedTurns = useMemo(
@@ -798,6 +840,8 @@ export function MessageList({
                       : undefined
                   }
                   onCreateTask={onCreateTask}
+                  workspaceScope={workspaceScope}
+                  onPreviewFile={onPreviewFile}
                   onDismissTask={
                     bubble.turnId
                       ? () => onDismissTaskCard?.(bubble.turnId as string)

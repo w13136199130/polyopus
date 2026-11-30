@@ -321,6 +321,40 @@
   color: var(--text-2);
 }
 
+.fileRow:hover { background: var(--surface-2); }
+
+.fileAction {
+  width: 24px;
+  height: 24px;
+  flex: none;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-3);
+  opacity: 0.75;
+  cursor: pointer;
+}
+
+.fileAction svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.fileAction:hover {
+  opacity: 1;
+  color: var(--primary);
+  background: var(--surface-3);
+}
+
 .fileBadge {
   width: 17px;
   height: 17px;

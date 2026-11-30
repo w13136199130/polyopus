@@ -1,8 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button, Dialog, Empty, Loading } from "@/components/ui";
 import { useCan } from "@/lib/auth/permissions";
 import { workspace, workspaceDownloadUrl } from "@/lib/api/endpoints";
+import { MarkdownView } from "@/components/markdown/MarkdownView";
 import { summarizeTrace } from "../message-trace";
 import type { TraceEvent, WorkspaceEntry, WorkspaceTree } from "@/lib/api/wire";
 import styles from "./Dock.module.css";
@@ -20,6 +21,7 @@ const TABS: Array<[DockTab, string]> = [
 interface Props {
   threadId: string | null;
   scope: string;
+  scopeLabel: string;
   tab: DockTab;
   onTab: (tab: DockTab) => void;
   onClose: () => void;
@@ -28,8 +30,13 @@ interface Props {
   onOpenTrace: () => void;
   tree: WorkspaceTree | undefined;
   treeLoading: boolean;
-  /** Refresh the workspace tree after an expert file is saved from here. */
+  /** Refresh the workspace tree after files change. */
   onRefreshTree?: () => void;
+  /** Current width in px (drag handle in ChatPage). */
+  width?: number;
+  /** Open a file from a chat file card. */
+  requestedPreview?: { path: string; key: number } | null;
+  onConsumedPreview?: () => void;
 }
 
 const DIR_HINTS: Record<string, string> = {
@@ -96,14 +103,23 @@ function fileTree(
                 title={DIR_HINTS[item.name] ?? item.path}
                 onClick={() => onToggle(item.path)}
               >
-                <span className={styles.icon} aria-hidden="true">
-                  {isOpen ? "▾" : "▸"}
-                </span>
+                <svg
+                  className={`${styles.chevron} ${isOpen ? styles.chevronOpen : ""}`}
+                  viewBox="0 0 24 24"
+                  aria-hidden="true"
+                >
+                  <path d="m9 6 6 6-6 6" />
+                </svg>
+                <svg className={styles.folderIcon} viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+                </svg>
                 <span className={styles.name}>{labelOf(item)}</span>
               </button>
             ) : (
               <>
-                <span className={styles.icon} aria-hidden="true">▤</span>
+                <svg className={styles.fileIcon} viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M6 2h8l4 4v16H6zM14 2v4h4" />
+                </svg>
                 <button
                   type="button"
                   className={styles.fileLink}
@@ -111,6 +127,18 @@ function fileTree(
                   onClick={() => onOpen(item.path)}
                 >
                   {labelOf(item)}
+                </button>
+                <button
+                  type="button"
+                  className={styles.rowAction}
+                  title="预览"
+                  aria-label={`预览 ${labelOf(item)}`}
+                  onClick={() => onOpen(item.path)}
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" />
+                    <circle cx="12" cy="12" r="3" />
+                  </svg>
                 </button>
               </>
             )}
@@ -129,11 +157,12 @@ function fileTree(
 }
 
 function FilePreview({
-  path, scope, onClose,
+  path, scope, onClose, onSaved,
 }: {
   path: string;
   scope: string;
   onClose: () => void;
+  onSaved?: () => void;
 }) {
   const file = useQuery({
     queryKey: ["workspace-file", scope, path],
@@ -141,20 +170,109 @@ function FilePreview({
     staleTime: 5_000,
   });
   const isUpload = path.startsWith("uploads/");
+  const isMarkdown = /\.(md|markdown)$/i.test(path);
+  const displayPath = path.replace(/^uploads\/[0-9a-f]{8}-/, "uploads/");
+  const editorRef = useRef<HTMLTextAreaElement | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [text, setText] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setEditing(false);
+    setError(null);
+  }, [path]);
+
+  async function submit() {
+    setSaving(true);
+    setError(null);
+    try {
+      await workspace.saveFile(scope, path, text);
+      setEditing(false);
+      await file.refetch();
+      onSaved?.();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "保存失败");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function surround(prefix: string, suffix: string, placeholder: string) {
+    const node = editorRef.current;
+    const start = node?.selectionStart ?? text.length;
+    const end = node?.selectionEnd ?? text.length;
+    const selected = text.slice(start, end) || placeholder;
+    const next = text.slice(0, start) + prefix + selected + suffix + text.slice(end);
+    setText(next);
+    requestAnimationFrame(() => {
+      node?.focus();
+      const caret = start + prefix.length + selected.length;
+      node?.setSelectionRange(caret, caret);
+    });
+  }
+
+  function linePrefix(prefix: string) {
+    const node = editorRef.current;
+    const start = node?.selectionStart ?? text.length;
+    const lineStart = text.lastIndexOf("\n", Math.max(0, start - 1)) + 1;
+    setText(text.slice(0, lineStart) + prefix + text.slice(lineStart));
+    requestAnimationFrame(() => {
+      node?.focus();
+      node?.setSelectionRange(start + prefix.length, start + prefix.length);
+    });
+  }
+
+  function insertBlock(block: string) {
+    const node = editorRef.current;
+    const start = node?.selectionStart ?? text.length;
+    const prefix = start > 0 && !text.slice(0, start).endsWith("\n") ? "\n" : "";
+    const next = `${text.slice(0, start)}${prefix}${block}${text.slice(start)}`;
+    setText(next);
+    requestAnimationFrame(() => {
+      node?.focus();
+      const caret = start + prefix.length + block.length;
+      node?.setSelectionRange(caret, caret);
+    });
+  }
 
   return (
     <div className={styles.preview}>
       <div className={styles.previewHead}>
-        <code>{path}</code>
-        {isUpload ? (
-          <a
-            className={styles.downloadLink}
-            href={workspaceDownloadUrl(scope, path)}
-            download
+        <code>{displayPath}</code>
+        {!editing && !file.isLoading && !file.isError ? (
+          <Button
+            size="sm"
+            variant="outline"
+            data-testid="workspace-file-edit"
+            onClick={() => {
+              setText(file.data?.content ?? "");
+              setEditing(true);
+            }}
           >
-            下载
-          </a>
+            编辑
+          </Button>
         ) : null}
+        {editing ? (
+          <>
+            <Button size="sm" variant="ghost" onClick={() => setEditing(false)}>取消</Button>
+            <Button
+              size="sm"
+              data-testid="workspace-file-save"
+              loading={saving}
+              onClick={() => void submit()}
+            >
+              保存
+            </Button>
+          </>
+        ) : null}
+        <a
+          className={styles.downloadLink}
+          href={workspaceDownloadUrl(scope, path)}
+          download
+        >
+          下载
+        </a>
         <button
           type="button"
           className={styles.previewClose}
@@ -170,6 +288,57 @@ function FilePreview({
         <p className={styles.errorText}>
           {isUpload ? "无法预览（二进制或过大），可点击下载查看。" : "无法预览（二进制或过大）。"}
         </p>
+      ) : editing ? (
+        <>
+          {error ? <p className={styles.errorText}>{error}</p> : null}
+          {isMarkdown ? (
+            <div className={styles.mdToolbar} data-testid="markdown-toolbar">
+              {([
+                ["H1", () => linePrefix("# ")],
+                ["H2", () => linePrefix("## ")],
+                ["B", () => surround("**", "**", "加粗文本")],
+                ["I", () => surround("*", "*", "斜体文本")],
+                ["•", () => linePrefix("- ")],
+                ["1.", () => linePrefix("1. ")],
+                [">", () => linePrefix("> ")],
+                ["`", () => surround("`", "`", "代码")],
+                ["表格", () => insertBlock(
+                  "| 列 1 | 列 2 |\n| --- | --- |\n| 内容 | 内容 |\n",
+                )],
+                ["链接", () => surround("[", "](https://)", "链接文本")],
+              ] as Array<[string, () => void]>).map(([label, action]) => (
+                <button
+                  key={label}
+                  type="button"
+                  className={styles.mdTool}
+                  onClick={action}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          ) : null}
+          <textarea
+            ref={editorRef}
+            className={styles.editor}
+            data-testid="workspace-file-editor"
+            value={text}
+            onChange={(event) => setText(event.target.value)}
+            spellCheck={false}
+          />
+          {isMarkdown ? (
+            <>
+              <div className={styles.mdHint}>Markdown 实时预览</div>
+              <div className={styles.mdPreview} data-testid="markdown-live-preview">
+                <MarkdownView content={text || " "} compact />
+              </div>
+            </>
+          ) : null}
+        </>
+      ) : isMarkdown ? (
+        <div className={styles.mdPreview} data-testid="markdown-preview">
+          <MarkdownView content={file.data?.content ?? ""} compact />
+        </div>
       ) : (
         <pre className={styles.pre}>{file.data?.content}</pre>
       )}
@@ -293,10 +462,17 @@ function payloadText(event: TraceEvent): string {
  * honest empty state because v1.0 has no browser session backend.
  */
 export function Dock({
-  threadId, scope, tab, onTab, onClose, trace, traceLoading, tree, treeLoading,
-  onOpenTrace, onRefreshTree,
+  threadId, scope, scopeLabel, tab, onTab, onClose, trace, traceLoading, tree,
+  treeLoading, onOpenTrace, onRefreshTree, width, requestedPreview,
+  onConsumedPreview,
 }: Props) {
   const [preview, setPreview] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!requestedPreview) return;
+    setPreview(requestedPreview.path);
+    onConsumedPreview?.();
+  }, [requestedPreview, onConsumedPreview]);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [treeQuery, setTreeQuery] = useState("");
   const [tidyOpen, setTidyOpen] = useState(false);
@@ -327,7 +503,11 @@ export function Dock({
   }, [trace]);
 
   return (
-    <aside className={styles.dock} aria-label="会话 Dock">
+    <aside
+      className={styles.dock}
+      aria-label="会话 Dock"
+      style={width ? { width, flexBasis: width } : undefined}
+    >
       <div className={styles.head}>
         {TABS.map(([id, label]) => (
           <button
@@ -354,6 +534,7 @@ export function Dock({
             path={preview}
             scope={scope}
             onClose={() => setPreview(null)}
+            onSaved={onRefreshTree}
           />
         ) : null}
 
@@ -370,17 +551,31 @@ export function Dock({
               <p className={styles.crumb}>本会话文件 · {sessionFiles.length}</p>
               <div className={styles.fileList} data-testid="dock-session-files">
                 {sessionFiles.map(([path, bytes]) => (
-                  <button
-                    key={path}
-                    type="button"
-                    className={styles.fileRow}
-                    data-testid="dock-session-file"
-                    onClick={() => setPreview(path)}
-                  >
-                    <span className={styles.icon} aria-hidden="true">▤</span>
-                    <span className={styles.name}>{path}</span>
+                  <div key={path} className={styles.fileRow} data-testid="dock-session-file">
+                    <svg className={styles.fileIcon} viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M6 2h8l4 4v16H6zM14 2v4h4" />
+                    </svg>
+                    <button
+                      type="button"
+                      className={styles.fileLink}
+                      onClick={() => setPreview(path)}
+                    >
+                      {path}
+                    </button>
                     {bytes ? <span className={styles.hint}>{formatSize(bytes)}</span> : null}
-                  </button>
+                    <button
+                      type="button"
+                      className={styles.rowAction}
+                      title="预览"
+                      aria-label={`预览 ${path}`}
+                      onClick={() => setPreview(path)}
+                    >
+                      <svg viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" />
+                        <circle cx="12" cy="12" r="3" />
+                      </svg>
+                    </button>
+                  </div>
                 ))}
               </div>
             </>
@@ -394,7 +589,7 @@ export function Dock({
             <Empty title="工作区是空的" hint="模型用工具写文件后会出现在这里。" />
           ) : (
             <>
-              <p className={styles.crumb}>工作区 / {tree?.root.split(/[\\/]/).pop()}</p>
+              <p className={styles.crumb}>工作区 / {scopeLabel}</p>
               <div className={styles.treeSearch}>
                 <input
                   className={styles.searchInput}
@@ -448,6 +643,18 @@ export function Dock({
                         <span className={styles.searchPath} title={item.path}>
                           {item.path}
                         </span>
+                        <button
+                          type="button"
+                          className={styles.rowAction}
+                          title="预览"
+                          aria-label={`预览 ${labelOf(item)}`}
+                          onClick={() => setPreview(item.path)}
+                        >
+                          <svg viewBox="0 0 24 24" aria-hidden="true">
+                            <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" />
+                            <circle cx="12" cy="12" r="3" />
+                          </svg>
+                        </button>
                       </div>
                     ))}
                 </div>

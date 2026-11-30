@@ -76,8 +76,16 @@ test("chat: send, stream, approve a write, reload restores", async ({ page }) =>
     timeout: 20_000,
   });
 
+  // file card exposes preview + download for the produced file
+  await page.getByRole("button", { name: "预览 chat-e2e.txt", exact: true }).click();
+  const dockPanel = page.getByRole("complementary", { name: "会话 Dock" });
+  await expect(dockPanel.locator("pre")).toContainText("chat-e2e-ok");
+  await expect(dockPanel.getByRole("link", { name: "下载" })).toBeVisible();
+  await page.getByRole("button", { name: "关闭 Dock" }).click();
+
   // 文件 lists only this conversation's files; 工作区 shows the full tree
   await page.getByTestId("dock-toggle").click();
+  await page.getByTestId("dock-files").click();
   await expect(page.getByTestId("dock-files")).toHaveAttribute("aria-selected", "true");
   await expect(
     page.getByTestId("dock-session-file").filter({ hasText: "chat-e2e.txt" }),

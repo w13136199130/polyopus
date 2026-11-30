@@ -11,6 +11,12 @@ describe("MarkdownView", () => {
     expect(screen.getByTestId("markdown-code")).toHaveTextContent("const x = 1");
   });
 
+  it("renders inline italics next to bold", () => {
+    render(<MarkdownView content={"正常 **加粗** 和 *斜体*"} />);
+    expect(screen.getByText("加粗").tagName).toBe("STRONG");
+    expect(screen.getByText("斜体").tagName).toBe("EM");
+  });
+
   it("renders tables and blockquotes", () => {
     render(<MarkdownView content={"> 注意\n\n| 项目 | 数值 |\n| --- | --- |\n| 温度 | 20 |"} />);
     expect(screen.getByText("注意")).toBeInTheDocument();

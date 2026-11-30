@@ -418,6 +418,7 @@
 | GET/PUT | `/agents/{id}/subagents` | 子智能体 |
 | GET | `/workspace/tree?scope=` | 作用域目录树；`user` 或 `agent:<id>` |
 | GET | `/workspace/file?scope=&path=` | 文本文件预览（二进制/过大拒绝） |
+| PUT | `/workspace/file` | 保存作用域内文本文件（`scope`/`path`/`content`） |
 | POST | `/workspace/uploads` | 附件上传（base64，≤10MB，存作用域 `uploads/`，body 带 `scope`） |
 | GET | `/workspace/download?scope=&path=` | 作用域内原文件下载 |
 | DELETE | `/workspace/uploads?scope=&path=` | 删除作用域内的上传文件 |

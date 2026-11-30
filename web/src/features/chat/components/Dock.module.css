@@ -1,6 +1,6 @@
 /* Right Dock (prototype .dock): 360px, tabs, file tree, event timeline. */
 .dock {
-  width: var(--dock, 360px);
+  width: var(--dock, 400px);
   flex: 0 0 var(--dock, 360px);
   border-left: 1px solid var(--line);
   background: var(--surface);
@@ -56,7 +56,7 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 10px 8px 16px;
+  padding: 12px 12px 18px;
 }
 
 .fileList {
@@ -87,8 +87,9 @@
 .crumb {
   margin: 0 0 8px;
   padding: 0 6px;
-  color: var(--text-4);
-  font-size: 11px;
+  color: var(--text-3);
+  font-size: 12.5px;
+  font-weight: 600;
 }
 
 .row {
@@ -104,7 +105,7 @@
 
 .row:hover { background: var(--surface-2); }
 
-.icon { flex: none; color: var(--text-4); font-size: 10px; width: 12px; }
+.icon { flex: none; color: var(--text-4); font-size: 12px; width: 14px; }
 
 .name {
   overflow: hidden;
@@ -181,11 +182,19 @@
   margin: 0;
   padding: 10px;
   border: 0;
+  border-radius: 0;
   background: var(--surface);
   font-family: var(--font-mono);
-  font-size: 11.5px;
-  line-height: 1.6;
+  font-size: 12.5px;
+  line-height: 1.65;
   resize: vertical;
+}
+
+.editor:focus,
+.editor:focus-visible {
+  border: 0;
+  outline: none;
+  box-shadow: none;
 }
 
 .pre {
@@ -374,7 +383,7 @@
 .termErr { color: var(--red); white-space: pre-wrap; }
 
 @media (max-width: 1200px) {
-  .dock { width: 320px; flex-basis: 320px; }
+  .dock { width: 360px; flex-basis: 360px; }
 }
 
 @media (max-width: 960px) {
@@ -464,9 +473,9 @@
 
 .searchInput {
   width: 100%;
-  height: 28px;
-  padding: 0 9px;
-  font-size: 11.5px;
+  height: 34px;
+  padding: 0 11px;
+  font-size: 13px;
   background: var(--surface-2);
 }
 
@@ -483,12 +492,13 @@
 .treeSearch {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
+  margin-bottom: 6px;
 }
 
 .refreshBtn {
-  width: 28px;
-  height: 28px;
+  width: 34px;
+  height: 34px;
   flex: none;
   padding: 0;
   border: 1px solid var(--line);
@@ -503,14 +513,14 @@
 
 .treeHead {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 46px 74px;
-  gap: 6px;
-  padding: 4px 6px 5px;
+  grid-template-columns: minmax(0, 1fr) 56px 86px;
+  gap: 8px;
+  padding: 6px 8px 7px;
   border-bottom: 1px solid var(--line);
   color: var(--text-4);
-  font-size: 10px;
+  font-size: 11.5px;
   font-weight: 600;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.03em;
 }
 
 .treeHead span:nth-child(2),
@@ -518,12 +528,13 @@
 
 .treeRow {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 46px 74px;
+  grid-template-columns: minmax(0, 1fr) 56px 86px;
   align-items: center;
-  gap: 6px;
-  padding: 4px 6px;
-  border-radius: 6px;
-  font-size: 12px;
+  gap: 8px;
+  min-height: 34px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  font-size: 13.5px;
   color: var(--text-2);
   min-width: 0;
 }
@@ -543,14 +554,14 @@
 .sizeCell,
 .timeCell {
   color: var(--text-4);
-  font-size: 10px;
+  font-size: 11.5px;
   text-align: right;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
 
 .tidyBtn {
-  height: 28px;
+  height: 34px;
   flex: none;
   padding: 0 8px;
   border: 1px solid var(--line);
@@ -575,3 +586,151 @@
   background: var(--primary-soft);
   color: var(--primary);
 }
+
+/* File tree icons and row actions */
+.chevron,
+.folderIcon,
+.fileIcon {
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.chevron {
+  width: 13px;
+  height: 13px;
+  color: var(--text-3);
+  transition: transform 0.12s ease;
+}
+
+.chevronOpen { transform: rotate(90deg); }
+
+.folderIcon {
+  width: 15px;
+  height: 15px;
+  color: var(--amber);
+}
+
+.fileIcon {
+  width: 15px;
+  height: 15px;
+  color: var(--text-4);
+}
+
+.rowAction {
+  width: 26px;
+  height: 26px;
+  flex: none;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-4);
+  opacity: 0.7;
+  cursor: pointer;
+}
+
+.rowAction svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.treeRow:hover .rowAction,
+.fileRow:hover .rowAction,
+.rowAction:focus-visible { opacity: 1; }
+
+.rowAction:hover { color: var(--primary); background: var(--surface-3); }
+
+.fileRow {
+  font-size: 13.5px;
+  padding: 6px;
+}
+
+.fileRow .fileLink { font-size: 13.5px; }
+
+.treeRow { font-size: 14px; }
+
+/* Trace: larger rows, clearer hierarchy */
+.time {
+  flex: none;
+  width: 62px;
+  color: var(--text-4);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.traceHead {
+  gap: 8px;
+  padding: 8px 10px;
+  font-size: 12.5px;
+}
+
+.traceRow:hover { border-color: var(--line-2); background: var(--surface-2); }
+
+.traceBadge {
+  padding: 0 7px;
+  font-size: 10.5px;
+  line-height: 18px;
+}
+
+.traceType { max-width: 130px; font-size: 10.5px; }
+
+.traceSummary { font-size: 12.5px; color: var(--text-2); }
+
+.traceTitle { font-size: 12px; }
+
+.mdToolbar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-2);
+}
+
+.mdTool {
+  height: 26px;
+  min-width: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.mdTool:hover {
+  border-color: var(--primary-border);
+  color: var(--primary);
+}
+
+.mdHint {
+  padding: 4px 10px;
+  border-top: 1px solid var(--line);
+  color: var(--text-4);
+  font-size: 10.5px;
+}
+
+.mdPreview {
+  padding: 12px 14px;
+  max-height: 320px;
+  overflow: auto;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.editor + .mdHint { border-top: 1px solid var(--line); }

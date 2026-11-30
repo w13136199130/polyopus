@@ -241,6 +241,18 @@ test("chat: Dock opens files/trace/terminal and persists its state", async ({ pa
 
   await page.getByTestId("dock-toggle").click();
   await expect(page.getByTestId("dock-files")).toHaveAttribute("aria-selected", "true");
+  const dockPanel = page.getByRole("complementary", { name: "会话 Dock" });
+  const resizer = page.getByRole("separator", { name: "调整 Dock 宽度" });
+  const before = (await dockPanel.boundingBox())?.width ?? 0;
+  const handle = await resizer.boundingBox();
+  if (handle) {
+    await page.mouse.move(handle.x + 2, handle.y + 200);
+    await page.mouse.down();
+    await page.mouse.move(handle.x - 40, handle.y + 200);
+    await page.mouse.up();
+  }
+  expect((await dockPanel.boundingBox())?.width ?? 0).toBeGreaterThan(before);
+  await resizer.dblclick();
 
   // 工作区 is the scoped sandbox: outputs/notes/uploads, no internal agent ids
   await page.getByTestId("dock-workspace").click();
@@ -249,9 +261,17 @@ test("chat: Dock opens files/trace/terminal and persists its state", async ({ pa
   await expect(dock.getByRole("button", { name: "uploads" })).toBeVisible();
   await expect(dock.getByText("ag_")).toHaveCount(0);
   await page.getByTestId("workspace-search").fill(uniqueFile);
-  await dock.getByRole("button", { name: uniqueFile }).click();
+  await expect(
+    dock.getByRole("button", { name: `预览 ${uniqueFile}`, exact: true }),
+  ).toBeVisible();
+  await dock.getByRole("button", { name: uniqueFile }).first().click();
   await expect(page.getByText("dock upload")).toBeVisible();
   await expect(page.getByRole("link", { name: "下载" })).toBeVisible();
+
+  await page.getByTestId("workspace-file-edit").click();
+  await page.getByTestId("workspace-file-editor").fill("dock upload edited");
+  await page.getByTestId("workspace-file-save").click();
+  await expect(page.getByText("dock upload edited")).toBeVisible();
   await page.getByRole("button", { name: "关闭预览" }).click();
 
   await page.getByTestId("dock-trace").click();
@@ -389,6 +409,43 @@ test("chat: 新建 reuses a conversation that never sent a message", async ({ pa
   await expect.poll(
     () => new URL(page.url()).searchParams.get("threadId"),
   ).not.toBe(first);
+});
+
+test("chat: markdown preview renders and editor exposes formatting tools", async ({ page }) => {
+  await login(page);
+  const name = `排版-${Date.now()}.md`;
+  const uploaded = await page.request.post("/api/v1/workspace/uploads", {
+    data: {
+      name,
+      contentBase64: Buffer.from(`# 标题
+
+正文 **加粗** 和 *斜体*。
+
+| 列 1 | 列 2 |
+| --- | --- |
+| A | B |
+`).toString("base64"),
+      scope: "user",
+    },
+  });
+  expect(uploaded.status()).toBe(201);
+  await newThread(page);
+  await page.getByTestId("dock-toggle").click();
+  await page.getByTestId("dock-workspace").click();
+  await page.getByTestId("workspace-search").fill(name);
+  await page.getByRole("button", { name, exact: true }).click();
+  await expect(page.getByTestId("markdown-preview").getByRole("heading", { name: "标题" }))
+    .toBeVisible();
+  await expect(page.getByTestId("markdown-preview").getByRole("table")).toBeVisible();
+
+  await page.getByTestId("workspace-file-edit").click();
+  await expect(page.getByTestId("markdown-toolbar")).toBeVisible();
+  await expect(page.getByTestId("markdown-live-preview")
+    .getByRole("heading", { name: "标题" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "表格", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "保存", exact: true }).click();
+  await expect(page.getByTestId("markdown-preview")).toBeVisible();
+  await page.getByRole("button", { name: "关闭预览" }).click();
 });
 
 test("chat: long expert groups collapse and expand", async ({ page }) => {

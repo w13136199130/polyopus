@@ -14,6 +14,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type PointerEvent as ReactPointerEvent,
 } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { Button, Dialog, Drawer, ErrorState, PageLoading, StreamConnectingIndicator } from "@/components/ui";
@@ -56,6 +57,23 @@ import styles from "./ChatPage.module.css";
 
 const DOCK_KEY = "poly:chat-dock";
 const DOCK_TAB_KEY = "poly:chat-dock-tab";
+const DOCK_WIDTH_KEY = "poly:chat-dock-width";
+const DOCK_MIN = 320;
+const DOCK_MAX = 760;
+
+function maxDockWidth(): number {
+  return Math.max(DOCK_MIN, Math.min(DOCK_MAX, window.innerWidth - 800));
+}
+
+function readDockWidth(): number {
+  try {
+    const raw = Number(localStorage.getItem(DOCK_WIDTH_KEY));
+    if (Number.isFinite(raw) && raw >= DOCK_MIN && raw <= DOCK_MAX) return raw;
+  } catch {
+    /* private mode */
+  }
+  return 400;
+}
 
 function readBool(key: string, fallback: boolean): boolean {
   try {
@@ -118,9 +136,14 @@ export function ChatPage() {
   const [showScroll, setShowScroll] = useState(false);
   const [queued, setQueued] = useState<string[]>([]);
   const [dockOpen, setDockOpen] = useState(() => readBool(DOCK_KEY, false));
+  const [dockWidth, setDockWidth] = useState(readDockWidth);
+  const [dockResizing, setDockResizing] = useState(false);
   const [traceOpen, setTraceOpen] = useState(false);
   const [sessionsOpen, setSessionsOpen] = useState(false);
   const [dockTab, setDockTab] = useState<DockTab>(readTab);
+  const [requestedPreview, setRequestedPreview] = useState<{
+    path: string; key: number;
+  } | null>(null);
   const [renameTarget, setRenameTarget] = useState<Thread | null>(null);
   const [renameValue, setRenameValue] = useState("");
   const [deleteTarget, setDeleteTarget] = useState<Thread | null>(null);
@@ -191,6 +214,47 @@ export function ChatPage() {
     }
   }, [dockTab]);
 
+  useEffect(() => {
+    try {
+      localStorage.setItem(DOCK_WIDTH_KEY, String(dockWidth));
+    } catch {
+      /* ignore */
+    }
+  }, [dockWidth]);
+
+  useEffect(() => {
+    function clamp() {
+      setDockWidth((current) => Math.min(current, maxDockWidth()));
+    }
+    clamp();
+    window.addEventListener("resize", clamp);
+    return () => window.removeEventListener("resize", clamp);
+  }, []);
+
+  function beginDockResize(event: ReactPointerEvent<HTMLDivElement>) {
+    event.preventDefault();
+    setDockResizing(true);
+    const max = maxDockWidth();
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+    function move(moveEvent: PointerEvent) {
+      const next = Math.min(
+        Math.max(DOCK_MIN, window.innerWidth - moveEvent.clientX),
+        Math.max(DOCK_MIN, max),
+      );
+      setDockWidth(next);
+    }
+    function stop() {
+      setDockResizing(false);
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", stop);
+    }
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", stop);
+  }
+
   // auto-dismiss toasts; a click also clears them
   useEffect(() => {
     if (!notice) return;
@@ -249,6 +313,8 @@ export function ChatPage() {
   );
   const workspaceAgentId = activeThread?.agentId ?? draftAgent ?? null;
   const workspaceScope = workspaceAgentId ? `agent:${workspaceAgentId}` : "user";
+  const workspaceLabel = activeAgent?.name
+    ?? (workspaceAgentId ? "专家工作区" : "我的文件");
   const workspaceQuery = useWorkspaceTree(workspaceScope, Boolean(threadId));
 
   // Files written during this turn may land after the initial tree fetch;
@@ -619,6 +685,12 @@ export function ChatPage() {
                 }}
                 onQuickPrompt={(prompt) => void handleSend(prompt)}
                 trace={traceQuery.data?.items}
+                workspaceScope={workspaceScope}
+                onPreviewFile={(path) => {
+                  setDockOpen(true);
+                  setDockTab("workspace");
+                  setRequestedPreview({ path, key: Date.now() });
+                }}
                 agentName={activeAgent?.name}
                 onFollowUp={handleFollowUp}
                 onNotice={setNotice}
@@ -738,9 +810,33 @@ export function ChatPage() {
           </div>
 
           {dockOpen ? (
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="调整 Dock 宽度"
+              tabIndex={0}
+              className={`${styles.dockResizer} ${dockResizing ? styles.dockResizing : ""}`}
+              onPointerDown={beginDockResize}
+              onDoubleClick={() => setDockWidth(400)}
+              onKeyDown={(event) => {
+                if (event.key === "ArrowLeft") {
+                  event.preventDefault();
+                  setDockWidth((current) => Math.min(maxDockWidth(), current + 20));
+                } else if (event.key === "ArrowRight") {
+                  event.preventDefault();
+                  setDockWidth((current) => Math.max(DOCK_MIN, current - 20));
+                }
+              }}
+            />
+          ) : null}
+          {dockOpen ? (
             <Dock
+              width={dockWidth}
               threadId={threadId}
               scope={workspaceScope}
+              scopeLabel={workspaceLabel}
+              requestedPreview={requestedPreview}
+              onConsumedPreview={() => setRequestedPreview(null)}
               tab={dockTab}
               onTab={setDockTab}
               onClose={() => setDockOpen(false)}

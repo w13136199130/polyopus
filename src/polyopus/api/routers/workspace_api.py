@@ -16,6 +16,7 @@ import base64
 import binascii
 import mimetypes
 import os
+import tempfile
 from pathlib import Path
 from sqlite3 import Connection
 
@@ -35,6 +36,12 @@ MAX_ENTRIES = 500
 MAX_DEPTH = 4
 MAX_PREVIEW_BYTES = 200_000
 UPLOADS_DIR = "uploads"
+
+
+class WorkspaceWriteBody(BaseModel):
+    scope: str = "user"
+    path: str = Field(min_length=1, max_length=500)
+    content: str = Field(max_length=1_000_000)
 
 
 class WorkspaceUploadBody(BaseModel):
@@ -216,6 +223,36 @@ def workspace_file(
         "path": target.relative_to(root).as_posix(),
         "content": raw.decode("utf-8", errors="replace"),
         "size": len(raw),
+    }
+
+
+@router.put("/file")
+def write_file(
+    body: WorkspaceWriteBody,
+    request: Request,
+    user: User = Depends(require_permission("chat:write")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    root = _scope(request, conn, user, body.scope)
+    target = _resolve(root, body.path)
+    if target.is_dir():
+        raise AppError("VALIDATION_FAILED", details={"path": "is_a_directory"})
+    target.parent.mkdir(parents=True, exist_ok=True)
+    data = body.content.encode("utf-8")
+    if len(data) > 1_000_000:
+        raise AppError("PAYLOAD_TOO_LARGE", details={"limit": 1_000_000})
+    handle, temp_name = tempfile.mkstemp(dir=target.parent, prefix=".tmp-")
+    try:
+        with os.fdopen(handle, "wb") as stream:
+            stream.write(data)
+        os.replace(temp_name, target)
+    finally:
+        if os.path.exists(temp_name):
+            os.unlink(temp_name)
+    return {
+        "path": target.relative_to(root).as_posix(),
+        "content": body.content,
+        "size": len(data),
     }
 
 

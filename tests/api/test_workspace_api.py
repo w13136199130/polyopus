@@ -119,6 +119,38 @@ def test_agent_scope_is_isolated_from_user_scope(client: TestClient) -> None:
     ).status_code == 404
 
 
+def test_scoped_file_can_be_saved_and_edited(client: TestClient) -> None:
+    login(client)
+    saved = client.put(
+        "/api/v1/workspace/file",
+        json={"scope": "user", "path": "notes/draft.md", "content": "# 草稿"},
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["path"] == "notes/draft.md"
+
+    read = client.get(
+        "/api/v1/workspace/file",
+        params={"scope": "user", "path": "notes/draft.md"},
+    )
+    assert read.json()["content"] == "# 草稿"
+
+    updated = client.put(
+        "/api/v1/workspace/file",
+        json={"scope": "user", "path": "notes/draft.md", "content": "# 已更新"},
+    )
+    assert updated.status_code == 200
+    assert client.get(
+        "/api/v1/workspace/file",
+        params={"scope": "user", "path": "notes/draft.md"},
+    ).json()["content"] == "# 已更新"
+
+    escape = client.put(
+        "/api/v1/workspace/file",
+        json={"scope": "user", "path": "../escape.md", "content": "x"},
+    )
+    assert escape.status_code == 403
+
+
 def test_tidy_root_moves_files_and_repoints_artifacts(
     client: TestClient, tmp_path: Path,
 ) -> None:

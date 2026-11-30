@@ -137,7 +137,7 @@ function safeHref(value: string): string | null {
 
 function inline(text: string, keyPrefix = "i"): ReactNode[] {
   const parts: ReactNode[] = [];
-  const re = /(`[^`]+`|\*\*[^*]+\*\*|\[[^\]]+\]\([^)]+\))/g;
+  const re = /(`[^`]+`|\*\*[^*]+\*\*|\*[^*]+\*|\[[^\]]+\]\([^)]+\))/g;
   let last = 0;
   let match: RegExpExecArray | null;
   while ((match = re.exec(text)) !== null) {
@@ -148,6 +148,8 @@ function inline(text: string, keyPrefix = "i"): ReactNode[] {
       parts.push(<code key={key} className={styles.inlineCode}>{token.slice(1, -1)}</code>);
     } else if (token.startsWith("**")) {
       parts.push(<strong key={key}>{token.slice(2, -2)}</strong>);
+    } else if (token.startsWith("*")) {
+      parts.push(<em key={key}>{token.slice(1, -1)}</em>);
     } else {
       const link = token.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
       if (link) {

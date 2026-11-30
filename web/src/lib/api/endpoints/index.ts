@@ -929,6 +929,12 @@ export const workspace = {
     apiFetch<WorkspaceFile>(
       `/workspace/file?scope=${encodeURIComponent(scope)}&path=${encodeURIComponent(path)}`,
     )),
+  saveFile: op("PUT", "/workspace/file", (
+    scope: string, path: string, content: string,
+  ) => apiFetch<{ path: string; content: string; size: number }>(
+    "/workspace/file",
+    { method: "PUT", body: JSON.stringify({ scope, path, content }) },
+  )),
   upload: op("POST", "/workspace/uploads", (
     scope: string, name: string, contentBase64: string, contentType?: string,
   ) => apiFetch<WorkspaceUpload>("/workspace/uploads", {
