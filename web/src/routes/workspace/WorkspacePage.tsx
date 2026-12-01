@@ -1,6 +1,9 @@
 /** Full workspace: left tree + right table/preview (Octop-like clarity). */
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  useEffect, useMemo, useRef, useState,
+  type DragEvent as ReactDragEvent, type ReactNode,
+} from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router";
 import { Button, Dialog, Empty, ErrorState, Loading } from "@/components/ui";
@@ -154,6 +157,11 @@ export function WorkspacePage({
   const [renameBusy, setRenameBusy] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<WorkspaceEntry | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [batchDeleteOpen, setBatchDeleteOpen] = useState(false);
+  const [batchBusy, setBatchBusy] = useState(false);
+  const [dropTarget, setDropTarget] = useState<string | null>(null);
+  const dragPaths = useRef<string[]>([]);
   const fileInput = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -177,6 +185,11 @@ export function WorkspacePage({
       `${labelOf(item)} ${item.path}`.toLowerCase().includes(needle)).slice(0, 80)
     : [];
   const segments = dirPath ? dirPath.split("/") : [];
+  const selectablePaths = rows
+    .filter((item) => !isManagedRoot(item))
+    .map((item) => item.path);
+  const allSelected = selectablePaths.length > 0
+    && selectablePaths.every((path) => selected.has(path));
 
   function refresh() {
     void treeQuery.refetch();
@@ -186,6 +199,7 @@ export function WorkspacePage({
     setPreview(null);
     setDoc(null);
     setSearch("");
+    setSelected(new Set());
     setDirPath(path);
     setExpanded((prev) => new Set(prev).add(path));
   }
@@ -209,6 +223,95 @@ export function WorkspacePage({
     setPreview(null);
     setDocSource(false);
     setDoc(next);
+  }
+
+  function topLevel(paths: string[]): string[] {
+    return paths.filter((path) => !paths.some(
+      (other) => other !== path && path.startsWith(`${other}/`),
+    ));
+  }
+
+  function toggleSelected(path: string) {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(path)) next.delete(path);
+      else next.add(path);
+      return next;
+    });
+  }
+
+  function toggleAll() {
+    setSelected(allSelected ? new Set() : new Set(selectablePaths));
+  }
+
+  function startDrag(event: ReactDragEvent, item: WorkspaceEntry) {
+    if (!canWrite || isManagedRoot(item)) {
+      event.preventDefault();
+      return;
+    }
+    const base = selected.has(item.path) ? [...selected] : [item.path];
+    dragPaths.current = topLevel(base.filter((path) => !MANAGED_ROOTS.has(path)));
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData("text/plain", dragPaths.current.join("\n"));
+  }
+
+  function overDir(event: ReactDragEvent, dest: string) {
+    if (!dragPaths.current.length) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "move";
+    setDropTarget(dest);
+  }
+
+  function endDrag() {
+    dragPaths.current = [];
+    setDropTarget(null);
+  }
+
+  async function movePaths(paths: string[], dest: string) {
+    const clean = topLevel(paths.filter((path) => (
+      !MANAGED_ROOTS.has(path)
+      && path !== dest
+      && !dest.startsWith(`${path}/`)
+      && parentPath(path) !== dest
+    )));
+    if (!clean.length) return;
+    const failed: string[] = [];
+    for (const path of clean) {
+      try {
+        await workspace.rename(scope, path, joinPath(dest, leafName(path)));
+      } catch {
+        failed.push(leafName(path));
+      }
+    }
+    await treeQuery.refetch();
+    setSelected(new Set());
+    setNotice(failed.length
+      ? `已移动 ${clean.length - failed.length} 项，${failed.length} 项失败：${failed.join("、")}`
+      : `已移动 ${clean.length} 项到 ${dest || "工作区根目录"}`);
+  }
+
+  function dropOn(event: ReactDragEvent, dest: string) {
+    event.preventDefault();
+    event.stopPropagation();
+    const paths = dragPaths.current;
+    endDrag();
+    if (paths.length) void movePaths(paths, dest);
+  }
+
+  async function batchDelete() {
+    const paths = topLevel([...selected].filter((path) => !MANAGED_ROOTS.has(path)));
+    setBatchBusy(true);
+    const results = await Promise.allSettled(
+      paths.map((path) => workspace.deleteFile(scope, path)),
+    );
+    const failed = results.filter((result) => result.status === "rejected").length;
+    await treeQuery.refetch();
+    setSelected(new Set());
+    setBatchDeleteOpen(false);
+    setBatchBusy(false);
+    setNotice(failed
+      ? `已删除 ${paths.length - failed} 项，${failed} 项失败`
+      : `已删除 ${paths.length} 项`);
   }
 
   async function upload(file: File) {
@@ -310,7 +413,7 @@ export function WorkspacePage({
     }
   }
 
-  const treeRows = useMemo(() => {
+  const treeRows = (() => {
     function render(nodes: WorkspaceEntry[], depth: number): ReactNode {
       return sorted(nodes).map((item) => {
         const open = expanded.has(item.path);
@@ -319,8 +422,20 @@ export function WorkspacePage({
             <div
               className={`${styles.treeRow} ${
                 dirPath === item.path && item.type === "dir" ? styles.treeRowOn : ""
-              }`}
+              } ${dropTarget === item.path ? styles.dropOn : ""}`}
               style={{ paddingLeft: 8 + depth * 14 }}
+              draggable={canWrite && !isManagedRoot(item)}
+              onDragStart={(event) => startDrag(event, item)}
+              onDragEnd={endDrag}
+              onDragOver={item.type === "dir"
+                ? (event) => overDir(event, item.path)
+                : undefined}
+              onDragLeave={() => setDropTarget((prev) => (
+                prev === item.path ? null : prev
+              ))}
+              onDrop={item.type === "dir"
+                ? (event) => dropOn(event, item.path)
+                : undefined}
             >
               {item.type === "dir" ? (
                 <>
@@ -380,7 +495,7 @@ export function WorkspacePage({
       });
     }
     return render(items, 0);
-  }, [items, expanded, dirPath]);
+  })();
 
   const content = (
     <>
@@ -390,8 +505,11 @@ export function WorkspacePage({
             type="button"
             className={`${styles.treeRow} ${styles.treeRoot} ${
               dirPath === "" ? styles.treeRowOn : ""
-            }`}
+            } ${dropTarget === "" ? styles.dropOn : ""}`}
             onClick={() => selectDir("")}
+            onDragOver={(event) => overDir(event, "")}
+            onDragLeave={() => setDropTarget((prev) => (prev === "" ? null : prev))}
+            onDrop={(event) => dropOn(event, "")}
           >
             <svg className={styles.folderIcon} viewBox="0 0 24 24">
               <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
@@ -592,6 +710,27 @@ export function WorkspacePage({
                 ) : null}
               </div>
               {notice ? <p className={styles.notice}>{notice}</p> : null}
+              {selected.size ? (
+                <div className={styles.selectionBar} data-testid="workspace-selection">
+                  <span>已选 {selected.size} 项 · 可拖到文件夹批量移动</span>
+                  <span className={styles.spacer} />
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => setSelected(new Set())}
+                  >
+                    取消选择
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="danger"
+                    data-testid="workspace-batch-delete"
+                    onClick={() => setBatchDeleteOpen(true)}
+                  >
+                    删除所选
+                  </Button>
+                </div>
+              ) : null}
               {needle ? (
                 <div className={styles.results} data-testid="workspace-search-results">
                   <p className={styles.resultHead}>搜索“{search}” · {results.length} 个文件</p>
@@ -621,6 +760,15 @@ export function WorkspacePage({
                 <table className={styles.table} data-testid="workspace-table">
                   <thead>
                     <tr>
+                      <th className={styles.selectCol}>
+                        <input
+                          type="checkbox"
+                          aria-label="全选"
+                          checked={allSelected}
+                          disabled={!selectablePaths.length}
+                          onChange={toggleAll}
+                        />
+                      </th>
                       <th>名称</th>
                       <th>类型</th>
                       <th>大小</th>
@@ -632,13 +780,38 @@ export function WorkspacePage({
                     {rows.map((item) => (
                       <tr
                         key={item.path}
-                        className={styles.row}
+                        className={`${styles.row} ${
+                          dropTarget === item.path ? styles.dropOn : ""
+                        }`}
                         data-testid="workspace-table-row"
+                        draggable={canWrite && !isManagedRoot(item)}
+                        onDragStart={(event) => startDrag(event, item)}
+                        onDragEnd={endDrag}
+                        onDragOver={item.type === "dir"
+                          ? (event) => overDir(event, item.path)
+                          : undefined}
+                        onDragLeave={() => setDropTarget((prev) => (
+                          prev === item.path ? null : prev
+                        ))}
+                        onDrop={item.type === "dir"
+                          ? (event) => dropOn(event, item.path)
+                          : undefined}
                         onDoubleClick={() => {
                           if (item.type === "dir") selectDir(item.path);
                           else openFile(item.path);
                         }}
                       >
+                        <td className={styles.selectCol}>
+                          {!isManagedRoot(item) ? (
+                            <input
+                              type="checkbox"
+                              aria-label={`选择 ${labelOf(item)}`}
+                              checked={selected.has(item.path)}
+                              onClick={(event) => event.stopPropagation()}
+                              onChange={() => toggleSelected(item.path)}
+                            />
+                          ) : null}
+                        </td>
                         <td>
                           <button
                             type="button"
@@ -826,6 +999,33 @@ export function WorkspacePage({
             }}
           />
         </label>
+      </Dialog>
+
+      <Dialog
+        open={batchDeleteOpen}
+        onOpenChange={setBatchDeleteOpen}
+        title={`删除 ${selected.size} 项？`}
+        width={420}
+        align="top"
+        footer={(
+          <>
+            <Button variant="secondary" onClick={() => setBatchDeleteOpen(false)}>
+              取消
+            </Button>
+            <Button
+              variant="danger"
+              data-testid="workspace-batch-delete-confirm"
+              loading={batchBusy}
+              onClick={() => void batchDelete()}
+            >
+              删除
+            </Button>
+          </>
+        )}
+      >
+        <p className={styles.dialogText}>
+          选中的文件与文件夹会一并删除；文件夹内的内容不可恢复。
+        </p>
       </Dialog>
 
       <Dialog

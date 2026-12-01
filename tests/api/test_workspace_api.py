@@ -78,6 +78,12 @@ def test_scoped_tree_upload_preview_download_and_delete(client: TestClient) -> N
     )
     assert download.status_code == 200
     assert download.content == "你好，附件".encode()
+    inline = client.get(
+        "/api/v1/workspace/download",
+        params={"scope": "user", "path": path, "inline": 1},
+    )
+    assert inline.status_code == 200
+    assert inline.headers["content-disposition"].startswith("inline")
 
     removed = client.delete(
         "/api/v1/workspace/uploads", params={"scope": "user", "path": path},

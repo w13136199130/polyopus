@@ -159,6 +159,18 @@ function fileTree(
   });
 }
 
+type PreviewKind = "markdown" | "text" | "image" | "pdf" | "audio" | "video";
+
+function previewKind(path: string): PreviewKind {
+  const lower = path.toLowerCase();
+  if (/\.(md|markdown)$/.test(lower)) return "markdown";
+  if (/\.(png|jpe?g|gif|webp|bmp|svg)$/.test(lower)) return "image";
+  if (lower.endsWith(".pdf")) return "pdf";
+  if (/\.(mp3|wav|ogg|m4a|aac)$/.test(lower)) return "audio";
+  if (/\.(mp4|webm|mov|m4v)$/.test(lower)) return "video";
+  return "text";
+}
+
 export function FilePreview({
   path, scope, onClose, onSaved,
 }: {
@@ -167,13 +179,18 @@ export function FilePreview({
   onClose: () => void;
   onSaved?: () => void;
 }) {
+  const kind = previewKind(path);
+  const media = kind === "image" || kind === "pdf"
+    || kind === "audio" || kind === "video";
   const file = useQuery({
     queryKey: ["workspace-file", scope, path],
     queryFn: () => workspace.file(scope, path),
     staleTime: 5_000,
+    enabled: !media,
   });
   const isUpload = path.startsWith("uploads/");
-  const isMarkdown = /\.(md|markdown)$/i.test(path);
+  const isMarkdown = kind === "markdown";
+  const mediaUrl = workspaceDownloadUrl(scope, path, true);
   const displayPath = path.replace(/^uploads\/[0-9a-f]{8}-/, "uploads/");
   const editorRef = useRef<HTMLTextAreaElement | null>(null);
   const [editing, setEditing] = useState(false);
@@ -245,7 +262,7 @@ export function FilePreview({
     <div className={styles.preview}>
       <div className={styles.previewHead}>
         <code>{displayPath}</code>
-        {!editing && !file.isLoading && !file.isError ? (
+        {!editing && !media && !file.isLoading && !file.isError ? (
           <span className={styles.viewToggle}>
             <button
               type="button"
@@ -265,7 +282,7 @@ export function FilePreview({
             </button>
           </span>
         ) : null}
-        {!editing && !file.isLoading && !file.isError ? (
+        {!editing && !media && !file.isLoading && !file.isError ? (
           <Button
             size="sm"
             variant="outline"
@@ -307,7 +324,26 @@ export function FilePreview({
           ×
         </button>
       </div>
-      {file.isLoading ? (
+      {kind === "image" ? (
+        <div className={styles.mediaWrap} data-testid="workspace-image-preview">
+          <img className={styles.mediaImage} src={mediaUrl} alt={displayPath} />
+        </div>
+      ) : kind === "pdf" ? (
+        <iframe
+          className={styles.mediaFrame}
+          src={mediaUrl}
+          title={displayPath}
+          data-testid="workspace-pdf-preview"
+        />
+      ) : kind === "audio" ? (
+        <div className={styles.mediaWrap} data-testid="workspace-audio-preview">
+          <audio className={styles.mediaAudio} src={mediaUrl} controls />
+        </div>
+      ) : kind === "video" ? (
+        <div className={styles.mediaWrap} data-testid="workspace-video-preview">
+          <video className={styles.mediaVideo} src={mediaUrl} controls />
+        </div>
+      ) : file.isLoading ? (
         <Loading label="读取文件…" />
       ) : file.isError ? (
         <p className={styles.errorText}>

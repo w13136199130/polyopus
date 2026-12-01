@@ -131,3 +131,74 @@ test("workspace: semantic docs are read-only projections", async ({ page }) => {
   await expect(page.getByTestId("workspace-doc-view")).toContainText("尚未接入");
   await expect(page.getByTestId("workspace-doc-view")).toContainText("只读");
 });
+
+test("workspace: drag move and batch delete", async ({ page }) => {
+  await login(page);
+  const stamp = Date.now();
+  const folder = `拖拽-${stamp}`;
+  const first = `拖拽文件-${stamp}.md`;
+  const second = `批量文件-${stamp}.txt`;
+
+  const created = await page.request.post("/api/v1/workspace/folder", {
+    data: { scope: "user", path: folder },
+  });
+  expect(created.status()).toBe(201);
+  for (const [path, content] of [[first, "move me"], [second, "delete me"]]) {
+    const saved = await page.request.put("/api/v1/workspace/file", {
+      data: { scope: "user", path, content },
+    });
+    expect(saved.status()).toBe(200);
+  }
+
+  await page.goto("/workspace?scope=user&label=我的文件");
+  const source = page.getByTestId("workspace-table-row").filter({ hasText: first });
+  const target = page.getByTestId("workspace-tree-dir").filter({ hasText: folder });
+  await source.dragTo(target);
+  await expect(page.getByText(`已移动 1 项到 ${folder}`)).toBeVisible();
+
+  await target.click();
+  await expect(page.getByTestId("workspace-table-row").filter({ hasText: first }))
+    .toBeVisible();
+
+  // Move the second file in as well, then batch-delete both.
+  await page.request.post("/api/v1/workspace/rename", {
+    data: {
+      scope: "user", fromPath: second, toPath: `${folder}/${second}`,
+    },
+  });
+  await page.goto(`/workspace?scope=user&label=我的文件`);
+  await page.getByTestId("workspace-tree-dir").filter({ hasText: folder }).click();
+  await expect(page.getByTestId("workspace-table-row").filter({ hasText: second }))
+    .toBeVisible();
+
+  await page.getByRole("checkbox", { name: `选择 ${first}` }).check();
+  await page.getByRole("checkbox", { name: `选择 ${second}` }).check();
+  await expect(page.getByTestId("workspace-selection")).toContainText("已选 2 项");
+  await page.getByTestId("workspace-batch-delete").click();
+  await page.getByTestId("workspace-batch-delete-confirm").click();
+  await expect(page.getByText("已删除 2 项")).toBeVisible();
+  await expect(page.getByTestId("workspace-table-row")).toHaveCount(0);
+});
+
+test("workspace: image preview", async ({ page }) => {
+  await login(page);
+  const stamp = Date.now();
+  const name = `预览图-${stamp}.png`;
+  const png = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Zl1sAAAAASUVORK5CYII=",
+    "base64",
+  );
+  const uploaded = await page.request.post("/api/v1/workspace/uploads", {
+    data: {
+      name, contentBase64: png.toString("base64"),
+      contentType: "image/png", scope: "user", targetDir: "uploads",
+    },
+  });
+  expect(uploaded.status()).toBe(201);
+
+  await page.goto("/workspace?scope=user&label=我的文件");
+  await page.getByTestId("workspace-tree-dir").filter({ hasText: "uploads" }).click();
+  const row = page.getByTestId("workspace-table-row").filter({ hasText: name });
+  await row.getByRole("button", { name, exact: true }).click();
+  await expect(page.getByTestId("workspace-image-preview").locator("img")).toBeVisible();
+});

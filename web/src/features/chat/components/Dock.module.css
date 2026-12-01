@@ -774,3 +774,37 @@
 }
 
 .editor + .mdHint { border-top: 1px solid var(--line); }
+
+/* Binary previews */
+.mediaWrap {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 180px;
+  max-height: 520px;
+  padding: 12px;
+  overflow: auto;
+  background: var(--surface);
+}
+
+.mediaImage {
+  max-width: 100%;
+  max-height: 480px;
+  object-fit: contain;
+  border-radius: 4px;
+}
+
+.mediaFrame {
+  width: 100%;
+  min-height: 420px;
+  border: 0;
+  background: var(--surface);
+}
+
+.mediaAudio { width: 100%; }
+
+.mediaVideo {
+  max-width: 100%;
+  max-height: 480px;
+  border-radius: 4px;
+}

@@ -345,6 +345,7 @@ def download_file(
     request: Request,
     scope: str = Query(default="user", max_length=120),
     path: str = Query(min_length=1, max_length=500),
+    inline: bool = Query(default=False),
     user: User = Depends(require_permission("chat:read")),
     conn: Connection = Depends(get_db),
 ) -> FileResponse:
@@ -363,6 +364,7 @@ def download_file(
     return FileResponse(
         target, media_type=mimetypes.guess_type(target.name)[0],
         filename=target.name,
+        content_disposition_type="inline" if inline else "attachment",
     )
 
 

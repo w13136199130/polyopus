@@ -431,7 +431,7 @@
 | POST | `/workspace/rename` | 重命名/移动（`scope`/`fromPath`/`toPath`） |
 | DELETE | `/workspace/file?scope=&path=` | 删除文件或目录（受管根目录禁止） |
 | POST | `/workspace/uploads` | 上传（base64，≤10MB；`targetDir` 默认 `uploads/`，可传当前目录） |
-| GET | `/workspace/download?scope=&path=` | 作用域内原文件下载（二进制流，不在 JSON 契约） |
+| GET | `/workspace/download?scope=&path=&inline=` | 作用域内原文件下载；`inline=1` 供图片/PDF/音视频内嵌预览（二进制流，不在 JSON 契约） |
 | DELETE | `/workspace/uploads?scope=&path=` | 删除作用域内的上传文件 |
 | POST | `/workspace/tidy-root?scope=` | 作用域根文件整理到 `outputs/`，同步 artifact ref |
 | POST | `/agents/{id}/publish` | 发布版本 |

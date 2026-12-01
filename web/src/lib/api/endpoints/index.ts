@@ -1048,8 +1048,12 @@ export const workspace = {
 };
 
 /** Direct browser URL for a workspace download (cookie auth). */
-export function workspaceDownloadUrl(scope: string, path: string): string {
-  return `/api/v1/workspace/download?scope=${encodeURIComponent(scope)}&path=${encodeURIComponent(path)}`;
+export function workspaceDownloadUrl(
+  scope: string, path: string, inline = false,
+): string {
+  const query = new URLSearchParams({ scope, path });
+  if (inline) query.set("inline", "1");
+  return `/api/v1/workspace/download?${query.toString()}`;
 }
 
 /** Direct browser URL for a skill-pack ZIP export (cookie auth). */
