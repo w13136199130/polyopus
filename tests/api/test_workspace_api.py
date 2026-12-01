@@ -190,3 +190,90 @@ def test_tidy_root_moves_files_and_repoints_artifacts(
     ).fetchone()[0]
     conn.close()
     assert ref == "outputs/a-1.md"
+
+
+def test_workspace_folder_rename_delete_and_targeted_upload(
+    client: TestClient,
+) -> None:
+    login(client)
+    folder = client.post(
+        "/api/v1/workspace/folder",
+        json={"scope": "user", "path": "notes/项目"},
+    )
+    assert folder.status_code == 201, folder.text
+    assert folder.json()["type"] == "dir"
+
+    duplicated = client.post(
+        "/api/v1/workspace/folder",
+        json={"scope": "user", "path": "notes/项目"},
+    )
+    assert duplicated.status_code == 409
+
+    uploaded = client.post(
+        "/api/v1/workspace/uploads",
+        json={
+            "name": "草稿.txt",
+            "contentBase64": base64.b64encode(b"draft").decode(),
+            "scope": "user",
+            "targetDir": "notes/项目",
+        },
+    )
+    assert uploaded.status_code == 201, uploaded.text
+    original = str(uploaded.json()["path"])
+    assert original.startswith("notes/项目/")
+
+    renamed = client.post(
+        "/api/v1/workspace/rename",
+        json={
+            "scope": "user",
+            "fromPath": original,
+            "toPath": "notes/项目/定稿.txt",
+        },
+    )
+    assert renamed.status_code == 200, renamed.text
+    target = str(renamed.json()["path"])
+    assert target.endswith("/定稿.txt")
+    assert client.get(
+        "/api/v1/workspace/file", params={"scope": "user", "path": original},
+    ).status_code == 404
+    assert client.get(
+        "/api/v1/workspace/file", params={"scope": "user", "path": target},
+    ).json()["content"] == "draft"
+
+    assert client.post(
+        "/api/v1/workspace/rename",
+        json={
+            "scope": "user",
+            "fromPath": "notes/项目",
+            "toPath": "notes/项目/嵌套",
+        },
+    ).status_code == 400
+
+    assert client.delete(
+        "/api/v1/workspace/file", params={"scope": "user", "path": target},
+    ).status_code == 200
+    assert client.delete(
+        "/api/v1/workspace/file", params={"scope": "user", "path": "notes/项目"},
+    ).status_code == 200
+
+    # Traversal and managed roots stay protected.
+    assert client.post(
+        "/api/v1/workspace/folder",
+        json={"scope": "user", "path": "../escape"},
+    ).status_code == 400
+    assert client.delete(
+        "/api/v1/workspace/file", params={"scope": "user", "path": "outputs"},
+    ).status_code == 403
+    assert client.post(
+        "/api/v1/workspace/rename",
+        json={"scope": "user", "fromPath": "uploads", "toPath": "renamed"},
+    ).status_code == 403
+    assert client.post(
+        "/api/v1/workspace/uploads",
+        json={
+            "name": "x.txt",
+            "contentBase64": base64.b64encode(b"x").decode(),
+            "scope": "user",
+            "targetDir": "missing",
+        },
+    ).status_code == 404

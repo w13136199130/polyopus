@@ -422,10 +422,22 @@ export interface WorkspaceFileWrite {
   content: string;
 }
 
+export interface WorkspaceFolderBody {
+  scope?: string;
+  path: string;
+}
+
+export interface WorkspaceRenameBody {
+  scope?: string;
+  fromPath: string;
+  toPath: string;
+}
+
 export interface WorkspaceUploadBody {
   name: string;
   contentBase64: string;
   contentType?: string;
+  targetDir?: string;
   scope?: string;
 }
 

@@ -413,7 +413,7 @@ def _safe_upload_name(name: str) -> str:
 
 
 def save_upload(
-    scope: Path, *, name: str, data: bytes,
+    scope: Path, *, name: str, data: bytes, directory: Path | None = None,
 ) -> dict[str, object]:
     if len(data) > MAX_UPLOAD_BYTES:
         raise AppError(
@@ -421,7 +421,8 @@ def save_upload(
         )
     safe = _safe_upload_name(name)
     ensure_scope_layout(Path(scope))
-    directory = upload_dir(Path(scope))
+    directory = Path(directory) if directory is not None else upload_dir(Path(scope))
+    directory.mkdir(parents=True, exist_ok=True)
     stored = f"{secrets.token_hex(4)}-{safe}"
     target = directory / stored
     handle, temp_name = tempfile.mkstemp(dir=directory, prefix=".tmp-")

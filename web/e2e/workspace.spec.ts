@@ -10,24 +10,27 @@ async function login(page: import("@playwright/test").Page) {
   await page.waitForURL("**/chat");
 }
 
-test("workspace: tree, table, upload, preview and source", async ({ page }) => {
+test("workspace: folder, targeted upload, rename and delete", async ({ page }) => {
   await login(page);
   const stamp = Date.now();
   const fileName = `排障记录-${stamp}.md`;
+  const renamed = `归档记录-${stamp}.md`;
+  const folderName = `归档-${stamp}`;
 
   await page.goto("/workspace?scope=user&label=我的文件");
   await expect(page.getByRole("heading", { name: "工作区", level: 1 })).toBeVisible();
   await expect(page.getByTestId("workspace-tree")).toBeVisible();
   await expect(page.getByTestId("workspace-table")).toBeVisible();
 
+  // Uploads follow the selected directory.
+  await page.getByTestId("workspace-tree-dir").filter({ hasText: "uploads" }).click();
   await page.getByTestId("workspace-upload-input").setInputFiles({
     name: fileName,
     mimeType: "text/markdown",
     buffer: Buffer.from(`# 排障记录\n\n- 时间：${stamp}\n- 结论：**重启**\n`),
   });
-  await expect(page.getByText(`已上传 ${fileName}`)).toBeVisible();
+  await expect(page.getByText(`已上传 ${fileName} 到 uploads`)).toBeVisible();
 
-  // Upload lands in uploads/ and the table refreshes to that directory.
   const row = page.getByTestId("workspace-table-row")
     .filter({ hasText: fileName });
   await expect(row).toBeVisible();
@@ -39,14 +42,44 @@ test("workspace: tree, table, upload, preview and source", async ({ page }) => {
     .toContainText("# 排障记录");
   await page.getByTestId("workspace-file-preview").click();
   await expect(page.getByTestId("markdown-preview")).toContainText("重启");
-
-  // Breadcrumb returns to the file list; the tree selects the uploads folder.
   await page.getByRole("button", { name: "关闭预览" }).click();
+
+  // New folder inside uploads/.
+  await page.getByTestId("workspace-folder-new").click();
+  await page.getByTestId("workspace-folder-name").fill(folderName);
+  await page.getByTestId("workspace-folder-save").click();
+  await expect(page.getByText(`已创建文件夹 ${folderName}`)).toBeVisible();
+  await expect(page.getByTestId("workspace-tree-dir")
+    .filter({ hasText: folderName })).toBeVisible();
+
+  // Back to uploads: rename, search, then delete.
   await page.getByTestId("workspace-tree-dir").filter({ hasText: "uploads" }).click();
+  const oldRow = page.getByTestId("workspace-table-row").filter({ hasText: fileName });
+  await oldRow.getByTestId("workspace-row-rename").click();
+  await page.getByTestId("workspace-rename-name").fill(renamed);
+  await page.getByTestId("workspace-rename-save").click();
+  await expect(page.getByText(`已重命名为 ${renamed}`)).toBeVisible();
   await expect(page.getByTestId("workspace-table-row")
-    .filter({ hasText: fileName })).toBeVisible();
-  await page.getByLabel("搜索工作区文件").fill(fileName);
-  await expect(page.getByTestId("workspace-search-results")).toContainText(fileName);
+    .filter({ hasText: renamed })).toBeVisible();
+
+  await page.getByLabel("搜索工作区文件").fill(renamed);
+  await expect(page.getByTestId("workspace-search-results")).toContainText(renamed);
+  await page.getByLabel("搜索工作区文件").fill("");
+
+  const renamedRow = page.getByTestId("workspace-table-row")
+    .filter({ hasText: renamed });
+  await renamedRow.getByTestId("workspace-row-delete").click();
+  await page.getByTestId("workspace-delete-confirm").click();
+  await expect(page.getByText(`已删除 ${renamed}`)).toBeVisible();
+  await expect(page.getByTestId("workspace-table-row")
+    .filter({ hasText: renamed })).toHaveCount(0);
+
+  const folderRow = page.getByTestId("workspace-table-row")
+    .filter({ hasText: folderName });
+  await folderRow.getByTestId("workspace-row-delete").click();
+  await page.getByTestId("workspace-delete-confirm").click();
+  await expect(page.getByTestId("workspace-table-row")
+    .filter({ hasText: folderName })).toHaveCount(0);
 });
 
 test("workspace: Dock expand opens a side panel and keeps the chat mounted", async ({ page }) => {

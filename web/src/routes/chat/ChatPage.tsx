@@ -63,36 +63,44 @@ const RAIL_OPEN_KEY = "poly:chat-rail-open";
 const RAIL_WIDTH_KEY = "poly:chat-rail-width";
 const WORKSPACE_WIDTH_KEY = "poly:chat-workspace-width";
 const DOCK_MIN = 320;
-const DOCK_MAX = 760;
+const DOCK_MAX = 960;
 const RAIL_MIN = 240;
 const RAIL_MAX = 420;
 const WORKSPACE_MIN = 420;
-const WORKSPACE_MAX = 760;
-/** App sidebar + minimum readable chat column + breathing room. */
+const WORKSPACE_MAX = 960;
+/** Fallback before the chat root has been measured. */
 const APP_SIDEBAR = 232;
 const CHAT_MIN = 320;
 const LAYOUT_GAP = 32;
 
-function maxDockWidth(railWidth: number, railOpen: boolean): number {
+function availableWidth(rootWidth: number): number {
+  return rootWidth > 0
+    ? rootWidth
+    : Math.max(0, window.innerWidth - APP_SIDEBAR);
+}
+
+function maxDockWidth(
+  rootWidth: number, railWidth: number, railOpen: boolean,
+): number {
   const rail = railOpen ? railWidth : 0;
   return Math.max(
     DOCK_MIN,
     Math.min(
       DOCK_MAX,
-      window.innerWidth - APP_SIDEBAR - rail - CHAT_MIN - LAYOUT_GAP,
+      availableWidth(rootWidth) - rail - CHAT_MIN - LAYOUT_GAP,
     ),
   );
 }
 
 function maxRailWidth(
-  dockOpen: boolean, dockWidth: number,
+  rootWidth: number, dockOpen: boolean, dockWidth: number,
   workspaceOpen = false, workspaceWidth = 0,
 ): number {
   return Math.max(
     RAIL_MIN,
     Math.min(
       RAIL_MAX,
-      window.innerWidth - APP_SIDEBAR
+      availableWidth(rootWidth)
         - (dockOpen ? dockWidth : 0)
         - (workspaceOpen ? workspaceWidth : 0)
         - CHAT_MIN - LAYOUT_GAP,
@@ -100,12 +108,14 @@ function maxRailWidth(
   );
 }
 
-function maxWorkspaceWidth(railWidth: number, railOpen: boolean): number {
+function maxWorkspaceWidth(
+  rootWidth: number, railWidth: number, railOpen: boolean,
+): number {
   return Math.max(
     WORKSPACE_MIN,
     Math.min(
       WORKSPACE_MAX,
-      window.innerWidth - APP_SIDEBAR - (railOpen ? railWidth : 0)
+      availableWidth(rootWidth) - (railOpen ? railWidth : 0)
         - CHAT_MIN - LAYOUT_GAP,
     ),
   );
@@ -140,7 +150,7 @@ function readWorkspaceWidth(): number {
   } catch {
     /* private mode */
   }
-  return 560;
+  return 680;
 }
 
 function readBool(key: string, fallback: boolean): boolean {
@@ -211,6 +221,7 @@ export function ChatPage() {
   const [railResizing, setRailResizing] = useState(false);
   const [workspaceWidth, setWorkspaceWidth] = useState(readWorkspaceWidth);
   const [workspaceResizing, setWorkspaceResizing] = useState(false);
+  const [rootWidth, setRootWidth] = useState(0);
   const [traceOpen, setTraceOpen] = useState(false);
   const [sessionsOpen, setSessionsOpen] = useState(false);
   const [dockTab, setDockTab] = useState<DockTab>(readTab);
@@ -225,10 +236,20 @@ export function ChatPage() {
   const onRollback = useCallback((content: string) => setRestored(content), []);
   const { store, send, trackTurn } = useChatStream(threadId, onRollback);
   const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot);
+  const rootRef = useRef<HTMLDivElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   // Just-created thread that has not sent anything yet; covers the window
   // before the threads list refetches (rapid 新建 clicks must not pile up).
   const draftThreadRef = useRef<{ threadId: string; agentId: string | null } | null>(null);
+  useEffect(() => {
+    const element = rootRef.current;
+    if (!element) return;
+    const update = () => setRootWidth(element.clientWidth);
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
   const canWrite = useCan("chat:write");
   const newRequested = params.get("new") === "1";
   const canReadSettings = useCan("settings:read");
@@ -327,28 +348,33 @@ export function ChatPage() {
   }, [workspaceWidth]);
 
   useEffect(() => {
+    if (rootWidth <= 0) return;
     function clamp() {
       setDockWidth((current) => Math.min(
-        current, maxDockWidth(railWidth, railOpen),
+        current, maxDockWidth(rootWidth, railWidth, railOpen),
       ));
       setRailWidth((current) => Math.min(
-        current, maxRailWidth(dockOpen, dockWidth, workspaceOpen, workspaceWidth),
+        current,
+        maxRailWidth(
+          rootWidth, dockOpen, dockWidth, workspaceOpen, workspaceWidth,
+        ),
       ));
       setWorkspaceWidth((current) => Math.min(
-        current, maxWorkspaceWidth(railWidth, railOpen),
+        current, maxWorkspaceWidth(rootWidth, railWidth, railOpen),
       ));
     }
     clamp();
     window.addEventListener("resize", clamp);
     return () => window.removeEventListener("resize", clamp);
   }, [
-    railWidth, railOpen, dockOpen, dockWidth, workspaceOpen, workspaceWidth,
+    rootWidth, railWidth, railOpen, dockOpen, dockWidth, workspaceOpen,
+    workspaceWidth,
   ]);
 
   function beginDockResize(event: ReactPointerEvent<HTMLDivElement>) {
     event.preventDefault();
     setDockResizing(true);
-    const max = maxDockWidth(railWidth, railOpen);
+    const max = maxDockWidth(rootWidth, railWidth, railOpen);
     document.body.style.cursor = "col-resize";
     document.body.style.userSelect = "none";
     function move(moveEvent: PointerEvent) {
@@ -375,7 +401,7 @@ export function ChatPage() {
     const startX = event.clientX;
     const startWidth = railWidth;
     const max = maxRailWidth(
-      dockOpen, dockWidth, workspaceOpen, workspaceWidth,
+      rootWidth, dockOpen, dockWidth, workspaceOpen, workspaceWidth,
     );
     document.body.style.cursor = "col-resize";
     document.body.style.userSelect = "none";
@@ -402,7 +428,7 @@ export function ChatPage() {
     setWorkspaceResizing(true);
     const startX = event.clientX;
     const startWidth = workspaceWidth;
-    const max = maxWorkspaceWidth(railWidth, railOpen);
+    const max = maxWorkspaceWidth(rootWidth, railWidth, railOpen);
     document.body.style.cursor = "col-resize";
     document.body.style.userSelect = "none";
     function move(moveEvent: PointerEvent) {
@@ -778,7 +804,7 @@ export function ChatPage() {
   );
 
   return (
-    <div className={styles.root}>
+    <div className={styles.root} ref={rootRef}>
       {railOpen ? (
         <ThreadRail
           width={railWidth}
@@ -818,7 +844,9 @@ export function ChatPage() {
             setRailWidth((current) => Math.max(
               RAIL_MIN,
               Math.min(
-                maxRailWidth(dockOpen, dockWidth, workspaceOpen, workspaceWidth),
+                maxRailWidth(
+                  rootWidth, dockOpen, dockWidth, workspaceOpen, workspaceWidth,
+                ),
                 current + delta,
               ),
             ));
@@ -1021,7 +1049,7 @@ export function ChatPage() {
                 if (event.key === "ArrowLeft") {
                   event.preventDefault();
                   setDockWidth((current) => Math.min(
-                    maxDockWidth(railWidth, railOpen), current + 20,
+                    maxDockWidth(rootWidth, railWidth, railOpen), current + 20,
                   ));
                 } else if (event.key === "ArrowRight") {
                   event.preventDefault();
@@ -1050,7 +1078,7 @@ export function ChatPage() {
               onExpandWorkspace={() => {
                 setDockOpen(false);
                 setWorkspaceWidth((current) => Math.min(
-                  current, maxWorkspaceWidth(railWidth, railOpen),
+                  current, maxWorkspaceWidth(rootWidth, railWidth, railOpen),
                 ));
                 setWorkspaceOpen(true);
               }}
@@ -1205,7 +1233,7 @@ export function ChatPage() {
             }`}
             data-testid="workspace-resizer"
             onPointerDown={beginWorkspaceResize}
-            onDoubleClick={() => setWorkspaceWidth(560)}
+            onDoubleClick={() => setWorkspaceWidth(680)}
             onKeyDown={(event) => {
               if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
               event.preventDefault();
@@ -1213,7 +1241,7 @@ export function ChatPage() {
               setWorkspaceWidth((current) => Math.max(
                 WORKSPACE_MIN,
                 Math.min(
-                  maxWorkspaceWidth(railWidth, railOpen),
+                  maxWorkspaceWidth(rootWidth, railWidth, railOpen),
                   current + delta,
                 ),
               ));

@@ -78,6 +78,7 @@ import type {
   UsageSummaryResponse,
   WebhookAccepted,
   WorkspaceFile,
+  WorkspaceEntry,
   Skill,
   SkillList,
   SkillPack,
@@ -999,10 +1000,30 @@ export const workspace = {
   )),
   upload: op("POST", "/workspace/uploads", (
     scope: string, name: string, contentBase64: string, contentType?: string,
+    targetDir?: string,
   ) => apiFetch<WorkspaceUpload>("/workspace/uploads", {
     method: "POST",
-    body: JSON.stringify({ name, contentBase64, contentType, scope }),
+    body: JSON.stringify({
+      name, contentBase64, contentType, targetDir, scope,
+    }),
   })),
+  createFolder: op("POST", "/workspace/folder", (
+    scope: string, path: string,
+  ) => apiFetch<WorkspaceEntry>("/workspace/folder", {
+    method: "POST",
+    body: JSON.stringify({ scope, path }),
+  })),
+  rename: op("POST", "/workspace/rename", (
+    scope: string, fromPath: string, toPath: string,
+  ) => apiFetch<WorkspaceEntry>("/workspace/rename", {
+    method: "POST",
+    body: JSON.stringify({ scope, fromPath, toPath }),
+  })),
+  deleteFile: op("DELETE", "/workspace/file", (scope: string, path: string) =>
+    apiFetch<{ ok: boolean; path: string }>(
+      `/workspace/file?scope=${encodeURIComponent(scope)}&path=${encodeURIComponent(path)}`,
+      { method: "DELETE" },
+    )),
   deleteUpload: op("DELETE", "/workspace/uploads", (scope: string, path: string) =>
     apiFetch<{ ok: boolean; path: string }>(
       `/workspace/uploads?scope=${encodeURIComponent(scope)}&path=${encodeURIComponent(path)}`,

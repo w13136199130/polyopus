@@ -246,9 +246,18 @@ MODELS: tuple[Model, ...] = (
     Model("WorkspaceFileWrite", (
         f("scope", "str", required=False), f("path", "str"), f("content", "str"),
     )),
+    Model("WorkspaceFolderBody", (
+        f("scope", "str", required=False), f("path", "str"),
+    )),
+    Model("WorkspaceRenameBody", (
+        f("scope", "str", required=False),
+        f("fromPath", "str"), f("toPath", "str"),
+    )),
     Model("WorkspaceUploadBody", (
         f("name", "str"), f("contentBase64", "str"),
-        f("contentType", "str", required=False), f("scope", "str", required=False),
+        f("contentType", "str", required=False),
+        f("targetDir", "str", required=False),
+        f("scope", "str", required=False),
     )),
     Model("WorkspaceUpload", (
         f("name", "str"), f("path", "str"), f("size", "int"),
@@ -1070,6 +1079,13 @@ OPS: tuple[Op, ...] = (
        params=(Param("scope", "query", "str"), Param("path", "query", "str"))),
     Op("PUT", "/workspace/file", "workspaceWriteFile", "Save a scoped text file",
        "workspace", "WorkspaceFile", body="WorkspaceFileWrite"),
+    Op("POST", "/workspace/folder", "workspaceCreateFolder", "Create a workspace folder",
+       "workspace", "WorkspaceEntry", body="WorkspaceFolderBody"),
+    Op("POST", "/workspace/rename", "workspaceRename", "Rename a file or folder",
+       "workspace", "WorkspaceEntry", body="WorkspaceRenameBody"),
+    Op("DELETE", "/workspace/file", "workspaceDeleteFile", "Delete a file or folder",
+       "workspace", "WorkspaceDeleteResult",
+       params=(Param("scope", "query", "str"), Param("path", "query", "str"))),
     Op("POST", "/workspace/uploads", "workspaceUpload", "Upload an attachment",
        "workspace", "WorkspaceUpload", body="WorkspaceUploadBody"),
     Op("DELETE", "/workspace/uploads", "workspaceDeleteUpload", "Delete an uploaded file",
@@ -1690,7 +1706,7 @@ def assert_valid_name(name: str, where: str) -> None:
 
 
 def validate_spec() -> None:
-    assert len(MODELS) == 262, len(MODELS)
+    assert len(MODELS) == 264, len(MODELS)
     names = {m.name for m in MODELS}
     for m in MODELS:
         assert_valid_name(m.name, "model name")

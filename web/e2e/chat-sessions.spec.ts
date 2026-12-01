@@ -550,3 +550,22 @@ test("chat: rail drags with a cap, collapses and restores", async ({ page }) => 
   expect((await page.getByRole("complementary", { name: "会话列表" }).boundingBox())?.width ?? 0)
     .toBeGreaterThan(200);
 });
+
+test("chat: Dock unexpanded workspace can also drag wide", async ({ page }) => {
+  await login(page);
+  await page.setViewportSize({ width: 1920, height: 1000 });
+  await page.goto("/chat");
+  await page.getByTestId("dock-toggle").click();
+  await page.getByTestId("dock-workspace").click();
+  const dock = page.getByRole("complementary", { name: "会话 Dock" });
+  const resizer = page.getByRole("separator", { name: "调整 Dock 宽度" });
+  const handle = await resizer.boundingBox();
+  if (handle) {
+    await page.mouse.move(handle.x + 2, handle.y + 200);
+    await page.mouse.down();
+    await page.mouse.move(500, handle.y + 200);
+    await page.mouse.up();
+  }
+  expect((await dock.boundingBox())?.width ?? 0).toBeGreaterThan(900);
+  await expect(page.getByLabel("消息输入框")).toBeVisible();
+});

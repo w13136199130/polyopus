@@ -436,11 +436,23 @@ class WorkspaceFileWrite(BaseModel):
     path: str
     content: str
 
+class WorkspaceFolderBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    scope: str | None = None
+    path: str
+
+class WorkspaceRenameBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    scope: str | None = None
+    fromPath: str
+    toPath: str
+
 class WorkspaceUploadBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str
     contentBase64: str
     contentType: str | None = None
+    targetDir: str | None = None
     scope: str | None = None
 
 class WorkspaceUpload(BaseModel):

@@ -16,6 +16,7 @@ import base64
 import binascii
 import mimetypes
 import os
+import shutil
 import tempfile
 from pathlib import Path
 from sqlite3 import Connection
@@ -36,12 +37,30 @@ MAX_ENTRIES = 500
 MAX_DEPTH = 4
 MAX_PREVIEW_BYTES = 200_000
 UPLOADS_DIR = "uploads"
+PROTECTED_ROOTS = {"outputs", "notes", "uploads"}
 
 
 class WorkspaceWriteBody(BaseModel):
     scope: str = "user"
     path: str = Field(min_length=1, max_length=500)
     content: str = Field(max_length=1_000_000)
+
+
+class WorkspaceFolderBody(BaseModel):
+    scope: str = "user"
+    path: str = Field(min_length=1, max_length=500)
+
+
+class WorkspaceRenameBody(BaseModel):
+    scope: str = "user"
+    from_path: str = Field(
+        validation_alias=AliasChoices("fromPath", "from_path"),
+        min_length=1, max_length=500,
+    )
+    to_path: str = Field(
+        validation_alias=AliasChoices("toPath", "to_path"),
+        min_length=1, max_length=500,
+    )
 
 
 class WorkspaceUploadBody(BaseModel):
@@ -52,6 +71,11 @@ class WorkspaceUploadBody(BaseModel):
     content_type: str | None = Field(
         default=None,
         validation_alias=AliasChoices("contentType", "content_type"),
+    )
+    target_dir: str = Field(
+        default=UPLOADS_DIR,
+        validation_alias=AliasChoices("targetDir", "target_dir"),
+        max_length=500,
     )
     scope: str = "user"
 
@@ -110,6 +134,46 @@ def _resolve(root: Path, rel: str) -> Path:
     if target != root and not target.is_relative_to(root):
         raise AppError("FORBIDDEN", details={"reason": "outside_workspace"})
     return target
+
+
+def _clean_rel(value: str, field: str = "path") -> str:
+    """Validate a user-supplied relative path (Unicode names allowed)."""
+    raw = value.replace("\\", "/").strip().strip("/")
+    parts = raw.split("/")
+    if (
+        not raw
+        or len(raw) > 500
+        or any(part in {"", ".", ".."} or part.startswith(".") for part in parts)
+        or any("\x00" in part for part in parts)
+    ):
+        raise AppError("VALIDATION_FAILED", details={"field": field})
+    return raw
+
+
+def _mutation_target(root: Path, rel: str, field: str = "path") -> Path:
+    """Resolve a path for create/rename/delete, rejecting symlink escapes."""
+    clean = _clean_rel(rel, field)
+    candidate = root
+    for part in clean.split("/"):
+        candidate = candidate / part
+        if candidate.is_symlink():
+            raise AppError("FORBIDDEN", details={"reason": "symlink"})
+    target = candidate.resolve()
+    if target != root and not target.is_relative_to(root):
+        raise AppError("FORBIDDEN", details={"reason": "outside_workspace"})
+    return target
+
+
+def _audit(
+    conn: Connection, user: User, action: str, path: str,
+    detail: dict[str, object] | None = None,
+) -> None:
+    audit.record(
+        conn, tenant_id=user.tenant_id, action=action, result="ok",
+        actor_id=user.user_id, resource_type="workspace",
+        resource_id=path, detail=detail or {},
+    )
+    conn.commit()
 
 
 def _entry(root: Path, path: Path) -> dict[str, object]:
@@ -296,7 +360,18 @@ def upload_file(
             "VALIDATION_FAILED", details={"field": "contentBase64"},
         ) from exc
     root = _scope(request, conn, user, body.scope)
-    meta = agent_workspace.save_upload(root, name=body.name, data=data)
+    raw_dir = body.target_dir.replace("\\", "/").strip().strip("/")
+    if raw_dir:
+        directory = _mutation_target(root, raw_dir, "targetDir")
+        if not directory.is_dir():
+            raise AppError(
+                "NOT_FOUND", details={"reason": "not_a_directory"},
+            )
+    else:
+        directory = root
+    meta = agent_workspace.save_upload(
+        root, name=body.name, data=data, directory=directory,
+    )
     meta["contentType"] = (
         body.content_type
         or mimetypes.guess_type(body.name)[0]
@@ -322,6 +397,80 @@ def delete_upload(
         raise AppError("NOT_FOUND", details={"reason": "not_a_file"})
     target.unlink(missing_ok=True)
     return {"ok": True, "path": path}
+
+
+@router.post("/folder", status_code=201)
+def create_folder(
+    body: WorkspaceFolderBody,
+    request: Request,
+    user: User = Depends(require_permission("chat:write")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    root = _scope(request, conn, user, body.scope)
+    target = _mutation_target(root, body.path)
+    if target == root:
+        raise AppError("VALIDATION_FAILED", details={"field": "path"})
+    if target.exists():
+        raise AppError("CONFLICT", details={"reason": "exists", "path": body.path})
+    if not target.parent.is_dir():
+        raise AppError("NOT_FOUND", details={"reason": "parent_missing"})
+    target.mkdir()
+    _audit(conn, user, "workspace.mkdir", body.path)
+    return _entry(root, target)
+
+
+@router.post("/rename")
+def rename_entry(
+    body: WorkspaceRenameBody,
+    request: Request,
+    user: User = Depends(require_permission("chat:write")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    root = _scope(request, conn, user, body.scope)
+    source_rel = _clean_rel(body.from_path, "fromPath")
+    if source_rel in PROTECTED_ROOTS:
+        raise AppError("FORBIDDEN", details={"reason": "managed_directory"})
+    source = _mutation_target(root, source_rel, "fromPath")
+    if source == root or not source.exists():
+        raise AppError("NOT_FOUND", details={"reason": "not_found"})
+    target = _mutation_target(root, body.to_path, "toPath")
+    if target == root:
+        raise AppError("VALIDATION_FAILED", details={"field": "toPath"})
+    if target.exists():
+        raise AppError("CONFLICT", details={"reason": "exists", "path": body.to_path})
+    if target.is_relative_to(source):
+        raise AppError("VALIDATION_FAILED", details={"field": "toPath"})
+    if not target.parent.is_dir():
+        raise AppError("NOT_FOUND", details={"reason": "parent_missing"})
+    source.rename(target)
+    _audit(
+        conn, user, "workspace.rename", source_rel,
+        {"to": target.relative_to(root).as_posix()},
+    )
+    return _entry(root, target)
+
+
+@router.delete("/file")
+def delete_entry(
+    request: Request,
+    scope: str = Query(default="user", max_length=120),
+    path: str = Query(min_length=1, max_length=500),
+    user: User = Depends(require_permission("chat:write")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    root = _scope(request, conn, user, scope)
+    rel = _clean_rel(path)
+    if rel in PROTECTED_ROOTS:
+        raise AppError("FORBIDDEN", details={"reason": "managed_directory"})
+    target = _mutation_target(root, rel)
+    if target == root or not target.exists():
+        raise AppError("NOT_FOUND", details={"reason": "not_found"})
+    if target.is_dir():
+        shutil.rmtree(target)
+    else:
+        target.unlink()
+    _audit(conn, user, "workspace.delete", rel)
+    return {"ok": True, "path": rel}
 
 
 @router.post("/tidy-root")

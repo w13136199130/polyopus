@@ -1,5 +1,5 @@
 {
-  "count": 203,
+  "count": 206,
   "ops": [
     {
       "method": "DELETE",
@@ -92,6 +92,10 @@
     {
       "method": "DELETE",
       "path": "/api/v1/users/{user_id}"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/workspace/file"
     },
     {
       "method": "DELETE",
@@ -776,6 +780,14 @@
     {
       "method": "POST",
       "path": "/api/v1/webhooks/{source_id}"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/workspace/folder"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/workspace/rename"
     },
     {
       "method": "POST",

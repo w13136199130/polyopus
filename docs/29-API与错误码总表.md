@@ -424,7 +424,10 @@
 | GET | `/workspace/tree?scope=` | 作用域目录树；`user` 或 `agent:<id>` |
 | GET | `/workspace/file?scope=&path=` | 文本文件预览（二进制/过大拒绝） |
 | PUT | `/workspace/file` | 保存作用域内文本文件（`scope`/`path`/`content`） |
-| POST | `/workspace/uploads` | 附件上传（base64，≤10MB，存作用域 `uploads/`，body 带 `scope`） |
+| POST | `/workspace/folder` | 新建目录（`scope`/`path`） |
+| POST | `/workspace/rename` | 重命名/移动（`scope`/`fromPath`/`toPath`） |
+| DELETE | `/workspace/file?scope=&path=` | 删除文件或目录（受管根目录禁止） |
+| POST | `/workspace/uploads` | 上传（base64，≤10MB；`targetDir` 默认 `uploads/`，可传当前目录） |
 | GET | `/workspace/download?scope=&path=` | 作用域内原文件下载（二进制流，不在 JSON 契约） |
 | DELETE | `/workspace/uploads?scope=&path=` | 删除作用域内的上传文件 |
 | POST | `/workspace/tidy-root?scope=` | 作用域根文件整理到 `outputs/`，同步 artifact ref |

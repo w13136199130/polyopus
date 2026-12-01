@@ -22,6 +22,27 @@ function displayName(path: string, fallback = ""): string {
   return name;
 }
 
+const MANAGED_ROOTS = new Set(["outputs", "notes", "uploads"]);
+
+function joinPath(base: string, name: string): string {
+  return base ? `${base}/${name}` : name;
+}
+
+function parentPath(path: string): string {
+  const index = path.lastIndexOf("/");
+  return index < 0 ? "" : path.slice(0, index);
+}
+
+function leafName(path: string): string {
+  return path.split("/").pop() ?? path;
+}
+
+function isManagedRoot(item: WorkspaceEntry): boolean {
+  return item.type === "dir"
+    && !item.path.includes("/")
+    && MANAGED_ROOTS.has(item.path);
+}
+
 function iconsFor(name: string): string {
   const lower = name.toLowerCase();
   if (lower.endsWith(".md")) return styles.fileMd;
@@ -111,6 +132,14 @@ export function WorkspacePage({
   const [notice, setNotice] = useState<string | null>(null);
   const [tidyOpen, setTidyOpen] = useState(false);
   const [tidyBusy, setTidyBusy] = useState(false);
+  const [folderOpen, setFolderOpen] = useState(false);
+  const [folderName, setFolderName] = useState("");
+  const [folderBusy, setFolderBusy] = useState(false);
+  const [renameTarget, setRenameTarget] = useState<WorkspaceEntry | null>(null);
+  const [renameValue, setRenameValue] = useState("");
+  const [renameBusy, setRenameBusy] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<WorkspaceEntry | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
   const fileInput = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -158,16 +187,80 @@ export function WorkspacePage({
     setUploading(true);
     setNotice(null);
     try {
-      await workspace.upload(scope, file.name, await readBase64(file), file.type);
+      await workspace.upload(
+        scope, file.name, await readBase64(file), file.type, dirPath,
+      );
       await treeQuery.refetch();
-      setDirPath("uploads");
-      setExpanded((prev) => new Set(prev).add("uploads"));
-      setNotice(`已上传 ${file.name}`);
+      setExpanded((prev) => new Set(prev).add(dirPath));
+      setNotice(`已上传 ${file.name} 到 ${dirPath || "工作区根目录"}`);
     } catch (cause) {
       setNotice(cause instanceof Error ? `上传失败：${cause.message}` : "上传失败");
     } finally {
       setUploading(false);
       if (fileInput.current) fileInput.current.value = "";
+    }
+  }
+
+  async function createFolder() {
+    const name = folderName.trim();
+    if (!name) return;
+    setFolderBusy(true);
+    setNotice(null);
+    try {
+      const path = joinPath(dirPath, name);
+      await workspace.createFolder(scope, path);
+      await treeQuery.refetch();
+      setFolderOpen(false);
+      setFolderName("");
+      selectDir(path);
+      setNotice(`已创建文件夹 ${name}`);
+    } catch (cause) {
+      setNotice(cause instanceof Error ? `新建失败：${cause.message}` : "新建失败");
+    } finally {
+      setFolderBusy(false);
+    }
+  }
+
+  async function renameEntry() {
+    if (!renameTarget) return;
+    const name = renameValue.trim();
+    if (!name || name === leafName(renameTarget.path)) {
+      setRenameTarget(null);
+      return;
+    }
+    setRenameBusy(true);
+    setNotice(null);
+    try {
+      const next = joinPath(parentPath(renameTarget.path), name);
+      await workspace.rename(scope, renameTarget.path, next);
+      await treeQuery.refetch();
+      setRenameTarget(null);
+      setNotice(`已重命名为 ${name}`);
+    } catch (cause) {
+      setNotice(cause instanceof Error ? `重命名失败：${cause.message}` : "重命名失败");
+    } finally {
+      setRenameBusy(false);
+    }
+  }
+
+  async function deleteEntry() {
+    if (!deleteTarget) return;
+    setDeleteBusy(true);
+    setNotice(null);
+    try {
+      await workspace.deleteFile(scope, deleteTarget.path);
+      await treeQuery.refetch();
+      if (preview === deleteTarget.path
+        || preview?.startsWith(`${deleteTarget.path}/`)) {
+        setPreview(null);
+      }
+      if (dirPath === deleteTarget.path) setDirPath(parentPath(deleteTarget.path));
+      setDeleteTarget(null);
+      setNotice(`已删除 ${deleteTarget.name}`);
+    } catch (cause) {
+      setNotice(cause instanceof Error ? `删除失败：${cause.message}` : "删除失败");
+    } finally {
+      setDeleteBusy(false);
     }
   }
 
@@ -342,6 +435,17 @@ export function WorkspacePage({
                 </Button>
                 {canWrite ? (
                   <>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      data-testid="workspace-folder-new"
+                      onClick={() => {
+                        setFolderName("");
+                        setFolderOpen(true);
+                      }}
+                    >
+                      新建文件夹
+                    </Button>
                     <input
                       ref={fileInput}
                       type="file"
@@ -467,6 +571,37 @@ export function WorkspacePage({
                               </svg>
                             </button>
                           ) : null}
+                          {canWrite && !isManagedRoot(item) ? (
+                            <>
+                              <button
+                                type="button"
+                                className={styles.rowAction}
+                                title="重命名"
+                                aria-label={`重命名 ${labelOf(item)}`}
+                                data-testid="workspace-row-rename"
+                                onClick={() => {
+                                  setRenameValue(leafName(item.path));
+                                  setRenameTarget(item);
+                                }}
+                              >
+                                <svg viewBox="0 0 24 24">
+                                  <path d="M4 20h4L19 9l-4-4L4 16zM14 6l4 4" />
+                                </svg>
+                              </button>
+                              <button
+                                type="button"
+                                className={`${styles.rowAction} ${styles.rowDanger}`}
+                                title="删除"
+                                aria-label={`删除 ${labelOf(item)}`}
+                                data-testid="workspace-row-delete"
+                                onClick={() => setDeleteTarget(item)}
+                              >
+                                <svg viewBox="0 0 24 24">
+                                  <path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6M14 11v6" />
+                                </svg>
+                              </button>
+                            </>
+                          ) : null}
                         </td>
                       </tr>
                     ))}
@@ -501,6 +636,108 @@ export function WorkspacePage({
         <p className={styles.dialogText}>
           根目录的普通文件会移动到「outputs/」；重名自动加序号，
           历史产物引用会同步更新。目录与隐藏文件保持不变。
+        </p>
+      </Dialog>
+
+      <Dialog
+        open={folderOpen}
+        onOpenChange={setFolderOpen}
+        title="新建文件夹"
+        width={400}
+        align="top"
+        footer={(
+          <>
+            <Button variant="secondary" onClick={() => setFolderOpen(false)}>取消</Button>
+            <Button
+              data-testid="workspace-folder-save"
+              loading={folderBusy}
+              disabled={!folderName.trim()}
+              onClick={() => void createFolder()}
+            >
+              创建
+            </Button>
+          </>
+        )}
+      >
+        <label className={styles.field}>
+          文件夹名称
+          <input
+            autoFocus
+            data-testid="workspace-folder-name"
+            value={folderName}
+            placeholder="项目资料"
+            onChange={(event) => setFolderName(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") void createFolder();
+            }}
+          />
+        </label>
+        <p className={styles.dialogText}>
+          将创建在 {dirPath || "工作区根目录"} 下。
+        </p>
+      </Dialog>
+
+      <Dialog
+        open={renameTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) setRenameTarget(null);
+        }}
+        title="重命名"
+        width={400}
+        align="top"
+        footer={(
+          <>
+            <Button variant="secondary" onClick={() => setRenameTarget(null)}>取消</Button>
+            <Button
+              data-testid="workspace-rename-save"
+              loading={renameBusy}
+              disabled={!renameValue.trim()}
+              onClick={() => void renameEntry()}
+            >
+              保存
+            </Button>
+          </>
+        )}
+      >
+        <label className={styles.field}>
+          名称
+          <input
+            autoFocus
+            data-testid="workspace-rename-name"
+            value={renameValue}
+            onChange={(event) => setRenameValue(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") void renameEntry();
+            }}
+          />
+        </label>
+      </Dialog>
+
+      <Dialog
+        open={deleteTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) setDeleteTarget(null);
+        }}
+        title={`删除${deleteTarget?.type === "dir" ? "文件夹" : "文件"}？`}
+        width={400}
+        align="top"
+        footer={(
+          <>
+            <Button variant="secondary" onClick={() => setDeleteTarget(null)}>取消</Button>
+            <Button
+              variant="danger"
+              data-testid="workspace-delete-confirm"
+              loading={deleteBusy}
+              onClick={() => void deleteEntry()}
+            >
+              删除
+            </Button>
+          </>
+        )}
+      >
+        <p className={styles.dialogText}>
+          删除「{deleteTarget?.name}」
+          {deleteTarget?.type === "dir" ? "及其中的全部内容" : ""}；此操作不可撤销。
         </p>
       </Dialog>
     </>
