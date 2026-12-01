@@ -1,28 +1,77 @@
+import { lazy, Suspense, type ComponentType, type ReactNode } from "react";
 import { Navigate, createBrowserRouter, type RouteObject } from "react-router";
+import { PageLoading } from "@/components/ui";
 import { AppShell } from "@/layouts/AppShell";
-import { AgentsPage } from "@/routes/agents/AgentsPage";
-import { AutomationPage } from "@/routes/automation/AutomationPage";
 import { LoginPage } from "@/routes/auth/LoginPage";
 import { ComingSoonPage } from "@/routes/ComingSoonPage";
-import { SkillsPage } from "@/routes/skills/SkillsPage";
 import { NotFoundPage } from "@/routes/NotFoundPage";
 import { ChatPage } from "@/routes/chat/ChatPage";
-import { AdminPage } from "@/routes/admin/AdminPage";
-import { ConnectionsPage } from "@/routes/connections/ConnectionsPage";
-import { ChannelsPage } from "@/routes/connections/ChannelsPage";
-import { SourcesPage } from "@/routes/connections/SourcesPage";
-import { ExtensionsPage } from "@/routes/extensions/ExtensionsPage";
-import { KnowledgePage } from "@/routes/knowledge/KnowledgePage";
-import { NotificationsPage } from "@/routes/notifications/NotificationsPage";
-import { PersonalizationPage } from "@/routes/personalization/PersonalizationPage";
-import { SettingsPage } from "@/routes/settings/SettingsPage";
-import { KitPage } from "@/routes/kit/KitPage";
-import { TasksPage } from "@/routes/tasks/TasksPage";
-import { InboxPage } from "@/routes/tasks/InboxPage";
-import { UsagePage } from "@/routes/usage/UsagePage";
-import { WorkspacePage } from "@/routes/workspace/WorkspacePage";
 import { RouteError } from "./route-error";
 import { RequirePermission } from "@/routes/RequirePermission";
+
+/**
+ * Route-level code splitting: chat stays eager (it is the default entry), the
+ * rest loads on first navigation. Named exports are adapted to `default` so
+ * React.lazy can consume them.
+ */
+function routePage(
+  loader: () => Promise<{ default: ComponentType }>,
+) {
+  return lazy(loader);
+}
+
+const AgentsPage = routePage(() =>
+  import("@/routes/agents/AgentsPage").then((m) => ({ default: m.AgentsPage })));
+const AutomationPage = routePage(() =>
+  import("@/routes/automation/AutomationPage")
+    .then((m) => ({ default: m.AutomationPage })));
+const SkillsPage = routePage(() =>
+  import("@/routes/skills/SkillsPage").then((m) => ({ default: m.SkillsPage })));
+const AdminPage = routePage(() =>
+  import("@/routes/admin/AdminPage").then((m) => ({ default: m.AdminPage })));
+const ConnectionsPage = routePage(() =>
+  import("@/routes/connections/ConnectionsPage")
+    .then((m) => ({ default: m.ConnectionsPage })));
+const ChannelsPage = routePage(() =>
+  import("@/routes/connections/ChannelsPage")
+    .then((m) => ({ default: m.ChannelsPage })));
+const SourcesPage = routePage(() =>
+  import("@/routes/connections/SourcesPage")
+    .then((m) => ({ default: m.SourcesPage })));
+const ExtensionsPage = routePage(() =>
+  import("@/routes/extensions/ExtensionsPage")
+    .then((m) => ({ default: m.ExtensionsPage })));
+const KnowledgePage = routePage(() =>
+  import("@/routes/knowledge/KnowledgePage")
+    .then((m) => ({ default: m.KnowledgePage })));
+const NotificationsPage = routePage(() =>
+  import("@/routes/notifications/NotificationsPage")
+    .then((m) => ({ default: m.NotificationsPage })));
+const PersonalizationPage = routePage(() =>
+  import("@/routes/personalization/PersonalizationPage")
+    .then((m) => ({ default: m.PersonalizationPage })));
+const SettingsPage = routePage(() =>
+  import("@/routes/settings/SettingsPage")
+    .then((m) => ({ default: m.SettingsPage })));
+const KitPage = routePage(() =>
+  import("@/routes/kit/KitPage").then((m) => ({ default: m.KitPage })));
+const TasksPage = routePage(() =>
+  import("@/routes/tasks/TasksPage").then((m) => ({ default: m.TasksPage })));
+const InboxPage = routePage(() =>
+  import("@/routes/tasks/InboxPage").then((m) => ({ default: m.InboxPage })));
+const UsagePage = routePage(() =>
+  import("@/routes/usage/UsagePage").then((m) => ({ default: m.UsagePage })));
+const WorkspacePage = routePage(() =>
+  import("@/routes/workspace/WorkspacePage")
+    .then((m) => ({ default: m.WorkspacePage })));
+
+function load(node: ReactNode): ReactNode {
+  return (
+    <Suspense fallback={<PageLoading label="载入页面…" />}>
+      {node}
+    </Suspense>
+  );
+}
 
 /**
  * Four-group / 21-entry navigation (docs/04 §2.2, docs/52 §2). Pages whose
@@ -35,7 +84,7 @@ import { RequirePermission } from "@/routes/RequirePermission";
  */
 export const appRoutes: RouteObject[] = [
   { path: "/login", element: <LoginPage /> },
-  { path: "/__kit", element: <KitPage /> },
+  { path: "/__kit", element: load(<KitPage />) },
   {
     path: "/",
     element: <AppShell />,
@@ -44,28 +93,28 @@ export const appRoutes: RouteObject[] = [
       { index: true, element: <Navigate to="/chat" replace /> },
       { path: "chat", element: <RequirePermission permission="chat:read"><ChatPage /></RequirePermission> },
       { path: "chat/:threadId", element: <RequirePermission permission="chat:read"><ChatPage /></RequirePermission> },
-      { path: "tasks", element: <RequirePermission permission="ticket:read"><TasksPage /></RequirePermission> },
-      { path: "tasks/:ticketId", element: <RequirePermission permission="ticket:read"><TasksPage /></RequirePermission> },
-      { path: "inbox", element: <RequirePermission permission="attention:read"><InboxPage /></RequirePermission> },
-      { path: "automation", element: <RequirePermission permission="cron:read"><AutomationPage /></RequirePermission> },
-      { path: "usage", element: <RequirePermission permission="usage:read"><UsagePage /></RequirePermission> },
-      { path: "workspace", element: <RequirePermission permission="chat:read"><WorkspacePage /></RequirePermission> },
-      { path: "agents", element: <RequirePermission permission="agent:read"><AgentsPage /></RequirePermission> },
+      { path: "tasks", element: <RequirePermission permission="ticket:read">{load(<TasksPage />)}</RequirePermission> },
+      { path: "tasks/:ticketId", element: <RequirePermission permission="ticket:read">{load(<TasksPage />)}</RequirePermission> },
+      { path: "inbox", element: <RequirePermission permission="attention:read">{load(<InboxPage />)}</RequirePermission> },
+      { path: "automation", element: <RequirePermission permission="cron:read">{load(<AutomationPage />)}</RequirePermission> },
+      { path: "usage", element: <RequirePermission permission="usage:read">{load(<UsagePage />)}</RequirePermission> },
+      { path: "workspace", element: <RequirePermission permission="chat:read">{load(<WorkspacePage />)}</RequirePermission> },
+      { path: "agents", element: <RequirePermission permission="agent:read">{load(<AgentsPage />)}</RequirePermission> },
       { path: "teams", element: <RequirePermission permission="team:read"><Navigate to="/agents?tab=team" replace /></RequirePermission> },
-      { path: "knowledge", element: <RequirePermission permission="knowledge:read"><KnowledgePage /></RequirePermission> },
-      { path: "connections", element: <RequirePermission permission="connector:read"><ConnectionsPage /></RequirePermission> },
-      { path: "channels", element: <RequirePermission permission="source:read"><ChannelsPage /></RequirePermission> },
-      { path: "sources", element: <RequirePermission permission="source:read"><SourcesPage /></RequirePermission> },
-      { path: "skills", element: <RequirePermission permission="agent:read"><SkillsPage /></RequirePermission> },
-      { path: "personalization", element: <RequirePermission permission="settings:read"><PersonalizationPage /></RequirePermission> },
+      { path: "knowledge", element: <RequirePermission permission="knowledge:read">{load(<KnowledgePage />)}</RequirePermission> },
+      { path: "connections", element: <RequirePermission permission="connector:read">{load(<ConnectionsPage />)}</RequirePermission> },
+      { path: "channels", element: <RequirePermission permission="source:read">{load(<ChannelsPage />)}</RequirePermission> },
+      { path: "sources", element: <RequirePermission permission="source:read">{load(<SourcesPage />)}</RequirePermission> },
+      { path: "skills", element: <RequirePermission permission="agent:read">{load(<SkillsPage />)}</RequirePermission> },
+      { path: "personalization", element: <RequirePermission permission="settings:read">{load(<PersonalizationPage />)}</RequirePermission> },
       { path: "bridge", element: <ComingSoonPage title="云端协同" milestone="v1.1" note="跨实例共享专家与会话需要控制器和端到端鉴权，随 v1.1 提供。" /> },
       { path: "remote", element: <ComingSoonPage title="远程桌面" milestone="v1.1" note="服务器/手机远程控制需要配对与串流通道，随 v1.1 提供。" /> },
       { path: "acp", element: <ComingSoonPage title="智能体协作" milestone="v1.1" note="外部 ACP Runner 的注册、权限与委派随 v1.1 提供。" /> },
-      { path: "extensions", element: <RequirePermission permission="extension:read"><ExtensionsPage /></RequirePermission> },
+      { path: "extensions", element: <RequirePermission permission="extension:read">{load(<ExtensionsPage />)}</RequirePermission> },
       { path: "workbench", element: <ComingSoonPage title="工作台" milestone="v1.1" /> },
-      { path: "settings", element: <RequirePermission permission="settings:read"><SettingsPage /></RequirePermission> },
-      { path: "notifications", element: <NotificationsPage /> },
-      { path: "admin", element: <RequirePermission anyOf={["user:read", "admin:write", "audit:read"]}><AdminPage /></RequirePermission> },
+      { path: "settings", element: <RequirePermission permission="settings:read">{load(<SettingsPage />)}</RequirePermission> },
+      { path: "notifications", element: load(<NotificationsPage />) },
+      { path: "admin", element: <RequirePermission anyOf={["user:read", "admin:write", "audit:read"]}>{load(<AdminPage />)}</RequirePermission> },
       { path: "*", element: <NotFoundPage /> },
     ],
   },

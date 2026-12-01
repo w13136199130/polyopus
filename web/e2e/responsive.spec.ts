@@ -17,6 +17,8 @@ const PAGES: Array<[string, string]> = [
   ["/channels", "通道"],
   ["/extensions", "扩展"],
   ["/usage", "Token 统计"],
+  ["/skills", "技能包"],
+  ["/workspace?scope=user", "工作区"],
   ["/admin", "管理"],
   ["/settings", "个人设置"],
 ];
@@ -29,7 +31,7 @@ async function login(page: import("@playwright/test").Page) {
   await page.waitForURL("**/chat");
 }
 
-for (const width of [1280, 1024]) {
+for (const width of [1920, 1440, 1280, 1024]) {
   test(`main pages have no horizontal overflow at ${width}`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
     await login(page);
