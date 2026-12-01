@@ -211,6 +211,10 @@ MODELS: tuple[Model, ...] = (
         f("name", "str", required=False), f("description", "str", required=False),
         f("shared", "bool", required=False),
     )),
+    Model("SkillPackImport", (
+        f("contentBase64", "str"), f("filename", "str", required=False),
+        f("name", "str", required=False),
+    )),
     Model("Skill", (
         f("skillId", "str"), f("packId", "str"), f("packName", "str"),
         f("name", "str"),
@@ -249,6 +253,13 @@ MODELS: tuple[Model, ...] = (
     Model("WorkspaceFolderBody", (
         f("scope", "str", required=False), f("path", "str"),
     )),
+    Model("WorkspaceDoc", (
+        f("name", "str"), f("title", "str"), f("content", "str"),
+        f("source", "enum:expert_config|user_profile|memory|unavailable"),
+        f("authority", "enum:agent|profile|memory|none"),
+        f("editPath", "str", required=False), f("editable", "bool"),
+    )),
+    Model("WorkspaceDocList", (f("items", "arr:obj:WorkspaceDoc"),)),
     Model("WorkspaceRenameBody", (
         f("scope", "str", required=False),
         f("fromPath", "str"), f("toPath", "str"),
@@ -1038,6 +1049,8 @@ OPS: tuple[Op, ...] = (
        "skills", "SkillPackList"),
     Op("POST", "/skill-packs", "createSkillPack", "Create a skill pack",
        "skills", "SkillPack", body="SkillPackCreate"),
+    Op("POST", "/skill-packs/import", "importSkillPack", "Import a skill pack ZIP",
+       "skills", "SkillPack", body="SkillPackImport"),
     Op("GET", "/skill-packs/{packId}", "getSkillPack", "Read a skill pack",
        "skills", "SkillPack",
        params=(Param("packId", "path", "str", required=True),)),
@@ -1071,6 +1084,9 @@ OPS: tuple[Op, ...] = (
     Op("PUT", "/agents/{agentId}/skills", "setAgentSkills", "Replace assembled skills",
        "agents", "AgentSkillBindingList", body="AgentSkillBindingPut",
        params=(Param("agentId", "path", "str", required=True),)),
+    Op("GET", "/workspace/docs", "workspaceDocs", "Read-only semantic workspace docs",
+       "workspace", "WorkspaceDocList",
+       params=(Param("scope", "query", "str"),)),
     Op("GET", "/workspace/tree", "workspaceTree", "Scoped workspace tree", "workspace",
        "WorkspaceTree",
        params=(Param("scope", "query", "str"), Param("path", "query", "str"))),
@@ -1706,7 +1722,7 @@ def assert_valid_name(name: str, where: str) -> None:
 
 
 def validate_spec() -> None:
-    assert len(MODELS) == 264, len(MODELS)
+    assert len(MODELS) == 267, len(MODELS)
     names = {m.name for m in MODELS}
     for m in MODELS:
         assert_valid_name(m.name, "model name")

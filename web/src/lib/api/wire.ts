@@ -110,6 +110,23 @@ export interface WorkspaceFile {
   size: number;
 }
 
+export type WorkspaceDocSource =
+  | "expert_config" | "user_profile" | "memory" | "unavailable";
+
+export interface WorkspaceDoc {
+  name: string;
+  title: string;
+  content: string;
+  source: WorkspaceDocSource;
+  authority: "agent" | "profile" | "memory" | "none";
+  editPath?: string;
+  editable: boolean;
+}
+
+export interface WorkspaceDocList {
+  items: WorkspaceDoc[];
+}
+
 /** One row of GET /threads/{id}/trace (raw event tail for the Dock). */
 export interface TraceEvent {
   seq: number;

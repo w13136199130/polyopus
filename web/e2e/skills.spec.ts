@@ -54,6 +54,39 @@ test("skills: packs, skills, and expert assembly", async ({ page }) => {
   await expect(page.getByTestId("skill-card").filter({ hasText: "日志排查 v2" }))
     .toBeVisible();
 
+  // Export downloads a ZIP; importing it creates a second, independent pack.
+  const packsBefore = (await (await page.request.get("/api/v1/skill-packs")).json()) as {
+    items: Array<{ packId: string; name: string }>;
+  };
+  const originalId = packsBefore.items.find((pack) => pack.name === packName)?.packId;
+  expect(originalId).toBeTruthy();
+  if (!originalId) throw new Error("original pack missing");
+  const downloadPromise = page.waitForEvent("download");
+  await page.getByTestId("pack-export").click();
+  const download = await downloadPromise;
+  expect(download.suggestedFilename()).toMatch(/\.zip$/);
+
+  const exported = await page.request.get(
+    `/api/v1/skill-packs/${originalId}/export`,
+  );
+  await page.getByTestId("pack-import-input").setInputFiles({
+    name: "技能包.zip",
+    mimeType: "application/zip",
+    buffer: await exported.body(),
+  });
+  await expect(page.getByTestId("pack-import-note")).toContainText("已导入");
+  await expect(page.getByTestId("skill-card").filter({ hasText: "日志排查 v2" }))
+    .toBeVisible();
+  const packsAfter = (await (await page.request.get("/api/v1/skill-packs")).json()) as {
+    items: Array<{ packId: string; name: string }>;
+  };
+  const importedId = packsAfter.items.find(
+    (pack) => pack.name === packName && pack.packId !== originalId,
+  )?.packId;
+  expect(importedId).toBeTruthy();
+  if (!importedId) throw new Error("imported pack missing");
+  await page.request.delete(`/api/v1/skill-packs/${importedId}`);
+
   // Experts assemble skills in the agent drawer.
   await page.goto(`/agents?agent=${encodeURIComponent(agentId)}`);
   const agentDrawer = page.getByRole("dialog", { name: /编辑专家/ });

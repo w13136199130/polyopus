@@ -26,6 +26,7 @@ from fastapi.responses import FileResponse
 from pydantic import AliasChoices, BaseModel, Field
 
 from polyopus.api.deps import get_db, require_permission
+from polyopus.domains.agents import docs as workspace_docs
 from polyopus.domains.agents import workspace as agent_workspace
 from polyopus.domains.audit import service as audit
 from polyopus.domains.identity.service import User
@@ -80,14 +81,17 @@ class WorkspaceUploadBody(BaseModel):
     scope: str = "user"
 
 
+def _workspace_root(request: Request) -> Path:
+    if hasattr(request.app.state, "request_settings"):
+        return Path(request.app.state.request_settings.workspace_dir)
+    return Path(request.app.state.settings.workspace_dir)
+
+
 def _scope(
     request: Request, conn: Connection, user: User, scope: str,
 ) -> Path:
     raw = (scope or "user").strip()
-    workspace = Path(request.app.state.request_settings.workspace_dir) \
-        if hasattr(request.app.state, "request_settings") else Path(
-            request.app.state.settings.workspace_dir,
-        )
+    workspace = _workspace_root(request)
     agent_id: str | None = None
     if raw.startswith("agent:"):
         agent_id = raw.split(":", 1)[1].strip()
@@ -231,6 +235,22 @@ def _unique_target(directory: Path, name: str) -> Path:
         if not candidate.exists():
             return candidate
         index += 1
+
+
+@router.get("/docs")
+def workspace_docs_list(
+    request: Request,
+    scope: str = Query(default="user", max_length=120),
+    user: User = Depends(require_permission("chat:read")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    _scope(request, conn, user, scope)
+    raw = (scope or "user").strip()
+    agent_id = raw.split(":", 1)[1].strip() if raw.startswith("agent:") else None
+    return {"items": workspace_docs.build_docs(
+        conn, user=user, workspace_root=_workspace_root(request),
+        agent_id=agent_id,
+    )}
 
 
 @router.get("/tree")

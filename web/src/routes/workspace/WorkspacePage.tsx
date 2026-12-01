@@ -7,9 +7,17 @@ import { Button, Dialog, Empty, ErrorState, Loading } from "@/components/ui";
 import { PageShell } from "@/layouts/PageShell";
 import { useCan } from "@/lib/auth/permissions";
 import { workspace } from "@/lib/api/endpoints";
-import type { WorkspaceEntry } from "@/lib/api/wire";
+import type { WorkspaceDoc, WorkspaceEntry } from "@/lib/api/wire";
+import { MarkdownView } from "@/components/markdown/MarkdownView";
 import { FilePreview } from "@/features/chat/components/Dock";
 import styles from "./WorkspacePage.module.css";
+
+const SOURCE_LABELS: Record<WorkspaceDoc["source"], string> = {
+  expert_config: "专家配置",
+  user_profile: "账号资料",
+  memory: "记忆服务",
+  unavailable: "尚未接入",
+};
 
 function labelOf(item: WorkspaceEntry): string {
   return displayName(item.path || item.name, item.name);
@@ -124,8 +132,14 @@ export function WorkspacePage({
     queryKey: ["workspace-page-tree", scope],
     queryFn: () => workspace.tree(scope),
   });
+  const docsQuery = useQuery({
+    queryKey: ["workspace-page-docs", scope],
+    queryFn: () => workspace.docs(scope),
+  });
   const [dirPath, setDirPath] = useState("");
   const [preview, setPreview] = useState<string | null>(null);
+  const [doc, setDoc] = useState<WorkspaceDoc | null>(null);
+  const [docSource, setDocSource] = useState(false);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [search, setSearch] = useState("");
   const [uploading, setUploading] = useState(false);
@@ -153,6 +167,7 @@ export function WorkspacePage({
 
   const tree = treeQuery.data;
   const items = useMemo(() => tree?.items ?? [], [tree]);
+  const docs = docsQuery.data?.items ?? [];
   const current = dirPath ? findEntry(items, dirPath) : null;
   const rows = sorted(current?.children ?? items);
   const files = flatFiles(items);
@@ -169,6 +184,7 @@ export function WorkspacePage({
 
   function selectDir(path: string) {
     setPreview(null);
+    setDoc(null);
     setSearch("");
     setDirPath(path);
     setExpanded((prev) => new Set(prev).add(path));
@@ -181,6 +197,18 @@ export function WorkspacePage({
       else next.add(path);
       return next;
     });
+  }
+
+  function openFile(path: string) {
+    setDoc(null);
+    setDocSource(false);
+    setPreview(path);
+  }
+
+  function openDoc(next: WorkspaceDoc) {
+    setPreview(null);
+    setDocSource(false);
+    setDoc(next);
   }
 
   async function upload(file: File) {
@@ -334,7 +362,7 @@ export function WorkspacePage({
                     type="button"
                     className={styles.treeName}
                     title={item.path}
-                    onClick={() => setPreview(item.path)}
+                    onClick={() => openFile(item.path)}
                   >
                     <svg className={`${styles.fileIcon} ${iconsFor(item.name)}`} viewBox="0 0 24 24">
                       <path d="M6 2h8l4 4v16H6zM14 2v4h4" />
@@ -371,6 +399,28 @@ export function WorkspacePage({
             <span>工作区</span>
           </button>
           <div className={styles.treeScroll} data-testid="workspace-tree">
+            {docs.length ? (
+              <div className={styles.docGroup} data-testid="workspace-doc-group">
+                <div className={styles.docGroupHead}>文档</div>
+                {docs.map((item) => (
+                  <button
+                    key={item.name}
+                    type="button"
+                    className={`${styles.treeRow} ${styles.docRow} ${
+                      doc?.name === item.name ? styles.treeRowOn : ""
+                    }`}
+                    data-testid="workspace-doc"
+                    title={`${item.title} · ${SOURCE_LABELS[item.source]}`}
+                    onClick={() => openDoc(item)}
+                  >
+                    <svg className={`${styles.fileIcon} ${styles.fileMd}`} viewBox="0 0 24 24">
+                      <path d="M6 2h8l4 4v16H6zM14 2v4h4" />
+                    </svg>
+                    <span>{item.name}</span>
+                  </button>
+                ))}
+              </div>
+            ) : null}
             {treeQuery.isLoading
               ? <Loading label="读取目录…" />
               : treeRows}
@@ -407,6 +457,71 @@ export function WorkspacePage({
 
           {treeQuery.isError ? (
             <ErrorState message="工作区加载失败" onRetry={refresh} />
+          ) : doc ? (
+            <div className={styles.docPane} data-testid="workspace-doc-view">
+              <div className={styles.crumb}>
+                <button
+                  type="button"
+                  className={styles.crumbBtn}
+                  onClick={() => selectDir("")}
+                >
+                  工作区
+                </button>
+                <span className={styles.crumbSep}>/</span>
+                <span className={styles.crumbBtn}>文档</span>
+                <span className={styles.crumbSep}>/</span>
+                <span className={styles.crumbFile}>{doc.name}</span>
+              </div>
+              <div className={styles.docHead}>
+                <div className={styles.docTitle}>
+                  <b>{doc.title}</b>
+                  <code>{doc.name}</code>
+                  <span className={`${styles.docBadge} ${
+                    doc.source === "unavailable" ? styles.docBadgeMuted : ""
+                  }`}>
+                    {SOURCE_LABELS[doc.source]}
+                  </span>
+                </div>
+                <span className={styles.spacer} />
+                <div className={styles.docToggle}>
+                  <button
+                    type="button"
+                    className={!docSource ? styles.docToggleOn : undefined}
+                    data-testid="workspace-doc-preview-tab"
+                    onClick={() => setDocSource(false)}
+                  >
+                    预览
+                  </button>
+                  <button
+                    type="button"
+                    className={docSource ? styles.docToggleOn : undefined}
+                    data-testid="workspace-doc-source-tab"
+                    onClick={() => setDocSource(true)}
+                  >
+                    源码
+                  </button>
+                </div>
+                {doc.editable && doc.editPath ? (
+                  <Link to={doc.editPath}>
+                    <Button size="sm" variant="outline">去编辑</Button>
+                  </Link>
+                ) : (
+                  <span className={styles.docReadOnly}>只读</span>
+                )}
+              </div>
+              <p className={styles.docNote}>
+                只读投影：内容来自{SOURCE_LABELS[doc.source]}，修改请在来源页面完成。
+              </p>
+              {docSource ? (
+                <pre className={styles.source} data-testid="workspace-doc-source">
+                  {doc.content}
+                </pre>
+              ) : (
+                <div className={styles.docPreview} data-testid="workspace-doc-preview">
+                  <MarkdownView content={doc.content} compact />
+                </div>
+              )}
+            </div>
           ) : treeQuery.isLoading ? (
             <Loading label="读取工作区…" />
           ) : preview ? (
@@ -487,7 +602,7 @@ export function WorkspacePage({
                       key={item.path}
                       type="button"
                       className={styles.resultRow}
-                      onClick={() => setPreview(item.path)}
+                      onClick={() => openFile(item.path)}
                     >
                       <svg className={`${styles.fileIcon} ${iconsFor(item.name)}`} viewBox="0 0 24 24">
                         <path d="M6 2h8l4 4v16H6zM14 2v4h4" />
@@ -521,7 +636,7 @@ export function WorkspacePage({
                         data-testid="workspace-table-row"
                         onDoubleClick={() => {
                           if (item.type === "dir") selectDir(item.path);
-                          else setPreview(item.path);
+                          else openFile(item.path);
                         }}
                       >
                         <td>
@@ -531,7 +646,7 @@ export function WorkspacePage({
                             title={item.path}
                             onClick={() => {
                               if (item.type === "dir") selectDir(item.path);
-                              else setPreview(item.path);
+                              else openFile(item.path);
                             }}
                           >
                             {item.type === "dir" ? (
@@ -563,7 +678,7 @@ export function WorkspacePage({
                               className={styles.rowAction}
                               title="预览"
                               aria-label={`预览 ${labelOf(item)}`}
-                              onClick={() => setPreview(item.path)}
+                              onClick={() => openFile(item.path)}
                             >
                               <svg viewBox="0 0 24 24">
                                 <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" />

@@ -27,6 +27,7 @@
     "GET /outbox",
     "GET /plugins",
     "GET /skill-packages",
+    "GET /skill-packs/{}/export",
     "GET /usage/export",
     "GET /usage/summary",
     "GET /workspace/download",

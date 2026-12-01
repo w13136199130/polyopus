@@ -4,6 +4,9 @@
 
 from __future__ import annotations
 
+import base64
+import io
+import zipfile
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -131,3 +134,68 @@ def test_expert_assembly_survives_publish_and_injects_prompt(
     assert "## Skills" in ctx.system_prompt
     assert "发布前先跑回归测试。" in ctx.system_prompt
     assert "🚀" not in ctx.system_prompt
+
+
+def test_pack_export_and_import_roundtrip(client: TestClient) -> None:
+    login(client)
+    pack = client.post(
+        "/api/v1/skill-packs",
+        json={"name": "可搬运包", "description": "导出后导入"},
+    ).json()
+    pack_id = pack["packId"]
+    client.post(
+        f"/api/v1/skill-packs/{pack_id}/skills",
+        json={
+            "name": "打包技能", "emoji": "📦",
+            "content": "# 打包技能\n\n先跑测试。",
+        },
+    )
+
+    exported = client.get(f"/api/v1/skill-packs/{pack_id}/export")
+    assert exported.status_code == 200, exported.text
+    assert exported.headers["content-type"] == "application/zip"
+    with zipfile.ZipFile(io.BytesIO(exported.content)) as archive:
+        names = set(archive.namelist())
+        assert "pack.json" in names
+        assert any(name.endswith("/skill.json") for name in names)
+        assert any(name.endswith("/SKILL.md") for name in names)
+
+    imported = client.post(
+        "/api/v1/skill-packs/import",
+        json={
+            "filename": "可搬运包.zip",
+            "contentBase64": base64.b64encode(exported.content).decode(),
+        },
+    )
+    assert imported.status_code == 201, imported.text
+    imported_pack = imported.json()
+    assert imported_pack["name"] == "可搬运包"
+    assert imported_pack["packId"] != pack_id
+    skills = client.get(
+        f"/api/v1/skill-packs/{imported_pack['packId']}/skills",
+    ).json()["items"]
+    assert skills[0]["name"] == "打包技能"
+    detail = client.get(
+        f"/api/v1/skill-packs/{imported_pack['packId']}/skills/{skills[0]['skillId']}",
+    ).json()
+    assert "先跑测试" in detail["content"]
+
+    assert client.post(
+        "/api/v1/skill-packs/import",
+        json={
+            "filename": "bad.zip",
+            "contentBase64": base64.b64encode(b"not a zip").decode(),
+        },
+    ).status_code == 400
+
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("../escape/pack.json", '{"name": "x"}')
+    escaped = client.post(
+        "/api/v1/skill-packs/import",
+        json={
+            "filename": "escape.zip",
+            "contentBase64": base64.b64encode(buffer.getvalue()).decode(),
+        },
+    )
+    assert escaped.status_code == 400

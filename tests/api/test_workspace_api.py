@@ -277,3 +277,47 @@ def test_workspace_folder_rename_delete_and_targeted_upload(
             "targetDir": "missing",
         },
     ).status_code == 404
+
+
+def test_workspace_docs_project_expert_profile_and_memory(
+    client: TestClient,
+) -> None:
+    login(client)
+    docs = client.get(
+        "/api/v1/workspace/docs", params={"scope": "user"},
+    )
+    assert docs.status_code == 200, docs.text
+    items = {item["name"]: item for item in docs.json()["items"]}
+    assert set(items) == {"USER.md", "MEMORY.md", "BOOTSTRAP.md", "PROACTIVE.md"}
+    assert "admin" in items["USER.md"]["content"]
+    assert items["USER.md"]["editPath"] == "/settings?tab=account"
+    assert items["BOOTSTRAP.md"]["source"] == "unavailable"
+    assert items["BOOTSTRAP.md"]["editable"] is False
+
+    memory = client.post(
+        "/api/v1/memories",
+        json={"kind": "preference", "text": "偏好先给结论"},
+    )
+    assert memory.status_code == 201, memory.text
+    memory_doc = client.get(
+        "/api/v1/workspace/docs", params={"scope": "user"},
+    ).json()["items"]
+    text = next(item["content"] for item in memory_doc if item["name"] == "MEMORY.md")
+    assert "偏好先给结论" in text
+
+    agent = client.post("/api/v1/agents", json={"name": "文档专家"}).json()
+    agent_id = agent["agentId"]
+    assert client.put(
+        f"/api/v1/agents/{agent_id}/files/AGENTS.md",
+        json={"content": "# AGENTS.md\n\n先查日志再改代码。"},
+    ).status_code == 200
+    scoped = client.get(
+        "/api/v1/workspace/docs", params={"scope": f"agent:{agent_id}"},
+    )
+    assert scoped.status_code == 200, scoped.text
+    agent_doc = next(
+        item for item in scoped.json()["items"] if item["name"] == "AGENTS.md"
+    )
+    assert agent_doc["content"] == "# AGENTS.md\n\n先查日志再改代码。"
+    assert agent_doc["source"] == "expert_config"
+    assert agent_doc["editPath"] == f"/agents?agent={agent_id}"

@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import sqlite3
 from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -156,10 +157,17 @@ def test_summary_groups_by_model_and_filters(
     assert data["totalCostMicros"] == 6000
 
     monthly = c.get("/api/v1/usage/summary?window=month").json()
-    assert monthly["totalCostMicros"] == 7200  # both rows
+    # The fixture's second row is 2 days old. On the first days of a month it
+    # falls into the previous month, so the calendar-month window cannot see it.
+    now = datetime.now(UTC)
+    second_in_month = (now - timedelta(days=2)).month == now.month
+    assert monthly["totalCostMicros"] == (7200 if second_in_month else 6000)
 
     bob = c.get("/api/v1/usage/summary?window=month&asUser=us_bob").json()
-    assert bob["items"][0]["inputTokens"] == 200
+    if second_in_month:
+        assert bob["items"][0]["inputTokens"] == 200
+    else:
+        assert bob["items"] == []
 
     agent = c.get("/api/v1/usage/summary?window=month&agentId=ag_1").json()
     assert agent["items"][0]["turns"] == 1

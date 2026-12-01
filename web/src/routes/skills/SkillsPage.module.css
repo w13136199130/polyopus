@@ -326,3 +326,12 @@
     max-height: 220px;
   }
 }
+
+.notice {
+  margin: 0;
+  padding: 7px 10px;
+  border-radius: 7px;
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-size: 12px;
+}

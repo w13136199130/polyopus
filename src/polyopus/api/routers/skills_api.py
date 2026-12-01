@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Request
-from pydantic import BaseModel, Field
+import base64
+import binascii
+from urllib.parse import quote
+
+from fastapi import APIRouter, Depends, Request, Response
+from pydantic import AliasChoices, BaseModel, Field
 
 from polyopus.api.deps import require_permission
 from polyopus.domains.identity.service import User
 from polyopus.domains.skills import service
+from polyopus.platform.errors import AppError
 
 router = APIRouter(prefix="/skill-packs", tags=["skills"])
 catalog_router = APIRouter(prefix="/skills", tags=["skills"])
@@ -23,6 +28,14 @@ class PackPatchBody(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=120)
     description: str | None = None
     shared: bool | None = None
+
+
+class PackImportBody(BaseModel):
+    content_base64: str = Field(
+        validation_alias=AliasChoices("contentBase64", "content_base64"),
+    )
+    filename: str | None = Field(default=None, max_length=200)
+    name: str | None = Field(default=None, min_length=1, max_length=120)
 
 
 class SkillCreateBody(BaseModel):
@@ -60,6 +73,44 @@ def create_pack(
         name=body.name, description=body.description, shared=body.shared,
         owner_id=user.user_id,
         owner_name=user.display_name or user.username,
+    )
+
+
+@router.post("/import", status_code=201)
+def import_pack(
+    body: PackImportBody,
+    request: Request,
+    user: User = Depends(require_permission("agent:write")),
+) -> dict[str, object]:
+    try:
+        data = base64.b64decode(body.content_base64, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise AppError(
+            "VALIDATION_FAILED", details={"field": "contentBase64"},
+        ) from exc
+    return service.import_pack(
+        request.app.state.settings.workspace_dir, tenant_id=user.tenant_id,
+        data=data, filename=body.filename, name=body.name,
+        owner_id=user.user_id, owner_name=user.display_name or user.username,
+    )
+
+
+@router.get("/{pack_id}/export")
+def export_pack(
+    pack_id: str,
+    request: Request,
+    user: User = Depends(require_permission("agent:read")),
+) -> Response:
+    filename, data = service.export_pack(
+        request.app.state.settings.workspace_dir, tenant_id=user.tenant_id,
+        pack_id=pack_id,
+    )
+    return Response(
+        content=data, media_type="application/zip",
+        headers={
+            "Content-Disposition":
+                f"attachment; filename*=UTF-8''{quote(filename)}",
+        },
     )
 
 

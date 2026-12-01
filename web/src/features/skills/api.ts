@@ -72,6 +72,16 @@ export function useDeletePack() {
   });
 }
 
+export function useImportPack() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (body: {
+      contentBase64: string; filename?: string; name?: string;
+    }) => skills.importPack(body),
+    onSuccess: () => invalidateLibrary(client),
+  });
+}
+
 export function useCreateSkill(packId: string) {
   const client = useQueryClient();
   return useMutation({

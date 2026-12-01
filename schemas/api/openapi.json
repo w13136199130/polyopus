@@ -1095,6 +1095,55 @@
         }
       }
     },
+    "/skill-packs/import": {
+      "post": {
+        "operationId": "importSkillPack",
+        "summary": "Import a skill pack ZIP",
+        "tags": [
+          "skills"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillPack"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SkillPackImport"
+              }
+            }
+          }
+        }
+      }
+    },
     "/skill-packs/{packId}": {
       "get": {
         "operationId": "getSkillPack",
@@ -1635,6 +1684,55 @@
             }
           }
         }
+      }
+    },
+    "/workspace/docs": {
+      "get": {
+        "operationId": "workspaceDocs",
+        "summary": "Read-only semantic workspace docs",
+        "tags": [
+          "workspace"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceDocList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
       }
     },
     "/workspace/tree": {
@@ -13799,6 +13897,24 @@
           }
         }
       },
+      "SkillPackImport": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "contentBase64": {
+            "type": "string"
+          },
+          "filename": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "contentBase64"
+        ]
+      },
       "Skill": {
         "type": "object",
         "additionalProperties": false,
@@ -14087,6 +14203,68 @@
         },
         "required": [
           "path"
+        ]
+      },
+      "WorkspaceDoc": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "content": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "expert_config",
+              "user_profile",
+              "memory",
+              "unavailable"
+            ]
+          },
+          "authority": {
+            "type": "string",
+            "enum": [
+              "agent",
+              "profile",
+              "memory",
+              "none"
+            ]
+          },
+          "editPath": {
+            "type": "string"
+          },
+          "editable": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "title",
+          "content",
+          "source",
+          "authority",
+          "editable"
+        ]
+      },
+      "WorkspaceDocList": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkspaceDoc"
+            }
+          }
+        },
+        "required": [
+          "items"
         ]
       },
       "WorkspaceRenameBody": {

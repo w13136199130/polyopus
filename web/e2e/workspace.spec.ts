@@ -99,3 +99,35 @@ test("workspace: Dock expand opens a side panel and keeps the chat mounted", asy
   await expect(page.getByTestId("workspace-side-pane")).toHaveCount(0);
   await expect(page.getByTestId("chat-header")).toBeVisible();
 });
+
+test("workspace: semantic docs are read-only projections", async ({ page }) => {
+  await login(page);
+  const stamp = Date.now();
+  const agent = await page.request.post("/api/v1/agents", {
+    data: { name: `文档专家 ${stamp}` },
+  });
+  const agentId = (await agent.json()).agentId as string;
+  await page.request.put(`/api/v1/agents/${agentId}/files/AGENTS.md`, {
+    data: { content: "# AGENTS.md\n\n先查日志再改代码。" },
+  });
+
+  await page.goto(`/workspace?scope=agent:${agentId}&label=文档专家`);
+  await expect(page.getByTestId("workspace-doc-group")).toBeVisible();
+  const agentDoc = page.getByTestId("workspace-doc").filter({ hasText: "AGENTS.md" });
+  await agentDoc.click();
+  await expect(page.getByTestId("workspace-doc-view")).toContainText("先查日志再改代码");
+  await expect(page.getByTestId("workspace-doc-view")).toContainText("专家配置");
+  await page.getByTestId("workspace-doc-source-tab").click();
+  await expect(page.getByTestId("workspace-doc-source")).toContainText("先查日志再改代码");
+  await page.getByTestId("workspace-doc-preview-tab").click();
+
+  const userDoc = page.getByTestId("workspace-doc").filter({ hasText: "USER.md" });
+  await userDoc.click();
+  await expect(page.getByTestId("workspace-doc-view")).toContainText("admin");
+  await expect(page.getByTestId("workspace-doc-view").getByRole("link", { name: "去编辑" }))
+    .toHaveAttribute("href", "/settings?tab=account");
+
+  await page.getByTestId("workspace-doc").filter({ hasText: "BOOTSTRAP.md" }).click();
+  await expect(page.getByTestId("workspace-doc-view")).toContainText("尚未接入");
+  await expect(page.getByTestId("workspace-doc-view")).toContainText("只读");
+});

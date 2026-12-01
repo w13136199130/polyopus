@@ -13,6 +13,7 @@ even after the library changes.
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import re
@@ -21,6 +22,7 @@ import shutil
 import sqlite3
 import tempfile
 import time
+import zipfile
 from pathlib import Path
 from typing import Any
 
@@ -31,6 +33,9 @@ from polyopus.platform.errors import AppError
 
 _ID = re.compile(r"^[a-z]{2}_[a-z0-9]{8,32}$")
 BINDINGS_FILE = "SKILLS.json"
+MAX_IMPORT_BYTES = 20 * 1024 * 1024
+MAX_ZIP_ENTRIES = 500
+MAX_ZIP_UNCOMPRESSED = 50 * 1024 * 1024
 
 
 def _now() -> int:
@@ -427,3 +432,145 @@ def binding_files(
             "enabled": True,
         }, ensure_ascii=False)
     return files
+
+
+def export_pack(
+    workspace_root: Path, *, tenant_id: str, pack_id: str,
+) -> tuple[str, bytes]:
+    """Serialise one pack (metadata + skill files) as a ZIP archive."""
+    pack = get_pack(workspace_root, tenant_id=tenant_id, pack_id=pack_id)
+    directory = _pack_dir(workspace_root, tenant_id, pack["packId"])
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr(
+            "pack.json",
+            json.dumps(
+                _read_json(directory / "pack.json"), ensure_ascii=False, indent=2,
+            ),
+        )
+        for skill in list_skills(
+            workspace_root, tenant_id=tenant_id, pack_id=pack["packId"],
+        ):
+            skill_dir = _skill_dir(
+                workspace_root, tenant_id, pack["packId"], skill["skillId"],
+            )
+            archive.writestr(
+                f"skills/{skill['skillId']}/skill.json",
+                json.dumps(
+                    _read_json(skill_dir / "skill.json"),
+                    ensure_ascii=False, indent=2,
+                ),
+            )
+            try:
+                content = (skill_dir / "SKILL.md").read_text(encoding="utf-8")
+            except OSError:
+                content = ""
+            archive.writestr(f"skills/{skill['skillId']}/SKILL.md", content)
+    base = re.sub(r"[^\w\u4e00-\u9fff.-]+", "-", pack["name"]).strip(".-")
+    return f"{base or 'skill-pack'}.zip", buffer.getvalue()
+
+
+def _safe_zip_name(name: str) -> str:
+    normalized = name.replace("\\", "/")
+    if (
+        not normalized
+        or normalized.startswith("/")
+        or re.match(r"^[A-Za-z]:", normalized)
+        or any(part in {"", ".."} for part in normalized.split("/"))
+    ):
+        raise AppError("VALIDATION_FAILED", details={"reason": "unsafe_zip_path"})
+    return normalized
+
+
+def _zip_error(reason: str) -> AppError:
+    return AppError("VALIDATION_FAILED", details={"reason": reason})
+
+
+def import_pack(
+    workspace_root: Path, *, tenant_id: str, data: bytes, filename: str | None,
+    owner_id: str, owner_name: str, name: str | None = None,
+) -> dict[str, Any]:
+    """Create a new pack from a ZIP without ever extracting to disk."""
+    if len(data) > MAX_IMPORT_BYTES:
+        raise AppError(
+            "PAYLOAD_TOO_LARGE", details={"limit": MAX_IMPORT_BYTES},
+        )
+    try:
+        archive = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile as exc:
+        raise _zip_error("not_a_zip") from exc
+
+    with archive:
+        infos = [item for item in archive.infolist() if not item.is_dir()]
+        if not infos or len(infos) > MAX_ZIP_ENTRIES:
+            raise _zip_error("too_many_entries")
+        total = sum(int(item.file_size) for item in infos)
+        if total > MAX_ZIP_UNCOMPRESSED:
+            raise _zip_error("archive_too_large")
+        for item in infos:
+            _safe_zip_name(item.filename)
+
+        pack_names = [
+            item.filename for item in infos
+            if item.filename.endswith("pack.json")
+        ]
+        if not pack_names:
+            raise _zip_error("missing_pack_json")
+        pack_name = min(pack_names, key=lambda value: value.count("/"))
+        root = pack_name[: -len("pack.json")]
+        try:
+            meta = json.loads(archive.read(pack_name))
+        except (KeyError, ValueError, UnicodeDecodeError) as exc:
+            raise _zip_error("invalid_pack_json") from exc
+        if not isinstance(meta, dict):
+            raise _zip_error("invalid_pack_json")
+
+        skills: list[dict[str, str]] = []
+        for item in infos:
+            if not item.filename.startswith(root):
+                continue
+            rel = item.filename[len(root):]
+            parts = rel.split("/")
+            if len(parts) != 3 or parts[0] != "skills" or parts[2] != "skill.json":
+                continue
+            skill_dir = f"{root}{parts[0]}/{parts[1]}/"
+            try:
+                skill_meta = json.loads(archive.read(item.filename))
+                content = archive.read(f"{skill_dir}SKILL.md").decode("utf-8")
+            except (KeyError, ValueError, UnicodeDecodeError) as exc:
+                raise _zip_error("invalid_skill") from exc
+            if not isinstance(skill_meta, dict) or not content.strip():
+                raise _zip_error("invalid_skill")
+            if len(content.encode("utf-8")) > 200_000:
+                raise _zip_error("skill_too_large")
+            skills.append({
+                "name": str(skill_meta.get("name") or parts[1]).strip()[:120],
+                "description": str(skill_meta.get("description") or "")[:1000],
+                "emoji": str(skill_meta.get("emoji") or "")[:16],
+                "content": content,
+            })
+
+        pack_title = (
+            (name or meta.get("name") or "").strip()
+            or Path(filename or "导入技能包").stem
+            or "导入技能包"
+        )[:120]
+        pack = create_pack(
+            workspace_root, tenant_id=tenant_id, name=pack_title,
+            description=str(meta.get("description") or "")[:1000],
+            shared=False, owner_id=owner_id, owner_name=owner_name,
+        )
+        try:
+            for skill in skills:
+                create_skill(
+                    workspace_root, tenant_id=tenant_id,
+                    pack_id=pack["packId"], **skill,
+                )
+        except Exception:
+            delete_pack(
+                workspace_root, tenant_id=tenant_id, pack_id=pack["packId"],
+            )
+            raise
+        return get_pack(
+            workspace_root, tenant_id=tenant_id, pack_id=pack["packId"],
+        )

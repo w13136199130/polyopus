@@ -417,10 +417,13 @@
 | GET/PUT | `/agents/{id}/skills` | 专家装配的技能列表 / 覆盖装配（`{skillIds}`） |
 | GET | `/skills` | 全租户技能目录（跨包） |
 | GET/POST | `/skill-packs` | 技能包列表 / 创建 |
+| POST | `/skill-packs/import` | 导入技能包 ZIP（base64；重新生成 packId） |
+| GET | `/skill-packs/{pack_id}/export` | 导出技能包 ZIP（二进制流，不在 JSON 契约） |
 | GET/PATCH/DELETE | `/skill-packs/{pack_id}` | 技能包读取 / 更新 / 删除 |
 | GET/POST | `/skill-packs/{pack_id}/skills` | 包内技能列表 / 创建 |
 | GET/PUT/DELETE | `/skill-packs/{pack_id}/skills/{skill_id}` | 包内技能读取 / 更新 / 删除 |
 | GET/PUT | `/agents/{id}/subagents` | 子智能体 |
+| GET | `/workspace/docs?scope=` | 只读语义文档投影：AGENTS（专家配置）/ USER（账号）/ MEMORY（active 记忆）/ BOOTSTRAP、PROACTIVE（未接入空态） |
 | GET | `/workspace/tree?scope=` | 作用域目录树；`user` 或 `agent:<id>` |
 | GET | `/workspace/file?scope=&path=` | 文本文件预览（二进制/过大拒绝） |
 | PUT | `/workspace/file` | 保存作用域内文本文件（`scope`/`path`/`content`） |

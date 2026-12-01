@@ -1,5 +1,5 @@
 {
-  "count": 206,
+  "count": 209,
   "ops": [
     {
       "method": "DELETE",
@@ -327,6 +327,10 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/skill-packs/{pack_id}/export"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/skill-packs/{pack_id}/skills"
     },
     {
@@ -396,6 +400,10 @@
     {
       "method": "GET",
       "path": "/api/v1/users"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/workspace/docs"
     },
     {
       "method": "GET",
@@ -684,6 +692,10 @@
     {
       "method": "POST",
       "path": "/api/v1/skill-packs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/skill-packs/import"
     },
     {
       "method": "POST",

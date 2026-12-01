@@ -359,6 +359,12 @@ class SkillPackPatch(BaseModel):
     description: str | None = None
     shared: bool | None = None
 
+class SkillPackImport(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    contentBase64: str
+    filename: str | None = None
+    name: str | None = None
+
 class Skill(BaseModel):
     model_config = ConfigDict(extra="forbid")
     skillId: str
@@ -440,6 +446,20 @@ class WorkspaceFolderBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     scope: str | None = None
     path: str
+
+class WorkspaceDoc(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str
+    title: str
+    content: str
+    source: Literal["expert_config", "user_profile", "memory", "unavailable"]
+    authority: Literal["agent", "profile", "memory", "none"]
+    editPath: str | None = None
+    editable: bool
+
+class WorkspaceDocList(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    items: list[WorkspaceDoc]
 
 class WorkspaceRenameBody(BaseModel):
     model_config = ConfigDict(extra="forbid")

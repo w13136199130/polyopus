@@ -79,6 +79,7 @@ import type {
   WebhookAccepted,
   WorkspaceFile,
   WorkspaceEntry,
+  WorkspaceDocList,
   Skill,
   SkillList,
   SkillPack,
@@ -943,6 +944,12 @@ export const skills = {
   }) => apiFetch<SkillPack>("/skill-packs", {
     method: "POST", body: JSON.stringify(body),
   })),
+  importPack: op("POST", "/skill-packs/import", (body: {
+    contentBase64: string; filename?: string; name?: string;
+  }) => apiFetch<SkillPack>("/skill-packs/import", {
+    method: "POST",
+    body: JSON.stringify(body),
+  })),
   updatePack: op("PATCH", "/skill-packs/{pack_id}", (
     packId: string, body: { name?: string; description?: string; shared?: boolean },
   ) => apiFetch<SkillPack>(`/skill-packs/${encodeURIComponent(packId)}`, {
@@ -983,6 +990,10 @@ export const skills = {
 };
 
 export const workspace = {
+  docs: op("GET", "/workspace/docs", (scope: string = "user") =>
+    apiFetch<WorkspaceDocList>(
+      `/workspace/docs?scope=${encodeURIComponent(scope)}`,
+    )),
   tree: op("GET", "/workspace/tree", (scope: string = "user", path?: string) => {
     const query = new URLSearchParams({ scope });
     if (path) query.set("path", path);
@@ -1039,6 +1050,11 @@ export const workspace = {
 /** Direct browser URL for a workspace download (cookie auth). */
 export function workspaceDownloadUrl(scope: string, path: string): string {
   return `/api/v1/workspace/download?scope=${encodeURIComponent(scope)}&path=${encodeURIComponent(path)}`;
+}
+
+/** Direct browser URL for a skill-pack ZIP export (cookie auth). */
+export function skillPackExportUrl(packId: string): string {
+  return `/api/v1/skill-packs/${encodeURIComponent(packId)}/export`;
 }
 
 

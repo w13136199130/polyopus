@@ -1,6 +1,6 @@
 /** 技能包：tenant-wide reusable packs; experts assemble skills later. */
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Button,
   Dialog,
@@ -16,11 +16,13 @@ import { PageShell } from "@/layouts/PageShell";
 import { useCan } from "@/lib/auth/permissions";
 import { MarkdownView } from "@/components/markdown/MarkdownView";
 import type { Skill, SkillPack } from "@/lib/api/wire";
+import { skillPackExportUrl } from "@/lib/api/endpoints";
 import {
   useCreatePack,
   useCreateSkill,
   useDeletePack,
   useDeleteSkill,
+  useImportPack,
   usePackSkill,
   usePackSkills,
   useSkillPacks,
@@ -67,6 +69,37 @@ export function SkillsPage() {
   const createSkill = useCreateSkill(activePackId ?? "");
   const updateSkill = useUpdateSkill(activePackId ?? "");
   const removeSkill = useDeleteSkill(activePackId ?? "");
+  const importMutation = useImportPack();
+  const importInput = useRef<HTMLInputElement | null>(null);
+  const [importNote, setImportNote] = useState<string | null>(null);
+
+  async function importZip(file: File) {
+    setImportNote(null);
+    try {
+      const contentBase64 = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const raw = String(reader.result ?? "");
+          resolve(raw.includes(",") ? raw.slice(raw.indexOf(",") + 1) : raw);
+        };
+        reader.onerror = () => reject(new Error("读取文件失败"));
+        reader.readAsDataURL(file);
+      });
+      const imported = await importMutation.mutateAsync({
+        contentBase64, filename: file.name,
+      });
+      setPackId(imported.packId);
+      setImportNote(
+        `已导入「${imported.name}」（${imported.skillCount} 个技能）`,
+      );
+    } catch (cause) {
+      setImportNote(
+        cause instanceof Error ? `导入失败：${cause.message}` : "导入失败",
+      );
+    } finally {
+      if (importInput.current) importInput.current.value = "";
+    }
+  }
 
   useEffect(() => {
     if (!selected) return;
@@ -195,13 +228,38 @@ export function SkillsPage() {
                 </div>
                 <span className={styles.spacer} />
                 <ViewToggle value={view} onChange={setView} testIdPrefix="skill-view" />
-                <Button size="sm" variant="outline" disabled title="导出 ZIP 随 v1.1">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  data-testid="pack-export"
+                  onClick={() => {
+                    window.location.href = skillPackExportUrl(selected.packId);
+                  }}
+                >
                   导出 ZIP
                 </Button>
                 <Button size="sm" variant="outline" disabled title="技能市场随 v1.1">
                   技能市场
                 </Button>
-                <Button size="sm" variant="outline" disabled title="导入技能随 v1.1">
+                <input
+                  ref={importInput}
+                  type="file"
+                  hidden
+                  accept=".zip,application/zip"
+                  data-testid="pack-import-input"
+                  onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    if (file) void importZip(file);
+                  }}
+                />
+                <Button
+                  size="sm"
+                  variant="outline"
+                  data-testid="pack-import"
+                  loading={importMutation.isPending}
+                  disabled={!canWrite}
+                  onClick={() => importInput.current?.click()}
+                >
                   导入技能
                 </Button>
                 <Button
@@ -213,6 +271,11 @@ export function SkillsPage() {
                   ＋ 添加技能
                 </Button>
               </div>
+              {importNote ? (
+                <p className={styles.notice} data-testid="pack-import-note">
+                  {importNote}
+                </p>
+              ) : null}
               <div className={styles.packActions}>
                 <Button
                   size="sm"

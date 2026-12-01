@@ -345,6 +345,12 @@ export interface SkillPackPatch {
   shared?: boolean;
 }
 
+export interface SkillPackImport {
+  contentBase64: string;
+  filename?: string;
+  name?: string;
+}
+
 export interface Skill {
   skillId: string;
   packId: string;
@@ -425,6 +431,20 @@ export interface WorkspaceFileWrite {
 export interface WorkspaceFolderBody {
   scope?: string;
   path: string;
+}
+
+export interface WorkspaceDoc {
+  name: string;
+  title: string;
+  content: string;
+  source: "expert_config" | "user_profile" | "memory" | "unavailable";
+  authority: "agent" | "profile" | "memory" | "none";
+  editPath?: string;
+  editable: boolean;
+}
+
+export interface WorkspaceDocList {
+  items: WorkspaceDoc[];
 }
 
 export interface WorkspaceRenameBody {

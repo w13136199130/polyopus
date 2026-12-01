@@ -447,3 +447,126 @@
   font-size: 13px;
   background: var(--surface);
 }
+
+/* Semantic docs group (read-only projections). */
+.docGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding-bottom: 8px;
+  margin-bottom: 6px;
+  border-bottom: 1px solid var(--line);
+}
+
+.docGroupHead {
+  padding: 4px 8px 3px;
+  color: var(--text-4);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.docRow {
+  gap: 7px;
+  min-height: 30px;
+  padding-left: 22px;
+  font-size: 12.5px;
+}
+
+.docRow span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.docPane {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.docHead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.docTitle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.docTitle b { font-size: 14px; }
+
+.docTitle code {
+  color: var(--text-4);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+}
+
+.docBadge {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-size: 10.5px;
+  line-height: 17px;
+}
+
+.docBadgeMuted {
+  background: var(--surface-2);
+  color: var(--text-4);
+}
+
+.docReadOnly {
+  color: var(--text-4);
+  font-size: 11.5px;
+}
+
+.docToggle {
+  display: inline-flex;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.docToggle button {
+  height: 26px;
+  padding: 0 9px;
+  border: 0;
+  background: transparent;
+  color: var(--text-3);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.docToggle button + button { border-left: 1px solid var(--line); }
+.docToggle button:hover { color: var(--text); }
+
+.docToggle .docToggleOn {
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-weight: 600;
+}
+
+.docNote {
+  margin: 0;
+  color: var(--text-4);
+  font-size: 11.5px;
+}
+
+.docPreview {
+  flex: 1;
+  min-height: 160px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface);
+  overflow: auto;
+}
