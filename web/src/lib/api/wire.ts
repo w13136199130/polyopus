@@ -888,6 +888,20 @@ export interface SkillPackList {
   items: SkillPack[];
 }
 
+export interface SkillMarketEntry {
+  entryId: string;
+  name: string;
+  description: string;
+  author: string;
+  version: string;
+  tags: string[];
+  skillCount: number;
+}
+
+export interface SkillMarketList {
+  items: SkillMarketEntry[];
+}
+
 export interface Skill {
   skillId: string;
   packId: string;

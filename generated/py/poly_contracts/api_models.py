@@ -365,6 +365,20 @@ class SkillPackImport(BaseModel):
     filename: str | None = None
     name: str | None = None
 
+class SkillMarketEntry(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    entryId: str
+    name: str
+    description: str
+    author: str
+    version: str
+    tags: list[str]
+    skillCount: int
+
+class SkillMarketList(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    items: list[SkillMarketEntry]
+
 class Skill(BaseModel):
     model_config = ConfigDict(extra="forbid")
     skillId: str

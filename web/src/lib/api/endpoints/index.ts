@@ -84,6 +84,7 @@ import type {
   SkillList,
   SkillPack,
   SkillPackList,
+  SkillMarketList,
   WorkspaceTree,
   WorkspaceUpload,
 } from "../wire";
@@ -989,6 +990,16 @@ export const skills = {
   )),
 };
 
+export const skillMarket = {
+  list: op("GET", "/skill-market", () =>
+    apiFetch<SkillMarketList>("/skill-market")),
+  install: op("POST", "/skill-market/{entry_id}/install", (entryId: string) =>
+    apiFetch<SkillPack>(
+      `/skill-market/${encodeURIComponent(entryId)}/install`,
+      { method: "POST" },
+    )),
+};
+
 export const workspace = {
   docs: op("GET", "/workspace/docs", (scope: string = "user") =>
     apiFetch<WorkspaceDocList>(
@@ -1219,5 +1230,6 @@ export const ENDPOINT_GROUPS = [
   auth, threads, attentions, sources, channels, cronJobs, tickets, usage,
   users, roles, invites, notifications, agents, teams, tools, knowledge,
   connectors, plugins, settings, adminOps, models, workspace, memories, skills,
+  skillMarket,
   adminModels, adminStorage, adminSecurity, adminOverview,
 ];

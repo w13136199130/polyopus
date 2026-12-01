@@ -199,3 +199,33 @@ def test_pack_export_and_import_roundtrip(client: TestClient) -> None:
         },
     )
     assert escaped.status_code == 400
+
+
+def test_local_skill_market_lists_and_installs(client: TestClient) -> None:
+    login(client)
+    listing = client.get("/api/v1/skill-market")
+    assert listing.status_code == 200, listing.text
+    entries = {item["entryId"]: item for item in listing.json()["items"]}
+    assert "ops-toolkit" in entries
+    assert entries["ops-toolkit"]["name"] == "运维排障包"
+    assert entries["ops-toolkit"]["skillCount"] == 2
+    assert "运维" in entries["ops-toolkit"]["tags"]
+
+    installed = client.post("/api/v1/skill-market/ops-toolkit/install")
+    assert installed.status_code == 201, installed.text
+    pack = installed.json()
+    assert pack["name"] == "运维排障包"
+    assert pack["skillCount"] == 2
+    skills = client.get(
+        f"/api/v1/skill-packs/{pack['packId']}/skills",
+    ).json()["items"]
+    assert {item["name"] for item in skills} == {"日志排查", "发布前检查"}
+
+    # Installing again creates a new pack rather than overwriting.
+    again = client.post("/api/v1/skill-market/ops-toolkit/install")
+    assert again.status_code == 201
+    assert again.json()["packId"] != pack["packId"]
+
+    assert client.post(
+        "/api/v1/skill-market/not-in-catalog/install",
+    ).status_code == 404

@@ -1,11 +1,12 @@
 /** Skill packs (library) + expert assembly. */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { agents, skills } from "@/lib/api/endpoints";
+import { agents, skillMarket, skills } from "@/lib/api/endpoints";
 
 export const skillKeys = {
   packs: ["skill-packs"] as const,
   catalog: ["skill-catalog"] as const,
+  market: ["skill-market"] as const,
   packSkills: (packId: string) => ["pack-skills", packId] as const,
   skill: (packId: string, skillId: string) =>
     ["pack-skill", packId, skillId] as const,
@@ -18,6 +19,21 @@ export function useSkillPacks() {
 
 export function useSkillCatalog() {
   return useQuery({ queryKey: skillKeys.catalog, queryFn: () => skills.list() });
+}
+
+export function useSkillMarket() {
+  return useQuery({
+    queryKey: skillKeys.market,
+    queryFn: () => skillMarket.list(),
+  });
+}
+
+export function useInstallMarketEntry() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (entryId: string) => skillMarket.install(entryId),
+    onSuccess: () => invalidateLibrary(client),
+  });
 }
 
 export function usePackSkills(packId: string | null) {

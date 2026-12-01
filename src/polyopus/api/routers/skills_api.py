@@ -11,11 +11,12 @@ from pydantic import AliasChoices, BaseModel, Field
 
 from polyopus.api.deps import require_permission
 from polyopus.domains.identity.service import User
-from polyopus.domains.skills import service
+from polyopus.domains.skills import market, service
 from polyopus.platform.errors import AppError
 
 router = APIRouter(prefix="/skill-packs", tags=["skills"])
 catalog_router = APIRouter(prefix="/skills", tags=["skills"])
+market_router = APIRouter(prefix="/skill-market", tags=["skills"])
 
 
 class PackCreateBody(BaseModel):
@@ -230,3 +231,26 @@ def list_all_skills(
         request.app.state.settings.workspace_dir, tenant_id=user.tenant_id,
     )
     return {"items": list(items.values())}
+
+
+@market_router.get("")
+def list_market(
+    request: Request,
+    user: User = Depends(require_permission("agent:read")),
+) -> dict[str, object]:
+    root = market.catalog_root(request.app.state.settings.skill_market_dir)
+    return {"items": market.list_entries(root)}
+
+
+@market_router.post("/{entry_id}/install", status_code=201)
+def install_market_entry(
+    entry_id: str,
+    request: Request,
+    user: User = Depends(require_permission("agent:write")),
+) -> dict[str, object]:
+    root = market.catalog_root(request.app.state.settings.skill_market_dir)
+    return market.install_entry(
+        root, request.app.state.settings.workspace_dir,
+        tenant_id=user.tenant_id, entry_id=entry_id,
+        owner_id=user.user_id, owner_name=user.display_name or user.username,
+    )

@@ -115,3 +115,27 @@ test("skills: packs, skills, and expert assembly", async ({ page }) => {
   await page.getByTestId("pack-delete-confirm").click();
   await expect(page.getByTestId("pack-card").filter({ hasText: packName })).toHaveCount(0);
 });
+
+test("skills: install an entry from the local market", async ({ page }) => {
+  await login(page);
+  const cleanup = async () => {
+    const data = await (await page.request.get("/api/v1/skill-packs")).json() as {
+      items: Array<{ packId: string; name: string }>;
+    };
+    for (const pack of data.items.filter((item) => item.name === "运维排障包")) {
+      await page.request.delete(`/api/v1/skill-packs/${pack.packId}`);
+    }
+  };
+  await cleanup();
+
+  await page.goto("/skills");
+  await page.getByTestId("market-open").click();
+  const card = page.getByTestId("market-card").filter({ hasText: "运维排障包" });
+  await expect(card).toBeVisible();
+  await card.getByTestId("market-install").click();
+  await expect(page.getByTestId("pack-import-note")).toContainText("已安装");
+  await expect(page.getByTestId("pack-title")).toHaveText("运维排障包");
+  await expect(page.getByTestId("skill-card").filter({ hasText: "日志排查" }))
+    .toBeVisible();
+  await cleanup();
+});

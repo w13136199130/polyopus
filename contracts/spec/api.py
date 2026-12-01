@@ -215,6 +215,12 @@ MODELS: tuple[Model, ...] = (
         f("contentBase64", "str"), f("filename", "str", required=False),
         f("name", "str", required=False),
     )),
+    Model("SkillMarketEntry", (
+        f("entryId", "str"), f("name", "str"), f("description", "str"),
+        f("author", "str"), f("version", "str"), f("tags", "arr:str"),
+        f("skillCount", "int"),
+    )),
+    Model("SkillMarketList", (f("items", "arr:obj:SkillMarketEntry"),)),
     Model("Skill", (
         f("skillId", "str"), f("packId", "str"), f("packName", "str"),
         f("name", "str"),
@@ -1045,6 +1051,11 @@ OPS: tuple[Op, ...] = (
                Param("name", "path", "str", required=True)), body="AgentFileRename"),
     Op("GET", "/skills", "listSkills", "List all skills in the tenant",
        "skills", "SkillList"),
+    Op("GET", "/skill-market", "listSkillMarket", "List local skill-market entries",
+       "skills", "SkillMarketList"),
+    Op("POST", "/skill-market/{entryId}/install", "installSkillMarketEntry",
+       "Install a local skill-market entry", "skills", "SkillPack",
+       params=(Param("entryId", "path", "str", required=True),)),
     Op("GET", "/skill-packs", "listSkillPacks", "List reusable skill packs",
        "skills", "SkillPackList"),
     Op("POST", "/skill-packs", "createSkillPack", "Create a skill pack",
@@ -1722,7 +1733,7 @@ def assert_valid_name(name: str, where: str) -> None:
 
 
 def validate_spec() -> None:
-    assert len(MODELS) == 267, len(MODELS)
+    assert len(MODELS) == 269, len(MODELS)
     names = {m.name for m in MODELS}
     for m in MODELS:
         assert_valid_name(m.name, "model name")

@@ -335,3 +335,81 @@
   color: var(--primary);
   font-size: 12px;
 }
+
+.marketSearch {
+  width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  font-size: 13px;
+  background: var(--surface);
+}
+
+.marketGrid {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.marketCard {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.marketHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.marketHead b { flex: 1; font-size: 13.5px; }
+
+.marketCard p {
+  margin: 0;
+  color: var(--text-3);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.marketTags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.marketTags span {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text-3);
+  font-size: 10.5px;
+}
+
+.marketFoot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.marketFoot > span {
+  color: var(--text-4);
+  font-size: 11px;
+}
+
+.marketError {
+  margin: 0;
+  color: var(--red);
+  font-size: 12px;
+}
+
+.headerActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}

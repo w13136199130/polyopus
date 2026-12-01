@@ -15,7 +15,7 @@ import {
 import { PageShell } from "@/layouts/PageShell";
 import { useCan } from "@/lib/auth/permissions";
 import { MarkdownView } from "@/components/markdown/MarkdownView";
-import type { Skill, SkillPack } from "@/lib/api/wire";
+import type { Skill, SkillMarketEntry, SkillPack } from "@/lib/api/wire";
 import { skillPackExportUrl } from "@/lib/api/endpoints";
 import {
   useCreatePack,
@@ -23,8 +23,10 @@ import {
   useDeletePack,
   useDeleteSkill,
   useImportPack,
+  useInstallMarketEntry,
   usePackSkill,
   usePackSkills,
+  useSkillMarket,
   useSkillPacks,
   useUpdatePack,
   useUpdateSkill,
@@ -70,8 +72,31 @@ export function SkillsPage() {
   const updateSkill = useUpdateSkill(activePackId ?? "");
   const removeSkill = useDeleteSkill(activePackId ?? "");
   const importMutation = useImportPack();
+  const marketQuery = useSkillMarket();
+  const installMarket = useInstallMarketEntry();
   const importInput = useRef<HTMLInputElement | null>(null);
   const [importNote, setImportNote] = useState<string | null>(null);
+  const [marketOpen, setMarketOpen] = useState(false);
+  const [marketSearch, setMarketSearch] = useState("");
+  const [marketError, setMarketError] = useState<string | null>(null);
+  const [installingId, setInstallingId] = useState<string | null>(null);
+
+  async function installEntry(entry: SkillMarketEntry) {
+    setInstallingId(entry.entryId);
+    setMarketError(null);
+    try {
+      const pack = await installMarket.mutateAsync(entry.entryId);
+      setPackId(pack.packId);
+      setImportNote(`已安装「${pack.name}」（${pack.skillCount} 个技能）`);
+      setMarketOpen(false);
+    } catch (cause) {
+      setMarketError(
+        cause instanceof Error ? `安装失败：${cause.message}` : "安装失败",
+      );
+    } finally {
+      setInstallingId(null);
+    }
+  }
 
   async function importZip(file: File) {
     setImportNote(null);
@@ -109,6 +134,15 @@ export function SkillsPage() {
   }, [selected]);
 
   const items = useMemo(() => skillsQuery.data?.items ?? [], [skillsQuery.data]);
+  const marketEntries = useMemo(() => {
+    const needle = marketSearch.trim().toLowerCase();
+    const entries = marketQuery.data?.items ?? [];
+    if (!needle) return entries;
+    return entries.filter((entry) => (
+      `${entry.name} ${entry.description} ${entry.tags.join(" ")}`
+        .toLowerCase().includes(needle)
+    ));
+  }, [marketQuery.data, marketSearch]);
   const viewingDetail = detail.data && viewing
     && detail.data.skillId === viewing.skillId
     ? detail.data
@@ -157,6 +191,43 @@ export function SkillsPage() {
     <PageShell
       title="技能包"
       subtitle="创建和维护可复用的技能包；添加技能后在专家页装配。"
+      actions={(
+        <div className={styles.headerActions}>
+          <input
+            ref={importInput}
+            type="file"
+            hidden
+            accept=".zip,application/zip"
+            data-testid="pack-import-input"
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              if (file) void importZip(file);
+            }}
+          />
+          <Button
+            size="sm"
+            variant="outline"
+            data-testid="pack-import"
+            loading={importMutation.isPending}
+            disabled={!canWrite}
+            onClick={() => importInput.current?.click()}
+          >
+            导入技能
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            data-testid="market-open"
+            onClick={() => {
+              setMarketSearch("");
+              setMarketError(null);
+              setMarketOpen(true);
+            }}
+          >
+            技能市场
+          </Button>
+        </div>
+      )}
       filters={(
         <div className={styles.filters}>
           <span className={styles.count}>
@@ -237,30 +308,6 @@ export function SkillsPage() {
                   }}
                 >
                   导出 ZIP
-                </Button>
-                <Button size="sm" variant="outline" disabled title="技能市场随 v1.1">
-                  技能市场
-                </Button>
-                <input
-                  ref={importInput}
-                  type="file"
-                  hidden
-                  accept=".zip,application/zip"
-                  data-testid="pack-import-input"
-                  onChange={(event) => {
-                    const file = event.target.files?.[0];
-                    if (file) void importZip(file);
-                  }}
-                />
-                <Button
-                  size="sm"
-                  variant="outline"
-                  data-testid="pack-import"
-                  loading={importMutation.isPending}
-                  disabled={!canWrite}
-                  onClick={() => importInput.current?.click()}
-                >
-                  导入技能
                 </Button>
                 <Button
                   size="sm"
@@ -676,6 +723,76 @@ export function SkillsPage() {
           删除「{deleting?.name}」；已装配的专家会失去该技能。
         </p>
       </Dialog>
+
+      <Drawer
+        open={marketOpen}
+        onOpenChange={setMarketOpen}
+        title="技能市场"
+        description="本地技能目录；安装会创建新的技能包，不覆盖现有内容。"
+        width={560}
+      >
+        <div className={styles.form}>
+          <input
+            className={styles.marketSearch}
+            type="search"
+            placeholder="搜索技能包或标签"
+            aria-label="搜索技能市场"
+            value={marketSearch}
+            onChange={(event) => setMarketSearch(event.target.value)}
+          />
+          {marketError ? <p className={styles.marketError}>{marketError}</p> : null}
+          {marketQuery.isLoading ? (
+            <Loading label="读取技能市场…" />
+          ) : marketQuery.isError ? (
+            <ErrorState
+              message="技能市场加载失败"
+              onRetry={() => void marketQuery.refetch()}
+            />
+          ) : marketEntries.length === 0 ? (
+            <Empty
+              title={marketSearch ? "没有匹配的技能包" : "还没有配置本地技能目录"}
+              hint={marketSearch
+                ? "换个关键词试试。"
+                : "设置 POLY_SKILL_MARKET_DIR 指向包含 index.json 的目录。"}
+            />
+          ) : (
+            <div className={styles.marketGrid} data-testid="market-grid">
+              {marketEntries.map((entry) => (
+                <article
+                  key={entry.entryId}
+                  className={styles.marketCard}
+                  data-testid="market-card"
+                >
+                  <div className={styles.marketHead}>
+                    <b>{entry.name}</b>
+                    <StatusTag tone="neutral">v{entry.version}</StatusTag>
+                  </div>
+                  <p>{entry.description || "暂无描述"}</p>
+                  {entry.tags.length ? (
+                    <div className={styles.marketTags}>
+                      {entry.tags.map((tag) => (
+                        <span key={tag}>{tag}</span>
+                      ))}
+                    </div>
+                  ) : null}
+                  <div className={styles.marketFoot}>
+                    <span>{entry.author} · {entry.skillCount} 个技能</span>
+                    <Button
+                      size="sm"
+                      data-testid="market-install"
+                      loading={installingId === entry.entryId}
+                      disabled={!canWrite}
+                      onClick={() => void installEntry(entry)}
+                    >
+                      安装
+                    </Button>
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+        </div>
+      </Drawer>
     </PageShell>
   );
 }

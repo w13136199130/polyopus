@@ -1,5 +1,5 @@
 {
-  "count": 209,
+  "count": 211,
   "ops": [
     {
       "method": "DELETE",
@@ -316,6 +316,10 @@
     {
       "method": "GET",
       "path": "/api/v1/roles"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/skill-market"
     },
     {
       "method": "GET",
@@ -688,6 +692,10 @@
     {
       "method": "POST",
       "path": "/api/v1/plugins/{plugin_id}/install"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/skill-market/{entry_id}/install"
     },
     {
       "method": "POST",
