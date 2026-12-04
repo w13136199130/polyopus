@@ -16,6 +16,7 @@ import {
   useSkillPacks,
 } from "@/features/skills/api";
 import { MarkdownView } from "@/components/markdown/MarkdownView";
+import icons from "@/layouts/icons";
 import { SkillIcon } from "@/features/skills/SkillIcon";
 import {
   skillDisplayDescription, skillDisplayName,
@@ -379,8 +380,6 @@ export function SkillsPanel() {
       {sub === "installed" ? (
         <>
           <div className={styles.skillsBar}>
-            <span>共 {installedSkills.length} 个技能 · 来自你的技能包</span>
-            <span className={styles.spacer} />
             <input
               className={styles.skillsSearch}
               type="search"
@@ -389,11 +388,26 @@ export function SkillsPanel() {
               value={query}
               onChange={(event) => setQuery(event.target.value)}
             />
+            <span>共 {installedSkills.length} 个技能 · 来自你的技能包</span>
+            <span className={styles.spacer} />
             <ViewToggle
               value={skillView}
               onChange={setSkillView}
               testIdPrefix="installed-view"
             />
+            <button
+              type="button"
+              className={styles.refreshButton}
+              aria-label="刷新已安装技能"
+              title="刷新"
+              data-testid="installed-refresh"
+              disabled={catalogQuery.isFetching}
+              onClick={() => void catalogQuery.refetch()}
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d={icons.refresh} />
+              </svg>
+            </button>
             <Link to="/skills">
               <Button size="sm" variant="outline">管理技能包</Button>
             </Link>
@@ -425,8 +439,6 @@ export function SkillsPanel() {
       {sub === "builtin" ? (
         <>
           <div className={styles.skillsBar}>
-            <span>共 {builtinSkills.length} 个内置技能 · 内容只读</span>
-            <span className={styles.spacer} />
             <input
               className={styles.skillsSearch}
               type="search"
@@ -435,11 +447,26 @@ export function SkillsPanel() {
               value={query}
               onChange={(event) => setQuery(event.target.value)}
             />
+            <span>共 {builtinSkills.length} 个内置技能 · 内容只读</span>
+            <span className={styles.spacer} />
             <ViewToggle
               value={skillView}
               onChange={setSkillView}
               testIdPrefix="builtin-view"
             />
+            <button
+              type="button"
+              className={styles.refreshButton}
+              aria-label="刷新内置技能"
+              title="刷新"
+              data-testid="builtin-refresh"
+              disabled={catalogQuery.isFetching}
+              onClick={() => void catalogQuery.refetch()}
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d={icons.refresh} />
+              </svg>
+            </button>
           </div>
           {visibleBuiltin.length === 0 ? (
             <Empty
