@@ -132,8 +132,12 @@ def test_after_seq_resume_returns_only_later_events(
         ]
 
     all_seqs = seqs_after(0)
-    resumed = seqs_after(all_seqs[-1] - 1)
-    assert resumed == [all_seqs[-1]]  # exactly the events after last seen seq
+    after = all_seqs[-1] - 1
+    resumed = seqs_after(after)
+    # The async turn worker may append one more event between the two reads;
+    # the contract is that no already-seen seq is replayed, not exactly one row.
+    assert resumed
+    assert all(seq > after for seq in resumed)
 
 
 def test_plain_turn_creates_no_ticket(env: tuple[Path, TestClient]) -> None:

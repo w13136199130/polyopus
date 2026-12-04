@@ -280,6 +280,7 @@ export interface Agent {
   version: number;
   model?: string;
   tools: string[];
+  market?: Record<string, unknown>;
   createdAt: string;
   updatedAt: string;
 }
@@ -389,6 +390,27 @@ export interface SkillMarketEntry {
 
 export interface SkillMarketList {
   items: SkillMarketEntry[];
+}
+
+export interface ExpertMarketEntry {
+  slug: string;
+  name: string;
+  description: string;
+  scene: string;
+  emoji: string;
+  skillSlugs: string[];
+  skillCount: number;
+  content?: string;
+}
+
+export interface ExpertMarketList {
+  items: ExpertMarketEntry[];
+}
+
+export interface ExpertInstallResult {
+  agentId: string;
+  packId: string;
+  name: string;
 }
 
 export interface SkillDisplayLocale {

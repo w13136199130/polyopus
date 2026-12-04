@@ -180,6 +180,7 @@ MODELS: tuple[Model, ...] = (
         f("id", "ref:ag"), f("name", "str"), f("description", "str", required=False),
         f("status", "enum:draft|published|disabled"), f("version", "int"),
         f("model", "str", required=False), f("tools", "arr:str"),
+        f("market", "json", required=False),
         f("createdAt", "ts"), f("updatedAt", "ts"),
     )),
     Model("AgentTemplate", (
@@ -234,6 +235,16 @@ MODELS: tuple[Model, ...] = (
         f("source", "enum:local|hub", required=False),
     )),
     Model("SkillMarketList", (f("items", "arr:obj:SkillMarketEntry"),)),
+    Model("ExpertMarketEntry", (
+        f("slug", "str"), f("name", "str"), f("description", "str"),
+        f("scene", "str"), f("emoji", "str"),
+        f("skillSlugs", "arr:str"), f("skillCount", "int"),
+        f("content", "str", required=False),
+    )),
+    Model("ExpertMarketList", (f("items", "arr:obj:ExpertMarketEntry"),)),
+    Model("ExpertInstallResult", (
+        f("agentId", "ref:ag"), f("packId", "str"), f("name", "str"),
+    )),
     Model("SkillDisplayLocale", (
         f("name", "str"), f("description", "str"),
     )),
@@ -1107,6 +1118,20 @@ OPS: tuple[Op, ...] = (
     Op("POST", "/skill-market/{entryId}/install", "installSkillMarketEntry",
        "Install a skill-market entry", "skills", "SkillPack",
        params=(Param("entryId", "path", "str", required=True),)),
+    Op("GET", "/expert-market", "listExpertMarket", "List expert packages",
+       "skills", "ExpertMarketList",
+       params=(Param("q", "query", "str", required=False),
+               Param("scene", "query", "str", required=False))),
+    Op("POST", "/expert-market/{slug}/import", "importExpertPackage",
+       "Import an expert package as a skill pack", "skills", "SkillPack",
+       params=(Param("slug", "path", "str", required=True),)),
+    Op("POST", "/expert-market/{slug}/install", "installExpertPackage",
+       "Install an expert package as an expert", "skills", "ExpertInstallResult",
+       params=(Param("slug", "path", "str", required=True),)),
+    Op("DELETE", "/expert-market/installations/{agentId}",
+       "uninstallExpertPackage", "Uninstall an expert package",
+       "skills", "Ok",
+       params=(Param("agentId", "path", "str", required=True),)),
     Op("GET", "/skill-packs", "listSkillPacks", "List reusable skill packs",
        "skills", "SkillPackList"),
     Op("POST", "/skill-packs", "createSkillPack", "Create a skill pack",
@@ -1788,7 +1813,7 @@ def assert_valid_name(name: str, where: str) -> None:
 
 
 def validate_spec() -> None:
-    assert len(MODELS) == 278, len(MODELS)
+    assert len(MODELS) == 281, len(MODELS)
     names = {m.name for m in MODELS}
     for m in MODELS:
         assert_valid_name(m.name, "model name")

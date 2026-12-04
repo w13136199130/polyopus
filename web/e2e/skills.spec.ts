@@ -142,3 +142,30 @@ test("skills: install an entry from SkillHub", async ({ page }) => {
     .toBeVisible();
   await cleanup();
 });
+
+test("skills: import an expert package from the market", async ({ page }) => {
+  await login(page);
+  const cleanup = async () => {
+    const data = await (await page.request.get("/api/v1/skill-packs")).json() as {
+      items: Array<{ packId: string; name: string }>;
+    };
+    for (const pack of data.items.filter((item) => item.name === "运维专家")) {
+      await page.request.delete(`/api/v1/skill-packs/${pack.packId}`);
+    }
+  };
+  await cleanup();
+
+  await page.goto("/skills");
+  await page.getByTestId("expert-market-open").first().click();
+  const drawer = page.getByRole("dialog", { name: "从专家市场导入" });
+  await expect(drawer).toBeVisible();
+  const card = drawer.getByTestId("expert-market-card")
+    .filter({ hasText: "运维专家" });
+  await expect(card).toBeVisible();
+  await card.getByTestId("expert-market-import").click();
+  await expect(page.getByTestId("toast")).toContainText("已导入专家包");
+  await expect(page.getByTestId("pack-title")).toHaveText("运维专家");
+  await expect(page.getByTestId("skill-card").filter({ hasText: "运维排障包" }))
+    .toBeVisible();
+  await cleanup();
+});

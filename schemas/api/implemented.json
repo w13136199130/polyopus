@@ -1,5 +1,5 @@
 {
-  "count": 216,
+  "count": 220,
   "ops": [
     {
       "method": "DELETE",
@@ -36,6 +36,10 @@
     {
       "method": "DELETE",
       "path": "/api/v1/cron-jobs/{job_id}"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/expert-market/installations/{agent_id}"
     },
     {
       "method": "DELETE",
@@ -244,6 +248,10 @@
     {
       "method": "GET",
       "path": "/api/v1/delegations"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/expert-market"
     },
     {
       "method": "GET",
@@ -640,6 +648,14 @@
     {
       "method": "POST",
       "path": "/api/v1/delegations/{delegation_id}/retry"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/expert-market/{slug}/import"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/expert-market/{slug}/install"
     },
     {
       "method": "POST",

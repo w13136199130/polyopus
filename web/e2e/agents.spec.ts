@@ -242,3 +242,48 @@ test("agents: config files publish snapshots and version rollback", async ({ pag
   await drawer.getByTestId("agent-section-files").click();
   await expect(drawer.getByTestId("agent-file-content")).toHaveValue("v1 prompt");
 });
+
+test("agents: install and uninstall an expert package", async ({ page }) => {
+  await login(page);
+  const cleanup = async () => {
+    const agents = await (await page.request.get("/api/v1/agents")).json() as {
+      items: Array<{ agentId: string; name: string }>;
+    };
+    for (const agent of agents.items.filter((item) => item.name === "运维专家")) {
+      await page.request.delete(`/api/v1/agents/${agent.agentId}`);
+    }
+    const packs = await (await page.request.get("/api/v1/skill-packs")).json() as {
+      items: Array<{ packId: string; name: string }>;
+    };
+    for (const pack of packs.items.filter((item) => item.name === "运维专家")) {
+      await page.request.delete(`/api/v1/skill-packs/${pack.packId}`);
+    }
+  };
+  await cleanup();
+
+  await page.goto("/agents?tab=discover");
+  const market = page.getByTestId("expert-market-section");
+  await expect(market).toBeVisible();
+  const marketCard = page.getByTestId("expert-market-card")
+    .filter({ hasText: "运维专家" });
+  await expect(marketCard).toBeVisible();
+  await marketCard.getByTestId("expert-market-install").click();
+  await expect(page.getByTestId("toast")).toContainText("已安装专家");
+
+  const drawer = page.getByRole("dialog", { name: /编辑专家/ });
+  await expect(drawer).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  const installed = page.getByTestId("agent-row").filter({ hasText: "运维专家" });
+  await expect(installed).toBeVisible();
+  await expect(installed).toContainText("专家市场");
+  await installed.getByTestId("agent-more").click();
+  await installed.getByTestId("agent-uninstall").click();
+  const confirm = page.getByRole("dialog", { name: "卸载专家包" });
+  await expect(confirm).toBeVisible();
+  await confirm.getByTestId("agent-uninstall-confirm").click();
+  await expect(page.getByTestId("toast")).toContainText("已卸载");
+  await expect(installed).toHaveCount(0);
+
+  await cleanup();
+});

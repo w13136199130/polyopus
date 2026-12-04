@@ -23,6 +23,8 @@ ROOT = Path(__file__).resolve().parents[2]
 MIGRATIONS = ROOT / "migrations"
 SLUG = "ops-toolkit"
 NAME = "运维排障包"
+EXPERT_SLUG = "ops-expert"
+EXPERT_NAME = "运维专家"
 STATE: dict[str, object] = {}
 
 
@@ -95,6 +97,25 @@ class Handler(BaseHTTPRequestHandler):
         if parsed.path.startswith("/api/v1/showcase/"):
             self._send(200, json.dumps({"skills": [_entry()]}).encode(), "application/json")
             return
+        if parsed.path == "/api/market/experts":
+            item = {
+                "slug": EXPERT_SLUG,
+                "label": {"zh": EXPERT_NAME, "en": "Ops Expert"},
+                "description": {"zh": "负责线上排障", "en": "Ops expert"},
+                "content": {"zh": "你是运维专家。", "en": "You are an ops expert."},
+                "scene": "ops",
+                "skill_slugs": [SLUG],
+                "skill_count": 1,
+            }
+            self._send(
+                200,
+                json.dumps({
+                    "success": True,
+                    "data": {"items": [item]},
+                }, ensure_ascii=False).encode(),
+                "application/json",
+            )
+            return
         if parsed.path == "/api/v1/download":
             slug = parse_qs(parsed.query).get("slug", [""])[0]
             if slug != SLUG:
@@ -140,6 +161,8 @@ def make_client(tmp_path: Path, origin: str, timeout: float = 2.0) -> TestClient
         skill_market_origin=origin,
         skill_hub_timeout_seconds=timeout,
         skill_hub_download_timeout_seconds=timeout,
+        expert_market_origin=origin,
+        expert_market_timeout_seconds=timeout,
     )
     return TestClient(create_app(settings))
 
@@ -242,3 +265,67 @@ def test_hub_unreachable_is_not_replaced_by_local_catalog(tmp_path: Path) -> Non
         assert response.json()["error"]["code"] in {
             "SKILL_HUB_UPSTREAM_FAILED", "SKILL_HUB_TIMEOUT",
         }
+
+
+def test_expert_market_import_creates_pack(tmp_path: Path, hub: str) -> None:
+    with make_client(tmp_path, hub) as client:
+        login(client)
+        listed = client.get("/api/v1/expert-market")
+        assert listed.status_code == 200, listed.text
+        entry = listed.json()["items"][0]
+        assert entry["slug"] == EXPERT_SLUG
+        assert entry["name"] == EXPERT_NAME
+        assert entry["skillSlugs"] == [SLUG]
+
+        imported = client.post(f"/api/v1/expert-market/{EXPERT_SLUG}/import")
+        assert imported.status_code == 201, imported.text
+        pack = imported.json()
+        assert pack["name"] == EXPERT_NAME
+        assert pack["skillCount"] == 1
+        skills = client.get(
+            f"/api/v1/skill-packs/{pack['packId']}/skills",
+        ).json()["items"]
+        assert skills[0]["name"] == NAME
+        assert skills[0]["source"] == "market"
+
+        assert client.delete(
+            f"/api/v1/skill-packs/{pack['packId']}",
+        ).status_code == 200
+
+
+def test_expert_market_error_is_surfaced(tmp_path: Path, hub: str) -> None:
+    STATE["failure"] = "http500"
+    with make_client(tmp_path, hub) as client:
+        login(client)
+        response = client.get("/api/v1/expert-market")
+        assert response.status_code == 502
+        assert response.json()["error"]["code"] == "EXPERT_MARKET_FAILED"
+
+
+def test_expert_market_install_creates_and_uninstalls_agent(
+    tmp_path: Path, hub: str,
+) -> None:
+    with make_client(tmp_path, hub) as client:
+        login(client)
+        installed = client.post(f"/api/v1/expert-market/{EXPERT_SLUG}/install")
+        assert installed.status_code == 201, installed.text
+        result = installed.json()
+        assert result["name"] == EXPERT_NAME
+
+        agents = client.get("/api/v1/agents").json()["items"]
+        agent = next(item for item in agents if item["agentId"] == result["agentId"])
+        assert agent["market"]["source"] == "expert-market"
+        assert agent["market"]["packId"] == result["packId"]
+        bound = client.get(
+            f"/api/v1/agents/{result['agentId']}/skills",
+        ).json()["items"]
+        assert [item["name"] for item in bound] == [NAME]
+
+        removed = client.delete(
+            f"/api/v1/expert-market/installations/{result['agentId']}",
+        )
+        assert removed.status_code == 200, removed.text
+        agents = client.get("/api/v1/agents").json()["items"]
+        assert all(item["agentId"] != result["agentId"] for item in agents)
+        packs = client.get("/api/v1/skill-packs").json()["items"]
+        assert all(item["packId"] != result["packId"] for item in packs)

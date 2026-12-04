@@ -120,6 +120,7 @@ def _view(conn: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]:
         "systemPrompt": config.get("systemPrompt") or "",
         "draftSystemPrompt": draft.get("systemPrompt") or "",
         "draftModel": draft.get("model") or "",
+        "market": config.get("market") if isinstance(config.get("market"), dict) else None,
         "createdAt": row["created_at"],
         "updatedAt": row["updated_at"],
     }
@@ -198,6 +199,24 @@ def create_agent(
     # No files yet: the draft dir is materialised on the first file write so
     # "missing dir" can still mean "legacy DB rows" during migration.
     return get_agent(conn, tenant_id=tenant_id, agent_id=agent_id)
+
+
+def set_agent_market(
+    conn: sqlite3.Connection, *,
+    tenant_id: str,
+    agent_id: str,
+    market: dict[str, Any],
+) -> None:
+    """Persist expert-market provenance in the draft config."""
+    get_agent(conn, tenant_id=tenant_id, agent_id=agent_id)
+    config = _draft_config(conn, agent_id)
+    config["market"] = market
+    conn.execute(
+        "UPDATE agent_versions SET config_json = ? WHERE agent_id = ?"
+        " AND version = 0",
+        (json.dumps(config, ensure_ascii=False), agent_id),
+    )
+    conn.commit()
 
 
 def update_agent(

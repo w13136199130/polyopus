@@ -47,6 +47,8 @@ export default defineConfig({
         POLY_SKILL_MARKET_MODE: "hub",
         POLY_SKILL_MARKET_ORIGIN: "http://127.0.0.1:8902",
         POLY_SKILL_HUB_TIMEOUT_SECONDS: "5",
+        POLY_EXPERT_MARKET_ORIGIN: "http://127.0.0.1:8902",
+        POLY_EXPERT_MARKET_TIMEOUT_SECONDS: "5",
       },
     },
     {

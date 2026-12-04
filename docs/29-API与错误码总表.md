@@ -222,6 +222,8 @@
 | `SKILL_HUB_UPSTREAM_FAILED` | 502 | SkillHub 上游请求失败 |
 | `SKILL_HUB_TIMEOUT` | 504 | SkillHub 请求超时 |
 | `SKILL_HUB_PACKAGE_INVALID` | 502 | SkillHub 技能包无效 |
+| `EXPERT_MARKET_FAILED` | 502 | 专家市场请求或专家包无效 |
+| `EXPERT_MARKET_TIMEOUT` | 504 | 专家市场请求超时 |
 
 ### 2.8 知识库
 
@@ -426,6 +428,10 @@
 | PUT | `/skills/{skill_id}/enabled` | 启用/停用技能（内置或技能包，租户级设置） |
 | GET | `/skill-market` | 技能市场搜索/榜单（默认 SkillHub；`category`/`q` 可选；`local` 模式为显式离线） |
 | POST | `/skill-market/{entry_id}/install` | 安装 SkillHub `hub:<slug>` 或本地目录条目 |
+| GET | `/expert-market` | 专家包目录（Octop 兼容 `/api/market/experts`；`q`/`scene` 可选） |
+| POST | `/expert-market/{slug}/import` | 导入专家包为技能包（技能逐个从 SkillHub 下载） |
+| POST | `/expert-market/{slug}/install` | 安装专家包：创建专家、装配技能并发布 |
+| DELETE | `/expert-market/installations/{agent_id}` | 卸载专家包：删除专家及其市场技能包 |
 | GET/POST | `/skill-packs` | 技能包列表 / 创建 |
 | POST | `/skill-packs/import` | 导入技能包 ZIP（base64；重新生成 packId） |
 | GET | `/skill-packs/{pack_id}/export` | 导出技能包 ZIP（二进制流，不在 JSON 契约） |

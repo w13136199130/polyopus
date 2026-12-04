@@ -1,7 +1,7 @@
 /** Skill packs (library) + expert assembly. */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { agents, skillMarket, skills } from "@/lib/api/endpoints";
+import { agents, expertMarket, skillMarket, skills } from "@/lib/api/endpoints";
 import type { SkillDisplay } from "@/lib/api/wire";
 
 export const skillKeys = {
@@ -30,6 +30,44 @@ export function useSkillMarket(
     queryKey: [...skillKeys.market, category, query.trim()],
     queryFn: () => skillMarket.list(category, query),
     enabled,
+  });
+}
+
+export function useExpertMarket(query = "", scene = "", enabled = true) {
+  return useQuery({
+    queryKey: ["expert-market", query.trim(), scene],
+    queryFn: () => expertMarket.list(query, scene),
+    enabled,
+  });
+}
+
+export function useImportExpertMarket() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (slug: string) => expertMarket.importPack(slug),
+    onSuccess: () => invalidateLibrary(client),
+  });
+}
+
+export function useInstallExpertMarket() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (slug: string) => expertMarket.install(slug),
+    onSuccess: () => {
+      invalidateLibrary(client);
+      void client.invalidateQueries({ queryKey: ["agents"] });
+    },
+  });
+}
+
+export function useUninstallExpertMarket() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (agentId: string) => expertMarket.uninstall(agentId),
+    onSuccess: () => {
+      invalidateLibrary(client);
+      void client.invalidateQueries({ queryKey: ["agents"] });
+    },
   });
 }
 

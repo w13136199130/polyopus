@@ -15,6 +15,7 @@ export interface AgentCardProps {
   onTest: () => void;
   onPublish: () => void;
   onDelete: () => void;
+  onUninstall?: () => void;
 }
 
 /** 专家卡：头像 + 名称/ID、状态·模型·版本、两行描述、动作条 (docs/52 §4). */
@@ -25,6 +26,7 @@ export function AgentCard({
   onTest,
   onPublish,
   onDelete,
+  onUninstall,
 }: AgentCardProps) {
   return (
     <Card
@@ -65,6 +67,17 @@ export function AgentCard({
           <details className={styles.more}>
             <summary aria-label="更多操作" data-testid="agent-more">⋯</summary>
             <div className={styles.moreMenu}>
+              {onUninstall ? (
+                <button
+                  type="button"
+                  className={styles.moreDanger}
+                  disabled={!canWrite}
+                  data-testid="agent-uninstall"
+                  onClick={onUninstall}
+                >
+                  卸载专家包
+                </button>
+              ) : null}
               <button
                 type="button"
                 className={styles.moreDanger}
@@ -88,6 +101,9 @@ export function AgentCard({
         </StatusTag>
         <span className={styles.tag}>{agent.model || "默认模型"}</span>
         <span className={styles.tag}>{agent.tools.length} 工具</span>
+        {agent.market?.source === "expert-market" ? (
+          <span className={styles.tag}>专家市场</span>
+        ) : null}
       </div>
     </Card>
   );

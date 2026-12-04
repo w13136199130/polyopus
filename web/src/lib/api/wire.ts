@@ -603,6 +603,12 @@ export interface AgentRow {
   systemPrompt: string;
   draftSystemPrompt?: string;
   draftModel?: string;
+  market?: {
+    source?: string;
+    slug?: string;
+    packId?: string;
+    name?: string;
+  } | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -914,6 +920,27 @@ export interface SkillMarketEntry {
 
 export interface SkillMarketList {
   items: SkillMarketEntry[];
+}
+
+export interface ExpertMarketEntry {
+  slug: string;
+  name: string;
+  description: string;
+  scene: string;
+  emoji: string;
+  skillSlugs: string[];
+  skillCount: number;
+  content?: string;
+}
+
+export interface ExpertMarketList {
+  items: ExpertMarketEntry[];
+}
+
+export interface ExpertInstallResult {
+  agentId: string;
+  packId: string;
+  name: string;
 }
 
 export interface SkillDisplayLocale {

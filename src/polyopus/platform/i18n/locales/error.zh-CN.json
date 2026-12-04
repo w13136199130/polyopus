@@ -49,6 +49,8 @@
   "error.EMAIL_TAKEN": "邮箱占用",
   "error.ENV_INVALID": "环境变量格式错误",
   "error.ENV_KEY_TAKEN": "变量重复",
+  "error.EXPERT_MARKET_FAILED": "专家市场请求或专家包无效",
+  "error.EXPERT_MARKET_TIMEOUT": "专家市场请求超时",
   "error.EXPERT_TEMPLATE_NOT_FOUND": "模板不存在",
   "error.FORBIDDEN": "无权限",
   "error.GATE_FILTERED": "被 Gate 过滤（记录 disposition，不报错）",

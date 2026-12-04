@@ -87,6 +87,8 @@ import type {
   SkillDisplay,
   Personality,
   SkillMarketList,
+  ExpertMarketList,
+  ExpertInstallResult,
   WorkspaceTree,
   WorkspaceUpload,
 } from "../wire";
@@ -1034,6 +1036,29 @@ export const skillMarket = {
     )),
 };
 
+export const expertMarket = {
+  list: op("GET", "/expert-market", (query: string = "", scene: string = "") => {
+    const params = new URLSearchParams();
+    if (query.trim()) params.set("q", query.trim());
+    if (scene) params.set("scene", scene);
+    const qs = params.toString();
+    return apiFetch<ExpertMarketList>(`/expert-market${qs ? `?${qs}` : ""}`);
+  }),
+  importPack: op("POST", "/expert-market/{slug}/import", (slug: string) =>
+    apiFetch<SkillPack>(`/expert-market/${encodeURIComponent(slug)}/import`, {
+      method: "POST",
+    })),
+  install: op("POST", "/expert-market/{slug}/install", (slug: string) =>
+    apiFetch<ExpertInstallResult>(`/expert-market/${encodeURIComponent(slug)}/install`, {
+      method: "POST",
+    })),
+  uninstall: op("DELETE", "/expert-market/installations/{agent_id}", (agentId: string) =>
+    apiFetch<{ ok: boolean }>(
+      `/expert-market/installations/${encodeURIComponent(agentId)}`,
+      { method: "DELETE" },
+    )),
+};
+
 export const workspace = {
   docs: op("GET", "/workspace/docs", (scope: string = "user") =>
     apiFetch<WorkspaceDocList>(
@@ -1264,6 +1289,6 @@ export const ENDPOINT_GROUPS = [
   auth, threads, attentions, sources, channels, cronJobs, tickets, usage,
   users, roles, invites, notifications, agents, teams, tools, knowledge,
   connectors, plugins, settings, adminOps, models, workspace, memories, skills,
-  skillMarket,
+  skillMarket, expertMarket,
   adminModels, adminStorage, adminSecurity, adminOverview,
 ];

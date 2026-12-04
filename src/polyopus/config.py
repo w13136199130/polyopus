@@ -32,6 +32,9 @@ class Settings(BaseSettings):
     skill_market_origin: str = "https://api.skillhub.cn"
     skill_hub_timeout_seconds: float = 10.0
     skill_hub_download_timeout_seconds: float = 30.0
+    # Expert package catalog (Octop-compatible /api/market/experts).
+    expert_market_origin: str = "https://octop.cloud"
+    expert_market_timeout_seconds: float = 8.0
     # Optional local skill-market catalog; empty uses the bundled catalog.
     skill_market_dir: Path | None = None
     embedded_worker: bool = True

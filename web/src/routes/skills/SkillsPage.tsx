@@ -10,7 +10,9 @@ import {
   Loading,
   StatusTag,
   Tabs,
+  Toast,
   ViewToggle,
+  type ToastTone,
 } from "@/components/ui";
 import { PageShell } from "@/layouts/PageShell";
 import { useCan } from "@/lib/auth/permissions";
@@ -27,8 +29,10 @@ import {
   useCreateSkill,
   useDeletePack,
   useDeleteSkill,
+  useImportExpertMarket,
   useImportPack,
   useInstallMarketEntry,
+  useExpertMarket,
   usePackSkill,
   usePackSkills,
   usePolishSkill,
@@ -107,11 +111,43 @@ export function SkillsPage() {
   const [marketError, setMarketError] = useState<string | null>(null);
   const [installingId, setInstallingId] = useState<string | null>(null);
   const [marketOpen, setMarketOpen] = useState(false);
+  const [expertOpen, setExpertOpen] = useState(false);
+  const [expertSearch, setExpertSearch] = useState("");
+  const [expertImporting, setExpertImporting] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{
+    message: string;
+    tone: ToastTone;
+  } | null>(null);
   const [packMenu, setPackMenu] = useState<string | null>(null);
   const debouncedMarketSearch = useDebouncedValue(marketSearch, 300);
   const marketQuery = useSkillMarket(
     "recommended", debouncedMarketSearch, marketOpen,
   );
+  const debouncedExpertSearch = useDebouncedValue(expertSearch, 300);
+  const expertQuery = useExpertMarket(
+    debouncedExpertSearch, "", expertOpen,
+  );
+  const importExpert = useImportExpertMarket();
+
+  async function importExpertPackage(slug: string, name: string) {
+    setExpertImporting(slug);
+    try {
+      const pack = await importExpert.mutateAsync(slug);
+      setPackId(pack.packId);
+      setExpertOpen(false);
+      setNotice({
+        message: `已导入专家包「${name}」（${pack.skillCount} 个技能）`,
+        tone: "success",
+      });
+    } catch (cause) {
+      setNotice({
+        message: cause instanceof Error ? `导入失败：${cause.message}` : "导入失败",
+        tone: "error",
+      });
+    } finally {
+      setExpertImporting(null);
+    }
+  }
 
   async function installEntry(entry: SkillMarketEntry) {
     setInstallingId(entry.entryId);
@@ -408,6 +444,14 @@ export function SkillsPage() {
                 <Button
                   size="sm"
                   variant="outline"
+                  data-testid="expert-market-open"
+                  onClick={() => setExpertOpen(true)}
+                >
+                  专家市场
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
                   data-testid="pack-import"
                   loading={importMutation.isPending}
                   disabled={!canWrite}
@@ -464,6 +508,14 @@ export function SkillsPage() {
                   onClick={() => setMarketOpen(true)}
                 >
                   技能市场
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  data-testid="expert-market-open"
+                  onClick={() => setExpertOpen(true)}
+                >
+                  专家市场
                 </Button>
                 <input
                   ref={importInput}
@@ -1146,6 +1198,78 @@ export function SkillsPage() {
           )}
         </div>
       </Drawer>
+
+      <Drawer
+        open={expertOpen}
+        onOpenChange={setExpertOpen}
+        title="从专家市场导入"
+        description="选择专家包，下载其技能并创建为技能包；不会直接创建专家。"
+        width={760}
+      >
+        <div className={styles.form}>
+          <input
+            className={styles.marketSearch}
+            type="search"
+            placeholder="搜索专家包、描述或场景"
+            aria-label="搜索专家市场"
+            data-testid="expert-market-search"
+            value={expertSearch}
+            onChange={(event) => setExpertSearch(event.target.value)}
+          />
+          {expertQuery.isLoading ? (
+            <Loading label="正在连接专家市场…" />
+          ) : expertQuery.isError ? (
+            <ErrorState
+              message="专家市场加载失败"
+              onRetry={() => void expertQuery.refetch()}
+            />
+          ) : (expertQuery.data?.items ?? []).length === 0 ? (
+            <Empty
+              title={expertSearch ? "没有匹配的专家包" : "专家市场暂无可导入条目"}
+              hint={expertSearch ? "换个关键词试试。" : "稍后重试或检查专家市场连接。"}
+            />
+          ) : (
+            <div className={styles.marketGrid} data-testid="expert-market-grid">
+              {(expertQuery.data?.items ?? []).map((entry) => (
+                <article
+                  key={entry.slug}
+                  className={styles.marketCard}
+                  data-testid="expert-market-card"
+                >
+                  <div className={styles.marketHead}>
+                    <SkillIcon name={entry.name} emoji={entry.emoji} size={38} />
+                    <div className={styles.marketTitle}>
+                      <b>{entry.name}</b>
+                      <small>{entry.scene || "专家包"}</small>
+                    </div>
+                    <StatusTag tone="blue">专家包</StatusTag>
+                    <StatusTag tone="neutral">{entry.skillCount} 个技能</StatusTag>
+                  </div>
+                  <p>{entry.description || "暂无描述"}</p>
+                  <div className={styles.marketFoot}>
+                    <span>导入后可在技能包中编辑并装配到专家</span>
+                    <Button
+                      size="sm"
+                      data-testid="expert-market-import"
+                      loading={expertImporting === entry.slug}
+                      disabled={!canWrite}
+                      onClick={() => void importExpertPackage(entry.slug, entry.name)}
+                    >
+                      导入为技能包
+                    </Button>
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+        </div>
+      </Drawer>
+
+      <Toast
+        message={notice?.message ?? null}
+        tone={notice?.tone}
+        onClose={() => setNotice(null)}
+      />
 
     </PageShell>
   );

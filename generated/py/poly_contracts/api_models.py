@@ -295,6 +295,7 @@ class Agent(BaseModel):
     version: int
     model: str | None = None
     tools: list[str]
+    market: dict[str, Any] | None = None
     createdAt: datetime
     updatedAt: datetime
 
@@ -404,6 +405,27 @@ class SkillMarketEntry(BaseModel):
 class SkillMarketList(BaseModel):
     model_config = ConfigDict(extra="forbid")
     items: list[SkillMarketEntry]
+
+class ExpertMarketEntry(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    slug: str
+    name: str
+    description: str
+    scene: str
+    emoji: str
+    skillSlugs: list[str]
+    skillCount: int
+    content: str | None = None
+
+class ExpertMarketList(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    items: list[ExpertMarketEntry]
+
+class ExpertInstallResult(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    agentId: str
+    packId: str
+    name: str
 
 class SkillDisplayLocale(BaseModel):
     model_config = ConfigDict(extra="forbid")

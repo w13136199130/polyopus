@@ -9,18 +9,27 @@ import { useSearchParams } from "react-router";
 import {
   Button,
   Chip,
+  Dialog,
   Empty,
   ErrorState,
   FilterBar,
   Loading,
   Tabs,
+  Toast,
   ViewToggle,
+  type ToastTone,
 } from "@/components/ui";
 import { PageShell } from "@/layouts/PageShell";
 import { TeamPanel } from "@/features/teams/components/TeamPanel";
 import { useCan } from "@/lib/auth/permissions";
 import type { AgentRow } from "@/lib/api/wire";
 import { useAgents, useDeleteAgent, usePublishAgent } from "@/features/agents/api";
+import {
+  useExpertMarket,
+  useInstallExpertMarket,
+  useUninstallExpertMarket,
+} from "@/features/skills/api";
+import { useDebouncedValue } from "@/lib/useDebouncedValue";
 import { AgentCard } from "./AgentCard";
 import { AgentCreateDrawer } from "./AgentCreateDrawer";
 import { DialogDelete, DialogPublish } from "./AgentDialogs";
@@ -41,6 +50,8 @@ export function AgentsPage() {
   const canWrite = useCan("agent:write");
   const publishAgent = usePublishAgent();
   const deleteAgent = useDeleteAgent();
+  const installExpert = useInstallExpertMarket();
+  const uninstallExpert = useUninstallExpertMarket();
   const [params, setParams] = useSearchParams();
 
   const tabParam = params.get("tab");
@@ -52,6 +63,10 @@ export function AgentsPage() {
       : "all";
   const view: View = params.get("view") === "table" ? "table" : "card";
   const search = params.get("q") ?? "";
+
+  function showNotice(message: string, tone: ToastTone = "success") {
+    setNotice({ message, tone });
+  }
 
   function setParam(key: string, value: string, fallback: string) {
     setParams(
@@ -65,8 +80,17 @@ export function AgentsPage() {
     );
   }
 
-  const [notice, setNotice] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{
+    message: string;
+    tone: ToastTone;
+  } | null>(null);
+  const [expertSearch, setExpertSearch] = useState("");
+  const [expertInstalling, setExpertInstalling] = useState<string | null>(null);
+  const [pendingUninstall, setPendingUninstall] = useState<AgentRow | null>(null);
+  const debouncedExpertSearch = useDebouncedValue(expertSearch, 300);
+  const expertQuery = useExpertMarket(
+    debouncedExpertSearch, "", tab === "discover",
+  );
   const [createOpen, setCreateOpen] = useState(false);
   const [createTemplate, setCreateTemplate] = useState<string | null>(null);
   const [templateSearch, setTemplateSearch] = useState("");
@@ -134,12 +158,11 @@ export function AgentsPage() {
 
   async function confirmPublish() {
     if (!pendingPublish) return;
-    setError(null);
     try {
       const published = await publishAgent.mutateAsync(pendingPublish.agentId);
-      setNotice(`已发布 ${published.name} v${published.version}`);
+      showNotice(`已发布 ${published.name} v${published.version}`);
     } catch (err) {
-      setError(messageOf(err));
+      showNotice(messageOf(err), "error");
     } finally {
       setPendingPublish(null);
     }
@@ -147,15 +170,48 @@ export function AgentsPage() {
 
   async function confirmDelete() {
     if (!pendingDelete) return;
-    setError(null);
     try {
       await deleteAgent.mutateAsync(pendingDelete.agentId);
-      setNotice(`已删除 ${pendingDelete.name}`);
+      showNotice(`已删除 ${pendingDelete.name}`);
       if (editingId === pendingDelete.agentId) setEditingId(null);
     } catch (err) {
-      setError(messageOf(err));
+      showNotice(messageOf(err), "error");
     } finally {
       setPendingDelete(null);
+    }
+  }
+
+  async function installMarketExpert(slug: string, name: string) {
+    setExpertInstalling(slug);
+    try {
+      const installed = await installExpert.mutateAsync(slug);
+      showNotice(`已安装专家「${name}」`);
+      setParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          next.set("tab", "mine");
+          next.set("agent", installed.agentId);
+          return next;
+        },
+        { replace: true },
+      );
+    } catch (err) {
+      showNotice(messageOf(err), "error");
+    } finally {
+      setExpertInstalling(null);
+    }
+  }
+
+  async function confirmUninstall() {
+    if (!pendingUninstall) return;
+    try {
+      await uninstallExpert.mutateAsync(pendingUninstall.agentId);
+      showNotice(`已卸载 ${pendingUninstall.name}`);
+      if (editingId === pendingUninstall.agentId) setEditingId(null);
+    } catch (err) {
+      showNotice(messageOf(err), "error");
+    } finally {
+      setPendingUninstall(null);
     }
   }
 
@@ -182,8 +238,6 @@ export function AgentsPage() {
       }
     >
       <div className={styles.page}>
-        {notice ? <div className={styles.notice}>{notice}</div> : null}
-        {error ? <div className={styles.error}>{error}</div> : null}
 
         {tab === "mine" ? (
           <>
@@ -261,6 +315,9 @@ export function AgentsPage() {
                     onTest={() => openAgent(agent.agentId, "test")}
                     onPublish={() => setPendingPublish(agent)}
                     onDelete={() => setPendingDelete(agent)}
+                    onUninstall={agent.market?.source === "expert-market"
+                      ? () => setPendingUninstall(agent)
+                      : undefined}
                   />
                 ))}
               </div>
@@ -351,9 +408,90 @@ export function AgentsPage() {
                 ))}
               </div>
             )}
+
+            <section
+              className={styles.expertMarketSection}
+              data-testid="expert-market-section"
+            >
+              <div className={styles.expertMarketHead}>
+                <div>
+                  <b>专家市场</b>
+                  <span>安装后创建专家，并自动装配其技能包。</span>
+                </div>
+                <input
+                  className={styles.search}
+                  type="search"
+                  aria-label="搜索专家市场"
+                  placeholder="搜索专家或场景"
+                  data-testid="expert-market-search"
+                  value={expertSearch}
+                  onChange={(event) => setExpertSearch(event.target.value)}
+                />
+                <Button
+                  size="sm"
+                  variant="outline"
+                  loading={expertQuery.isFetching}
+                  onClick={() => void expertQuery.refetch()}
+                >
+                  刷新
+                </Button>
+              </div>
+              {expertQuery.isLoading ? (
+                <Loading label="加载专家市场…" />
+              ) : expertQuery.isError ? (
+                <ErrorState
+                  message="专家市场加载失败"
+                  onRetry={() => void expertQuery.refetch()}
+                />
+              ) : (expertQuery.data?.items ?? []).length === 0 ? (
+                <Empty
+                  title={expertSearch ? "没有匹配的专家包" : "专家市场暂无可安装条目"}
+                  hint={expertSearch ? "换个关键词试试。" : "稍后重试或检查专家市场连接。"}
+                />
+              ) : (
+                <div className={styles.templateGrid} data-testid="expert-market-grid">
+                  {(expertQuery.data?.items ?? []).map((entry) => (
+                    <article
+                      key={entry.slug}
+                      className={styles.templateCard}
+                      data-testid="expert-market-card"
+                    >
+                      <div className={styles.templateHead}>
+                        <span className={styles.templateEmoji}>
+                          {entry.emoji || "🧩"}
+                        </span>
+                        <div className={styles.templateTitle}>
+                          <b>{entry.name}</b>
+                          <small>{entry.scene || "专家包"}</small>
+                        </div>
+                      </div>
+                      <p>{entry.description || "暂无描述"}</p>
+                      <div className={styles.templateFoot}>
+                        <span>{entry.skillCount} 个技能</span>
+                        <Button
+                          size="sm"
+                          data-testid="expert-market-install"
+                          disabled={!canWrite}
+                          loading={expertInstalling === entry.slug}
+                          onClick={() => void installMarketExpert(entry.slug, entry.name)}
+                        >
+                          安装为专家
+                        </Button>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              )}
+            </section>
           </>
         ) : null}
       </div>
+
+      <Toast
+        message={notice?.message ?? null}
+        tone={notice?.tone}
+        onClose={() => setNotice(null)}
+      />
 
       <AgentCreateDrawer
         open={createOpen}
@@ -365,7 +503,7 @@ export function AgentsPage() {
         canWrite={canWrite}
         initialTemplateId={createTemplate}
         onCreated={(agent) => {
-          setNotice(`已创建草稿 ${agent.name}`);
+          showNotice(`已创建草稿 ${agent.name}`);
           if (createTemplate) setEditingId(agent.agentId);
           setCreateTemplate(null);
         }}
@@ -376,9 +514,41 @@ export function AgentsPage() {
         open={editing !== null}
         initialSection={editingSection}
         onOpenChange={(open) => { if (!open) setEditingId(null); }}
-        onNotice={setNotice}
-        onError={setError}
+        onNotice={(message) => showNotice(message)}
+        onError={(message) => showNotice(message, "error")}
       />
+
+      <Dialog
+        open={pendingUninstall !== null}
+        onOpenChange={(open) => { if (!open) setPendingUninstall(null); }}
+        title="卸载专家包"
+        description="会删除该专家以及安装时创建的技能包。"
+        width={420}
+        align="top"
+        footer={(
+          <>
+            <Button
+              variant="secondary"
+              onClick={() => setPendingUninstall(null)}
+            >
+              取消
+            </Button>
+            <Button
+              variant="danger"
+              loading={uninstallExpert.isPending}
+              data-testid="agent-uninstall-confirm"
+              onClick={() => void confirmUninstall()}
+            >
+              卸载
+            </Button>
+          </>
+        )}
+      >
+        <p>
+          卸载「{pendingUninstall?.name}」后，专家与其市场技能包都会被移除；
+          已产生的历史会话不受影响。
+        </p>
+      </Dialog>
 
       <DialogPublish
         agent={pendingPublish}

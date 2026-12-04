@@ -69,6 +69,25 @@ class Handler(BaseHTTPRequestHandler):
         if parsed.path.startswith("/api/v1/showcase/"):
             self._send(200, json.dumps({"skills": [ENTRY]}, ensure_ascii=False).encode(), "application/json")
             return
+        if parsed.path == "/api/market/experts":
+            item = {
+                "slug": "ops-expert",
+                "label": {"zh": "运维专家", "en": "Ops Expert"},
+                "description": {"zh": "负责线上排障与发布检查", "en": "Ops expert"},
+                "content": {"zh": "你是运维专家。", "en": "You are an ops expert."},
+                "scene": "ops",
+                "skill_slugs": [ENTRY["slug"]],
+                "skill_count": 1,
+            }
+            self._send(
+                200,
+                json.dumps({
+                    "success": True,
+                    "data": {"items": [item]},
+                }, ensure_ascii=False).encode(),
+                "application/json",
+            )
+            return
         if parsed.path == "/api/v1/download":
             slug = parse_qs(parsed.query).get("slug", [""])[0]
             if slug != ENTRY["slug"]:
