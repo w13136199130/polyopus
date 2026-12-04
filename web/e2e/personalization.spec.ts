@@ -92,6 +92,13 @@ test("personalization: memory create, correct, pause and delete", async ({ page 
     .toContainText("最短路径");
   await expect(skillDetail.getByTestId("skill-detail-toggle")).not.toBeChecked();
   await expect(skillDetail.getByTestId("skill-detail-close")).toBeInViewport();
+  const previewBox = await skillDetail.getByTestId("skill-detail-preview")
+    .boundingBox();
+  const closeBox = await skillDetail.getByTestId("skill-detail-close")
+    .boundingBox();
+  expect(previewBox).not.toBeNull();
+  expect(closeBox).not.toBeNull();
+  expect(closeBox!.y - (previewBox!.y + previewBox!.height)).toBeLessThan(72);
   await skillDetail.getByRole("tab", { name: "源码" }).click();
   await expect(skillDetail.getByTestId("skill-detail-source"))
     .toContainText("# 任务拆解");

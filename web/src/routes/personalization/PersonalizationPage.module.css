@@ -580,6 +580,7 @@
   flex-direction: column;
   gap: 10px;
   min-height: 0;
+  height: 100%;
 }
 
 .skillDetailHead {
@@ -616,8 +617,8 @@
 .skillDetailBar b { font-size: 12px; }
 
 .skillDetailPreview {
-  min-height: 240px;
-  max-height: 52vh;
+  flex: 1;
+  min-height: 180px;
   overflow: auto;
   padding: 12px 14px;
   border: 1px solid var(--line);
@@ -627,8 +628,8 @@
 
 .skillDetailSource {
   margin: 0;
-  min-height: 240px;
-  max-height: 52vh;
+  flex: 1;
+  min-height: 180px;
   overflow: auto;
   padding: 12px 14px;
   border: 1px solid var(--line);
