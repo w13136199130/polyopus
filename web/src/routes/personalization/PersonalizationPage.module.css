@@ -260,14 +260,20 @@
   border-radius: 10px;
   background: var(--surface);
   cursor: pointer;
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
 }
 
-.skillCard:hover,
+.skillCard:hover {
+  border-color: var(--primary-border);
+  box-shadow: var(--shadow-2);
+  transform: translateY(-1px);
+}
+
 .skillCard:focus-visible {
   border-color: var(--primary-border);
-  box-shadow: var(--shadow-1);
-  outline: none;
+  box-shadow: var(--shadow-2);
+  outline: 2px solid var(--primary-border);
+  outline-offset: 2px;
 }
 
 .skillCardHead {
