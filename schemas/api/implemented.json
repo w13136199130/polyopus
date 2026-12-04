@@ -1,5 +1,5 @@
 {
-  "count": 214,
+  "count": 216,
   "ops": [
     {
       "method": "DELETE",
@@ -348,6 +348,10 @@
     {
       "method": "GET",
       "path": "/api/v1/skills"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/skills/{skill_id}"
     },
     {
       "method": "GET",
@@ -852,6 +856,10 @@
     {
       "method": "PUT",
       "path": "/api/v1/skill-packs/{pack_id}/skills/{skill_id}"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/skills/{skill_id}/enabled"
     },
     {
       "method": "PUT",

@@ -561,3 +561,91 @@
   gap: 8px;
   padding-top: 4px;
 }
+
+.clickableCard {
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.clickableCard:hover,
+.clickableCard:focus-visible {
+  border-color: var(--primary);
+  background: var(--surface-2);
+  outline: none;
+}
+
+.skillDetail {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+}
+
+.skillDetailHead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.skillDetailHead div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.skillDetailHead b { font-size: 15px; }
+.skillDetailHead span { color: var(--text-4); font-size: 11px; }
+
+.skillDetailDesc {
+  margin: 0;
+  color: var(--text-3);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.skillDetailBar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+
+.skillDetailBar b { font-size: 12px; }
+
+.skillDetailPreview {
+  min-height: 240px;
+  max-height: 52vh;
+  overflow: auto;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface);
+}
+
+.skillDetailSource {
+  margin: 0;
+  min-height: 240px;
+  max-height: 52vh;
+  overflow: auto;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
+
+.skillDetailFoot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 6px;
+}
+
+.builtinOff { opacity: 0.68; }

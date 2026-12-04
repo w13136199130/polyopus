@@ -937,6 +937,7 @@ export interface Skill {
   updatedAt: number;
   path: string;
   builtin?: boolean;
+  enabled?: boolean;
   content?: string;
 }
 

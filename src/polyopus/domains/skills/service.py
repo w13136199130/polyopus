@@ -367,6 +367,60 @@ def all_skills(
     return result
 
 
+BUILTIN_DISABLED_KEY = "builtinSkillsDisabled"
+
+
+def _disabled_path(workspace_root: Path, tenant_id: str) -> Path:
+    return agent_workspace.tenant_dir(
+        workspace_root, tenant_id=tenant_id,
+    ) / "skill-settings.json"
+
+
+def disabled_builtin_skills(
+    workspace_root: Path, tenant_id: str,
+) -> set[str]:
+    data = _read_json(_disabled_path(workspace_root, tenant_id))
+    values = data.get(BUILTIN_DISABLED_KEY)
+    return {str(value) for value in values} if isinstance(values, list) else set()
+
+
+def set_builtin_enabled(
+    workspace_root: Path, *, tenant_id: str, skill_id: str,
+    enabled: bool,
+) -> bool:
+    if builtin.read_builtin_skill(skill_id) is None:
+        raise AppError("NOT_FOUND", details={"skillId": skill_id})
+    path = _disabled_path(workspace_root, tenant_id)
+    data = _read_json(path)
+    disabled = disabled_builtin_skills(workspace_root, tenant_id)
+    if enabled:
+        disabled.discard(skill_id)
+    else:
+        disabled.add(skill_id)
+    data[BUILTIN_DISABLED_KEY] = sorted(disabled)
+    _write_json(path, data)
+    return enabled
+
+
+def get_any_skill(
+    workspace_root: Path, *, tenant_id: str, skill_id: str,
+) -> dict[str, Any]:
+    """Read a catalog skill (pack or bundled builtin) with its content."""
+    skill = all_skills(workspace_root, tenant_id=tenant_id).get(skill_id)
+    if skill is None:
+        raise AppError("NOT_FOUND", details={"skillId": skill_id})
+    if skill.get("builtin"):
+        loaded = builtin.read_builtin_skill(skill_id)
+        if loaded is None:
+            raise AppError("NOT_FOUND", details={"skillId": skill_id})
+        content, _ = loaded
+        return {**skill, "content": content}
+    return get_skill(
+        workspace_root, tenant_id=tenant_id,
+        pack_id=str(skill["packId"]), skill_id=skill_id,
+    )
+
+
 def read_bindings(
     conn: sqlite3.Connection, *, tenant_id: str, agent_id: str,
     workspace_root: Path | None,
@@ -402,6 +456,7 @@ def agent_bindings(
     if workspace_root is None:
         return []
     library = all_skills(workspace_root, tenant_id=tenant_id)
+    disabled = disabled_builtin_skills(workspace_root, tenant_id)
     items = []
     for skill_id in read_bindings(
         conn, tenant_id=tenant_id, agent_id=agent_id,
@@ -409,7 +464,12 @@ def agent_bindings(
     ):
         skill = library.get(skill_id)
         if skill:
-            items.append({**skill, "enabled": True})
+            items.append({
+                **skill,
+                "enabled": not (
+                    skill.get("builtin") and skill_id in disabled
+                ),
+            })
     return items
 
 
@@ -436,8 +496,15 @@ def set_agent_bindings(
         conn, tenant_id=tenant_id, agent_id=agent_id, name=BINDINGS_FILE,
         content=payload, by=by, workspace_root=workspace_root,
     )
+    disabled = disabled_builtin_skills(workspace_root, tenant_id)
     return [
-        {**library[skill_id], "enabled": True} for skill_id in clean
+        {
+            **library[skill_id],
+            "enabled": not (
+                library[skill_id].get("builtin") and skill_id in disabled
+            ),
+        }
+        for skill_id in clean
     ]
 
 
@@ -449,6 +516,7 @@ def binding_files(
     if workspace_root is None:
         return {}
     library = all_skills(workspace_root, tenant_id=tenant_id)
+    disabled = disabled_builtin_skills(workspace_root, tenant_id)
     files: dict[str, str] = {}
     for skill_id in read_bindings(
         conn, tenant_id=tenant_id, agent_id=agent_id,
@@ -456,6 +524,8 @@ def binding_files(
     ):
         skill = library.get(skill_id)
         if not skill:
+            continue
+        if skill.get("builtin") and skill_id in disabled:
             continue
         if skill.get("builtin"):
             loaded = builtin.read_builtin_skill(skill_id)

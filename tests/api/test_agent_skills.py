@@ -69,6 +69,9 @@ def test_pack_and_skill_crud(client: TestClient) -> None:
     assert created.status_code == 201, created.text
     skill_id = created.json()["skillId"]
     assert created.json()["path"] == "/skills/查询天气/SKILL.md"
+    detail = client.get(f"/api/v1/skills/{skill_id}")
+    assert detail.status_code == 200
+    assert "查询天气" in detail.json()["content"]
 
     listing = client.get(f"/api/v1/skill-packs/{pack_id}/skills")
     assert listing.json()["items"][0]["name"] == "查询天气"
@@ -369,6 +372,10 @@ def test_builtin_skills_can_be_assembled_and_snapshotted(
     builtin = next(item for item in catalog if item["skillId"] == "bi_planning")
     assert builtin["builtin"] is True
     assert builtin["packName"] == "内置技能"
+    builtin_detail = client.get("/api/v1/skills/bi_planning")
+    assert builtin_detail.status_code == 200
+    assert builtin_detail.json()["builtin"] is True
+    assert "# 任务拆解" in builtin_detail.json()["content"]
 
     agent = client.post("/api/v1/agents", json={"name": "内置技能专家"}).json()
     agent_id = agent["agentId"]
@@ -392,3 +399,39 @@ def test_builtin_skills_can_be_assembled_and_snapshotted(
             workspace_root=tmp_path / "workspace",
         )
     assert "任务拆解" in ctx.system_prompt
+
+
+def test_builtin_skill_can_be_disabled_and_stops_injection(
+    client: TestClient, tmp_path: Path,
+) -> None:
+    login(client)
+    disabled = client.put(
+        "/api/v1/skills/bi_planning/enabled", json={"enabled": False},
+    )
+    assert disabled.status_code == 200, disabled.text
+    assert disabled.json() == {"skillId": "bi_planning", "enabled": False}
+    catalog = {
+        item["skillId"]: item
+        for item in client.get("/api/v1/skills").json()["items"]
+    }
+    assert catalog["bi_planning"]["enabled"] is False
+    assert client.get(
+        "/api/v1/skills/bi_planning"
+    ).json()["enabled"] is False
+
+    agent = client.post("/api/v1/agents", json={"name": "停用技能专家"}).json()
+    agent_id = agent["agentId"]
+    assert client.put(
+        f"/api/v1/agents/{agent_id}/skills",
+        json={"skillIds": ["bi_planning"]},
+    ).status_code == 200
+    assert client.post(f"/api/v1/agents/{agent_id}/publish").status_code == 200
+    snapshot = client.get(f"/api/v1/agents/{agent_id}/versions/1").json()
+    assert "skills/bi_planning/SKILL.md" not in snapshot["files"]
+
+    assert client.put(
+        "/api/v1/skills/bi_planning/enabled", json={"enabled": True},
+    ).json()["enabled"] is True
+    assert client.post(f"/api/v1/agents/{agent_id}/publish").status_code == 200
+    snapshot = client.get(f"/api/v1/agents/{agent_id}/versions/2").json()
+    assert "skills/bi_planning/SKILL.md" in snapshot["files"]

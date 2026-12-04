@@ -248,6 +248,7 @@ MODELS: tuple[Model, ...] = (
         f("metadata", "json", required=False),
         f("updatedAt", "ts"),
         f("path", "str"), f("builtin", "bool", required=False),
+        f("enabled", "bool", required=False),
         f("content", "str", required=False),
     )),
     Model("SkillList", (f("items", "arr:obj:Skill"),)),
@@ -269,6 +270,8 @@ MODELS: tuple[Model, ...] = (
         f("locale", "enum:zh|en"),
     )),
     Model("SkillPolishResult", (f("text", "str"),)),
+    Model("SkillEnabledRequest", (f("enabled", "bool"),)),
+    Model("SkillEnabledResult", (f("skillId", "str"), f("enabled", "bool"))),
     Model("AgentSkillBinding", (
         f("skillId", "str"), f("packId", "str"), f("packName", "str"),
         f("name", "str"), f("description", "str"), f("emoji", "str"),
@@ -1088,6 +1091,13 @@ OPS: tuple[Op, ...] = (
                Param("name", "path", "str", required=True)), body="AgentFileRename"),
     Op("GET", "/skills", "listSkills", "List all skills in the tenant",
        "skills", "SkillList"),
+    Op("GET", "/skills/{skillId}", "getCatalogSkill", "Read a catalog skill",
+       "skills", "Skill",
+       params=(Param("skillId", "path", "str", required=True),)),
+    Op("PUT", "/skills/{skillId}/enabled", "setCatalogSkillEnabled",
+       "Enable/disable a built-in skill", "skills", "SkillEnabledResult",
+       body="SkillEnabledRequest",
+       params=(Param("skillId", "path", "str", required=True),)),
     Op("GET", "/skill-market", "listSkillMarket", "List local skill-market entries",
        "skills", "SkillMarketList"),
     Op("POST", "/skill-market/{entryId}/install", "installSkillMarketEntry",
@@ -1774,7 +1784,7 @@ def assert_valid_name(name: str, where: str) -> None:
 
 
 def validate_spec() -> None:
-    assert len(MODELS) == 276, len(MODELS)
+    assert len(MODELS) == 278, len(MODELS)
     names = {m.name for m in MODELS}
     for m in MODELS:
         assert_valid_name(m.name, "model name")

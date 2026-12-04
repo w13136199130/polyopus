@@ -412,6 +412,7 @@ export interface Skill {
   updatedAt: string;
   path: string;
   builtin?: boolean;
+  enabled?: boolean;
   content?: string;
 }
 
@@ -445,6 +446,15 @@ export interface SkillPolishRequest {
 
 export interface SkillPolishResult {
   text: string;
+}
+
+export interface SkillEnabledRequest {
+  enabled: boolean;
+}
+
+export interface SkillEnabledResult {
+  skillId: string;
+  enabled: boolean;
 }
 
 export interface AgentSkillBinding {

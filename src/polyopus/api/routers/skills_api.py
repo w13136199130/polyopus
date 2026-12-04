@@ -318,10 +318,14 @@ def list_all_skills(
     request: Request,
     user: User = Depends(require_permission("agent:read")),
 ) -> dict[str, object]:
-    items = service.all_skills(
+    items = list(service.all_skills(
         request.app.state.settings.workspace_dir, tenant_id=user.tenant_id,
-    )
-    return {"items": list(items.values())}
+    ).values())
+    disabled = service.disabled_builtin_skills(request.app.state.settings.workspace_dir, user.tenant_id)
+    for item in items:
+        if item.get("builtin"):
+            item["enabled"] = str(item["skillId"]) not in disabled
+    return {"items": items}
 
 
 @market_router.get("")
@@ -345,3 +349,38 @@ def install_market_entry(
         tenant_id=user.tenant_id, entry_id=entry_id,
         owner_id=user.user_id, owner_name=user.display_name or user.username,
     )
+
+
+@catalog_router.get("/{skill_id}")
+def get_catalog_skill(
+    skill_id: str,
+    request: Request,
+    user: User = Depends(require_permission("agent:read")),
+) -> dict[str, object]:
+    skill = service.get_any_skill(
+        request.app.state.settings.workspace_dir, tenant_id=user.tenant_id,
+        skill_id=skill_id,
+    )
+    if skill.get("builtin"):
+        skill["enabled"] = skill_id not in service.disabled_builtin_skills(
+            request.app.state.settings.workspace_dir, user.tenant_id,
+        )
+    return skill
+
+
+class SkillEnabledBody(BaseModel):
+    enabled: bool
+
+
+@catalog_router.put("/{skill_id}/enabled")
+def set_skill_enabled(
+    skill_id: str,
+    body: SkillEnabledBody,
+    request: Request,
+    user: User = Depends(require_permission("agent:write")),
+) -> dict[str, object]:
+    enabled = service.set_builtin_enabled(
+        request.app.state.settings.workspace_dir,
+        tenant_id=user.tenant_id, skill_id=skill_id, enabled=body.enabled,
+    )
+    return {"skillId": skill_id, "enabled": enabled}

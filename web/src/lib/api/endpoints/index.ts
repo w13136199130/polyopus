@@ -948,6 +948,14 @@ export const models = {
 /** Read-only workspace viewer behind the chat Dock (文件/工作区 tabs). */
 export const skills = {
   list: op("GET", "/skills", () => apiFetch<SkillList>("/skills")),
+  getById: op("GET", "/skills/{skill_id}", (skillId: string) =>
+    apiFetch<Skill>(`/skills/${encodeURIComponent(skillId)}`)),
+  setEnabled: op("PUT", "/skills/{skill_id}/enabled", (
+    skillId: string, enabled: boolean,
+  ) => apiFetch<{ skillId: string; enabled: boolean }>(
+    `/skills/${encodeURIComponent(skillId)}/enabled`,
+    { method: "PUT", body: JSON.stringify({ enabled }) },
+  )),
   listPacks: op("GET", "/skill-packs", () => apiFetch<SkillPackList>("/skill-packs")),
   createPack: op("POST", "/skill-packs", (body: {
     name: string; description?: string; shared?: boolean;

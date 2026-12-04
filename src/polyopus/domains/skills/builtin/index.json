@@ -35,6 +35,42 @@
       "name": "长文摘要",
       "description": "把长材料压成结论、依据和待办三部分。",
       "emoji": "📄"
+    },
+    {
+      "id": "bi_meeting01",
+      "name": "会议纪要",
+      "description": "把讨论整理成决策、行动项和未决问题，不写流水账。",
+      "emoji": "📝"
+    },
+    {
+      "id": "bi_weekly001",
+      "name": "周报生成",
+      "description": "把零散工作整理成结果、进展、风险和下周计划。",
+      "emoji": "📊"
+    },
+    {
+      "id": "bi_research1",
+      "name": "竞品调研",
+      "description": "围绕明确问题比较竞品事实，输出差异、机会和不确定性。",
+      "emoji": "🔍"
+    },
+    {
+      "id": "bi_datacheck",
+      "name": "数据检查",
+      "description": "在分析前检查完整性、口径和异常，先报告问题再下结论。",
+      "emoji": "🧮"
+    },
+    {
+      "id": "bi_sqlquery1",
+      "name": "SQL 查询",
+      "description": "把业务问题翻译成可读、可验证、只读优先的 SQL。",
+      "emoji": "🗄️"
+    },
+    {
+      "id": "bi_email0001",
+      "name": "邮件撰写",
+      "description": "按收件人和目的组织邮件：主题明确、结论前置、行动项具体。",
+      "emoji": "✉️"
     }
   ]
 }

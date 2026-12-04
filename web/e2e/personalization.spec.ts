@@ -74,8 +74,29 @@ test("personalization: memory create, correct, pause and delete", async ({ page 
 
   // Skills has its own Octop-style sub-tabs; packs opens the market drawer.
   await page.getByTestId("personal-skills-tab-builtin").click();
-  await expect(page.getByTestId("builtin-skill-card")
-    .filter({ hasText: "任务拆解" })).toBeVisible();
+  const builtinCard = page.getByTestId("builtin-skill-card")
+    .filter({ hasText: "任务拆解" });
+  await expect(builtinCard).toBeVisible();
+  const builtinToggle = page.getByTestId("builtin-toggle-bi_planning");
+  if (await builtinToggle.isChecked()) {
+    await builtinToggle.click();
+  }
+  await expect(page.getByText("已停用内置技能")).toBeVisible();
+  await expect(builtinCard).toContainText("已停用");
+  await builtinCard.click();
+  const skillDetail = page.getByRole("dialog", { name: "技能详情" });
+  await expect(skillDetail).toContainText("内置技能 · 内容只读");
+  await expect(skillDetail.getByTestId("skill-detail-preview"))
+    .toContainText("任务拆解");
+  await expect(skillDetail.getByTestId("skill-detail-preview"))
+    .toContainText("最短路径");
+  await expect(skillDetail.getByTestId("skill-detail-toggle")).not.toBeChecked();
+  await skillDetail.getByRole("tab", { name: "源码" }).click();
+  await expect(skillDetail.getByTestId("skill-detail-source"))
+    .toContainText("# 任务拆解");
+  await skillDetail.getByTestId("skill-detail-close").click();
+  await page.getByTestId("builtin-toggle-bi_planning").click();
+  await expect(page.getByText("已启用内置技能")).toBeVisible();
 
   await page.getByTestId("personal-skills-tab-market").click();
   await expect(page.getByTestId("personal-market-category-recommended")).toBeVisible();

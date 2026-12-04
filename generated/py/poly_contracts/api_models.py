@@ -427,6 +427,7 @@ class Skill(BaseModel):
     updatedAt: datetime
     path: str
     builtin: bool | None = None
+    enabled: bool | None = None
     content: str | None = None
 
 class SkillList(BaseModel):
@@ -460,6 +461,15 @@ class SkillPolishRequest(BaseModel):
 class SkillPolishResult(BaseModel):
     model_config = ConfigDict(extra="forbid")
     text: str
+
+class SkillEnabledRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    enabled: bool
+
+class SkillEnabledResult(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    skillId: str
+    enabled: bool
 
 class AgentSkillBinding(BaseModel):
     model_config = ConfigDict(extra="forbid")

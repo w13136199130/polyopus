@@ -3,15 +3,18 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
 import {
-  Button, Drawer, Empty, ErrorState, Loading, StatusTag, Tabs,
+  Button, Drawer, Empty, ErrorState, Loading, StatusTag, Switch, Tabs,
 } from "@/components/ui";
 import type { SkillMarketEntry } from "@/lib/api/wire";
 import {
+  useCatalogSkill,
   useInstallMarketEntry,
+  useSetCatalogSkillEnabled,
   useSkillCatalog,
   useSkillMarket,
   useSkillPacks,
 } from "@/features/skills/api";
+import { MarkdownView } from "@/components/markdown/MarkdownView";
 import { SkillIcon } from "@/features/skills/SkillIcon";
 import {
   skillDisplayDescription, skillDisplayName,
@@ -40,6 +43,7 @@ export function SkillsPanel() {
   const packsQuery = useSkillPacks();
   const marketQuery = useSkillMarket();
   const installMutation = useInstallMarketEntry();
+  const setEnabled = useSetCatalogSkillEnabled();
   const [sub, setSub] = useState<SkillSub>("installed");
   const [marketCategory, setMarketCategory] =
     useState<MarketCategory>("recommended");
@@ -50,6 +54,16 @@ export function SkillsPanel() {
   const [marketOpen, setMarketOpen] = useState(false);
   const [installing, setInstalling] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [viewingId, setViewingId] = useState<string | null>(null);
+  const [viewTab, setViewTab] = useState<"preview" | "source">("preview");
+  const detailQuery = useCatalogSkill(viewingId);
+
+  function toggleBuiltin(skillId: string, enabled: boolean) {
+    setNotice(null);
+    setEnabled.mutate({ skillId, enabled }, {
+      onSuccess: () => setNotice(enabled ? "已启用内置技能" : "已停用内置技能"),
+    });
+  }
 
   const skills = useMemo(() => catalogQuery.data?.items ?? [], [catalogQuery.data]);
   const packs = packsQuery.data?.items ?? [];
@@ -206,7 +220,23 @@ export function SkillsPanel() {
           ) : (
             <div className={styles.cards}>
               {visibleSkills.map((skill) => (
-                <article key={skill.skillId} className={styles.miniCard}>
+                <article
+                  key={skill.skillId}
+                  className={`${styles.miniCard} ${styles.clickableCard}`}
+                  data-testid="installed-skill-card"
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => {
+                    setViewingId(skill.skillId);
+                    setViewTab("preview");
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" || event.key === " ") {
+                      setViewingId(skill.skillId);
+                      setViewTab("preview");
+                    }
+                  }}
+                >
                   <div className={styles.miniHead}>
                     <SkillIcon
                       name={skillDisplayName(skill)}
@@ -238,7 +268,7 @@ export function SkillsPanel() {
               onChange={(event) => setQuery(event.target.value)}
             />
             <span className={styles.spacer} />
-            <span>共 {builtinSkills.length} 个内置技能 · 只读</span>
+            <span>共 {builtinSkills.length} 个内置技能 · 内容只读</span>
           </div>
           {visibleBuiltin.length === 0 ? (
             <Empty
@@ -250,8 +280,22 @@ export function SkillsPanel() {
               {visibleBuiltin.map((skill) => (
                 <article
                   key={skill.skillId}
-                  className={styles.miniCard}
+                  className={`${styles.miniCard} ${styles.clickableCard} ${
+                    skill.enabled === false ? styles.builtinOff : ""
+                  }`}
                   data-testid="builtin-skill-card"
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => {
+                    setViewingId(skill.skillId);
+                    setViewTab("preview");
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" || event.key === " ") {
+                      setViewingId(skill.skillId);
+                      setViewTab("preview");
+                    }
+                  }}
                 >
                   <div className={styles.miniHead}>
                     <SkillIcon
@@ -261,8 +305,23 @@ export function SkillsPanel() {
                     />
                     <b>{skillDisplayName(skill)}</b>
                     <StatusTag tone="neutral">内置</StatusTag>
+                    <span
+                      className={styles.spacer}
+                      onClick={(event) => event.stopPropagation()}
+                    >
+                      <Switch
+                        checked={skill.enabled !== false}
+                        label={`启用 ${skillDisplayName(skill)}`}
+                        testId={`builtin-toggle-${skill.skillId}`}
+                        onChange={(next) => toggleBuiltin(skill.skillId, next)}
+                      />
+                    </span>
                   </div>
-                  <span className={styles.miniMeta}>只读 · 可装配到专家</span>
+                  <span className={styles.miniMeta}>
+                    {skill.enabled === false
+                      ? "已停用 · 不参与装配注入"
+                      : "内容只读 · 可启停、可装配"}
+                  </span>
                   <p className={styles.miniDesc}>
                     {skillDisplayDescription(skill) || "暂无描述"}
                   </p>
@@ -383,6 +442,98 @@ export function SkillsPanel() {
           )}
         </>
       ) : null}
+
+      <Drawer
+        open={viewingId !== null}
+        onOpenChange={(open) => {
+          if (!open) setViewingId(null);
+        }}
+        title="技能详情"
+        description={detailQuery.data?.path}
+        width={620}
+      >
+        {detailQuery.isLoading ? (
+          <Loading label="读取技能…" />
+        ) : detailQuery.isError ? (
+          <ErrorState
+            message="技能详情加载失败"
+            onRetry={() => void detailQuery.refetch()}
+          />
+        ) : detailQuery.data ? (
+          <div className={styles.skillDetail}>
+            <div className={styles.skillDetailHead}>
+              <SkillIcon
+                name={skillDisplayName(detailQuery.data)}
+                emoji={detailQuery.data.emoji}
+                size={44}
+              />
+              <div>
+                <b>{skillDisplayName(detailQuery.data)}</b>
+                <span>
+                  {detailQuery.data.builtin
+                    ? "内置技能 · 内容只读"
+                    : `来源：${detailQuery.data.packName}`}
+                </span>
+              </div>
+              <span className={styles.spacer} />
+              {detailQuery.data.builtin ? (
+                <Switch
+                  checked={detailQuery.data.enabled !== false}
+                  label="启用内置技能"
+                  testId="skill-detail-toggle"
+                  onChange={(next) =>
+                    toggleBuiltin(detailQuery.data!.skillId, next)}
+                />
+              ) : null}
+              <StatusTag tone="neutral">
+                {detailQuery.data.builtin ? "内置" : "技能包"}
+              </StatusTag>
+            </div>
+            <p className={styles.skillDetailDesc}>
+              {skillDisplayDescription(detailQuery.data) || "暂无描述"}
+            </p>
+            <div className={styles.skillDetailBar}>
+              <b>SKILL.md</b>
+              <span className={styles.spacer} />
+              <Tabs
+                ariaLabel="技能详情视图"
+                variant="segmented"
+                value={viewTab}
+                onChange={(next) => setViewTab(next as "preview" | "source")}
+                items={[
+                  { key: "preview", label: "预览" },
+                  { key: "source", label: "源码" },
+                ]}
+              />
+            </div>
+            {viewTab === "preview" ? (
+              <div className={styles.skillDetailPreview} data-testid="skill-detail-preview">
+                <MarkdownView content={detailQuery.data.content ?? ""} />
+              </div>
+            ) : (
+              <pre className={styles.skillDetailSource} data-testid="skill-detail-source">
+                {detailQuery.data.content ?? ""}
+              </pre>
+            )}
+            <div className={styles.skillDetailFoot}>
+              {!detailQuery.data.builtin ? (
+                <Link to="/skills">
+                  <Button size="sm" variant="outline">打开技能库</Button>
+                </Link>
+              ) : null}
+              <span className={styles.spacer} />
+              <Button
+                size="sm"
+                variant="secondary"
+                data-testid="skill-detail-close"
+                onClick={() => setViewingId(null)}
+              >
+                关闭
+              </Button>
+            </div>
+          </div>
+        ) : null}
+      </Drawer>
 
       <Drawer
         open={marketOpen}

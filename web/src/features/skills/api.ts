@@ -11,6 +11,7 @@ export const skillKeys = {
   packSkills: (packId: string) => ["pack-skills", packId] as const,
   skill: (packId: string, skillId: string) =>
     ["pack-skill", packId, skillId] as const,
+  catalogSkill: (skillId: string) => ["catalog-skill", skillId] as const,
   agent: (agentId: string) => ["agent-skills", agentId] as const,
 };
 
@@ -42,6 +43,29 @@ export function usePackSkills(packId: string | null) {
     queryKey: skillKeys.packSkills(packId ?? "none"),
     queryFn: () => skills.listPackSkills(packId as string),
     enabled: packId !== null,
+  });
+}
+
+export function useSetCatalogSkillEnabled() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { skillId: string; enabled: boolean }) =>
+      skills.setEnabled(input.skillId, input.enabled),
+    onSuccess: (_data, input) => {
+      void client.invalidateQueries({ queryKey: skillKeys.catalog });
+      void client.invalidateQueries({
+        queryKey: skillKeys.catalogSkill(input.skillId),
+      });
+      void client.invalidateQueries({ queryKey: ["agent-skills"] });
+    },
+  });
+}
+
+export function useCatalogSkill(skillId: string | null) {
+  return useQuery({
+    queryKey: skillKeys.catalogSkill(skillId ?? "none"),
+    queryFn: () => skills.getById(skillId as string),
+    enabled: skillId !== null,
   });
 }
 
