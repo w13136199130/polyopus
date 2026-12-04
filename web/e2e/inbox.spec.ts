@@ -78,19 +78,22 @@ test("inbox: batch approve two same-class approvals", async ({ page }) => {
   }, { timeout: 25_000 }).toBeGreaterThanOrEqual(2);
 
   await page.goto("/inbox");
-  const checks = page.getByTestId("inbox-select");
-  await expect(checks.first()).toBeVisible({ timeout: 15_000 });
-  const count = await checks.count();
-  expect(count).toBeGreaterThanOrEqual(2);
-  await checks.nth(0).check();
-  await checks.nth(1).check();
+  const rowA = page.getByTestId("ticket-row")
+    .filter({ hasText: `批量审批 A ${stamp}` });
+  const rowB = page.getByTestId("ticket-row")
+    .filter({ hasText: `批量审批 B ${stamp}` });
+  await expect(rowA.getByTestId("inbox-select")).toBeVisible({ timeout: 15_000 });
+  await expect(rowB.getByTestId("inbox-select")).toBeVisible({ timeout: 15_000 });
+  await rowA.getByTestId("inbox-select").check();
+  await rowB.getByTestId("inbox-select").check();
   await expect(page.getByTestId("inbox-batch-approve")).toBeVisible();
   await page.getByTestId("inbox-batch-approve").click();
   const confirm = page.getByRole("dialog", { name: "批量批准审批" });
   await expect(confirm).toBeVisible();
   await confirm.getByTestId("inbox-batch-confirm").click();
   await expect(page.getByText(/已批准 [0-9]+ 项审批/)).toBeVisible({ timeout: 20_000 });
-  await expect(page.getByTestId("inbox-select")).toHaveCount(0, { timeout: 20_000 });
+  await expect(rowA.getByTestId("inbox-select")).toHaveCount(0, { timeout: 20_000 });
+  await expect(rowB.getByTestId("inbox-select")).toHaveCount(0, { timeout: 20_000 });
 });
 
 test("inbox: mark read and snooze an approval", async ({ page }) => {

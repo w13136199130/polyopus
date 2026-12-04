@@ -23,10 +23,13 @@ export function useSkillCatalog() {
   return useQuery({ queryKey: skillKeys.catalog, queryFn: () => skills.list() });
 }
 
-export function useSkillMarket() {
+export function useSkillMarket(
+  category = "", query = "", enabled = true,
+) {
   return useQuery({
-    queryKey: skillKeys.market,
-    queryFn: () => skillMarket.list(),
+    queryKey: [...skillKeys.market, category, query.trim()],
+    queryFn: () => skillMarket.list(category, query),
+    enabled,
   });
 }
 

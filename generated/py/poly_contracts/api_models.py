@@ -399,6 +399,7 @@ class SkillMarketEntry(BaseModel):
     publishedAt: str
     skills: list[str]
     skillCount: int
+    source: Literal["local", "hub"] | None = None
 
 class SkillMarketList(BaseModel):
     model_config = ConfigDict(extra="forbid")

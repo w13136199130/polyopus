@@ -909,6 +909,7 @@ export interface SkillMarketEntry {
   publishedAt: string;
   skills: string[];
   skillCount: number;
+  source?: "local" | "hub";
 }
 
 export interface SkillMarketList {

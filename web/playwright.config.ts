@@ -44,7 +44,17 @@ export default defineConfig({
         POLY_MODEL_BASE_URL: "",
         POLY_MODEL_API_KEY: "",
         POLY_MODEL_NAME: "",
+        POLY_SKILL_MARKET_MODE: "hub",
+        POLY_SKILL_MARKET_ORIGIN: "http://127.0.0.1:8902",
+        POLY_SKILL_HUB_TIMEOUT_SECONDS: "5",
       },
+    },
+    {
+      command: "uv run --no-sync python web/e2e/mock_market.py",
+      url: "http://127.0.0.1:8902/api/v1/showcase/recommended",
+      cwd: "..",
+      reuseExistingServer: !process.env.CI,
+      timeout: 30_000,
     },
     {
       command: "pnpm preview --port 4177 --strictPort",

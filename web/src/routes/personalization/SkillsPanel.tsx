@@ -17,6 +17,7 @@ import {
   useSkillPacks,
 } from "@/features/skills/api";
 import { MarkdownView } from "@/components/markdown/MarkdownView";
+import { useDebouncedValue } from "@/lib/useDebouncedValue";
 import icons from "@/layouts/icons";
 import { SkillIcon } from "@/features/skills/SkillIcon";
 import {
@@ -150,7 +151,6 @@ function SkillCard({
 export function SkillsPanel() {
   const catalogQuery = useSkillCatalog();
   const packsQuery = useSkillPacks();
-  const marketQuery = useSkillMarket();
   const installMutation = useInstallMarketEntry();
   const setEnabled = useSetCatalogSkillEnabled();
   const deleteSkill = useDeletePackSkill();
@@ -161,6 +161,10 @@ export function SkillsPanel() {
     ([key]) => key === marketCategory,
   );
   const [query, setQuery] = useState("");
+  const debouncedQuery = useDebouncedValue(query, 300);
+  const marketQuery = useSkillMarket(
+    marketCategory, debouncedQuery, sub === "market",
+  );
   const [marketOpen, setMarketOpen] = useState(false);
   const [installing, setInstalling] = useState<string | null>(null);
   const [notice, setNotice] = useState<{
@@ -232,25 +236,7 @@ export function SkillsPanel() {
     )),
     [builtinSkills, needle],
   );
-  const visibleMarket = useMemo(() => {
-    const searched = market.filter((entry) => (
-      !needle
-      || `${entry.name} ${entry.description} ${entry.tags.join(" ")}`
-        .toLowerCase().includes(needle)
-    ));
-    if (marketCategory === "trending") {
-      return searched.filter((entry) => entry.trending);
-    }
-    if (marketCategory === "downloads") {
-      return searched.filter((entry) => entry.downloads > 0)
-        .sort((left, right) => right.downloads - left.downloads);
-    }
-    if (marketCategory === "newest") {
-      return [...searched].sort((left, right) =>
-        right.publishedAt.localeCompare(left.publishedAt));
-    }
-    return searched.filter((entry) => entry.featured);
-  }, [market, needle, marketCategory]);
+  const visibleMarket = market;
 
   function skillTable(items: Skill[], builtin: boolean) {
     const columns: Array<Column<Skill>> = [
@@ -385,6 +371,9 @@ export function SkillsPanel() {
           <SkillIcon name={entry.name} emoji={entry.emoji} size={30} />
           <b>{entry.name}</b>
           <span className={styles.spacer} />
+          <StatusTag tone={entry.source === "hub" ? "blue" : "neutral"}>
+            {entry.source === "hub" ? "SkillHub" : "本地"}
+          </StatusTag>
           <StatusTag tone="neutral">{entry.skillCount} 个技能</StatusTag>
         </div>
         <span className={styles.miniMeta}>
@@ -583,25 +572,17 @@ export function SkillsPanel() {
               </button>
             ))}
           </div>
-          {marketQuery.isError ? (
+          {marketQuery.isLoading ? (
+            <Loading label="正在连接 SkillHub…" />
+          ) : marketQuery.isError ? (
             <ErrorState
-              message="技能市场加载失败"
+              message="SkillHub 技能市场加载失败"
               onRetry={() => void marketQuery.refetch()}
             />
           ) : visibleMarket.length === 0 ? (
             <Empty
-              title={query
-                ? "没有匹配的技能包"
-                : marketCategory === "trending"
-                  ? "暂无近期飙升条目"
-                  : marketCategory === "downloads"
-                    ? "本地目录未提供下载量"
-                    : marketCategory === "newest"
-                      ? "暂无上新记录"
-                      : "还没有配置本地技能目录"}
-              hint={query
-                ? "换个关键词试试。"
-                : "本地目录可在 index.json 中提供 featured/trending/downloads/publishedAt。"}
+              title={query ? "没有匹配的技能" : "SkillHub 暂无可展示条目"}
+              hint={query ? "换个关键词试试。" : "稍后重试或检查 SkillHub 连接。"}
             />
           ) : (
             <div className={styles.cards}>

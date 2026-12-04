@@ -348,7 +348,15 @@ def delete_skill(
     directory = _skill_dir(workspace_root, tenant_id, pack_id, skill_id)
     if not directory.is_dir():
         raise AppError("NOT_FOUND", details={"skillId": skill_id})
+    pack_data = _read_json(_pack_dir(workspace_root, tenant_id, pack_id) / "pack.json")
     shutil.rmtree(directory)
+    if (
+        str(pack_data.get("source") or "") == "market"
+        and not _skill_dirs(workspace_root, tenant_id, pack_id)
+    ):
+        shutil.rmtree(
+            _pack_dir(workspace_root, tenant_id, pack_id), ignore_errors=True,
+        )
 
 
 def all_skills(

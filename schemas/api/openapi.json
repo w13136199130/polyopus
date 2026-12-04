@@ -1206,7 +1206,7 @@
     "/skill-market": {
       "get": {
         "operationId": "listSkillMarket",
-        "summary": "List local skill-market entries",
+        "summary": "Search or rank skill-market entries",
         "tags": [
           "skills"
         ],
@@ -1239,13 +1239,31 @@
           "422": {
             "$ref": "#/components/responses/Unprocessable"
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "category",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
       }
     },
     "/skill-market/{entryId}/install": {
       "post": {
         "operationId": "installSkillMarketEntry",
-        "summary": "Install a local skill-market entry",
+        "summary": "Install a skill-market entry",
         "tags": [
           "skills"
         ],
@@ -14367,6 +14385,13 @@
           },
           "skillCount": {
             "type": "integer"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "local",
+              "hub"
+            ]
           }
         },
         "required": [

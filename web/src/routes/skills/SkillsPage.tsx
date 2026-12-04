@@ -15,6 +15,7 @@ import {
 import { PageShell } from "@/layouts/PageShell";
 import { useCan } from "@/lib/auth/permissions";
 import { MarkdownView } from "@/components/markdown/MarkdownView";
+import { useDebouncedValue } from "@/lib/useDebouncedValue";
 import type { Skill, SkillMarketEntry, SkillPack } from "@/lib/api/wire";
 import { skillPackExportUrl } from "@/lib/api/endpoints";
 import { SkillIcon } from "@/features/skills/SkillIcon";
@@ -99,7 +100,6 @@ export function SkillsPage() {
   const removeSkill = useDeleteSkill(activePackId ?? "");
   const polishSkill = usePolishSkill(activePackId ?? "");
   const importMutation = useImportPack();
-  const marketQuery = useSkillMarket();
   const installMarket = useInstallMarketEntry();
   const importInput = useRef<HTMLInputElement | null>(null);
   const [importNote, setImportNote] = useState<string | null>(null);
@@ -108,6 +108,10 @@ export function SkillsPage() {
   const [installingId, setInstallingId] = useState<string | null>(null);
   const [marketOpen, setMarketOpen] = useState(false);
   const [packMenu, setPackMenu] = useState<string | null>(null);
+  const debouncedMarketSearch = useDebouncedValue(marketSearch, 300);
+  const marketQuery = useSkillMarket(
+    "recommended", debouncedMarketSearch, marketOpen,
+  );
 
   async function installEntry(entry: SkillMarketEntry) {
     setInstallingId(entry.entryId);
@@ -162,14 +166,10 @@ export function SkillsPage() {
   }, [selected]);
 
   const items = useMemo(() => skillsQuery.data?.items ?? [], [skillsQuery.data]);
-  const marketEntries = useMemo(() => {
-    const needle = marketSearch.trim().toLowerCase();
-    return (marketQuery.data?.items ?? []).filter((entry) => (
-      !needle
-      || `${entry.name} ${entry.description} ${entry.tags.join(" ")}`
-        .toLowerCase().includes(needle)
-    ));
-  }, [marketQuery.data, marketSearch]);
+  const marketEntries = useMemo(
+    () => marketQuery.data?.items ?? [],
+    [marketQuery.data],
+  );
   const viewingDetail = detail.data && viewing
     && detail.data.skillId === viewing.skillId
     ? detail.data
@@ -1077,7 +1077,7 @@ export function SkillsPage() {
         open={marketOpen}
         onOpenChange={setMarketOpen}
         title="从技能市场导入"
-        description="将本地技能目录中的条目添加为新技能包，不覆盖现有内容。"
+        description="从 SkillHub 安装技能；仅导入 SKILL.md 主文件，脚本/附件不执行。"
         width={760}
       >
         <div className={styles.form}>
@@ -1092,18 +1092,16 @@ export function SkillsPage() {
           />
           {marketError ? <p className={styles.marketError}>{marketError}</p> : null}
           {marketQuery.isLoading ? (
-            <Loading label="读取技能市场…" />
+            <Loading label="正在连接 SkillHub…" />
           ) : marketQuery.isError ? (
             <ErrorState
-              message="技能市场加载失败"
+              message="SkillHub 技能市场加载失败"
               onRetry={() => void marketQuery.refetch()}
             />
           ) : marketEntries.length === 0 ? (
             <Empty
-              title={marketSearch ? "没有匹配的技能包" : "还没有配置本地技能目录"}
-              hint={marketSearch
-                ? "换个关键词试试。"
-                : "设置 POLY_SKILL_MARKET_DIR 指向包含 index.json 的目录。"}
+              title={marketSearch ? "没有匹配的技能" : "SkillHub 暂无可展示条目"}
+              hint={marketSearch ? "换个关键词试试。" : "稍后重试或检查 SkillHub 连接。"}
             />
           ) : (
             <div className={styles.marketGrid} data-testid="market-grid">
@@ -1119,6 +1117,9 @@ export function SkillsPage() {
                       <b>{entry.name}</b>
                       <small>{entry.author} · v{entry.version}</small>
                     </div>
+                    <StatusTag tone={entry.source === "hub" ? "blue" : "neutral"}>
+                      {entry.source === "hub" ? "SkillHub" : "本地"}
+                    </StatusTag>
                     <StatusTag tone="neutral">{entry.skillCount} 个技能</StatusTag>
                   </div>
                   <p>{entry.description || "暂无描述"}</p>

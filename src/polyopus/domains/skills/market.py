@@ -56,7 +56,39 @@ def _skill_names(directory: Path) -> list[str]:
     return names
 
 
-def list_entries(root: Path) -> list[dict[str, Any]]:
+def _filter_entries(
+    entries: list[dict[str, Any]], *, category: str, query: str,
+) -> list[dict[str, Any]]:
+    needle = query.strip().lower()
+    if needle:
+        entries = [
+            entry for entry in entries
+            if needle in " ".join([
+                str(entry.get("name") or ""),
+                str(entry.get("description") or ""),
+                " ".join(str(tag) for tag in entry.get("tags") or []),
+            ]).lower()
+        ]
+    if category == "trending":
+        return [entry for entry in entries if entry.get("trending")]
+    if category == "downloads":
+        return sorted(
+            (entry for entry in entries if int(entry.get("downloads") or 0) > 0),
+            key=lambda entry: int(entry.get("downloads") or 0), reverse=True,
+        )
+    if category == "newest":
+        return sorted(
+            entries, key=lambda entry: str(entry.get("publishedAt") or ""),
+            reverse=True,
+        )
+    if category == "recommended":
+        return [entry for entry in entries if entry.get("featured")]
+    return entries
+
+
+def list_entries(
+    root: Path, *, category: str = "", query: str = "",
+) -> list[dict[str, Any]]:
     index = _read_json(root / "index.json")
     rows = index.get("entries")
     if not isinstance(rows, list):
@@ -92,8 +124,9 @@ def list_entries(root: Path) -> list[dict[str, Any]]:
             "publishedAt": str(raw.get("publishedAt") or ""),
             "skills": skills,
             "skillCount": len(skills),
+            "source": "local",
         })
-    return entries
+    return _filter_entries(entries, category=category, query=query)
 
 
 def _entry_zip(directory: Path) -> bytes:

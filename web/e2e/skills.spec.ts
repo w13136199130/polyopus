@@ -117,7 +117,7 @@ test("skills: packs, skills, and expert assembly", async ({ page }) => {
   await expect(page.getByTestId("pack-card").filter({ hasText: packName })).toHaveCount(0);
 });
 
-test("skills: install an entry from the local market", async ({ page }) => {
+test("skills: install an entry from SkillHub", async ({ page }) => {
   await login(page);
   const cleanup = async () => {
     const data = await (await page.request.get("/api/v1/skill-packs")).json() as {
@@ -138,7 +138,7 @@ test("skills: install an entry from the local market", async ({ page }) => {
   await card.getByTestId("market-install").click();
   await expect(page.getByTestId("pack-import-note")).toContainText("已安装");
   await expect(page.getByTestId("pack-title")).toHaveText("运维排障包");
-  await expect(page.getByTestId("skill-card").filter({ hasText: "日志排查" }))
+  await expect(page.getByTestId("skill-card").filter({ hasText: "运维排障包" }))
     .toBeVisible();
   await cleanup();
 });

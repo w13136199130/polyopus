@@ -1020,8 +1020,13 @@ export const skills = {
 };
 
 export const skillMarket = {
-  list: op("GET", "/skill-market", () =>
-    apiFetch<SkillMarketList>("/skill-market")),
+  list: op("GET", "/skill-market", (category: string = "", query: string = "") => {
+    const params = new URLSearchParams();
+    if (category) params.set("category", category);
+    if (query.trim()) params.set("q", query.trim());
+    const qs = params.toString();
+    return apiFetch<SkillMarketList>(`/skill-market${qs ? `?${qs}` : ""}`);
+  }),
   install: op("POST", "/skill-market/{entry_id}/install", (entryId: string) =>
     apiFetch<SkillPack>(
       `/skill-market/${encodeURIComponent(entryId)}/install`,

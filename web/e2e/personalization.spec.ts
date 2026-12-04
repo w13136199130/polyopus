@@ -164,7 +164,7 @@ test("personalization: market install lands in installed with toggle and uninsta
   await expect(page.getByTestId("toast")).toContainText("已安装");
 
   const installedCard = page.getByTestId("installed-skill-card")
-    .filter({ hasText: "日志排查" });
+    .filter({ hasText: "运维排障包" });
   await expect(installedCard).toBeVisible();
   await expect(installedCard).toContainText("已启用");
 

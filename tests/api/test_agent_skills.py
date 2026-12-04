@@ -35,6 +35,7 @@ def client(tmp_path: Path) -> Iterator[TestClient]:
         secret_key="test-secret",
         access_ttl_seconds=3600,
         session_ttl_seconds=86400,
+        skill_market_mode="local",
     )
     with TestClient(create_app(settings)) as test_client:
         yield test_client

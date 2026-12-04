@@ -15,7 +15,7 @@ from pydantic import AliasChoices, BaseModel, Field
 from polyopus.api.deps import get_db, require_permission
 from polyopus.domains.agents.models import Registry
 from polyopus.domains.identity.service import User
-from polyopus.domains.skills import market, service
+from polyopus.domains.skills import hub, market, service
 from polyopus.kernel.models.gateway import (
     ChatMessage,
     ModelRequest,
@@ -332,10 +332,20 @@ def list_all_skills(
 @market_router.get("")
 def list_market(
     request: Request,
+    category: str = "",
+    q: str = "",
     user: User = Depends(require_permission("agent:read")),
 ) -> dict[str, object]:
-    root = market.catalog_root(request.app.state.settings.skill_market_dir)
-    return {"items": market.list_entries(root)}
+    settings = request.app.state.settings
+    if settings.skill_market_mode == "hub":
+        return {"items": hub.list_entries(
+            settings.skill_market_origin,
+            category=category,
+            query=q,
+            timeout=settings.skill_hub_timeout_seconds,
+        )}
+    root = market.catalog_root(settings.skill_market_dir)
+    return {"items": market.list_entries(root, category=category, query=q)}
 
 
 @market_router.post("/{entry_id}/install", status_code=201)
@@ -344,9 +354,24 @@ def install_market_entry(
     request: Request,
     user: User = Depends(require_permission("agent:write")),
 ) -> dict[str, object]:
-    root = market.catalog_root(request.app.state.settings.skill_market_dir)
+    settings = request.app.state.settings
+    if entry_id.startswith("hub:"):
+        if settings.skill_market_mode != "hub":
+            raise AppError("NOT_FOUND", details={"entryId": entry_id})
+        return hub.install_skill(
+            settings.workspace_dir,
+            tenant_id=user.tenant_id,
+            entry_id=entry_id,
+            origin=settings.skill_market_origin,
+            owner_id=user.user_id,
+            owner_name=user.display_name or user.username,
+            download_timeout=settings.skill_hub_download_timeout_seconds,
+        )
+    if settings.skill_market_mode != "local":
+        raise AppError("NOT_FOUND", details={"entryId": entry_id})
+    root = market.catalog_root(settings.skill_market_dir)
     return market.install_entry(
-        root, request.app.state.settings.workspace_dir,
+        root, settings.workspace_dir,
         tenant_id=user.tenant_id, entry_id=entry_id,
         owner_id=user.user_id, owner_name=user.display_name or user.username,
     )

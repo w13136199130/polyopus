@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -25,6 +26,12 @@ class Settings(BaseSettings):
     model_api_key: str = ""
     model_name: str = ""
     workspace_dir: Path = Path("data/workspace")
+    # Skill market: SkillHub remote by default. `local` is an explicit offline
+    # mode for development/tests; remote failures never fall back silently.
+    skill_market_mode: Literal["hub", "local"] = "hub"
+    skill_market_origin: str = "https://api.skillhub.cn"
+    skill_hub_timeout_seconds: float = 10.0
+    skill_hub_download_timeout_seconds: float = 30.0
     # Optional local skill-market catalog; empty uses the bundled catalog.
     skill_market_dir: Path | None = None
     embedded_worker: bool = True

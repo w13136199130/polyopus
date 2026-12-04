@@ -219,6 +219,9 @@
 | `SKILL_IMPORT_FAILED` | 400 | 技能导入失败 |
 | `SKILL_PACKAGE_NOT_FOUND` | 404 | 技能包不存在 |
 | `SKILL_PACKAGE_LOCKED` | 409 | 被引用不可删 |
+| `SKILL_HUB_UPSTREAM_FAILED` | 502 | SkillHub 上游请求失败 |
+| `SKILL_HUB_TIMEOUT` | 504 | SkillHub 请求超时 |
+| `SKILL_HUB_PACKAGE_INVALID` | 502 | SkillHub 技能包无效 |
 
 ### 2.8 知识库
 
@@ -421,8 +424,8 @@
 | GET | `/skills` | 全租户技能目录（跨包） |
 | GET | `/skills/{skill_id}` | 技能详情（技能包或内置技能，含 SKILL.md 内容） |
 | PUT | `/skills/{skill_id}/enabled` | 启用/停用技能（内置或技能包，租户级设置） |
-| GET | `/skill-market` | 本地技能市场目录（内置或 `POLY_SKILL_MARKET_DIR`） |
-| POST | `/skill-market/{entry_id}/install` | 安装本地目录条目（复用 ZIP 导入） |
+| GET | `/skill-market` | 技能市场搜索/榜单（默认 SkillHub；`category`/`q` 可选；`local` 模式为显式离线） |
+| POST | `/skill-market/{entry_id}/install` | 安装 SkillHub `hub:<slug>` 或本地目录条目 |
 | GET/POST | `/skill-packs` | 技能包列表 / 创建 |
 | POST | `/skill-packs/import` | 导入技能包 ZIP（base64；重新生成 packId） |
 | GET | `/skill-packs/{pack_id}/export` | 导出技能包 ZIP（二进制流，不在 JSON 契约） |
