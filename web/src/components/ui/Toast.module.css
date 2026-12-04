@@ -33,6 +33,11 @@
   line-height: 1;
 }
 
+.success { border-color: var(--green-border); }
+.error { border-color: var(--red-border); }
+.warning { border-color: var(--amber-border); }
+.info { border-color: var(--primary-border); }
+
 .success .icon {
   background: var(--green-soft);
   color: var(--green);
@@ -41,6 +46,11 @@
 .error .icon {
   background: var(--red-soft);
   color: var(--red);
+}
+
+.warning .icon {
+  background: var(--amber-soft);
+  color: var(--amber);
 }
 
 .info .icon {

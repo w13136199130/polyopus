@@ -4,7 +4,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import {
   Button, Drawer, Empty, ErrorState, Loading, StatusTag, Switch, Table, Tabs,
-  Toast, ViewToggle, type Column, type ViewMode,
+  Toast, ViewToggle, type Column, type ToastTone, type ViewMode,
 } from "@/components/ui";
 import type { Skill, SkillMarketEntry } from "@/lib/api/wire";
 import {
@@ -155,7 +155,7 @@ export function SkillsPanel() {
   const [installing, setInstalling] = useState<string | null>(null);
   const [notice, setNotice] = useState<{
     message: string;
-    tone: "success" | "error";
+    tone: ToastTone;
   } | null>(null);
   const [viewingId, setViewingId] = useState<string | null>(null);
   const [viewTab, setViewTab] = useState<"preview" | "source">("preview");
@@ -168,7 +168,7 @@ export function SkillsPanel() {
     setEnabled.mutate({ skillId, enabled }, {
       onSuccess: () => setNotice({
         message: enabled ? "已启用内置技能" : "已停用内置技能",
-        tone: "success",
+        tone: enabled ? "success" : "warning",
       }),
       onError: (cause) => setNotice({
         message: cause instanceof Error ? `操作失败：${cause.message}` : "操作失败",

@@ -57,3 +57,21 @@ test("dark theme applies via prefers-color-scheme", async ({ page }) => {
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await page.screenshot({ path: ".screenshots/kit-dark-1280.png", fullPage: true });
 });
+
+test("toast tones follow the shared standard", async ({ page }) => {
+  await page.goto("/__kit");
+  const toast = page.getByTestId("toast");
+  const cases = [
+    ["成功提示", "success", "保存成功"],
+    ["失败提示", "error", "保存失败，请重试"],
+    ["警告提示", "warning", "该操作会影响已发布版本"],
+    ["信息提示", "info", "已复制到剪贴板"],
+  ] as const;
+  for (const [label, tone, text] of cases) {
+    await page.getByRole("button", { name: label }).click();
+    await expect(toast).toHaveAttribute("data-tone", tone);
+    await expect(toast).toContainText(text);
+  }
+  await toast.click();
+  await expect(toast).toBeHidden();
+});

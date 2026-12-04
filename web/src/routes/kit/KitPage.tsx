@@ -18,8 +18,10 @@ import {
   StreamConnectingIndicator,
   Table,
   Tabs,
+  Toast,
   ViewToggle,
   type Column,
+  type ToastTone,
   type ViewMode,
 } from "@/components/ui";
 import styles from "./KitPage.module.css";
@@ -52,6 +54,10 @@ export function KitPage() {
   const [tab, setTab] = useState<"mine" | "team" | "discover">("mine");
   const [scope, setScope] = useState<"all" | "local" | "cloud">("all");
   const [view, setView] = useState<ViewMode>("card");
+  const [toastNotice, setToastNotice] = useState<{
+    message: string;
+    tone: ToastTone;
+  } | null>(null);
 
   return (
     <main className={styles.page}>
@@ -71,6 +77,44 @@ export function KitPage() {
           <Button disabled>禁用</Button>
           <Button size="sm">小号</Button>
         </div>
+      </section>
+
+      <section className={styles.section} aria-label="全局提示">
+        <h2 className={styles.h2}>Toast</h2>
+        <div className={styles.row}>
+          <Button
+            variant="secondary"
+            onClick={() => setToastNotice({ message: "保存成功", tone: "success" })}
+          >
+            成功提示
+          </Button>
+          <Button
+            variant="secondary"
+            onClick={() => setToastNotice({ message: "保存失败，请重试", tone: "error" })}
+          >
+            失败提示
+          </Button>
+          <Button
+            variant="secondary"
+            onClick={() => setToastNotice({
+              message: "该操作会影响已发布版本",
+              tone: "warning",
+            })}
+          >
+            警告提示
+          </Button>
+          <Button
+            variant="secondary"
+            onClick={() => setToastNotice({ message: "已复制到剪贴板", tone: "info" })}
+          >
+            信息提示
+          </Button>
+        </div>
+        <Toast
+          message={toastNotice?.message ?? null}
+          tone={toastNotice?.tone}
+          onClose={() => setToastNotice(null)}
+        />
       </section>
 
       <section className={styles.section} aria-label="对话框与抽屉">

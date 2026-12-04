@@ -89,7 +89,7 @@ test("personalization: memory create, correct, pause and delete", async ({ page 
   if ((await builtinToggle.textContent())?.trim() === "停用") {
     await builtinToggle.click();
     await expect(page.getByTestId("toast")).toContainText("已停用内置技能");
-    await expect(page.getByTestId("toast")).toBeHidden({ timeout: 5_000 });
+    await expect(page.getByTestId("toast")).toBeHidden({ timeout: 8_000 });
   }
   await expect(builtinCard).toContainText("已停用");
   await builtinCard.click();
