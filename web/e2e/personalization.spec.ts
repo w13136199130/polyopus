@@ -141,3 +141,43 @@ test("personalization: memory create, correct, pause and delete", async ({ page 
     .filter({ hasText: "运维排障包" })).toBeVisible();
   await page.keyboard.press("Escape");
 });
+
+test("personalization: market install lands in installed with toggle and uninstall", async ({ page }) => {
+  await login(page);
+  const cleanup = async () => {
+    const data = await (await page.request.get("/api/v1/skill-packs")).json() as {
+      items: Array<{ packId: string; name: string }>;
+    };
+    for (const pack of data.items.filter((item) => item.name === "运维排障包")) {
+      await page.request.delete(`/api/v1/skill-packs/${pack.packId}`);
+    }
+  };
+  await cleanup();
+
+  await page.goto("/personalization");
+  await page.getByTestId("personalization-tab-skills").click();
+  await page.getByTestId("personal-skills-tab-market").click();
+  const marketCard = page.getByTestId("personal-market-card")
+    .filter({ hasText: "运维排障包" });
+  await expect(marketCard).toBeVisible();
+  await marketCard.getByTestId("personal-market-install").click();
+  await expect(page.getByTestId("toast")).toContainText("已安装");
+
+  const installedCard = page.getByTestId("installed-skill-card")
+    .filter({ hasText: "日志排查" });
+  await expect(installedCard).toBeVisible();
+  await expect(installedCard).toContainText("已启用");
+
+  await installedCard.getByRole("button", { name: "停用" }).click();
+  await expect(page.getByTestId("toast")).toContainText("已停用技能");
+  await expect(installedCard).toContainText("已停用");
+
+  await installedCard.getByRole("button", { name: "卸载" }).click();
+  const dialog = page.getByRole("dialog", { name: "卸载技能" });
+  await expect(dialog).toBeVisible();
+  await dialog.getByTestId("installed-uninstall-confirm").click();
+  await expect(page.getByTestId("toast")).toContainText("已卸载");
+  await expect(installedCard).toHaveCount(0);
+
+  await cleanup();
+});

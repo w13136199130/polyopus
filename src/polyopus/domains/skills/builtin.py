@@ -46,6 +46,7 @@ def list_builtin_skills(*, with_content: bool = False) -> list[dict[str, Any]]:
             "updatedAt": 0,
             "path": f"/builtin/{skill_id}/SKILL.md",
             "builtin": True,
+            "source": "builtin",
         }
         if with_content:
             try:

@@ -420,7 +420,7 @@
 | GET/PUT | `/agents/{id}/skills` | 专家装配的技能列表 / 覆盖装配（`{skillIds}`） |
 | GET | `/skills` | 全租户技能目录（跨包） |
 | GET | `/skills/{skill_id}` | 技能详情（技能包或内置技能，含 SKILL.md 内容） |
-| PUT | `/skills/{skill_id}/enabled` | 启用/停用内置技能（租户级设置） |
+| PUT | `/skills/{skill_id}/enabled` | 启用/停用技能（内置或技能包，租户级设置） |
 | GET | `/skill-market` | 本地技能市场目录（内置或 `POLY_SKILL_MARKET_DIR`） |
 | POST | `/skill-market/{entry_id}/install` | 安装本地目录条目（复用 ZIP 导入） |
 | GET/POST | `/skill-packs` | 技能包列表 / 创建 |

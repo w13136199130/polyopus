@@ -248,6 +248,7 @@ MODELS: tuple[Model, ...] = (
         f("metadata", "json", required=False),
         f("updatedAt", "ts"),
         f("path", "str"), f("builtin", "bool", required=False),
+        f("source", "enum:builtin|market|import|manual", required=False),
         f("enabled", "bool", required=False),
         f("content", "str", required=False),
     )),

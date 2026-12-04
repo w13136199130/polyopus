@@ -61,6 +61,21 @@ export function useSetCatalogSkillEnabled() {
   });
 }
 
+export function useDeletePackSkill() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { packId: string; skillId: string }) =>
+      skills.deleteSkill(input.packId, input.skillId),
+    onSuccess: (_data, input) => {
+      invalidateLibrary(client);
+      void client.invalidateQueries({ queryKey: ["pack-skills"] });
+      void client.invalidateQueries({
+        queryKey: skillKeys.catalogSkill(input.skillId),
+      });
+    },
+  });
+}
+
 export function useCatalogSkill(skillId: string | null) {
   return useQuery({
     queryKey: skillKeys.catalogSkill(skillId ?? "none"),

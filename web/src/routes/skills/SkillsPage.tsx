@@ -1128,7 +1128,7 @@ export function SkillsPage() {
                     </div>
                   ) : null}
                   <div className={styles.marketFoot}>
-                    <span>安装为新技能包</span>
+                    <span>安装后可在已安装技能中启停/卸载</span>
                     <Button
                       size="sm"
                       data-testid="market-install"
@@ -1136,7 +1136,7 @@ export function SkillsPage() {
                       disabled={!canWrite}
                       onClick={() => void installEntry(entry)}
                     >
-                      添加为技能包
+                      安装
                     </Button>
                   </div>
                 </article>

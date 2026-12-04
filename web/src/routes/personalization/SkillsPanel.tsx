@@ -3,12 +3,13 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import {
-  Button, Drawer, Empty, ErrorState, Loading, StatusTag, Switch, Table, Tabs,
-  Toast, ViewToggle, type Column, type ToastTone, type ViewMode,
+  Button, Dialog, Drawer, Empty, ErrorState, Loading, StatusTag, Switch, Table,
+  Tabs, Toast, ViewToggle, type Column, type ToastTone, type ViewMode,
 } from "@/components/ui";
 import type { Skill, SkillMarketEntry } from "@/lib/api/wire";
 import {
   useCatalogSkill,
+  useDeletePackSkill,
   useInstallMarketEntry,
   useSetCatalogSkillEnabled,
   useSkillCatalog,
@@ -69,17 +70,18 @@ function ReadonlyField({
 }
 
 function SkillCard({
-  skill, builtin, onOpen, onToggle,
+  skill, builtin, onOpen, onToggle, onDelete,
 }: {
   skill: Skill;
   builtin: boolean;
   onOpen: () => void;
   onToggle: (enabled: boolean) => void;
+  onDelete?: () => void;
 }) {
   const enabled = skill.enabled !== false;
   return (
     <article
-      className={`${styles.skillCard} ${builtin && !enabled ? styles.builtinOff : ""}`}
+      className={`${styles.skillCard} ${!enabled ? styles.builtinOff : ""}`}
       data-testid={builtin ? "builtin-skill-card" : "installed-skill-card"}
       role="button"
       tabIndex={0}
@@ -94,11 +96,9 @@ function SkillCard({
           <b>{skillDisplayName(skill)}</b>
           <div className={styles.skillCardTags}>
             <StatusTag tone="neutral">{builtin ? "内置" : "技能包"}</StatusTag>
-            {builtin ? (
-              <StatusTag tone={enabled ? "green" : "neutral"}>
-                {enabled ? "已启用" : "已停用"}
-              </StatusTag>
-            ) : null}
+            <StatusTag tone={enabled ? "green" : "neutral"}>
+              {enabled ? "已启用" : "已停用"}
+            </StatusTag>
           </div>
         </div>
       </div>
@@ -118,21 +118,30 @@ function SkillCard({
           查看详情
         </Button>
         <span className={styles.spacer} />
-        {builtin ? (
+        <Button
+          size="sm"
+          variant={enabled ? "outline" : "primary"}
+          data-testid={`${builtin ? "builtin" : "installed"}-toggle-${skill.skillId}`}
+          onClick={(event) => {
+            event.stopPropagation();
+            onToggle(!enabled);
+          }}
+        >
+          {enabled ? "停用" : "启用"}
+        </Button>
+        {onDelete ? (
           <Button
             size="sm"
-            variant={enabled ? "outline" : "primary"}
-            data-testid={`builtin-toggle-${skill.skillId}`}
+            variant="outlineDanger"
+            data-testid={`installed-delete-${skill.skillId}`}
             onClick={(event) => {
               event.stopPropagation();
-              onToggle(!enabled);
+              onDelete();
             }}
           >
-            {enabled ? "停用" : "启用"}
+            卸载
           </Button>
-        ) : (
-          <span className={styles.skillCardSource}>{skill.packName}</span>
-        )}
+        ) : null}
       </div>
     </article>
   );
@@ -144,6 +153,7 @@ export function SkillsPanel() {
   const marketQuery = useSkillMarket();
   const installMutation = useInstallMarketEntry();
   const setEnabled = useSetCatalogSkillEnabled();
+  const deleteSkill = useDeletePackSkill();
   const [sub, setSub] = useState<SkillSub>("installed");
   const [marketCategory, setMarketCategory] =
     useState<MarketCategory>("recommended");
@@ -161,13 +171,14 @@ export function SkillsPanel() {
   const [viewTab, setViewTab] = useState<"preview" | "source">("preview");
   const [displayLocale, setDisplayLocale] = useState<"zh" | "en">("zh");
   const [skillView, setSkillView] = useState<ViewMode>("card");
+  const [uninstallTarget, setUninstallTarget] = useState<Skill | null>(null);
   const detailQuery = useCatalogSkill(viewingId);
 
-  function toggleBuiltin(skillId: string, enabled: boolean) {
+  function toggleSkill(skillId: string, enabled: boolean, builtin: boolean) {
     setNotice(null);
     setEnabled.mutate({ skillId, enabled }, {
       onSuccess: () => setNotice({
-        message: enabled ? "已启用内置技能" : "已停用内置技能",
+        message: `${enabled ? "已启用" : "已停用"}${builtin ? "内置技能" : "技能"}`,
         tone: enabled ? "success" : "warning",
       }),
       onError: (cause) => setNotice({
@@ -177,12 +188,28 @@ export function SkillsPanel() {
     });
   }
 
+  function uninstallSkill(skill: Skill) {
+    deleteSkill.mutate(
+      { packId: skill.packId, skillId: skill.skillId },
+      {
+        onSuccess: () => {
+          setUninstallTarget(null);
+          setNotice({ message: `已卸载「${skill.name}」`, tone: "success" });
+        },
+        onError: (cause) => setNotice({
+          message: cause instanceof Error ? `卸载失败：${cause.message}` : "卸载失败",
+          tone: "error",
+        }),
+      },
+    );
+  }
+
   const skills = useMemo(() => catalogQuery.data?.items ?? [], [catalogQuery.data]);
   const packs = packsQuery.data?.items ?? [];
   const market = useMemo(() => marketQuery.data?.items ?? [], [marketQuery.data]);
   const needle = query.trim().toLowerCase();
   const installedSkills = useMemo(
-    () => skills.filter((skill) => !skill.builtin),
+    () => skills.filter((skill) => !skill.builtin && skill.source === "market"),
     [skills],
   );
   const builtinSkills = useMemo(
@@ -249,22 +276,20 @@ export function SkillsPanel() {
         render: (skill) => skillDisplayDescription(skill) || "暂无描述",
       },
     ];
-    if (builtin) {
-      columns.push({
-        key: "status",
-        header: "状态",
-        width: "90px",
-        render: (skill) => (
-          <StatusTag tone={skill.enabled === false ? "neutral" : "green"}>
-            {skill.enabled === false ? "已停用" : "已启用"}
-          </StatusTag>
-        ),
-      });
-    }
+    columns.push({
+      key: "status",
+      header: "状态",
+      width: "90px",
+      render: (skill) => (
+        <StatusTag tone={skill.enabled === false ? "neutral" : "green"}>
+          {skill.enabled === false ? "已停用" : "已启用"}
+        </StatusTag>
+      ),
+    });
     columns.push({
       key: "actions",
       header: "",
-      width: "170px",
+      width: builtin ? "170px" : "240px",
       render: (skill) => (
         <div className={styles.tableActions}>
           <Button
@@ -277,16 +302,24 @@ export function SkillsPanel() {
           >
             查看详情
           </Button>
-          {builtin ? (
+          <Button
+            size="sm"
+            variant={skill.enabled === false ? "primary" : "outline"}
+            data-testid={`${builtin ? "builtin" : "installed"}-table-toggle-${skill.skillId}`}
+            onClick={() => toggleSkill(skill.skillId, skill.enabled === false, builtin)}
+          >
+            {skill.enabled === false ? "启用" : "停用"}
+          </Button>
+          {builtin ? null : (
             <Button
               size="sm"
-              variant={skill.enabled === false ? "primary" : "outline"}
-              data-testid={`builtin-table-toggle-${skill.skillId}`}
-              onClick={() => toggleBuiltin(skill.skillId, skill.enabled === false)}
+              variant="outlineDanger"
+              data-testid={`installed-table-delete-${skill.skillId}`}
+              onClick={() => setUninstallTarget(skill)}
             >
-              {skill.enabled === false ? "启用" : "停用"}
+              卸载
             </Button>
-          ) : null}
+          )}
         </div>
       ),
     });
@@ -329,7 +362,7 @@ export function SkillsPanel() {
         message: `已安装「${pack.name}」（${pack.skillCount} 个技能）`,
         tone: "success",
       });
-      setSub("packs");
+      setSub("installed");
       if (closeDrawer) setMarketOpen(false);
     } catch (cause) {
       setNotice({
@@ -363,14 +396,14 @@ export function SkillsPanel() {
           <span className={styles.miniMeta}>包含：{entry.skills.join("、")}</span>
         ) : null}
         <div className={styles.marketCardFoot}>
-          <span className={styles.miniMeta}>安装为新技能包</span>
+          <span className={styles.miniMeta}>安装后可在已安装技能中启停/卸载</span>
           <Button
             size="sm"
             data-testid="personal-market-install"
             loading={installing === entry.entryId}
             onClick={() => void install(entry, compact)}
           >
-            添加为技能包
+            安装
           </Button>
         </div>
       </article>
@@ -408,7 +441,7 @@ export function SkillsPanel() {
               value={query}
               onChange={(event) => setQuery(event.target.value)}
             />
-            <span>共 {installedSkills.length} 个技能 · 来自你的技能包</span>
+            <span>共 {installedSkills.length} 个技能 · 来自技能市场</span>
             <span className={styles.spacer} />
             <ViewToggle
               value={skillView}
@@ -448,7 +481,8 @@ export function SkillsPanel() {
                     setViewingId(skill.skillId);
                     setViewTab("preview");
                   }}
-                  onToggle={() => undefined}
+                  onToggle={(enabled) => toggleSkill(skill.skillId, enabled, false)}
+                  onDelete={() => setUninstallTarget(skill)}
                 />
               ))}
             </div>
@@ -504,7 +538,7 @@ export function SkillsPanel() {
                     setViewingId(skill.skillId);
                     setViewTab("preview");
                   }}
-                  onToggle={(enabled) => toggleBuiltin(skill.skillId, enabled)}
+                  onToggle={(enabled) => toggleSkill(skill.skillId, enabled, true)}
                 />
               ))}
             </div>
@@ -674,20 +708,23 @@ export function SkillsPanel() {
                 value={detailQuery.data.builtin
                   ? "内置"
                   : `技能包 · ${detailQuery.data.packName}`}
-                action={detailQuery.data.builtin ? (
+                action={(
                   <span className={styles.skillSourceToggle}>
                     <span>
                       {detailQuery.data.enabled === false ? "已停用" : "已启用"}
                     </span>
                     <Switch
                       checked={detailQuery.data.enabled !== false}
-                      label="启用内置技能"
+                      label="启用技能"
                       testId="skill-detail-toggle"
                       onChange={(next) =>
-                        toggleBuiltin(detailQuery.data!.skillId, next)}
+                        toggleSkill(
+                          detailQuery.data!.skillId, next,
+                          Boolean(detailQuery.data!.builtin),
+                        )}
                     />
                   </span>
-                ) : undefined}
+                )}
               />
               <ReadonlyField
                 label="路径"
@@ -789,6 +826,43 @@ export function SkillsPanel() {
           </div>
         )}
       </Drawer>
+
+      <Dialog
+        open={uninstallTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) setUninstallTarget(null);
+        }}
+        title="卸载技能"
+        description={uninstallTarget
+          ? `从「${uninstallTarget.packName}」中移除「${uninstallTarget.name}」。`
+          : undefined}
+        width={420}
+        align="top"
+        footer={(
+          <>
+            <Button
+              variant="secondary"
+              onClick={() => setUninstallTarget(null)}
+            >
+              取消
+            </Button>
+            <Button
+              variant="danger"
+              loading={deleteSkill.isPending}
+              data-testid="installed-uninstall-confirm"
+              onClick={() => {
+                if (uninstallTarget) uninstallSkill(uninstallTarget);
+              }}
+            >
+              卸载
+            </Button>
+          </>
+        )}
+      >
+        <p>
+          卸载后该技能会从技能包中删除；已装配它的专家需要重新发布后才会生效。
+        </p>
+      </Dialog>
     </div>
   );
 }

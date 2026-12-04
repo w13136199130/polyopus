@@ -412,6 +412,7 @@ export interface Skill {
   updatedAt: string;
   path: string;
   builtin?: boolean;
+  source?: "builtin" | "market" | "import" | "manual";
   enabled?: boolean;
   content?: string;
 }

@@ -571,8 +571,7 @@ export function AgentEditDrawer({
                                 data-testid="agent-skill-check"
                                 checked={draftSkills.includes(skill.skillId)}
                                 disabled={!canWrite || (
-                                  skill.builtin === true
-                                  && skill.enabled === false
+                                  skill.enabled === false
                                   && !draftSkills.includes(skill.skillId)
                                 )}
                                 onChange={(event) => setDraftSkills((prev) => (
@@ -585,8 +584,7 @@ export function AgentEditDrawer({
                                 <b>{skill.emoji || "✦"} {skill.name}</b>
                                 <small>
                                   {skill.description || skill.path}
-                                  {skill.builtin && skill.enabled === false
-                                    ? " · 已停用" : ""}
+                                  {skill.enabled === false ? " · 已停用" : ""}
                                 </small>
                               </span>
                             </label>

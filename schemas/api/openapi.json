@@ -14467,6 +14467,15 @@
           "builtin": {
             "type": "boolean"
           },
+          "source": {
+            "type": "string",
+            "enum": [
+              "builtin",
+              "market",
+              "import",
+              "manual"
+            ]
+          },
           "enabled": {
             "type": "boolean"
           },

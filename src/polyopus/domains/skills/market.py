@@ -142,5 +142,5 @@ def install_entry(
     return service.import_pack(
         workspace_root, tenant_id=tenant_id, data=_entry_zip(directory),
         filename=f"{entry_id}.zip", owner_id=owner_id, owner_name=owner_name,
-        name=str(match.get("name") or "") or None,
+        name=str(match.get("name") or "") or None, source="market",
     )

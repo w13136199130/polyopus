@@ -237,6 +237,50 @@ def test_local_skill_market_lists_and_installs(client: TestClient) -> None:
     ).status_code == 404
 
 
+def test_market_skills_can_be_toggled_and_uninstalled(client: TestClient) -> None:
+    login(client)
+    pack = client.post("/api/v1/skill-market/ops-toolkit/install").json()
+    skills = client.get(
+        f"/api/v1/skill-packs/{pack['packId']}/skills",
+    ).json()["items"]
+    assert len(skills) == 2
+    skill_id = str(skills[0]["skillId"])
+
+    catalog = {
+        item["skillId"]: item
+        for item in client.get("/api/v1/skills").json()["items"]
+    }
+    assert catalog[skill_id]["source"] == "market"
+    assert catalog[skill_id]["enabled"] is True
+
+    disabled = client.put(
+        f"/api/v1/skills/{skill_id}/enabled", json={"enabled": False},
+    )
+    assert disabled.status_code == 200, disabled.text
+    assert client.get(f"/api/v1/skills/{skill_id}").json()["enabled"] is False
+
+    agent = client.post("/api/v1/agents", json={"name": "市场技能专家"}).json()
+    agent_id = agent["agentId"]
+    assert client.put(
+        f"/api/v1/agents/{agent_id}/skills",
+        json={"skillIds": [skill_id]},
+    ).status_code == 200
+    assert client.post(f"/api/v1/agents/{agent_id}/publish").status_code == 200
+    snapshot = client.get(f"/api/v1/agents/{agent_id}/versions/1").json()
+    assert f"skills/{skill_id}/SKILL.md" not in snapshot["files"]
+
+    removed = client.delete(
+        f"/api/v1/skill-packs/{pack['packId']}/skills/{skill_id}",
+    )
+    assert removed.status_code == 200, removed.text
+    catalog = {
+        item["skillId"]: item
+        for item in client.get("/api/v1/skills").json()["items"]
+    }
+    assert skill_id not in catalog
+    assert client.delete(f"/api/v1/skill-packs/{pack['packId']}").status_code == 200
+
+
 def test_skill_display_metadata_and_polish_guard(client: TestClient) -> None:
     login(client)
     pack = client.post("/api/v1/skill-packs", json={"name": "展示字段"}).json()
@@ -371,6 +415,7 @@ def test_builtin_skills_can_be_assembled_and_snapshotted(
     catalog = client.get("/api/v1/skills").json()["items"]
     builtin = next(item for item in catalog if item["skillId"] == "bi_planning")
     assert builtin["builtin"] is True
+    assert builtin["source"] == "builtin"
     assert builtin["packName"] == "内置技能"
     builtin_detail = client.get("/api/v1/skills/bi_planning")
     assert builtin_detail.status_code == 200

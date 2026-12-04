@@ -189,7 +189,7 @@ def get_pack(
 
 def create_pack(
     workspace_root: Path, *, tenant_id: str, name: str, description: str,
-    shared: bool, owner_id: str, owner_name: str,
+    shared: bool, owner_id: str, owner_name: str, source: str = "manual",
 ) -> dict[str, Any]:
     clean = name.strip()
     if not clean:
@@ -202,7 +202,7 @@ def create_pack(
     _write_json(directory / "pack.json", {
         "packId": pack_id, "name": clean, "description": description.strip(),
         "shared": bool(shared), "ownerId": owner_id, "ownerName": owner_name,
-        "createdAt": now, "updatedAt": now,
+        "source": source, "createdAt": now, "updatedAt": now,
     })
     return get_pack(workspace_root, tenant_id=tenant_id, pack_id=pack_id)
 
@@ -253,6 +253,7 @@ def _skill_view(directory: Path, *, with_content: bool) -> dict[str, Any]:
         "updatedAt": int(data.get("updatedAt") or 0),
         "path": f"/skills/{name}/SKILL.md",
         "builtin": False,
+        "source": str(pack_data.get("source") or "manual"),
     }
     if with_content:
         try:
@@ -368,6 +369,7 @@ def all_skills(
 
 
 BUILTIN_DISABLED_KEY = "builtinSkillsDisabled"
+SKILL_DISABLED_KEY = "skillsDisabled"
 
 
 def _disabled_path(workspace_root: Path, tenant_id: str) -> Path:
@@ -376,28 +378,33 @@ def _disabled_path(workspace_root: Path, tenant_id: str) -> Path:
     ) / "skill-settings.json"
 
 
-def disabled_builtin_skills(
+def disabled_skills(
     workspace_root: Path, tenant_id: str,
 ) -> set[str]:
     data = _read_json(_disabled_path(workspace_root, tenant_id))
-    values = data.get(BUILTIN_DISABLED_KEY)
-    return {str(value) for value in values} if isinstance(values, list) else set()
+    result: set[str] = set()
+    for key in (SKILL_DISABLED_KEY, BUILTIN_DISABLED_KEY):
+        values = data.get(key)
+        if isinstance(values, list):
+            result.update(str(value) for value in values)
+    return result
 
 
-def set_builtin_enabled(
+def set_skill_enabled(
     workspace_root: Path, *, tenant_id: str, skill_id: str,
     enabled: bool,
 ) -> bool:
-    if builtin.read_builtin_skill(skill_id) is None:
+    if skill_id not in all_skills(workspace_root, tenant_id=tenant_id):
         raise AppError("NOT_FOUND", details={"skillId": skill_id})
     path = _disabled_path(workspace_root, tenant_id)
     data = _read_json(path)
-    disabled = disabled_builtin_skills(workspace_root, tenant_id)
+    disabled = disabled_skills(workspace_root, tenant_id)
     if enabled:
         disabled.discard(skill_id)
     else:
         disabled.add(skill_id)
-    data[BUILTIN_DISABLED_KEY] = sorted(disabled)
+    data[SKILL_DISABLED_KEY] = sorted(disabled)
+    data.pop(BUILTIN_DISABLED_KEY, None)
     _write_json(path, data)
     return enabled
 
@@ -456,7 +463,7 @@ def agent_bindings(
     if workspace_root is None:
         return []
     library = all_skills(workspace_root, tenant_id=tenant_id)
-    disabled = disabled_builtin_skills(workspace_root, tenant_id)
+    disabled = disabled_skills(workspace_root, tenant_id)
     items = []
     for skill_id in read_bindings(
         conn, tenant_id=tenant_id, agent_id=agent_id,
@@ -466,9 +473,7 @@ def agent_bindings(
         if skill:
             items.append({
                 **skill,
-                "enabled": not (
-                    skill.get("builtin") and skill_id in disabled
-                ),
+                "enabled": skill_id not in disabled,
             })
     return items
 
@@ -496,13 +501,11 @@ def set_agent_bindings(
         conn, tenant_id=tenant_id, agent_id=agent_id, name=BINDINGS_FILE,
         content=payload, by=by, workspace_root=workspace_root,
     )
-    disabled = disabled_builtin_skills(workspace_root, tenant_id)
+    disabled = disabled_skills(workspace_root, tenant_id)
     return [
         {
             **library[skill_id],
-            "enabled": not (
-                library[skill_id].get("builtin") and skill_id in disabled
-            ),
+            "enabled": skill_id not in disabled,
         }
         for skill_id in clean
     ]
@@ -516,7 +519,7 @@ def binding_files(
     if workspace_root is None:
         return {}
     library = all_skills(workspace_root, tenant_id=tenant_id)
-    disabled = disabled_builtin_skills(workspace_root, tenant_id)
+    disabled = disabled_skills(workspace_root, tenant_id)
     files: dict[str, str] = {}
     for skill_id in read_bindings(
         conn, tenant_id=tenant_id, agent_id=agent_id,
@@ -525,7 +528,7 @@ def binding_files(
         skill = library.get(skill_id)
         if not skill:
             continue
-        if skill.get("builtin") and skill_id in disabled:
+        if skill_id in disabled:
             continue
         if skill.get("builtin"):
             loaded = builtin.read_builtin_skill(skill_id)
@@ -612,6 +615,7 @@ def _zip_error(reason: str) -> AppError:
 def import_pack(
     workspace_root: Path, *, tenant_id: str, data: bytes, filename: str | None,
     owner_id: str, owner_name: str, name: str | None = None,
+    source: str = "import",
 ) -> dict[str, Any]:
     """Create a new pack from a ZIP without ever extracting to disk."""
     if len(data) > MAX_IMPORT_BYTES:
@@ -685,7 +689,7 @@ def import_pack(
         pack = create_pack(
             workspace_root, tenant_id=tenant_id, name=pack_title,
             description=str(meta.get("description") or "")[:1000],
-            shared=False, owner_id=owner_id, owner_name=owner_name,
+            shared=False, owner_id=owner_id, owner_name=owner_name, source=source,
         )
         try:
             for skill in skills:

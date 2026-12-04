@@ -321,10 +321,11 @@ def list_all_skills(
     items = list(service.all_skills(
         request.app.state.settings.workspace_dir, tenant_id=user.tenant_id,
     ).values())
-    disabled = service.disabled_builtin_skills(request.app.state.settings.workspace_dir, user.tenant_id)
+    disabled = service.disabled_skills(
+        request.app.state.settings.workspace_dir, user.tenant_id,
+    )
     for item in items:
-        if item.get("builtin"):
-            item["enabled"] = str(item["skillId"]) not in disabled
+        item["enabled"] = str(item["skillId"]) not in disabled
     return {"items": items}
 
 
@@ -361,10 +362,9 @@ def get_catalog_skill(
         request.app.state.settings.workspace_dir, tenant_id=user.tenant_id,
         skill_id=skill_id,
     )
-    if skill.get("builtin"):
-        skill["enabled"] = skill_id not in service.disabled_builtin_skills(
-            request.app.state.settings.workspace_dir, user.tenant_id,
-        )
+    skill["enabled"] = skill_id not in service.disabled_skills(
+        request.app.state.settings.workspace_dir, user.tenant_id,
+    )
     return skill
 
 
@@ -379,7 +379,7 @@ def set_skill_enabled(
     request: Request,
     user: User = Depends(require_permission("agent:write")),
 ) -> dict[str, object]:
-    enabled = service.set_builtin_enabled(
+    enabled = service.set_skill_enabled(
         request.app.state.settings.workspace_dir,
         tenant_id=user.tenant_id, skill_id=skill_id, enabled=body.enabled,
     )

@@ -427,6 +427,7 @@ class Skill(BaseModel):
     updatedAt: datetime
     path: str
     builtin: bool | None = None
+    source: Literal["builtin", "market", "import", "manual"] | None = None
     enabled: bool | None = None
     content: str | None = None
 
