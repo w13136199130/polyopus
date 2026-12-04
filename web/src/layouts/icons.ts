@@ -30,7 +30,7 @@ const paths = {
   package: "M21 8 12 3 3 8v8l9 5 9-5V8zM3 8l9 5 9-5M12 13v8",
   key: "M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.78 7.78 5.5 5.5 0 0 1 7.78-7.78zM15.5 7.5 19 4l3 3-3.5 3.5",
   sort: "M7 4v16M3 8l4-4 4 4M17 20V4M13 16l4 4 4-4",
-  refresh: "M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6",
+  refresh: "M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8M21 3v5h-5",
 } as const;
 
 export type IconName = keyof typeof paths;

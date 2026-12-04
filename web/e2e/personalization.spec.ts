@@ -77,6 +77,11 @@ test("personalization: memory create, correct, pause and delete", async ({ page 
   const builtinCard = page.getByTestId("builtin-skill-card")
     .filter({ hasText: "任务拆解" });
   await expect(builtinCard).toBeVisible();
+  const refreshIcon = page.getByTestId("builtin-refresh").locator("svg");
+  await expect(refreshIcon).toBeVisible();
+  const refreshBox = await refreshIcon.boundingBox();
+  expect(refreshBox).not.toBeNull();
+  expect(refreshBox!.width).toBeGreaterThan(10);
   await page.getByTestId("builtin-view-table").click();
   await expect(page.getByTestId("builtin-skill-table")).toContainText("任务拆解");
   await page.getByTestId("builtin-view-card").click();
