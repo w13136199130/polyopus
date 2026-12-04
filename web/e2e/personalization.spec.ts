@@ -84,8 +84,18 @@ test("personalization: memory create, correct, pause and delete", async ({ page 
   await expect(page.getByText("已停用内置技能")).toBeVisible();
   await expect(builtinCard).toContainText("已停用");
   await builtinCard.click();
-  const skillDetail = page.getByRole("dialog", { name: "技能详情" });
-  await expect(skillDetail).toContainText("内置技能 · 内容只读");
+  const skillDetail = page.getByRole("dialog", { name: "查看技能" });
+  await expect(skillDetail.getByTestId("skill-detail-name"))
+    .toContainText("任务拆解");
+  await expect(skillDetail.getByTestId("skill-detail-path"))
+    .toContainText("/builtin/bi_planning/SKILL.md");
+  await expect(skillDetail.getByTestId("skill-detail-description"))
+    .toContainText("把目标拆成可验证的步骤");
+  await expect(skillDetail).toContainText("技能实现内容");
+  await skillDetail.getByTestId("skill-display-en").click();
+  await expect(skillDetail.getByTestId("skill-detail-display-name"))
+    .toContainText("任务拆解");
+  await skillDetail.getByTestId("skill-display-zh").click();
   await expect(skillDetail.getByTestId("skill-detail-preview"))
     .toContainText("任务拆解");
   await expect(skillDetail.getByTestId("skill-detail-preview"))
@@ -98,6 +108,7 @@ test("personalization: memory create, correct, pause and delete", async ({ page 
     .boundingBox();
   expect(previewBox).not.toBeNull();
   expect(closeBox).not.toBeNull();
+  expect(previewBox!.height).toBeGreaterThan(240);
   expect(closeBox!.y - (previewBox!.y + previewBox!.height)).toBeLessThan(72);
   await skillDetail.getByRole("tab", { name: "源码" }).click();
   await expect(skillDetail.getByTestId("skill-detail-source"))

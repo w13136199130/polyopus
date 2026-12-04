@@ -1,6 +1,6 @@
 /** 个性化 · 技能：已安装 / 内置 / 市场 / 技能包（Octop 式子页）。 */
 
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import {
   Button, Drawer, Empty, ErrorState, Loading, StatusTag, Switch, Tabs,
@@ -38,6 +38,34 @@ const MARKET_CATEGORIES: Array<[MarketCategory, string]> = [
   ["newest", "最近上新"],
 ];
 
+function ReadonlyField({
+  label, value, testId, mono, multiline, action,
+}: {
+  label: string;
+  value: string;
+  testId?: string;
+  mono?: boolean;
+  multiline?: boolean;
+  action?: ReactNode;
+}) {
+  return (
+    <div className={styles.skillField}>
+      <div className={styles.skillFieldHead}>
+        <span className={styles.skillFieldLabel}>{label}</span>
+        {action}
+      </div>
+      <div
+        className={`${styles.skillFieldValue} ${mono ? styles.skillFieldMono : ""} ${
+          multiline ? styles.skillFieldMultiline : ""
+        }`}
+        data-testid={testId}
+      >
+        {value || "—"}
+      </div>
+    </div>
+  );
+}
+
 export function SkillsPanel() {
   const catalogQuery = useSkillCatalog();
   const packsQuery = useSkillPacks();
@@ -56,6 +84,7 @@ export function SkillsPanel() {
   const [notice, setNotice] = useState<string | null>(null);
   const [viewingId, setViewingId] = useState<string | null>(null);
   const [viewTab, setViewTab] = useState<"preview" | "source">("preview");
+  const [displayLocale, setDisplayLocale] = useState<"zh" | "en">("zh");
   const detailQuery = useCatalogSkill(viewingId);
 
   function toggleBuiltin(skillId: string, enabled: boolean) {
@@ -448,9 +477,8 @@ export function SkillsPanel() {
         onOpenChange={(open) => {
           if (!open) setViewingId(null);
         }}
-        title="技能详情"
-        description={detailQuery.data?.path}
-        width={620}
+        title="查看技能"
+        width={720}
         footer={(
           <>
             {detailQuery.data && !detailQuery.data.builtin ? (
@@ -479,39 +507,90 @@ export function SkillsPanel() {
           />
         ) : detailQuery.data ? (
           <div className={styles.skillDetail}>
-            <div className={styles.skillDetailHead}>
-              <SkillIcon
-                name={skillDisplayName(detailQuery.data)}
-                emoji={detailQuery.data.emoji}
-                size={44}
+            <div className={styles.skillFieldGrid}>
+              <ReadonlyField
+                label="名称"
+                value={detailQuery.data.name}
+                testId="skill-detail-name"
               />
-              <div>
-                <b>{skillDisplayName(detailQuery.data)}</b>
-                <span>
-                  {detailQuery.data.builtin
-                    ? "内置技能 · 内容只读"
-                    : `来源：${detailQuery.data.packName}`}
-                </span>
-              </div>
-              <span className={styles.spacer} />
-              {detailQuery.data.builtin ? (
-                <Switch
-                  checked={detailQuery.data.enabled !== false}
-                  label="启用内置技能"
-                  testId="skill-detail-toggle"
-                  onChange={(next) =>
-                    toggleBuiltin(detailQuery.data!.skillId, next)}
-                />
-              ) : null}
-              <StatusTag tone="neutral">
-                {detailQuery.data.builtin ? "内置" : "技能包"}
-              </StatusTag>
+              <ReadonlyField
+                label="Emoji"
+                value={detailQuery.data.emoji}
+                testId="skill-detail-emoji"
+              />
+              <ReadonlyField
+                label="来源"
+                value={detailQuery.data.builtin
+                  ? "内置"
+                  : `技能包 · ${detailQuery.data.packName}`}
+                action={detailQuery.data.builtin ? (
+                  <span className={styles.skillSourceToggle}>
+                    <span>
+                      {detailQuery.data.enabled === false ? "已停用" : "已启用"}
+                    </span>
+                    <Switch
+                      checked={detailQuery.data.enabled !== false}
+                      label="启用内置技能"
+                      testId="skill-detail-toggle"
+                      onChange={(next) =>
+                        toggleBuiltin(detailQuery.data!.skillId, next)}
+                    />
+                  </span>
+                ) : undefined}
+              />
+              <ReadonlyField
+                label="路径"
+                value={detailQuery.data.path}
+                testId="skill-detail-path"
+                mono
+              />
             </div>
-            <p className={styles.skillDetailDesc}>
-              {skillDisplayDescription(detailQuery.data) || "暂无描述"}
-            </p>
-            <div className={styles.skillDetailBar}>
-              <b>SKILL.md</b>
+            <ReadonlyField
+              label="描述"
+              value={detailQuery.data.description || "暂无描述"}
+              testId="skill-detail-description"
+              multiline
+            />
+            <section className={styles.skillDisplayBox}>
+              <div className={styles.skillDisplayHead}>
+                <div>
+                  <b>界面展示</b>
+                  <span>按界面语言分别填写；未填时回退到技能名称与描述。</span>
+                </div>
+                <Tabs
+                  ariaLabel="界面展示语言"
+                  variant="segmented"
+                  value={displayLocale}
+                  onChange={(next) => setDisplayLocale(next as "zh" | "en")}
+                  items={[
+                    { key: "zh", label: "中文", testId: "skill-display-zh" },
+                    { key: "en", label: "English", testId: "skill-display-en" },
+                  ]}
+                />
+              </div>
+              <div className={styles.skillDisplayFields}>
+                <ReadonlyField
+                  label="展示名称"
+                  value={
+                    detailQuery.data.display?.[displayLocale]?.name?.trim()
+                    || detailQuery.data.name
+                  }
+                  testId="skill-detail-display-name"
+                />
+                <ReadonlyField
+                  label="简短描述"
+                  value={
+                    detailQuery.data.display?.[displayLocale]?.description?.trim()
+                    || detailQuery.data.description
+                    || "暂无描述"
+                  }
+                  testId="skill-detail-display-description"
+                  multiline
+                />
+              </div>
+            </section>
+            <div className={styles.skillContentBar}>
+              <b>技能实现内容</b>
               <span className={styles.spacer} />
               <Tabs
                 ariaLabel="技能详情视图"
