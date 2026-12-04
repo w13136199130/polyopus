@@ -202,10 +202,18 @@ def test_two_concurrent_schedulers_fire_a_due_job_once(
 
     fired: list[int] = []
     barrier = threading.Barrier(2)
+    db_path = Path(env.execute("PRAGMA database_list").fetchone()[2])
 
     def racer() -> None:
-        barrier.wait()
-        fired.append(schedule.run_due(env, store, now=base))
+        # Each scheduler must use its own SQLite connection; sharing one
+        # connection lets both threads see their own uncommitted CAS write.
+        conn = m.connect(db_path)
+        try:
+            racer_store = EventStore(conn)
+            barrier.wait()
+            fired.append(schedule.run_due(conn, racer_store, now=base))
+        finally:
+            conn.close()
 
     threads = [threading.Thread(target=racer) for _ in range(2)]
     for t in threads:

@@ -74,7 +74,7 @@ test("admin: storage backends and auto-backup settings", async ({ page }) => {
   await login(page);
   await page.goto("/admin");
   await page.getByTestId("admin-tab-storage").click();
-  await expect(page.getByText("本地目录")).toBeVisible();
+  await expect(page.getByText("本地目录", { exact: true })).toBeVisible();
   await expect(page.getByText("腾讯云 COS")).toBeVisible();
   await expect(page.getByText("PostgreSQL")).toBeVisible();
   await expect(page.getByText("Docker 沙箱")).toBeVisible();

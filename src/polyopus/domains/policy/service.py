@@ -112,30 +112,41 @@ def publish(
     bundle. In-flight mandates keep their pinned snapshots (only future
     tickets see the new version)."""
     now = int(time.time())
-    version = int(conn.execute(
-        "SELECT COALESCE(MAX(version), 0) + 1 FROM policy_bundles WHERE tenant_id = ?",
-        (tenant_id,),
-    ).fetchone()[0])
-    bundle_id = "pb_" + secrets.token_hex(8)
-    conn.execute(
-        "UPDATE policy_bundles SET status = 'rolled_back' "
-        "WHERE tenant_id = ? AND status = 'active'",
-        (tenant_id,),
-    )
-    conn.execute(
-        """
-        INSERT INTO policy_bundles
-          (bundle_id, tenant_id, version, status, rules_json, created_by,
-           created_at, activated_at)
-        VALUES (?, ?, ?, 'active', ?, ?, ?, ?)
-        """,
-        (bundle_id, tenant_id, version,
-         json.dumps([rule_to_dict(r) for r in rules], ensure_ascii=False),
-         by, now, now),
-    )
-    _sync_rule_rows(conn, bundle_id, version, rules, tenant_id)
-    conn.commit()
-    return {"version": version, "bundleId": bundle_id, "rules": len(rules)}
+    # Concurrent first tickets can both allocate the same version. Retry the
+    # whole snapshot under SQLite's write lock instead of surfacing a 500.
+    for attempt in range(5):
+        version = int(conn.execute(
+            "SELECT COALESCE(MAX(version), 0) + 1 FROM policy_bundles"
+            " WHERE tenant_id = ?",
+            (tenant_id,),
+        ).fetchone()[0])
+        bundle_id = "pb_" + secrets.token_hex(8)
+        try:
+            conn.execute(
+                "UPDATE policy_bundles SET status = 'rolled_back' "
+                "WHERE tenant_id = ? AND status = 'active'",
+                (tenant_id,),
+            )
+            conn.execute(
+                """
+                INSERT INTO policy_bundles
+                  (bundle_id, tenant_id, version, status, rules_json, created_by,
+                   created_at, activated_at)
+                VALUES (?, ?, ?, 'active', ?, ?, ?, ?)
+                """,
+                (bundle_id, tenant_id, version,
+                 json.dumps([rule_to_dict(r) for r in rules], ensure_ascii=False),
+                 by, now, now),
+            )
+            _sync_rule_rows(conn, bundle_id, version, rules, tenant_id)
+            conn.commit()
+            return {"version": version, "bundleId": bundle_id, "rules": len(rules)}
+        except sqlite3.IntegrityError:
+            conn.rollback()
+            if attempt == 4:
+                raise
+            time.sleep(0.01 * (attempt + 1))
+    raise AssertionError("unreachable")
 
 
 def rollback(
