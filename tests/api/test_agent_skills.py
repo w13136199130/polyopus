@@ -356,3 +356,39 @@ def test_personality_preference_and_prompt_injection(
         "/api/v1/auth/me/personality", json={"mbti": None},
     )
     assert cleared.json()["mbti"] is None
+
+
+def test_builtin_skills_can_be_assembled_and_snapshotted(
+    client: TestClient, tmp_path: Path,
+) -> None:
+    from polyopus.domains.conversations import context
+    from polyopus.domains.conversations import service as conversations
+
+    login(client)
+    catalog = client.get("/api/v1/skills").json()["items"]
+    builtin = next(item for item in catalog if item["skillId"] == "bi_planning")
+    assert builtin["builtin"] is True
+    assert builtin["packName"] == "内置技能"
+
+    agent = client.post("/api/v1/agents", json={"name": "内置技能专家"}).json()
+    agent_id = agent["agentId"]
+    bound = client.put(
+        f"/api/v1/agents/{agent_id}/skills",
+        json={"skillIds": ["bi_planning"]},
+    )
+    assert bound.status_code == 200, bound.text
+    assert client.post(f"/api/v1/agents/{agent_id}/publish").status_code == 200
+    snapshot = client.get(f"/api/v1/agents/{agent_id}/versions/1").json()
+    assert "# 任务拆解" in snapshot["files"]["skills/bi_planning/SKILL.md"]
+
+    me = client.get("/api/v1/auth/me").json()["user"]
+    with m.connect(tmp_path / "app.db") as conn:
+        thread = conversations.create_thread(
+            conn, tenant_id="default", owner_id=me["userId"],
+            title="内置技能会话", agent_id=agent_id,
+        )
+        ctx = context.agent_context(
+            conn, tenant_id="default", thread_id=thread.thread_id,
+            workspace_root=tmp_path / "workspace",
+        )
+    assert "任务拆解" in ctx.system_prompt

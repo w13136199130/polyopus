@@ -411,6 +411,7 @@ export interface Skill {
   metadata?: Record<string, unknown>;
   updatedAt: string;
   path: string;
+  builtin?: boolean;
   content?: string;
 }
 

@@ -247,7 +247,8 @@ MODELS: tuple[Model, ...] = (
         f("display", "obj:SkillDisplay", required=False),
         f("metadata", "json", required=False),
         f("updatedAt", "ts"),
-        f("path", "str"), f("content", "str", required=False),
+        f("path", "str"), f("builtin", "bool", required=False),
+        f("content", "str", required=False),
     )),
     Model("SkillList", (f("items", "arr:obj:Skill"),)),
     Model("SkillCreate", (

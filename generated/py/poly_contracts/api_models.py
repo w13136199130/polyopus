@@ -426,6 +426,7 @@ class Skill(BaseModel):
     metadata: dict[str, Any] | None = None
     updatedAt: datetime
     path: str
+    builtin: bool | None = None
     content: str | None = None
 
 class SkillList(BaseModel):

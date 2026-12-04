@@ -29,6 +29,7 @@ from typing import Any
 from polyopus.domains.agents import files as agent_files
 from polyopus.domains.agents import workspace as agent_workspace
 from polyopus.domains.agents.service import get_agent
+from polyopus.domains.skills import builtin
 from polyopus.platform.errors import AppError
 
 _ID = re.compile(r"^[a-z]{2}_[a-z0-9]{8,32}$")
@@ -251,6 +252,7 @@ def _skill_view(directory: Path, *, with_content: bool) -> dict[str, Any]:
         "metadata": data.get("metadata") if isinstance(data.get("metadata"), dict) else {},
         "updatedAt": int(data.get("updatedAt") or 0),
         "path": f"/skills/{name}/SKILL.md",
+        "builtin": False,
     }
     if with_content:
         try:
@@ -360,6 +362,8 @@ def all_skills(
                 **skill,
                 "packName": pack["name"],
             }
+    for skill in builtin.list_builtin_skills():
+        result[skill["skillId"]] = skill
     return result
 
 
@@ -453,20 +457,26 @@ def binding_files(
         skill = library.get(skill_id)
         if not skill:
             continue
-        directory = None
-        for pack in list_packs(workspace_root, tenant_id=tenant_id):
-            candidate = _skill_dir(
-                workspace_root, tenant_id, pack["packId"], skill_id,
-            )
-            if candidate.is_dir():
-                directory = candidate
-                break
-        if directory is None:
-            continue
-        try:
-            content = (directory / "SKILL.md").read_text(encoding="utf-8")
-        except OSError:
-            continue
+        if skill.get("builtin"):
+            loaded = builtin.read_builtin_skill(skill_id)
+            if loaded is None:
+                continue
+            content, _ = loaded
+        else:
+            directory = None
+            for pack in list_packs(workspace_root, tenant_id=tenant_id):
+                candidate = _skill_dir(
+                    workspace_root, tenant_id, pack["packId"], skill_id,
+                )
+                if candidate.is_dir():
+                    directory = candidate
+                    break
+            if directory is None:
+                continue
+            try:
+                content = (directory / "SKILL.md").read_text(encoding="utf-8")
+            except OSError:
+                continue
         files[f"skills/{skill_id}/SKILL.md"] = content
         files[f"skills/{skill_id}/manifest.json"] = json.dumps({
             "name": skill["name"],

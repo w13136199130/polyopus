@@ -936,6 +936,7 @@ export interface Skill {
   metadata?: Record<string, string>;
   updatedAt: number;
   path: string;
+  builtin?: boolean;
   content?: string;
 }
 

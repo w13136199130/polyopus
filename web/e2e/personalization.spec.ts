@@ -73,6 +73,10 @@ test("personalization: memory create, correct, pause and delete", async ({ page 
     .toHaveAttribute("aria-pressed", "true");
 
   // Skills has its own Octop-style sub-tabs; packs opens the market drawer.
+  await page.getByTestId("personal-skills-tab-builtin").click();
+  await expect(page.getByTestId("builtin-skill-card")
+    .filter({ hasText: "任务拆解" })).toBeVisible();
+
   await page.getByTestId("personal-skills-tab-market").click();
   await expect(page.getByTestId("personal-market-category-recommended")).toBeVisible();
   await page.getByTestId("personal-market-category-trending").click();

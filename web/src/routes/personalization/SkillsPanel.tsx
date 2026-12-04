@@ -55,13 +55,29 @@ export function SkillsPanel() {
   const packs = packsQuery.data?.items ?? [];
   const market = useMemo(() => marketQuery.data?.items ?? [], [marketQuery.data]);
   const needle = query.trim().toLowerCase();
+  const installedSkills = useMemo(
+    () => skills.filter((skill) => !skill.builtin),
+    [skills],
+  );
+  const builtinSkills = useMemo(
+    () => skills.filter((skill) => skill.builtin),
+    [skills],
+  );
   const visibleSkills = useMemo(
-    () => skills.filter((skill) => (
+    () => installedSkills.filter((skill) => (
       !needle
       || `${skill.name} ${skill.description} ${skill.packName}`
         .toLowerCase().includes(needle)
     )),
-    [skills, needle],
+    [installedSkills, needle],
+  );
+  const visibleBuiltin = useMemo(
+    () => builtinSkills.filter((skill) => (
+      !needle
+      || `${skill.name} ${skill.description}`
+        .toLowerCase().includes(needle)
+    )),
+    [builtinSkills, needle],
   );
   const visibleMarket = useMemo(() => {
     const searched = market.filter((entry) => (
@@ -180,7 +196,7 @@ export function SkillsPanel() {
               <Button size="sm" variant="outline">管理技能包</Button>
             </Link>
             <span className={styles.spacer} />
-            <span>共 {skills.length} 个技能 · 来自你的技能包</span>
+            <span>共 {installedSkills.length} 个技能 · 来自你的技能包</span>
           </div>
           {visibleSkills.length === 0 ? (
             <Empty
@@ -211,10 +227,50 @@ export function SkillsPanel() {
       ) : null}
 
       {sub === "builtin" ? (
-        <Empty
-          title="当前版本没有独立内置技能"
-          hint="内置技能需要随运行时发行；现在请从技能市场安装或创建技能包。"
-        />
+        <>
+          <div className={styles.skillsBar}>
+            <input
+              className={styles.skillsSearch}
+              type="search"
+              placeholder="搜索内置技能"
+              aria-label="搜索内置技能"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+            <span className={styles.spacer} />
+            <span>共 {builtinSkills.length} 个内置技能 · 只读</span>
+          </div>
+          {visibleBuiltin.length === 0 ? (
+            <Empty
+              title={query ? "没有匹配的内置技能" : "没有可用内置技能"}
+              hint="内置技能随运行时发行，不需要安装。"
+            />
+          ) : (
+            <div className={styles.cards}>
+              {visibleBuiltin.map((skill) => (
+                <article
+                  key={skill.skillId}
+                  className={styles.miniCard}
+                  data-testid="builtin-skill-card"
+                >
+                  <div className={styles.miniHead}>
+                    <SkillIcon
+                      name={skillDisplayName(skill)}
+                      emoji={skill.emoji}
+                      size={30}
+                    />
+                    <b>{skillDisplayName(skill)}</b>
+                    <StatusTag tone="neutral">内置</StatusTag>
+                  </div>
+                  <span className={styles.miniMeta}>只读 · 可装配到专家</span>
+                  <p className={styles.miniDesc}>
+                    {skillDisplayDescription(skill) || "暂无描述"}
+                  </p>
+                </article>
+              ))}
+            </div>
+          )}
+        </>
       ) : null}
 
       {sub === "market" ? (

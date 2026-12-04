@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import secrets
 import sqlite3
 import time
 from collections.abc import AsyncIterator, Iterator
@@ -96,7 +97,7 @@ def _mk_source(conn: sqlite3.Connection, source_id: str = "src_ev",
 
 def _mk_trigger(conn: sqlite3.Connection, source_id: str, text: str,
                 thread: str = "ev-thread") -> sqlite3.Row:
-    trigger_id = "tr_" + f"{time.time_ns():x}"[-14:]
+    trigger_id = "tr_" + secrets.token_hex(8)
     conn.execute(
         "INSERT INTO triggers (tenant_id, trigger_id, source_id, dedupe_key,"
         " thread_key, actor_id, actor_kind, payload_json, disposition,"

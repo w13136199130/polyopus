@@ -1,0 +1,40 @@
+{
+  "skills": [
+    {
+      "id": "bi_planning",
+      "name": "任务拆解",
+      "description": "把目标拆成可验证的步骤、依赖和完成条件。",
+      "emoji": "🧭"
+    },
+    {
+      "id": "bi_workspace",
+      "name": "工作区整理",
+      "description": "按 outputs / notes / uploads 规整文件，避免根目录堆积。",
+      "emoji": "🗂️"
+    },
+    {
+      "id": "bi_memory001",
+      "name": "记忆检索",
+      "description": "先查已有记忆与历史，再回答，避免重复询问。",
+      "emoji": "🧠"
+    },
+    {
+      "id": "bi_citations",
+      "name": "引用核对",
+      "description": "区分事实、推断和未知，给出来源与时间。",
+      "emoji": "🔎"
+    },
+    {
+      "id": "bi_risks001",
+      "name": "风险清单",
+      "description": "在执行前列出失败模式、影响范围和回滚方案。",
+      "emoji": "⚠️"
+    },
+    {
+      "id": "bi_summary01",
+      "name": "长文摘要",
+      "description": "把长材料压成结论、依据和待办三部分。",
+      "emoji": "📄"
+    }
+  ]
+}

@@ -14356,6 +14356,9 @@
           "path": {
             "type": "string"
           },
+          "builtin": {
+            "type": "boolean"
+          },
           "content": {
             "type": "string"
           }
