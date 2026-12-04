@@ -194,7 +194,6 @@ def test_restart_resumes_from_persisted_next_run_at(
 def test_two_concurrent_schedulers_fire_a_due_job_once(
     env: sqlite3.Connection,
 ) -> None:
-    store = EventStore(env)
     _job(env)
     base = int(time.time()) + 10_000
     env.execute("UPDATE cron_jobs SET next_run_at = ?", (base - 60,))
