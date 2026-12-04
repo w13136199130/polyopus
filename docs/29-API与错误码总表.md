@@ -149,6 +149,8 @@
 | `ATTACHMENT_UNSUPPORTED_TYPE` | 415 | 附件类型不支持 |
 | `CONTEXT_OVERFLOW` | 409 | 上下文超限，需压缩 |
 | `MODEL_NOT_AVAILABLE` | 503 | 模型不可用 |
+| `MODEL_NOT_CONFIGURED` | 503 | 尚未配置可用模型（AI 润色等） |
+| `POLISH_STRUCTURE_CHANGED` | 409 | AI 润色改动了 Markdown 结构，拒绝写入 |
 | `MODEL_RATE_LIMITED` | 429 | 上游限流 |
 
 ### 2.4 审批 / Attention
@@ -424,6 +426,7 @@
 | GET/PATCH/DELETE | `/skill-packs/{pack_id}` | 技能包读取 / 更新 / 删除 |
 | GET/POST | `/skill-packs/{pack_id}/skills` | 包内技能列表 / 创建 |
 | GET/PUT/DELETE | `/skill-packs/{pack_id}/skills/{skill_id}` | 包内技能读取 / 更新 / 删除 |
+| POST | `/skill-packs/{pack_id}/skills/polish` | 使用已配置模型润色技能文本（未配置模型返回错误） |
 | GET/PUT | `/agents/{id}/subagents` | 子智能体 |
 | GET | `/workspace/docs?scope=` | 只读语义文档投影：AGENTS（专家配置）/ USER（账号）/ MEMORY（active 记忆）/ BOOTSTRAP、PROACTIVE（未接入空态） |
 | GET | `/workspace/tree?scope=` | 作用域目录树；`user` 或 `agent:<id>` |

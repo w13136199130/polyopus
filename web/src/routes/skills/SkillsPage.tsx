@@ -17,6 +17,10 @@ import { useCan } from "@/lib/auth/permissions";
 import { MarkdownView } from "@/components/markdown/MarkdownView";
 import type { Skill, SkillMarketEntry, SkillPack } from "@/lib/api/wire";
 import { skillPackExportUrl } from "@/lib/api/endpoints";
+import { SkillIcon } from "@/features/skills/SkillIcon";
+import {
+  skillDisplayDescription, skillDisplayName,
+} from "@/features/skills/display";
 import {
   useCreatePack,
   useCreateSkill,
@@ -26,6 +30,7 @@ import {
   useInstallMarketEntry,
   usePackSkill,
   usePackSkills,
+  usePolishSkill,
   useSkillMarket,
   useSkillPacks,
   useUpdatePack,
@@ -38,9 +43,27 @@ interface SkillForm {
   description: string;
   emoji: string;
   content: string;
+  displayNameZh: string;
+  displayDescriptionZh: string;
+  displayNameEn: string;
+  displayDescriptionEn: string;
+  metadata: Array<{ key: string; value: string }>;
 }
 
-const EMPTY_SKILL: SkillForm = { name: "", description: "", emoji: "", content: "" };
+const EMPTY_SKILL: SkillForm = {
+  name: "", description: "", emoji: "", content: "",
+  displayNameZh: "", displayDescriptionZh: "",
+  displayNameEn: "", displayDescriptionEn: "",
+  metadata: [],
+};
+
+const SKILL_EMOJIS = [
+  "🧠", "🔧", "📊", "📝", "🔍", "🚀", "🛡️", "🌐", "⚙️", "📦", "💡", "🤖",
+  "🧩", "🛠️", "📚", "📈", "📉", "🗂️", "🗒️", "🧾", "🧮", "🧪", "🧬", "🧭",
+  "🗺️", "📡", "🛰️", "💻", "🖥️", "📱", "🔐", "🔑", "🧹", "🧯", "🚨", "✅",
+  "⏱️", "📅", "📌", "🎯", "🧵", "🪄", "🎨", "🎬", "🎧", "🗣️", "🌍", "☁️",
+  "🗄️", "🧱", "🔗", "🦾", "🔬", "🧰", "📎", "🏷️", "📋", "🔔", "🧿",
+];
 
 export function SkillsPage() {
   const canWrite = useCan("agent:write");
@@ -62,6 +85,9 @@ export function SkillsPage() {
   const [form, setForm] = useState<SkillForm>(EMPTY_SKILL);
   const [viewing, setViewing] = useState<Skill | null>(null);
   const [viewTab, setViewTab] = useState<"preview" | "source">("preview");
+  const [displayLocale, setDisplayLocale] = useState<"zh" | "en">("zh");
+  const [polishBusy, setPolishBusy] = useState<string | null>(null);
+  const [polishError, setPolishError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<Skill | null>(null);
 
   const detail = usePackSkill(activePackId, viewing?.skillId ?? null);
@@ -71,15 +97,17 @@ export function SkillsPage() {
   const createSkill = useCreateSkill(activePackId ?? "");
   const updateSkill = useUpdateSkill(activePackId ?? "");
   const removeSkill = useDeleteSkill(activePackId ?? "");
+  const polishSkill = usePolishSkill(activePackId ?? "");
   const importMutation = useImportPack();
   const marketQuery = useSkillMarket();
   const installMarket = useInstallMarketEntry();
   const importInput = useRef<HTMLInputElement | null>(null);
   const [importNote, setImportNote] = useState<string | null>(null);
-  const [marketOpen, setMarketOpen] = useState(false);
   const [marketSearch, setMarketSearch] = useState("");
   const [marketError, setMarketError] = useState<string | null>(null);
   const [installingId, setInstallingId] = useState<string | null>(null);
+  const [marketOpen, setMarketOpen] = useState(false);
+  const [packMenu, setPackMenu] = useState<string | null>(null);
 
   async function installEntry(entry: SkillMarketEntry) {
     setInstallingId(entry.entryId);
@@ -136,10 +164,9 @@ export function SkillsPage() {
   const items = useMemo(() => skillsQuery.data?.items ?? [], [skillsQuery.data]);
   const marketEntries = useMemo(() => {
     const needle = marketSearch.trim().toLowerCase();
-    const entries = marketQuery.data?.items ?? [];
-    if (!needle) return entries;
-    return entries.filter((entry) => (
-      `${entry.name} ${entry.description} ${entry.tags.join(" ")}`
+    return (marketQuery.data?.items ?? []).filter((entry) => (
+      !needle
+      || `${entry.name} ${entry.description} ${entry.tags.join(" ")}`
         .toLowerCase().includes(needle)
     ));
   }, [marketQuery.data, marketSearch]);
@@ -151,6 +178,8 @@ export function SkillsPage() {
   function openCreateSkill() {
     setEditingSkill(null);
     setForm(EMPTY_SKILL);
+    setDisplayLocale("zh");
+    setPolishError(null);
     setFormOpen(true);
   }
 
@@ -162,13 +191,37 @@ export function SkillsPage() {
       description: skill.description,
       emoji: skill.emoji,
       content: skill.content ?? "",
+      displayNameZh: skill.display?.zh?.name ?? "",
+      displayDescriptionZh: skill.display?.zh?.description ?? "",
+      displayNameEn: skill.display?.en?.name ?? "",
+      displayDescriptionEn: skill.display?.en?.description ?? "",
+      metadata: Object.entries(skill.metadata ?? {}).map(([key, value]) => ({
+        key, value,
+      })),
     });
+    setDisplayLocale("zh");
+    setPolishError(null);
     setFormOpen(true);
     if (!skill.content) void detail.refetch();
   }
 
   function saveSkill() {
     if (!activePackId || !form.name.trim() || !form.content.trim()) return;
+    const displayBody = {
+      zh: {
+        name: form.displayNameZh.trim(),
+        description: form.displayDescriptionZh.trim(),
+      },
+      en: {
+        name: form.displayNameEn.trim(),
+        description: form.displayDescriptionEn.trim(),
+      },
+    };
+    const metadata = Object.fromEntries(
+      form.metadata
+        .map((row) => [row.key.trim(), row.value.trim()] as const)
+        .filter(([key]) => key),
+    );
     if (editingSkill) {
       updateSkill.mutate({
         skillId: editingSkill.skillId,
@@ -176,6 +229,8 @@ export function SkillsPage() {
         description: form.description,
         emoji: form.emoji,
         content: form.content,
+        display: displayBody,
+        metadata,
       }, { onSuccess: () => setFormOpen(false) });
     } else {
       createSkill.mutate({
@@ -183,62 +238,59 @@ export function SkillsPage() {
         description: form.description,
         emoji: form.emoji,
         content: form.content,
+        display: displayBody,
+        metadata,
       }, { onSuccess: () => setFormOpen(false) });
     }
+  }
+
+  async function polish(
+    field: "description" | "displayName" | "displayDescription" | "content",
+    locale: "zh" | "en",
+    text: string,
+    apply: (value: string) => void,
+  ) {
+    if (!activePackId || !text.trim()) return;
+    setPolishBusy(`${field}-${locale}`);
+    setPolishError(null);
+    try {
+      const result = await polishSkill.mutateAsync({ text, field, locale });
+      apply(result.text);
+    } catch (cause) {
+      setPolishError(
+        cause instanceof Error ? `AI 润色失败：${cause.message}` : "AI 润色失败",
+      );
+    } finally {
+      setPolishBusy(null);
+    }
+  }
+
+  function aiButton(
+    key: string,
+    field: "description" | "displayName" | "displayDescription" | "content",
+    locale: "zh" | "en",
+    text: string,
+    apply: (value: string) => void,
+  ) {
+    return (
+      <Button
+        size="sm"
+        variant="ghost"
+        className={styles.aiBtn}
+        data-testid={`skill-polish-${key}`}
+        disabled={!text.trim() || !activePackId || !canWrite}
+        loading={polishBusy === key}
+        onClick={() => void polish(field, locale, text, apply)}
+      >
+        ✨ AI 润色
+      </Button>
+    );
   }
 
   return (
     <PageShell
       title="技能包"
       subtitle="创建和维护可复用的技能包；添加技能后在专家页装配。"
-      actions={(
-        <div className={styles.headerActions}>
-          <input
-            ref={importInput}
-            type="file"
-            hidden
-            accept=".zip,application/zip"
-            data-testid="pack-import-input"
-            onChange={(event) => {
-              const file = event.target.files?.[0];
-              if (file) void importZip(file);
-            }}
-          />
-          <Button
-            size="sm"
-            variant="outline"
-            data-testid="pack-import"
-            loading={importMutation.isPending}
-            disabled={!canWrite}
-            onClick={() => importInput.current?.click()}
-          >
-            导入技能
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            data-testid="market-open"
-            onClick={() => {
-              setMarketSearch("");
-              setMarketError(null);
-              setMarketOpen(true);
-            }}
-          >
-            技能市场
-          </Button>
-        </div>
-      )}
-      filters={(
-        <div className={styles.filters}>
-          <span className={styles.count}>
-            {packs.length} 个技能包 · {items.length} 个技能
-          </span>
-          <span className={styles.spacer} />
-          <span className={styles.hint}>
-            技能不绑定专家；装配在「专家 → 技能」完成
-          </span>
-        </div>
-      )}
     >
       <div className={styles.layout}>
         <aside className={styles.rail} aria-label="技能包列表">
@@ -257,9 +309,8 @@ export function SkillsPage() {
           <div className={styles.packList}>
             {packsQuery.isLoading ? <Loading label="载入技能包…" /> : null}
             {packs.map((pack: SkillPack) => (
-              <button
+              <div
                 key={pack.packId}
-                type="button"
                 className={`${styles.packCard} ${
                   pack.packId === activePackId ? styles.packActive : ""
                 }`}
@@ -268,12 +319,66 @@ export function SkillsPage() {
               >
                 <span className={styles.packGlyph}>▤</span>
                 <span className={styles.packMeta}>
-                  <b>{pack.name}</b>
-                  <small>
-                    {pack.shared ? "已共享" : "私有"} · {pack.skillCount} 个技能
+                  <span className={styles.packTop}>
+                    <b>{pack.name}</b>
+                    {pack.shared ? (
+                      <span className={styles.sharedBadge}>已共享</span>
+                    ) : null}
+                    <span className={styles.packMenuWrap}>
+                      <button
+                        type="button"
+                        className={styles.packMenuBtn}
+                        aria-label="技能包操作"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          setPackMenu(packMenu === pack.packId ? null : pack.packId);
+                        }}
+                      >
+                        ⋯
+                      </button>
+                      {packMenu === pack.packId ? (
+                        <div className={styles.packMenu}>
+                          <button
+                            type="button"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              setPackMenu(null);
+                              setPackName(pack.name);
+                              setPackDescription(pack.description);
+                              setPackShared(pack.shared);
+                              setEditPackOpen(true);
+                            }}
+                          >
+                            编辑
+                          </button>
+                          <button
+                            type="button"
+                            className={styles.danger}
+                            data-testid="pack-delete"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              setPackMenu(null);
+                              setDeletePackOpen(true);
+                            }}
+                          >
+                            删除
+                          </button>
+                        </div>
+                      ) : null}
+                    </span>
+                  </span>
+                  <small className={styles.packId}>
+                    {pack.packId.replace(/^kp_/, "").slice(0, 6).toUpperCase()}
                   </small>
+                  <small className={styles.packDesc}>
+                    {pack.description || "—"}
+                  </small>
+                  <span className={styles.packFoot}>
+                    <small>创建者：{pack.ownerName || "—"}</small>
+                    <span>{pack.skillCount} 个技能</span>
+                  </span>
                 </span>
-              </button>
+              </div>
             ))}
             {!packsQuery.isLoading && packs.length === 0 ? (
               <Empty title="还没有技能包" hint="创建第一个技能包，再添加技能。" />
@@ -285,20 +390,63 @@ export function SkillsPage() {
           {packsQuery.isError ? (
             <ErrorState message="技能包加载失败" onRetry={() => void packsQuery.refetch()} />
           ) : !selected ? (
-            <Empty
-              title="先创建一个技能包"
-              hint="技能包可复用；专家装配后才进入运行时提示。"
-              action={{ label: "创建技能包", onClick: () => setCreatePackOpen(true) }}
-            />
+            <>
+              <Empty
+                title="先创建一个技能包"
+                hint="技能包可复用；专家装配后才进入运行时提示。"
+                action={{ label: "创建技能包", onClick: () => setCreatePackOpen(true) }}
+              />
+              <div className={styles.emptyActions}>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  data-testid="market-open"
+                  onClick={() => setMarketOpen(true)}
+                >
+                  技能市场
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  data-testid="pack-import"
+                  loading={importMutation.isPending}
+                  disabled={!canWrite}
+                  onClick={() => importInput.current?.click()}
+                >
+                  导入技能
+                </Button>
+                <input
+                  ref={importInput}
+                  type="file"
+                  hidden
+                  accept=".zip,application/zip"
+                  data-testid="pack-import-input"
+                  onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    if (file) void importZip(file);
+                  }}
+                />
+              </div>
+            </>
           ) : (
             <>
               <div className={styles.toolbar}>
                 <div className={styles.packTitle}>
                   <b data-testid="pack-title">{selected.name}</b>
-                  <span>{selected.description || "暂无描述"}</span>
+                  <span>共 {items.length} 个技能</span>
                 </div>
                 <span className={styles.spacer} />
                 <ViewToggle value={view} onChange={setView} testIdPrefix="skill-view" />
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    void packsQuery.refetch();
+                    void skillsQuery.refetch();
+                  }}
+                >
+                  刷新
+                </Button>
                 <Button
                   size="sm"
                   variant="outline"
@@ -308,6 +456,35 @@ export function SkillsPage() {
                   }}
                 >
                   导出 ZIP
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  data-testid="market-open"
+                  onClick={() => setMarketOpen(true)}
+                >
+                  技能市场
+                </Button>
+                <input
+                  ref={importInput}
+                  type="file"
+                  hidden
+                  accept=".zip,application/zip"
+                  data-testid="pack-import-input"
+                  onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    if (file) void importZip(file);
+                  }}
+                />
+                <Button
+                  size="sm"
+                  variant="outline"
+                  data-testid="pack-import"
+                  loading={importMutation.isPending}
+                  disabled={!canWrite}
+                  onClick={() => importInput.current?.click()}
+                >
+                  导入技能
                 </Button>
                 <Button
                   size="sm"
@@ -323,32 +500,6 @@ export function SkillsPage() {
                   {importNote}
                 </p>
               ) : null}
-              <div className={styles.packActions}>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={!canWrite}
-                  onClick={() => {
-                    setPackName(selected.name);
-                    setPackDescription(selected.description);
-                    setPackShared(selected.shared);
-                    setEditPackOpen(true);
-                  }}
-                >
-                  编辑技能包
-                </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className={styles.danger}
-                  disabled={!canWrite}
-                  data-testid="pack-delete"
-                  onClick={() => setDeletePackOpen(true)}
-                >
-                  删除技能包
-                </Button>
-              </div>
-
               {skillsQuery.isLoading ? <Loading label="载入技能…" /> : skillsQuery.isError ? (
                 <ErrorState message="技能加载失败" onRetry={() => void skillsQuery.refetch()} />
               ) : items.length === 0 ? (
@@ -365,10 +516,13 @@ export function SkillsPage() {
                       className={styles.card}
                       data-testid="skill-card"
                     >
-                      <span className={styles.emoji}>{skill.emoji || "✦"}</span>
+                      <SkillIcon
+                        name={skillDisplayName(skill)}
+                        emoji={skill.emoji}
+                      />
                       <div className={styles.cardBody}>
-                        <b>{skill.name}</b>
-                        <small>{skill.description || "暂无描述"}</small>
+                        <b>{skillDisplayName(skill)}</b>
+                        <small>{skillDisplayDescription(skill) || "暂无描述"}</small>
                         <code>{skill.path}</code>
                       </div>
                       <div className={styles.cardActions}>
@@ -409,8 +563,8 @@ export function SkillsPage() {
                   <tbody>
                     {items.map((skill) => (
                       <tr key={skill.skillId}>
-                        <td><b>{skill.emoji || "✦"} {skill.name}</b></td>
-                        <td>{skill.description || "—"}</td>
+                        <td><b>{skill.emoji || "✦"} {skillDisplayName(skill)}</b></td>
+                        <td>{skillDisplayDescription(skill) || "—"}</td>
                         <td><code>{skill.path}</code></td>
                         <td className={styles.rowActions}>
                           <Button
@@ -442,12 +596,12 @@ export function SkillsPage() {
         </section>
       </div>
 
-      <Dialog
+      <Drawer
         open={createPackOpen}
         onOpenChange={setCreatePackOpen}
         title="创建技能包"
-        width={420}
-        align="top"
+        description="技能包可复用；创建后在专家抽屉中装配。"
+        width={460}
         footer={(
           <>
             <Button variant="secondary" onClick={() => setCreatePackOpen(false)}>取消</Button>
@@ -470,6 +624,13 @@ export function SkillsPage() {
         )}
       >
         <div className={styles.form}>
+          <div className={styles.packPreview}>
+            <span className={styles.packPreviewIcon}>▤</span>
+            <div>
+              <b>{packName || "技能包名称"}</b>
+              <span>{packDescription || "可选描述"}</span>
+            </div>
+          </div>
           <label className={styles.field}>
             名称
             <input
@@ -493,17 +654,17 @@ export function SkillsPage() {
               checked={packShared}
               onChange={(event) => setPackShared(event.target.checked)}
             />
-            共享给本租户
+            共享给本租户（其他人可查看并装配）
           </label>
         </div>
-      </Dialog>
+      </Drawer>
 
-      <Dialog
+      <Drawer
         open={editPackOpen}
         onOpenChange={setEditPackOpen}
         title="编辑技能包"
-        width={420}
-        align="top"
+        description="修改名称、描述或共享范围。"
+        width={460}
         footer={(
           <>
             <Button variant="secondary" onClick={() => setEditPackOpen(false)}>取消</Button>
@@ -525,6 +686,13 @@ export function SkillsPage() {
         )}
       >
         <div className={styles.form}>
+          <div className={styles.packPreview}>
+            <span className={styles.packPreviewIcon}>▤</span>
+            <div>
+              <b>{packName || "技能包名称"}</b>
+              <span>{packDescription || "可选描述"}</span>
+            </div>
+          </div>
           <label className={styles.field}>
             名称
             <input value={packName} onChange={(event) => setPackName(event.target.value)} />
@@ -542,10 +710,10 @@ export function SkillsPage() {
               checked={packShared}
               onChange={(event) => setPackShared(event.target.checked)}
             />
-            共享给本租户
+            共享给本租户（其他人可查看并装配）
           </label>
         </div>
-      </Dialog>
+      </Drawer>
 
       <Dialog
         open={deletePackOpen}
@@ -583,50 +751,11 @@ export function SkillsPage() {
       <Drawer
         open={formOpen}
         onOpenChange={setFormOpen}
-        title={editingSkill ? "编辑技能" : "添加技能"}
+        title={editingSkill ? "编辑技能" : "创建技能"}
         description="技能内容保存为 SKILL.md；专家装配后才进入提示词。"
-        width={560}
-      >
-        <div className={styles.form}>
-          <label className={styles.field}>
-            名称
-            <input
-              data-testid="skill-name"
-              value={form.name}
-              placeholder="查询天气"
-              onChange={(event) => setForm({ ...form, name: event.target.value })}
-            />
-          </label>
-          <label className={styles.field}>
-            描述
-            <input
-              data-testid="skill-description"
-              value={form.description}
-              onChange={(event) =>
-                setForm({ ...form, description: event.target.value })}
-            />
-          </label>
-          <label className={styles.field}>
-            Emoji
-            <input
-              data-testid="skill-emoji"
-              value={form.emoji}
-              placeholder="🌤️"
-              onChange={(event) => setForm({ ...form, emoji: event.target.value })}
-            />
-          </label>
-          <label className={styles.field}>
-            技能实现内容（Markdown）
-            <textarea
-              data-testid="skill-content"
-              rows={14}
-              className={styles.mono}
-              value={form.content}
-              placeholder={"# 查询天气\n\n## 步骤\n\n1. …"}
-              onChange={(event) => setForm({ ...form, content: event.target.value })}
-            />
-          </label>
-          <div className={styles.actions}>
+        width={620}
+        footer={(
+          <>
             <Button variant="secondary" onClick={() => setFormOpen(false)}>取消</Button>
             <Button
               data-testid="skill-save"
@@ -634,9 +763,229 @@ export function SkillsPage() {
               disabled={!form.name.trim() || !form.content.trim()}
               onClick={saveSkill}
             >
-              保存
+              {editingSkill ? "保存" : "创建"}
             </Button>
-          </div>
+          </>
+        )}
+      >
+        <div className={styles.skillForm}>
+          <label className={styles.field}>
+            <span><b className={styles.required}>*</b> 名称</span>
+            <input
+              data-testid="skill-name"
+              value={form.name}
+              placeholder="例如：查询天气 / weather-query"
+              onChange={(event) => setForm({ ...form, name: event.target.value })}
+            />
+          </label>
+          <label className={styles.field}>
+            <span className={styles.labelRow}>
+              <span><b className={styles.required}>*</b> 描述</span>
+              {aiButton(
+                "description-zh", "description", "zh", form.description,
+                (value) => setForm((current) => ({
+                  ...current, description: value,
+                })),
+              )}
+            </span>
+            <textarea
+              data-testid="skill-description"
+              rows={3}
+              value={form.description}
+              placeholder="简要描述这个技能在什么场景下被使用"
+              onChange={(event) =>
+                setForm({ ...form, description: event.target.value })}
+            />
+          </label>
+
+          <section className={styles.formSection}>
+            <div className={styles.sectionHeadRow}>
+              <div className={styles.sectionHead}>
+                <b>界面展示</b>
+                <span>按界面语言填写；未填时回退到技能名称与描述。</span>
+              </div>
+              <Tabs
+                ariaLabel="展示语言"
+                variant="segmented"
+                value={displayLocale}
+                onChange={(next) => setDisplayLocale(next as "zh" | "en")}
+                items={[
+                  { key: "zh", label: "中文" },
+                  { key: "en", label: "English" },
+                ]}
+              />
+            </div>
+            <label className={styles.field}>
+              <span className={styles.labelRow}>
+                <span>展示名称</span>
+                {aiButton(
+                  `displayName-${displayLocale}`, "displayName", displayLocale,
+                  displayLocale === "zh" ? form.displayNameZh : form.displayNameEn,
+                  (value) => setForm((current) => ({
+                    ...current,
+                    [displayLocale === "zh" ? "displayNameZh" : "displayNameEn"]: value,
+                  })),
+                )}
+              </span>
+              <input
+                data-testid={`display-name-${displayLocale}`}
+                value={displayLocale === "zh" ? form.displayNameZh : form.displayNameEn}
+                placeholder="界面中展示的名称"
+                onChange={(event) => setForm((current) => ({
+                  ...current,
+                  [displayLocale === "zh" ? "displayNameZh" : "displayNameEn"]:
+                    event.target.value,
+                }))}
+              />
+            </label>
+            <label className={styles.field}>
+              <span className={styles.labelRow}>
+                <span>简短描述</span>
+                {aiButton(
+                  `displayDesc-${displayLocale}`, "displayDescription", displayLocale,
+                  displayLocale === "zh"
+                    ? form.displayDescriptionZh : form.displayDescriptionEn,
+                  (value) => setForm((current) => ({
+                    ...current,
+                    [displayLocale === "zh"
+                      ? "displayDescriptionZh" : "displayDescriptionEn"]: value,
+                  })),
+                )}
+              </span>
+              <input
+                data-testid={`display-description-${displayLocale}`}
+                value={displayLocale === "zh"
+                  ? form.displayDescriptionZh : form.displayDescriptionEn}
+                placeholder="技能卡片中的简短描述"
+                onChange={(event) => setForm((current) => ({
+                  ...current,
+                  [displayLocale === "zh"
+                    ? "displayDescriptionZh" : "displayDescriptionEn"]:
+                    event.target.value,
+                }))}
+              />
+            </label>
+          </section>
+
+          <section className={styles.formSection}>
+            <div className={styles.sectionHead}>
+              <b>图标</b>
+              <span>选择 Emoji，或留空使用自动彩色首字图标。</span>
+            </div>
+            <div className={styles.iconRow}>
+              <SkillIcon name={form.name || "技能"} emoji={form.emoji} size={48} />
+              <div className={styles.iconPicker}>
+                <div className={styles.emojiPicker}>
+                  <button
+                    type="button"
+                    className={`${styles.emojiChoice} ${
+                      form.emoji ? "" : styles.emojiChoiceOn
+                    }`}
+                    onClick={() => setForm({ ...form, emoji: "" })}
+                  >
+                    自动
+                  </button>
+                  {SKILL_EMOJIS.map((emoji) => (
+                    <button
+                      key={emoji}
+                      type="button"
+                      className={`${styles.emojiChoice} ${
+                        form.emoji === emoji ? styles.emojiChoiceOn : ""
+                      }`}
+                      onClick={() => setForm({ ...form, emoji })}
+                    >
+                      {emoji}
+                    </button>
+                  ))}
+                </div>
+                <input
+                  data-testid="skill-emoji"
+                  value={form.emoji}
+                  placeholder="或输入自定义 emoji"
+                  onChange={(event) =>
+                    setForm({ ...form, emoji: event.target.value })}
+                />
+              </div>
+            </div>
+          </section>
+
+          <section className={styles.formSection}>
+            <div className={styles.sectionHeadRow}>
+              <b>Metadata</b>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => setForm((current) => ({
+                  ...current,
+                  metadata: [...current.metadata, { key: "", value: "" }],
+                }))}
+              >
+                ＋ 添加字段
+              </Button>
+            </div>
+            {form.metadata.length === 0 ? (
+              <span className={styles.sectionHint}>暂无自定义字段。</span>
+            ) : form.metadata.map((row, index) => (
+              <div key={index} className={styles.metadataRow}>
+                <input
+                  placeholder="key"
+                  value={row.key}
+                  onChange={(event) => setForm((current) => ({
+                    ...current,
+                    metadata: current.metadata.map((item, position) => (
+                      position === index ? { ...item, key: event.target.value } : item
+                    )),
+                  }))}
+                />
+                <input
+                  placeholder="value"
+                  value={row.value}
+                  onChange={(event) => setForm((current) => ({
+                    ...current,
+                    metadata: current.metadata.map((item, position) => (
+                      position === index ? { ...item, value: event.target.value } : item
+                    )),
+                  }))}
+                />
+                <button
+                  type="button"
+                  className={styles.metaRemove}
+                  aria-label="删除字段"
+                  onClick={() => setForm((current) => ({
+                    ...current,
+                    metadata: current.metadata.filter(
+                      (_item, position) => position !== index,
+                    ),
+                  }))}
+                >
+                  ×
+                </button>
+              </div>
+            ))}
+          </section>
+
+          {polishError ? <p className={styles.polishError}>{polishError}</p> : null}
+
+          <label className={styles.field}>
+            <span className={styles.labelRow}>
+              <span><b className={styles.required}>*</b> 技能实现内容</span>
+              {aiButton(
+                "content-zh", "content", "zh", form.content,
+                (value) => setForm((current) => ({ ...current, content: value })),
+              )}
+            </span>
+            <textarea
+              data-testid="skill-content"
+              rows={16}
+              className={styles.mono}
+              value={form.content}
+              placeholder={`# 查询天气\n\n## 步骤\n\n1. …`}
+              onChange={(event) => setForm({ ...form, content: event.target.value })}
+            />
+            <span className={styles.sectionHint}>
+              AI 润色只改措辞；标题层级、列表、代码块或表格结构变化会被拒绝。
+            </span>
+          </label>
         </div>
       </Drawer>
 
@@ -727,16 +1076,17 @@ export function SkillsPage() {
       <Drawer
         open={marketOpen}
         onOpenChange={setMarketOpen}
-        title="技能市场"
-        description="本地技能目录；安装会创建新的技能包，不覆盖现有内容。"
-        width={560}
+        title="从技能市场导入"
+        description="将本地技能目录中的条目添加为新技能包，不覆盖现有内容。"
+        width={760}
       >
         <div className={styles.form}>
           <input
             className={styles.marketSearch}
             type="search"
-            placeholder="搜索技能包或标签"
+            placeholder="搜索技能包、描述或标签"
             aria-label="搜索技能市场"
+            data-testid="market-search"
             value={marketSearch}
             onChange={(event) => setMarketSearch(event.target.value)}
           />
@@ -764,19 +1114,21 @@ export function SkillsPage() {
                   data-testid="market-card"
                 >
                   <div className={styles.marketHead}>
-                    <b>{entry.name}</b>
-                    <StatusTag tone="neutral">v{entry.version}</StatusTag>
+                    <SkillIcon name={entry.name} emoji={entry.emoji} size={38} />
+                    <div className={styles.marketTitle}>
+                      <b>{entry.name}</b>
+                      <small>{entry.author} · v{entry.version}</small>
+                    </div>
+                    <StatusTag tone="neutral">{entry.skillCount} 个技能</StatusTag>
                   </div>
                   <p>{entry.description || "暂无描述"}</p>
-                  {entry.tags.length ? (
-                    <div className={styles.marketTags}>
-                      {entry.tags.map((tag) => (
-                        <span key={tag}>{tag}</span>
-                      ))}
+                  {entry.skills.length ? (
+                    <div className={styles.marketSkills}>
+                      包含：{entry.skills.join("、")}
                     </div>
                   ) : null}
                   <div className={styles.marketFoot}>
-                    <span>{entry.author} · {entry.skillCount} 个技能</span>
+                    <span>安装为新技能包</span>
                     <Button
                       size="sm"
                       data-testid="market-install"
@@ -784,7 +1136,7 @@ export function SkillsPage() {
                       disabled={!canWrite}
                       onClick={() => void installEntry(entry)}
                     >
-                      安装
+                      添加为技能包
                     </Button>
                   </div>
                 </article>
@@ -793,6 +1145,7 @@ export function SkillsPage() {
           )}
         </div>
       </Drawer>
+
     </PageShell>
   );
 }

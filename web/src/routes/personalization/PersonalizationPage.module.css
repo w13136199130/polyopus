@@ -311,3 +311,186 @@
 }
 
 .spacer { flex: 1; }
+
+/* Top-right module switcher (Octop-style) */
+.moduleSwitch {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  max-width: min(720px, 55vw);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.moduleSwitch::-webkit-scrollbar { display: none; }
+
+.moduleBtn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 9px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-3);
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.moduleBtn svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.moduleBtn:hover { background: var(--surface-2); color: var(--text); }
+
+.moduleOn {
+  background: var(--primary-soft);
+  border-color: var(--primary-soft);
+  color: var(--primary);
+  font-weight: 600;
+}
+
+.filesLink {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--text-3);
+  font-size: 11.5px;
+}
+
+@media (max-width: 1100px) {
+  .moduleLabel { display: none; }
+  .moduleBtn { width: 30px; justify-content: center; padding: 0; }
+}
+
+/* Skills module sub-tabs */
+.notice {
+  margin: 0;
+  padding: 7px 10px;
+  border-radius: 7px;
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-size: 12px;
+}
+
+.skillsBar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  color: var(--text-4);
+  font-size: 11.5px;
+}
+
+.skillsSearch {
+  width: 240px;
+  height: 32px;
+  padding: 0 10px;
+  font-size: 12.5px;
+  background: var(--surface);
+}
+
+.skillEmoji {
+  width: 28px;
+  height: 28px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 7px;
+  background: var(--primary-soft);
+  font-size: 15px;
+}
+
+.marketCardFoot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+
+.marketImportList {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.marketImportCard { width: 100%; }
+
+.marketCategories {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+
+.marketCategories button {
+  position: relative;
+  z-index: 1;
+  height: 40px;
+  border: 0;
+  border-right: 1px solid var(--line);
+  background: transparent;
+  color: var(--text-3);
+  font-size: 13.5px;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.marketCategories button:last-child { border-right: 0; }
+.marketCategories button:hover {
+  background: var(--surface);
+  color: var(--primary);
+}
+
+.marketCategories .marketCategoryOn {
+  background: var(--surface);
+  color: var(--primary);
+  font-weight: 600;
+}
+
+.marketIndicator {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  z-index: 2;
+  width: 25%;
+  height: 2px;
+  background: var(--primary);
+  border-radius: 2px;
+  transition: transform 0.2s ease;
+}
+
+.marketCards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: 10px;
+}
+
+.skillsSearchMain {
+  width: 420px;
+  max-width: 100%;
+  height: 40px;
+  font-size: 13.5px;
+}

@@ -41,16 +41,19 @@ def _entry_dir(root: Path, raw: dict[str, Any], entry_id: str) -> Path:
     return target
 
 
-def _skill_count(directory: Path) -> int:
+def _skill_names(directory: Path) -> list[str]:
     skills = directory / "skills"
     if not skills.is_dir():
-        return 0
-    return sum(
-        1 for path in skills.iterdir()
-        if path.is_dir()
-        and (path / "skill.json").is_file()
-        and (path / "SKILL.md").is_file()
-    )
+        return []
+    names: list[str] = []
+    for path in sorted(skills.iterdir()):
+        if (
+            path.is_dir()
+            and (path / "skill.json").is_file()
+            and (path / "SKILL.md").is_file()
+        ):
+            names.append(str(_read_json(path / "skill.json").get("name") or path.name))
+    return names
 
 
 def list_entries(root: Path) -> list[dict[str, Any]]:
@@ -70,18 +73,25 @@ def list_entries(root: Path) -> list[dict[str, Any]]:
             continue
         pack = _read_json(directory / "pack.json")
         tags = raw.get("tags")
+        skills = _skill_names(directory)
         entries.append({
             "entryId": entry_id,
             "name": str(raw.get("name") or pack.get("name") or entry_id),
             "description": str(
                 raw.get("description") or pack.get("description") or "",
             ),
+            "emoji": str(raw.get("emoji") or pack.get("emoji") or "📦")[:16],
             "author": str(raw.get("author") or "PolyOpus"),
             "version": str(raw.get("version") or "1.0.0"),
             "tags": [
                 str(tag)[:32] for tag in tags if isinstance(tag, str)
             ][:8] if isinstance(tags, list) else [],
-            "skillCount": _skill_count(directory),
+            "featured": bool(raw.get("featured", True)),
+            "trending": bool(raw.get("trending", False)),
+            "downloads": max(0, int(raw.get("downloads") or 0)),
+            "publishedAt": str(raw.get("publishedAt") or ""),
+            "skills": skills,
+            "skillCount": len(skills),
         })
     return entries
 

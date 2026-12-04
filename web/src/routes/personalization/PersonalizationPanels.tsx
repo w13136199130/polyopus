@@ -153,15 +153,6 @@ export function ChannelsPanel() {
   );
 }
 
-export function SkillsPanel() {
-  return (
-    <Empty
-      title="技能随 v1.1 接入"
-      hint="技能包需要新的 skills / skill_packages 表与运行时；当前不提供假开关。"
-    />
-  );
-}
-
 export function MbtiPanel() {
   return (
     <Empty

@@ -13,7 +13,8 @@ async function login(page: import("@playwright/test").Page) {
 test("personalization: memory create, correct, pause and delete", async ({ page }) => {
   await login(page);
   await page.goto("/personalization");
-  await expect(page.getByRole("heading", { name: "个性化", level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /^个性化/ })).toBeVisible();
+  await page.getByTestId("personalization-tab-memory").click();
 
   const original = `偏好：回答先给结论 ${Date.now()}`;
   await page.getByTestId("memory-new").click();
@@ -41,12 +42,12 @@ test("personalization: memory create, correct, pause and delete", async ({ page 
   await expect(page.getByText("已恢复记忆写入")).toBeVisible();
 
   // user-level file view: generated USER.md / MEMORY.md (read-only)
-  await page.getByTestId("personalization-tab-files").click();
+  await page.getByTestId("personalization-files-link").click();
   await expect(page.getByTestId("profile-files")).toBeVisible();
   await expect(page.getByTestId("profile-file-USER.md")).toContainText("admin");
   await expect(page.getByTestId("profile-file-MEMORY.md")).toContainText("再给依据");
 
-  await page.getByTestId("personalization-tab-memory").click();
+  await page.getByTestId("personalization-files-back").click();
   const correctedRow = page.getByTestId("memory-row").filter({ hasText: corrected });
   await correctedRow.getByTestId("memory-delete").click();
   await page.getByRole("dialog", { name: "删除记忆" })
@@ -56,5 +57,23 @@ test("personalization: memory create, correct, pause and delete", async ({ page 
   await page.getByTestId("personalization-tab-tools").click();
   await expect(page).toHaveURL(/tab=tools/);
   await page.getByTestId("personalization-tab-skills").click();
-  await expect(page.getByText("技能随 v1.1 接入")).toBeVisible();
+  await expect(page.getByTestId("personal-skills-tab-installed")).toBeVisible();
+  await expect(page.getByTestId("personalization-tab-skills"))
+    .toHaveAttribute("aria-pressed", "true");
+
+  // Skills has its own Octop-style sub-tabs; packs opens the market drawer.
+  await page.getByTestId("personal-skills-tab-market").click();
+  await expect(page.getByTestId("personal-market-category-recommended")).toBeVisible();
+  await page.getByTestId("personal-market-category-trending").click();
+  await expect(page.getByTestId("personal-market-card")
+    .filter({ hasText: "运维排障包" })).toBeVisible();
+  await page.getByTestId("personal-market-category-downloads").click();
+  await expect(page.getByTestId("personal-market-card").first()).toBeVisible();
+
+  await page.getByTestId("personal-skills-tab-packs").click();
+  await page.getByTestId("personal-skills-market-open").click();
+  await expect(page.getByRole("dialog", { name: "从技能市场导入" })).toBeVisible();
+  await expect(page.getByTestId("personal-market-card")
+    .filter({ hasText: "运维排障包" })).toBeVisible();
+  await page.keyboard.press("Escape");
 });

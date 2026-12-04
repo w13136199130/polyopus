@@ -7,8 +7,17 @@
       "description": "线上排障与发布检查的通用步骤，适合运维、值班和 SRE。",
       "author": "PolyOpus",
       "version": "1.0.0",
-      "tags": ["运维", "排障", "发布"],
-      "path": "entries/ops-toolkit"
+      "tags": [
+        "运维",
+        "排障",
+        "发布"
+      ],
+      "path": "entries/ops-toolkit",
+      "emoji": "🛠️",
+      "featured": true,
+      "trending": true,
+      "downloads": 1280,
+      "publishedAt": "2026-11-28"
     },
     {
       "id": "doc-toolkit",
@@ -16,8 +25,17 @@
       "description": "周报整理与会议纪要的固定结构，减少重复排版。",
       "author": "PolyOpus",
       "version": "1.0.0",
-      "tags": ["文档", "协作", "效率"],
-      "path": "entries/doc-toolkit"
+      "tags": [
+        "文档",
+        "协作",
+        "效率"
+      ],
+      "path": "entries/doc-toolkit",
+      "emoji": "📚",
+      "featured": true,
+      "trending": false,
+      "downloads": 640,
+      "publishedAt": "2026-11-20"
     }
   ]
 }

@@ -84,6 +84,7 @@ import type {
   SkillList,
   SkillPack,
   SkillPackList,
+  SkillDisplay,
   SkillMarketList,
   WorkspaceTree,
   WorkspaceUpload,
@@ -965,6 +966,7 @@ export const skills = {
   createSkill: op("POST", "/skill-packs/{pack_id}/skills", (
     packId: string, body: {
       name: string; description?: string; emoji?: string; content: string;
+      display?: SkillDisplay; metadata?: Record<string, string>;
     },
   ) => apiFetch<Skill>(`/skill-packs/${encodeURIComponent(packId)}/skills`, {
     method: "POST", body: JSON.stringify(body),
@@ -974,9 +976,20 @@ export const skills = {
   ) => apiFetch<Skill>(
     `/skill-packs/${encodeURIComponent(packId)}/skills/${encodeURIComponent(skillId)}`,
   )),
+  polish: op("POST", "/skill-packs/{pack_id}/skills/polish", (
+    packId: string, body: {
+      text: string;
+      field: "description" | "displayName" | "displayDescription" | "content";
+      locale: "zh" | "en";
+    },
+  ) => apiFetch<{ text: string }>(
+    `/skill-packs/${encodeURIComponent(packId)}/skills/polish`,
+    { method: "POST", body: JSON.stringify(body) },
+  )),
   updateSkill: op("PUT", "/skill-packs/{pack_id}/skills/{skill_id}", (
     packId: string, skillId: string, body: {
       name?: string; description?: string; emoji?: string; content?: string;
+      display?: SkillDisplay; metadata?: Record<string, string>;
     },
   ) => apiFetch<Skill>(
     `/skill-packs/${encodeURIComponent(packId)}/skills/${encodeURIComponent(skillId)}`,

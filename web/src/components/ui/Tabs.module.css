@@ -93,3 +93,8 @@
   background: var(--primary-soft);
   color: var(--primary);
 }
+
+.large .tab {
+  padding: 11px 14px 12px;
+  font-size: 14.5px;
+}

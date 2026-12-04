@@ -210,6 +210,9 @@ def test_local_skill_market_lists_and_installs(client: TestClient) -> None:
     assert entries["ops-toolkit"]["name"] == "运维排障包"
     assert entries["ops-toolkit"]["skillCount"] == 2
     assert "运维" in entries["ops-toolkit"]["tags"]
+    assert entries["ops-toolkit"]["trending"] is True
+    assert entries["ops-toolkit"]["downloads"] == 1280
+    assert "日志排查" in entries["ops-toolkit"]["skills"]
 
     installed = client.post("/api/v1/skill-market/ops-toolkit/install")
     assert installed.status_code == 201, installed.text
@@ -229,3 +232,77 @@ def test_local_skill_market_lists_and_installs(client: TestClient) -> None:
     assert client.post(
         "/api/v1/skill-market/not-in-catalog/install",
     ).status_code == 404
+
+
+def test_skill_display_metadata_and_polish_guard(client: TestClient) -> None:
+    login(client)
+    pack = client.post("/api/v1/skill-packs", json={"name": "展示字段"}).json()
+    pack_id = pack["packId"]
+    created = client.post(
+        f"/api/v1/skill-packs/{pack_id}/skills",
+        json={
+            "name": "weather-query",
+            "description": "查询天气",
+            "content": "# 查询天气\n",
+            "display": {
+                "zh": {"name": "查询天气", "description": "按位置查询天气"},
+                "en": {"name": "Weather query", "description": "Look up weather"},
+            },
+            "metadata": {"category": "utility", "owner": "ops"},
+        },
+    )
+    assert created.status_code == 201, created.text
+    skill_id = created.json()["skillId"]
+    detail = client.get(
+        f"/api/v1/skill-packs/{pack_id}/skills/{skill_id}",
+    ).json()
+    assert detail["display"]["en"]["name"] == "Weather query"
+    assert detail["metadata"] == {"category": "utility", "owner": "ops"}
+
+    updated = client.put(
+        f"/api/v1/skill-packs/{pack_id}/skills/{skill_id}",
+        json={
+            "display": {"zh": {"name": "天气查询", "description": "查天气"}},
+            "metadata": {"category": "weather"},
+        },
+    )
+    assert updated.status_code == 200
+    assert updated.json()["display"]["zh"]["name"] == "天气查询"
+    assert updated.json()["display"].get("en") is None
+    assert updated.json()["metadata"] == {"category": "weather"}
+
+    exported = client.get(f"/api/v1/skill-packs/{pack_id}/export")
+    imported = client.post(
+        "/api/v1/skill-packs/import",
+        json={
+            "filename": "display.zip",
+            "contentBase64": base64.b64encode(exported.content).decode(),
+        },
+    )
+    assert imported.status_code == 201, imported.text
+    imported_skills = client.get(
+        f"/api/v1/skill-packs/{imported.json()['packId']}/skills",
+    ).json()["items"]
+    imported_detail = client.get(
+        f"/api/v1/skill-packs/{imported.json()['packId']}"
+        f"/skills/{imported_skills[0]['skillId']}",
+    ).json()
+    assert imported_detail["display"]["zh"]["name"] == "天气查询"
+    assert imported_detail["metadata"] == {"category": "weather"}
+
+    polished = client.post(
+        f"/api/v1/skill-packs/{pack_id}/skills/polish",
+        json={"text": "查询天气", "field": "displayName", "locale": "zh"},
+    )
+    assert polished.status_code in (400, 409, 503)
+    assert "MODEL_NOT_CONFIGURED" in polished.text
+
+
+def test_markdown_structure_fingerprint_ignores_wording() -> None:
+    from polyopus.api.routers.skills_api import _markdown_structure
+
+    original = "# 技能\n\n## 步骤\n\n1. 先检查日志\n\n```bash\nls\n```\n"
+    reworded = "# 技能\n\n## 步骤\n\n1. 先查看日志内容\n\n```bash\nls\n```\n"
+    changed = "# 技能\n\n### 步骤\n\n1. 先检查日志\n\n```bash\nls\n```\n"
+    assert _markdown_structure(original) == _markdown_structure(reworded)
+    assert _markdown_structure(original) != _markdown_structure(changed)

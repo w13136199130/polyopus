@@ -33,7 +33,7 @@ test("skills: packs, skills, and expert assembly", async ({ page }) => {
   await expect(page.getByTestId("pack-title")).toHaveText(packName);
 
   await page.getByTestId("skill-add").click();
-  const form = page.getByRole("dialog", { name: "添加技能" });
+  const form = page.getByRole("dialog", { name: "创建技能" });
   await form.getByTestId("skill-name").fill("日志排查");
   await form.getByTestId("skill-description").fill("先看错误日志");
   await form.getByTestId("skill-content").fill("## 何时使用\n\n- 线上报错");
@@ -111,6 +111,7 @@ test("skills: packs, skills, and expert assembly", async ({ page }) => {
   await page.getByTestId("skill-delete-confirm").click();
   await expect(page.getByText("日志排查 v2")).toHaveCount(0);
 
+  await packCard.getByLabel("技能包操作").click();
   await page.getByTestId("pack-delete").click();
   await page.getByTestId("pack-delete-confirm").click();
   await expect(page.getByTestId("pack-card").filter({ hasText: packName })).toHaveCount(0);
@@ -130,7 +131,9 @@ test("skills: install an entry from the local market", async ({ page }) => {
 
   await page.goto("/skills");
   await page.getByTestId("market-open").click();
-  const card = page.getByTestId("market-card").filter({ hasText: "运维排障包" });
+  const drawer = page.getByRole("dialog", { name: "从技能市场导入" });
+  await expect(drawer).toBeVisible();
+  const card = drawer.getByTestId("market-card").filter({ hasText: "运维排障包" });
   await expect(card).toBeVisible();
   await card.getByTestId("market-install").click();
   await expect(page.getByTestId("pack-import-note")).toContainText("已安装");

@@ -892,14 +892,30 @@ export interface SkillMarketEntry {
   entryId: string;
   name: string;
   description: string;
+  emoji: string;
   author: string;
   version: string;
   tags: string[];
+  featured: boolean;
+  trending: boolean;
+  downloads: number;
+  publishedAt: string;
+  skills: string[];
   skillCount: number;
 }
 
 export interface SkillMarketList {
   items: SkillMarketEntry[];
+}
+
+export interface SkillDisplayLocale {
+  name: string;
+  description: string;
+}
+
+export interface SkillDisplay {
+  zh?: SkillDisplayLocale;
+  en?: SkillDisplayLocale;
 }
 
 export interface Skill {
@@ -909,6 +925,8 @@ export interface Skill {
   name: string;
   description: string;
   emoji: string;
+  display?: SkillDisplay;
+  metadata?: Record<string, string>;
   updatedAt: number;
   path: string;
   content?: string;

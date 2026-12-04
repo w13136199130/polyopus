@@ -105,6 +105,38 @@ def _write_text(path: Path, content: str) -> None:
             os.unlink(temp_name)
 
 
+def _clean_display(value: dict[str, Any] | None) -> dict[str, Any]:
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise AppError("VALIDATION_FAILED", details={"field": "display"})
+    out: dict[str, Any] = {}
+    for locale in ("zh", "en"):
+        raw = value.get(locale)
+        if not isinstance(raw, dict):
+            continue
+        name = str(raw.get("name") or "").strip()[:120]
+        description = str(raw.get("description") or "").strip()[:1000]
+        if name or description:
+            out[locale] = {"name": name, "description": description}
+    return out
+
+
+def _clean_metadata(value: dict[str, Any] | None) -> dict[str, str]:
+    if value is None:
+        return {}
+    if not isinstance(value, dict) or len(value) > 20:
+        raise AppError("VALIDATION_FAILED", details={"field": "metadata"})
+    out: dict[str, str] = {}
+    for raw_key, raw_value in value.items():
+        key = str(raw_key).strip()
+        text = str(raw_value).strip()
+        if not key or len(key) > 50 or len(text) > 500:
+            raise AppError("VALIDATION_FAILED", details={"field": "metadata"})
+        out[key] = text
+    return out
+
+
 def _skill_dirs(
     workspace_root: Path, tenant_id: str, pack_id: str,
 ) -> list[Path]:
@@ -215,6 +247,8 @@ def _skill_view(directory: Path, *, with_content: bool) -> dict[str, Any]:
         "name": name,
         "description": str(data.get("description") or ""),
         "emoji": str(data.get("emoji") or ""),
+        "display": data.get("display") if isinstance(data.get("display"), dict) else {},
+        "metadata": data.get("metadata") if isinstance(data.get("metadata"), dict) else {},
         "updatedAt": int(data.get("updatedAt") or 0),
         "path": f"/skills/{name}/SKILL.md",
     }
@@ -250,6 +284,8 @@ def get_skill(
 def create_skill(
     workspace_root: Path, *, tenant_id: str, pack_id: str, name: str,
     description: str, emoji: str, content: str,
+    display: dict[str, Any] | None = None,
+    metadata: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     get_pack(workspace_root, tenant_id=tenant_id, pack_id=pack_id)
     clean = name.strip()
@@ -264,6 +300,8 @@ def create_skill(
     _write_json(directory / "skill.json", {
         "skillId": skill_id, "packId": pack_id, "name": clean,
         "description": description.strip(), "emoji": emoji.strip(),
+        "display": _clean_display(display),
+        "metadata": _clean_metadata(metadata),
         "createdAt": now, "updatedAt": now,
     })
     _write_text(directory / "SKILL.md", content)
@@ -273,7 +311,8 @@ def create_skill(
 def update_skill(
     workspace_root: Path, *, tenant_id: str, pack_id: str, skill_id: str,
     name: str | None, description: str | None, emoji: str | None,
-    content: str | None,
+    content: str | None, display: dict[str, Any] | None = None,
+    metadata: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     get_pack(workspace_root, tenant_id=tenant_id, pack_id=pack_id)
     directory = _skill_dir(workspace_root, tenant_id, pack_id, skill_id)
@@ -288,6 +327,10 @@ def update_skill(
         data["description"] = description.strip()
     if emoji is not None:
         data["emoji"] = emoji.strip()
+    if display is not None:
+        data["display"] = _clean_display(display)
+    if metadata is not None:
+        data["metadata"] = _clean_metadata(metadata)
     data["updatedAt"] = _now()
     _write_json(directory / "skill.json", data)
     if content is not None:
@@ -525,7 +568,7 @@ def import_pack(
         if not isinstance(meta, dict):
             raise _zip_error("invalid_pack_json")
 
-        skills: list[dict[str, str]] = []
+        skills: list[dict[str, Any]] = []
         for item in infos:
             if not item.filename.startswith(root):
                 continue
@@ -548,6 +591,10 @@ def import_pack(
                 "description": str(skill_meta.get("description") or "")[:1000],
                 "emoji": str(skill_meta.get("emoji") or "")[:16],
                 "content": content,
+                "display": skill_meta.get("display")
+                if isinstance(skill_meta.get("display"), dict) else {},
+                "metadata": skill_meta.get("metadata")
+                if isinstance(skill_meta.get("metadata"), dict) else {},
             })
 
         pack_title = (

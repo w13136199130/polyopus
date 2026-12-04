@@ -17,6 +17,8 @@ export interface TabsProps<K extends string = string> {
   ariaLabel: string;
   /** `page` = underline row under the page header; `segmented` = pill switch. */
   variant?: "page" | "segmented";
+  /** `lg` increases label size for configuration pages. */
+  size?: "md" | "lg";
 }
 
 /**
@@ -29,6 +31,7 @@ export function Tabs<K extends string = string>({
   onChange,
   ariaLabel,
   variant = "page",
+  size = "md",
 }: TabsProps<K>) {
   const refs = useRef<Array<HTMLButtonElement | null>>([]);
 
@@ -52,7 +55,9 @@ export function Tabs<K extends string = string>({
 
   return (
     <div
-      className={`${styles.tabs} ${variant === "segmented" ? styles.segmented : ""}`}
+      className={`${styles.tabs} ${
+        variant === "segmented" ? styles.segmented : ""
+      } ${size === "lg" ? styles.large : ""}`}
       role="tablist"
       aria-label={ariaLabel}
     >

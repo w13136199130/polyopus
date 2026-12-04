@@ -1,0 +1,355 @@
+/** 个性化 · 技能：已安装 / 内置 / 市场 / 技能包（Octop 式子页）。 */
+
+import { useMemo, useState } from "react";
+import { Link } from "react-router";
+import {
+  Button, Drawer, Empty, ErrorState, Loading, StatusTag, Tabs,
+} from "@/components/ui";
+import type { SkillMarketEntry } from "@/lib/api/wire";
+import {
+  useInstallMarketEntry,
+  useSkillCatalog,
+  useSkillMarket,
+  useSkillPacks,
+} from "@/features/skills/api";
+import { SkillIcon } from "@/features/skills/SkillIcon";
+import {
+  skillDisplayDescription, skillDisplayName,
+} from "@/features/skills/display";
+import styles from "./PersonalizationPage.module.css";
+
+type SkillSub = "installed" | "builtin" | "market" | "packs";
+type MarketCategory = "recommended" | "trending" | "downloads" | "newest";
+
+const SUB_TABS: Array<[SkillSub, string]> = [
+  ["installed", "已安装技能"],
+  ["builtin", "内置技能"],
+  ["market", "技能市场"],
+  ["packs", "技能包"],
+];
+
+const MARKET_CATEGORIES: Array<[MarketCategory, string]> = [
+  ["recommended", "为你推荐"],
+  ["trending", "近期飙升"],
+  ["downloads", "下载热榜"],
+  ["newest", "最近上新"],
+];
+
+export function SkillsPanel() {
+  const catalogQuery = useSkillCatalog();
+  const packsQuery = useSkillPacks();
+  const marketQuery = useSkillMarket();
+  const installMutation = useInstallMarketEntry();
+  const [sub, setSub] = useState<SkillSub>("installed");
+  const [marketCategory, setMarketCategory] =
+    useState<MarketCategory>("recommended");
+  const categoryIndex = MARKET_CATEGORIES.findIndex(
+    ([key]) => key === marketCategory,
+  );
+  const [query, setQuery] = useState("");
+  const [marketOpen, setMarketOpen] = useState(false);
+  const [installing, setInstalling] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const skills = useMemo(() => catalogQuery.data?.items ?? [], [catalogQuery.data]);
+  const packs = packsQuery.data?.items ?? [];
+  const market = useMemo(() => marketQuery.data?.items ?? [], [marketQuery.data]);
+  const needle = query.trim().toLowerCase();
+  const visibleSkills = useMemo(
+    () => skills.filter((skill) => (
+      !needle
+      || `${skill.name} ${skill.description} ${skill.packName}`
+        .toLowerCase().includes(needle)
+    )),
+    [skills, needle],
+  );
+  const visibleMarket = useMemo(() => {
+    const searched = market.filter((entry) => (
+      !needle
+      || `${entry.name} ${entry.description} ${entry.tags.join(" ")}`
+        .toLowerCase().includes(needle)
+    ));
+    if (marketCategory === "trending") {
+      return searched.filter((entry) => entry.trending);
+    }
+    if (marketCategory === "downloads") {
+      return searched.filter((entry) => entry.downloads > 0)
+        .sort((left, right) => right.downloads - left.downloads);
+    }
+    if (marketCategory === "newest") {
+      return [...searched].sort((left, right) =>
+        right.publishedAt.localeCompare(left.publishedAt));
+    }
+    return searched.filter((entry) => entry.featured);
+  }, [market, needle, marketCategory]);
+
+  if (catalogQuery.isLoading || packsQuery.isLoading) {
+    return <Loading label="载入技能库…" />;
+  }
+  if (catalogQuery.isError || packsQuery.isError) {
+    return (
+      <ErrorState
+        message="技能库加载失败"
+        onRetry={() => {
+          void catalogQuery.refetch();
+          void packsQuery.refetch();
+        }}
+      />
+    );
+  }
+
+  async function install(entry: SkillMarketEntry, closeDrawer = false) {
+    setInstalling(entry.entryId);
+    setNotice(null);
+    try {
+      const pack = await installMutation.mutateAsync(entry.entryId);
+      setNotice(`已安装「${pack.name}」（${pack.skillCount} 个技能）`);
+      setSub("packs");
+      if (closeDrawer) setMarketOpen(false);
+    } catch (cause) {
+      setNotice(cause instanceof Error ? `安装失败：${cause.message}` : "安装失败");
+    } finally {
+      setInstalling(null);
+    }
+  }
+
+  function marketCard(entry: SkillMarketEntry, compact = false) {
+    return (
+      <article
+        key={entry.entryId}
+        className={`${styles.miniCard} ${compact ? styles.marketImportCard : ""}`}
+        data-testid="personal-market-card"
+      >
+        <div className={styles.miniHead}>
+          <SkillIcon name={entry.name} emoji={entry.emoji} size={30} />
+          <b>{entry.name}</b>
+          <span className={styles.spacer} />
+          <StatusTag tone="neutral">{entry.skillCount} 个技能</StatusTag>
+        </div>
+        <span className={styles.miniMeta}>
+          {entry.author} · v{entry.version}
+          {entry.downloads > 0 ? ` · ${entry.downloads.toLocaleString()} 次下载` : ""}
+        </span>
+        <p className={styles.miniDesc}>{entry.description || "暂无描述"}</p>
+        {entry.skills.length ? (
+          <span className={styles.miniMeta}>包含：{entry.skills.join("、")}</span>
+        ) : null}
+        <div className={styles.marketCardFoot}>
+          <span className={styles.miniMeta}>安装为新技能包</span>
+          <Button
+            size="sm"
+            data-testid="personal-market-install"
+            loading={installing === entry.entryId}
+            onClick={() => void install(entry, compact)}
+          >
+            添加为技能包
+          </Button>
+        </div>
+      </article>
+    );
+  }
+
+  return (
+    <div className={styles.panel}>
+      <Tabs
+        ariaLabel="技能分区"
+        size="lg"
+        value={sub}
+        onChange={(next) => {
+          setSub(next as SkillSub);
+          setQuery("");
+        }}
+        items={SUB_TABS.map(([key, label]) => ({
+          key, label, testId: `personal-skills-tab-${key}`,
+        }))}
+      />
+      {notice ? <p className={styles.notice}>{notice}</p> : null}
+
+      {sub === "installed" ? (
+        <>
+          <div className={styles.skillsBar}>
+            <input
+              className={styles.skillsSearch}
+              type="search"
+              placeholder="搜索技能"
+              aria-label="搜索已安装技能"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+            <Link to="/skills">
+              <Button size="sm" variant="outline">管理技能包</Button>
+            </Link>
+            <span className={styles.spacer} />
+            <span>共 {skills.length} 个技能 · 来自你的技能包</span>
+          </div>
+          {visibleSkills.length === 0 ? (
+            <Empty
+              title={query ? "没有匹配的技能" : "还没有已安装技能"}
+              hint="到「技能市场」安装，或到「技能包」创建技能。"
+            />
+          ) : (
+            <div className={styles.cards}>
+              {visibleSkills.map((skill) => (
+                <article key={skill.skillId} className={styles.miniCard}>
+                  <div className={styles.miniHead}>
+                    <SkillIcon
+                      name={skillDisplayName(skill)}
+                      emoji={skill.emoji}
+                      size={30}
+                    />
+                    <b>{skillDisplayName(skill)}</b>
+                  </div>
+                  <span className={styles.miniMeta}>来源：{skill.packName}</span>
+                  <p className={styles.miniDesc}>
+                    {skillDisplayDescription(skill) || "暂无描述"}
+                  </p>
+                </article>
+              ))}
+            </div>
+          )}
+        </>
+      ) : null}
+
+      {sub === "builtin" ? (
+        <Empty
+          title="当前版本没有独立内置技能"
+          hint="内置技能需要随运行时发行；现在请从技能市场安装或创建技能包。"
+        />
+      ) : null}
+
+      {sub === "market" ? (
+        <>
+          <div className={styles.skillsBar}>
+            <input
+              className={`${styles.skillsSearch} ${styles.skillsSearchMain}`}
+              type="search"
+              placeholder="搜索技能名称、描述或分类…"
+              aria-label="搜索技能市场"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+            <Button
+              variant="outline"
+              loading={marketQuery.isFetching}
+              onClick={() => void marketQuery.refetch()}
+            >
+              刷新
+            </Button>
+          </div>
+          <div className={styles.marketCategories} data-testid="personal-market-categories">
+            <span
+              className={styles.marketIndicator}
+              aria-hidden="true"
+              style={{ transform: `translateX(${categoryIndex * 100}%)` }}
+            />
+            {MARKET_CATEGORIES.map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                className={marketCategory === key ? styles.marketCategoryOn : undefined}
+                data-testid={`personal-market-category-${key}`}
+                onClick={() => setMarketCategory(key)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          {marketQuery.isError ? (
+            <ErrorState
+              message="技能市场加载失败"
+              onRetry={() => void marketQuery.refetch()}
+            />
+          ) : visibleMarket.length === 0 ? (
+            <Empty
+              title={query
+                ? "没有匹配的技能包"
+                : marketCategory === "trending"
+                  ? "暂无近期飙升条目"
+                  : marketCategory === "downloads"
+                    ? "本地目录未提供下载量"
+                    : marketCategory === "newest"
+                      ? "暂无上新记录"
+                      : "还没有配置本地技能目录"}
+              hint={query
+                ? "换个关键词试试。"
+                : "本地目录可在 index.json 中提供 featured/trending/downloads/publishedAt。"}
+            />
+          ) : (
+            <div className={styles.cards}>
+              {visibleMarket.map((entry) => marketCard(entry))}
+            </div>
+          )}
+        </>
+      ) : null}
+
+      {sub === "packs" ? (
+        <>
+          <div className={styles.skillsBar}>
+            <span>共 {packs.length} 个技能包</span>
+            <span className={styles.spacer} />
+            <Button
+              size="sm"
+              variant="outline"
+              data-testid="personal-skills-market-open"
+              onClick={() => setMarketOpen(true)}
+            >
+              技能市场
+            </Button>
+            <Link to="/skills">
+              <Button size="sm" variant="outline">打开技能库</Button>
+            </Link>
+          </div>
+          {packs.length === 0 ? (
+            <Empty
+              title="还没有技能包"
+              hint="从技能市场安装，或到技能库创建。"
+            />
+          ) : (
+            <div className={styles.cards}>
+              {packs.map((pack) => (
+                <Link
+                  key={pack.packId}
+                  to="/skills"
+                  className={styles.miniCard}
+                  data-testid="personalization-skill-pack"
+                >
+                  <div className={styles.miniHead}>
+                    <b>{pack.name}</b>
+                    <StatusTag tone="neutral">{pack.skillCount} 个技能</StatusTag>
+                  </div>
+                  <span className={styles.miniMeta}>
+                    {pack.shared ? "已共享" : "私有"} · {pack.ownerName || "—"}
+                  </span>
+                  <p className={styles.miniDesc}>{pack.description || "暂无描述"}</p>
+                </Link>
+              ))}
+            </div>
+          )}
+        </>
+      ) : null}
+
+      <Drawer
+        open={marketOpen}
+        onOpenChange={setMarketOpen}
+        title="从技能市场导入"
+        description="将本地技能目录中的条目添加为新技能包。"
+        width={520}
+      >
+        {marketQuery.isLoading ? (
+          <Loading label="读取技能市场…" />
+        ) : marketQuery.isError ? (
+          <ErrorState
+            message="技能市场加载失败"
+            onRetry={() => void marketQuery.refetch()}
+          />
+        ) : market.length === 0 ? (
+          <Empty title="还没有配置本地技能目录" />
+        ) : (
+          <div className={styles.marketImportList}>
+            {market.map((entry) => marketCard(entry, true))}
+          </div>
+        )}
+      </Drawer>
+    </div>
+  );
+}

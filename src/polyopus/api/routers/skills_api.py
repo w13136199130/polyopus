@@ -4,14 +4,24 @@ from __future__ import annotations
 
 import base64
 import binascii
+import re
+from sqlite3 import Connection
+from typing import Literal
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Request, Response
 from pydantic import AliasChoices, BaseModel, Field
 
-from polyopus.api.deps import require_permission
+from polyopus.api.deps import get_db, require_permission
+from polyopus.domains.agents.models import Registry
 from polyopus.domains.identity.service import User
 from polyopus.domains.skills import market, service
+from polyopus.kernel.models.gateway import (
+    ChatMessage,
+    ModelRequest,
+    ModelUnavailableError,
+    TextDelta,
+)
 from polyopus.platform.errors import AppError
 
 router = APIRouter(prefix="/skill-packs", tags=["skills"])
@@ -44,6 +54,8 @@ class SkillCreateBody(BaseModel):
     description: str = ""
     emoji: str = ""
     content: str = Field(min_length=1, max_length=200_000)
+    display: dict[str, dict[str, str]] | None = None
+    metadata: dict[str, str] | None = None
 
 
 class SkillPatchBody(BaseModel):
@@ -51,6 +63,14 @@ class SkillPatchBody(BaseModel):
     description: str | None = None
     emoji: str | None = None
     content: str | None = Field(default=None, max_length=200_000)
+    display: dict[str, dict[str, str]] | None = None
+    metadata: dict[str, str] | None = None
+
+
+class SkillPolishBody(BaseModel):
+    text: str = Field(min_length=1, max_length=4000)
+    field: Literal["description", "displayName", "displayDescription", "content"] = "description"
+    locale: Literal["zh", "en"] = "zh"
 
 
 @router.get("")
@@ -177,7 +197,77 @@ def create_skill(
         request.app.state.settings.workspace_dir, tenant_id=user.tenant_id,
         pack_id=pack_id, name=body.name, description=body.description,
         emoji=body.emoji, content=body.content,
+        display=body.display, metadata=body.metadata,
     )
+
+
+def _markdown_structure(text: str) -> tuple[object, ...]:
+    """Structural fingerprint used to reject AI rewrites that change format."""
+    headings = tuple(
+        len(match.group(1))
+        for match in re.finditer(r"^(#{1,6})\s+", text, re.MULTILINE)
+    )
+    fences = len(re.findall(r"^(```|~~~)", text, re.MULTILINE))
+    lists = tuple(
+        match.group(1)
+        for match in re.finditer(r"^\s*([-*+]|\d+\.)\s+", text, re.MULTILINE)
+    )
+    tables = len(re.findall(r"^\s*\|?\s*:?-{3,}", text, re.MULTILINE))
+    return headings, fences, lists, tables
+
+
+@router.post("/{pack_id}/skills/polish")
+async def polish_skill(
+    pack_id: str,
+    body: SkillPolishBody,
+    request: Request,
+    user: User = Depends(require_permission("agent:write")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    service.get_pack(
+        request.app.state.settings.workspace_dir, tenant_id=user.tenant_id,
+        pack_id=pack_id,
+    )
+    registry = Registry(conn)
+    resolved = registry.resolve()
+    if resolved.fake:
+        raise AppError(
+            "MODEL_NOT_CONFIGURED",
+            details={"reason": "configure a model provider first"},
+        )
+    system = (
+        "你是技能库编辑。只返回润色后的文本，不要解释、不要引号、不要 Markdown 代码块。"
+        "保留原意和事实，语言自然、具体、简洁。"
+    )
+    prompt = f"字段：{body.field}；语言：{body.locale}\n\n{body.text}"
+    req = ModelRequest(
+        model=resolved.model,
+        messages=(
+            ChatMessage(role="system", content=system),
+            ChatMessage(role="user", content=prompt),
+        ),
+        temperature=0.3,
+        max_output_tokens=600,
+        tenant_id=user.tenant_id,
+    )
+    chunks: list[str] = []
+    try:
+        async for delta in resolved.gateway.stream(req):
+            if isinstance(delta, TextDelta):
+                chunks.append(delta.text)
+    except ModelUnavailableError as exc:
+        raise AppError(
+            "MODEL_NOT_AVAILABLE", details={"reason": exc.code},
+        ) from exc
+    text = "".join(chunks).strip()
+    if not text:
+        raise AppError("MODEL_NOT_AVAILABLE", details={"reason": "empty_output"})
+    if body.field == "content" and _markdown_structure(text) != _markdown_structure(body.text):
+        raise AppError(
+            "POLISH_STRUCTURE_CHANGED",
+            details={"reason": "markdown_structure_changed"},
+        )
+    return {"text": text}
 
 
 @router.get("/{pack_id}/skills/{skill_id}")
@@ -205,6 +295,7 @@ def update_skill(
         request.app.state.settings.workspace_dir, tenant_id=user.tenant_id,
         pack_id=pack_id, skill_id=skill_id, name=body.name,
         description=body.description, emoji=body.emoji, content=body.content,
+        display=body.display, metadata=body.metadata,
     )
 
 

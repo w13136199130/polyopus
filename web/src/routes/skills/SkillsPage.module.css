@@ -26,7 +26,8 @@
   padding: 14px 12px;
   border-right: 1px solid var(--line);
   background: var(--surface);
-  overflow: hidden;
+  overflow-y: auto;
+  overflow-x: hidden;
 }
 
 .packList {
@@ -34,7 +35,7 @@
   flex-direction: column;
   gap: 4px;
   min-height: 0;
-  overflow-y: auto;
+  padding-bottom: 90px;
 }
 
 .packCard {
@@ -336,8 +337,45 @@
   font-size: 12px;
 }
 
+.marketPage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 24px 28px;
+  overflow-y: auto;
+}
+
+.marketHero {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: linear-gradient(120deg, var(--primary-soft), var(--surface));
+}
+
+.marketHero b { display: block; font-size: 16px; }
+
+.marketHero span {
+  display: block;
+  margin-top: 3px;
+  color: var(--text-3);
+  font-size: 12px;
+}
+
+.marketToolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
 .marketSearch {
-  width: 100%;
+  width: 320px;
   height: 34px;
   padding: 0 10px;
   font-size: 13px;
@@ -345,33 +383,65 @@
 }
 
 .marketGrid {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: 12px;
 }
 
 .marketCard {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 12px 14px;
+  gap: 8px;
+  padding: 14px 15px;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 11px;
   background: var(--surface);
 }
 
 .marketHead {
   display: flex;
-  align-items: center;
-  gap: 8px;
+  align-items: flex-start;
+  gap: 10px;
 }
 
-.marketHead b { flex: 1; font-size: 13.5px; }
+.marketEmoji {
+  width: 38px;
+  height: 38px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  background: var(--primary-soft);
+  font-size: 19px;
+}
+
+.marketTitle {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.marketTitle b { font-size: 14px; }
+
+.marketTitle small {
+  color: var(--text-4);
+  font-size: 10.5px;
+}
 
 .marketCard p {
   margin: 0;
+  min-height: 36px;
   color: var(--text-3);
   font-size: 12px;
+  line-height: 1.55;
+}
+
+.marketSkills {
+  color: var(--text-4);
+  font-size: 11px;
   line-height: 1.5;
 }
 
@@ -381,12 +451,25 @@
   gap: 5px;
 }
 
-.marketTags span {
-  padding: 1px 7px;
+.marketTags span,
+.marketTags button {
+  padding: 1px 8px;
+  border: 1px solid transparent;
   border-radius: 999px;
   background: var(--surface-2);
   color: var(--text-3);
   font-size: 10.5px;
+  line-height: 18px;
+}
+
+.marketTags button { cursor: pointer; }
+.marketTags button:hover { color: var(--primary); }
+
+.marketTags .marketTagOn {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-weight: 600;
 }
 
 .marketFoot {
@@ -394,12 +477,14 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-top: 2px;
+  margin-top: auto;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
 }
 
 .marketFoot > span {
   color: var(--text-4);
-  font-size: 11px;
+  font-size: 10.5px;
 }
 
 .marketError {
@@ -412,4 +497,292 @@
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.emojiPicker {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.emojiChoice {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--text-3);
+  font-size: 15px;
+  cursor: pointer;
+}
+
+.emojiChoice:first-child {
+  width: auto;
+  padding: 0 8px;
+  font-size: 11.5px;
+}
+
+.emojiChoice:hover { border-color: var(--primary); }
+
+.emojiChoiceOn {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.emojiCustom {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.emojiCustom input { flex: 1; }
+
+/* Octop-like pack card: header/menu/meta/footer. */
+.packCard { position: relative; align-items: flex-start; }
+
+.packTop {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  padding-right: 24px;
+}
+
+.packTop b {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sharedBadge {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-size: 9.5px;
+  line-height: 16px;
+}
+
+.packMenuWrap {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 3;
+}
+
+.packMenuBtn {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-4);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.packMenuBtn:hover { background: var(--surface); color: var(--text); }
+
+.packMenu {
+  position: absolute;
+  right: 0;
+  top: 24px;
+  z-index: 5;
+  min-width: 108px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: var(--shadow-1);
+}
+
+.packMenu button {
+  display: block;
+  width: 100%;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.packMenu button:hover { background: var(--surface-2); }
+
+.packId {
+  color: var(--text-4);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+}
+
+.packDesc {
+  color: var(--text-3);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.packFoot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 2px;
+  color: var(--text-4);
+  font-size: 10.5px;
+}
+
+.packPreview {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-2);
+}
+
+.packPreviewIcon {
+  width: 42px;
+  height: 42px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-size: 20px;
+}
+
+.packPreview div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.packPreview b { font-size: 13.5px; }
+.packPreview span { color: var(--text-4); font-size: 11px; }
+
+.emptyActions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: -8px;
+}
+
+.skillForm {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.field textarea {
+  resize: vertical;
+  line-height: 1.55;
+}
+
+.required { color: var(--red); font-weight: 600; }
+
+.formSection {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-2);
+}
+
+.sectionHead {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sectionHead b { font-size: 12.5px; }
+.sectionHead span { color: var(--text-4); font-size: 11px; }
+
+.iconRow {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.iconPicker {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.iconPicker > input { width: 100%; }
+
+.labelRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.aiBtn {
+  color: var(--primary) !important;
+  font-size: 11px !important;
+}
+
+.sectionHeadRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.sectionHint {
+  color: var(--text-4);
+  font-size: 11.5px;
+}
+
+.metadataRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.metadataRow input:first-child { flex: 0 0 34%; }
+.metadataRow input:nth-child(2) { flex: 1; }
+
+.metaRemove {
+  width: 26px;
+  height: 26px;
+  flex: none;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-4);
+  font-size: 16px;
+  cursor: pointer;
+}
+
+.metaRemove:hover { background: var(--surface); color: var(--red); }
+
+.polishError {
+  margin: 0;
+  color: var(--red);
+  font-size: 12px;
 }

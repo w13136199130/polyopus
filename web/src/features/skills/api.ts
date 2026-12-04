@@ -2,6 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { agents, skillMarket, skills } from "@/lib/api/endpoints";
+import type { SkillDisplay } from "@/lib/api/wire";
 
 export const skillKeys = {
   packs: ["skill-packs"] as const,
@@ -103,6 +104,7 @@ export function useCreateSkill(packId: string) {
   return useMutation({
     mutationFn: (body: {
       name: string; description?: string; emoji?: string; content: string;
+      display?: SkillDisplay; metadata?: Record<string, string>;
     }) => skills.createSkill(packId, body),
     onSuccess: () => {
       invalidateLibrary(client);
@@ -117,11 +119,14 @@ export function useUpdateSkill(packId: string) {
     mutationFn: (input: {
       skillId: string; name?: string; description?: string;
       emoji?: string; content?: string;
+      display?: SkillDisplay; metadata?: Record<string, string>;
     }) => skills.updateSkill(packId, input.skillId, {
       name: input.name,
       description: input.description,
       emoji: input.emoji,
       content: input.content,
+      display: input.display,
+      metadata: input.metadata,
     }),
     onSuccess: (_data, input) => {
       invalidateLibrary(client);
@@ -159,5 +164,15 @@ export function useSetAgentSkills(agentId: string) {
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: skillKeys.agent(agentId) });
     },
+  });
+}
+
+export function usePolishSkill(packId: string) {
+  return useMutation({
+    mutationFn: (body: {
+      text: string;
+      field: "description" | "displayName" | "displayDescription" | "content";
+      locale: "zh" | "en";
+    }) => skills.polish(packId, body),
   });
 }

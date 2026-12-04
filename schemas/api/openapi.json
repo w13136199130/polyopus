@@ -1491,6 +1491,65 @@
         }
       }
     },
+    "/skill-packs/{packId}/skills/polish": {
+      "post": {
+        "operationId": "polishPackSkill",
+        "summary": "Polish skill text with the configured model",
+        "tags": [
+          "skills"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillPolishResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "packId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SkillPolishRequest"
+              }
+            }
+          }
+        }
+      }
+    },
     "/skill-packs/{packId}/skills/{skillId}": {
       "get": {
         "operationId": "getPackSkill",
@@ -14016,6 +14075,9 @@
           "description": {
             "type": "string"
           },
+          "emoji": {
+            "type": "string"
+          },
           "author": {
             "type": "string"
           },
@@ -14023,6 +14085,24 @@
             "type": "string"
           },
           "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "featured": {
+            "type": "boolean"
+          },
+          "trending": {
+            "type": "boolean"
+          },
+          "downloads": {
+            "type": "integer"
+          },
+          "publishedAt": {
+            "type": "string"
+          },
+          "skills": {
             "type": "array",
             "items": {
               "type": "string"
@@ -14036,9 +14116,15 @@
           "entryId",
           "name",
           "description",
+          "emoji",
           "author",
           "version",
           "tags",
+          "featured",
+          "trending",
+          "downloads",
+          "publishedAt",
+          "skills",
           "skillCount"
         ]
       },
@@ -14056,6 +14142,34 @@
         "required": [
           "items"
         ]
+      },
+      "SkillDisplayLocale": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "description"
+        ]
+      },
+      "SkillDisplay": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "zh": {
+            "$ref": "#/components/schemas/SkillDisplayLocale"
+          },
+          "en": {
+            "$ref": "#/components/schemas/SkillDisplayLocale"
+          }
+        }
       },
       "Skill": {
         "type": "object",
@@ -14078,6 +14192,13 @@
           },
           "emoji": {
             "type": "string"
+          },
+          "display": {
+            "$ref": "#/components/schemas/SkillDisplay"
+          },
+          "metadata": {
+            "type": "object",
+            "additionalProperties": true
           },
           "updatedAt": {
             "type": "string",
@@ -14131,6 +14252,13 @@
           },
           "content": {
             "type": "string"
+          },
+          "display": {
+            "$ref": "#/components/schemas/SkillDisplay"
+          },
+          "metadata": {
+            "type": "object",
+            "additionalProperties": true
           }
         },
         "required": [
@@ -14153,8 +14281,57 @@
           },
           "content": {
             "type": "string"
+          },
+          "display": {
+            "$ref": "#/components/schemas/SkillDisplay"
+          },
+          "metadata": {
+            "type": "object",
+            "additionalProperties": true
           }
         }
+      },
+      "SkillPolishRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "field": {
+            "type": "string",
+            "enum": [
+              "description",
+              "displayName",
+              "displayDescription",
+              "content"
+            ]
+          },
+          "locale": {
+            "type": "string",
+            "enum": [
+              "zh",
+              "en"
+            ]
+          }
+        },
+        "required": [
+          "text",
+          "field",
+          "locale"
+        ]
+      },
+      "SkillPolishResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ]
       },
       "AgentSkillBinding": {
         "type": "object",

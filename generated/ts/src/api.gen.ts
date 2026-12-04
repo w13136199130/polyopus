@@ -355,14 +355,30 @@ export interface SkillMarketEntry {
   entryId: string;
   name: string;
   description: string;
+  emoji: string;
   author: string;
   version: string;
   tags: string[];
+  featured: boolean;
+  trending: boolean;
+  downloads: number;
+  publishedAt: string;
+  skills: string[];
   skillCount: number;
 }
 
 export interface SkillMarketList {
   items: SkillMarketEntry[];
+}
+
+export interface SkillDisplayLocale {
+  name: string;
+  description: string;
+}
+
+export interface SkillDisplay {
+  zh?: SkillDisplayLocale;
+  en?: SkillDisplayLocale;
 }
 
 export interface Skill {
@@ -372,6 +388,8 @@ export interface Skill {
   name: string;
   description: string;
   emoji: string;
+  display?: SkillDisplay;
+  metadata?: Record<string, unknown>;
   updatedAt: string;
   path: string;
   content?: string;
@@ -386,6 +404,8 @@ export interface SkillCreate {
   description?: string;
   emoji?: string;
   content: string;
+  display?: SkillDisplay;
+  metadata?: Record<string, unknown>;
 }
 
 export interface SkillPatch {
@@ -393,6 +413,18 @@ export interface SkillPatch {
   description?: string;
   emoji?: string;
   content?: string;
+  display?: SkillDisplay;
+  metadata?: Record<string, unknown>;
+}
+
+export interface SkillPolishRequest {
+  text: string;
+  field: "description" | "displayName" | "displayDescription" | "content";
+  locale: "zh" | "en";
+}
+
+export interface SkillPolishResult {
+  text: string;
 }
 
 export interface AgentSkillBinding {

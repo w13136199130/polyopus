@@ -370,14 +370,30 @@ class SkillMarketEntry(BaseModel):
     entryId: str
     name: str
     description: str
+    emoji: str
     author: str
     version: str
     tags: list[str]
+    featured: bool
+    trending: bool
+    downloads: int
+    publishedAt: str
+    skills: list[str]
     skillCount: int
 
 class SkillMarketList(BaseModel):
     model_config = ConfigDict(extra="forbid")
     items: list[SkillMarketEntry]
+
+class SkillDisplayLocale(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str
+    description: str
+
+class SkillDisplay(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    zh: SkillDisplayLocale | None = None
+    en: SkillDisplayLocale | None = None
 
 class Skill(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -387,6 +403,8 @@ class Skill(BaseModel):
     name: str
     description: str
     emoji: str
+    display: SkillDisplay | None = None
+    metadata: dict[str, Any] | None = None
     updatedAt: datetime
     path: str
     content: str | None = None
@@ -401,6 +419,8 @@ class SkillCreate(BaseModel):
     description: str | None = None
     emoji: str | None = None
     content: str
+    display: SkillDisplay | None = None
+    metadata: dict[str, Any] | None = None
 
 class SkillPatch(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -408,6 +428,18 @@ class SkillPatch(BaseModel):
     description: str | None = None
     emoji: str | None = None
     content: str | None = None
+    display: SkillDisplay | None = None
+    metadata: dict[str, Any] | None = None
+
+class SkillPolishRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    text: str
+    field: Literal["description", "displayName", "displayDescription", "content"]
+    locale: Literal["zh", "en"]
+
+class SkillPolishResult(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    text: str
 
 class AgentSkillBinding(BaseModel):
     model_config = ConfigDict(extra="forbid")

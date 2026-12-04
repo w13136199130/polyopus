@@ -217,25 +217,47 @@ MODELS: tuple[Model, ...] = (
     )),
     Model("SkillMarketEntry", (
         f("entryId", "str"), f("name", "str"), f("description", "str"),
-        f("author", "str"), f("version", "str"), f("tags", "arr:str"),
-        f("skillCount", "int"),
+        f("emoji", "str"), f("author", "str"), f("version", "str"),
+        f("tags", "arr:str"), f("featured", "bool"), f("trending", "bool"),
+        f("downloads", "int"), f("publishedAt", "str"),
+        f("skills", "arr:str"), f("skillCount", "int"),
     )),
     Model("SkillMarketList", (f("items", "arr:obj:SkillMarketEntry"),)),
+    Model("SkillDisplayLocale", (
+        f("name", "str"), f("description", "str"),
+    )),
+    Model("SkillDisplay", (
+        f("zh", "obj:SkillDisplayLocale", required=False),
+        f("en", "obj:SkillDisplayLocale", required=False),
+    )),
     Model("Skill", (
         f("skillId", "str"), f("packId", "str"), f("packName", "str"),
         f("name", "str"),
-        f("description", "str"), f("emoji", "str"), f("updatedAt", "ts"),
+        f("description", "str"), f("emoji", "str"),
+        f("display", "obj:SkillDisplay", required=False),
+        f("metadata", "json", required=False),
+        f("updatedAt", "ts"),
         f("path", "str"), f("content", "str", required=False),
     )),
     Model("SkillList", (f("items", "arr:obj:Skill"),)),
     Model("SkillCreate", (
         f("name", "str"), f("description", "str", required=False),
         f("emoji", "str", required=False), f("content", "str"),
+        f("display", "obj:SkillDisplay", required=False),
+        f("metadata", "json", required=False),
     )),
     Model("SkillPatch", (
         f("name", "str", required=False), f("description", "str", required=False),
         f("emoji", "str", required=False), f("content", "str", required=False),
+        f("display", "obj:SkillDisplay", required=False),
+        f("metadata", "json", required=False),
     )),
+    Model("SkillPolishRequest", (
+        f("text", "str"),
+        f("field", "enum:description|displayName|displayDescription|content"),
+        f("locale", "enum:zh|en"),
+    )),
+    Model("SkillPolishResult", (f("text", "str"),)),
     Model("AgentSkillBinding", (
         f("skillId", "str"), f("packId", "str"), f("packName", "str"),
         f("name", "str"), f("description", "str"), f("emoji", "str"),
@@ -1077,6 +1099,10 @@ OPS: tuple[Op, ...] = (
     Op("POST", "/skill-packs/{packId}/skills", "createPackSkill", "Create a skill",
        "skills", "Skill", body="SkillCreate",
        params=(Param("packId", "path", "str", required=True),)),
+    Op("POST", "/skill-packs/{packId}/skills/polish", "polishPackSkill",
+       "Polish skill text with the configured model", "skills",
+       "SkillPolishResult", body="SkillPolishRequest",
+       params=(Param("packId", "path", "str", required=True),)),
     Op("GET", "/skill-packs/{packId}/skills/{skillId}", "getPackSkill", "Read a skill",
        "skills", "Skill",
        params=(Param("packId", "path", "str", required=True),
@@ -1733,7 +1759,7 @@ def assert_valid_name(name: str, where: str) -> None:
 
 
 def validate_spec() -> None:
-    assert len(MODELS) == 269, len(MODELS)
+    assert len(MODELS) == 273, len(MODELS)
     names = {m.name for m in MODELS}
     for m in MODELS:
         assert_valid_name(m.name, "model name")

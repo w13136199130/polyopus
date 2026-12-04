@@ -1,5 +1,5 @@
 {
-  "count": 211,
+  "count": 212,
   "ops": [
     {
       "method": "DELETE",
@@ -708,6 +708,10 @@
     {
       "method": "POST",
       "path": "/api/v1/skill-packs/{pack_id}/skills"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/skill-packs/{pack_id}/skills/polish"
     },
     {
       "method": "POST",

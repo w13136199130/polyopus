@@ -83,6 +83,8 @@
   "error.MFA_INVALID": "验证码错误",
   "error.MFA_REQUIRED": "需要二次验证",
   "error.MODEL_NOT_AVAILABLE": "模型不可用",
+  "error.MODEL_NOT_CONFIGURED": "尚未配置模型",
+  "error.POLISH_STRUCTURE_CHANGED": "AI 润色改动了 Markdown 结构，已拒绝",
   "error.MODEL_RATE_LIMITED": "上游限流",
   "error.NOTIFICATION_ALREADY_READ": "已读重复操作，返回当前状态",
   "error.NOTIFICATION_NOT_FOUND": "通知不存在",
