@@ -451,6 +451,24 @@ export function SkillsPanel() {
         title="技能详情"
         description={detailQuery.data?.path}
         width={620}
+        footer={(
+          <>
+            {detailQuery.data && !detailQuery.data.builtin ? (
+              <Link to="/skills">
+                <Button size="sm" variant="outline">打开技能库</Button>
+              </Link>
+            ) : null}
+            <span className={styles.spacer} />
+            <Button
+              size="sm"
+              variant="secondary"
+              data-testid="skill-detail-close"
+              onClick={() => setViewingId(null)}
+            >
+              关闭
+            </Button>
+          </>
+        )}
       >
         {detailQuery.isLoading ? (
           <Loading label="读取技能…" />
@@ -515,22 +533,6 @@ export function SkillsPanel() {
                 {detailQuery.data.content ?? ""}
               </pre>
             )}
-            <div className={styles.skillDetailFoot}>
-              {!detailQuery.data.builtin ? (
-                <Link to="/skills">
-                  <Button size="sm" variant="outline">打开技能库</Button>
-                </Link>
-              ) : null}
-              <span className={styles.spacer} />
-              <Button
-                size="sm"
-                variant="secondary"
-                data-testid="skill-detail-close"
-                onClick={() => setViewingId(null)}
-              >
-                关闭
-              </Button>
-            </div>
           </div>
         ) : null}
       </Drawer>

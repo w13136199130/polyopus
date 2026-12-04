@@ -91,6 +91,7 @@ test("personalization: memory create, correct, pause and delete", async ({ page 
   await expect(skillDetail.getByTestId("skill-detail-preview"))
     .toContainText("最短路径");
   await expect(skillDetail.getByTestId("skill-detail-toggle")).not.toBeChecked();
+  await expect(skillDetail.getByTestId("skill-detail-close")).toBeInViewport();
   await skillDetail.getByRole("tab", { name: "源码" }).click();
   await expect(skillDetail.getByTestId("skill-detail-source"))
     .toContainText("# 任务拆解");

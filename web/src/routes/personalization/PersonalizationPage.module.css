@@ -641,11 +641,4 @@
   white-space: pre-wrap;
 }
 
-.skillDetailFoot {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding-top: 6px;
-}
-
 .builtinOff { opacity: 0.68; }
