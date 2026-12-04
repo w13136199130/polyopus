@@ -306,3 +306,14 @@ def test_markdown_structure_fingerprint_ignores_wording() -> None:
     changed = "# 技能\n\n### 步骤\n\n1. 先检查日志\n\n```bash\nls\n```\n"
     assert _markdown_structure(original) == _markdown_structure(reworded)
     assert _markdown_structure(original) != _markdown_structure(changed)
+
+
+def test_builtin_expert_templates_are_rich(client: TestClient) -> None:
+    login(client)
+    data = client.get("/api/v1/agents").json()
+    templates = {item["id"]: item for item in data["templates"]}
+    assert {"general", "engineer", "analyst", "writer", "ops", "researcher"} <= set(templates)
+    engineer = templates["engineer"]
+    assert engineer["emoji"] == "🛠️"
+    assert "工程" in engineer["tags"]
+    assert engineer["systemPrompt"]

@@ -290,10 +290,21 @@ class Agent(BaseModel):
     createdAt: datetime
     updatedAt: datetime
 
+class AgentTemplate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: str
+    name: str
+    description: str
+    systemPrompt: str
+    model: str
+    emoji: str
+    tags: list[str]
+
 class AgentList(BaseModel):
     model_config = ConfigDict(extra="forbid")
     items: list[Agent]
     nextCursor: str | None = None
+    templates: list[AgentTemplate] | None = None
 
 class AgentCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")

@@ -120,9 +120,22 @@ test("agents: page tabs, search and card/table switch", async ({ page }) => {
   await expect(page.getByTestId("teams-page")).toBeVisible();
 
   await page.getByRole("tab", { name: "发现专家" }).click();
-  await expect(page.getByText("专家市场尚未接入")).toBeVisible();
+  await expect(page.getByTestId("discover-grid")).toBeVisible();
+  await expect(page.getByTestId("agent-template-card").first()).toBeVisible();
+  const template = page.getByTestId("agent-template-card")
+    .filter({ hasText: "运维助手" });
+  await template.getByTestId("agent-template-use").click();
+  const create = page.getByRole("dialog", { name: "新建专家" });
+  await expect(create.getByTestId("agent-template")).toHaveValue("ops");
+  const createdName = `模板专家 ${Date.now()}`;
+  await create.getByTestId("agent-name").fill(createdName);
+  await create.getByTestId("agent-create").click();
+  await expect(page.getByRole("dialog", { name: /编辑专家/ })).toBeVisible();
+  await page.keyboard.press("Escape");
 
   await page.getByRole("tab", { name: "我的专家" }).click();
+  await expect(page.getByTestId("agent-row").filter({ hasText: createdName }))
+    .toBeVisible();
   await page.getByLabel("搜索专家").fill("不存在的专家名");
   await expect(page.getByText("没有匹配的专家")).toBeVisible();
   await page.getByLabel("搜索专家").fill("");

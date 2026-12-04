@@ -13815,6 +13815,45 @@
           "updatedAt"
         ]
       },
+      "AgentTemplate": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "systemPrompt": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "emoji": {
+            "type": "string"
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description",
+          "systemPrompt",
+          "model",
+          "emoji",
+          "tags"
+        ]
+      },
       "AgentList": {
         "type": "object",
         "additionalProperties": false,
@@ -13827,6 +13866,12 @@
           },
           "nextCursor": {
             "type": "string"
+          },
+          "templates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentTemplate"
+            }
           }
         },
         "required": [

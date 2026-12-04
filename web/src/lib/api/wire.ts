@@ -608,6 +608,8 @@ export interface AgentTemplate {
   description: string;
   systemPrompt: string;
   model: string;
+  emoji: string;
+  tags: string[];
 }
 
 export interface AgentListResponse {

@@ -180,7 +180,15 @@ MODELS: tuple[Model, ...] = (
         f("model", "str", required=False), f("tools", "arr:str"),
         f("createdAt", "ts"), f("updatedAt", "ts"),
     )),
-    Model("AgentList", (f("items", "arr:obj:Agent"), f("nextCursor", "str", required=False))),
+    Model("AgentTemplate", (
+        f("id", "str"), f("name", "str"), f("description", "str"),
+        f("systemPrompt", "str"), f("model", "str"),
+        f("emoji", "str"), f("tags", "arr:str"),
+    )),
+    Model("AgentList", (
+        f("items", "arr:obj:Agent"), f("nextCursor", "str", required=False),
+        f("templates", "arr:obj:AgentTemplate", required=False),
+    )),
     Model("AgentCreate", (
         f("name", "str"), f("description", "str", required=False),
         f("model", "str", required=False), f("systemPrompt", "str", required=False),
@@ -1759,7 +1767,7 @@ def assert_valid_name(name: str, where: str) -> None:
 
 
 def validate_spec() -> None:
-    assert len(MODELS) == 273, len(MODELS)
+    assert len(MODELS) == 274, len(MODELS)
     names = {m.name for m in MODELS}
     for m in MODELS:
         assert_valid_name(m.name, "model name")

@@ -27,6 +27,8 @@ BUILTIN_TEMPLATES: tuple[dict[str, Any], ...] = (
         "description": "日常问答、写作与整理。",
         "systemPrompt": "你是一个严谨、简洁的中文助手。",
         "model": "",
+        "emoji": "🤖",
+        "tags": ["通用", "写作"],
     },
     {
         "id": "engineer",
@@ -34,6 +36,8 @@ BUILTIN_TEMPLATES: tuple[dict[str, Any], ...] = (
         "description": "读代码、改文件、跑测试。",
         "systemPrompt": "你是资深工程师；先读代码再改动，保持变更最小。",
         "model": "",
+        "emoji": "🛠️",
+        "tags": ["工程", "代码"],
     },
     {
         "id": "analyst",
@@ -41,9 +45,37 @@ BUILTIN_TEMPLATES: tuple[dict[str, Any], ...] = (
         "description": "指标拆解、用量与成本分析。",
         "systemPrompt": "你是数据分析师；给结论前先列出数据口径。",
         "model": "",
+        "emoji": "📊",
+        "tags": ["数据", "分析"],
+    },
+    {
+        "id": "writer",
+        "name": "写作助手",
+        "description": "把零散材料整理成可交付的文档。",
+        "systemPrompt": "你是文档编辑；先确认读者和结论，再组织结构，避免空话。",
+        "model": "",
+        "emoji": "📝",
+        "tags": ["写作", "文档"],
+    },
+    {
+        "id": "ops",
+        "name": "运维助手",
+        "description": "排障、发布检查与运行手册。",
+        "systemPrompt": "你是运维工程师；先看日志和最近变更，给出可回滚的操作步骤。",
+        "model": "",
+        "emoji": "🚦",
+        "tags": ["运维", "排障"],
+    },
+    {
+        "id": "researcher",
+        "name": "研究助手",
+        "description": "收集来源、对比观点并给出证据。",
+        "systemPrompt": "你是研究助理；区分事实、推断和未知，引用来源并标注时间。",
+        "model": "",
+        "emoji": "🔬",
+        "tags": ["研究", "分析"],
     },
 )
-
 
 def _now() -> int:
     return int(time.time())

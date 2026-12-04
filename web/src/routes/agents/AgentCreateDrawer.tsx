@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Button, Drawer } from "@/components/ui";
 import { useCreateAgent } from "@/features/agents/api";
-import type { AgentTemplate } from "@/lib/api/wire";
+import type { AgentRow, AgentTemplate } from "@/lib/api/wire";
 import styles from "./AgentsPage.module.css";
 
 export interface AgentCreateDrawerProps {
@@ -9,7 +9,8 @@ export interface AgentCreateDrawerProps {
   onOpenChange: (open: boolean) => void;
   templates: readonly AgentTemplate[];
   canWrite: boolean;
-  onCreated: (name: string) => void;
+  initialTemplateId?: string | null;
+  onCreated: (agent: AgentRow) => void;
 }
 
 /** 新建专家 drawer: template + name; created agents start as drafts. */
@@ -18,6 +19,7 @@ export function AgentCreateDrawer({
   onOpenChange,
   templates,
   canWrite,
+  initialTemplateId,
   onCreated,
 }: AgentCreateDrawerProps) {
   const createAgent = useCreateAgent();
@@ -27,10 +29,11 @@ export function AgentCreateDrawer({
 
   useEffect(() => {
     if (!open) return;
-    setTemplate("");
-    setName("");
+    const initial = templates.find((item) => item.id === initialTemplateId);
+    setTemplate(initial?.id ?? "");
+    setName(initial?.name ?? "");
     setError(null);
-  }, [open]);
+  }, [open, initialTemplateId, templates]);
 
   function applyTemplate(id: string) {
     setTemplate(id);
@@ -49,7 +52,7 @@ export function AgentCreateDrawer({
         model: selected?.model,
         systemPrompt: selected?.systemPrompt,
       });
-      onCreated(created.name);
+      onCreated(created);
       onOpenChange(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : "创建失败");

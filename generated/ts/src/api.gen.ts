@@ -276,9 +276,20 @@ export interface Agent {
   updatedAt: string;
 }
 
+export interface AgentTemplate {
+  id: string;
+  name: string;
+  description: string;
+  systemPrompt: string;
+  model: string;
+  emoji: string;
+  tags: string[];
+}
+
 export interface AgentList {
   items: Agent[];
   nextCursor?: string;
+  templates?: AgentTemplate[];
 }
 
 export interface AgentCreate {

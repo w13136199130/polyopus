@@ -68,6 +68,9 @@ export function AgentsPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
+  const [createTemplate, setCreateTemplate] = useState<string | null>(null);
+  const [templateSearch, setTemplateSearch] = useState("");
+  const [templateTag, setTemplateTag] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingSection, setEditingSection] = useState<"basic" | "test">("basic");
   const [pendingPublish, setPendingPublish] = useState<AgentRow | null>(null);
@@ -88,7 +91,23 @@ export function AgentsPage() {
   }, [params, setParams]);
 
   const agents = useMemo(() => query.data?.items ?? [], [query.data]);
-  const templates = query.data?.templates ?? [];
+  const templates = useMemo(() => query.data?.templates ?? [], [query.data]);
+  const templateTags = useMemo(() => {
+    const values = new Set<string>();
+    for (const template of templates) {
+      for (const tag of template.tags ?? []) values.add(tag);
+    }
+    return [...values];
+  }, [templates]);
+  const filteredTemplates = useMemo(() => {
+    const needle = templateSearch.trim().toLowerCase();
+    return templates.filter((template) => (
+      (!templateTag || (template.tags ?? []).includes(templateTag))
+      && (!needle
+        || `${template.name} ${template.description} ${(template.tags ?? []).join(" ")}`
+          .toLowerCase().includes(needle))
+    ));
+  }, [templates, templateSearch, templateTag]);
   const editing = useMemo(
     () => agents.find((agent) => agent.agentId === editingId) ?? null,
     [agents, editingId],
@@ -102,6 +121,11 @@ export function AgentsPage() {
         .includes(needle),
     );
   }, [agents, search]);
+
+  function openCreate() {
+    setCreateTemplate(null);
+    setCreateOpen(true);
+  }
 
   function openAgent(agentId: string, section: "basic" | "test" = "basic") {
     setEditingSection(section);
@@ -185,7 +209,7 @@ export function AgentsPage() {
                   >
                     刷新
                   </Button>
-                  <Button size="sm" data-testid="agent-new" disabled={!canWrite} onClick={() => setCreateOpen(true)}>
+                  <Button size="sm" data-testid="agent-new" disabled={!canWrite} onClick={openCreate}>
                     ＋ 新建专家
                   </Button>
                 </>
@@ -209,7 +233,7 @@ export function AgentsPage() {
               <Empty
                 title="暂无专家"
                 hint="从模板创建一个，或直接输入名称新建。"
-                action={canWrite ? { label: "新建专家", onClick: () => setCreateOpen(true) } : undefined}
+                action={canWrite ? { label: "新建专家", onClick: openCreate } : undefined}
               />
             ) : filtered.length === 0 ? (
               <Empty
@@ -247,19 +271,104 @@ export function AgentsPage() {
         {tab === "team" ? <TeamPanel agents={agents} /> : null}
 
         {tab === "discover" ? (
-          <Empty
-            title="专家市场尚未接入"
-            hint="发现、预览并安装市场专家的能力随 v1.1 提供；当前实例只展示本地专家。"
-          />
+          <>
+            <FilterBar
+              count={`共 ${filteredTemplates.length} 个模板`}
+              testId="discover-filter"
+              right={
+                <>
+                  <input
+                    className={styles.search}
+                    type="search"
+                    aria-label="搜索专家模板"
+                    placeholder="搜索模板或标签"
+                    value={templateSearch}
+                    onChange={(event) => setTemplateSearch(event.target.value)}
+                  />
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    loading={query.isFetching}
+                    onClick={() => void query.refetch()}
+                  >
+                    刷新
+                  </Button>
+                </>
+              }
+            >
+              <Chip active={!templateTag} onClick={() => setTemplateTag(null)}>
+                全部
+              </Chip>
+              {templateTags.map((tag) => (
+                <Chip
+                  key={tag}
+                  active={templateTag === tag}
+                  onClick={() => setTemplateTag(tag)}
+                >
+                  {tag}
+                </Chip>
+              ))}
+            </FilterBar>
+            {filteredTemplates.length === 0 ? (
+              <Empty
+                title={templateSearch || templateTag ? "没有匹配的模板" : "暂无专家模板"}
+                hint="清空搜索或换一个标签试试。"
+              />
+            ) : (
+              <div className={styles.templateGrid} data-testid="discover-grid">
+                {filteredTemplates.map((template) => (
+                  <article
+                    key={template.id}
+                    className={styles.templateCard}
+                    data-testid="agent-template-card"
+                  >
+                    <div className={styles.templateHead}>
+                      <span className={styles.templateEmoji}>
+                        {template.emoji || "✦"}
+                      </span>
+                      <div className={styles.templateTitle}>
+                        <b>{template.name}</b>
+                        <small>{template.model || "默认模型"}</small>
+                      </div>
+                    </div>
+                    <p>{template.description}</p>
+                    <pre className={styles.templatePrompt}>{template.systemPrompt}</pre>
+                    <div className={styles.templateFoot}>
+                      <span>{template.tags.join(" · ")}</span>
+                      <Button
+                        size="sm"
+                        data-testid="agent-template-use"
+                        disabled={!canWrite}
+                        onClick={() => {
+                          setCreateTemplate(template.id);
+                          setCreateOpen(true);
+                        }}
+                      >
+                        使用模板
+                      </Button>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
+          </>
         ) : null}
       </div>
 
       <AgentCreateDrawer
         open={createOpen}
-        onOpenChange={setCreateOpen}
+        onOpenChange={(open) => {
+          setCreateOpen(open);
+          if (!open) setCreateTemplate(null);
+        }}
         templates={templates}
         canWrite={canWrite}
-        onCreated={(name) => setNotice(`已创建草稿 ${name}`)}
+        initialTemplateId={createTemplate}
+        onCreated={(agent) => {
+          setNotice(`已创建草稿 ${agent.name}`);
+          if (createTemplate) setEditingId(agent.agentId);
+          setCreateTemplate(null);
+        }}
       />
 
       <AgentEditDrawer
