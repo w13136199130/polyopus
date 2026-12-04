@@ -4,7 +4,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import {
   Button, Drawer, Empty, ErrorState, Loading, StatusTag, Switch, Table, Tabs,
-  ViewToggle, type Column, type ViewMode,
+  Toast, ViewToggle, type Column, type ViewMode,
 } from "@/components/ui";
 import type { Skill, SkillMarketEntry } from "@/lib/api/wire";
 import {
@@ -121,7 +121,7 @@ function SkillCard({
         {builtin ? (
           <Button
             size="sm"
-            variant="outline"
+            variant={enabled ? "outline" : "primary"}
             data-testid={`builtin-toggle-${skill.skillId}`}
             onClick={(event) => {
               event.stopPropagation();
@@ -153,7 +153,10 @@ export function SkillsPanel() {
   const [query, setQuery] = useState("");
   const [marketOpen, setMarketOpen] = useState(false);
   const [installing, setInstalling] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{
+    message: string;
+    tone: "success" | "error";
+  } | null>(null);
   const [viewingId, setViewingId] = useState<string | null>(null);
   const [viewTab, setViewTab] = useState<"preview" | "source">("preview");
   const [displayLocale, setDisplayLocale] = useState<"zh" | "en">("zh");
@@ -163,7 +166,14 @@ export function SkillsPanel() {
   function toggleBuiltin(skillId: string, enabled: boolean) {
     setNotice(null);
     setEnabled.mutate({ skillId, enabled }, {
-      onSuccess: () => setNotice(enabled ? "已启用内置技能" : "已停用内置技能"),
+      onSuccess: () => setNotice({
+        message: enabled ? "已启用内置技能" : "已停用内置技能",
+        tone: "success",
+      }),
+      onError: (cause) => setNotice({
+        message: cause instanceof Error ? `操作失败：${cause.message}` : "操作失败",
+        tone: "error",
+      }),
     });
   }
 
@@ -270,7 +280,7 @@ export function SkillsPanel() {
           {builtin ? (
             <Button
               size="sm"
-              variant="outline"
+              variant={skill.enabled === false ? "primary" : "outline"}
               data-testid={`builtin-table-toggle-${skill.skillId}`}
               onClick={() => toggleBuiltin(skill.skillId, skill.enabled === false)}
             >
@@ -315,11 +325,17 @@ export function SkillsPanel() {
     setNotice(null);
     try {
       const pack = await installMutation.mutateAsync(entry.entryId);
-      setNotice(`已安装「${pack.name}」（${pack.skillCount} 个技能）`);
+      setNotice({
+        message: `已安装「${pack.name}」（${pack.skillCount} 个技能）`,
+        tone: "success",
+      });
       setSub("packs");
       if (closeDrawer) setMarketOpen(false);
     } catch (cause) {
-      setNotice(cause instanceof Error ? `安装失败：${cause.message}` : "安装失败");
+      setNotice({
+        message: cause instanceof Error ? `安装失败：${cause.message}` : "安装失败",
+        tone: "error",
+      });
     } finally {
       setInstalling(null);
     }
@@ -375,7 +391,11 @@ export function SkillsPanel() {
           key, label, testId: `personal-skills-tab-${key}`,
         }))}
       />
-      {notice ? <p className={styles.notice}>{notice}</p> : null}
+      <Toast
+        message={notice?.message ?? null}
+        tone={notice?.tone}
+        onClose={() => setNotice(null)}
+      />
 
       {sub === "installed" ? (
         <>

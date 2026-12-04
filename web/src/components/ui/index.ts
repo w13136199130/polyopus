@@ -22,3 +22,4 @@ export {
   type StreamIndicatorProps,
 } from "./StreamConnectingIndicator";
 export { ErrorBoundary } from "./ErrorBoundary";
+export { Toast, type ToastProps, type ToastTone } from "./Toast";

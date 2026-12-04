@@ -88,7 +88,8 @@ test("personalization: memory create, correct, pause and delete", async ({ page 
   const builtinToggle = page.getByTestId("builtin-toggle-bi_planning");
   if ((await builtinToggle.textContent())?.trim() === "停用") {
     await builtinToggle.click();
-    await expect(page.getByText("已停用内置技能")).toBeVisible();
+    await expect(page.getByTestId("toast")).toContainText("已停用内置技能");
+    await expect(page.getByTestId("toast")).toBeHidden({ timeout: 5_000 });
   }
   await expect(builtinCard).toContainText("已停用");
   await builtinCard.click();
@@ -123,7 +124,7 @@ test("personalization: memory create, correct, pause and delete", async ({ page 
     .toContainText("# 任务拆解");
   await skillDetail.getByTestId("skill-detail-close").click();
   await page.getByTestId("builtin-toggle-bi_planning").click();
-  await expect(page.getByText("已启用内置技能")).toBeVisible();
+  await expect(page.getByTestId("toast")).toContainText("已启用内置技能");
 
   await page.getByTestId("personal-skills-tab-market").click();
   await expect(page.getByTestId("personal-market-category-recommended")).toBeVisible();
