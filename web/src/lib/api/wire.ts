@@ -22,6 +22,11 @@ export interface SessionUser {
   permissions?: string[];
   mfaEnabled?: boolean;
   notificationPrefs?: Record<string, boolean>;
+  mbti?: string | null;
+}
+
+export interface Personality {
+  mbti?: string | null;
 }
 
 export interface LoginResponse {

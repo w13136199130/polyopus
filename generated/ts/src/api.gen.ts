@@ -260,6 +260,14 @@ export interface Me {
   tenants: TenantRef[];
 }
 
+export interface Personality {
+  mbti?: string;
+}
+
+export interface PersonalityUpdate {
+  mbti?: string;
+}
+
 export interface Ok {
   ok: boolean;
 }

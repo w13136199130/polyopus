@@ -47,6 +47,38 @@ class AgentContext:
 PROMPT_FILES = ("SOUL.md", "IDENTITY.md", "AGENTS.md", "TOOLS.md")
 MAX_FILE_PROMPT_CHARS = 32_000
 
+MBTI_LABELS = {
+    "INTJ": "建筑师", "INTP": "逻辑学家", "ENTJ": "指挥官", "ENTP": "辩论家",
+    "INFJ": "提倡者", "INFP": "调停者", "ENFJ": "主人公", "ENFP": "竞选者",
+    "ISTJ": "物流师", "ISFJ": "守卫者", "ESTJ": "总经理", "ESFJ": "执政官",
+    "ISTP": "鉴赏家", "ISFP": "探险家", "ESTP": "企业家", "ESFP": "表演者",
+}
+
+
+def _personality_block(
+    conn: sqlite3.Connection, *, tenant_id: str, owner_id: str | None,
+) -> str:
+    if not owner_id:
+        return ""
+    row = conn.execute(
+        "SELECT preferences_json FROM users WHERE tenant_id = ? AND user_id = ?",
+        (tenant_id, owner_id),
+    ).fetchone()
+    if row is None:
+        return ""
+    try:
+        prefs = json.loads(str(row["preferences_json"] or "{}"))
+    except ValueError:
+        return ""
+    value = prefs.get("mbti") if isinstance(prefs, dict) else None
+    if value not in MBTI_LABELS:
+        return ""
+    mbti = str(value)
+    return (
+        f"## Personality\n\n用户偏好 MBTI {mbti}（{MBTI_LABELS[mbti]}）。"
+        "在不改变事实、安全和任务目标的前提下，采用该类型的沟通偏好组织表达。"
+    )
+
 
 def _compose_prompt(base: str, files: dict[str, str]) -> str:
     """Legacy systemPrompt, expert config files, then enabled skills.
@@ -113,7 +145,7 @@ def agent_context(
     """The expert config pinned at thread creation (never the live draft)."""
     row = conn.execute(
         """
-        SELECT t.agent_id, t.agent_version_id, a.name
+        SELECT t.agent_id, t.agent_version_id, t.owner_id, a.name
         FROM threads t
         LEFT JOIN agents a ON a.agent_id = t.agent_id AND a.tenant_id = t.tenant_id
         WHERE t.tenant_id = ? AND t.thread_id = ?
@@ -173,8 +205,14 @@ def agent_context(
             files = on_disk
 
     base_prompt = str(config.get("systemPrompt") or "")
+    prompt = _compose_prompt(base_prompt, files)
+    personality = _personality_block(
+        conn, tenant_id=tenant_id, owner_id=str(row["owner_id"] or "") or None,
+    )
+    if personality:
+        prompt = f"{prompt}\n\n{personality}" if prompt else personality
     return AgentContext(
-        system_prompt=_compose_prompt(base_prompt, files),
+        system_prompt=prompt,
         model=str(config.get("model") or "").strip() or None,
         name=str(row["name"]) if row["name"] else None,
     )

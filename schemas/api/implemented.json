@@ -1,5 +1,5 @@
 {
-  "count": 212,
+  "count": 214,
   "ops": [
     {
       "method": "DELETE",
@@ -200,6 +200,10 @@
     {
       "method": "GET",
       "path": "/api/v1/auth/me"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/auth/me/personality"
     },
     {
       "method": "GET",
@@ -840,6 +844,10 @@
     {
       "method": "PUT",
       "path": "/api/v1/agents/{agent_id}/subagents"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/auth/me/personality"
     },
     {
       "method": "PUT",

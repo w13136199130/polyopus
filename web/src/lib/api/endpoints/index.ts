@@ -85,6 +85,7 @@ import type {
   SkillPack,
   SkillPackList,
   SkillDisplay,
+  Personality,
   SkillMarketList,
   WorkspaceTree,
   WorkspaceUpload,
@@ -119,6 +120,13 @@ export const auth = {
     method: "PATCH",
     body: JSON.stringify(input),
   })),
+  getPersonality: op("GET", "/auth/me/personality", () =>
+    apiFetch<Personality>("/auth/me/personality")),
+  setPersonality: op("PUT", "/auth/me/personality", (mbti: string | null) =>
+    apiFetch<Personality>("/auth/me/personality", {
+      method: "PUT",
+      body: JSON.stringify({ mbti }),
+    })),
   logout: op("POST", "/auth/logout", () =>
     apiFetch<{ ok: boolean }>("/auth/logout", {
       method: "POST",

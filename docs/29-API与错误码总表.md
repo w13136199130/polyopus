@@ -306,6 +306,7 @@
 | POST | `/auth/refresh` | 刷新 token | session |
 | POST | `/auth/logout` | 退出 | session |
 | GET | `/auth/me` | 当前用户/租户/权限 | session |
+| GET/PUT | `/auth/me/personality` | 读取 / 保存或清除 MBTI 偏好 | session |
 | POST | `/setup` | 初始化首个管理员 | public（仅空库） |
 | POST | `/auth/mfa/totp/enroll` | 开始 TOTP 绑定 | session |
 | POST | `/auth/mfa/totp/verify` | 校验并启用 | session |

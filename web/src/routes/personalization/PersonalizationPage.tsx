@@ -8,12 +8,12 @@ import { MemoryPanel } from "./MemoryPanel";
 import { ProfileFilesPanel } from "./ProfileFilesPanel";
 import {
   ChannelsPanel,
-  MbtiPanel,
   PluginsPanel,
   SubagentsPanel,
   ToolsPanel,
 } from "./PersonalizationPanels";
 import { SkillsPanel } from "./SkillsPanel";
+import { MbtiPanel } from "./MbtiPanel";
 import styles from "./PersonalizationPage.module.css";
 
 type Tab =

@@ -56,6 +56,17 @@ test("personalization: memory create, correct, pause and delete", async ({ page 
 
   await page.getByTestId("personalization-tab-tools").click();
   await expect(page).toHaveURL(/tab=tools/);
+  await page.getByTestId("personalization-tab-mbti").click();
+  await page.getByTestId("mbti-card-INTJ").click();
+  await page.getByTestId("mbti-save").click();
+  await expect(page.getByText("已保存 INTJ")).toBeVisible();
+  await page.reload();
+  await page.getByTestId("personalization-tab-mbti").click();
+  await expect(page.getByTestId("mbti-current")).toContainText("INTJ");
+  await page.getByTestId("mbti-clear").click();
+  await expect(page.getByText("已清除人格偏好")).toBeVisible();
+  await expect(page.getByTestId("mbti-current")).toContainText("未设置");
+
   await page.getByTestId("personalization-tab-skills").click();
   await expect(page.getByTestId("personal-skills-tab-installed")).toBeVisible();
   await expect(page.getByTestId("personalization-tab-skills"))

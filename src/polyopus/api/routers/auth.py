@@ -81,6 +81,7 @@ def _user_payload(user: User) -> dict[str, object]:
         "roles": list(user.roles),
         "permissions": list(user.permissions),
         "notificationPrefs": user.preferences.get("notifications", {}),
+        "mbti": user.preferences.get("mbti"),
     }
 
 
@@ -303,3 +304,58 @@ def logout(
     response.delete_cookie(COOKIE_NAME)
     response.delete_cookie(REFRESH_COOKIE, path="/api/v1/auth")
     return {"ok": True}
+
+
+MBTI_TYPES = frozenset({
+    "INTJ", "INTP", "ENTJ", "ENTP",
+    "INFJ", "INFP", "ENFJ", "ENFP",
+    "ISTJ", "ISFJ", "ESTJ", "ESFJ",
+    "ISTP", "ISFP", "ESTP", "ESFP",
+})
+
+
+class PersonalityBody(BaseModel):
+    mbti: str | None = Field(default=None, max_length=8)
+
+
+@router.get("/me/personality")
+def get_personality(
+    user: User = Depends(current_user),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    row = conn.execute(
+        "SELECT preferences_json FROM users WHERE tenant_id = ? AND user_id = ?",
+        (user.tenant_id, user.user_id),
+    ).fetchone()
+    try:
+        prefs = json.loads(str(row["preferences_json"] or "{}")) if row else {}
+    except ValueError:
+        prefs = {}
+    value = prefs.get("mbti") if isinstance(prefs, dict) else None
+    return {"mbti": value if value in MBTI_TYPES else None}
+
+
+@router.put("/me/personality")
+def set_personality(
+    body: PersonalityBody,
+    user: User = Depends(current_user),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    raw = (body.mbti or "").strip().upper()
+    if raw and raw not in MBTI_TYPES:
+        raise AppError(
+            "VALIDATION_FAILED", details={"field": "mbti"},
+        )
+    preferences = dict(user.preferences)
+    if raw:
+        preferences["mbti"] = raw
+    else:
+        preferences.pop("mbti", None)
+    conn.execute(
+        "UPDATE users SET preferences_json = ?, updated_at = ? "
+        "WHERE tenant_id = ? AND user_id = ?",
+        (json.dumps(preferences, ensure_ascii=False), int(time.time()),
+         user.tenant_id, user.user_id),
+    )
+    conn.commit()
+    return {"mbti": raw or None}

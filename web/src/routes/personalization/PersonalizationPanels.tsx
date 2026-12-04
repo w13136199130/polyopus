@@ -152,12 +152,3 @@ export function ChannelsPanel() {
     </div>
   );
 }
-
-export function MbtiPanel() {
-  return (
-    <Empty
-      title="人格（MBTI）随 v1.1 接入"
-      hint="人格只影响提示词风格，不影响权限与工具；后端尚无持久化字段。"
-    />
-  );
-}

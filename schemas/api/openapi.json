@@ -202,6 +202,92 @@
         }
       }
     },
+    "/auth/me/personality": {
+      "get": {
+        "operationId": "getPersonality",
+        "summary": "Read MBTI preference",
+        "tags": [
+          "auth"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Personality"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          }
+        }
+      },
+      "put": {
+        "operationId": "setPersonality",
+        "summary": "Save/clear MBTI preference",
+        "tags": [
+          "auth"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Personality"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PersonalityUpdate"
+              }
+            }
+          }
+        }
+      }
+    },
     "/me/tenants": {
       "get": {
         "operationId": "listMyTenants",
@@ -13749,6 +13835,24 @@
           "permissions",
           "tenants"
         ]
+      },
+      "Personality": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "mbti": {
+            "type": "string"
+          }
+        }
+      },
+      "PersonalityUpdate": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "mbti": {
+            "type": "string"
+          }
+        }
       },
       "Ok": {
         "type": "object",

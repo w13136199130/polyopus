@@ -274,6 +274,14 @@ class Me(BaseModel):
     permissions: list[str]
     tenants: list[TenantRef]
 
+class Personality(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    mbti: str | None = None
+
+class PersonalityUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    mbti: str | None = None
+
 class Ok(BaseModel):
     model_config = ConfigDict(extra="forbid")
     ok: bool

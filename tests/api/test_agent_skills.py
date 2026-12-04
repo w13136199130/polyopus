@@ -317,3 +317,42 @@ def test_builtin_expert_templates_are_rich(client: TestClient) -> None:
     assert engineer["emoji"] == "🛠️"
     assert "工程" in engineer["tags"]
     assert engineer["systemPrompt"]
+
+
+def test_personality_preference_and_prompt_injection(
+    client: TestClient, tmp_path: Path,
+) -> None:
+    login(client)
+    me = client.get("/api/v1/auth/me").json()["user"]
+    assert client.get("/api/v1/auth/me/personality").json() == {"mbti": None}
+    saved = client.put(
+        "/api/v1/auth/me/personality", json={"mbti": "intj"},
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["mbti"] == "INTJ"
+    assert client.get(
+        "/api/v1/auth/me/personality"
+    ).json()["mbti"] == "INTJ"
+    assert client.put(
+        "/api/v1/auth/me/personality", json={"mbti": "XXXX"},
+    ).status_code == 400
+
+    from polyopus.domains.conversations import context
+    from polyopus.domains.conversations import service as conversations
+
+    agent = client.post("/api/v1/agents", json={"name": "MBTI 专家"}).json()
+    with m.connect(tmp_path / "app.db") as conn:
+        thread = conversations.create_thread(
+            conn, tenant_id="default", owner_id=me["userId"],
+            title="MBTI 会话", agent_id=agent["agentId"],
+        )
+        ctx = context.agent_context(
+            conn, tenant_id="default", thread_id=thread.thread_id,
+            workspace_root=tmp_path / "workspace",
+        )
+    assert "MBTI INTJ" in ctx.system_prompt
+
+    cleared = client.put(
+        "/api/v1/auth/me/personality", json={"mbti": None},
+    )
+    assert cleared.json()["mbti"] is None

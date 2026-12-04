@@ -171,6 +171,8 @@ MODELS: tuple[Model, ...] = (
         f("user", "obj:User"), f("permissions", "arr:str"),
         f("tenants", "arr:obj:TenantRef"),
     )),
+    Model("Personality", (f("mbti", "str", required=False),)),
+    Model("PersonalityUpdate", (f("mbti", "str", required=False),)),
     Model("Ok", (f("ok", "bool"),)),
 
     # ---- M0/M1: agents ---------------------------------------------------
@@ -1036,6 +1038,10 @@ OPS: tuple[Op, ...] = (
        body="RefreshRequest"),
     Op("POST", "/auth/logout", "logout", "Revoke current session", "auth", "Ok"),
     Op("GET", "/auth/me", "getMe", "Current user and permissions", "auth", "Me"),
+    Op("GET", "/auth/me/personality", "getPersonality", "Read MBTI preference",
+       "auth", "Personality"),
+    Op("PUT", "/auth/me/personality", "setPersonality", "Save/clear MBTI preference",
+       "auth", "Personality", body="PersonalityUpdate"),
     Op("GET", "/me/tenants", "listMyTenants", "Tenants the user belongs to", "auth", "TenantList"),
     Op("POST", "/setup", "setup", "Create the first admin", "auth", "SetupResponse",
        body="SetupRequest"),
@@ -1767,7 +1773,7 @@ def assert_valid_name(name: str, where: str) -> None:
 
 
 def validate_spec() -> None:
-    assert len(MODELS) == 274, len(MODELS)
+    assert len(MODELS) == 276, len(MODELS)
     names = {m.name for m in MODELS}
     for m in MODELS:
         assert_valid_name(m.name, "model name")
