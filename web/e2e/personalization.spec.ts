@@ -77,11 +77,14 @@ test("personalization: memory create, correct, pause and delete", async ({ page 
   const builtinCard = page.getByTestId("builtin-skill-card")
     .filter({ hasText: "任务拆解" });
   await expect(builtinCard).toBeVisible();
+  await page.getByTestId("builtin-view-table").click();
+  await expect(page.getByTestId("builtin-skill-table")).toContainText("任务拆解");
+  await page.getByTestId("builtin-view-card").click();
   const builtinToggle = page.getByTestId("builtin-toggle-bi_planning");
-  if (await builtinToggle.isChecked()) {
+  if ((await builtinToggle.textContent())?.trim() === "停用") {
     await builtinToggle.click();
+    await expect(page.getByText("已停用内置技能")).toBeVisible();
   }
-  await expect(page.getByText("已停用内置技能")).toBeVisible();
   await expect(builtinCard).toContainText("已停用");
   await builtinCard.click();
   const skillDetail = page.getByRole("dialog", { name: "查看技能" });

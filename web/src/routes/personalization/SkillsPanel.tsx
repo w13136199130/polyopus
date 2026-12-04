@@ -3,9 +3,10 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import {
-  Button, Drawer, Empty, ErrorState, Loading, StatusTag, Switch, Tabs,
+  Button, Drawer, Empty, ErrorState, Loading, StatusTag, Switch, Table, Tabs,
+  ViewToggle, type Column, type ViewMode,
 } from "@/components/ui";
-import type { SkillMarketEntry } from "@/lib/api/wire";
+import type { Skill, SkillMarketEntry } from "@/lib/api/wire";
 import {
   useCatalogSkill,
   useInstallMarketEntry,
@@ -66,6 +67,76 @@ function ReadonlyField({
   );
 }
 
+function SkillCard({
+  skill, builtin, onOpen, onToggle,
+}: {
+  skill: Skill;
+  builtin: boolean;
+  onOpen: () => void;
+  onToggle: (enabled: boolean) => void;
+}) {
+  const enabled = skill.enabled !== false;
+  return (
+    <article
+      className={`${styles.skillCard} ${builtin && !enabled ? styles.builtinOff : ""}`}
+      data-testid={builtin ? "builtin-skill-card" : "installed-skill-card"}
+      role="button"
+      tabIndex={0}
+      onClick={onOpen}
+      onKeyDown={(event) => {
+        if (event.key === "Enter" || event.key === " ") onOpen();
+      }}
+    >
+      <div className={styles.skillCardHead}>
+        <SkillIcon name={skillDisplayName(skill)} emoji={skill.emoji} size={38} />
+        <div className={styles.skillCardTitle}>
+          <b>{skillDisplayName(skill)}</b>
+          <div className={styles.skillCardTags}>
+            <StatusTag tone="neutral">{builtin ? "内置" : "技能包"}</StatusTag>
+            {builtin ? (
+              <StatusTag tone={enabled ? "green" : "neutral"}>
+                {enabled ? "已启用" : "已停用"}
+              </StatusTag>
+            ) : null}
+          </div>
+        </div>
+      </div>
+      <p className={styles.skillCardDesc}>
+        {skillDisplayDescription(skill) || "暂无描述"}
+      </p>
+      <div className={styles.skillCardFoot}>
+        <Button
+          size="sm"
+          variant="ghost"
+          data-testid={builtin ? "builtin-skill-detail" : "installed-skill-detail"}
+          onClick={(event) => {
+            event.stopPropagation();
+            onOpen();
+          }}
+        >
+          查看详情
+        </Button>
+        <span className={styles.spacer} />
+        {builtin ? (
+          <Button
+            size="sm"
+            variant="outline"
+            data-testid={`builtin-toggle-${skill.skillId}`}
+            onClick={(event) => {
+              event.stopPropagation();
+              onToggle(!enabled);
+            }}
+          >
+            {enabled ? "停用" : "启用"}
+          </Button>
+        ) : (
+          <span className={styles.skillCardSource}>{skill.packName}</span>
+        )}
+      </div>
+    </article>
+  );
+}
+
 export function SkillsPanel() {
   const catalogQuery = useSkillCatalog();
   const packsQuery = useSkillPacks();
@@ -85,6 +156,7 @@ export function SkillsPanel() {
   const [viewingId, setViewingId] = useState<string | null>(null);
   const [viewTab, setViewTab] = useState<"preview" | "source">("preview");
   const [displayLocale, setDisplayLocale] = useState<"zh" | "en">("zh");
+  const [skillView, setSkillView] = useState<ViewMode>("card");
   const detailQuery = useCatalogSkill(viewingId);
 
   function toggleBuiltin(skillId: string, enabled: boolean) {
@@ -141,6 +213,86 @@ export function SkillsPanel() {
     }
     return searched.filter((entry) => entry.featured);
   }, [market, needle, marketCategory]);
+
+  function skillTable(items: Skill[], builtin: boolean) {
+    const columns: Array<Column<Skill>> = [
+      {
+        key: "name",
+        header: "名称",
+        render: (skill) => (
+          <div className={styles.tableSkill}>
+            <SkillIcon name={skillDisplayName(skill)} emoji={skill.emoji} size={24} />
+            <b>{skillDisplayName(skill)}</b>
+          </div>
+        ),
+      },
+      {
+        key: "source",
+        header: "来源",
+        width: "150px",
+        render: (skill) => (builtin ? "内置" : skill.packName || "技能包"),
+      },
+      {
+        key: "description",
+        header: "描述",
+        render: (skill) => skillDisplayDescription(skill) || "暂无描述",
+      },
+    ];
+    if (builtin) {
+      columns.push({
+        key: "status",
+        header: "状态",
+        width: "90px",
+        render: (skill) => (
+          <StatusTag tone={skill.enabled === false ? "neutral" : "green"}>
+            {skill.enabled === false ? "已停用" : "已启用"}
+          </StatusTag>
+        ),
+      });
+    }
+    columns.push({
+      key: "actions",
+      header: "",
+      width: "170px",
+      render: (skill) => (
+        <div className={styles.tableActions}>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              setViewingId(skill.skillId);
+              setViewTab("preview");
+            }}
+          >
+            查看详情
+          </Button>
+          {builtin ? (
+            <Button
+              size="sm"
+              variant="outline"
+              data-testid={`builtin-table-toggle-${skill.skillId}`}
+              onClick={() => toggleBuiltin(skill.skillId, skill.enabled === false)}
+            >
+              {skill.enabled === false ? "启用" : "停用"}
+            </Button>
+          ) : null}
+        </div>
+      ),
+    });
+    return (
+      <div
+        className={styles.skillTable}
+        data-testid={builtin ? "builtin-skill-table" : "installed-skill-table"}
+      >
+        <Table
+          caption={builtin ? "内置技能" : "已安装技能"}
+          columns={columns}
+          rows={items}
+          rowKey={(skill) => skill.skillId}
+        />
+      </div>
+    );
+  }
 
   if (catalogQuery.isLoading || packsQuery.isLoading) {
     return <Loading label="载入技能库…" />;
@@ -227,6 +379,8 @@ export function SkillsPanel() {
       {sub === "installed" ? (
         <>
           <div className={styles.skillsBar}>
+            <span>共 {installedSkills.length} 个技能 · 来自你的技能包</span>
+            <span className={styles.spacer} />
             <input
               className={styles.skillsSearch}
               type="search"
@@ -235,59 +389,44 @@ export function SkillsPanel() {
               value={query}
               onChange={(event) => setQuery(event.target.value)}
             />
+            <ViewToggle
+              value={skillView}
+              onChange={setSkillView}
+              testIdPrefix="installed-view"
+            />
             <Link to="/skills">
               <Button size="sm" variant="outline">管理技能包</Button>
             </Link>
-            <span className={styles.spacer} />
-            <span>共 {installedSkills.length} 个技能 · 来自你的技能包</span>
           </div>
           {visibleSkills.length === 0 ? (
             <Empty
               title={query ? "没有匹配的技能" : "还没有已安装技能"}
               hint="到「技能市场」安装，或到「技能包」创建技能。"
             />
-          ) : (
-            <div className={styles.cards}>
+          ) : skillView === "card" ? (
+            <div className={styles.skillGrid}>
               {visibleSkills.map((skill) => (
-                <article
+                <SkillCard
                   key={skill.skillId}
-                  className={`${styles.miniCard} ${styles.clickableCard}`}
-                  data-testid="installed-skill-card"
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => {
+                  skill={skill}
+                  builtin={false}
+                  onOpen={() => {
                     setViewingId(skill.skillId);
                     setViewTab("preview");
                   }}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter" || event.key === " ") {
-                      setViewingId(skill.skillId);
-                      setViewTab("preview");
-                    }
-                  }}
-                >
-                  <div className={styles.miniHead}>
-                    <SkillIcon
-                      name={skillDisplayName(skill)}
-                      emoji={skill.emoji}
-                      size={30}
-                    />
-                    <b>{skillDisplayName(skill)}</b>
-                  </div>
-                  <span className={styles.miniMeta}>来源：{skill.packName}</span>
-                  <p className={styles.miniDesc}>
-                    {skillDisplayDescription(skill) || "暂无描述"}
-                  </p>
-                </article>
+                  onToggle={() => undefined}
+                />
               ))}
             </div>
-          )}
+          ) : skillTable(visibleSkills, false)}
         </>
       ) : null}
 
       {sub === "builtin" ? (
         <>
           <div className={styles.skillsBar}>
+            <span>共 {builtinSkills.length} 个内置技能 · 内容只读</span>
+            <span className={styles.spacer} />
             <input
               className={styles.skillsSearch}
               type="search"
@@ -296,68 +435,33 @@ export function SkillsPanel() {
               value={query}
               onChange={(event) => setQuery(event.target.value)}
             />
-            <span className={styles.spacer} />
-            <span>共 {builtinSkills.length} 个内置技能 · 内容只读</span>
+            <ViewToggle
+              value={skillView}
+              onChange={setSkillView}
+              testIdPrefix="builtin-view"
+            />
           </div>
           {visibleBuiltin.length === 0 ? (
             <Empty
               title={query ? "没有匹配的内置技能" : "没有可用内置技能"}
               hint="内置技能随运行时发行，不需要安装。"
             />
-          ) : (
-            <div className={styles.cards}>
+          ) : skillView === "card" ? (
+            <div className={styles.skillGrid}>
               {visibleBuiltin.map((skill) => (
-                <article
+                <SkillCard
                   key={skill.skillId}
-                  className={`${styles.miniCard} ${styles.clickableCard} ${
-                    skill.enabled === false ? styles.builtinOff : ""
-                  }`}
-                  data-testid="builtin-skill-card"
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => {
+                  skill={skill}
+                  builtin
+                  onOpen={() => {
                     setViewingId(skill.skillId);
                     setViewTab("preview");
                   }}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter" || event.key === " ") {
-                      setViewingId(skill.skillId);
-                      setViewTab("preview");
-                    }
-                  }}
-                >
-                  <div className={styles.miniHead}>
-                    <SkillIcon
-                      name={skillDisplayName(skill)}
-                      emoji={skill.emoji}
-                      size={30}
-                    />
-                    <b>{skillDisplayName(skill)}</b>
-                    <StatusTag tone="neutral">内置</StatusTag>
-                    <span
-                      className={styles.spacer}
-                      onClick={(event) => event.stopPropagation()}
-                    >
-                      <Switch
-                        checked={skill.enabled !== false}
-                        label={`启用 ${skillDisplayName(skill)}`}
-                        testId={`builtin-toggle-${skill.skillId}`}
-                        onChange={(next) => toggleBuiltin(skill.skillId, next)}
-                      />
-                    </span>
-                  </div>
-                  <span className={styles.miniMeta}>
-                    {skill.enabled === false
-                      ? "已停用 · 不参与装配注入"
-                      : "内容只读 · 可启停、可装配"}
-                  </span>
-                  <p className={styles.miniDesc}>
-                    {skillDisplayDescription(skill) || "暂无描述"}
-                  </p>
-                </article>
+                  onToggle={(enabled) => toggleBuiltin(skill.skillId, enabled)}
+                />
               ))}
             </div>
-          )}
+          ) : skillTable(visibleBuiltin, true)}
         </>
       ) : null}
 
