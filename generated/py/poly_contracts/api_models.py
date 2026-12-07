@@ -360,6 +360,7 @@ class SkillPack(BaseModel):
     shared: bool
     ownerName: str
     skillCount: int
+    source: Literal["manual", "market", "import", "expert", "expert-install"] | None = None
     createdAt: datetime
     updatedAt: datetime
 

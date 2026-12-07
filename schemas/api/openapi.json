@@ -1305,6 +1305,14 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "name",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ]
       }
@@ -14458,6 +14466,16 @@
           },
           "skillCount": {
             "type": "integer"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "manual",
+              "market",
+              "import",
+              "expert",
+              "expert-install"
+            ]
           },
           "createdAt": {
             "type": "string",

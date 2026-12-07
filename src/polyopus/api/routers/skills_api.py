@@ -352,6 +352,7 @@ def list_market(
 def install_market_entry(
     entry_id: str,
     request: Request,
+    name: str = "",
     user: User = Depends(require_permission("agent:write")),
 ) -> dict[str, object]:
     settings = request.app.state.settings
@@ -366,6 +367,7 @@ def install_market_entry(
             owner_id=user.user_id,
             owner_name=user.display_name or user.username,
             download_timeout=settings.skill_hub_download_timeout_seconds,
+            display_name=name,
         )
     if settings.skill_market_mode != "local":
         raise AppError("NOT_FOUND", details={"entryId": entry_id})

@@ -74,7 +74,8 @@ export function useUninstallExpertMarket() {
 export function useInstallMarketEntry() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (entryId: string) => skillMarket.install(entryId),
+    mutationFn: (input: { entryId: string; name?: string }) =>
+      skillMarket.install(input.entryId, input.name),
     onSuccess: () => invalidateLibrary(client),
   });
 }

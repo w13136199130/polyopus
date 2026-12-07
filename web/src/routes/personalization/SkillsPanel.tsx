@@ -209,7 +209,9 @@ export function SkillsPanel() {
   }
 
   const skills = useMemo(() => catalogQuery.data?.items ?? [], [catalogQuery.data]);
-  const packs = packsQuery.data?.items ?? [];
+  const packs = (packsQuery.data?.items ?? []).filter(
+    (pack) => pack.source !== "market" && pack.source !== "expert-install",
+  );
   const market = useMemo(() => marketQuery.data?.items ?? [], [marketQuery.data]);
   const needle = query.trim().toLowerCase();
   const installedSkills = useMemo(
@@ -343,7 +345,10 @@ export function SkillsPanel() {
     setInstalling(entry.entryId);
     setNotice(null);
     try {
-      const pack = await installMutation.mutateAsync(entry.entryId);
+      const pack = await installMutation.mutateAsync({
+        entryId: entry.entryId,
+        name: entry.name,
+      });
       setNotice({
         message: `已安装「${pack.name}」（${pack.skillCount} 个技能）`,
         tone: "success",
@@ -364,7 +369,9 @@ export function SkillsPanel() {
     return (
       <article
         key={entry.entryId}
-        className={`${styles.miniCard} ${compact ? styles.marketImportCard : ""}`}
+        className={`${styles.miniCard} ${styles.marketEntryCard} ${
+          compact ? styles.marketImportCard : ""
+        }`}
         data-testid="personal-market-card"
       >
         <div className={styles.miniHead}>

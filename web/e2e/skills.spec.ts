@@ -136,10 +136,9 @@ test("skills: install an entry from SkillHub", async ({ page }) => {
   const card = drawer.getByTestId("market-card").filter({ hasText: "运维排障包" });
   await expect(card).toBeVisible();
   await card.getByTestId("market-install").click();
-  await expect(page.getByTestId("pack-import-note")).toContainText("已安装");
-  await expect(page.getByTestId("pack-title")).toHaveText("运维排障包");
-  await expect(page.getByTestId("skill-card").filter({ hasText: "运维排障包" }))
-    .toBeVisible();
+  await expect(page.getByTestId("toast")).toContainText("已安装");
+  await expect(page.getByTestId("pack-card").filter({ hasText: "运维排障包" }))
+    .toHaveCount(0);
   await cleanup();
 });
 

@@ -345,6 +345,7 @@ export interface SkillPack {
   shared: boolean;
   ownerName: string;
   skillCount: number;
+  source?: "manual" | "market" | "import" | "expert" | "expert-install";
   createdAt: string;
   updatedAt: string;
 }

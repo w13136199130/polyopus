@@ -159,6 +159,7 @@ def _pack_view(
         "shared": bool(data.get("shared", False)),
         "ownerName": str(data.get("ownerName") or ""),
         "skillCount": len(skills),
+        "source": str(data.get("source") or "manual"),
         "createdAt": int(data.get("createdAt") or 0),
         "updatedAt": int(data.get("updatedAt") or 0),
     }

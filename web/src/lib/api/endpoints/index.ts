@@ -1029,11 +1029,15 @@ export const skillMarket = {
     const qs = params.toString();
     return apiFetch<SkillMarketList>(`/skill-market${qs ? `?${qs}` : ""}`);
   }),
-  install: op("POST", "/skill-market/{entry_id}/install", (entryId: string) =>
-    apiFetch<SkillPack>(
-      `/skill-market/${encodeURIComponent(entryId)}/install`,
+  install: op("POST", "/skill-market/{entry_id}/install", (
+    entryId: string, name: string = "",
+  ) => {
+    const query = name.trim() ? `?name=${encodeURIComponent(name.trim())}` : "";
+    return apiFetch<SkillPack>(
+      `/skill-market/${encodeURIComponent(entryId)}/install${query}`,
       { method: "POST" },
-    )),
+    );
+  }),
 };
 
 export const expertMarket = {

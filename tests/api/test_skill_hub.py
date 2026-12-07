@@ -194,12 +194,15 @@ def test_hub_search_rankings_install_and_uninstall(
             f"hub:{SLUG}",
         ]
 
+        custom_name = "运维排障（市场名）"
         installed = client.post(
             f"/api/v1/skill-market/{quote(f'hub:{SLUG}', safe='')}/install",
+            params={"name": custom_name},
         )
         assert installed.status_code == 201, installed.text
         pack = installed.json()
-        assert pack["name"] == NAME
+        assert pack["name"] == custom_name
+        assert pack["source"] == "market"
         assert pack["skillCount"] == 1
 
         catalog = {
@@ -212,6 +215,7 @@ def test_hub_search_rankings_install_and_uninstall(
         detail = client.get(f"/api/v1/skills/{skill['skillId']}").json()
         assert detail["content"].startswith("## 何时使用")
         assert "name: 运维排障包" not in detail["content"]
+        assert skill["name"] == custom_name
         assert detail["display"]["zh"]["name"] == NAME
         assert detail["emoji"] == "🛠️"
 
@@ -286,7 +290,7 @@ def test_expert_market_import_creates_pack(tmp_path: Path, hub: str) -> None:
             f"/api/v1/skill-packs/{pack['packId']}/skills",
         ).json()["items"]
         assert skills[0]["name"] == NAME
-        assert skills[0]["source"] == "market"
+        assert skills[0]["source"] == "expert"
 
         assert client.delete(
             f"/api/v1/skill-packs/{pack['packId']}",

@@ -73,7 +73,9 @@ const SKILL_EMOJIS = [
 export function SkillsPage() {
   const canWrite = useCan("agent:write");
   const packsQuery = useSkillPacks();
-  const packs = packsQuery.data?.items ?? [];
+  const packs = (packsQuery.data?.items ?? []).filter(
+    (pack) => pack.source !== "market" && pack.source !== "expert-install",
+  );
   const [packId, setPackId] = useState<string | null>(null);
   const selected = packs.find((pack) => pack.packId === packId) ?? packs[0] ?? null;
   const activePackId = selected?.packId ?? null;
@@ -153,10 +155,15 @@ export function SkillsPage() {
     setInstallingId(entry.entryId);
     setMarketError(null);
     try {
-      const pack = await installMarket.mutateAsync(entry.entryId);
-      setPackId(pack.packId);
-      setImportNote(`已安装「${pack.name}」（${pack.skillCount} 个技能）`);
+      const pack = await installMarket.mutateAsync({
+        entryId: entry.entryId,
+        name: entry.name,
+      });
       setMarketOpen(false);
+      setNotice({
+        message: `已安装「${pack.name}」（${pack.skillCount} 个技能），可在「个性化 / 技能 / 已安装技能」查看`,
+        tone: "success",
+      });
     } catch (cause) {
       setMarketError(
         cause instanceof Error ? `安装失败：${cause.message}` : "安装失败",

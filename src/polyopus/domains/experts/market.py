@@ -167,7 +167,7 @@ def find_expert(
 def import_pack(
     workspace_root: Path, *, tenant_id: str, entry: dict[str, Any],
     market_origin: str, owner_id: str, owner_name: str,
-    download_timeout: float = 30.0,
+    download_timeout: float = 30.0, source: str = "expert",
 ) -> dict[str, Any]:
     slugs = [str(slug) for slug in entry.get("skillSlugs") or [] if str(slug).strip()]
     if not slugs:
@@ -179,7 +179,7 @@ def import_pack(
     pack = service.create_pack(
         workspace_root, tenant_id=tenant_id, name=name,
         description=description, shared=False, owner_id=owner_id,
-        owner_name=owner_name, source="market",
+        owner_name=owner_name, source=source,
     )
     try:
         for slug in slugs:
@@ -222,6 +222,7 @@ def install_agent(
         owner_id=created_by,
         owner_name=owner_name,
         download_timeout=download_timeout,
+        source="expert-install",
     )
     agent_id: str | None = None
     try:

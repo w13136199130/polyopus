@@ -893,6 +893,7 @@ export interface SkillPack {
   shared: boolean;
   ownerName: string;
   skillCount: number;
+  source?: "manual" | "market" | "import" | "expert" | "expert-install";
   createdAt: number;
   updatedAt: number;
 }

@@ -395,20 +395,22 @@ def fetch_skill(
 def install_skill(
     workspace_root: Path, *, tenant_id: str, entry_id: str, origin: str,
     owner_id: str, owner_name: str, download_timeout: float = 30.0,
+    display_name: str = "",
 ) -> dict[str, Any]:
     slug = entry_id.removeprefix("hub:").strip()
     if not slug:
         raise AppError("NOT_FOUND", details={"entryId": entry_id})
     skill = fetch_skill(origin, slug, timeout=download_timeout)
+    name = display_name.strip()[:120] or skill["name"]
     pack = service.create_pack(
-        workspace_root, tenant_id=tenant_id, name=skill["name"],
+        workspace_root, tenant_id=tenant_id, name=name,
         description=skill["description"], shared=False,
         owner_id=owner_id, owner_name=owner_name, source="market",
     )
     try:
         service.create_skill(
             workspace_root, tenant_id=tenant_id, pack_id=pack["packId"],
-            name=skill["name"], description=skill["description"],
+            name=name, description=skill["description"],
             emoji=skill["emoji"], content=skill["content"],
             display=skill["display"], metadata=skill["metadata"],
         )

@@ -582,6 +582,25 @@
 
 .marketImportCard { width: 100%; }
 
+.marketEntryCard {
+  height: 172px;
+  overflow: hidden;
+}
+
+.marketEntryCard .miniDesc {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  min-height: 33px;
+}
+
+.marketEntryCard .miniMeta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .marketCategories {
   position: relative;
   display: grid;

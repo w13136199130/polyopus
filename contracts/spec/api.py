@@ -211,6 +211,7 @@ MODELS: tuple[Model, ...] = (
     Model("SkillPack", (
         f("packId", "str"), f("name", "str"), f("description", "str"),
         f("shared", "bool"), f("ownerName", "str"), f("skillCount", "int"),
+        f("source", "enum:manual|market|import|expert|expert-install", required=False),
         f("createdAt", "ts"), f("updatedAt", "ts"),
     )),
     Model("SkillPackList", (f("items", "arr:obj:SkillPack"),)),
@@ -1117,7 +1118,8 @@ OPS: tuple[Op, ...] = (
                Param("q", "query", "str", required=False))),
     Op("POST", "/skill-market/{entryId}/install", "installSkillMarketEntry",
        "Install a skill-market entry", "skills", "SkillPack",
-       params=(Param("entryId", "path", "str", required=True),)),
+       params=(Param("entryId", "path", "str", required=True),
+               Param("name", "query", "str", required=False))),
     Op("GET", "/expert-market", "listExpertMarket", "List expert packages",
        "skills", "ExpertMarketList",
        params=(Param("q", "query", "str", required=False),
