@@ -1030,11 +1030,14 @@ export const skillMarket = {
     return apiFetch<SkillMarketList>(`/skill-market${qs ? `?${qs}` : ""}`);
   }),
   install: op("POST", "/skill-market/{entry_id}/install", (
-    entryId: string, name: string = "",
+    entryId: string, name: string = "", agentId: string = "",
   ) => {
-    const query = name.trim() ? `?name=${encodeURIComponent(name.trim())}` : "";
+    const params = new URLSearchParams();
+    if (name.trim()) params.set("name", name.trim());
+    if (agentId) params.set("agent_id", agentId);
+    const query = params.toString();
     return apiFetch<SkillPack>(
-      `/skill-market/${encodeURIComponent(entryId)}/install${query}`,
+      `/skill-market/${encodeURIComponent(entryId)}/install${query ? `?${query}` : ""}`,
       { method: "POST" },
     );
   }),

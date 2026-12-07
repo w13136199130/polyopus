@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, Request, Response
 from pydantic import AliasChoices, BaseModel, Field
 
 from polyopus.api.deps import get_db, require_permission
+from polyopus.domains.agents import service as agents_service
 from polyopus.domains.agents.models import Registry
 from polyopus.domains.identity.service import User
 from polyopus.domains.skills import hub, market, service
@@ -353,13 +354,15 @@ def install_market_entry(
     entry_id: str,
     request: Request,
     name: str = "",
+    agent_id: str = "",
     user: User = Depends(require_permission("agent:write")),
+    conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     settings = request.app.state.settings
     if entry_id.startswith("hub:"):
         if settings.skill_market_mode != "hub":
             raise AppError("NOT_FOUND", details={"entryId": entry_id})
-        return hub.install_skill(
+        pack = hub.install_skill(
             settings.workspace_dir,
             tenant_id=user.tenant_id,
             entry_id=entry_id,
@@ -369,14 +372,45 @@ def install_market_entry(
             download_timeout=settings.skill_hub_download_timeout_seconds,
             display_name=name,
         )
-    if settings.skill_market_mode != "local":
-        raise AppError("NOT_FOUND", details={"entryId": entry_id})
-    root = market.catalog_root(settings.skill_market_dir)
-    return market.install_entry(
-        root, settings.workspace_dir,
-        tenant_id=user.tenant_id, entry_id=entry_id,
-        owner_id=user.user_id, owner_name=user.display_name or user.username,
-    )
+    else:
+        if settings.skill_market_mode != "local":
+            raise AppError("NOT_FOUND", details={"entryId": entry_id})
+        root = market.catalog_root(settings.skill_market_dir)
+        pack = market.install_entry(
+            root, settings.workspace_dir,
+            tenant_id=user.tenant_id, entry_id=entry_id,
+            owner_id=user.user_id, owner_name=user.display_name or user.username,
+        )
+    if agent_id:
+        try:
+            existing = service.read_bindings(
+                conn, tenant_id=user.tenant_id, agent_id=agent_id,
+                workspace_root=settings.workspace_dir,
+            )
+            added = [
+                str(skill["skillId"])
+                for skill in service.list_skills(
+                    settings.workspace_dir, tenant_id=user.tenant_id,
+                    pack_id=str(pack["packId"]),
+                )
+            ]
+            merged = existing + [skill_id for skill_id in added if skill_id not in existing]
+            service.set_agent_bindings(
+                conn, tenant_id=user.tenant_id, agent_id=agent_id,
+                skill_ids=merged, by=user.user_id,
+                workspace_root=settings.workspace_dir,
+            )
+            agents_service.publish_agent(
+                conn, tenant_id=user.tenant_id, agent_id=agent_id,
+                by=user.user_id, workspace_root=settings.workspace_dir,
+            )
+        except Exception:
+            service.delete_pack(
+                settings.workspace_dir, tenant_id=user.tenant_id,
+                pack_id=str(pack["packId"]),
+            )
+            raise
+    return pack
 
 
 @catalog_router.get("/{skill_id}")

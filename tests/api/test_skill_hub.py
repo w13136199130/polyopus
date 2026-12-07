@@ -333,3 +333,22 @@ def test_expert_market_install_creates_and_uninstalls_agent(
         assert all(item["agentId"] != result["agentId"] for item in agents)
         packs = client.get("/api/v1/skill-packs").json()["items"]
         assert all(item["packId"] != result["packId"] for item in packs)
+
+
+def test_hub_install_targets_an_expert(tmp_path: Path, hub: str) -> None:
+    with make_client(tmp_path, hub) as client:
+        login(client)
+        agent = client.post("/api/v1/agents", json={"name": "目标专家"}).json()
+        installed = client.post(
+            f"/api/v1/skill-market/{quote(f'hub:{SLUG}', safe='')}/install",
+            params={"name": "目标技能", "agent_id": agent["agentId"]},
+        )
+        assert installed.status_code == 201, installed.text
+        bound = client.get(
+            f"/api/v1/agents/{agent['agentId']}/skills",
+        ).json()["items"]
+        assert [item["name"] for item in bound] == ["目标技能"]
+        snapshot = client.get(
+            f"/api/v1/agents/{agent['agentId']}/versions/1",
+        ).json()
+        assert any(path.endswith("/SKILL.md") for path in snapshot["files"])

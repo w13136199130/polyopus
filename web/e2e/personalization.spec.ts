@@ -153,10 +153,17 @@ test("personalization: market install lands in installed with toggle and uninsta
     }
   };
   await cleanup();
+  const agentName = `市场安装专家 ${Date.now()}`;
+  const agentResponse = await page.request.post("/api/v1/agents", {
+    data: { name: agentName },
+  });
+  expect(agentResponse.ok()).toBe(true);
+  const agent = await agentResponse.json() as { agentId: string };
 
   await page.goto("/personalization");
   await page.getByTestId("personalization-tab-skills").click();
   await page.getByTestId("personal-skills-tab-market").click();
+  await page.getByTestId(`skills-expert-${agent.agentId}`).click();
   const marketCard = page.getByTestId("personal-market-card")
     .filter({ hasText: "运维排障包" });
   await expect(marketCard).toBeVisible();
@@ -180,4 +187,5 @@ test("personalization: market install lands in installed with toggle and uninsta
   await expect(installedCard).toHaveCount(0);
 
   await cleanup();
+  await page.request.delete(`/api/v1/agents/${agent.agentId}`);
 });

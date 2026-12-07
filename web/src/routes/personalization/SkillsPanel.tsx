@@ -1,6 +1,6 @@
 /** 个性化 · 技能：已安装 / 内置 / 市场 / 技能包（Octop 式子页）。 */
 
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import {
   Button, Dialog, Drawer, Empty, ErrorState, Loading, StatusTag, Switch, Table,
@@ -8,6 +8,7 @@ import {
 } from "@/components/ui";
 import type { Skill, SkillMarketEntry } from "@/lib/api/wire";
 import {
+  useAgentSkills,
   useCatalogSkill,
   useDeletePackSkill,
   useInstallMarketEntry,
@@ -16,6 +17,7 @@ import {
   useSkillMarket,
   useSkillPacks,
 } from "@/features/skills/api";
+import { useAgents } from "@/features/agents/api";
 import { MarkdownView } from "@/components/markdown/MarkdownView";
 import { useDebouncedValue } from "@/lib/useDebouncedValue";
 import icons from "@/layouts/icons";
@@ -154,6 +156,22 @@ export function SkillsPanel() {
   const installMutation = useInstallMarketEntry();
   const setEnabled = useSetCatalogSkillEnabled();
   const deleteSkill = useDeletePackSkill();
+  const agentsQuery = useAgents();
+  const agents = useMemo(
+    () => agentsQuery.data?.items ?? [],
+    [agentsQuery.data],
+  );
+  const [selectedExpertId, setSelectedExpertId] = useState<string | null>(null);
+  useEffect(() => {
+    if (agents.length === 0) return;
+    if (!selectedExpertId || !agents.some((agent) => agent.agentId === selectedExpertId)) {
+      setSelectedExpertId(agents[0].agentId);
+    }
+  }, [agents, selectedExpertId]);
+  const selectedExpert = agents.find(
+    (agent) => agent.agentId === selectedExpertId,
+  ) ?? null;
+  const agentSkillsQuery = useAgentSkills(selectedExpertId);
   const [sub, setSub] = useState<SkillSub>("installed");
   const [marketCategory, setMarketCategory] =
     useState<MarketCategory>("recommended");
@@ -214,9 +232,17 @@ export function SkillsPanel() {
   );
   const market = useMemo(() => marketQuery.data?.items ?? [], [marketQuery.data]);
   const needle = query.trim().toLowerCase();
+  const boundSkillIds = useMemo(
+    () => new Set(
+      (agentSkillsQuery.data?.items ?? []).map((item) => item.skillId),
+    ),
+    [agentSkillsQuery.data],
+  );
   const installedSkills = useMemo(
-    () => skills.filter((skill) => !skill.builtin && skill.source === "market"),
-    [skills],
+    () => skills.filter(
+      (skill) => !skill.builtin && boundSkillIds.has(skill.skillId),
+    ),
+    [skills, boundSkillIds],
   );
   const builtinSkills = useMemo(
     () => skills.filter((skill) => skill.builtin),
@@ -342,12 +368,17 @@ export function SkillsPanel() {
   }
 
   async function install(entry: SkillMarketEntry, closeDrawer = false) {
+    if (!selectedExpertId) {
+      setNotice({ message: "请先选择要安装到的专家", tone: "error" });
+      return;
+    }
     setInstalling(entry.entryId);
     setNotice(null);
     try {
       const pack = await installMutation.mutateAsync({
         entryId: entry.entryId,
         name: entry.name,
+        agentId: selectedExpertId ?? undefined,
       });
       setNotice({
         message: `已安装「${pack.name}」（${pack.skillCount} 个技能）`,
@@ -397,6 +428,8 @@ export function SkillsPanel() {
             size="sm"
             data-testid="personal-market-install"
             loading={installing === entry.entryId}
+            disabled={!selectedExpertId}
+            title={selectedExpertId ? undefined : "请先选择专家"}
             onClick={() => void install(entry, compact)}
           >
             安装
@@ -408,6 +441,28 @@ export function SkillsPanel() {
 
   return (
     <div className={styles.panel}>
+      <div className={styles.skillsExpertBar} data-testid="skills-expert-bar">
+        <span className={styles.skillsExpertLabel}>专家</span>
+        {agentsQuery.isLoading ? (
+          <span className={styles.miniMeta}>载入专家…</span>
+        ) : agents.length === 0 ? (
+          <span className={styles.miniMeta}>暂无专家，请先在专家页创建</span>
+        ) : (
+          agents.map((agent) => (
+            <button
+              key={agent.agentId}
+              type="button"
+              className={`${styles.skillsExpertChip} ${
+                agent.agentId === selectedExpertId ? styles.skillsExpertChipOn : ""
+              }`}
+              data-testid={`skills-expert-${agent.agentId}`}
+              onClick={() => setSelectedExpertId(agent.agentId)}
+            >
+              {agent.name}
+            </button>
+          ))
+        )}
+      </div>
       <Tabs
         ariaLabel="技能分区"
         size="lg"
@@ -437,7 +492,10 @@ export function SkillsPanel() {
               value={query}
               onChange={(event) => setQuery(event.target.value)}
             />
-            <span>共 {installedSkills.length} 个技能 · 来自技能市场</span>
+            <span>
+              共 {installedSkills.length} 个技能 · 已装配到
+              {selectedExpert ? ` ${selectedExpert.name}` : "未选择专家"}
+            </span>
             <span className={styles.spacer} />
             <ViewToggle
               value={skillView}

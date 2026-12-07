@@ -1313,6 +1313,14 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "agent_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ]
       }

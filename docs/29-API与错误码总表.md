@@ -427,7 +427,7 @@
 | GET | `/skills/{skill_id}` | 技能详情（技能包或内置技能，含 SKILL.md 内容） |
 | PUT | `/skills/{skill_id}/enabled` | 启用/停用技能（内置或技能包，租户级设置） |
 | GET | `/skill-market` | 技能市场搜索/榜单（默认 SkillHub；`category`/`q` 可选；`local` 模式为显式离线） |
-| POST | `/skill-market/{entry_id}/install` | 安装 SkillHub `hub:<slug>` 或本地目录条目 |
+| POST | `/skill-market/{entry_id}/install` | 安装 SkillHub `hub:<slug>` 或本地条目；`name` 覆盖展示名，`agent_id` 安装并装配到指定专家 |
 | GET | `/expert-market` | 专家包目录（Octop 兼容 `/api/market/experts`；`q`/`scene` 可选） |
 | POST | `/expert-market/{slug}/import` | 导入专家包为技能包（技能逐个从 SkillHub 下载） |
 | POST | `/expert-market/{slug}/install` | 安装专家包：创建专家、装配技能并发布 |

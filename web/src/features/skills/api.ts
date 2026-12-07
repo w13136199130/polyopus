@@ -74,9 +74,12 @@ export function useUninstallExpertMarket() {
 export function useInstallMarketEntry() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (input: { entryId: string; name?: string }) =>
-      skillMarket.install(input.entryId, input.name),
-    onSuccess: () => invalidateLibrary(client),
+    mutationFn: (input: { entryId: string; name?: string; agentId?: string }) =>
+      skillMarket.install(input.entryId, input.name, input.agentId),
+    onSuccess: () => {
+      invalidateLibrary(client);
+      void client.invalidateQueries({ queryKey: ["agent-skills"] });
+    },
   });
 }
 
@@ -111,6 +114,7 @@ export function useDeletePackSkill() {
     onSuccess: (_data, input) => {
       invalidateLibrary(client);
       void client.invalidateQueries({ queryKey: ["pack-skills"] });
+      void client.invalidateQueries({ queryKey: ["agent-skills"] });
       void client.invalidateQueries({
         queryKey: skillKeys.catalogSkill(input.skillId),
       });

@@ -535,6 +535,42 @@
   font-size: 12px;
 }
 
+.skillsExpertBar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-2);
+}
+
+.skillsExpertLabel {
+  color: var(--text-3);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.skillsExpertChip {
+  padding: 5px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.skillsExpertChip:hover { border-color: var(--primary-border); }
+
+.skillsExpertChipOn {
+  border-color: var(--primary-border);
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-weight: 600;
+}
+
 .skillsBar {
   display: flex;
   align-items: center;
