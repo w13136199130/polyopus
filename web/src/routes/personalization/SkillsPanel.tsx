@@ -668,7 +668,7 @@ export function SkillsPanel() {
               hint={query ? "换个关键词试试。" : "稍后重试或检查 SkillHub 连接。"}
             />
           ) : (
-            <div className={styles.cards}>
+            <div className={styles.marketEntryGrid}>
               {visibleMarket.map((entry) => marketCard(entry))}
             </div>
           )}
