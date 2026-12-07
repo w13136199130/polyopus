@@ -283,6 +283,10 @@ export interface Agent {
   avatar?: string;
   color?: string;
   tagline?: string;
+  visibility?: "private" | "all";
+  storageBackend?: string;
+  storageRoot?: string;
+  workspaceDir?: string;
   market?: Record<string, unknown>;
   createdAt: string;
   updatedAt: string;
@@ -320,6 +324,7 @@ export interface AgentPatch {
   avatar?: string;
   color?: string;
   tagline?: string;
+  visibility?: "private" | "all";
 }
 
 export interface AgentTestRequest {

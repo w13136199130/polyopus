@@ -10,6 +10,7 @@ from pydantic import AliasChoices, BaseModel, Field
 from polyopus.api.deps import get_db, get_store, require_permission
 from polyopus.domains.agents import files as files_service
 from polyopus.domains.agents import service
+from polyopus.domains.agents import workspace as agent_workspace
 from polyopus.domains.conversations import service as conversations
 from polyopus.domains.identity.service import User
 from polyopus.domains.skills import service as skills_service
@@ -40,6 +41,19 @@ class AgentPatchBody(BaseModel):
     avatar: str | None = None
     color: str | None = None
     tagline: str | None = None
+    visibility: str | None = None
+
+
+def _decorate_storage(
+    view: dict[str, object], request: Request, user: User,
+) -> dict[str, object]:
+    settings = request.app.state.settings
+    view["storageRoot"] = str(settings.workspace_dir)
+    view["workspaceDir"] = str(agent_workspace.agent_dir(
+        settings.workspace_dir, tenant_id=user.tenant_id,
+        agent_id=str(view["agentId"]),
+    ))
+    return view
 
 
 class AgentTestBody(BaseModel):
@@ -76,36 +90,42 @@ def create_agent(
     user: User = Depends(require_permission("agent:write")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
-    return service.create_agent(
+    return _decorate_storage(service.create_agent(
         conn, tenant_id=user.tenant_id, created_by=user.user_id,
         name=body.name, description=body.description, model=body.model,
         system_prompt=body.system_prompt,
         workspace_root=request.app.state.settings.workspace_dir,
-    )
+    ), request, user)
 
 
 @router.get("/{agent_id}")
 def get_agent(
     agent_id: str,
+    request: Request,
     user: User = Depends(require_permission("agent:read")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
-    return service.get_agent(conn, tenant_id=user.tenant_id, agent_id=agent_id)
+    return _decorate_storage(
+        service.get_agent(conn, tenant_id=user.tenant_id, agent_id=agent_id),
+        request, user,
+    )
 
 
 @router.patch("/{agent_id}")
 def update_agent(
     agent_id: str,
     body: AgentPatchBody,
+    request: Request,
     user: User = Depends(require_permission("agent:write")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
-    return service.update_agent(
+    return _decorate_storage(service.update_agent(
         conn, tenant_id=user.tenant_id, agent_id=agent_id, name=body.name,
         description=body.description, model=body.model,
         system_prompt=body.system_prompt, status=body.status,
         avatar=body.avatar, color=body.color, tagline=body.tagline,
-    )
+        visibility=body.visibility,
+    ), request, user)
 
 
 @router.delete("/{agent_id}")

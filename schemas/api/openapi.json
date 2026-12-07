@@ -14255,6 +14255,22 @@
           "tagline": {
             "type": "string"
           },
+          "visibility": {
+            "type": "string",
+            "enum": [
+              "private",
+              "all"
+            ]
+          },
+          "storageBackend": {
+            "type": "string"
+          },
+          "storageRoot": {
+            "type": "string"
+          },
+          "workspaceDir": {
+            "type": "string"
+          },
           "market": {
             "type": "object",
             "additionalProperties": true
@@ -14394,6 +14410,13 @@
           },
           "tagline": {
             "type": "string"
+          },
+          "visibility": {
+            "type": "string",
+            "enum": [
+              "private",
+              "all"
+            ]
           }
         }
       },

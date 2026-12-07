@@ -112,7 +112,11 @@ export function AgentCard({
       <span className={styles.accent} aria-hidden="true" />
       <div className={styles.head}>
         <span className={styles.avatar}>
-          {agent.avatar || agent.name.slice(0, 1).toUpperCase()}
+          {agent.avatar?.startsWith("data:image/") ? (
+            <img src={agent.avatar} alt={agent.name} />
+          ) : (
+            agent.avatar || agent.name.slice(0, 1).toUpperCase()
+          )}
         </span>
         <div className={styles.identity}>
           <b className={styles.name} title={agent.name}>{agent.name}</b>

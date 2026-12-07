@@ -35,6 +35,7 @@ export function useUpdateAgent() {
         name?: string; description?: string; model?: string;
         systemPrompt?: string; status?: string;
         avatar?: string; color?: string; tagline?: string;
+        visibility?: "private" | "all";
       };
     }) => agents.update(input.agentId, input.body),
     onSuccess: invalidate,

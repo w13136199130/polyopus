@@ -182,6 +182,10 @@ MODELS: tuple[Model, ...] = (
         f("model", "str", required=False), f("tools", "arr:str"),
         f("avatar", "str", required=False), f("color", "str", required=False),
         f("tagline", "str", required=False),
+        f("visibility", "enum:private|all", required=False),
+        f("storageBackend", "str", required=False),
+        f("storageRoot", "str", required=False),
+        f("workspaceDir", "str", required=False),
         f("market", "json", required=False),
         f("createdAt", "ts"), f("updatedAt", "ts"),
     )),
@@ -206,6 +210,7 @@ MODELS: tuple[Model, ...] = (
         f("avatar", "str", required=False),
         f("color", "str", required=False),
         f("tagline", "str", required=False),
+        f("visibility", "enum:private|all", required=False),
     )),
     Model("AgentTestRequest", (f("message", "str"),)),
     Model("AgentFile", (

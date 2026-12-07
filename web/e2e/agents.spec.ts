@@ -324,11 +324,20 @@ test("agents: avatar, color and tagline save to the card", async ({ page }) => {
   await drawer.locator('[data-testid="agent-avatar-option"][data-avatar="🧠"]').click();
   await drawer.locator('[data-testid="agent-color-option"][data-color="#7c3aed"]').click();
   await drawer.getByTestId("agent-drawer-tagline").fill("一句话标签");
+  await drawer.getByTestId("agent-visibility-all").check();
+  await drawer.getByTestId("agent-avatar-upload").setInputFiles({
+    name: "avatar.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=",
+      "base64",
+    ),
+  });
   await drawer.getByTestId("agent-save-draft").click();
   await expect(page.getByText(`已保存 ${name} 草稿`)).toBeVisible();
   await page.getByRole("dialog", { name: new RegExp(`编辑专家 · ${name}`) })
     .getByRole("button", { name: "关闭" }).click();
 
-  await expect(card).toContainText("🧠");
+  await expect(card.locator("img")).toBeVisible();
   await expect(card).toContainText("一句话标签");
 });

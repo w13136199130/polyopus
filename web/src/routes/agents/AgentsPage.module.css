@@ -758,3 +758,45 @@
   outline: 2px solid var(--primary);
   outline-offset: 2px;
 }
+
+
+.avatarPreview {
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  object-fit: cover;
+}
+
+.avatarUpload {
+  display: inline-flex;
+  align-items: center;
+  padding: 6px 9px;
+  border: 1px dashed var(--line-2);
+  border-radius: 8px;
+  color: var(--text-3);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.avatarUpload input { display: none; }
+.avatarUpload:hover { border-color: var(--primary-border); color: var(--text); }
+
+.visibilityRow {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+
+.visibilityRow label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.storageGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 10px;
+}

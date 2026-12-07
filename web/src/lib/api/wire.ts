@@ -606,6 +606,10 @@ export interface AgentRow {
   avatar?: string;
   color?: string;
   tagline?: string;
+  visibility?: "private" | "all";
+  storageBackend?: string;
+  storageRoot?: string;
+  workspaceDir?: string;
   market?: {
     source?: string;
     slug?: string;

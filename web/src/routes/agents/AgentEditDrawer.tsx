@@ -45,6 +45,7 @@ export function AgentEditDrawer({
   const [avatar, setAvatar] = useState("");
   const [color, setColor] = useState("");
   const [tagline, setTagline] = useState("");
+  const [visibility, setVisibility] = useState<"private" | "all">("private");
   const [description, setDescription] = useState("");
   const [model, setModel] = useState("");
   const [prompt, setPrompt] = useState("");
@@ -68,6 +69,7 @@ export function AgentEditDrawer({
       avatar: agent.avatar ?? "",
       color: agent.color ?? "",
       tagline: agent.tagline ?? "",
+      visibility: agent.visibility ?? "private",
       description: agent.description ?? "",
       model: agent.draftModel || agent.model || "",
       prompt: agent.draftSystemPrompt ?? agent.systemPrompt,
@@ -76,6 +78,7 @@ export function AgentEditDrawer({
     setAvatar(next.avatar);
     setColor(next.color);
     setTagline(next.tagline);
+    setVisibility(next.visibility);
     setDescription(next.description);
     setModel(next.model);
     setPrompt(next.prompt);
@@ -110,7 +113,7 @@ export function AgentEditDrawer({
   }, [filesQuery.data, activeFile, fileDraft, fileBaseline]);
 
   const draft = JSON.stringify({
-    name, avatar, color, tagline, description, model, prompt,
+    name, avatar, color, tagline, visibility, description, model, prompt,
   });
   const fileDirty = activeFile !== null && fileDraft !== fileBaseline;
   const dirty = (baseline !== "" && draft !== baseline) || fileDirty;
@@ -125,13 +128,28 @@ export function AgentEditDrawer({
     onOpenChange(next);
   }
 
+  function uploadAvatar(file: File) {
+    if (file.size > 256 * 1024) {
+      onError("头像图片不能超过 256KB");
+      return;
+    }
+    if (!file.type.startsWith("image/")) {
+      onError("请选择图片文件");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => setAvatar(String(reader.result ?? ""));
+    reader.onerror = () => onError("读取头像失败");
+    reader.readAsDataURL(file);
+  }
+
   async function saveDraft() {
     if (!agent) return;
     try {
       await update.mutateAsync({
         agentId: agent.agentId,
         body: {
-          name, avatar, color, tagline, description, model,
+          name, avatar, color, tagline, visibility, description, model,
           systemPrompt: prompt,
         },
       });
@@ -234,6 +252,22 @@ export function AgentEditDrawer({
           <div className={styles.field}>
             <span>头像</span>
             <div className={styles.avatarPicker}>
+              {avatar.startsWith("data:image/") ? (
+                <img className={styles.avatarPreview} src={avatar} alt="头像预览" />
+              ) : null}
+              <label className={styles.avatarUpload}>
+                上传图片
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  data-testid="agent-avatar-upload"
+                  onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    if (file) uploadAvatar(file);
+                    event.target.value = "";
+                  }}
+                />
+              </label>
               <button
                 type="button"
                 className={`${styles.avatarOption} ${avatar === "" ? styles.avatarOptionOn : ""}`}
@@ -255,6 +289,17 @@ export function AgentEditDrawer({
                   {item}
                 </button>
               ))}
+              {avatar.startsWith("data:image/") ? (
+                <button
+                  type="button"
+                  className={styles.avatarOption}
+                  data-testid="agent-avatar-remove"
+                  title="移除图片"
+                  onClick={() => setAvatar("")}
+                >
+                  ×
+                </button>
+              ) : null}
             </div>
           </div>
 
@@ -345,11 +390,48 @@ export function AgentEditDrawer({
           </label>
           <div className={styles.field}>
             <span>可见范围</span>
-            <div className={styles.readonlyField}>仅自己（当前实例私有）</div>
+            <div className={styles.visibilityRow}>
+              <label>
+                <input
+                  type="radio"
+                  name="agent-visibility"
+                  data-testid="agent-visibility-private"
+                  checked={visibility === "private"}
+                  onChange={() => setVisibility("private")}
+                />
+                仅自己
+              </label>
+              <label>
+                <input
+                  type="radio"
+                  name="agent-visibility"
+                  data-testid="agent-visibility-all"
+                  checked={visibility === "all"}
+                  onChange={() => setVisibility("all")}
+                />
+                所有人
+              </label>
+            </div>
             <small className={styles.fieldHint}>
-              共享与分组权限尚未接入，不会显示假开关。
+              「所有人」表示同实例其他用户可以在专家列表中看到并使用。
             </small>
           </div>
+
+          <div className={styles.storageGrid}>
+            <div className={styles.field}>
+              <span>存储后端</span>
+              <div className={styles.readonlyField}>{agent.storageBackend || "本地完整环境"}</div>
+            </div>
+            <div className={styles.field}>
+              <span>存储根目录</span>
+              <div className={styles.readonlyField} title={agent.storageRoot}>{agent.storageRoot || "—"}</div>
+            </div>
+            <div className={styles.field}>
+              <span>工作区目录</span>
+              <div className={styles.readonlyField} title={agent.workspaceDir}>{agent.workspaceDir || "—"}</div>
+            </div>
+          </div>
+          <small className={styles.fieldHint}>存储后端与目录由当前实例统一管理，暂不支持按专家修改。</small>
 
           <button
             type="button"

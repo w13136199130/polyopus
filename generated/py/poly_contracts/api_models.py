@@ -298,6 +298,10 @@ class Agent(BaseModel):
     avatar: str | None = None
     color: str | None = None
     tagline: str | None = None
+    visibility: Literal["private", "all"] | None = None
+    storageBackend: str | None = None
+    storageRoot: str | None = None
+    workspaceDir: str | None = None
     market: dict[str, Any] | None = None
     createdAt: datetime
     updatedAt: datetime
@@ -335,6 +339,7 @@ class AgentPatch(BaseModel):
     avatar: str | None = None
     color: str | None = None
     tagline: str | None = None
+    visibility: Literal["private", "all"] | None = None
 
 class AgentTestRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")

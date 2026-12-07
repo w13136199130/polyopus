@@ -123,6 +123,8 @@ def _view(conn: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]:
         "avatar": str(row["avatar"] or ""),
         "color": str(draft.get("color") or config.get("color") or ""),
         "tagline": str(draft.get("tagline") or config.get("tagline") or ""),
+        "visibility": str(row["visibility"] or "private"),
+        "storageBackend": str(row["backend"] or "local"),
         "market": config.get("market") if isinstance(config.get("market"), dict) else None,
         "createdAt": row["created_at"],
         "updatedAt": row["updated_at"],
@@ -147,9 +149,14 @@ def list_agents(
     status: str | None = None,
     q: str | None = None,
     limit: int = 100,
+    viewer_id: str | None = None,
+    see_all: bool = False,
 ) -> list[dict[str, Any]]:
     sql = "SELECT * FROM agents WHERE tenant_id = ? AND deleted_at IS NULL"
     params: list[object] = [tenant_id]
+    if viewer_id is not None and not see_all:
+        sql += " AND (visibility != 'private' OR created_by = ?)"
+        params.append(viewer_id)
     if q:
         sql += " AND (name LIKE ? OR COALESCE(description, '') LIKE ?)"
         params.extend([f"%{q}%", f"%{q}%"])
@@ -249,6 +256,7 @@ def update_agent(
     avatar: str | None = None,
     color: str | None = None,
     tagline: str | None = None,
+    visibility: str | None = None,
 ) -> dict[str, Any]:
     get_agent(conn, tenant_id=tenant_id, agent_id=agent_id)
     updates: list[str] = []
@@ -263,9 +271,22 @@ def update_agent(
         updates.append("model = ?")
         params.append(model)
     if avatar is not None:
-        clean_avatar = avatar.strip()[:16]
+        clean_avatar = avatar.strip()
+        if clean_avatar.startswith("data:"):
+            if len(clean_avatar) > 380_000 or not clean_avatar.startswith(
+                ("data:image/png;base64,", "data:image/jpeg;base64,",
+                 "data:image/webp;base64,")
+            ):
+                raise AppError("VALIDATION_FAILED", details={"field": "avatar"})
+        else:
+            clean_avatar = clean_avatar[:16]
         updates.append("avatar = ?")
         params.append(clean_avatar)
+    if visibility is not None:
+        if visibility not in ("private", "all"):
+            raise AppError("VALIDATION_FAILED", details={"field": "visibility"})
+        updates.append("visibility = ?")
+        params.append(visibility)
     if color is not None:
         value = color.strip()
         if value and (len(value) != 7 or not value.startswith("#")):

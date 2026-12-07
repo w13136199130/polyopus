@@ -130,3 +130,21 @@ def test_agent_profile_fields_round_trip(client: TestClient) -> None:
 
     invalid = client.patch(f"/api/v1/agents/{agent_id}", json={"color": "red"})
     assert invalid.status_code == 400
+
+    avatar = "data:image/png;base64," + "a" * 40
+    profiled = client.patch(f"/api/v1/agents/{agent_id}", json={
+        "avatar": avatar,
+        "visibility": "all",
+    })
+    assert profiled.status_code == 200, profiled.text
+    assert profiled.json()["avatar"] == avatar
+    assert profiled.json()["visibility"] == "all"
+    assert profiled.json()["storageBackend"]
+    assert profiled.json()["storageRoot"]
+    assert profiled.json()["workspaceDir"]
+
+    bad_avatar = client.patch(
+        f"/api/v1/agents/{agent_id}",
+        json={"avatar": "data:text/plain;base64,abc"},
+    )
+    assert bad_avatar.status_code == 400
