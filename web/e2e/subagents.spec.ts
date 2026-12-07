@@ -82,9 +82,11 @@ test("subagents: expert defaults save and inherit into a new chat", async ({ pag
 
   await page.goto("/agents");
   const card = page.getByTestId("agent-row").filter({ hasText: parentName });
-  await card.getByTestId("agent-open").click();
-  const drawer = page.getByRole("dialog", { name: /编辑专家/ });
-  await drawer.getByTestId("agent-section-subagents").click();
+  await card.getByTestId("agent-more").click();
+  await page.getByTestId("agent-manage-subagents").click();
+  const drawer = page.getByRole("dialog", {
+    name: new RegExp(`子智能体 · ${parentName}`),
+  });
   await drawer.locator("label", { hasText: childName })
     .getByTestId("agent-subagent-option").check();
   await drawer.getByTestId("agent-save-subagents").click();

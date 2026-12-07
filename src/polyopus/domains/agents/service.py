@@ -180,16 +180,31 @@ def create_agent(
         "tools": [],
         "knowledge": [],
     }
+    params = (tenant_id, agent_id, name, description, model, created_by, now, now)
+    sql = (
+        "INSERT INTO agents (tenant_id, agent_id, name, description, model,"
+        " backend, status, visibility, draft_version, created_by,"
+        " created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'builtin', 'draft',"
+        " 'private', 0, ?, ?, ?)"
+    )
     try:
-        conn.execute(
-            "INSERT INTO agents (tenant_id, agent_id, name, description, model,"
-            " backend, status, visibility, draft_version, created_by,"
-            " created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'builtin', 'draft',"
-            " 'private', 0, ?, ?, ?)",
-            (tenant_id, agent_id, name, description, model, created_by, now, now),
-        )
+        conn.execute(sql, params)
     except sqlite3.IntegrityError as exc:
-        raise AppError("CONFLICT", details={"reason": "agent_name_taken"}) from exc
+        # Legacy soft-deleted rows still own their old unique name. Free it
+        # before retrying so deleting an expert really releases the name.
+        freed = conn.execute(
+            "UPDATE agents SET name = name || ' · deleted-' || agent_id"
+            " WHERE tenant_id = ? AND name = ? AND deleted_at IS NOT NULL",
+            (tenant_id, name),
+        )
+        if freed.rowcount == 0:
+            raise AppError("CONFLICT", details={"reason": "agent_name_taken"}) from exc
+        try:
+            conn.execute(sql, params)
+        except sqlite3.IntegrityError as retry_exc:
+            raise AppError(
+                "CONFLICT", details={"reason": "agent_name_taken"},
+            ) from retry_exc
     conn.execute(
         "INSERT INTO agent_versions (tenant_id, agent_id, version, config_json,"
         " published_at, is_current) VALUES (?, ?, 0, ?, ?, 0)",
@@ -359,7 +374,8 @@ def delete_agent(
 ) -> None:
     get_agent(conn, tenant_id=tenant_id, agent_id=agent_id)
     conn.execute(
-        "UPDATE agents SET deleted_at = ?, updated_at = ?, version = version + 1"
+        "UPDATE agents SET deleted_at = ?, updated_at = ?, version = version + 1,"
+        " name = name || ' · deleted-' || agent_id"
         " WHERE tenant_id = ? AND agent_id = ?",
         (_now(), _now(), tenant_id, agent_id),
     )

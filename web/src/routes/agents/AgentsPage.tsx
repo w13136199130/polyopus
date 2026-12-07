@@ -5,7 +5,7 @@
  */
 
 import { useEffect, useMemo, useState } from "react";
-import { useSearchParams } from "react-router";
+import { useNavigate, useSearchParams } from "react-router";
 import {
   Button,
   Chip,
@@ -23,7 +23,7 @@ import { PageShell } from "@/layouts/PageShell";
 import { TeamPanel } from "@/features/teams/components/TeamPanel";
 import { useCan } from "@/lib/auth/permissions";
 import type { AgentRow } from "@/lib/api/wire";
-import { useAgents, useDeleteAgent, usePublishAgent } from "@/features/agents/api";
+import { useAgents, useDeleteAgent, usePublishAgent, useUpdateAgent } from "@/features/agents/api";
 import {
   useExpertMarket,
   useInstallExpertMarket,
@@ -35,6 +35,10 @@ import { AgentCreateDrawer } from "./AgentCreateDrawer";
 import { DialogDelete, DialogPublish } from "./AgentDialogs";
 import { AgentEditDrawer } from "./AgentEditDrawer";
 import { AgentsTable } from "./AgentsTable";
+import {
+  AgentManageDrawers,
+  type AgentManagePanel,
+} from "./manage/AgentManageDrawers";
 import styles from "./AgentsPage.module.css";
 
 type Tab = "mine" | "team" | "discover";
@@ -50,9 +54,15 @@ export function AgentsPage() {
   const canWrite = useCan("agent:write");
   const publishAgent = usePublishAgent();
   const deleteAgent = useDeleteAgent();
+  const updateAgent = useUpdateAgent();
   const installExpert = useInstallExpertMarket();
   const uninstallExpert = useUninstallExpertMarket();
   const [params, setParams] = useSearchParams();
+  const navigate = useNavigate();
+  const [manageTarget, setManageTarget] = useState<{
+    agent: AgentRow;
+    panel: AgentManagePanel;
+  } | null>(null);
 
   const tabParam = params.get("tab");
   const tab: Tab = tabParam === "team" || tabParam === "discover" ? tabParam : "mine";
@@ -181,6 +191,22 @@ export function AgentsPage() {
     }
   }
 
+  async function toggleAgent(agent: AgentRow, next: boolean) {
+    if (next && agent.status === "draft") {
+      setPendingPublish(agent);
+      return;
+    }
+    try {
+      await updateAgent.mutateAsync({
+        agentId: agent.agentId,
+        body: { status: next ? "published" : "disabled" },
+      });
+      showNotice(next ? `已启用 ${agent.name}` : `已停用 ${agent.name}`);
+    } catch (err) {
+      showNotice(messageOf(err), "error");
+    }
+  }
+
   async function installMarketExpert(slug: string, name: string) {
     setExpertInstalling(slug);
     try {
@@ -220,9 +246,14 @@ export function AgentsPage() {
       title="专家"
       subtitle="草稿可改；发布后的版本不可变，旧会话继续锁定旧版本。"
       actions={
-        <Button size="sm" variant="outline" disabled title="云端托管专家随 v1.1 接入">
-          添加云端专家 · v1.1
-        </Button>
+        <>
+          <Button size="sm" variant="outline" disabled title="云端托管专家随 v1.1 接入">
+            添加云端专家 · v1.1
+          </Button>
+          <Button size="sm" variant="outline" disabled title="托管专家随 LTS 接入">
+            新建托管专家 · LTS
+          </Button>
+        </>
       }
       tabs={
         <Tabs
@@ -265,6 +296,14 @@ export function AgentsPage() {
                   </Button>
                   <Button size="sm" data-testid="agent-new" disabled={!canWrite} onClick={openCreate}>
                     ＋ 新建专家
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    data-testid="agent-market-new"
+                    onClick={() => setParam("tab", "discover", "mine")}
+                  >
+                    从专家市场新建
                   </Button>
                 </>
               }
@@ -315,6 +354,10 @@ export function AgentsPage() {
                     onTest={() => openAgent(agent.agentId, "test")}
                     onPublish={() => setPendingPublish(agent)}
                     onDelete={() => setPendingDelete(agent)}
+                    onWorkspace={() => navigate(`/workspace?scope=agent:${agent.agentId}`)}
+                    onRefresh={() => void query.refetch()}
+                    onToggle={(next) => void toggleAgent(agent, next)}
+                    onManage={(panel) => setManageTarget({ agent, panel })}
                     onUninstall={agent.market?.source === "expert-market"
                       ? () => setPendingUninstall(agent)
                       : undefined}
@@ -486,6 +529,14 @@ export function AgentsPage() {
           </>
         ) : null}
       </div>
+
+      <AgentManageDrawers
+        agent={manageTarget?.agent ?? null}
+        panel={manageTarget?.panel ?? null}
+        onClose={() => setManageTarget(null)}
+        onNotice={(message) => showNotice(message)}
+        onError={(message) => showNotice(message, "error")}
+      />
 
       <Toast
         message={notice?.message ?? null}

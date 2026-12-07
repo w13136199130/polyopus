@@ -87,13 +87,17 @@ test("skills: packs, skills, and expert assembly", async ({ page }) => {
   if (!importedId) throw new Error("imported pack missing");
   await page.request.delete(`/api/v1/skill-packs/${importedId}`);
 
-  // Experts assemble skills in the agent drawer.
+  // Experts assemble skills from the card ⋯ menu.
   await page.goto(`/agents?agent=${encodeURIComponent(agentId)}`);
-  const agentDrawer = page.getByRole("dialog", { name: /编辑专家/ });
-  await agentDrawer.getByTestId("agent-section-skills").click();
-  const check = agentDrawer.getByRole("checkbox", { name: /日志排查 v2/ });
+  await expect(page.getByRole("dialog", { name: /编辑专家/ })).toBeVisible();
+  await page.keyboard.press("Escape");
+  const expertCard = page.getByTestId("agent-row").filter({ hasText: expertName });
+  await expertCard.getByTestId("agent-more").click();
+  await page.getByTestId("agent-manage-skills").click();
+  const skillsDrawer = page.getByRole("dialog", { name: new RegExp(`技能 · ${expertName}`) });
+  const check = skillsDrawer.getByRole("checkbox", { name: /日志排查 v2/ });
   await check.check();
-  await agentDrawer.getByTestId("agent-skills-save").click();
+  await skillsDrawer.getByTestId("agent-skills-save").click();
   await expect.poll(async () => {
     const response = await page.request.get(`/api/v1/agents/${agentId}/skills`);
     const body = await response.json() as { items: Array<{ name: string }> };

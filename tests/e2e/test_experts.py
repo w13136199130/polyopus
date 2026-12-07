@@ -94,3 +94,12 @@ def test_agent_publish_and_thread_pin(client: TestClient) -> None:
     assert test_turn.status_code == 200, test_turn.text
     assert test_turn.json()["status"] == "queued"
     assert test_turn.json()["threadId"]
+
+
+def test_deleted_agent_name_can_be_reused(client: TestClient) -> None:
+    first = client.post("/api/v1/agents", json={"name": "可复用名称"})
+    assert first.status_code == 201, first.text
+    agent_id = first.json()["agentId"]
+    assert client.delete(f"/api/v1/agents/{agent_id}").status_code == 200
+    again = client.post("/api/v1/agents", json={"name": "可复用名称"})
+    assert again.status_code == 201, again.text

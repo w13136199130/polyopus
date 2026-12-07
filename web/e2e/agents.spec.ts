@@ -59,11 +59,7 @@ test("agents: edit drawer saves draft and publishes v2", async ({ page }) => {
   await expect(drawer).toBeVisible();
   await expect(drawer.getByTestId("agent-section-basic")).toBeVisible();
 
-  // skills are real now; planned sections (workspace/heartbeat) stay disabled
-  await expect(drawer.getByTestId("agent-section-skills")).toBeEnabled();
-  await expect(drawer.getByRole("button", { name: /工作区/ })).toBeDisabled();
-
-  // basic section edits the description
+  // basic form edits the description
   await drawer.getByTestId("agent-drawer-desc").fill("抽屉编辑的描述");
 
   // prompt section: change system prompt, save draft
@@ -73,11 +69,8 @@ test("agents: edit drawer saves draft and publishes v2", async ({ page }) => {
   await drawer.getByTestId("agent-save-draft").click();
   await expect(page.getByText(`已保存 ${name} 草稿`)).toBeVisible();
 
-  // tools section lists bindings with toggles
-  await drawer.getByTestId("agent-section-tools").click();
-  await expect(drawer.getByTestId("agent-tool-toggle").first()).toBeVisible();
-
   // versions section: publish v1, then draft edit + publish v2
+  await drawer.getByTestId("agent-more-config").click();
   await drawer.getByTestId("agent-section-versions").click();
   await expect(drawer.getByText(/尚未发布/)).toBeVisible();
 
@@ -201,6 +194,7 @@ test("agents: config files publish snapshots and version rollback", async ({ pag
 
   await card.getByTestId("agent-open").click();
   let drawer = page.getByRole("dialog", { name: new RegExp(`编辑专家 · ${name}`) });
+  await drawer.getByTestId("agent-more-config").click();
   await drawer.getByTestId("agent-section-files").click();
   await drawer.getByTestId("agent-file-new-name").fill("USER.md");
   await drawer.getByTestId("agent-file-create").click();
@@ -217,6 +211,7 @@ test("agents: config files publish snapshots and version rollback", async ({ pag
 
   await card.getByTestId("agent-open").click();
   drawer = page.getByRole("dialog", { name: new RegExp(`编辑专家 · ${name}`) });
+  await drawer.getByTestId("agent-more-config").click();
   await drawer.getByTestId("agent-section-files").click();
   await drawer.getByTestId("agent-file-content").fill("v2 prompt");
   await drawer.getByTestId("agent-save-file").click();
@@ -230,11 +225,12 @@ test("agents: config files publish snapshots and version rollback", async ({ pag
 
   await card.getByTestId("agent-open").click();
   drawer = page.getByRole("dialog", { name: new RegExp(`编辑专家 · ${name}`) });
+  await drawer.getByTestId("agent-more-config").click();
   await drawer.getByTestId("agent-section-versions").click();
   const v1 = drawer.getByTestId("agent-version-row").filter({ hasText: "v1" });
   await expect(v1).toBeVisible();
   await v1.click();
-  await drawer.getByTestId("agent-rollback").click();
+  await v1.getByTestId("agent-rollback").click();
   await page.getByRole("dialog", { name: "回滚版本" })
     .getByTestId("agent-rollback-confirm").click();
   await expect(page.getByText(/已回滚到 v1/)).toBeVisible();
@@ -286,4 +282,29 @@ test("agents: install and uninstall an expert package", async ({ page }) => {
   await expect(installed).toHaveCount(0);
 
   await cleanup();
+});
+
+test("agents: card menu opens management and info drawers", async ({ page }) => {
+  await login(page);
+  await page.goto("/agents");
+  const name = `菜单专家 ${Date.now()}`;
+  await page.getByTestId("agent-new").click();
+  await page.getByTestId("agent-name").fill(name);
+  await page.getByTestId("agent-create").click();
+  const card = page.getByTestId("agent-row").filter({ hasText: name });
+  await expect(card).toBeVisible();
+
+  await card.getByTestId("agent-more").click();
+  await page.getByTestId("agent-manage-tools").click();
+  const tools = page.getByRole("dialog", { name: new RegExp(`工具 · ${name}`) });
+  await expect(tools.getByTestId("agent-tool-toggle").first()).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  await card.getByTestId("agent-more").click();
+  await page.getByTestId("agent-manage-plugins").click();
+  const plugins = page.getByRole("dialog", {
+    name: new RegExp(`插件 · ${name}`),
+  });
+  await expect(plugins.getByRole("link", { name: "打开插件管理" })).toBeVisible();
+  await page.keyboard.press("Escape");
 });
