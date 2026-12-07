@@ -13,6 +13,7 @@ import {
   useDeletePackSkill,
   useInstallMarketEntry,
   useSetCatalogSkillEnabled,
+  useSetAgentSkills,
   useSkillCatalog,
   useSkillMarket,
   useSkillPacks,
@@ -172,6 +173,7 @@ export function SkillsPanel() {
     (agent) => agent.agentId === selectedExpertId,
   ) ?? null;
   const agentSkillsQuery = useAgentSkills(selectedExpertId);
+  const setAgentSkills = useSetAgentSkills(selectedExpertId ?? "");
   const [sub, setSub] = useState<SkillSub>("installed");
   const [marketCategory, setMarketCategory] =
     useState<MarketCategory>("recommended");
@@ -211,6 +213,22 @@ export function SkillsPanel() {
   }
 
   function uninstallSkill(skill: Skill) {
+    if (selectedExpertId) {
+      const remaining = (agentSkillsQuery.data?.items ?? [])
+        .map((item) => item.skillId)
+        .filter((skillId) => skillId !== skill.skillId);
+      setAgentSkills.mutate(remaining, {
+        onSuccess: () => {
+          setUninstallTarget(null);
+          setNotice({ message: `已卸载「${skill.name}」`, tone: "success" });
+        },
+        onError: (cause) => setNotice({
+          message: cause instanceof Error ? `卸载失败：${cause.message}` : "卸载失败",
+          tone: "error",
+        }),
+      });
+      return;
+    }
     deleteSkill.mutate(
       { packId: skill.packId, skillId: skill.skillId },
       {
@@ -880,7 +898,9 @@ export function SkillsPanel() {
         }}
         title="卸载技能"
         description={uninstallTarget
-          ? `从「${uninstallTarget.packName}」中移除「${uninstallTarget.name}」。`
+          ? selectedExpert
+            ? `从专家「${selectedExpert.name}」卸载「${uninstallTarget.name}」。`
+            : `从「${uninstallTarget.packName}」中移除「${uninstallTarget.name}」。`
           : undefined}
         width={420}
         align="top"
@@ -906,7 +926,9 @@ export function SkillsPanel() {
         )}
       >
         <p>
-          卸载后该技能会从技能包中删除；已装配它的专家需要重新发布后才会生效。
+          {selectedExpert
+            ? "只会从当前专家移除该技能，其他专家的装配不受影响。"
+            : "卸载后该技能会从技能包中删除；已装配它的专家需要重新发布后才会生效。"}
         </p>
       </Dialog>
     </div>
