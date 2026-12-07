@@ -54,6 +54,27 @@ metadata:
     return buffer.getvalue()
 
 
+def _metadata_zip() -> bytes:
+    extras = "\n".join(f"    field{i}: value{i}" for i in range(24))
+    content = f"""---
+name: 元数据技能
+description: 元数据很多
+metadata:
+  octop:
+    emoji: 🧪
+{extras}
+---
+
+## 何时使用
+
+测试元数据上限。
+"""
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("SKILL.md", content)
+    return buffer.getvalue()
+
+
 def _entry() -> dict[str, object]:
     return {
         "slug": SLUG,
@@ -244,6 +265,20 @@ def test_hub_catalog_errors_do_not_fall_back(
         response = client.get("/api/v1/skill-market?category=recommended")
         assert response.status_code == status
         assert response.json()["error"]["code"] == code
+
+
+def test_hub_package_with_many_metadata_fields_installs(
+    tmp_path: Path, hub: str,
+) -> None:
+    STATE["payload"] = _metadata_zip()
+    with make_client(tmp_path, hub) as client:
+        login(client)
+        response = client.post(
+            f"/api/v1/skill-market/{quote(f'hub:{SLUG}', safe='')}/install",
+            params={"name": "元数据技能"},
+        )
+        assert response.status_code == 201, response.text
+        assert response.json()["name"] == "元数据技能"
 
 
 def test_hub_invalid_package_rolls_back(tmp_path: Path, hub: str) -> None:

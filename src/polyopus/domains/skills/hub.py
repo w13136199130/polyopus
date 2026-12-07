@@ -366,7 +366,13 @@ def parse_skill_package(slug: str, payload: bytes) -> dict[str, Any]:
             }
     if not body.strip():
         raise _package_error("empty_skill_md")
-    metadata.update({"source": "SkillHub", "slug": slug})
+    metadata = {
+        key: value
+        for key, value in list(metadata.items())[:18]
+        if key not in {"source", "slug"}
+    }
+    metadata["source"] = "SkillHub"
+    metadata["slug"] = slug[:50]
     return {
         "name": name,
         "description": description,
