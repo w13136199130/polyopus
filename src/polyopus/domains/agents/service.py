@@ -120,6 +120,9 @@ def _view(conn: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]:
         "systemPrompt": config.get("systemPrompt") or "",
         "draftSystemPrompt": draft.get("systemPrompt") or "",
         "draftModel": draft.get("model") or "",
+        "avatar": str(row["avatar"] or ""),
+        "color": str(draft.get("color") or config.get("color") or ""),
+        "tagline": str(draft.get("tagline") or config.get("tagline") or ""),
         "market": config.get("market") if isinstance(config.get("market"), dict) else None,
         "createdAt": row["created_at"],
         "updatedAt": row["updated_at"],
@@ -243,6 +246,9 @@ def update_agent(
     model: str | None = None,
     system_prompt: str | None = None,
     status: str | None = None,
+    avatar: str | None = None,
+    color: str | None = None,
+    tagline: str | None = None,
 ) -> dict[str, Any]:
     get_agent(conn, tenant_id=tenant_id, agent_id=agent_id)
     updates: list[str] = []
@@ -256,6 +262,14 @@ def update_agent(
     if model is not None:
         updates.append("model = ?")
         params.append(model)
+    if avatar is not None:
+        clean_avatar = avatar.strip()[:16]
+        updates.append("avatar = ?")
+        params.append(clean_avatar)
+    if color is not None:
+        value = color.strip()
+        if value and (len(value) != 7 or not value.startswith("#")):
+            raise AppError("VALIDATION_FAILED", details={"field": "color"})
     if status is not None:
         if status not in ("draft", "published", "disabled"):
             raise AppError("VALIDATION_FAILED", details={"status": status})
@@ -268,18 +282,29 @@ def update_agent(
                 raise AppError("CONFLICT", details={"reason": "publish_first"})
         updates.append("status = ?")
         params.append(status)
-    if name is not None or model is not None or system_prompt is not None:
+    if name is not None or model is not None or system_prompt is not None or color is not None or tagline is not None:
         config = _draft_config(conn, agent_id)
         if model is not None:
             config["model"] = model
         if system_prompt is not None:
             config["systemPrompt"] = system_prompt
+        if color is not None:
+            if color.strip():
+                config["color"] = color.strip()
+            else:
+                config.pop("color", None)
+        if tagline is not None:
+            clean_tagline = tagline.strip()[:160]
+            if clean_tagline:
+                config["tagline"] = clean_tagline
+            else:
+                config.pop("tagline", None)
         conn.execute(
             "UPDATE agent_versions SET config_json = ? WHERE agent_id = ?"
             " AND version = 0",
             (json.dumps(config, ensure_ascii=False), agent_id),
         )
-    if updates or system_prompt is not None:
+    if updates or system_prompt is not None or color is not None or tagline is not None:
         updates.append("updated_at = ?")
         params.append(_now())
         updates.append("version = version + 1")

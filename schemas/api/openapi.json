@@ -14246,6 +14246,15 @@
               "type": "string"
             }
           },
+          "avatar": {
+            "type": "string"
+          },
+          "color": {
+            "type": "string"
+          },
+          "tagline": {
+            "type": "string"
+          },
           "market": {
             "type": "object",
             "additionalProperties": true
@@ -14366,6 +14375,9 @@
           "model": {
             "type": "string"
           },
+          "systemPrompt": {
+            "type": "string"
+          },
           "status": {
             "type": "string",
             "enum": [
@@ -14373,6 +14385,15 @@
               "published",
               "disabled"
             ]
+          },
+          "avatar": {
+            "type": "string"
+          },
+          "color": {
+            "type": "string"
+          },
+          "tagline": {
+            "type": "string"
           }
         }
       },

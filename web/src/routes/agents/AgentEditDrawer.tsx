@@ -16,6 +16,9 @@ import {
 } from "@/features/agents/api";
 import styles from "./AgentsPage.module.css";
 
+const AVATARS = ["🤖", "🧑‍💻", "🧠", "🛠️", "📣", "🔎", "📚", "🎨", "📊", "🧩"];
+const COLORS = ["#e11d48", "#7c3aed", "#2563eb", "#0891b2", "#059669", "#d97706", "#475569", "#db2777"];
+
 interface Props {
   agent: AgentRow | null;
   open: boolean;
@@ -39,6 +42,9 @@ export function AgentEditDrawer({
   const versionQuery = useAgentVersion(agent?.agentId ?? null, null);
 
   const [name, setName] = useState("");
+  const [avatar, setAvatar] = useState("");
+  const [color, setColor] = useState("");
+  const [tagline, setTagline] = useState("");
   const [description, setDescription] = useState("");
   const [model, setModel] = useState("");
   const [prompt, setPrompt] = useState("");
@@ -59,11 +65,17 @@ export function AgentEditDrawer({
     if (!agent) return;
     const next = {
       name: agent.name,
+      avatar: agent.avatar ?? "",
+      color: agent.color ?? "",
+      tagline: agent.tagline ?? "",
       description: agent.description ?? "",
       model: agent.draftModel || agent.model || "",
       prompt: agent.draftSystemPrompt ?? agent.systemPrompt,
     };
     setName(next.name);
+    setAvatar(next.avatar);
+    setColor(next.color);
+    setTagline(next.tagline);
     setDescription(next.description);
     setModel(next.model);
     setPrompt(next.prompt);
@@ -97,7 +109,9 @@ export function AgentEditDrawer({
     }
   }, [filesQuery.data, activeFile, fileDraft, fileBaseline]);
 
-  const draft = JSON.stringify({ name, description, model, prompt });
+  const draft = JSON.stringify({
+    name, avatar, color, tagline, description, model, prompt,
+  });
   const fileDirty = activeFile !== null && fileDraft !== fileBaseline;
   const dirty = (baseline !== "" && draft !== baseline) || fileDirty;
 
@@ -116,7 +130,10 @@ export function AgentEditDrawer({
     try {
       await update.mutateAsync({
         agentId: agent.agentId,
-        body: { name, description, model, systemPrompt: prompt },
+        body: {
+          name, avatar, color, tagline, description, model,
+          systemPrompt: prompt,
+        },
       });
       setBaseline(draft);
       onNotice(`已保存 ${name} 草稿`);
@@ -213,6 +230,71 @@ export function AgentEditDrawer({
               {agent.status === "published" ? `已发布 v${agent.version}` : "草稿"}
             </span>
           </div>
+
+          <div className={styles.field}>
+            <span>头像</span>
+            <div className={styles.avatarPicker}>
+              <button
+                type="button"
+                className={`${styles.avatarOption} ${avatar === "" ? styles.avatarOptionOn : ""}`}
+                data-testid="agent-avatar-option"
+                data-avatar="initial"
+                onClick={() => setAvatar("")}
+              >
+                {name.slice(0, 1).toUpperCase() || "A"}
+              </button>
+              {AVATARS.map((item) => (
+                <button
+                  key={item}
+                  type="button"
+                  className={`${styles.avatarOption} ${avatar === item ? styles.avatarOptionOn : ""}`}
+                  data-testid="agent-avatar-option"
+                  data-avatar={item}
+                  onClick={() => setAvatar(item)}
+                >
+                  {item}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className={styles.field}>
+            <span>卡片配色</span>
+            <div className={styles.colorPicker}>
+              <button
+                type="button"
+                className={`${styles.colorOption} ${color === "" ? styles.colorOptionOn : ""}`}
+                data-testid="agent-color-option"
+                data-color="default"
+                title="默认配色"
+                onClick={() => setColor("")}
+              />
+              {COLORS.map((item) => (
+                <button
+                  key={item}
+                  type="button"
+                  className={`${styles.colorOption} ${color === item ? styles.colorOptionOn : ""}`}
+                  data-testid="agent-color-option"
+                  data-color={item}
+                  style={{ background: item }}
+                  title={item}
+                  onClick={() => setColor(item)}
+                />
+              ))}
+            </div>
+          </div>
+
+          <label className={styles.field}>
+            <span>标签语</span>
+            <input
+              data-testid="agent-drawer-tagline"
+              value={tagline}
+              disabled={!canWrite}
+              maxLength={160}
+              placeholder="一句话说明这个专家擅长什么"
+              onChange={(event) => setTagline(event.target.value)}
+            />
+          </label>
 
           {dirty ? (
             <div className={styles.dirtyBar} data-testid="agent-dirty">

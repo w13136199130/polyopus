@@ -840,6 +840,7 @@ export const agents = {
     body: {
       name?: string; description?: string; model?: string;
       systemPrompt?: string; status?: string;
+      avatar?: string; color?: string; tagline?: string;
     },
   ) => apiFetch<AgentRow>(`/agents/${encodeURIComponent(agentId)}`, {
     method: "PATCH", body: JSON.stringify(body),

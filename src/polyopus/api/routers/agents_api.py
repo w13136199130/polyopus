@@ -37,6 +37,9 @@ class AgentPatchBody(BaseModel):
         validation_alias=AliasChoices("systemPrompt", "system_prompt"),
     )
     status: str | None = None
+    avatar: str | None = None
+    color: str | None = None
+    tagline: str | None = None
 
 
 class AgentTestBody(BaseModel):
@@ -101,6 +104,7 @@ def update_agent(
         conn, tenant_id=user.tenant_id, agent_id=agent_id, name=body.name,
         description=body.description, model=body.model,
         system_prompt=body.system_prompt, status=body.status,
+        avatar=body.avatar, color=body.color, tagline=body.tagline,
     )
 
 

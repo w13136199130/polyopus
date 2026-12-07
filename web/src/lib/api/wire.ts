@@ -603,6 +603,9 @@ export interface AgentRow {
   systemPrompt: string;
   draftSystemPrompt?: string;
   draftModel?: string;
+  avatar?: string;
+  color?: string;
+  tagline?: string;
   market?: {
     source?: string;
     slug?: string;

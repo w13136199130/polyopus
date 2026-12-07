@@ -295,6 +295,9 @@ class Agent(BaseModel):
     version: int
     model: str | None = None
     tools: list[str]
+    avatar: str | None = None
+    color: str | None = None
+    tagline: str | None = None
     market: dict[str, Any] | None = None
     createdAt: datetime
     updatedAt: datetime
@@ -327,7 +330,11 @@ class AgentPatch(BaseModel):
     name: str | None = None
     description: str | None = None
     model: str | None = None
+    systemPrompt: str | None = None
     status: Literal["draft", "published", "disabled"] | None = None
+    avatar: str | None = None
+    color: str | None = None
+    tagline: str | None = None
 
 class AgentTestRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")

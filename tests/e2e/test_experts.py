@@ -103,3 +103,30 @@ def test_deleted_agent_name_can_be_reused(client: TestClient) -> None:
     assert client.delete(f"/api/v1/agents/{agent_id}").status_code == 200
     again = client.post("/api/v1/agents", json={"name": "可复用名称"})
     assert again.status_code == 201, again.text
+
+
+def test_agent_profile_fields_round_trip(client: TestClient) -> None:
+    created = client.post("/api/v1/agents", json={"name": "资料专家"})
+    assert created.status_code == 201, created.text
+    agent_id = created.json()["agentId"]
+    updated = client.patch(f"/api/v1/agents/{agent_id}", json={
+        "avatar": "🧠",
+        "color": "#7c3aed",
+        "tagline": "一句话说明",
+    })
+    assert updated.status_code == 200, updated.text
+    row = updated.json()
+    assert row["avatar"] == "🧠"
+    assert row["color"] == "#7c3aed"
+    assert row["tagline"] == "一句话说明"
+
+    cleared = client.patch(f"/api/v1/agents/{agent_id}", json={
+        "avatar": "", "color": "", "tagline": "",
+    })
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json()["avatar"] == ""
+    assert cleared.json()["color"] == ""
+    assert cleared.json()["tagline"] == ""
+
+    invalid = client.patch(f"/api/v1/agents/{agent_id}", json={"color": "red"})
+    assert invalid.status_code == 400

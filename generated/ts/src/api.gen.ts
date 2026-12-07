@@ -280,6 +280,9 @@ export interface Agent {
   version: number;
   model?: string;
   tools: string[];
+  avatar?: string;
+  color?: string;
+  tagline?: string;
   market?: Record<string, unknown>;
   createdAt: string;
   updatedAt: string;
@@ -312,7 +315,11 @@ export interface AgentPatch {
   name?: string;
   description?: string;
   model?: string;
+  systemPrompt?: string;
   status?: "draft" | "published" | "disabled";
+  avatar?: string;
+  color?: string;
+  tagline?: string;
 }
 
 export interface AgentTestRequest {

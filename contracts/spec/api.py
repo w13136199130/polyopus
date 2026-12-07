@@ -180,6 +180,8 @@ MODELS: tuple[Model, ...] = (
         f("id", "ref:ag"), f("name", "str"), f("description", "str", required=False),
         f("status", "enum:draft|published|disabled"), f("version", "int"),
         f("model", "str", required=False), f("tools", "arr:str"),
+        f("avatar", "str", required=False), f("color", "str", required=False),
+        f("tagline", "str", required=False),
         f("market", "json", required=False),
         f("createdAt", "ts"), f("updatedAt", "ts"),
     )),
@@ -199,7 +201,11 @@ MODELS: tuple[Model, ...] = (
     Model("AgentPatch", (
         f("name", "str", required=False), f("description", "str", required=False),
         f("model", "str", required=False),
+        f("systemPrompt", "str", required=False),
         f("status", "enum:draft|published|disabled", required=False),
+        f("avatar", "str", required=False),
+        f("color", "str", required=False),
+        f("tagline", "str", required=False),
     )),
     Model("AgentTestRequest", (f("message", "str"),)),
     Model("AgentFile", (

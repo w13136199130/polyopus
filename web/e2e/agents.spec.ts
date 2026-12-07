@@ -308,3 +308,27 @@ test("agents: card menu opens management and info drawers", async ({ page }) => 
   await expect(plugins.getByRole("link", { name: "打开插件管理" })).toBeVisible();
   await page.keyboard.press("Escape");
 });
+
+test("agents: avatar, color and tagline save to the card", async ({ page }) => {
+  await login(page);
+  await page.goto("/agents");
+  const name = `资料专家 ${Date.now()}`;
+  await page.getByTestId("agent-new").click();
+  await page.getByTestId("agent-name").fill(name);
+  await page.getByTestId("agent-create").click();
+  const card = page.getByTestId("agent-row").filter({ hasText: name });
+  await expect(card).toBeVisible();
+
+  await card.getByTestId("agent-open").click();
+  const drawer = page.getByRole("dialog", { name: new RegExp(`编辑专家 · ${name}`) });
+  await drawer.locator('[data-testid="agent-avatar-option"][data-avatar="🧠"]').click();
+  await drawer.locator('[data-testid="agent-color-option"][data-color="#7c3aed"]').click();
+  await drawer.getByTestId("agent-drawer-tagline").fill("一句话标签");
+  await drawer.getByTestId("agent-save-draft").click();
+  await expect(page.getByText(`已保存 ${name} 草稿`)).toBeVisible();
+  await page.getByRole("dialog", { name: new RegExp(`编辑专家 · ${name}`) })
+    .getByRole("button", { name: "关闭" }).click();
+
+  await expect(card).toContainText("🧠");
+  await expect(card).toContainText("一句话标签");
+});

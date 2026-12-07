@@ -85,7 +85,7 @@ export function AgentCard({
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const published = agent.status === "published";
-  const accent = accentFor(agent.agentId);
+  const accent = agent.color || accentFor(agent.agentId);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -111,7 +111,9 @@ export function AgentCard({
     >
       <span className={styles.accent} aria-hidden="true" />
       <div className={styles.head}>
-        <span className={styles.avatar}>{agent.name.slice(0, 1).toUpperCase()}</span>
+        <span className={styles.avatar}>
+          {agent.avatar || agent.name.slice(0, 1).toUpperCase()}
+        </span>
         <div className={styles.identity}>
           <b className={styles.name} title={agent.name}>{agent.name}</b>
           <span className={styles.id} title={agent.agentId}>Agent ID · {agent.agentId}</span>
@@ -122,6 +124,9 @@ export function AgentCard({
             >
               {statusLabel(agent)}
             </StatusTag>
+            {agent.tagline ? (
+              <span className={styles.model}>{agent.tagline}</span>
+            ) : null}
             <span className={styles.model}>{agent.model || "默认模型"}</span>
             {agent.market?.source === "expert-market" ? (
               <span className={styles.model}>专家市场</span>
