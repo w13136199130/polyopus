@@ -383,10 +383,16 @@ def install_market_entry(
         )
     if agent_id:
         try:
-            existing = service.read_bindings(
-                conn, tenant_id=user.tenant_id, agent_id=agent_id,
-                workspace_root=settings.workspace_dir,
+            library = service.all_skills(
+                settings.workspace_dir, tenant_id=user.tenant_id,
             )
+            existing = [
+                skill_id for skill_id in service.read_bindings(
+                    conn, tenant_id=user.tenant_id, agent_id=agent_id,
+                    workspace_root=settings.workspace_dir,
+                )
+                if skill_id in library
+            ]
             added = [
                 str(skill["skillId"])
                 for skill in service.list_skills(
