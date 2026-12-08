@@ -20,6 +20,7 @@ const baseProps: ComposerProps = {
   connectors: [],
   connectorIds: [],
   onToggleConnector: () => undefined,
+  experts: [],
   subagents: [],
   subagentIds: [],
   onToggleSubagent: () => undefined,

@@ -20,6 +20,7 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { Button, Dialog, Drawer, ErrorState, PageLoading, StreamConnectingIndicator } from "@/components/ui";
 import { useCan } from "@/lib/auth/permissions";
 import { useAgents } from "@/features/agents/api";
+import { useSubagents } from "@/features/subagents/api";
 import { useAdminSettings } from "@/features/settings/api";
 import { useCreateTicket } from "@/features/tasks/api";
 import { useTeams } from "@/features/teams/api";
@@ -802,6 +803,9 @@ export function ChatPage() {
       agent.status === "published"
       && agent.agentId !== activeThread?.agentId,
   );
+  const subagentOwnerId = activeThread?.agentId ?? (draftAgent || null);
+  const subagentsQuery = useSubagents(subagentOwnerId);
+  const expertSubagents = subagentsQuery.data?.items ?? [];
 
   return (
     <div className={styles.root} ref={rootRef}>
@@ -1012,7 +1016,8 @@ export function ChatPage() {
               connectors={connectorsQuery.data?.items ?? []}
               connectorIds={connectorIds}
               onToggleConnector={(id) => toggleIn("connectorIds", id)}
-              subagents={publishedAgents}
+              experts={publishedAgents}
+              subagents={expertSubagents}
               subagentIds={subagentIds}
               onToggleSubagent={(id) => toggleIn("subagentIds", id)}
               approvalPolicy={approvalPolicy}

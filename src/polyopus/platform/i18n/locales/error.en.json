@@ -120,6 +120,8 @@
   "error.STEER_REJECTED": "Steer rejected",
   "error.STORAGE_BACKEND_NAME_TAKEN": "Storage backend name taken",
   "error.STORAGE_BACKEND_REFERENCED": "Storage backend referenced",
+  "error.STORAGE_BACKEND_UNAVAILABLE": "Storage backend unavailable",
+  "error.STORAGE_IO_FAILED": "Storage io failed",
   "error.STORAGE_PROBE_FAILED": "Storage probe failed",
   "error.TEAM_MEMBER_BUSY": "Team member busy",
   "error.TENANT_MISMATCH": "Tenant mismatch",

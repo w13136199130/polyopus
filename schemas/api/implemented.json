@@ -1,5 +1,5 @@
 {
-  "count": 220,
+  "count": 232,
   "ops": [
     {
       "method": "DELETE",
@@ -8,6 +8,10 @@
     {
       "method": "DELETE",
       "path": "/api/v1/admin/providers/{provider_id}"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/admin/storage/backends/{backend_id}"
     },
     {
       "method": "DELETE",
@@ -20,6 +24,10 @@
     {
       "method": "DELETE",
       "path": "/api/v1/agents/{agent_id}/files/{name}"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/agents/{agent_id}/subagents/{subagent_id}"
     },
     {
       "method": "DELETE",
@@ -163,11 +171,19 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/admin/storage/backends"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/agents"
     },
     {
       "method": "GET",
       "path": "/api/v1/agents/{agent_id}"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/agents/{agent_id}/channels"
     },
     {
       "method": "GET",
@@ -367,6 +383,14 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/storage/backends"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/subagent-catalog"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/teams"
     },
     {
@@ -451,7 +475,15 @@
     },
     {
       "method": "PATCH",
+      "path": "/api/v1/admin/storage/backends/{backend_id}"
+    },
+    {
+      "method": "PATCH",
       "path": "/api/v1/agents/{agent_id}"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/agents/{agent_id}/subagents/{subagent_id}"
     },
     {
       "method": "PATCH",
@@ -547,6 +579,14 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/admin/storage/backends"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/admin/storage/backends/{backend_id}/probe"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/agents"
     },
     {
@@ -560,6 +600,14 @@
     {
       "method": "POST",
       "path": "/api/v1/agents/{agent_id}/rollback"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/agents/{agent_id}/subagents"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/agents/{agent_id}/subagents/install"
     },
     {
       "method": "POST",
@@ -855,15 +903,15 @@
     },
     {
       "method": "PUT",
+      "path": "/api/v1/agents/{agent_id}/channels"
+    },
+    {
+      "method": "PUT",
       "path": "/api/v1/agents/{agent_id}/files/{name}"
     },
     {
       "method": "PUT",
       "path": "/api/v1/agents/{agent_id}/skills"
-    },
-    {
-      "method": "PUT",
-      "path": "/api/v1/agents/{agent_id}/subagents"
     },
     {
       "method": "PUT",

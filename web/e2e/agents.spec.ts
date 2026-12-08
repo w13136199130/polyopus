@@ -1,3 +1,5 @@
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 
 const PASSWORD = "chat-e2e";
@@ -296,15 +298,13 @@ test("agents: card menu opens management and info drawers", async ({ page }) => 
 
   await card.getByTestId("agent-more").click();
   await page.getByTestId("agent-manage-tools").click();
-  const tools = page.getByRole("dialog", { name: new RegExp(`工具 · ${name}`) });
+  const tools = page.getByRole("dialog", { name: "工具", exact: true });
   await expect(tools.getByTestId("agent-tool-toggle").first()).toBeVisible();
   await page.keyboard.press("Escape");
 
   await card.getByTestId("agent-more").click();
   await page.getByTestId("agent-manage-plugins").click();
-  const plugins = page.getByRole("dialog", {
-    name: new RegExp(`插件 · ${name}`),
-  });
+  const plugins = page.getByRole("dialog", { name: "插件", exact: true });
   await expect(plugins.getByRole("link", { name: "打开插件管理" })).toBeVisible();
   await page.keyboard.press("Escape");
 });
@@ -340,4 +340,103 @@ test("agents: avatar, color and tagline save to the card", async ({ page }) => {
 
   await expect(card.locator("img")).toBeVisible();
   await expect(card).toContainText("一句话标签");
+});
+
+test("agents: bind an expert to a local storage backend", async ({ page }) => {
+  await login(page);
+  const stamp = Date.now();
+  const backendName = `E2E 存储 ${stamp}`;
+  const root = join(tmpdir(), "polyopus-e2e-agent-storage", String(stamp));
+  const createdBackend = await page.request.post(
+    "/api/v1/admin/storage/backends",
+    {
+      data: {
+        name: backendName,
+        kind: "local",
+        config: { rootDir: root },
+      },
+    },
+  );
+  expect(createdBackend.status()).toBe(201);
+  const backend = await createdBackend.json();
+
+  await page.goto("/agents");
+  const name = `存储专家 ${stamp}`;
+  await page.getByTestId("agent-new").click();
+  await page.getByTestId("agent-name").fill(name);
+  await page.getByTestId("agent-create").click();
+  const card = page.getByTestId("agent-row").filter({ hasText: name });
+  await expect(card).toBeVisible();
+
+  await card.getByTestId("agent-open").click();
+  const drawer = page.getByRole("dialog", { name: new RegExp(`编辑专家 · ${name}`) });
+  const drawerBody = drawer.locator('div[class*="drawerBody"]');
+  await expect.poll(async () => drawerBody.evaluate(
+    (el) => (el as HTMLElement).scrollWidth - (el as HTMLElement).clientWidth,
+  )).toBe(0);
+  await drawer.getByTestId("agent-storage-backend").scrollIntoViewIfNeeded();
+  await drawer.getByTestId("agent-storage-backend").selectOption(backend.backendId);
+  await expect(drawer.getByText(/只影响此后新写入的文件/)).toBeVisible();
+  await drawer.getByTestId("agent-save-draft").click();
+  await expect(page.getByText(`已保存 ${name} 草稿`)).toBeVisible();
+  await drawer.getByRole("button", { name: "关闭" }).click();
+
+  await card.getByTestId("agent-open").click();
+  const reopened = page.getByRole("dialog", { name: new RegExp(`编辑专家 · ${name}`) });
+  await expect(reopened.getByTestId("agent-storage-backend"))
+    .toHaveValue(backend.backendId);
+  await expect(reopened.getByTestId("agent-storage-root")).toContainText(root);
+
+  const agents = await page.request.get(`/api/v1/agents?q=${encodeURIComponent(name)}`);
+  const agentId = (await agents.json()).items[0].agentId as string;
+  await reopened.getByRole("button", { name: "关闭" }).click();
+  await page.request.patch(`/api/v1/agents/${agentId}`, {
+    data: { storageBackendId: "" },
+  });
+  await page.request.delete(`/api/v1/agents/${agentId}`);
+  await page.request.delete(`/api/v1/admin/storage/backends/${backend.backendId}`);
+});
+
+test("agents: workspace opens in a modal, not a route jump", async ({ page }) => {
+  await login(page);
+  await page.goto("/agents");
+  const name = `工作区专家 ${Date.now()}`;
+  await page.getByTestId("agent-new").click();
+  await page.getByTestId("agent-name").fill(name);
+  await page.getByTestId("agent-create").click();
+  const card = page.getByTestId("agent-row").filter({ hasText: name });
+  await expect(card).toBeVisible();
+
+  await card.getByTestId("agent-workspace").click();
+  const dialog = page.getByRole("dialog", { name: "工作区", exact: true });
+  await expect(dialog).toBeVisible();
+  await expect(page).toHaveURL(/\/agents/);
+  await expect(dialog.getByTestId("workspace-side-pane")).toHaveCount(0);
+  await dialog.getByRole("button", { name: "关闭" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page).toHaveURL(/\/agents/);
+});
+
+test("agents: MBTI, memory and channels open as module dialogs", async ({ page }) => {
+  await login(page);
+  await page.goto("/agents");
+  const name = `模块专家 ${Date.now()}`;
+  await page.getByTestId("agent-new").click();
+  await page.getByTestId("agent-name").fill(name);
+  await page.getByTestId("agent-create").click();
+  const card = page.getByTestId("agent-row").filter({ hasText: name });
+  await expect(card).toBeVisible();
+
+  for (const [menu, title] of [
+    ["agent-manage-mbti", "MBTI 人格选择"],
+    ["agent-manage-memory", "记忆"],
+    ["agent-manage-channels", "通道"],
+  ] as const) {
+    await card.getByTestId("agent-more").click();
+    await page.getByTestId(menu).click();
+    const dialog = page.getByRole("dialog", { name: title, exact: true });
+    await expect(dialog).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+  }
 });

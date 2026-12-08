@@ -14,6 +14,7 @@ import {
   useTestAgent,
   useUpdateAgent,
 } from "@/features/agents/api";
+import { useStorageOptions } from "@/features/admin/api";
 import styles from "./AgentsPage.module.css";
 
 const AVATARS = ["🤖", "🧑‍💻", "🧠", "🛠️", "📣", "🔎", "📚", "🎨", "📊", "🧩"];
@@ -40,12 +41,14 @@ export function AgentEditDrawer({
   const versionsQuery = useAgentVersions(agent?.agentId ?? null);
   const rollback = useRollbackAgent(agent?.agentId ?? "");
   const versionQuery = useAgentVersion(agent?.agentId ?? null, null);
+  const storageOptions = useStorageOptions();
 
   const [name, setName] = useState("");
   const [avatar, setAvatar] = useState("");
   const [color, setColor] = useState("");
   const [tagline, setTagline] = useState("");
   const [visibility, setVisibility] = useState<"private" | "all">("private");
+  const [storageBackendId, setStorageBackendId] = useState("");
   const [description, setDescription] = useState("");
   const [model, setModel] = useState("");
   const [prompt, setPrompt] = useState("");
@@ -70,6 +73,7 @@ export function AgentEditDrawer({
       color: agent.color ?? "",
       tagline: agent.tagline ?? "",
       visibility: agent.visibility ?? "private",
+      storageBackendId: agent.storageBackendId ?? "",
       description: agent.description ?? "",
       model: agent.draftModel || agent.model || "",
       prompt: agent.draftSystemPrompt ?? agent.systemPrompt,
@@ -79,6 +83,7 @@ export function AgentEditDrawer({
     setColor(next.color);
     setTagline(next.tagline);
     setVisibility(next.visibility);
+    setStorageBackendId(next.storageBackendId);
     setDescription(next.description);
     setModel(next.model);
     setPrompt(next.prompt);
@@ -113,7 +118,8 @@ export function AgentEditDrawer({
   }, [filesQuery.data, activeFile, fileDraft, fileBaseline]);
 
   const draft = JSON.stringify({
-    name, avatar, color, tagline, visibility, description, model, prompt,
+    name, avatar, color, tagline, visibility, storageBackendId,
+    description, model, prompt,
   });
   const fileDirty = activeFile !== null && fileDraft !== fileBaseline;
   const dirty = (baseline !== "" && draft !== baseline) || fileDirty;
@@ -149,8 +155,8 @@ export function AgentEditDrawer({
       await update.mutateAsync({
         agentId: agent.agentId,
         body: {
-          name, avatar, color, tagline, visibility, description, model,
-          systemPrompt: prompt,
+          name, avatar, color, tagline, visibility, storageBackendId,
+          description, model, systemPrompt: prompt,
         },
       });
       setBaseline(draft);
@@ -417,21 +423,61 @@ export function AgentEditDrawer({
             </small>
           </div>
 
-          <div className={styles.storageGrid}>
-            <div className={styles.field}>
+          <div className={`${styles.storageGrid} ${styles.storageFields}`}>
+            <label className={styles.field}>
               <span>存储后端</span>
-              <div className={styles.readonlyField}>{agent.storageBackend || "本地完整环境"}</div>
-            </div>
+              <select
+                data-testid="agent-storage-backend"
+                value={storageBackendId}
+                disabled={!canWrite}
+                onChange={(event) => setStorageBackendId(event.target.value)}
+              >
+                <option value="">跟随实例默认</option>
+                {storageBackendId
+                  && !(storageOptions.data?.items ?? []).some(
+                    (item) => item.backendId === storageBackendId,
+                  ) ? (
+                    <option value={storageBackendId}>
+                      {agent.storageBackend || storageBackendId}
+                    </option>
+                  ) : null}
+                {(storageOptions.data?.items ?? []).map((item) => (
+                  <option
+                    key={item.backendId}
+                    value={item.backendId}
+                    disabled={item.status !== "active"}
+                  >
+                    {item.name} · {item.kind === "s3" ? "S3 兼容" : "本地目录"}
+                    {item.status !== "active" ? "（不可用）" : ""}
+                  </option>
+                ))}
+              </select>
+            </label>
             <div className={styles.field}>
               <span>存储根目录</span>
-              <div className={styles.readonlyField} title={agent.storageRoot}>{agent.storageRoot || "—"}</div>
+              <div
+                className={styles.readonlyField}
+                data-testid="agent-storage-root"
+                title={agent.storageRoot}
+              >
+                {agent.storageRoot || "—"}
+              </div>
             </div>
             <div className={styles.field}>
               <span>工作区目录</span>
-              <div className={styles.readonlyField} title={agent.workspaceDir}>{agent.workspaceDir || "—"}</div>
+              <div
+                className={styles.readonlyField}
+                data-testid="agent-storage-workspace"
+                title={agent.workspaceDir}
+              >
+                {agent.workspaceDir || "—"}
+              </div>
             </div>
           </div>
-          <small className={styles.fieldHint}>存储后端与目录由当前实例统一管理，暂不支持按专家修改。</small>
+          <small className={styles.fieldHint}>
+            切换存储后端只影响此后新写入的文件；已有文件仍留在原后端，不会自动迁移。
+            专家配置与发布快照始终保存在实例工作区。
+          </small>
 
           <button
             type="button"

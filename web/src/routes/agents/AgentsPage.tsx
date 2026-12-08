@@ -5,7 +5,7 @@
  */
 
 import { useEffect, useMemo, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router";
+import { useSearchParams } from "react-router";
 import {
   Button,
   Chip,
@@ -39,6 +39,7 @@ import {
   AgentManageDrawers,
   type AgentManagePanel,
 } from "./manage/AgentManageDrawers";
+import { AgentWorkspaceDialog } from "./manage/AgentWorkspaceDialog";
 import styles from "./AgentsPage.module.css";
 
 type Tab = "mine" | "team" | "discover";
@@ -58,11 +59,11 @@ export function AgentsPage() {
   const installExpert = useInstallExpertMarket();
   const uninstallExpert = useUninstallExpertMarket();
   const [params, setParams] = useSearchParams();
-  const navigate = useNavigate();
   const [manageTarget, setManageTarget] = useState<{
     agent: AgentRow;
     panel: AgentManagePanel;
   } | null>(null);
+  const [workspaceTarget, setWorkspaceTarget] = useState<AgentRow | null>(null);
 
   const tabParam = params.get("tab");
   const tab: Tab = tabParam === "team" || tabParam === "discover" ? tabParam : "mine";
@@ -354,7 +355,7 @@ export function AgentsPage() {
                     onTest={() => openAgent(agent.agentId, "test")}
                     onPublish={() => setPendingPublish(agent)}
                     onDelete={() => setPendingDelete(agent)}
-                    onWorkspace={() => navigate(`/workspace?scope=agent:${agent.agentId}`)}
+                    onWorkspace={() => setWorkspaceTarget(agent)}
                     onRefresh={() => void query.refetch()}
                     onToggle={(next) => void toggleAgent(agent, next)}
                     onManage={(panel) => setManageTarget({ agent, panel })}
@@ -536,6 +537,11 @@ export function AgentsPage() {
         onClose={() => setManageTarget(null)}
         onNotice={(message) => showNotice(message)}
         onError={(message) => showNotice(message, "error")}
+      />
+
+      <AgentWorkspaceDialog
+        agent={workspaceTarget}
+        onClose={() => setWorkspaceTarget(null)}
       />
 
       <Toast

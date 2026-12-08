@@ -94,6 +94,7 @@ export function AdminPage() {
   const [createUserSignal, setCreateUserSignal] = useState(0);
   const [inviteSignal, setInviteSignal] = useState(0);
   const [providerSignal, setProviderSignal] = useState(0);
+  const [storageSignal, setStorageSignal] = useState(0);
   const [securityEditorSignal, setSecurityEditorSignal] = useState(0);
 
   const meta = tab === "security" && !canAdmin
@@ -135,8 +136,12 @@ export function AdminPage() {
     );
   } else if (tab === "storage") {
     actions = (
-      <Button size="sm" disabled title="远端存储后端随 v1.1 接入">
-        ＋ 添加存储后端 · v1.1
+      <Button
+        size="sm"
+        data-testid="storage-backend-new"
+        onClick={() => setStorageSignal((value) => value + 1)}
+      >
+        ＋ 添加存储后端
       </Button>
     );
   } else if (tab === "security" && canAdmin) {
@@ -192,7 +197,11 @@ export function AdminPage() {
           />
         ) : null}
         {tab === "storage" ? (
-          <AdminStorageTab onNotice={setNotice} onError={setError} />
+          <AdminStorageTab
+            onNotice={setNotice}
+            onError={setError}
+            createSignal={storageSignal}
+          />
         ) : null}
         {tab === "plugins" ? (
           <AdminPluginsTab

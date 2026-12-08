@@ -5,13 +5,18 @@ import { memories } from "@/lib/api/endpoints";
 import type { MemoryAtom } from "@/lib/api/wire";
 
 export const memoryKeys = {
-  list: (filters: { kind?: string; status?: string; source?: string }) =>
-    ["memories", filters.kind ?? "", filters.status ?? "", filters.source ?? ""] as const,
+  list: (filters: {
+    kind?: string; status?: string; source?: string; agentId?: string;
+  }) =>
+    ["memories", filters.kind ?? "", filters.status ?? "",
+     filters.source ?? "", filters.agentId ?? ""] as const,
   pause: ["memories", "pause"] as const,
   search: (query: string) => ["memories", "search", query] as const,
 };
 
-export function useMemories(filters: { kind?: string; status?: string; source?: string }) {
+export function useMemories(filters: {
+  kind?: string; status?: string; source?: string; agentId?: string;
+}) {
   return useQuery({
     queryKey: memoryKeys.list(filters),
     queryFn: () => memories.list({ ...filters, limit: 100 }),
@@ -37,7 +42,7 @@ export function useCreateMemory() {
   return useMutation({
     mutationFn: (body: {
       kind: string; text: string; confidence?: number;
-      evidence?: Record<string, unknown>;
+      evidence?: Record<string, unknown>; agentId?: string;
     }) => memories.create(body),
     onSuccess: () => void client.invalidateQueries({ queryKey: ["memories"] }),
   });

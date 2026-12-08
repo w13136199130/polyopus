@@ -74,13 +74,19 @@ function ReadonlyField({
 }
 
 function SkillCard({
-  skill, builtin, onOpen, onToggle, onDelete,
+  skill, builtin, onOpen, onToggle, onDelete, deleteLabel, selectable, selected,
+  onSelect,
 }: {
   skill: Skill;
   builtin: boolean;
   onOpen: () => void;
   onToggle: (enabled: boolean) => void;
   onDelete?: () => void;
+  /** "移除" for assembly drafts, "卸载" for this expert's installed list. */
+  deleteLabel?: string;
+  selectable?: boolean;
+  selected?: boolean;
+  onSelect?: (selected: boolean) => void;
 }) {
   const enabled = skill.enabled !== false;
   return (
@@ -95,6 +101,20 @@ function SkillCard({
       }}
     >
       <div className={styles.skillCardHead}>
+        {selectable ? (
+          <label
+            className={styles.skillSelect}
+            onClick={(event) => event.stopPropagation()}
+          >
+            <input
+              type="checkbox"
+              data-testid="agent-skill-check"
+              aria-label={skillDisplayName(skill)}
+              checked={Boolean(selected)}
+              onChange={(event) => onSelect?.(event.target.checked)}
+            />
+          </label>
+        ) : null}
         <SkillIcon name={skillDisplayName(skill)} emoji={skill.emoji} size={38} />
         <div className={styles.skillCardTitle}>
           <b>{skillDisplayName(skill)}</b>
@@ -103,6 +123,9 @@ function SkillCard({
             <StatusTag tone={enabled ? "green" : "neutral"}>
               {enabled ? "已启用" : "已停用"}
             </StatusTag>
+            {selectable && selected ? (
+              <StatusTag tone="blue">已装配</StatusTag>
+            ) : null}
           </div>
         </div>
       </div>
@@ -143,7 +166,7 @@ function SkillCard({
               onDelete();
             }}
           >
-            卸载
+            {deleteLabel ?? (selectable ? "移除" : "卸载")}
           </Button>
         ) : null}
       </div>
@@ -151,7 +174,20 @@ function SkillCard({
   );
 }
 
-export function SkillsPanel() {
+export function SkillsPanel({
+  expertId, embedded = false, hideExpertBar = false, catalogBindings = true,
+}: {
+  /** When provided, the panel manages assembly for this expert. */
+  expertId?: string;
+  /** Embedded in the expert card ⋯ modal: no expert chips, no page links. */
+  embedded?: boolean;
+  /** The parent page owns a shared expert selector. */
+  hideExpertBar?: boolean;
+  /** Show the whole library with checkboxes; off = only this expert's bindings. */
+  catalogBindings?: boolean;
+} = {}) {
+  const manageBindings = Boolean(expertId);
+  const draftBindingsMode = manageBindings && catalogBindings;
   const catalogQuery = useSkillCatalog();
   const packsQuery = useSkillPacks();
   const installMutation = useInstallMarketEntry();
@@ -162,18 +198,31 @@ export function SkillsPanel() {
     () => agentsQuery.data?.items ?? [],
     [agentsQuery.data],
   );
-  const [selectedExpertId, setSelectedExpertId] = useState<string | null>(null);
+  const [selectedExpertId, setSelectedExpertId] = useState<string | null>(
+    expertId ?? null,
+  );
   useEffect(() => {
+    if (expertId) {
+      setSelectedExpertId(expertId);
+      return;
+    }
     if (agents.length === 0) return;
     if (!selectedExpertId || !agents.some((agent) => agent.agentId === selectedExpertId)) {
       setSelectedExpertId(agents[0].agentId);
     }
-  }, [agents, selectedExpertId]);
+  }, [agents, selectedExpertId, expertId]);
   const selectedExpert = agents.find(
     (agent) => agent.agentId === selectedExpertId,
   ) ?? null;
   const agentSkillsQuery = useAgentSkills(selectedExpertId);
   const setAgentSkills = useSetAgentSkills(selectedExpertId ?? "");
+  const [draftBindings, setDraftBindings] = useState<string[]>([]);
+  useEffect(() => {
+    if (!manageBindings) return;
+    setDraftBindings(
+      (agentSkillsQuery.data?.items ?? []).map((item) => item.skillId),
+    );
+  }, [manageBindings, agentSkillsQuery.data]);
   const [sub, setSub] = useState<SkillSub>("installed");
   const [marketCategory, setMarketCategory] =
     useState<MarketCategory>("recommended");
@@ -212,7 +261,50 @@ export function SkillsPanel() {
     });
   }
 
+  function toggleBinding(skillId: string, selected: boolean) {
+    if (draftBindingsMode) {
+      setDraftBindings((current) => (
+        selected
+          ? [...current, skillId]
+          : current.filter((id) => id !== skillId)
+      ));
+      return;
+    }
+    if (!selectedExpertId) return;
+    const current = (agentSkillsQuery.data?.items ?? []).map((item) => item.skillId);
+    const next = selected
+      ? [...current.filter((id) => id !== skillId), skillId]
+      : current.filter((id) => id !== skillId);
+    setAgentSkills.mutate(next, {
+      onError: (cause) => setNotice({
+        message: cause instanceof Error ? `操作失败：${cause.message}` : "操作失败",
+        tone: "error",
+      }),
+    });
+  }
+
+  async function saveBindings() {
+    if (!manageBindings) return;
+    try {
+      await setAgentSkills.mutateAsync(draftBindings);
+      setNotice({
+        message: `已保存技能装配（${draftBindings.length} 个）`,
+        tone: "success",
+      });
+    } catch (cause) {
+      setNotice({
+        message: cause instanceof Error ? `保存失败：${cause.message}` : "保存失败",
+        tone: "error",
+      });
+    }
+  }
+
   function uninstallSkill(skill: Skill) {
+    if (draftBindingsMode) {
+      setDraftBindings((current) => current.filter((id) => id !== skill.skillId));
+      setUninstallTarget(null);
+      return;
+    }
     if (selectedExpertId) {
       const remaining = (agentSkillsQuery.data?.items ?? [])
         .map((item) => item.skillId)
@@ -256,11 +348,16 @@ export function SkillsPanel() {
     ),
     [agentSkillsQuery.data],
   );
+  const draftBindingSet = useMemo(
+    () => new Set(draftBindings),
+    [draftBindings],
+  );
   const installedSkills = useMemo(
-    () => skills.filter(
-      (skill) => !skill.builtin && boundSkillIds.has(skill.skillId),
-    ),
-    [skills, boundSkillIds],
+    () => skills.filter((skill) => (
+      !skill.builtin
+      && (draftBindingsMode || boundSkillIds.has(skill.skillId))
+    )),
+    [skills, boundSkillIds, draftBindingsMode],
   );
   const builtinSkills = useMemo(
     () => skills.filter((skill) => skill.builtin),
@@ -308,6 +405,26 @@ export function SkillsPanel() {
         render: (skill) => skillDisplayDescription(skill) || "暂无描述",
       },
     ];
+    if (draftBindingsMode && !builtin) {
+      columns.unshift({
+        key: "select",
+        header: "",
+        width: "42px",
+        render: (skill) => (
+          <input
+            type="checkbox"
+            data-testid="agent-skill-check"
+            aria-label={skillDisplayName(skill)}
+            checked={draftBindingSet.has(skill.skillId)}
+            onChange={(event) => setDraftBindings((current) => (
+              event.target.checked
+                ? [...current, skill.skillId]
+                : current.filter((id) => id !== skill.skillId)
+            ))}
+          />
+        ),
+      });
+    }
     columns.push({
       key: "status",
       header: "状态",
@@ -459,28 +576,30 @@ export function SkillsPanel() {
 
   return (
     <div className={styles.panel}>
-      <div className={styles.skillsExpertBar} data-testid="skills-expert-bar">
-        <span className={styles.skillsExpertLabel}>专家</span>
-        {agentsQuery.isLoading ? (
-          <span className={styles.miniMeta}>载入专家…</span>
-        ) : agents.length === 0 ? (
-          <span className={styles.miniMeta}>暂无专家，请先在专家页创建</span>
-        ) : (
-          agents.map((agent) => (
-            <button
-              key={agent.agentId}
-              type="button"
-              className={`${styles.skillsExpertChip} ${
-                agent.agentId === selectedExpertId ? styles.skillsExpertChipOn : ""
-              }`}
-              data-testid={`skills-expert-${agent.agentId}`}
-              onClick={() => setSelectedExpertId(agent.agentId)}
-            >
-              {agent.name}
-            </button>
-          ))
-        )}
-      </div>
+      {!manageBindings && !hideExpertBar ? (
+        <div className={styles.skillsExpertBar} data-testid="skills-expert-bar">
+          <span className={styles.skillsExpertLabel}>专家</span>
+          {agentsQuery.isLoading ? (
+            <span className={styles.miniMeta}>载入专家…</span>
+          ) : agents.length === 0 ? (
+            <span className={styles.miniMeta}>暂无专家，请先在专家页创建</span>
+          ) : (
+            agents.map((agent) => (
+              <button
+                key={agent.agentId}
+                type="button"
+                className={`${styles.skillsExpertChip} ${
+                  agent.agentId === selectedExpertId ? styles.skillsExpertChipOn : ""
+                }`}
+                data-testid={`skills-expert-${agent.agentId}`}
+                onClick={() => setSelectedExpertId(agent.agentId)}
+              >
+                {agent.name}
+              </button>
+            ))
+          )}
+        </div>
+      ) : null}
       <Tabs
         ariaLabel="技能分区"
         size="lg"
@@ -511,8 +630,11 @@ export function SkillsPanel() {
               onChange={(event) => setQuery(event.target.value)}
             />
             <span>
-              共 {installedSkills.length} 个技能 · 已装配到
-              {selectedExpert ? ` ${selectedExpert.name}` : "未选择专家"}
+              {manageBindings
+                ? `共 ${installedSkills.length} 个技能 · 已装配 ${draftBindings.length} 个`
+                : `共 ${installedSkills.length} 个技能 · 已装配到${
+                  selectedExpert ? ` ${selectedExpert.name}` : "未选择专家"
+                }`}
             </span>
             <span className={styles.spacer} />
             <ViewToggle
@@ -533,9 +655,20 @@ export function SkillsPanel() {
                 <path d={icons.refresh} />
               </svg>
             </button>
-            <Link to="/skills">
-              <Button size="sm" variant="outline">管理技能包</Button>
-            </Link>
+            {draftBindingsMode ? (
+              <Button
+                size="sm"
+                data-testid="agent-skills-save"
+                loading={setAgentSkills.isPending}
+                onClick={() => void saveBindings()}
+              >
+                保存装配
+              </Button>
+            ) : !embedded ? (
+              <Link to="/skills">
+                <Button size="sm" variant="outline">管理技能包</Button>
+              </Link>
+            ) : null}
           </div>
           {visibleSkills.length === 0 ? (
             <Empty
@@ -549,6 +682,12 @@ export function SkillsPanel() {
                   key={skill.skillId}
                   skill={skill}
                   builtin={false}
+                  selectable={manageBindings}
+                  deleteLabel={draftBindingsMode ? "移除" : "卸载"}
+                  selected={draftBindingsMode
+                    ? draftBindingSet.has(skill.skillId)
+                    : boundSkillIds.has(skill.skillId)}
+                  onSelect={(selected) => toggleBinding(skill.skillId, selected)}
                   onOpen={() => {
                     setViewingId(skill.skillId);
                     setViewTab("preview");
@@ -680,17 +819,21 @@ export function SkillsPanel() {
           <div className={styles.skillsBar}>
             <span>共 {packs.length} 个技能包</span>
             <span className={styles.spacer} />
-            <Button
-              size="sm"
-              variant="outline"
-              data-testid="personal-skills-market-open"
-              onClick={() => setMarketOpen(true)}
-            >
-              技能市场
-            </Button>
-            <Link to="/skills">
-              <Button size="sm" variant="outline">打开技能库</Button>
-            </Link>
+            {!embedded ? (
+              <>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  data-testid="personal-skills-market-open"
+                  onClick={() => setMarketOpen(true)}
+                >
+                  技能市场
+                </Button>
+                <Link to="/skills">
+                  <Button size="sm" variant="outline">打开技能库</Button>
+                </Link>
+              </>
+            ) : null}
           </div>
           {packs.length === 0 ? (
             <Empty
@@ -730,7 +873,7 @@ export function SkillsPanel() {
         width={720}
         footer={(
           <>
-            {detailQuery.data && !detailQuery.data.builtin ? (
+            {detailQuery.data && !detailQuery.data.builtin && !embedded ? (
               <Link to="/skills">
                 <Button size="sm" variant="outline">打开技能库</Button>
               </Link>
@@ -896,11 +1039,13 @@ export function SkillsPanel() {
         onOpenChange={(open) => {
           if (!open) setUninstallTarget(null);
         }}
-        title="卸载技能"
+        title={draftBindingsMode ? "从装配中移除" : "卸载技能"}
         description={uninstallTarget
-          ? selectedExpert
-            ? `从专家「${selectedExpert.name}」卸载「${uninstallTarget.name}」。`
-            : `从「${uninstallTarget.packName}」中移除「${uninstallTarget.name}」。`
+          ? draftBindingsMode
+            ? `从专家「${selectedExpert?.name ?? ""}」的装配中移除「${uninstallTarget.name}」，保存后生效。`
+            : selectedExpert
+              ? `从专家「${selectedExpert.name}」卸载「${uninstallTarget.name}」。`
+              : `从「${uninstallTarget.packName}」中移除「${uninstallTarget.name}」。`
           : undefined}
         width={420}
         align="top"
@@ -920,15 +1065,17 @@ export function SkillsPanel() {
                 if (uninstallTarget) uninstallSkill(uninstallTarget);
               }}
             >
-              卸载
+              {draftBindingsMode ? "移除" : "卸载"}
             </Button>
           </>
         )}
       >
         <p>
-          {selectedExpert
-            ? "只会从当前专家移除该技能，其他专家的装配不受影响。"
-            : "卸载后该技能会从技能包中删除；已装配它的专家需要重新发布后才会生效。"}
+          {draftBindingsMode
+            ? "只从当前专家的装配中移除，保存装配后生效。"
+            : selectedExpert
+              ? "只会从当前专家移除该技能，其他专家的装配不受影响。"
+              : "卸载后该技能会从技能包中删除；已装配它的专家需要重新发布后才会生效。"}
         </p>
       </Dialog>
     </div>

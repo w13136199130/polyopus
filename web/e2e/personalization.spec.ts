@@ -163,7 +163,7 @@ test("personalization: market install lands in installed with toggle and uninsta
   await page.goto("/personalization");
   await page.getByTestId("personalization-tab-skills").click();
   await page.getByTestId("personal-skills-tab-market").click();
-  await page.getByTestId(`skills-expert-${agent.agentId}`).click();
+  await page.getByTestId(`personalization-expert-${agent.agentId}`).click();
   const marketCard = page.getByTestId("personal-market-card")
     .filter({ hasText: "运维排障包" });
   await expect(marketCard).toBeVisible();
@@ -188,4 +188,92 @@ test("personalization: market install lands in installed with toggle and uninsta
 
   await cleanup();
   await page.request.delete(`/api/v1/agents/${agent.agentId}`);
+});
+
+test("personalization: expert selector scopes tools and MBTI", async ({ page }) => {
+  await login(page);
+  const stamp = Date.now();
+  const names = [`个性化 A ${stamp}`, `个性化 B ${stamp}`];
+  const agents = [] as Array<{ agentId: string; name: string }>;
+  for (const name of names) {
+    const response = await page.request.post("/api/v1/agents", { data: { name } });
+    expect(response.ok()).toBe(true);
+    agents.push(await response.json());
+  }
+  const [first, second] = agents;
+
+  await page.goto("/personalization?tab=tools");
+  await page.getByTestId(`personalization-expert-${first.agentId}`).click();
+  const firstTool = page.locator("article").filter({ hasText: "fs.read" })
+    .getByTestId("personalization-agent-tool");
+  await expect(firstTool).toBeChecked();
+  await firstTool.uncheck();
+  await page.getByTestId("personalization-tools-save").click();
+
+  await page.getByTestId(`personalization-expert-${second.agentId}`).click();
+  const secondTool = page.locator("article").filter({ hasText: "fs.read" })
+    .getByTestId("personalization-agent-tool");
+  await expect(secondTool).toBeChecked();
+
+  await page.getByTestId(`personalization-expert-${first.agentId}`).click();
+  await expect(page.locator("article").filter({ hasText: "fs.read" })
+    .getByTestId("personalization-agent-tool")).not.toBeChecked();
+
+  await page.getByTestId("personalization-tab-mbti").click();
+  await page.getByTestId(`personalization-expert-${first.agentId}`).click();
+  await page.getByTestId("mbti-card-INTJ").click();
+  await page.getByTestId("mbti-save").click();
+  await expect(page.getByText("已保存 INTJ")).toBeVisible();
+  await page.getByTestId(`personalization-expert-${second.agentId}`).click();
+  await expect(page.getByTestId("mbti-current")).toContainText("未设置");
+  await page.getByTestId(`personalization-expert-${first.agentId}`).click();
+  await expect(page.getByTestId("mbti-current")).toContainText("INTJ");
+
+  for (const agent of agents) {
+    await page.request.delete(`/api/v1/agents/${agent.agentId}`);
+  }
+});
+
+test("personalization: channels bind per expert", async ({ page }) => {
+  await login(page);
+  const stamp = Date.now();
+  const channelName = `个性化通道 ${stamp}`;
+  const agents = [] as Array<{ agentId: string; name: string }>;
+  for (const name of [`通道 A ${stamp}`, `通道 B ${stamp}`]) {
+    const response = await page.request.post("/api/v1/agents", { data: { name } });
+    expect(response.ok()).toBe(true);
+    agents.push(await response.json());
+  }
+  const channelResponse = await page.request.post("/api/v1/channels", {
+    data: {
+      kind: "feishu",
+      displayName: channelName,
+      appId: `cli_${stamp}`,
+      appSecret: "secret",
+    },
+  });
+  expect(channelResponse.ok()).toBe(true);
+  const channel = await channelResponse.json() as { channelId: string };
+  const [first, second] = agents;
+
+  await page.goto("/personalization?tab=channels");
+  await page.getByTestId(`personalization-expert-${first.agentId}`).click();
+  const toggle = page.getByTestId("personalization-channel-toggle");
+  await expect(toggle).not.toBeChecked();
+  await toggle.click();
+  await expect(toggle).toBeChecked();
+
+  await page.getByTestId(`personalization-expert-${second.agentId}`).click();
+  await expect(page.getByTestId("personalization-channel-toggle")).not.toBeChecked();
+  await expect(page.getByText(`当前绑定：${first.name}`)).toBeVisible();
+  await page.getByTestId("personalization-channel-toggle").click();
+  await expect(page.getByTestId("personalization-channel-toggle")).toBeChecked();
+
+  await page.getByTestId(`personalization-expert-${first.agentId}`).click();
+  await expect(page.getByTestId("personalization-channel-toggle")).not.toBeChecked();
+
+  await page.request.delete(`/api/v1/channels/${channel.channelId}`);
+  for (const agent of agents) {
+    await page.request.delete(`/api/v1/agents/${agent.agentId}`);
+  }
 });

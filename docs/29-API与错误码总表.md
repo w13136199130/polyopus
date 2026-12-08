@@ -253,7 +253,9 @@
 | `PROVIDER_REFERENCED` | 409 | 被模型引用 |
 | `STORAGE_BACKEND_NAME_TAKEN` | 409 | 存储名占用 |
 | `STORAGE_BACKEND_REFERENCED` | 409 | 被专家引用 |
+| `STORAGE_BACKEND_UNAVAILABLE` | 503 | 存储后端不可用 |
 | `STORAGE_PROBE_FAILED` | 502 | 探测失败 |
+| `STORAGE_IO_FAILED` | 502 | 存储读写失败 |
 | `USER_ROLE_IN_USE` | 409 | 角色被使用 |
 | `USER_ROLE_ID_TAKEN` | 409 | 角色 ID 占用 |
 | `ENV_INVALID` | 400 | 环境变量格式错误 |
@@ -439,7 +441,11 @@
 | GET/POST | `/skill-packs/{pack_id}/skills` | 包内技能列表 / 创建 |
 | GET/PUT/DELETE | `/skill-packs/{pack_id}/skills/{skill_id}` | 包内技能读取 / 更新 / 删除 |
 | POST | `/skill-packs/{pack_id}/skills/polish` | 使用已配置模型润色技能文本（未配置模型返回错误） |
-| GET/PUT | `/agents/{id}/subagents` | 子智能体 |
+| GET/POST | `/agents/{id}/subagents` | 专家子智能体列表 / 新建（slug、名称、描述、Emoji、配色、指令） |
+| PATCH/DELETE | `/agents/{id}/subagents/{subagent_id}` | 编辑 / 删除子智能体定义 |
+| POST | `/agents/{id}/subagents/install` | 从内置目录安装到该专家（`catalogId`，重复安装幂等） |
+| GET | `/subagent-catalog?q=&category=` | 子智能体目录：分类计数 + 条目（内置精选） |
+| GET/PUT | `/agents/{id}/channels` | 专家通道绑定（一个通道只路由到一个专家） |
 | GET | `/workspace/docs?scope=` | 只读语义文档投影：AGENTS（专家配置）/ USER（账号）/ MEMORY（active 记忆）/ BOOTSTRAP、PROACTIVE（未接入空态） |
 | GET | `/workspace/tree?scope=` | 作用域目录树；`user` 或 `agent:<id>` |
 | GET | `/workspace/file?scope=&path=` | 文本文件预览（二进制/过大拒绝） |
@@ -508,7 +514,13 @@
 | POST | `/admin/providers` | 新增 |
 | PATCH | `/admin/providers/{id}` | 修改 |
 | POST | `/admin/providers/{id}/test` | 测试 |
-| GET/POST | `/admin/storage` | 存储后端 |
+| GET | `/admin/storage` | 存储数据地图（实例本地快照） |
+| GET | `/admin/storage/backends` | 存储后端列表 |
+| POST | `/admin/storage/backends` | 新增存储后端（保存前探测） |
+| PATCH | `/admin/storage/backends/{backendId}` | 修改存储后端 |
+| DELETE | `/admin/storage/backends/{backendId}` | 删除后端绑定（不删底层数据） |
+| POST | `/admin/storage/backends/{backendId}/probe` | 探测存储后端 |
+| GET | `/storage/backends` | 专家可绑定的存储后端选项 |
 | GET/PATCH | `/admin/security` | 安全设置/规则 |
 | GET/POST | `/admin/sso-providers` | SSO provider 列表/创建（含 allowlist/首登角色） |
 | PATCH | `/admin/sso-providers/{providerId}` | 修改 SSO provider |

@@ -1576,3 +1576,39 @@ def test_card_action_rejects_non_approver(
         assert not any(ws.rglob("out.txt"))
     finally:
         conn.close()
+
+
+def test_channel_routes_inbound_to_bound_expert(
+    env: tuple[Path, TestClient],
+) -> None:
+    db, client = env
+    created = _create(client)
+    agent = client.post("/api/v1/agents", json={
+        "name": "通道专家", "systemPrompt": "你负责通道消息。",
+    }).json()
+    agent_id = agent["agentId"]
+    published = client.post(f"/api/v1/agents/{agent_id}/publish")
+    assert published.status_code == 200, published.text
+
+    bound = client.put(f"/api/v1/agents/{agent_id}/channels", json={
+        "channelIds": [created["channelId"]],
+    })
+    assert bound.status_code == 200, bound.text
+    assert bound.json()["items"][0]["enabled"] is True
+    assert bound.json()["items"][0]["boundAgentName"] == "通道专家"
+
+    path = f"/api/v1/channels/feishu/{created['channelId']}/events"
+    response = client.post(path, json=_message_body(message_id="om_bound"))
+    assert response.status_code == 200, response.text
+    ticket_id = response.json()["ticketId"]
+
+    conn = sqlite3.connect(str(db))
+    conn.row_factory = sqlite3.Row
+    thread_id = tickets.thread_of_ticket(conn, ticket_id)
+    row = conn.execute(
+        "SELECT agent_id, agent_version_id FROM threads WHERE thread_id = ?",
+        (thread_id,),
+    ).fetchone()
+    assert row is not None
+    assert row["agent_id"] == agent_id
+    assert row["agent_version_id"]

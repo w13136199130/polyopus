@@ -1,3 +1,5 @@
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 
 const PASSWORD = "chat-e2e";
@@ -74,10 +76,25 @@ test("admin: storage backends and auto-backup settings", async ({ page }) => {
   await login(page);
   await page.goto("/admin");
   await page.getByTestId("admin-tab-storage").click();
-  await expect(page.getByText("本地目录", { exact: true })).toBeVisible();
-  await expect(page.getByText("腾讯云 COS")).toBeVisible();
-  await expect(page.getByText("PostgreSQL")).toBeVisible();
-  await expect(page.getByText("Docker 沙箱")).toBeVisible();
+  await expect(page.getByText("系统默认")).toBeVisible();
+  await expect(page.getByText("实例默认工作区", { exact: true })).toBeVisible();
+
+  const name = `E2E 本地 ${Date.now()}`;
+  const root = join(tmpdir(), "polyopus-e2e-storage", String(Date.now()));
+  await page.getByTestId("storage-backend-new").click();
+  await page.getByTestId("storage-backend-name").fill(name);
+  await page.getByTestId("storage-backend-root").fill(root);
+  await page.getByTestId("storage-backend-save").click();
+  await expect(page.getByText(`已添加存储后端 ${name}`)).toBeVisible();
+
+  const card = page.getByTestId("storage-backend-card").filter({ hasText: name });
+  await expect(card).toBeVisible();
+  await card.getByTestId("storage-backend-probe").click();
+  await expect(page.getByText(new RegExp(`${name} 探测通过`))).toBeVisible();
+
+  await card.getByTestId("storage-backend-delete").click();
+  await page.getByTestId("confirm-storage-backend-delete").click();
+  await expect(page.getByText(new RegExp(`已删除存储后端 ${name}`))).toBeVisible();
 
   await page.getByTestId("admin-tab-app").click();
   await page.getByTestId("admin-subtab-backup").click();

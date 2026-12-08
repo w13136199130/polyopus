@@ -10,10 +10,13 @@ from pydantic import AliasChoices, BaseModel, Field
 from polyopus.api.deps import get_db, get_store, require_permission
 from polyopus.domains.agents import files as files_service
 from polyopus.domains.agents import service
-from polyopus.domains.agents import workspace as agent_workspace
+from polyopus.domains.channels import service as channel_service
 from polyopus.domains.conversations import service as conversations
 from polyopus.domains.identity.service import User
 from polyopus.domains.skills import service as skills_service
+from polyopus.domains.storage import scope as storage_scope
+from polyopus.domains.storage import service as storage_service
+from polyopus.platform.errors import AppError
 from polyopus.platform.events.store import EventStore
 
 router = APIRouter(prefix="/agents", tags=["agents"])
@@ -26,6 +29,10 @@ class AgentCreateBody(BaseModel):
     system_prompt: str | None = Field(
         default=None,
         validation_alias=AliasChoices("systemPrompt", "system_prompt"),
+    )
+    storage_backend_id: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("storageBackendId", "storage_backend_id"),
     )
 
 
@@ -41,18 +48,40 @@ class AgentPatchBody(BaseModel):
     avatar: str | None = None
     color: str | None = None
     tagline: str | None = None
+    mbti: str | None = None
     visibility: str | None = None
+    storage_backend_id: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("storageBackendId", "storage_backend_id"),
+    )
 
 
 def _decorate_storage(
-    view: dict[str, object], request: Request, user: User,
+    view: dict[str, object],
+    request: Request,
+    user: User,
+    conn: Connection,
 ) -> dict[str, object]:
     settings = request.app.state.settings
-    view["storageRoot"] = str(settings.workspace_dir)
-    view["workspaceDir"] = str(agent_workspace.agent_dir(
-        settings.workspace_dir, tenant_id=user.tenant_id,
-        agent_id=str(view["agentId"]),
-    ))
+    agent_id = str(view["agentId"])
+    try:
+        row = storage_service.resolve_agent_backend(
+            conn, tenant_id=user.tenant_id, agent_id=agent_id,
+            workspace_dir=settings.workspace_dir,
+        )
+    except AppError:
+        view.setdefault("storageBackendId", "")
+        view.setdefault("storageBackend", "不可用")
+        view["storageRoot"] = ""
+        view["workspaceDir"] = ""
+        return view
+    # Keep an empty binding empty: "" means "follow the instance default".
+    view["storageBackendId"] = str(view.get("storageBackendId") or "")
+    view["storageBackend"] = str(row["name"])
+    view["storageRoot"] = storage_service.root_hint(row)
+    view["workspaceDir"] = storage_scope.workspace_dir_hint(
+        row, tenant_id=user.tenant_id, user_id=user.user_id, agent_id=agent_id,
+    )
     return view
 
 
@@ -60,25 +89,22 @@ class AgentTestBody(BaseModel):
     message: str = Field(min_length=1)
 
 
-class AgentSubagentsBody(BaseModel):
-    subagent_ids: list[str] = Field(
-        default_factory=list,
-        validation_alias=AliasChoices("subagentIds", "subagent_ids"),
-    )
-
-
 @router.get("")
 def list_agents(
+    request: Request,
     status: str | None = Query(default=None),
     q: str | None = Query(default=None),
     limit: int = Query(default=100, ge=1, le=200),
     user: User = Depends(require_permission("agent:read")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
+    items = service.list_agents(
+        conn, tenant_id=user.tenant_id, status=status, q=q, limit=limit
+    )
     return {
-        "items": service.list_agents(
-            conn, tenant_id=user.tenant_id, status=status, q=q, limit=limit
-        ),
+        "items": [
+            _decorate_storage(item, request, user, conn) for item in items
+        ],
         "templates": list(service.BUILTIN_TEMPLATES),
     }
 
@@ -94,8 +120,9 @@ def create_agent(
         conn, tenant_id=user.tenant_id, created_by=user.user_id,
         name=body.name, description=body.description, model=body.model,
         system_prompt=body.system_prompt,
+        storage_backend_id=body.storage_backend_id,
         workspace_root=request.app.state.settings.workspace_dir,
-    ), request, user)
+    ), request, user, conn)
 
 
 @router.get("/{agent_id}")
@@ -107,7 +134,7 @@ def get_agent(
 ) -> dict[str, object]:
     return _decorate_storage(
         service.get_agent(conn, tenant_id=user.tenant_id, agent_id=agent_id),
-        request, user,
+        request, user, conn,
     )
 
 
@@ -124,8 +151,9 @@ def update_agent(
         description=body.description, model=body.model,
         system_prompt=body.system_prompt, status=body.status,
         avatar=body.avatar, color=body.color, tagline=body.tagline,
-        visibility=body.visibility,
-    ), request, user)
+        mbti=body.mbti, visibility=body.visibility,
+        storage_backend_id=body.storage_backend_id,
+    ), request, user, conn)
 
 
 @router.delete("/{agent_id}")
@@ -142,30 +170,32 @@ def delete_agent(
     return {"ok": True, "agentId": agent_id}
 
 
-@router.get("/{agent_id}/subagents")
-def list_subagents(
+@router.get("/{agent_id}/channels")
+def list_agent_channels(
     agent_id: str,
     user: User = Depends(require_permission("agent:read")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
+    service.get_agent(conn, tenant_id=user.tenant_id, agent_id=agent_id)
     return {
-        "items": service.list_subagents(
-            conn, tenant_id=user.tenant_id, agent_id=agent_id
+        "items": channel_service.list_agent_channels(
+            conn, tenant_id=user.tenant_id, agent_id=agent_id,
         )
     }
 
 
-@router.put("/{agent_id}/subagents")
-def set_subagents(
+@router.put("/{agent_id}/channels")
+def set_agent_channels(
     agent_id: str,
-    body: AgentSubagentsBody,
+    body: AgentChannelsBody,
     user: User = Depends(require_permission("agent:write")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
+    service.get_agent(conn, tenant_id=user.tenant_id, agent_id=agent_id)
     return {
-        "items": service.set_subagents(
+        "items": channel_service.set_agent_channels(
             conn, tenant_id=user.tenant_id, agent_id=agent_id,
-            subagent_ids=body.subagent_ids, by=user.user_id,
+            channel_ids=body.channel_ids, by=user.user_id,
         )
     }
 
@@ -215,6 +245,13 @@ class AgentBindingsBody(BaseModel):
     skill_ids: list[str] = Field(
         default_factory=list,
         validation_alias=AliasChoices("skillIds", "skill_ids"),
+    )
+
+
+class AgentChannelsBody(BaseModel):
+    channel_ids: list[str] = Field(
+        default_factory=list,
+        validation_alias=AliasChoices("channelIds", "channel_ids"),
     )
 
 

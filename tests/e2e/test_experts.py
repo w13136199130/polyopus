@@ -120,6 +120,12 @@ def test_agent_profile_fields_round_trip(client: TestClient) -> None:
     assert row["color"] == "#7c3aed"
     assert row["tagline"] == "一句话说明"
 
+    mbti = client.patch(f"/api/v1/agents/{agent_id}", json={"mbti": "intj"})
+    assert mbti.status_code == 200, mbti.text
+    assert mbti.json()["mbti"] == "INTJ"
+    bad_mbti = client.patch(f"/api/v1/agents/{agent_id}", json={"mbti": "ZZZZ"})
+    assert bad_mbti.status_code == 400
+
     cleared = client.patch(f"/api/v1/agents/{agent_id}", json={
         "avatar": "", "color": "", "tagline": "",
     })

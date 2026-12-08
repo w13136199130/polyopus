@@ -94,7 +94,7 @@ test("skills: packs, skills, and expert assembly", async ({ page }) => {
   const expertCard = page.getByTestId("agent-row").filter({ hasText: expertName });
   await expertCard.getByTestId("agent-more").click();
   await page.getByTestId("agent-manage-skills").click();
-  const skillsDrawer = page.getByRole("dialog", { name: new RegExp(`技能 · ${expertName}`) });
+  const skillsDrawer = page.getByRole("dialog", { name: "技能", exact: true });
   const check = skillsDrawer.getByRole("checkbox", { name: /日志排查 v2/ });
   await check.check();
   await skillsDrawer.getByTestId("agent-skills-save").click();

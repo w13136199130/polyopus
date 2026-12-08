@@ -41,6 +41,15 @@
 
 .sideBody > .layout { flex: 1; }
 
+.modalBody {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  container-type: inline-size;
+}
+
+.modalBody > .layout { flex: 1; }
+
 .layout {
   display: flex;
   flex: 1;

@@ -1,0 +1,324 @@
+"""Storage backend model, expert binding and workspace routing."""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+from unittest.mock import patch
+
+import pytest
+from fastapi.testclient import TestClient
+
+from polyopus.api.app import create_app
+from polyopus.config import Settings
+from polyopus.platform.db import migrator as m
+from polyopus.platform.db.seed import ensure_admin
+
+ROOT = Path(__file__).resolve().parents[2]
+MIGRATIONS = ROOT / "migrations"
+PASSWORD = "storage-pw"
+
+
+class FakeS3:
+    def __init__(self) -> None:
+        self.objects: dict[str, bytes] = {}
+
+    def _etag(self, key: str) -> str:
+        return hashlib.md5(self.objects[key]).hexdigest()
+
+    def list_objects_v2(
+        self, *, Bucket: str, Prefix: str, MaxKeys: int = 1000,
+    ) -> dict[str, Any]:
+        assert Bucket == "bucket"
+        contents = [
+            {"Key": key, "Size": len(value), "ETag": f'"{self._etag(key)}"'}
+            for key, value in sorted(self.objects.items())
+            if key.startswith(Prefix)
+        ][:MaxKeys]
+        return {"Contents": contents}
+
+    def get_paginator(self, name: str) -> FakeS3:
+        assert name == "list_objects_v2"
+        return self
+
+    def paginate(self, *, Bucket: str, Prefix: str) -> list[dict[str, Any]]:
+        return [self.list_objects_v2(Bucket=Bucket, Prefix=Prefix, MaxKeys=1000)]
+
+    def get_object(self, *, Bucket: str, Key: str) -> dict[str, Any]:
+        assert Bucket == "bucket"
+        return {"Body": io.BytesIO(self.objects[Key])}
+
+    def put_object(self, *, Bucket: str, Key: str, Body: Any) -> dict[str, Any]:
+        assert Bucket == "bucket"
+        data = Body.read() if hasattr(Body, "read") else bytes(Body)
+        self.objects[Key] = data
+        return {"ETag": f'"{self._etag(Key)}"'}
+
+    def delete_objects(self, *, Bucket: str, Delete: dict[str, Any]) -> None:
+        assert Bucket == "bucket"
+        for item in Delete["Objects"]:
+            self.objects.pop(str(item["Key"]), None)
+
+    def copy_object(
+        self, *, Bucket: str, CopySource: dict[str, str], Key: str,
+    ) -> None:
+        assert Bucket == "bucket"
+        self.objects[Key] = self.objects[CopySource["Key"]]
+
+
+@pytest.fixture()
+def client(tmp_path: Path) -> Iterator[TestClient]:
+    db = tmp_path / "storage.db"
+    conn = m.connect(db)
+    m.apply(conn, m.discover(MIGRATIONS))
+    ensure_admin(conn, password=PASSWORD)
+    conn.close()
+    settings = Settings(
+        db_path=db,
+        data_dir=tmp_path / "data",
+        workspace_dir=tmp_path / "workspace",
+        secret_key="storage-secret",
+        access_ttl_seconds=3600,
+        session_ttl_seconds=86400,
+        embedded_worker=False,
+    )
+    with TestClient(create_app(settings)) as c:
+        login = c.post("/api/v1/auth/login", json={
+            "username": "admin", "password": PASSWORD,
+        })
+        assert login.status_code == 200, login.text
+        yield c
+
+
+def _user_id(client: TestClient) -> str:
+    return str(client.get("/api/v1/auth/me").json()["user"]["userId"])
+
+
+def _backends(client: TestClient) -> list[dict[str, object]]:
+    response = client.get("/api/v1/admin/storage/backends")
+    assert response.status_code == 200, response.text
+    return list(response.json()["items"])
+
+
+def test_default_backend_and_local_crud(client: TestClient, tmp_path: Path) -> None:
+    items = _backends(client)
+    assert len(items) == 1
+    default = items[0]
+    assert default["isDefault"] is True
+    assert default["kind"] == "local"
+    assert str(tmp_path / "workspace") in str(default["rootHint"])
+
+    root = tmp_path / "backend-a"
+    created = client.post("/api/v1/admin/storage/backends", json={
+        "name": "本地 A",
+        "kind": "local",
+        "config": {"rootDir": str(root)},
+    })
+    assert created.status_code == 201, created.text
+    row = created.json()
+    assert row["status"] == "active"
+    assert row["config"]["rootDir"] == str(root.resolve())
+    assert root.is_dir()
+
+    duplicate = client.post("/api/v1/admin/storage/backends", json={
+        "name": "本地 A", "kind": "local", "config": {"rootDir": str(root)},
+    })
+    assert duplicate.status_code == 409
+    assert duplicate.json()["error"]["code"] == "STORAGE_BACKEND_NAME_TAKEN"
+
+    updated = client.patch(
+        f"/api/v1/admin/storage/backends/{row['backendId']}",
+        json={"name": "本地 A2"},
+    )
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["name"] == "本地 A2"
+
+    probed = client.post(
+        f"/api/v1/admin/storage/backends/{row['backendId']}/probe"
+    )
+    assert probed.status_code == 200, probed.text
+    assert probed.json()["ok"] is True
+
+    default_delete = client.delete(
+        f"/api/v1/admin/storage/backends/{default['backendId']}"
+    )
+    assert default_delete.status_code == 409
+
+    removed = client.delete(f"/api/v1/admin/storage/backends/{row['backendId']}")
+    assert removed.status_code == 200, removed.text
+    assert root.is_dir()  # deleting a binding never deletes the directory
+
+
+def test_s3_secret_is_write_only(client: TestClient, tmp_path: Path) -> None:
+    with patch(
+        "polyopus.domains.storage.service.probe_config",
+        return_value=(True, 1, "ok"),
+    ):
+        created = client.post("/api/v1/admin/storage/backends", json={
+            "name": "对象存储",
+            "kind": "s3",
+            "config": {
+                "endpoint": "https://s3.example.com",
+                "region": "us-east-1",
+                "bucket": "workspaces",
+                "prefix": "polyopus",
+                "accessKeyId": "AKIA_TEST",
+                "forcePathStyle": True,
+            },
+            "secretAccessKey": "super-secret",
+        })
+    assert created.status_code == 201, created.text
+    row = created.json()
+    assert row["hasSecret"] is True
+    assert row["rootHint"] == "s3://workspaces/polyopus"
+    assert "secretAccessKey" not in json.dumps(row)
+    assert "super-secret" not in json.dumps(row)
+
+    settings = client.app.state.settings
+    conn = m.connect(settings.resolved_db_path())
+    try:
+        stored = conn.execute(
+            "SELECT secret_enc FROM storage_backends WHERE backend_id = ?",
+            (row["backendId"],),
+        ).fetchone()
+    finally:
+        conn.close()
+    assert stored is not None
+    assert stored[0]
+    assert "super-secret" not in str(stored[0])
+
+
+def test_binding_routes_workspace_and_blocks_delete(
+    client: TestClient, tmp_path: Path,
+) -> None:
+    root = tmp_path / "backend-b"
+    backend = client.post("/api/v1/admin/storage/backends", json={
+        "name": "本地 B", "kind": "local", "config": {"rootDir": str(root)},
+    }).json()
+
+    agent = client.post("/api/v1/agents", json={
+        "name": "绑定专家", "storageBackendId": backend["backendId"],
+    })
+    assert agent.status_code == 201, agent.text
+    body = agent.json()
+    agent_id = body["agentId"]
+    assert body["storageBackendId"] == backend["backendId"]
+    assert body["storageBackend"] == "本地 B"
+    assert str(root.resolve()) in body["storageRoot"]
+    assert agent_id in body["workspaceDir"]
+
+    blocked = client.delete(
+        f"/api/v1/admin/storage/backends/{backend['backendId']}"
+    )
+    assert blocked.status_code == 409
+    assert blocked.json()["error"]["code"] == "STORAGE_BACKEND_REFERENCED"
+    assert blocked.json()["error"]["details"]["agentCount"] == 1
+
+    written = client.put("/api/v1/workspace/file", json={
+        "scope": f"agent:{agent_id}",
+        "path": "notes/bound.md",
+        "content": "bound",
+    })
+    assert written.status_code == 200, written.text
+    owner = _user_id(client)
+    expected = (
+        root.resolve() / "tenants" / "default" / "users" / owner
+        / "workspaces" / "agents" / agent_id / "notes" / "bound.md"
+    )
+    assert expected.is_file()
+    assert expected.read_text(encoding="utf-8") == "bound"
+
+    switched = client.patch(f"/api/v1/agents/{agent_id}", json={
+        "storageBackendId": "",
+    })
+    assert switched.status_code == 200, switched.text
+    assert switched.json()["storageBackendId"] == ""
+
+    after = client.put("/api/v1/workspace/file", json={
+        "scope": f"agent:{agent_id}",
+        "path": "notes/after.md",
+        "content": "after",
+    })
+    assert after.status_code == 200, after.text
+    default_root = tmp_path / "workspace"
+    assert (
+        default_root / "tenants" / "default" / "users" / owner
+        / "workspaces" / "agents" / agent_id / "notes" / "after.md"
+    ).is_file()
+    # Old backend keeps its file; no copy/migration is performed.
+    assert expected.is_file()
+
+    removed = client.delete(f"/api/v1/agents/{agent_id}")
+    assert removed.status_code == 200
+    deleted = client.delete(
+        f"/api/v1/admin/storage/backends/{backend['backendId']}"
+    )
+    assert deleted.status_code == 200, deleted.text
+
+
+def test_s3_backend_round_trip_uses_real_workspace_paths(
+    client: TestClient,
+) -> None:
+    fake = FakeS3()
+    with patch(
+        "polyopus.domains.storage.objects.build_client",
+        return_value=fake,
+    ):
+        backend = client.post("/api/v1/admin/storage/backends", json={
+            "name": "S3 工作区",
+            "kind": "s3",
+            "config": {
+                "endpoint": "https://s3.example.com",
+                "bucket": "bucket",
+                "prefix": "polyopus",
+                "accessKeyId": "AKIA_TEST",
+                "forcePathStyle": True,
+            },
+            "secretAccessKey": "secret",
+        })
+        assert backend.status_code == 201, backend.text
+        backend_id = backend.json()["backendId"]
+        agent = client.post("/api/v1/agents", json={
+            "name": "S3 专家", "storageBackendId": backend_id,
+        }).json()
+        agent_id = agent["agentId"]
+        owner = _user_id(client)
+        prefix = (
+            f"polyopus/tenants/default/users/{owner}"
+            f"/workspaces/agents/{agent_id}"
+        )
+
+        written = client.put("/api/v1/workspace/file", json={
+            "scope": f"agent:{agent_id}",
+            "path": "notes/s3.md",
+            "content": "s3",
+        })
+        assert written.status_code == 200, written.text
+        assert fake.objects[f"{prefix}/notes/s3.md"] == b"s3"
+
+        tree = client.get(
+            "/api/v1/workspace/tree", params={"scope": f"agent:{agent_id}"},
+        )
+        assert tree.status_code == 200, tree.text
+        assert tree.json()["storageBackend"] == "S3 工作区"
+        assert tree.json()["remoteRoot"] == (
+            f"s3://bucket/polyopus/tenants/default/users/{owner}"
+            f"/workspaces/agents/{agent_id}"
+        )
+
+        removed = client.delete("/api/v1/workspace/file", params={
+            "scope": f"agent:{agent_id}", "path": "notes/s3.md",
+        })
+        assert removed.status_code == 200, removed.text
+        assert f"{prefix}/notes/s3.md" not in fake.objects
+
+        client.patch(f"/api/v1/agents/{agent_id}", json={"storageBackendId": ""})
+        client.delete(f"/api/v1/agents/{agent_id}")
+        deleted = client.delete(
+            f"/api/v1/admin/storage/backends/{backend_id}"
+        )
+        assert deleted.status_code == 200, deleted.text

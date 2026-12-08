@@ -95,7 +95,10 @@ def test_storage_snapshot_reports_local_paths(env: tuple[Path, TestClient]) -> N
     assert body["backend"] == "local"
     assert body["db"]["bytes"] > 0
     assert body["workspace"]["files"] >= 1
-    assert any(item["status"] == "v1.1" for item in body["remoteBackends"])
+    assert body["remoteBackends"] == []
+    backends = client.get("/api/v1/admin/storage/backends")
+    assert backends.status_code == 200, backends.text
+    assert backends.json()["items"][0]["isDefault"] is True
 
 
 def test_security_policy_publish_and_rollback(env: tuple[Path, TestClient]) -> None:

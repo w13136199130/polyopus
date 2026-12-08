@@ -36,6 +36,12 @@ CASES: list[tuple[str, str, str | None, dict[str, object] | None]] = [
     ("GET", "/api/v1/admin/quotas", "usage:read", None),
     ("GET", "/api/v1/agents", "agent:read", None),
     ("POST", "/api/v1/agents", "agent:write", {"name": "matrix-agent"}),
+    ("GET", "/api/v1/agents/ag_missing/subagents", "agent:read", None),
+    ("POST", "/api/v1/agents/ag_missing/subagents", "agent:write", {
+        "slug": "matrix-subagent", "name": "matrix", "description": "m",
+        "instructions": "i",
+    }),
+    ("GET", "/api/v1/subagent-catalog", "agent:read", None),
     ("GET", "/api/v1/tools", "extension:read", None),
     ("PATCH", "/api/v1/tools/fs.read", "extension:write", {"enabledGlobal": True}),
     ("GET", "/api/v1/knowledge-bases", "knowledge:read", None),
@@ -47,6 +53,9 @@ CASES: list[tuple[str, str, str | None, dict[str, object] | None]] = [
     ("GET", "/api/v1/plugins", "extension:read", None),
     ("DELETE", "/api/v1/plugins/example.none", "extension:write", None),
     ("GET", "/api/v1/admin/settings", "settings:read", None),
+    ("GET", "/api/v1/admin/storage", "admin:write", None),
+    ("GET", "/api/v1/admin/storage/backends", "admin:write", None),
+    ("GET", "/api/v1/storage/backends", "agent:read", None),
     ("GET", "/api/v1/admin/backup", "admin:write", None),
     ("GET", "/api/v1/admin/data-jobs/dj_missing", "admin:write", None),
     ("DELETE", "/api/v1/admin/tenants/tenant_missing", "admin:write", {

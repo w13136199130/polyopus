@@ -16,8 +16,8 @@ import type {
   AgentVersion,
   AgentVersionListResponse,
   BackupAutoSettings,
+  AgentChannelRow,
   AgentRow,
-  AgentSubagentRow,
   AgentToolBinding,
   AnswerResponse,
   BatchAnswerResponse,
@@ -63,7 +63,13 @@ import type {
   RoleRow,
   SourceListResponse,
   SourceView,
+  StorageBackendCreate,
+  StorageBackendRow,
+  StorageOptionRow,
+  StorageProbeResult,
   StorageSnapshot,
+  SubagentCatalog,
+  SubagentRow,
   ThreadListResponse,
   ThreadSettings,
   TeamListResponse,
@@ -832,6 +838,7 @@ export const agents = {
   }),
   create: op("POST", "/agents", (body: {
     name: string; description?: string; model?: string; systemPrompt?: string;
+    storageBackendId?: string;
   }) => apiFetch<AgentRow>("/agents", {
     method: "POST", body: JSON.stringify(body),
   })),
@@ -840,8 +847,9 @@ export const agents = {
     body: {
       name?: string; description?: string; model?: string;
       systemPrompt?: string; status?: string;
-      avatar?: string; color?: string; tagline?: string;
+      avatar?: string; color?: string; tagline?: string; mbti?: string;
       visibility?: "private" | "all";
+      storageBackendId?: string;
     },
   ) => apiFetch<AgentRow>(`/agents/${encodeURIComponent(agentId)}`, {
     method: "PATCH", body: JSON.stringify(body),
@@ -860,14 +868,51 @@ export const agents = {
       { method: "POST", body: JSON.stringify({ message }) },
     )),
   subagents: op("GET", "/agents/{agent_id}/subagents", (agentId: string) =>
-    apiFetch<{ items: AgentSubagentRow[] }>(
+    apiFetch<{ items: SubagentRow[] }>(
       `/agents/${encodeURIComponent(agentId)}/subagents`,
     )),
-  setSubagents: op("PUT", "/agents/{agent_id}/subagents", (
-    agentId: string, subagentIds: string[],
-  ) => apiFetch<{ items: AgentSubagentRow[] }>(
+  createSubagent: op("POST", "/agents/{agent_id}/subagents", (
+    agentId: string,
+    body: {
+      slug: string; name: string; description: string; instructions: string;
+      emoji?: string; color?: string; model?: string | null;
+    },
+  ) => apiFetch<SubagentRow>(
     `/agents/${encodeURIComponent(agentId)}/subagents`,
-    { method: "PUT", body: JSON.stringify({ subagentIds }) },
+    { method: "POST", body: JSON.stringify(body) },
+  )),
+  updateSubagent: op("PATCH", "/agents/{agent_id}/subagents/{subagent_id}", (
+    agentId: string,
+    subagentId: string,
+    body: {
+      name?: string; description?: string; instructions?: string;
+      emoji?: string; color?: string; model?: string | null;
+    },
+  ) => apiFetch<SubagentRow>(
+    `/agents/${encodeURIComponent(agentId)}/subagents/${encodeURIComponent(subagentId)}`,
+    { method: "PATCH", body: JSON.stringify(body) },
+  )),
+  removeSubagent: op("DELETE", "/agents/{agent_id}/subagents/{subagent_id}", (
+    agentId: string, subagentId: string,
+  ) => apiFetch<{ ok: boolean; subagentId: string }>(
+    `/agents/${encodeURIComponent(agentId)}/subagents/${encodeURIComponent(subagentId)}`,
+    { method: "DELETE" },
+  )),
+  installSubagent: op("POST", "/agents/{agent_id}/subagents/install", (
+    agentId: string, catalogId: string,
+  ) => apiFetch<SubagentRow>(
+    `/agents/${encodeURIComponent(agentId)}/subagents/install`,
+    { method: "POST", body: JSON.stringify({ catalogId }) },
+  )),
+  channels: op("GET", "/agents/{agent_id}/channels", (agentId: string) =>
+    apiFetch<{ items: AgentChannelRow[] }>(
+      `/agents/${encodeURIComponent(agentId)}/channels`,
+    )),
+  setChannels: op("PUT", "/agents/{agent_id}/channels", (
+    agentId: string, channelIds: string[],
+  ) => apiFetch<{ items: AgentChannelRow[] }>(
+    `/agents/${encodeURIComponent(agentId)}/channels`,
+    { method: "PUT", body: JSON.stringify({ channelIds }) },
   )),
   listFiles: op("GET", "/agents/{agent_id}/files", (agentId: string) =>
     apiFetch<AgentFileListResponse>(
@@ -920,6 +965,18 @@ export const agents = {
     `/agents/${encodeURIComponent(agentId)}/rollback`,
     { method: "POST", body: JSON.stringify({ version }) },
   )),
+};
+
+export const subagentCatalog = {
+  list: op("GET", "/subagent-catalog", (q: string = "", category: string = "") => {
+    const search = new URLSearchParams();
+    if (q) search.set("q", q);
+    if (category) search.set("category", category);
+    const suffix = search.toString();
+    return apiFetch<SubagentCatalog>(
+      `/subagent-catalog${suffix ? `?${suffix}` : ""}`,
+    );
+  }),
 };
 
 export const notifications = {
@@ -1173,6 +1230,31 @@ export const adminModels = {
 export const adminStorage = {
   get: op("GET", "/admin/storage", () =>
     apiFetch<StorageSnapshot>("/admin/storage")),
+  listBackends: op("GET", "/admin/storage/backends", () =>
+    apiFetch<{ items: StorageBackendRow[] }>("/admin/storage/backends")),
+  createBackend: op("POST", "/admin/storage/backends", (body: StorageBackendCreate) =>
+    apiFetch<StorageBackendRow>("/admin/storage/backends", {
+      method: "POST", body: JSON.stringify(body),
+    })),
+  updateBackend: op("PATCH", "/admin/storage/backends/{backend_id}", (
+    backendId: string,
+    body: Partial<StorageBackendCreate>,
+  ) => apiFetch<StorageBackendRow>(
+    `/admin/storage/backends/${encodeURIComponent(backendId)}`,
+    { method: "PATCH", body: JSON.stringify(body) },
+  )),
+  removeBackend: op("DELETE", "/admin/storage/backends/{backend_id}", (
+    backendId: string,
+  ) => apiFetch<{ ok: boolean; backendId: string }>(
+    `/admin/storage/backends/${encodeURIComponent(backendId)}`,
+    { method: "DELETE" },
+  )),
+  probeBackend: op("POST", "/admin/storage/backends/{backend_id}/probe", (
+    backendId: string,
+  ) => apiFetch<StorageProbeResult>(
+    `/admin/storage/backends/${encodeURIComponent(backendId)}/probe`,
+    { method: "POST" },
+  )),
   backupAuto: op("GET", "/admin/backup/auto", () =>
     apiFetch<BackupAutoSettings>("/admin/backup/auto")),
   updateBackupAuto: op("PUT", "/admin/backup/auto", (body: {
@@ -1252,7 +1334,8 @@ export const teams = {
 
 export const memories = {
   list: op("GET", "/memories", (params?: {
-    kind?: string; status?: string; source?: string; cursor?: string; limit?: number;
+    kind?: string; status?: string; source?: string;
+    agentId?: string; cursor?: string; limit?: number;
   }) => {
     const query = new URLSearchParams();
     for (const [key, value] of Object.entries(params ?? {})) {
@@ -1263,13 +1346,16 @@ export const memories = {
   }),
   create: op("POST", "/memories", (body: {
     kind: string; text: string; confidence?: number;
-    evidence?: Record<string, unknown>;
+    evidence?: Record<string, unknown>; agentId?: string;
   }) => apiFetch<MemoryAtom>("/memories", {
     method: "POST", body: JSON.stringify(body),
   })),
-  search: op("GET", "/memories/search", (q: string, limit?: number) => {
+  search: op("GET", "/memories/search", (
+    q: string, limit?: number, agentId?: string,
+  ) => {
     const query = new URLSearchParams({ q });
     if (limit) query.set("limit", String(limit));
+    if (agentId) query.set("agentId", agentId);
     return apiFetch<MemorySearchResult>(`/memories/search?${query.toString()}`);
   }),
   export: op("GET", "/memories/export", (format: "jsonl" | "json" = "json") =>
@@ -1294,10 +1380,15 @@ export const memories = {
     )),
 };
 
+export const storageApi = {
+  options: op("GET", "/storage/backends", () =>
+    apiFetch<{ items: StorageOptionRow[] }>("/storage/backends")),
+};
+
 export const ENDPOINT_GROUPS = [
   auth, threads, attentions, sources, channels, cronJobs, tickets, usage,
   users, roles, invites, notifications, agents, teams, tools, knowledge,
   connectors, plugins, settings, adminOps, models, workspace, memories, skills,
-  skillMarket, expertMarket,
-  adminModels, adminStorage, adminSecurity, adminOverview,
+  skillMarket, expertMarket, subagentCatalog,
+  adminModels, adminStorage, adminSecurity, adminOverview, storageApi,
 ];

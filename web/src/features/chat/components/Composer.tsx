@@ -10,6 +10,7 @@ import type {
   ConnectorInstanceRow,
   KnowledgeBaseRow,
   ModelRow,
+  SubagentRow,
   WorkspaceEntry,
 } from "@/lib/api/wire";
 import { workspace } from "@/lib/api/endpoints";
@@ -60,9 +61,10 @@ export interface ComposerProps {
   connectors: ConnectorInstanceRow[];
   connectorIds: string[];
   onToggleConnector: (instanceId: string) => void;
-  subagents: AgentRow[];
+  experts: AgentRow[];
+  subagents: SubagentRow[];
   subagentIds: string[];
-  onToggleSubagent: (agentId: string) => void;
+  onToggleSubagent: (subagentId: string) => void;
   approvalPolicy: "ask" | "auto";
   onApprovalPolicyChange: (policy: "ask" | "auto") => void;
   mode: "act" | "ask" | "plan";
@@ -136,6 +138,7 @@ export function Composer({
   kbs, kbIds, onToggleKb,
   connectors, connectorIds, onToggleConnector,
   subagents, subagentIds, onToggleSubagent,
+  experts,
   approvalPolicy, onApprovalPolicyChange,
   mode, onModeChange,
   mentionFiles = [], onNewThread, onExport, onNotice, streaming = false, onStop,
@@ -535,26 +538,32 @@ export function Composer({
                 <div className={styles.menuTitle}>子智能体（可多选）</div>
                 {subagents.length === 0 ? (
                   <p className={styles.menuEmpty}>
-                    还没有已发布的专家。到「专家」页创建并发布后即可作为子智能体。
+                    当前专家还没有子智能体。到「个性化 → 子智能体」新建或从分类安装。
                   </p>
                 ) : (
-                  subagents.map((agent) => (
-                    <label key={agent.agentId} className={styles.checkRow}>
+                  subagents.map((subagent) => (
+                    <label
+                      key={subagent.subagentId}
+                      className={styles.checkRow}
+                    >
                       <input
                         type="checkbox"
                         data-testid="subagent-option"
-                        checked={subagentIds.includes(agent.agentId)}
-                        onChange={() => onToggleSubagent(agent.agentId)}
+                        checked={subagentIds.includes(subagent.subagentId)}
+                        onChange={() => onToggleSubagent(subagent.subagentId)}
                       />
-                      <span className={styles.checkName}>{agent.name}</span>
+                      <span className={styles.checkName}>
+                        {subagent.emoji ? `${subagent.emoji} ` : ""}
+                        {subagent.name}
+                      </span>
                       <span className={styles.menuMeta}>
-                        {agent.model || "默认模型"}
+                        {subagent.model || "默认模型"}
                       </span>
                     </label>
                   ))
                 )}
                 <p className={styles.menuHint}>
-                  选中的子智能体会收到只读委派任务；子智能体不能写文件或再次委派。
+                  选中的子智能体可读取工作区文件；写文件需要审批，不能再次委派。
                 </p>
               </div>
             ) : null}
@@ -610,10 +619,10 @@ export function Composer({
             {menu === "mention" ? (
               <div className={styles.menuList}>
                 <div className={styles.menuTitle}>引用</div>
-                {subagents.length ? (
+                {experts.length ? (
                   <div className={styles.menuSection}>专家</div>
                 ) : null}
-                {subagents.map((agent) => (
+                {experts.map((agent) => (
                   <button
                     key={agent.agentId}
                     type="button"
@@ -624,7 +633,7 @@ export function Composer({
                     }}
                   >
                     <span>◈ {agent.name}</span>
-                    <span className={styles.menuMeta}>子智能体</span>
+                    <span className={styles.menuMeta}>专家</span>
                   </button>
                 ))}
                 {kbs.length ? <div className={styles.menuSection}>知识库</div> : null}
@@ -659,7 +668,7 @@ export function Composer({
                     <span className={styles.menuMeta}>{file.path}</span>
                   </button>
                 ))}
-                {!subagents.length && !kbs.length && !files.length ? (
+                {!experts.length && !kbs.length && !files.length ? (
                   <p className={styles.menuEmpty}>
                     暂无可引用项：发布专家、创建知识库或往工作区放文件后再试。
                   </p>

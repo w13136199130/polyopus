@@ -172,6 +172,7 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
+  min-width: 0;
   font-size: 12px;
   color: var(--text-2);
 }
@@ -179,8 +180,17 @@
 .field input,
 .field textarea,
 .field select {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
   font-size: 13px;
   background: var(--surface);
+}
+
+.field input[type="radio"],
+.field input[type="checkbox"] {
+  width: auto;
+  flex: none;
 }
 
 .field textarea {
@@ -575,6 +585,7 @@
 .editForm {
   display: flex;
   flex-direction: column;
+  min-width: 0;
   gap: 14px;
 }
 
@@ -623,12 +634,16 @@
 }
 
 .readonlyField {
+  min-width: 0;
   padding: 8px 10px;
+  overflow: hidden;
   border: 1px solid var(--line);
   border-radius: 7px;
   background: var(--surface-2);
   color: var(--text-3);
   font-size: 12.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .moreConfigToggle {
@@ -716,9 +731,11 @@
 .avatarOption {
   width: 32px;
   height: 32px;
+  flex: 0 0 32px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  padding: 0;
   border: 1px solid var(--line);
   border-radius: 9px;
   background: var(--surface);
@@ -748,6 +765,8 @@
 .colorOption {
   width: 22px;
   height: 22px;
+  flex: 0 0 22px;
+  padding: 0;
   border: 1px solid var(--line-2);
   border-radius: 50%;
   background: linear-gradient(135deg, var(--surface-3), var(--text-4));
@@ -799,4 +818,153 @@
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
   gap: 10px;
+}
+
+.storageFields {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* Octop-style module dialogs (expert card ⋯ menu) */
+.moduleToolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 4px 0 8px;
+}
+
+.moduleSearch {
+  flex: 1;
+  min-width: 220px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface);
+  font-size: 12.5px;
+}
+
+.moduleNote {
+  margin: 8px 0 12px;
+  color: var(--text-3);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.moduleSection {
+  margin-top: 16px;
+}
+
+.moduleSection h3 {
+  margin: 0 0 8px;
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.moduleGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 10px;
+}
+
+.moduleGridCompact {
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+}
+
+.moduleCard {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  cursor: pointer;
+}
+
+.moduleCard:hover {
+  border-color: var(--primary-border);
+}
+
+.moduleCardOff {
+  opacity: 0.62;
+  cursor: default;
+}
+
+.moduleCardOff:hover {
+  border-color: var(--line);
+}
+
+.moduleCardHead {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.moduleIcon {
+  width: 34px;
+  height: 34px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: 9px;
+  background: var(--surface-2);
+  font-size: 16px;
+}
+
+.moduleIcon img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.moduleIdentity {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.moduleIdentity b,
+.moduleIdentity small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.moduleIdentity b { font-size: 12.5px; }
+.moduleIdentity small {
+  color: var(--text-4);
+  font-family: var(--mono);
+  font-size: 10.5px;
+}
+
+.moduleCardDesc {
+  display: -webkit-box;
+  margin: 0;
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: 12px;
+  line-height: 1.5;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.moduleCardFoot {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: auto;
+}
+
+.moduleCheck {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  margin-left: auto;
 }

@@ -244,3 +244,29 @@ def _no_env_registry() -> object:
         pass
 
     return Registry(None, env_base_url="", env_api_key="", env_model="")  # type: ignore[arg-type]
+
+
+def test_memory_can_be_scoped_to_an_expert(conn: sqlite3.Connection) -> None:
+    from polyopus.domains.memory import api as memory_api
+
+    scoped = memory_api.create_atom(
+        conn, TENANT, kind="fact", text="专家 A 的私有记忆",
+        agent_id="ag_a",
+    )
+    other = memory_api.create_atom(
+        conn, TENANT, kind="fact", text="专家 B 的私有记忆",
+        agent_id="ag_b",
+    )
+    global_atom = memory_api.create_atom(
+        conn, TENANT, kind="fact", text="全局显式记忆",
+    )
+
+    items, _ = memory_api.list_atoms(conn, TENANT, agent_id="ag_a")
+    texts = {item["text"] for item in items}
+    assert "专家 A 的私有记忆" in texts
+    assert "专家 B 的私有记忆" not in texts
+    assert "全局显式记忆" in texts
+    assert scoped["id"] and other["id"] and global_atom["id"]
+
+    found = memory_api.search_atoms(conn, TENANT, "私有记忆", agent_id="ag_b")
+    assert {item["atom"]["text"] for item in found} == {"专家 B 的私有记忆"}

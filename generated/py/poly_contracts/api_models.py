@@ -298,7 +298,9 @@ class Agent(BaseModel):
     avatar: str | None = None
     color: str | None = None
     tagline: str | None = None
+    mbti: str | None = None
     visibility: Literal["private", "all"] | None = None
+    storageBackendId: str | None = None
     storageBackend: str | None = None
     storageRoot: str | None = None
     workspaceDir: str | None = None
@@ -328,6 +330,7 @@ class AgentCreate(BaseModel):
     description: str | None = None
     model: str | None = None
     systemPrompt: str | None = None
+    storageBackendId: str | None = None
 
 class AgentPatch(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -339,11 +342,66 @@ class AgentPatch(BaseModel):
     avatar: str | None = None
     color: str | None = None
     tagline: str | None = None
+    mbti: str | None = None
     visibility: Literal["private", "all"] | None = None
+    storageBackendId: str | None = None
 
 class AgentTestRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     message: str
+
+class StorageBackend(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    backendId: str
+    name: str
+    kind: Literal["local", "s3"]
+    status: Literal["active", "error", "disabled"]
+    isDefault: bool
+    config: dict[str, Any]
+    rootHint: str
+    hasSecret: bool
+    createdAt: datetime
+    updatedAt: datetime
+
+class StorageBackendList(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    items: list[StorageBackend]
+
+class StorageBackendCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str
+    kind: Literal["local", "s3"]
+    config: dict[str, Any]
+    secretAccessKey: str | None = None
+    status: Literal["active", "error", "disabled"] | None = None
+
+class StorageBackendPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str | None = None
+    kind: Literal["local", "s3"] | None = None
+    config: dict[str, Any] | None = None
+    secretAccessKey: str | None = None
+    status: Literal["active", "error", "disabled"] | None = None
+
+class StorageProbeResult(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    ok: bool
+    latencyMs: int
+    message: str
+    status: Literal["active", "error", "disabled"] | None = None
+
+class StorageOption(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    backendId: str
+    name: str
+    kind: Literal["local", "s3"]
+    status: Literal["active", "error", "disabled"]
+    isDefault: bool
+    rootHint: str
+
+class StorageOptionList(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    items: list[StorageOption]
 
 class AgentFile(BaseModel):
     model_config = ConfigDict(extra="forbid")

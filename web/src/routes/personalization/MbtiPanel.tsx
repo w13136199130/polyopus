@@ -3,6 +3,8 @@
 import { useEffect, useState } from "react";
 import { Button, ErrorState, Loading, StatusTag } from "@/components/ui";
 import { usePersonality, useSetPersonality } from "@/features/personality/api";
+import { useUpdateAgent } from "@/features/agents/api";
+import type { AgentRow } from "@/lib/api/wire";
 import styles from "./PersonalizationPage.module.css";
 
 interface MbtiType {
@@ -38,18 +40,23 @@ const GROUPS: Array<[string, string, MbtiType[]]> = [
   ]],
 ];
 
-export function MbtiPanel() {
+export function MbtiPanel({ agent }: { agent?: AgentRow } = {}) {
   const query = usePersonality();
-  const save = useSetPersonality();
+  const saveUser = useSetPersonality();
+  const updateAgent = useUpdateAgent();
   const [draft, setDraft] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
-    if (query.data) setDraft(query.data.mbti ?? null);
-  }, [query.data]);
+    if (agent) {
+      setDraft(agent.mbti ?? null);
+    } else if (query.data) {
+      setDraft(query.data.mbti ?? null);
+    }
+  }, [agent, agent?.mbti, query.data]);
 
-  if (query.isLoading) return <Loading label="读取 MBTI 偏好…" />;
-  if (query.isError) {
+  if (!agent && query.isLoading) return <Loading label="读取 MBTI 偏好…" />;
+  if (!agent && query.isError) {
     return (
       <ErrorState
         message="MBTI 偏好加载失败"
@@ -58,14 +65,22 @@ export function MbtiPanel() {
     );
   }
 
-  const saved = query.data?.mbti ?? null;
+  const saved = agent ? (agent.mbti ?? null) : (query.data?.mbti ?? null);
+  const pending = agent ? updateAgent.isPending : saveUser.isPending;
   const current = GROUPS.flatMap(([, , types]) => types)
     .find((item) => item.code === saved);
 
   async function apply(value: string | null) {
     setNotice(null);
     try {
-      await save.mutateAsync(value);
+      if (agent) {
+        await updateAgent.mutateAsync({
+          agentId: agent.agentId,
+          body: { mbti: value ?? "" },
+        });
+      } else {
+        await saveUser.mutateAsync(value);
+      }
       setDraft(value);
       setNotice(value ? `已保存 ${value}` : "已清除人格偏好");
     } catch (cause) {
@@ -76,7 +91,9 @@ export function MbtiPanel() {
   return (
     <div className={styles.panel}>
       <div className={styles.panelNote}>
-        MBTI 只影响表达风格，不影响权限、工具、事实或任务执行。
+        {agent
+          ? `当前专家「${agent.name}」的 MBTI 只影响该专家的表达风格。`
+          : "MBTI 只影响表达风格，不影响权限、工具、事实或任务执行。"}
         {current ? (
           <span data-testid="mbti-current">
             {" "}当前：{current.code} · {current.name}
@@ -125,7 +142,7 @@ export function MbtiPanel() {
             size="sm"
             variant="outline"
             data-testid="mbti-clear"
-            loading={save.isPending}
+            loading={pending}
             onClick={() => void apply(null)}
           >
             清除
@@ -134,7 +151,7 @@ export function MbtiPanel() {
         <Button
           size="sm"
           data-testid="mbti-save"
-          loading={save.isPending}
+          loading={pending}
           disabled={draft === saved}
           onClick={() => void apply(draft)}
         >

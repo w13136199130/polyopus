@@ -30,6 +30,7 @@ from polyopus.domains.agents import docs as workspace_docs
 from polyopus.domains.agents import workspace as agent_workspace
 from polyopus.domains.audit import service as audit
 from polyopus.domains.identity.service import User
+from polyopus.domains.storage import scope as storage_scope
 from polyopus.platform.errors import AppError
 
 router = APIRouter(prefix="/workspace", tags=["workspace"])
@@ -89,9 +90,8 @@ def _workspace_root(request: Request) -> Path:
 
 def _scope(
     request: Request, conn: Connection, user: User, scope: str,
-) -> Path:
+) -> storage_scope.WorkspaceScope:
     raw = (scope or "user").strip()
-    workspace = _workspace_root(request)
     agent_id: str | None = None
     if raw.startswith("agent:"):
         agent_id = raw.split(":", 1)[1].strip()
@@ -102,35 +102,25 @@ def _scope(
         ).fetchone()
         if row is None:
             raise AppError("NOT_FOUND", details={"agentId": agent_id})
-    root = agent_workspace.ensure_scope_layout(
-        agent_workspace.scope_root(
-            workspace, tenant_id=user.tenant_id, user_id=user.user_id,
-            agent_id=agent_id,
+    settings = request.app.state.settings
+    if agent_id:
+        return storage_scope.resolve_agent_scope(
+            conn, settings=settings, tenant_id=user.tenant_id,
+            user_id=user.user_id, agent_id=agent_id,
         )
+    return storage_scope.resolve_user_scope(
+        conn, settings=settings, tenant_id=user.tenant_id, user_id=user.user_id,
     )
-    return root.resolve()
 
 
-def _auto_roots(request: Request, user: User) -> list[Path]:
-    """Current user's default scope plus every agent scope (ticket artifacts)."""
-    workspace = Path(request.app.state.settings.workspace_dir)
-    roots: list[Path] = []
-    # Ticket turns run as the system owner; their artifacts stay readable so
-    # the ticket detail can preview them for any tenant user.
-    for owner in (user.user_id, "system"):
-        roots.append(agent_workspace.scope_root(
-            workspace, tenant_id=user.tenant_id, user_id=owner,
-        ))
-        agents = (
-            agent_workspace.user_dir(
-                workspace, tenant_id=user.tenant_id, user_id=owner,
-            )
-            / "workspaces"
-            / "agents"
-        )
-        if agents.is_dir():
-            roots.extend(sorted(path for path in agents.iterdir() if path.is_dir()))
-    return [path for path in roots if path.is_dir()]
+def _auto_roots(
+    request: Request, user: User, conn: Connection,
+) -> list[Path]:
+    """Current user's scopes across every configured backend."""
+    return storage_scope.auto_roots(
+        conn, settings=request.app.state.settings,
+        tenant_id=user.tenant_id, user_id=user.user_id,
+    )
 
 
 def _resolve(root: Path, rel: str) -> Path:
@@ -244,9 +234,16 @@ def workspace_docs_list(
     user: User = Depends(require_permission("chat:read")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
-    _scope(request, conn, user, scope)
     raw = (scope or "user").strip()
     agent_id = raw.split(":", 1)[1].strip() if raw.startswith("agent:") else None
+    if agent_id:
+        row = conn.execute(
+            "SELECT 1 FROM agents WHERE tenant_id = ? AND agent_id = ?"
+            " AND deleted_at IS NULL",
+            (user.tenant_id, agent_id),
+        ).fetchone()
+        if row is None:
+            raise AppError("NOT_FOUND", details={"agentId": agent_id})
     return {"items": workspace_docs.build_docs(
         conn, user=user, workspace_root=_workspace_root(request),
         agent_id=agent_id,
@@ -261,13 +258,17 @@ def workspace_tree(
     user: User = Depends(require_permission("chat:read")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
-    root = _scope(request, conn, user, scope)
+    workspace = _scope(request, conn, user, scope)
+    workspace.ensure_ready()
+    root = workspace.path
     start = _resolve(root, path)
     if not start.is_dir():
         raise AppError("NOT_FOUND", details={"reason": "not_a_directory"})
     budget = [MAX_ENTRIES]
     return {
         "root": str(root),
+        "storageBackend": workspace.backend_name,
+        "remoteRoot": workspace.remote_root,
         "path": start.relative_to(root).as_posix() if start != root else "",
         "items": _walk(root, start, 1, budget),
         "truncated": budget[0] <= 0,
@@ -283,7 +284,7 @@ def workspace_file(
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     if scope == "auto":
-        for candidate in _auto_roots(request, user):
+        for candidate in _auto_roots(request, user, conn):
             target = _resolve(candidate, path)
             if target.is_file():
                 root = candidate
@@ -291,7 +292,9 @@ def workspace_file(
         else:
             raise AppError("NOT_FOUND", details={"reason": "not_a_file"})
     else:
-        root = _scope(request, conn, user, scope)
+        workspace = _scope(request, conn, user, scope)
+        workspace.ensure_ready()
+        root = workspace.path
         target = _resolve(root, path)
     if not target.is_file():
         raise AppError("NOT_FOUND", details={"reason": "not_a_file"})
@@ -317,7 +320,9 @@ def write_file(
     user: User = Depends(require_permission("chat:write")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
-    root = _scope(request, conn, user, body.scope)
+    workspace = _scope(request, conn, user, body.scope)
+    workspace.ensure_ready()
+    root = workspace.path
     target = _resolve(root, body.path)
     if target.is_dir():
         raise AppError("VALIDATION_FAILED", details={"path": "is_a_directory"})
@@ -333,8 +338,10 @@ def write_file(
     finally:
         if os.path.exists(temp_name):
             os.unlink(temp_name)
+    rel = target.relative_to(root).as_posix()
+    workspace.sync_up(rel)
     return {
-        "path": target.relative_to(root).as_posix(),
+        "path": rel,
         "content": body.content,
         "size": len(data),
     }
@@ -350,14 +357,16 @@ def download_file(
     conn: Connection = Depends(get_db),
 ) -> FileResponse:
     if scope == "auto":
-        for candidate in _auto_roots(request, user):
+        for candidate in _auto_roots(request, user, conn):
             target = _resolve(candidate, path)
             if target.is_file():
                 break
         else:
             raise AppError("NOT_FOUND", details={"reason": "not_a_file"})
     else:
-        root = _scope(request, conn, user, scope)
+        workspace = _scope(request, conn, user, scope)
+        workspace.ensure_ready()
+        root = workspace.path
         target = _resolve(root, path)
     if not target.is_file():
         raise AppError("NOT_FOUND", details={"reason": "not_a_file"})
@@ -381,7 +390,9 @@ def upload_file(
         raise AppError(
             "VALIDATION_FAILED", details={"field": "contentBase64"},
         ) from exc
-    root = _scope(request, conn, user, body.scope)
+    workspace = _scope(request, conn, user, body.scope)
+    workspace.ensure_ready()
+    root = workspace.path
     raw_dir = body.target_dir.replace("\\", "/").strip().strip("/")
     if raw_dir:
         directory = _mutation_target(root, raw_dir, "targetDir")
@@ -394,6 +405,7 @@ def upload_file(
     meta = agent_workspace.save_upload(
         root, name=body.name, data=data, directory=directory,
     )
+    workspace.sync_up(str(meta["path"]))
     meta["contentType"] = (
         body.content_type
         or mimetypes.guess_type(body.name)[0]
@@ -413,10 +425,13 @@ def delete_upload(
     normalized = path.replace("\\", "/")
     if not normalized.startswith(f"{UPLOADS_DIR}/"):
         raise AppError("FORBIDDEN", details={"reason": "not_an_upload"})
-    root = _scope(request, conn, user, scope)
+    workspace = _scope(request, conn, user, scope)
+    workspace.ensure_ready()
+    root = workspace.path
     target = _resolve(root, path)
     if not target.is_file():
         raise AppError("NOT_FOUND", details={"reason": "not_a_file"})
+    workspace.delete(normalized)
     target.unlink(missing_ok=True)
     return {"ok": True, "path": path}
 
@@ -428,7 +443,9 @@ def create_folder(
     user: User = Depends(require_permission("chat:write")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
-    root = _scope(request, conn, user, body.scope)
+    workspace = _scope(request, conn, user, body.scope)
+    workspace.ensure_ready()
+    root = workspace.path
     target = _mutation_target(root, body.path)
     if target == root:
         raise AppError("VALIDATION_FAILED", details={"field": "path"})
@@ -437,6 +454,7 @@ def create_folder(
     if not target.parent.is_dir():
         raise AppError("NOT_FOUND", details={"reason": "parent_missing"})
     target.mkdir()
+    workspace.mkdir(target.relative_to(root).as_posix())
     _audit(conn, user, "workspace.mkdir", body.path)
     return _entry(root, target)
 
@@ -448,7 +466,9 @@ def rename_entry(
     user: User = Depends(require_permission("chat:write")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
-    root = _scope(request, conn, user, body.scope)
+    workspace = _scope(request, conn, user, body.scope)
+    workspace.ensure_ready()
+    root = workspace.path
     source_rel = _clean_rel(body.from_path, "fromPath")
     if source_rel in PROTECTED_ROOTS:
         raise AppError("FORBIDDEN", details={"reason": "managed_directory"})
@@ -464,10 +484,14 @@ def rename_entry(
         raise AppError("VALIDATION_FAILED", details={"field": "toPath"})
     if not target.parent.is_dir():
         raise AppError("NOT_FOUND", details={"reason": "parent_missing"})
-    source.rename(target)
+    target_rel = target.relative_to(root).as_posix()
+    if workspace.kind == "s3":
+        workspace.rename(source_rel, target_rel)
+    else:
+        source.rename(target)
     _audit(
         conn, user, "workspace.rename", source_rel,
-        {"to": target.relative_to(root).as_posix()},
+        {"to": target_rel},
     )
     return _entry(root, target)
 
@@ -480,14 +504,18 @@ def delete_entry(
     user: User = Depends(require_permission("chat:write")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
-    root = _scope(request, conn, user, scope)
+    workspace = _scope(request, conn, user, scope)
+    workspace.ensure_ready()
+    root = workspace.path
     rel = _clean_rel(path)
     if rel in PROTECTED_ROOTS:
         raise AppError("FORBIDDEN", details={"reason": "managed_directory"})
     target = _mutation_target(root, rel)
     if target == root or not target.exists():
         raise AppError("NOT_FOUND", details={"reason": "not_found"})
-    if target.is_dir():
+    if workspace.kind == "s3":
+        workspace.delete(rel)
+    elif target.is_dir():
         shutil.rmtree(target)
     else:
         target.unlink()
@@ -503,7 +531,9 @@ def tidy_root(
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     """Move loose files in the scope root into outputs/ (refs updated)."""
-    root = _scope(request, conn, user, scope)
+    workspace = _scope(request, conn, user, scope)
+    workspace.ensure_ready()
+    root = workspace.path
     output = root / "outputs"
     output.mkdir(exist_ok=True)
     moved: list[dict[str, object]] = []
@@ -514,7 +544,10 @@ def tidy_root(
         old_ref = path.name
         new_ref = target.relative_to(root).as_posix()
         size = path.stat().st_size
-        os.replace(path, target)
+        if workspace.kind == "s3":
+            workspace.rename(old_ref, new_ref)
+        else:
+            os.replace(path, target)
         conn.execute(
             "UPDATE artifacts SET ref = ? WHERE ref = ? AND kind = 'file'",
             (new_ref, old_ref),

@@ -1,10 +1,11 @@
 /** Feishu channel hooks (v1.1). */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { channels } from "@/lib/api/endpoints";
+import { agents, channels } from "@/lib/api/endpoints";
 
 export const channelKeys = {
   list: ["channels"] as const,
+  agent: (agentId: string) => ["agent-channels", agentId] as const,
 };
 
 export function useChannels() {
@@ -35,6 +36,27 @@ export function useUpdateChannel() {
       status?: string;
     }) => channels.update(channelId, body),
     onSuccess: invalidate,
+  });
+}
+
+export function useAgentChannels(agentId: string | null) {
+  return useQuery({
+    queryKey: channelKeys.agent(agentId ?? ""),
+    queryFn: () => agents.channels(agentId as string),
+    enabled: Boolean(agentId),
+  });
+}
+
+export function useSetAgentChannels(agentId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (channelIds: string[]) => agents.setChannels(agentId, channelIds),
+    onSuccess: () => {
+      // A channel is single-owner: binding it for this expert also changes the
+      // other experts' channel-switch state.
+      void client.invalidateQueries({ queryKey: ["agent-channels"] });
+      void client.invalidateQueries({ queryKey: channelKeys.list });
+    },
   });
 }
 

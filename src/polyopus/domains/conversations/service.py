@@ -90,16 +90,18 @@ def create_thread(
         version_id = agent_svc.pin_version(
             conn, tenant_id=tenant_id, agent_id=agent_id
         )
-        # v1.1: new conversations inherit the expert's default subagents.
+        # v1.1: new conversations inherit the expert's installed subagents.
         # An explicit key (including an empty list) is a session-level override.
         if "subagentIds" not in initial_settings:
+            from polyopus.domains.subagents import service as subagent_svc
+
             defaults = [
-                row["agentId"]
-                for row in agent_svc.list_subagents(
+                row["subagentId"]
+                for row in subagent_svc.list_subagents(
                     conn, tenant_id=tenant_id, agent_id=agent_id
                 )
-                if row["status"] == "published"
-            ]
+                if row["enabled"]
+            ][:50]
             if defaults:
                 initial_settings["subagentIds"] = defaults
     conn.execute(

@@ -51,11 +51,11 @@
 
 ### 2.4 专家 / 能力 / 团队（20）
 
-`agents` `agent_versions` `agent_files` `agent_skills` `agent_subagents` `agent_workspace_files` `expert_templates` `providers` `models` `model_prices` `tools` `tool_settings` `policy_rules` `policy_bundles` `tool_calls` `skills` `secrets` `storage_backends` `agent_storage_bindings` `teams` `team_members`
+`agents` `agent_versions` `agent_files` `agent_skills` `subagents` `agent_workspace_files` `expert_templates` `providers` `models` `model_prices` `tools` `tool_settings` `policy_rules` `policy_bundles` `tool_calls` `skills` `secrets` `storage_backends` `agent_storage_bindings` `teams` `team_members`
 
-### 2.5 连接器 / 扩展 / 渠道（10）
+### 2.5 连接器 / 扩展 / 渠道（11）
 
-`connector_catalog` `connector_instances` `connector_oauth_states` `connector_bindings` `channels` `channel_bindings` `channel_messages` `plugins` `plugin_signatures` `skill_packages`
+`connector_catalog` `connector_instances` `connector_oauth_states` `connector_bindings` `channels` `agent_channels` `channel_bindings` `channel_messages` `plugins` `plugin_signatures` `skill_packages`
 
 ### 2.6 知识 / 记忆（6）
 
@@ -466,6 +466,7 @@ CREATE TABLE agents (
   avatar        TEXT,
   model         TEXT,
   backend       TEXT NOT NULL DEFAULT 'builtin',
+  storage_backend_id TEXT,
   status        TEXT NOT NULL DEFAULT 'idle', -- idle|running|disabled
   visibility    TEXT NOT NULL DEFAULT 'private', -- private|team|public
   draft_version INTEGER NOT NULL DEFAULT 0,
@@ -801,6 +802,17 @@ CREATE TABLE channels (
   created_at    INTEGER NOT NULL,
   updated_at    INTEGER NOT NULL,
   UNIQUE (tenant_id, display_name)
+);
+
+CREATE TABLE agent_channels (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  tenant_id     TEXT NOT NULL,
+  agent_id      TEXT NOT NULL,
+  channel_id    TEXT NOT NULL,
+  enabled       INTEGER NOT NULL DEFAULT 1,
+  created_at    INTEGER NOT NULL,
+  updated_at    INTEGER NOT NULL,
+  UNIQUE (tenant_id, channel_id)
 );
 
 CREATE TABLE channel_bindings (
@@ -1344,12 +1356,23 @@ CREATE TABLE agent_skills (
   PRIMARY KEY (agent_id, skill_id)
 );
 
-CREATE TABLE agent_subagents (
+CREATE TABLE subagents (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  tenant_id     TEXT NOT NULL,
   agent_id      TEXT NOT NULL,
   subagent_id   TEXT NOT NULL,
+  name          TEXT NOT NULL,
+  description   TEXT NOT NULL DEFAULT '',
+  emoji         TEXT NOT NULL DEFAULT '',
+  color         TEXT NOT NULL DEFAULT '',
+  instructions  TEXT NOT NULL DEFAULT '',
+  model         TEXT,
+  source        TEXT NOT NULL DEFAULT 'created',
+  catalog_id    TEXT,
   enabled       INTEGER NOT NULL DEFAULT 1,
-  config_json   TEXT,
-  PRIMARY KEY (agent_id, subagent_id)
+  created_at    INTEGER NOT NULL,
+  updated_at    INTEGER NOT NULL,
+  UNIQUE (tenant_id, agent_id, subagent_id)
 );
 
 CREATE TABLE agent_workspace_files (
@@ -1424,12 +1447,18 @@ CREATE TABLE storage_backends (
   id            INTEGER PRIMARY KEY AUTOINCREMENT,
   backend_id    TEXT NOT NULL UNIQUE,
   tenant_id     TEXT NOT NULL,
-  kind          TEXT NOT NULL,              -- local|s3|cos|tos
+  name          TEXT NOT NULL,
+  kind          TEXT NOT NULL,              -- local|s3 (S3-compatible OSS/COS)
   config_json   TEXT NOT NULL,
-  status        TEXT NOT NULL,              -- active|error|disabled
+  secret_enc    TEXT,                       -- encrypted S3 secret access key
+  status        TEXT NOT NULL DEFAULT 'active', -- active|error|disabled
+  is_default    INTEGER NOT NULL DEFAULT 0,
   created_at    INTEGER NOT NULL,
-  UNIQUE (tenant_id, kind, backend_id)
+  updated_at    INTEGER NOT NULL,
+  UNIQUE (tenant_id, name)
 );
+CREATE UNIQUE INDEX uq_storage_backends_default
+  ON storage_backends(tenant_id) WHERE is_default = 1;
 
 CREATE TABLE backups (
   id            INTEGER PRIMARY KEY AUTOINCREMENT,

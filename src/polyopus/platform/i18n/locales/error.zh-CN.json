@@ -120,6 +120,8 @@
   "error.STEER_REJECTED": "当前阶段不可插入",
   "error.STORAGE_BACKEND_NAME_TAKEN": "存储名占用",
   "error.STORAGE_BACKEND_REFERENCED": "被专家引用",
+  "error.STORAGE_BACKEND_UNAVAILABLE": "存储后端不可用",
+  "error.STORAGE_IO_FAILED": "存储读写失败",
   "error.STORAGE_PROBE_FAILED": "探测失败",
   "error.TEAM_MEMBER_BUSY": "成员有在途派工，不能移除",
   "error.TENANT_MISMATCH": "资源不属于当前租户",

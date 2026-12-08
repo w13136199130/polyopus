@@ -663,6 +663,13 @@ def _execute_child_tool(
                     turn_id=state.parent_turn_id, run_id=state.parent_run_id,
                     workspace=workspace, rel_path=rel_path,
                 )
+                from polyopus.config import load_settings
+                from polyopus.domains.storage import scope as storage_scope
+
+                storage_scope.sync_path_for_thread(
+                    conn, settings=load_settings(), tenant_id=state.tenant_id,
+                    thread_id=state.thread_id, rel=rel_path,
+                )
         output_json = json.dumps(output, ensure_ascii=False)
         store.append(
             state.thread_id,
@@ -1006,27 +1013,42 @@ async def _delegate_to_subagent(
     cfg: EngineConfig,
     ticket_id: str | None = None,
 ) -> dict[str, object]:
-    """Start a published child agent; may raise _DelegationPaused."""
+    """Start a delegated child; may raise _DelegationPaused."""
     args = _args_of(arguments_json)
     agent_id = str(args.get("agent_id") or "").strip()
     task = str(args.get("task") or "").strip()
     if not agent_id or not task:
         raise ToolError("TOOL_ARGS_INVALID", "agent_id and task are required")
-    if agent_id == (parent_agent_id or ""):
-        raise ToolError("SUBAGENT_SELF", "不能把子任务委派给当前专家自己")
 
     session = _thread_settings(conn, thread_id)
     selected = session.get("subagentIds")
     if not isinstance(selected, list) or agent_id not in {str(item) for item in selected}:
         raise ToolError("SUBAGENT_NOT_SELECTED", "该子智能体未被本会话选中")
+    if not parent_agent_id:
+        raise ToolError("SUBAGENT_NOT_SELECTED", "当前会话没有绑定专家")
 
     from polyopus.domains.agents import service as agents_service
+    from polyopus.domains.subagents import service as subagents_service
 
-    agent = agents_service.get_agent(conn, tenant_id=tenant_id, agent_id=agent_id)
-    if agent.get("status") != "published":
-        raise ToolError("SUBAGENT_NOT_PUBLISHED", "子智能体尚未发布")
+    try:
+        subagent = subagents_service.get_subagent(
+            conn, tenant_id=tenant_id, agent_id=parent_agent_id,
+            subagent_id=agent_id,
+        )
+    except AppError as exc:
+        raise ToolError(
+            "SUBAGENT_NOT_FOUND", "子智能体不存在或不属于当前专家",
+        ) from exc
 
-    child_model = str(agent.get("model") or "").strip() or None
+    child_model = str(subagent.get("model") or "").strip() or None
+    if not child_model:
+        try:
+            parent = agents_service.get_agent(
+                conn, tenant_id=tenant_id, agent_id=parent_agent_id,
+            )
+            child_model = str(parent.get("model") or "").strip() or None
+        except AppError:
+            child_model = None
     resolved = registry.resolve(child_model)
     gateway: gateway_types.ModelGateway
     if cfg.subagent_model is not None:
@@ -1038,9 +1060,9 @@ async def _delegate_to_subagent(
     else:
         gateway = resolved.gateway
 
-    child_prompt = str(agent.get("systemPrompt") or "").strip()
+    child_prompt = str(subagent.get("instructions") or "").strip()
     system_prompt = (
-        f"你是子智能体「{agent['name']}」。\n{child_prompt}\n\n"
+        f"你是子智能体「{subagent['name']}」。\n{child_prompt}\n\n"
         "你只负责完成主智能体交办的子任务。可读取工作区文件（fs.read）；"
         "写入文件（fs.write）需要主会话人工批准，被拒绝时不要重复尝试。"
         "不能调用其他子智能体。完成后用简洁中文返回：结论、依据（文件路径/行号）、"
@@ -1064,7 +1086,7 @@ async def _delegate_to_subagent(
         parent_call_id=call_id,
         parent_args_json=arguments_json,
         agent_id=agent_id,
-        agent_name=str(agent["name"]),
+        agent_name=str(subagent["name"]),
         child_model=resolved.model,
         task=task,
         parent_user=parent_user,
@@ -1081,7 +1103,8 @@ async def _delegate_to_subagent(
         {
             "tool_call_id": call_id,
             "agent_id": agent_id,
-            "agent_name": str(agent["name"]),
+            "subagent_id": agent_id,
+            "agent_name": str(subagent["name"]),
             "task": task[:500],
             "model": resolved.model,
         },
@@ -1163,8 +1186,9 @@ async def _execute_delegation(
     args = _args_of(arguments_json)
     agent_id = str(args.get("agent_id") or "").strip()
     row = conn.execute(
-        "SELECT name FROM agents WHERE tenant_id = ? AND agent_id = ?",
-        (tenant_id, agent_id),
+        "SELECT name FROM subagents WHERE tenant_id = ? AND agent_id = ?"
+        " AND subagent_id = ?",
+        (tenant_id, parent_agent_id or "", agent_id),
     ).fetchone()
     display = f"子智能体 · {row[0]}" if row is not None else "子智能体"
     store.append(
@@ -1202,8 +1226,9 @@ async def _execute_delegation(
         ok = True
     except _Cancelled:
         row = conn.execute(
-            "SELECT name FROM agents WHERE tenant_id = ? AND agent_id = ?",
-            (tenant_id, agent_id),
+            "SELECT name FROM subagents WHERE tenant_id = ? AND agent_id = ?"
+            " AND subagent_id = ?",
+            (tenant_id, parent_agent_id or "", agent_id),
         ).fetchone()
         store.append(
             thread_id,
@@ -1334,6 +1359,13 @@ def _execute_call(
                         conn, tenant_id=tenant_id, thread_id=thread_id,
                         turn_id=turn_id, run_id=run_id, workspace=workspace,
                         rel_path=rel_path,
+                    )
+                    from polyopus.config import load_settings
+                    from polyopus.domains.storage import scope as storage_scope
+
+                    storage_scope.sync_path_for_thread(
+                        conn, settings=load_settings(), tenant_id=tenant_id,
+                        thread_id=thread_id, rel=rel_path,
                     )
         output_json = json.dumps(output, ensure_ascii=False)
         store.append(
@@ -2165,18 +2197,15 @@ def resume_after_approval(
 def _scoped_workspace(
     conn: sqlite3.Connection, *, tenant_id: str, thread_id: str, base: Path,
 ) -> Path:
-    from polyopus.domains.agents import workspace as agent_workspace
+    from polyopus.config import load_settings
+    from polyopus.domains.storage import scope as storage_scope
 
-    row = conn.execute(
-        "SELECT owner_id, agent_id FROM threads WHERE tenant_id = ? AND thread_id = ?",
-        (tenant_id, thread_id),
-    ).fetchone()
-    owner_id = str(row["owner_id"]) if row and row["owner_id"] else "unknown"
-    agent_id = str(row["agent_id"]) if row and row["agent_id"] else None
-    scope = agent_workspace.scope_root(
-        base, tenant_id=tenant_id, user_id=owner_id, agent_id=agent_id,
+    scope = storage_scope.scope_for_thread(
+        conn, settings=load_settings(), tenant_id=tenant_id,
+        thread_id=thread_id, base=base,
     )
-    return agent_workspace.ensure_scope_layout(scope)
+    scope.ensure_ready(force=True)
+    return scope.path
 
 
 def _workspace_default() -> Path:
@@ -2363,37 +2392,38 @@ def _runtime_tools(
             binding.tool_key, spec, policy, binding,
         )
 
-    # v1.1 委派：只有会话显式选了「已发布」子智能体时才把工具交给模型。
-    selected_agents = session.get("subagentIds")
-    if isinstance(selected_agents, list) and selected_agents:
-        wanted = [str(item) for item in selected_agents if str(item) != (agent_id or "")]
-        if wanted:
+    # v1.1 委派：只有会话显式选了该专家已安装的子智能体时才把工具交给模型。
+    selected_subagents = session.get("subagentIds")
+    if isinstance(selected_subagents, list) and selected_subagents:
+        wanted = [str(item) for item in selected_subagents if item]
+        if wanted and agent_id:
             marks = ",".join("?" for _ in wanted)
             rows = conn.execute(
-                "SELECT agent_id, name, COALESCE(description, '') AS description"
-                " FROM agents WHERE tenant_id = ? AND deleted_at IS NULL"
-                f" AND status = 'published' AND agent_id IN ({marks})"
-                " ORDER BY name",
-                (tenant_id, *wanted),
+                "SELECT subagent_id, name, COALESCE(description, '') AS description"
+                " FROM subagents WHERE tenant_id = ? AND agent_id = ?"
+                f" AND enabled = 1 AND subagent_id IN ({marks})"
+                " ORDER BY name COLLATE NOCASE",
+                (tenant_id, agent_id, *wanted),
             ).fetchall()
             if rows:
                 lines = [
-                    f"- {row['name']}（{row['agent_id']}）：{row['description'] or '无描述'}"
+                    f"- {row['name']}（{row['subagent_id']}）："
+                    f"{row['description'] or '无描述'}"
                     for row in rows
                 ]
                 spec = gateway_types.ToolSpec(
                     name=SUBAGENT_TOOL,
                     description=(
-                        "把子任务委派给下列已选子智能体之一。子智能体只能只读调查"
-                        "（可读工作区文件），不能写文件、不能再次委派；返回结论后"
-                        "由你整合成最终回答。\n" + "\n".join(lines)
+                        "把子任务委派给下列已安装子智能体之一。子智能体可读取"
+                        "工作区文件，写文件需要人工批准，不能再次委派；返回结论"
+                        "后由你整合成最终回答。\n" + "\n".join(lines)
                     ),
                     parameters_json_schema={
                         "type": "object",
                         "properties": {
                             "agent_id": {
                                 "type": "string",
-                                "enum": [str(row["agent_id"]) for row in rows],
+                                "enum": [str(row["subagent_id"]) for row in rows],
                                 "description": "目标子智能体 ID",
                             },
                             "task": {

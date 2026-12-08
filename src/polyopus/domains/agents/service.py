@@ -15,10 +15,16 @@ from pathlib import Path
 from typing import Any, cast
 
 from polyopus.domains.agents import workspace as agent_workspace
-from polyopus.domains.audit import service as audit
+from polyopus.domains.storage import service as storage_service
 from polyopus.platform.errors import AppError
 
 TENANT = "default"
+MBTI_CODES = {
+    "INTJ", "INTP", "ENTJ", "ENTP",
+    "INFJ", "INFP", "ENFJ", "ENFP",
+    "ISTJ", "ISFJ", "ESTJ", "ESFJ",
+    "ISTP", "ISFP", "ESTP", "ESFP",
+}
 
 BUILTIN_TEMPLATES: tuple[dict[str, Any], ...] = (
     {
@@ -123,8 +129,13 @@ def _view(conn: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]:
         "avatar": str(row["avatar"] or ""),
         "color": str(draft.get("color") or config.get("color") or ""),
         "tagline": str(draft.get("tagline") or config.get("tagline") or ""),
+        "mbti": str(draft.get("mbti") or config.get("mbti") or ""),
         "visibility": str(row["visibility"] or "private"),
-        "storageBackend": str(row["backend"] or "local"),
+        "storageBackendId": str(row["storage_backend_id"] or ""),
+        "storageBackend": storage_service.backend_name(
+            conn, tenant_id=str(row["tenant_id"]),
+            backend_id=str(row["storage_backend_id"] or ""),
+        ),
         "market": config.get("market") if isinstance(config.get("market"), dict) else None,
         "createdAt": row["created_at"],
         "updatedAt": row["updated_at"],
@@ -177,6 +188,7 @@ def create_agent(
     description: str | None = None,
     model: str | None = None,
     system_prompt: str | None = None,
+    storage_backend_id: str | None = None,
     workspace_root: Path | None = None,
 ) -> dict[str, Any]:
     name = name.strip()
@@ -184,18 +196,24 @@ def create_agent(
         raise AppError("VALIDATION_FAILED", details={"name": "required"})
     agent_id = "ag_" + secrets.token_hex(8)
     now = _now()
+    binding = storage_service.validate_binding(
+        conn, tenant_id=tenant_id, backend_id=storage_backend_id,
+    )
     config = {
         "systemPrompt": system_prompt or "",
         "model": model or "",
         "tools": [],
         "knowledge": [],
     }
-    params = (tenant_id, agent_id, name, description, model, created_by, now, now)
+    params = (
+        tenant_id, agent_id, name, description, model, binding,
+        created_by, now, now,
+    )
     sql = (
         "INSERT INTO agents (tenant_id, agent_id, name, description, model,"
-        " backend, status, visibility, draft_version, created_by,"
-        " created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'builtin', 'draft',"
-        " 'private', 0, ?, ?, ?)"
+        " backend, storage_backend_id, status, visibility, draft_version,"
+        " created_by, created_at, updated_at)"
+        " VALUES (?, ?, ?, ?, ?, 'builtin', ?, 'draft', 'private', 0, ?, ?, ?)"
     )
     try:
         conn.execute(sql, params)
@@ -256,7 +274,9 @@ def update_agent(
     avatar: str | None = None,
     color: str | None = None,
     tagline: str | None = None,
+    mbti: str | None = None,
     visibility: str | None = None,
+    storage_backend_id: str | None = None,
 ) -> dict[str, Any]:
     get_agent(conn, tenant_id=tenant_id, agent_id=agent_id)
     updates: list[str] = []
@@ -287,6 +307,12 @@ def update_agent(
             raise AppError("VALIDATION_FAILED", details={"field": "visibility"})
         updates.append("visibility = ?")
         params.append(visibility)
+    if storage_backend_id is not None:
+        binding = storage_service.validate_binding(
+            conn, tenant_id=tenant_id, backend_id=storage_backend_id,
+        )
+        updates.append("storage_backend_id = ?")
+        params.append(binding)
     if color is not None:
         value = color.strip()
         if value and (len(value) != 7 or not value.startswith("#")):
@@ -303,7 +329,7 @@ def update_agent(
                 raise AppError("CONFLICT", details={"reason": "publish_first"})
         updates.append("status = ?")
         params.append(status)
-    if name is not None or model is not None or system_prompt is not None or color is not None or tagline is not None:
+    if name is not None or model is not None or system_prompt is not None or color is not None or tagline is not None or mbti is not None:
         config = _draft_config(conn, agent_id)
         if model is not None:
             config["model"] = model
@@ -320,12 +346,20 @@ def update_agent(
                 config["tagline"] = clean_tagline
             else:
                 config.pop("tagline", None)
+        if mbti is not None:
+            clean_mbti = mbti.strip().upper()
+            if clean_mbti and clean_mbti not in MBTI_CODES:
+                raise AppError("VALIDATION_FAILED", details={"field": "mbti"})
+            if clean_mbti:
+                config["mbti"] = clean_mbti
+            else:
+                config.pop("mbti", None)
         conn.execute(
             "UPDATE agent_versions SET config_json = ? WHERE agent_id = ?"
             " AND version = 0",
             (json.dumps(config, ensure_ascii=False), agent_id),
         )
-    if updates or system_prompt is not None or color is not None or tagline is not None:
+    if updates or system_prompt is not None or color is not None or tagline is not None or mbti is not None:
         updates.append("updated_at = ?")
         params.append(_now())
         updates.append("version = version + 1")
@@ -446,125 +480,3 @@ def pin_version(conn: sqlite3.Connection, *, tenant_id: str, agent_id: str) -> s
     if row is None:
         raise AppError("NOT_FOUND", details={"agentId": agent_id})
     return str(row[0])
-
-# ---- v1.1 agent-level default subagents (single level) --------------------
-
-MAX_SUBAGENTS = 8
-
-
-def list_subagents(
-    conn: sqlite3.Connection, *, tenant_id: str, agent_id: str,
-) -> list[dict[str, Any]]:
-    """Enabled subagents configured on one expert, newest published first."""
-    get_agent(conn, tenant_id=tenant_id, agent_id=agent_id)
-    rows = conn.execute(
-        """
-        SELECT a.agent_id, a.name, a.description, a.model, a.status,
-               a.published_version
-        FROM agent_subagents s
-        JOIN agents a
-          ON a.tenant_id = s.tenant_id AND a.agent_id = s.subagent_id
-        WHERE s.tenant_id = ? AND s.agent_id = ? AND s.enabled = 1
-          AND a.deleted_at IS NULL
-        ORDER BY a.name, a.id
-        """,
-        (tenant_id, agent_id),
-    ).fetchall()
-    return [
-        {
-            "agentId": row["agent_id"],
-            "name": row["name"],
-            "description": row["description"],
-            "status": _status(row),
-            "model": row["model"],
-        }
-        for row in rows
-    ]
-
-
-def _graph(conn: sqlite3.Connection, tenant_id: str) -> dict[str, set[str]]:
-    rows = conn.execute(
-        "SELECT agent_id, subagent_id FROM agent_subagents"
-        " WHERE tenant_id = ? AND enabled = 1", (tenant_id,),
-    ).fetchall()
-    graph: dict[str, set[str]] = {}
-    for row in rows:
-        graph.setdefault(str(row["agent_id"]), set()).add(str(row["subagent_id"]))
-    return graph
-
-
-def _reaches(graph: dict[str, set[str]], start: str, target: str) -> bool:
-    stack = [start]
-    seen: set[str] = set()
-    while stack:
-        node = stack.pop()
-        if node == target:
-            return True
-        if node in seen:
-            continue
-        seen.add(node)
-        stack.extend(graph.get(node, ()))
-    return False
-
-
-def set_subagents(
-    conn: sqlite3.Connection,
-    *,
-    tenant_id: str,
-    agent_id: str,
-    subagent_ids: list[str],
-    by: str = "system",
-) -> list[dict[str, Any]]:
-    """Replace an expert's default subagents; single level, no cycles."""
-    get_agent(conn, tenant_id=tenant_id, agent_id=agent_id)
-    wanted: list[str] = []
-    for raw in subagent_ids:
-        item = str(raw).strip()
-        if item and item not in wanted:
-            wanted.append(item)
-    if len(wanted) > MAX_SUBAGENTS:
-        raise AppError(
-            "VALIDATION_FAILED",
-            details={"field": "subagentIds", "reason": f"max {MAX_SUBAGENTS}"},
-        )
-    graph = _graph(conn, tenant_id)
-    graph[agent_id] = set(wanted)
-    for subagent_id in wanted:
-        if subagent_id == agent_id:
-            raise AppError(
-                "VALIDATION_FAILED",
-                details={"field": "subagentIds", "reason": "cannot_delegate_to_self"},
-            )
-        target = get_agent(conn, tenant_id=tenant_id, agent_id=subagent_id)
-        if target.get("status") != "published":
-            raise AppError(
-                "VALIDATION_FAILED",
-                details={"field": "subagentIds", "reason": "subagent_not_published",
-                         "agentId": subagent_id},
-            )
-        if _reaches(graph, subagent_id, agent_id):
-            raise AppError(
-                "CONFLICT",
-                details={"reason": "subagent_cycle", "agentId": subagent_id},
-            )
-
-    now = _now()
-    conn.execute(
-        "DELETE FROM agent_subagents WHERE tenant_id = ? AND agent_id = ?",
-        (tenant_id, agent_id),
-    )
-    for subagent_id in wanted:
-        conn.execute(
-            "INSERT INTO agent_subagents"
-            " (tenant_id, agent_id, subagent_id, enabled, config_json,"
-            "  created_at, updated_at)"
-            " VALUES (?, ?, ?, 1, NULL, ?, ?)",
-            (tenant_id, agent_id, subagent_id, now, now),
-        )
-    conn.commit()
-    audit.record(
-        conn, tenant_id=tenant_id, action="agent.subagents_update",
-        result="ok", actor_id=by, resource_type="agent",
-        resource_id=agent_id, detail={"subagentIds": wanted},
-    )
-    return list_subagents(conn, tenant_id=tenant_id, agent_id=agent_id)

@@ -8,14 +8,12 @@ import sqlite3
 from collections.abc import AsyncIterator
 from pathlib import Path
 
-import pytest
-
 from polyopus.domains.agents import service as agents
 from polyopus.domains.attention import service as attention
 from polyopus.domains.conversations import service as conversations
+from polyopus.domains.subagents import service as subagents
 from polyopus.kernel.models import gateway as gt
 from polyopus.platform.db import migrator as m
-from polyopus.platform.errors import AppError
 from polyopus.platform.events.store import EventStore
 from polyopus.workers import engine
 
@@ -39,15 +37,32 @@ def _agent(conn, *, name: str, prompt: str, model: str, publish: bool) -> str:
     return str(row["agentId"])
 
 
-def _thread(conn, parent_id: str, subagent_ids: list[str]) -> str:
+def _subagent(
+    conn, parent_id: str, *, name: str, instructions: str,
+    model: str | None = None,
+) -> str:
+    row = subagents.create_subagent(
+        conn, tenant_id="default", agent_id=parent_id,
+        slug="sa-" + str(abs(hash(name)) % 10_000_000),
+        name=name, description=f"{name} 的说明", instructions=instructions,
+        model=model, by="u",
+    )
+    return str(row["subagentId"])
+
+
+def _thread(
+    conn, parent_id: str, subagent_ids: list[str] | None = None,
+) -> str:
     thread = conversations.create_thread(
         conn, tenant_id="default", owner_id="u", title="委派会话",
         agent_id=parent_id,
     )
-    conversations.update_thread(
-        conn, tenant_id="default", owner_id="u", thread_id=thread.thread_id,
-        settings={"subagentIds": subagent_ids},
-    )
+    if subagent_ids is not None:
+        conversations.update_thread(
+            conn, tenant_id="default", owner_id="u",
+            thread_id=thread.thread_id,
+            settings={"subagentIds": subagent_ids},
+        )
     return str(thread.thread_id)
 
 
@@ -132,15 +147,15 @@ class ReadingChild:
         yield gt.FinishDelta(reason="stop")
 
 
-def test_parent_delegates_to_published_child(tmp_path: Path) -> None:
+def test_parent_delegates_to_subagent(tmp_path: Path) -> None:
     conn = _env(tmp_path)
     parent_id = _agent(
         conn, name="主专家", prompt="你负责拆解任务。", model="parent-model",
         publish=True,
     )
-    child_id = _agent(
-        conn, name="分析员", prompt="你负责只读调查并给结论。", model="child-model",
-        publish=True,
+    child_id = _subagent(
+        conn, parent_id, name="分析员",
+        instructions="你负责只读调查并给结论。", model="child-model",
     )
     thread_id = _thread(conn, parent_id, [child_id])
     store = EventStore(conn)
@@ -214,69 +229,80 @@ def test_parent_delegates_to_published_child(tmp_path: Path) -> None:
     conn.close()
 
 
-def test_unpublished_and_self_agents_are_not_delegatable(tmp_path: Path) -> None:
+def test_unselected_or_deleted_subagents_are_not_delegatable(
+    tmp_path: Path,
+) -> None:
     conn = _env(tmp_path)
     parent_id = _agent(
         conn, name="主专家", prompt="你负责拆解任务。", model="parent-model",
         publish=True,
     )
-    draft_id = _agent(
-        conn, name="草稿专家", prompt="还没发布。", model="child-model",
-        publish=False,
+    child_id = _subagent(
+        conn, parent_id, name="分析员",
+        instructions="你负责只读调查。", model="child-model",
     )
-
-    # unpublished selection: the tool is not advertised at all
-    thread_id = _thread(conn, parent_id, [draft_id])
     store = EventStore(conn)
-    turn_id, _ = conversations.post_turn(
+
+    # Explicit empty selection: the tool is not advertised at all.
+    empty_thread = _thread(conn, parent_id, [])
+    empty_turn, _ = conversations.post_turn(
         conn, store, tenant_id="default", owner_id="u",
-        thread_id=thread_id, content="你好",
+        thread_id=empty_thread, content="你好",
     )
     parent = Recorder()
     asyncio.run(engine.run_turn(
-        conn, store, turn_id, owner="test", model=parent,
+        conn, store, empty_turn, owner="test", model=parent,
         config=engine.EngineConfig(),
     ))
-    assert not any(
+    assert parent.requests and not any(
         tool.name == "subagent.delegate" for tool in parent.requests[0].tools
     )
 
-    # self selection: also hidden
-    self_thread = _thread(conn, parent_id, [parent_id])
-    self_turn, _ = conversations.post_turn(
-        conn, store, tenant_id="default", owner_id="u",
-        thread_id=self_thread, content="你好",
+    # Deleted definition: the stale id in thread settings is ignored.
+    subagents.delete_subagent(
+        conn, tenant_id="default", agent_id=parent_id,
+        subagent_id=child_id, by="u",
     )
-    self_parent = Recorder()
+    stale_thread = _thread(conn, parent_id, [child_id])
+    stale_turn, _ = conversations.post_turn(
+        conn, store, tenant_id="default", owner_id="u",
+        thread_id=stale_thread, content="你好",
+    )
+    stale_parent = Recorder()
     asyncio.run(engine.run_turn(
-        conn, store, self_turn, owner="test", model=self_parent,
+        conn, store, stale_turn, owner="test", model=stale_parent,
         config=engine.EngineConfig(),
     ))
-    assert not any(
-        tool.name == "subagent.delegate" for tool in self_parent.requests[0].tools
+    assert stale_parent.requests and not any(
+        tool.name == "subagent.delegate"
+        for tool in stale_parent.requests[0].tools
     )
     conn.close()
 
 
-def test_agent_defaults_inherit_into_new_thread(tmp_path: Path) -> None:
+def test_installed_subagents_inherit_into_new_thread(tmp_path: Path) -> None:
     conn = _env(tmp_path)
     parent_id = _agent(
         conn, name="主专家", prompt="你负责拆解任务。", model="parent-model",
         publish=True,
     )
-    child_id = _agent(
-        conn, name="分析员", prompt="你负责只读调查。", model="child-model",
+    other_id = _agent(
+        conn, name="另一个专家", prompt="另一个。", model="parent-model",
         publish=True,
     )
-    agents.set_subagents(
+    child_id = _subagent(
+        conn, parent_id, name="分析员",
+        instructions="你负责只读调查。", model="child-model",
+    )
+
+    rows = subagents.list_subagents(
         conn, tenant_id="default", agent_id=parent_id,
-        subagent_ids=[child_id], by="u",
     )
-    rows = agents.list_subagents(
-        conn, tenant_id="default", agent_id=parent_id
-    )
-    assert [row["agentId"] for row in rows] == [child_id]
-    assert rows[0]["status"] == "published"
+    assert [row["subagentId"] for row in rows] == [child_id]
+    assert rows[0]["model"] == "child-model"
+    assert subagents.list_subagents(
+        conn, tenant_id="default", agent_id=other_id,
+    ) == []
 
     inherited = conversations.create_thread(
         conn, tenant_id="default", owner_id="u", agent_id=parent_id,
@@ -288,48 +314,6 @@ def test_agent_defaults_inherit_into_new_thread(tmp_path: Path) -> None:
         settings={"subagentIds": []},
     )
     assert explicit.settings.get("subagentIds") == []
-    conn.close()
-
-
-def test_subagent_validation_rejects_draft_self_and_cycles(tmp_path: Path) -> None:
-    conn = _env(tmp_path)
-    parent_id = _agent(
-        conn, name="主专家", prompt="你负责拆解任务。", model="parent-model",
-        publish=True,
-    )
-    child_id = _agent(
-        conn, name="分析员", prompt="你负责只读调查。", model="child-model",
-        publish=True,
-    )
-    draft_id = _agent(
-        conn, name="草稿专家", prompt="还没发布。", model="child-model",
-        publish=False,
-    )
-
-    with pytest.raises(AppError) as draft_error:
-        agents.set_subagents(
-            conn, tenant_id="default", agent_id=parent_id,
-            subagent_ids=[draft_id], by="u",
-        )
-    assert draft_error.value.details["reason"] == "subagent_not_published"
-
-    with pytest.raises(AppError) as self_error:
-        agents.set_subagents(
-            conn, tenant_id="default", agent_id=parent_id,
-            subagent_ids=[parent_id], by="u",
-        )
-    assert self_error.value.details["reason"] == "cannot_delegate_to_self"
-
-    agents.set_subagents(
-        conn, tenant_id="default", agent_id=parent_id,
-        subagent_ids=[child_id], by="u",
-    )
-    with pytest.raises(AppError) as cycle_error:
-        agents.set_subagents(
-            conn, tenant_id="default", agent_id=child_id,
-            subagent_ids=[parent_id], by="u",
-        )
-    assert cycle_error.value.details["reason"] == "subagent_cycle"
     conn.close()
 
 
@@ -363,9 +347,9 @@ def test_parent_stop_cancels_a_running_child(tmp_path: Path) -> None:
         conn, name="主专家", prompt="你负责拆解任务。", model="parent-model",
         publish=True,
     )
-    child_id = _agent(
-        conn, name="慢分析员", prompt="你负责只读调查。", model="child-model",
-        publish=True,
+    child_id = _subagent(
+        conn, parent_id, name="慢分析员",
+        instructions="你负责只读调查。", model="child-model",
     )
     thread_id = _thread(conn, parent_id, [child_id])
     store = EventStore(conn)
@@ -440,9 +424,9 @@ def _write_flow(tmp_path: Path) -> tuple[Path, sqlite3.Connection, str, str]:
         conn, name="主专家", prompt="你负责拆解任务。", model="parent-model",
         publish=True,
     )
-    child_id = _agent(
-        conn, name="写入专家", prompt="你负责写文件。", model="child-model",
-        publish=True,
+    child_id = _subagent(
+        conn, parent_id, name="写入专家",
+        instructions="你负责写文件。", model="child-model",
     )
     thread_id = _thread(conn, parent_id, [child_id])
     store = EventStore(conn)
@@ -568,9 +552,9 @@ def test_child_can_pause_twice_without_finishing_the_parent(tmp_path: Path) -> N
         conn, name="主专家", prompt="你负责拆解任务。", model="parent-model",
         publish=True,
     )
-    child_id = _agent(
-        conn, name="双写专家", prompt="你负责写两个文件。", model="child-model",
-        publish=True,
+    child_id = _subagent(
+        conn, parent_id, name="双写专家",
+        instructions="你负责写两个文件。", model="child-model",
     )
     thread_id = _thread(conn, parent_id, [child_id])
     store = EventStore(conn)

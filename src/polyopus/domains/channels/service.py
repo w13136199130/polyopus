@@ -140,6 +140,127 @@ def list_channels(
     return [_view(row) for row in rows]
 
 
+def list_agent_channels(
+    conn: sqlite3.Connection, *, tenant_id: str, agent_id: str,
+) -> list[dict[str, Any]]:
+    """All channels plus whether each one routes to this expert."""
+    rows = conn.execute(
+        """
+        SELECT c.*, ac.agent_id AS bound_agent_id,
+               COALESCE(a.name, '') AS bound_agent_name
+        FROM channels c
+        LEFT JOIN agent_channels ac
+          ON ac.tenant_id = c.tenant_id AND ac.channel_id = c.channel_id
+        LEFT JOIN agents a
+          ON a.tenant_id = ac.tenant_id AND a.agent_id = ac.agent_id
+         AND a.deleted_at IS NULL
+        WHERE c.tenant_id = ?
+        ORDER BY c.updated_at DESC, c.id DESC
+        """,
+        (tenant_id,),
+    ).fetchall()
+    out: list[dict[str, Any]] = []
+    for row in rows:
+        view = _view(row)
+        bound = str(row["bound_agent_id"] or "")
+        view["enabled"] = bound == agent_id
+        view["agentId"] = bound or None
+        view["boundAgentName"] = str(row["bound_agent_name"] or "")
+        out.append(view)
+    return out
+
+
+def set_agent_channels(
+    conn: sqlite3.Connection,
+    *,
+    tenant_id: str,
+    agent_id: str,
+    channel_ids: list[str],
+    by: str = "system",
+) -> list[dict[str, Any]]:
+    """Bind selected channels to one expert (a channel has one owner)."""
+    agent = conn.execute(
+        "SELECT 1 FROM agents WHERE tenant_id = ? AND agent_id = ?"
+        " AND deleted_at IS NULL",
+        (tenant_id, agent_id),
+    ).fetchone()
+    if agent is None:
+        raise AppError("NOT_FOUND", details={"agentId": agent_id})
+    wanted: list[str] = []
+    for raw in channel_ids:
+        item = str(raw).strip()
+        if item and item not in wanted:
+            wanted.append(item)
+    for channel_id in wanted:
+        _channel(conn, tenant_id, channel_id)
+    now = _now()
+    conn.execute(
+        "DELETE FROM agent_channels WHERE tenant_id = ? AND agent_id = ?",
+        (tenant_id, agent_id),
+    )
+    for channel_id in wanted:
+        conn.execute(
+            "DELETE FROM agent_channels WHERE tenant_id = ? AND channel_id = ?",
+            (tenant_id, channel_id),
+        )
+        conn.execute(
+            "INSERT INTO agent_channels"
+            " (tenant_id, agent_id, channel_id, enabled, created_at, updated_at)"
+            " VALUES (?, ?, ?, 1, ?, ?)",
+            (tenant_id, agent_id, channel_id, now, now),
+        )
+    _sync_channel_source_agents(conn, tenant_id)
+    conn.commit()
+    audit.record(
+        conn, tenant_id=tenant_id, action="channel.bind_agent", result="ok",
+        actor_id=by, resource_type="agent", resource_id=agent_id,
+        detail={"channelIds": wanted},
+    )
+    return list_agent_channels(conn, tenant_id=tenant_id, agent_id=agent_id)
+
+
+def _sync_channel_source_agents(conn: sqlite3.Connection, tenant_id: str) -> None:
+    """Mirror bindings into the hidden source config used by intake."""
+    bindings = {
+        str(row["channel_id"]): str(row["agent_id"])
+        for row in conn.execute(
+            "SELECT channel_id, agent_id FROM agent_channels WHERE tenant_id = ?",
+            (tenant_id,),
+        ).fetchall()
+    }
+    rows = conn.execute(
+        "SELECT * FROM channels WHERE tenant_id = ?", (tenant_id,),
+    ).fetchall()
+    for row in rows:
+        cfg = _config(row)
+        source_id = str(cfg.get("source_id") or "")
+        if not source_id:
+            continue
+        source = conn.execute(
+            "SELECT config_json FROM sources WHERE tenant_id = ? AND source_id = ?",
+            (tenant_id, source_id),
+        ).fetchone()
+        if source is None:
+            continue
+        try:
+            source_cfg = json.loads(str(source["config_json"] or "{}"))
+        except ValueError:
+            source_cfg = {}
+        if not isinstance(source_cfg, dict):
+            source_cfg = {}
+        bound = bindings.get(str(row["channel_id"]))
+        if bound:
+            source_cfg["agent_id"] = bound
+        else:
+            source_cfg.pop("agent_id", None)
+        conn.execute(
+            "UPDATE sources SET config_json = ?, updated_at = ?"
+            " WHERE tenant_id = ? AND source_id = ?",
+            (json.dumps(source_cfg, ensure_ascii=False), _now(),
+             tenant_id, source_id),
+        )
+
+
 def create_channel(
     conn: sqlite3.Connection,
     *,

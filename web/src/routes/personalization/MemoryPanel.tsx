@@ -42,8 +42,8 @@ function downloadJson(value: unknown) {
 }
 
 /** 个性化 · 记忆：KPI + 暂停写入 + 列表/搜索 + 新增/纠错/退休/删除/导出. */
-export function MemoryPanel() {
-  const memoriesQuery = useMemories({});
+export function MemoryPanel({ agentId }: { agentId?: string } = {}) {
+  const memoriesQuery = useMemories({ agentId });
   const pauseQuery = useMemoryPause();
   const setPause = useSetMemoryPause();
   const createMemory = useCreateMemory();
@@ -223,7 +223,10 @@ export function MemoryPanel() {
         onClose={() => setCreating(false)}
         onSubmit={(values) => {
           createMemory.mutate(
-            { kind: values.kind, text: values.text.trim() },
+            {
+              kind: values.kind, text: values.text.trim(),
+              agentId: agentId || undefined,
+            },
             {
               onSuccess: () => {
                 setCreating(false);

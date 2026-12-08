@@ -1,0 +1,313 @@
+"""Resolve an expert/user workspace to a concrete local + optional remote store."""
+
+from __future__ import annotations
+
+import sqlite3
+from dataclasses import dataclass
+from pathlib import Path
+
+from polyopus.config import Settings
+from polyopus.domains.agents import workspace as agent_workspace
+from polyopus.domains.storage import objects, service
+from polyopus.platform.errors import AppError
+
+
+@dataclass(frozen=True)
+class WorkspaceScope:
+    path: Path
+    backend_id: str
+    backend_name: str
+    kind: str
+    display_root: str
+    remote_root: str | None
+    store: objects.LocalStore | objects.S3Store
+
+    def ensure_ready(self, *, force: bool = False) -> None:
+        self.store.ensure_ready(force=force)
+
+    def sync_up(self, rel: str) -> None:
+        self.store.sync_up(rel)
+
+    def delete(self, rel: str) -> None:
+        self.store.delete(rel)
+
+    def rename(self, old: str, new: str) -> None:
+        self.store.rename(old, new)
+
+    def mkdir(self, rel: str) -> None:
+        self.store.mkdir(rel)
+
+
+def _scope_key(
+    *, tenant_id: str, user_id: str, agent_id: str | None,
+) -> str:
+    base = f"tenants/{tenant_id}/users/{user_id}/workspaces"
+    if agent_id:
+        return f"{base}/agents/{agent_id}"
+    return f"{base}/default"
+
+
+def _s3_uri(bucket: str, prefix: str, scope_key: str) -> str:
+    keys = [part.strip("/") for part in (prefix, scope_key) if part.strip("/")]
+    return f"s3://{bucket}/" + "/".join(keys) if keys else f"s3://{bucket}"
+
+
+def workspace_dir_hint(
+    row: sqlite3.Row,
+    *,
+    tenant_id: str,
+    user_id: str,
+    agent_id: str | None,
+) -> str:
+    """Display path/URI for the current user's scope, without building a client."""
+    config = service.config_of(row)
+    scope_key = _scope_key(tenant_id=tenant_id, user_id=user_id, agent_id=agent_id)
+    if str(row["kind"]) == "local":
+        root = Path(str(config.get("rootDir") or "")).expanduser().resolve()
+        return str(agent_workspace.scope_root(
+            root, tenant_id=tenant_id, user_id=user_id, agent_id=agent_id,
+        ))
+    bucket = str(config.get("bucket") or "")
+    prefix = str(config.get("prefix") or "")
+    return _s3_uri(bucket, prefix, scope_key)
+
+
+def _build_scope(
+    row: sqlite3.Row,
+    *,
+    settings: Settings,
+    tenant_id: str,
+    user_id: str,
+    agent_id: str | None,
+) -> WorkspaceScope:
+    config = service.config_of(row)
+    kind = str(row["kind"])
+    scope_key = _scope_key(tenant_id=tenant_id, user_id=user_id, agent_id=agent_id)
+    if kind == "local":
+        root = Path(str(config.get("rootDir") or "")).expanduser().resolve()
+        path = agent_workspace.scope_root(
+            root, tenant_id=tenant_id, user_id=user_id, agent_id=agent_id,
+        )
+        agent_workspace.ensure_scope_layout(path)
+        return WorkspaceScope(
+            path=path,
+            backend_id=str(row["backend_id"]),
+            backend_name=str(row["name"]),
+            kind="local",
+            display_root=service.root_hint(row),
+            remote_root=None,
+            store=objects.LocalStore(
+                scope_root=path, display_root=service.root_hint(row),
+            ),
+        )
+    if kind == "s3":
+        bucket = str(config.get("bucket") or "")
+        prefix = str(config.get("prefix") or "")
+        if not bucket:
+            raise AppError(
+                "STORAGE_BACKEND_UNAVAILABLE",
+                details={"backendId": str(row["backend_id"]), "reason": "bucket"},
+            )
+        cache = (
+            Path(settings.data_dir).expanduser().resolve()
+            / "storage-cache"
+            / str(row["backend_id"])
+        )
+        path = agent_workspace.scope_root(
+            cache, tenant_id=tenant_id, user_id=user_id, agent_id=agent_id,
+        )
+        agent_workspace.ensure_scope_layout(path)
+        client = objects.build_client(config, service.secret_of(row, settings.secret_key))
+        return WorkspaceScope(
+            path=path,
+            backend_id=str(row["backend_id"]),
+            backend_name=str(row["name"]),
+            kind="s3",
+            display_root=service.root_hint(row),
+            remote_root=_s3_uri(bucket, prefix, scope_key),
+            store=objects.S3Store(
+                client=client,
+                bucket=bucket,
+                base_prefix=prefix,
+                scope_key=scope_key,
+                local_root=path,
+                display_root=service.root_hint(row),
+                backend_id=str(row["backend_id"]),
+            ),
+        )
+    raise AppError(
+        "STORAGE_BACKEND_UNAVAILABLE",
+        details={"backendId": str(row["backend_id"]), "reason": "kind"},
+    )
+
+
+def resolve_agent_scope(
+    conn: sqlite3.Connection,
+    *,
+    settings: Settings,
+    tenant_id: str,
+    user_id: str,
+    agent_id: str | None,
+) -> WorkspaceScope:
+    row = service.resolve_agent_backend(
+        conn, tenant_id=tenant_id, agent_id=agent_id,
+        workspace_dir=settings.workspace_dir,
+    )
+    return _build_scope(
+        row, settings=settings, tenant_id=tenant_id,
+        user_id=user_id, agent_id=agent_id,
+    )
+
+
+def resolve_user_scope(
+    conn: sqlite3.Connection,
+    *,
+    settings: Settings,
+    tenant_id: str,
+    user_id: str,
+) -> WorkspaceScope:
+    row = service.resolve_agent_backend(
+        conn, tenant_id=tenant_id, agent_id=None,
+        workspace_dir=settings.workspace_dir,
+    )
+    return _build_scope(
+        row, settings=settings, tenant_id=tenant_id,
+        user_id=user_id, agent_id=None,
+    )
+
+
+def _base_scope(
+    *, base: Path, tenant_id: str, user_id: str, agent_id: str | None,
+) -> WorkspaceScope:
+    root = Path(base).expanduser().resolve()
+    path = agent_workspace.scope_root(
+        root, tenant_id=tenant_id, user_id=user_id, agent_id=agent_id,
+    )
+    agent_workspace.ensure_scope_layout(path)
+    return WorkspaceScope(
+        path=path,
+        backend_id="",
+        backend_name=service.DEFAULT_NAME,
+        kind="local",
+        display_root=str(root),
+        remote_root=None,
+        store=objects.LocalStore(scope_root=path, display_root=str(root)),
+    )
+
+
+def scope_for_thread(
+    conn: sqlite3.Connection,
+    *,
+    settings: Settings,
+    tenant_id: str,
+    thread_id: str,
+    base: Path,
+) -> WorkspaceScope:
+    """Worker entry point; unbound experts keep using the configured base."""
+    row = conn.execute(
+        "SELECT owner_id, agent_id FROM threads WHERE tenant_id = ? AND thread_id = ?",
+        (tenant_id, thread_id),
+    ).fetchone()
+    owner_id = str(row["owner_id"]) if row and row["owner_id"] else "unknown"
+    agent_id = str(row["agent_id"]) if row and row["agent_id"] else None
+    if not agent_id:
+        return _base_scope(
+            base=base, tenant_id=tenant_id, user_id=owner_id, agent_id=None,
+        )
+    backend_id = service.agent_backend_id(
+        conn, tenant_id=tenant_id, agent_id=agent_id,
+    )
+    if not backend_id:
+        return _base_scope(
+            base=base, tenant_id=tenant_id, user_id=owner_id, agent_id=agent_id,
+        )
+    return resolve_agent_scope(
+        conn, settings=settings, tenant_id=tenant_id,
+        user_id=owner_id, agent_id=agent_id,
+    )
+
+
+def sync_path_for_thread(
+    conn: sqlite3.Connection,
+    *,
+    settings: Settings,
+    tenant_id: str,
+    thread_id: str,
+    rel: str,
+) -> None:
+    """Upload one path after a tool/API write when the expert uses S3."""
+    if not rel:
+        return
+    row = conn.execute(
+        "SELECT owner_id, agent_id FROM threads WHERE tenant_id = ? AND thread_id = ?",
+        (tenant_id, thread_id),
+    ).fetchone()
+    agent_id = str(row["agent_id"]) if row and row["agent_id"] else None
+    if not agent_id:
+        return
+    backend_id = service.agent_backend_id(
+        conn, tenant_id=tenant_id, agent_id=agent_id,
+    )
+    if not backend_id:
+        return
+    backend = conn.execute(
+        "SELECT kind FROM storage_backends WHERE tenant_id = ? AND backend_id = ?",
+        (tenant_id, backend_id),
+    ).fetchone()
+    if backend is None or str(backend["kind"]) != "s3":
+        return
+    owner_id = str(row["owner_id"]) if row and row["owner_id"] else "unknown"
+    scope = resolve_agent_scope(
+        conn, settings=settings, tenant_id=tenant_id,
+        user_id=owner_id, agent_id=agent_id,
+    )
+    scope.sync_up(rel)
+
+
+def auto_roots(
+    conn: sqlite3.Connection,
+    *,
+    settings: Settings,
+    tenant_id: str,
+    user_id: str,
+) -> list[Path]:
+    """Default scope plus every configured backend for the given owners."""
+    roots: list[Path] = []
+    owners = (user_id, "system")
+    backends = service.list_backends(
+        conn, tenant_id=tenant_id, workspace_dir=settings.workspace_dir,
+    )
+    data_dir = Path(settings.data_dir).expanduser().resolve()
+    for backend in backends:
+        kind = str(backend["kind"])
+        if kind == "local":
+            root = Path(str(backend["config"].get("rootDir") or "")).expanduser()
+        elif kind == "s3":
+            root = data_dir / "storage-cache" / str(backend["backendId"])
+        else:
+            continue
+        for owner in owners:
+            roots.append(agent_workspace.scope_root(
+                root, tenant_id=tenant_id, user_id=owner,
+            ))
+            agents = (
+                agent_workspace.user_dir(root, tenant_id=tenant_id, user_id=owner)
+                / "workspaces"
+                / "agents"
+            )
+            if agents.is_dir():
+                roots.extend(
+                    sorted(path for path in agents.iterdir() if path.is_dir())
+                )
+    seen: set[Path] = set()
+    unique: list[Path] = []
+    for path in roots:
+        try:
+            resolved = path.resolve()
+        except OSError:
+            continue
+        if resolved in seen or not resolved.is_dir():
+            continue
+        seen.add(resolved)
+        unique.append(resolved)
+    return unique

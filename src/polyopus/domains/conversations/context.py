@@ -55,9 +55,23 @@ MBTI_LABELS = {
 }
 
 
+def _mbti_block(value: str, *, subject: str) -> str:
+    if value not in MBTI_LABELS:
+        return ""
+    return (
+        f"## Personality\n\n{subject} MBTI {value}（{MBTI_LABELS[value]}）。"
+        "在不改变事实、安全和任务目标的前提下，采用该类型的沟通偏好组织表达。"
+    )
+
+
 def _personality_block(
-    conn: sqlite3.Connection, *, tenant_id: str, owner_id: str | None,
+    conn: sqlite3.Connection, *,
+    tenant_id: str,
+    owner_id: str | None,
+    agent_mbti: str = "",
 ) -> str:
+    if agent_mbti in MBTI_LABELS:
+        return _mbti_block(agent_mbti, subject="专家人格偏好")
     if not owner_id:
         return ""
     row = conn.execute(
@@ -73,11 +87,7 @@ def _personality_block(
     value = prefs.get("mbti") if isinstance(prefs, dict) else None
     if value not in MBTI_LABELS:
         return ""
-    mbti = str(value)
-    return (
-        f"## Personality\n\n用户偏好 MBTI {mbti}（{MBTI_LABELS[mbti]}）。"
-        "在不改变事实、安全和任务目标的前提下，采用该类型的沟通偏好组织表达。"
-    )
+    return _mbti_block(str(value), subject="用户偏好")
 
 
 def _compose_prompt(base: str, files: dict[str, str]) -> str:
@@ -208,6 +218,7 @@ def agent_context(
     prompt = _compose_prompt(base_prompt, files)
     personality = _personality_block(
         conn, tenant_id=tenant_id, owner_id=str(row["owner_id"] or "") or None,
+        agent_mbti=str(config.get("mbti") or ""),
     )
     if personality:
         prompt = f"{prompt}\n\n{personality}" if prompt else personality

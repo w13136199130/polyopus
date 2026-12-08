@@ -209,6 +209,25 @@ def _run_job(
             )
             return
         result = box["result"]
+        if internal == "fs.write":
+            rel_path = str(result.output.get("path") or "")
+            if rel_path:
+                from polyopus.config import load_settings
+                from polyopus.domains.storage import scope as storage_scope
+
+                try:
+                    storage_scope.sync_path_for_thread(
+                        conn, settings=load_settings(), tenant_id=tenant_id,
+                        thread_id=thread_id, rel=rel_path,
+                    )
+                except Exception as exc:  # noqa: BLE001 - report remote failure
+                    _finalize(
+                        conn, tool_call_id=tool_call_id, handle_id=handle_id,
+                        tenant_id=tenant_id, thread_id=thread_id, turn_id=turn_id,
+                        run_id=run_id, status="failed",
+                        error_code="STORAGE_IO_FAILED", error_message=str(exc),
+                    )
+                    return
         _finalize(
             conn, tool_call_id=tool_call_id, handle_id=handle_id,
             tenant_id=tenant_id, thread_id=thread_id, turn_id=turn_id,

@@ -13,9 +13,9 @@
     "usage_ledger"
   ],
   "counts": {
-    "candidate": 102,
-    "first": 94,
-    "indexes": 58
+    "candidate": 103,
+    "first": 95,
+    "indexes": 59
   },
   "deferred": [
     "workflows",
@@ -323,10 +323,20 @@
       "ddl": "CREATE UNIQUE INDEX uq_invites_pending ON invites(tenant_id, email) WHERE status = 'pending';",
       "sha256": "28983b3f7ae2c7918e3d0d9441e145789487da0d476bedb0e05110ffd1a8ca94",
       "table": "invites"
+    },
+    "uq_storage_backends_default": {
+      "ddl": "CREATE UNIQUE INDEX uq_storage_backends_default\n  ON storage_backends(tenant_id) WHERE is_default = 1;",
+      "sha256": "51c422b01e93df9e6064d33ca60d3c1b69f2e2b39b9569c16d1f226f18f35cc2",
+      "table": "storage_backends"
     }
   },
   "source": "docs/31-全量数据模型与DDL.md",
   "tables": {
+    "agent_channels": {
+      "ddl": "CREATE TABLE agent_channels (\n  id            INTEGER PRIMARY KEY AUTOINCREMENT,\n  tenant_id     TEXT NOT NULL,\n  agent_id      TEXT NOT NULL,\n  channel_id    TEXT NOT NULL,\n  enabled       INTEGER NOT NULL DEFAULT 1,\n  created_at    INTEGER NOT NULL,\n  updated_at    INTEGER NOT NULL,\n  UNIQUE (tenant_id, channel_id)\n);",
+      "indexes": [],
+      "sha256": "13ebb8b3592e80125209f1a77a306a194e49856d0d228347a3d4ce88cc41b69e"
+    },
     "agent_files": {
       "ddl": "CREATE TABLE agent_files (\n  id            INTEGER PRIMARY KEY AUTOINCREMENT,\n  tenant_id     TEXT NOT NULL,\n  agent_id      TEXT NOT NULL,\n  name          TEXT NOT NULL,\n  content       TEXT NOT NULL,\n  updated_at    INTEGER NOT NULL,\n  UNIQUE (agent_id, name)\n);",
       "indexes": [],
@@ -336,11 +346,6 @@
       "ddl": "-- 专家 / 能力（M1–M2）\nCREATE TABLE agent_skills (\n  agent_id      TEXT NOT NULL,\n  skill_id      TEXT NOT NULL,\n  enabled       INTEGER NOT NULL DEFAULT 1,\n  config_json   TEXT,\n  PRIMARY KEY (agent_id, skill_id)\n);",
       "indexes": [],
       "sha256": "2ce77b335d0c9eb173e6f6bbce17f815c1fd24af8bc56709aa7c7072389422f4"
-    },
-    "agent_subagents": {
-      "ddl": "CREATE TABLE agent_subagents (\n  agent_id      TEXT NOT NULL,\n  subagent_id   TEXT NOT NULL,\n  enabled       INTEGER NOT NULL DEFAULT 1,\n  config_json   TEXT,\n  PRIMARY KEY (agent_id, subagent_id)\n);",
-      "indexes": [],
-      "sha256": "cb67bc65fb8ad0abbc88234ee246f6f58b7175452f19e8a8240c2ac30495b1c1"
     },
     "agent_versions": {
       "ddl": "CREATE TABLE agent_versions (\n  id            INTEGER PRIMARY KEY AUTOINCREMENT,\n  tenant_id     TEXT NOT NULL,\n  agent_id      TEXT NOT NULL,\n  version       INTEGER NOT NULL,\n  config_json   TEXT NOT NULL,\n  files_json    TEXT,\n  published_by  TEXT,\n  published_at  INTEGER NOT NULL,\n  is_current    INTEGER NOT NULL DEFAULT 0,\n  UNIQUE (agent_id, version)\n);",
@@ -353,9 +358,9 @@
       "sha256": "cbd6c54d3ee48049d1b7b9be9addf1508838777ee90a63978fbc9bdb0332dd93"
     },
     "agents": {
-      "ddl": "CREATE TABLE agents (\n  id            INTEGER PRIMARY KEY AUTOINCREMENT,\n  tenant_id     TEXT NOT NULL,\n  agent_id      TEXT NOT NULL UNIQUE,\n  name          TEXT NOT NULL,\n  description   TEXT,\n  avatar        TEXT,\n  model         TEXT,\n  backend       TEXT NOT NULL DEFAULT 'builtin',\n  status        TEXT NOT NULL DEFAULT 'idle', -- idle|running|disabled\n  visibility    TEXT NOT NULL DEFAULT 'private', -- private|team|public\n  draft_version INTEGER NOT NULL DEFAULT 0,\n  published_version INTEGER,\n  created_by    TEXT NOT NULL,\n  created_at    INTEGER NOT NULL,\n  updated_at    INTEGER NOT NULL,\n  deleted_at    INTEGER,\n  version       INTEGER NOT NULL DEFAULT 1,\n  UNIQUE (tenant_id, name)\n);",
+      "ddl": "CREATE TABLE agents (\n  id            INTEGER PRIMARY KEY AUTOINCREMENT,\n  tenant_id     TEXT NOT NULL,\n  agent_id      TEXT NOT NULL UNIQUE,\n  name          TEXT NOT NULL,\n  description   TEXT,\n  avatar        TEXT,\n  model         TEXT,\n  backend       TEXT NOT NULL DEFAULT 'builtin',\n  storage_backend_id TEXT,\n  status        TEXT NOT NULL DEFAULT 'idle', -- idle|running|disabled\n  visibility    TEXT NOT NULL DEFAULT 'private', -- private|team|public\n  draft_version INTEGER NOT NULL DEFAULT 0,\n  published_version INTEGER,\n  created_by    TEXT NOT NULL,\n  created_at    INTEGER NOT NULL,\n  updated_at    INTEGER NOT NULL,\n  deleted_at    INTEGER,\n  version       INTEGER NOT NULL DEFAULT 1,\n  UNIQUE (tenant_id, name)\n);",
       "indexes": [],
-      "sha256": "05150d5229071de2dbdce0e4d3eade0b7cf09a922d565d66e13262d63929332e"
+      "sha256": "b33c8a6424e4e28789a46c64c3d0fdb2783678b8779daaeaebf9b897e15ecc82"
     },
     "api_keys": {
       "ddl": "CREATE TABLE api_keys (\n  id            INTEGER PRIMARY KEY AUTOINCREMENT,\n  api_key_id    TEXT NOT NULL UNIQUE,\n  tenant_id     TEXT NOT NULL,\n  user_id       TEXT NOT NULL,\n  name          TEXT NOT NULL,\n  prefix        TEXT NOT NULL UNIQUE,\n  key_hash      TEXT NOT NULL,\n  scopes_json   TEXT NOT NULL,\n  last_used_at  INTEGER,\n  expires_at    INTEGER,\n  revoked_at    INTEGER,\n  created_at    INTEGER NOT NULL\n);",
@@ -782,9 +787,16 @@
       "sha256": "69bfa04e28a909eb5f039b966e73736a6c93d30cecdf799d516b79ab55fc07bf"
     },
     "storage_backends": {
-      "ddl": "CREATE TABLE storage_backends (\n  id            INTEGER PRIMARY KEY AUTOINCREMENT,\n  backend_id    TEXT NOT NULL UNIQUE,\n  tenant_id     TEXT NOT NULL,\n  kind          TEXT NOT NULL,              -- local|s3|cos|tos\n  config_json   TEXT NOT NULL,\n  status        TEXT NOT NULL,              -- active|error|disabled\n  created_at    INTEGER NOT NULL,\n  UNIQUE (tenant_id, kind, backend_id)\n);",
+      "ddl": "CREATE TABLE storage_backends (\n  id            INTEGER PRIMARY KEY AUTOINCREMENT,\n  backend_id    TEXT NOT NULL UNIQUE,\n  tenant_id     TEXT NOT NULL,\n  name          TEXT NOT NULL,\n  kind          TEXT NOT NULL,              -- local|s3 (S3-compatible OSS/COS)\n  config_json   TEXT NOT NULL,\n  secret_enc    TEXT,                       -- encrypted S3 secret access key\n  status        TEXT NOT NULL DEFAULT 'active', -- active|error|disabled\n  is_default    INTEGER NOT NULL DEFAULT 0,\n  created_at    INTEGER NOT NULL,\n  updated_at    INTEGER NOT NULL,\n  UNIQUE (tenant_id, name)\n);",
+      "indexes": [
+        "uq_storage_backends_default"
+      ],
+      "sha256": "571f9300111e2cbe07cbf7faf95091b907fc2c4180b56c0e7bb1e535ac8dd9f6"
+    },
+    "subagents": {
+      "ddl": "CREATE TABLE subagents (\n  id            INTEGER PRIMARY KEY AUTOINCREMENT,\n  tenant_id     TEXT NOT NULL,\n  agent_id      TEXT NOT NULL,\n  subagent_id   TEXT NOT NULL,\n  name          TEXT NOT NULL,\n  description   TEXT NOT NULL DEFAULT '',\n  emoji         TEXT NOT NULL DEFAULT '',\n  color         TEXT NOT NULL DEFAULT '',\n  instructions  TEXT NOT NULL DEFAULT '',\n  model         TEXT,\n  source        TEXT NOT NULL DEFAULT 'created',\n  catalog_id    TEXT,\n  enabled       INTEGER NOT NULL DEFAULT 1,\n  created_at    INTEGER NOT NULL,\n  updated_at    INTEGER NOT NULL,\n  UNIQUE (tenant_id, agent_id, subagent_id)\n);",
       "indexes": [],
-      "sha256": "9a4546cf7be5a69bcd90d527706da34ec95cea9c97f97f0e0a16e0ed8b57867d"
+      "sha256": "dd6216e8f675679229573e5749862dc08a82fb2fd4847b8f5ad96ddcb626fe75"
     },
     "subscriptions": {
       "ddl": "CREATE TABLE subscriptions (\n  id            INTEGER PRIMARY KEY AUTOINCREMENT,\n  tenant_id     TEXT NOT NULL,\n  subscription_id TEXT NOT NULL UNIQUE,\n  ticket_id     TEXT NOT NULL REFERENCES tickets(ticket_id),\n  event_thread_id TEXT NOT NULL,\n  filter_json   TEXT,\n  created_at    INTEGER NOT NULL,\n  UNIQUE (ticket_id, event_thread_id)\n);",

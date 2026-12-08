@@ -1,14 +1,18 @@
-"""Admin storage snapshot: local paths and sizes (remote backends are v1.1)."""
+"""Admin storage: instance snapshot plus storage backend CRUD."""
 
 from __future__ import annotations
 
 import os
 from pathlib import Path
+from sqlite3 import Connection
+from typing import Any
 
 from fastapi import APIRouter, Depends, Request
+from pydantic import AliasChoices, BaseModel, Field
 
-from polyopus.api.deps import require_permission
+from polyopus.api.deps import get_db, require_permission
 from polyopus.domains.identity.service import User
+from polyopus.domains.storage import service as storage_service
 
 router = APIRouter(prefix="/admin/storage", tags=["admin"])
 
@@ -39,6 +43,28 @@ def _tree_size(path: Path) -> tuple[int, int]:
     return total, files
 
 
+class StorageBackendCreateBody(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+    kind: str
+    config: dict[str, Any] = Field(default_factory=dict)
+    secret_access_key: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("secretAccessKey", "secret_access_key"),
+    )
+    status: str | None = None
+
+
+class StorageBackendPatchBody(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=60)
+    kind: str | None = None
+    config: dict[str, Any] | None = None
+    secret_access_key: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("secretAccessKey", "secret_access_key"),
+    )
+    status: str | None = None
+
+
 @router.get("")
 def storage_snapshot(
     request: Request,
@@ -51,7 +77,6 @@ def storage_snapshot(
     db_bytes = 0
     try:
         db_bytes = db_path.stat().st_size
-        # WAL/shared-memory files are part of the live footprint
         for suffix in ("-wal", "-shm"):
             sidecar = Path(str(db_path) + suffix)
             if sidecar.exists():
@@ -74,10 +99,89 @@ def storage_snapshot(
             "files": backup_files,
         },
         "backend": "local",
-        "remoteBackends": [
-            {"kind": "s3", "label": "S3", "status": "v1.1"},
-            {"kind": "cos", "label": "腾讯云 COS", "status": "v1.1"},
-            {"kind": "postgres", "label": "PostgreSQL", "status": "v1.1"},
-        ],
-        "note": "v1.0 固定本地存储；远端对象存储/数据库后端随 v1.1 接入。",
+        "remoteBackends": [],
+        "note": "实例默认工作区仍为本地目录；专家可绑定独立的本地或 S3 兼容后端。",
     }
+
+
+@router.get("/backends")
+def list_backends(
+    request: Request,
+    user: User = Depends(require_permission("admin:write")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    settings = request.app.state.settings
+    return {
+        "items": storage_service.list_backends(
+            conn, tenant_id=user.tenant_id, workspace_dir=settings.workspace_dir,
+        )
+    }
+
+
+@router.post("/backends", status_code=201)
+def create_backend(
+    body: StorageBackendCreateBody,
+    request: Request,
+    user: User = Depends(require_permission("admin:write")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    settings = request.app.state.settings
+    return storage_service.create_backend(
+        conn,
+        tenant_id=user.tenant_id,
+        workspace_dir=settings.workspace_dir,
+        name=body.name,
+        kind=body.kind,
+        config=body.config,
+        secret_access_key=body.secret_access_key,
+        secret_key=settings.secret_key,
+        status=body.status,
+    )
+
+
+@router.patch("/backends/{backend_id}")
+def update_backend(
+    backend_id: str,
+    body: StorageBackendPatchBody,
+    request: Request,
+    user: User = Depends(require_permission("admin:write")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    settings = request.app.state.settings
+    return storage_service.update_backend(
+        conn,
+        tenant_id=user.tenant_id,
+        backend_id=backend_id,
+        name=body.name,
+        kind=body.kind,
+        config=body.config,
+        secret_access_key=body.secret_access_key,
+        status=body.status,
+        secret_key=settings.secret_key,
+    )
+
+
+@router.delete("/backends/{backend_id}")
+def delete_backend(
+    backend_id: str,
+    user: User = Depends(require_permission("admin:write")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    storage_service.delete_backend(
+        conn, tenant_id=user.tenant_id, backend_id=backend_id,
+    )
+    return {"ok": True, "backendId": backend_id}
+
+
+@router.post("/backends/{backend_id}/probe")
+def probe_backend(
+    backend_id: str,
+    request: Request,
+    user: User = Depends(require_permission("admin:write")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    settings = request.app.state.settings
+    return storage_service.probe_backend(
+        conn, tenant_id=user.tenant_id, backend_id=backend_id,
+        secret_key=settings.secret_key,
+    )

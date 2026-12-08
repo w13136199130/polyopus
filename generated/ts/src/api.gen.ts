@@ -283,7 +283,9 @@ export interface Agent {
   avatar?: string;
   color?: string;
   tagline?: string;
+  mbti?: string;
   visibility?: "private" | "all";
+  storageBackendId?: string;
   storageBackend?: string;
   storageRoot?: string;
   workspaceDir?: string;
@@ -313,6 +315,7 @@ export interface AgentCreate {
   description?: string;
   model?: string;
   systemPrompt?: string;
+  storageBackendId?: string;
 }
 
 export interface AgentPatch {
@@ -324,11 +327,66 @@ export interface AgentPatch {
   avatar?: string;
   color?: string;
   tagline?: string;
+  mbti?: string;
   visibility?: "private" | "all";
+  storageBackendId?: string;
 }
 
 export interface AgentTestRequest {
   message: string;
+}
+
+export interface StorageBackend {
+  backendId: string;
+  name: string;
+  kind: "local" | "s3";
+  status: "active" | "error" | "disabled";
+  isDefault: boolean;
+  config: Record<string, unknown>;
+  rootHint: string;
+  hasSecret: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface StorageBackendList {
+  items: StorageBackend[];
+}
+
+export interface StorageBackendCreate {
+  name: string;
+  kind: "local" | "s3";
+  config: Record<string, unknown>;
+  secretAccessKey?: string;
+  status?: "active" | "error" | "disabled";
+}
+
+export interface StorageBackendPatch {
+  name?: string;
+  kind?: "local" | "s3";
+  config?: Record<string, unknown>;
+  secretAccessKey?: string;
+  status?: "active" | "error" | "disabled";
+}
+
+export interface StorageProbeResult {
+  ok: boolean;
+  latencyMs: number;
+  message: string;
+  status?: "active" | "error" | "disabled";
+}
+
+export interface StorageOption {
+  backendId: string;
+  name: string;
+  kind: "local" | "s3";
+  status: "active" | "error" | "disabled";
+  isDefault: boolean;
+  rootHint: string;
+}
+
+export interface StorageOptionList {
+  items: StorageOption[];
 }
 
 export interface AgentFile {

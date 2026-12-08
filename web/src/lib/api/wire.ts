@@ -43,7 +43,7 @@ export interface ThreadSettings {
   kbIds?: string[];
   /** Connector instances attached to this conversation (metadata today). */
   connectorIds?: string[];
-  /** Published experts offered as sub-agents for this conversation. */
+  /** Installed subagents (slugs) active for this conversation. */
   subagentIds?: string[];
   /** Composer run mode for the next turn. */
   mode?: "act" | "ask" | "plan";
@@ -263,6 +263,12 @@ export interface ChannelListResponse {
   supported: string[];
 }
 
+export interface AgentChannelRow extends ChannelRow {
+  enabled: boolean;
+  agentId: string | null;
+  boundAgentName?: string;
+}
+
 export interface SourceView {
   sourceId: string;
   kind: string;
@@ -474,6 +480,58 @@ export interface StorageSnapshot {
   note: string;
 }
 
+export type StorageBackendKind = "local" | "s3";
+export type StorageBackendStatus = "active" | "error" | "disabled";
+
+export interface StorageBackendConfig {
+  rootDir?: string;
+  endpoint?: string;
+  region?: string;
+  bucket?: string;
+  prefix?: string;
+  accessKeyId?: string;
+  forcePathStyle?: boolean;
+  lastProbeAt?: number;
+  lastError?: string;
+}
+
+export interface StorageBackendRow {
+  backendId: string;
+  name: string;
+  kind: StorageBackendKind;
+  status: StorageBackendStatus;
+  isDefault: boolean;
+  config: StorageBackendConfig;
+  rootHint: string;
+  hasSecret: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface StorageOptionRow {
+  backendId: string;
+  name: string;
+  kind: StorageBackendKind;
+  status: StorageBackendStatus;
+  isDefault: boolean;
+  rootHint: string;
+}
+
+export interface StorageProbeResult {
+  ok: boolean;
+  latencyMs: number;
+  message: string;
+  status?: StorageBackendStatus;
+}
+
+export interface StorageBackendCreate {
+  name: string;
+  kind: StorageBackendKind;
+  config: StorageBackendConfig;
+  secretAccessKey?: string;
+  status?: StorageBackendStatus;
+}
+
 export interface SecurityRule {
   rid: string;
   priority: number;
@@ -583,12 +641,42 @@ export interface NotificationListResponse {
   nextCursor: string | null;
 }
 
-export interface AgentSubagentRow {
+export interface SubagentRow {
+  subagentId: string;
   agentId: string;
   name: string;
-  description: string | null;
-  status: "draft" | "published" | "disabled";
+  description: string;
+  emoji: string;
+  color: string;
+  instructions: string;
   model: string | null;
+  source: "created" | "catalog" | "migrated";
+  catalogId: string | null;
+  enabled: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface SubagentCatalogEntry {
+  catalogId: string;
+  category: string;
+  slug: string;
+  name: string;
+  description: string;
+  emoji: string;
+  color: string;
+  instructions: string;
+}
+
+export interface SubagentCatalogCategory {
+  key: string;
+  label: string;
+  count: number;
+}
+
+export interface SubagentCatalog {
+  categories: SubagentCatalogCategory[];
+  items: SubagentCatalogEntry[];
 }
 
 export interface AgentRow {
@@ -606,7 +694,9 @@ export interface AgentRow {
   avatar?: string;
   color?: string;
   tagline?: string;
+  mbti?: string;
   visibility?: "private" | "all";
+  storageBackendId?: string;
   storageBackend?: string;
   storageRoot?: string;
   workspaceDir?: string;

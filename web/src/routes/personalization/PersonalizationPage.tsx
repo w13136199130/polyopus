@@ -1,7 +1,8 @@
 /** 个性化：页头右上角模块切换 + 对应面板（对齐 Octop 交互）。 */
 
-import { useSearchParams } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import { Button } from "@/components/ui";
+import { useAgents } from "@/features/agents/api";
 import { PageShell } from "@/layouts/PageShell";
 import icons, { type IconName } from "@/layouts/icons";
 import { MemoryPanel } from "./MemoryPanel";
@@ -9,10 +10,10 @@ import { ProfileFilesPanel } from "./ProfileFilesPanel";
 import {
   ChannelsPanel,
   PluginsPanel,
-  SubagentsPanel,
   ToolsPanel,
 } from "./PersonalizationPanels";
 import { SkillsPanel } from "./SkillsPanel";
+import { SubagentsPanel } from "./SubagentsPanel";
 import { MbtiPanel } from "./MbtiPanel";
 import styles from "./PersonalizationPage.module.css";
 
@@ -43,6 +44,12 @@ const TITLES: Record<Tab, string> = {
 
 export function PersonalizationPage() {
   const [params, setParams] = useSearchParams();
+  const agentsQuery = useAgents();
+  const agents = agentsQuery.data?.items ?? [];
+  const expertParam = params.get("agent");
+  const selectedAgent = agents.find((agent) => agent.agentId === expertParam)
+    ?? agents[0]
+    ?? null;
   const tabParam = params.get("tab");
   const valid = MODULES.some(([key]) => key === tabParam) || tabParam === "files";
   const tab: Tab = valid ? (tabParam as Tab) : "skills";
@@ -51,6 +58,12 @@ export function PersonalizationPage() {
     const query = new URLSearchParams(params);
     if (next === "skills") query.delete("tab");
     else query.set("tab", next);
+    setParams(query, { replace: true });
+  }
+
+  function selectExpert(agentId: string) {
+    const query = new URLSearchParams(params);
+    query.set("agent", agentId);
     setParams(query, { replace: true });
   }
 
@@ -81,15 +94,68 @@ export function PersonalizationPage() {
       )}
     >
       <div className={styles.page}>
-        {tab === "skills" ? <div className={styles.panel}><SkillsPanel /></div> : null}
-        {tab === "subagents" ? <SubagentsPanel /> : null}
-        {tab === "tools" ? <ToolsPanel /> : null}
-        {tab === "plugins" ? <PluginsPanel /> : null}
-        {tab === "mbti" ? <div className={styles.panel}><MbtiPanel /></div> : null}
+        {tab !== "files" ? (
+          <div
+            className={`${styles.skillsExpertBar} ${styles.personalizationExpertBar}`}
+            data-testid="personalization-expert-bar"
+          >
+            <span className={styles.skillsExpertLabel}>专家</span>
+            {agentsQuery.isLoading ? (
+              <span className={styles.miniMeta}>载入专家…</span>
+            ) : agents.length === 0 ? (
+              <span className={styles.miniMeta}>暂无专家，先创建并发布一个专家</span>
+            ) : (
+              agents.map((agent) => (
+                <button
+                  key={agent.agentId}
+                  type="button"
+                  className={`${styles.skillsExpertChip} ${
+                    agent.agentId === selectedAgent?.agentId
+                      ? styles.skillsExpertChipOn
+                      : ""
+                  }`}
+                  data-testid={`personalization-expert-${agent.agentId}`}
+                  onClick={() => selectExpert(agent.agentId)}
+                >
+                  {agent.name}
+                  {agent.status !== "published" ? " · 草稿" : ""}
+                </button>
+              ))
+            )}
+            <Link
+              to="/agents?new=1"
+              className={styles.skillsExpertChip}
+              title="新建专家"
+              aria-label="新建专家"
+            >
+              ＋
+            </Link>
+          </div>
+        ) : null}
+        {tab === "skills" ? (
+          <div className={styles.panel}>
+            <SkillsPanel
+              expertId={selectedAgent?.agentId}
+              hideExpertBar
+              catalogBindings={false}
+            />
+          </div>
+        ) : null}
+        {tab === "subagents" ? <SubagentsPanel agent={selectedAgent} /> : null}
+        {tab === "tools" ? <ToolsPanel agent={selectedAgent} /> : null}
+        {tab === "plugins" ? <PluginsPanel agent={selectedAgent} /> : null}
+        {tab === "mbti" ? (
+          <div className={styles.panel}>
+            <MbtiPanel agent={selectedAgent ?? undefined} />
+          </div>
+        ) : null}
         {tab === "memory" ? (
           <>
             <div className={styles.filesLink}>
-              <span>USER.md / MEMORY.md 是账号资料与记忆服务的只读视图。</span>
+              <span>
+                记忆按当前专家隔离；暂停写入仍是账号级设置。
+                USER.md / MEMORY.md 是只读视图。
+              </span>
               <Button
                 size="sm"
                 variant="outline"
@@ -99,7 +165,7 @@ export function PersonalizationPage() {
                 查看文件视图
               </Button>
             </div>
-            <MemoryPanel />
+            <MemoryPanel agentId={selectedAgent?.agentId} />
           </>
         ) : null}
         {tab === "files" ? (
@@ -118,7 +184,7 @@ export function PersonalizationPage() {
             <ProfileFilesPanel />
           </>
         ) : null}
-        {tab === "channels" ? <ChannelsPanel /> : null}
+        {tab === "channels" ? <ChannelsPanel agent={selectedAgent} /> : null}
       </div>
     </PageShell>
   );

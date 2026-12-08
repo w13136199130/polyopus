@@ -14,6 +14,8 @@
     "GET /agents/{}/files/{}",
     "GET /agents/{}/skills",
     "GET /agents/{}/subagents",
+    "GET /agents/{}/channels",
+    "GET /subagent-catalog",
     "GET /agents/{}/workspace",
     "GET /connectors/catalog",
     "GET /connectors/instances",
@@ -39,7 +41,6 @@
     "PATCH /skill-packages/{}",
     "POST /admin/providers",
     "POST /admin/providers/{}/test",
-    "POST /admin/storage",
     "POST /agents/from-template",
     "POST /agents/{}/rollback",
     "POST /agents/{}/workspace/upload",
@@ -59,7 +60,11 @@
     "PUT /admin/settings",
     "PUT /agents/{}/files/{}",
     "PUT /agents/{}/skills",
-    "PUT /agents/{}/subagents"
+    "POST /agents/{}/subagents",
+    "PUT /agents/{}/channels",
+    "POST /agents/{}/subagents/install",
+    "PATCH /agents/{}/subagents/{}",
+    "DELETE /agents/{}/subagents/{}"
   ],
   "requirements": [
     "ADM-007",

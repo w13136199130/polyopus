@@ -1,0 +1,340 @@
+"""Per-expert subagent definitions: CRUD and catalog installation.
+
+A subagent is an independent definition (slug + instructions) owned by one
+expert. It is not a published expert; delegation uses the definition directly.
+"""
+
+from __future__ import annotations
+
+import re
+import sqlite3
+import time
+from typing import Any, cast
+
+from polyopus.domains.agents.service import get_agent
+from polyopus.domains.audit import service as audit
+from polyopus.domains.subagents import catalog
+from polyopus.platform.errors import AppError
+
+SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+MAX_NAME = 80
+MAX_DESCRIPTION = 500
+MAX_INSTRUCTIONS = 20_000
+
+
+def _now() -> int:
+    return int(time.time())
+
+
+def _text(value: Any) -> str:
+    return str(value or "").strip()
+
+
+def _slug(raw: str) -> str:
+    value = _text(raw).lower()
+    if not SLUG_RE.match(value):
+        raise AppError(
+            "VALIDATION_FAILED",
+            details={"field": "slug", "reason": "slug_invalid"},
+        )
+    return value
+
+
+def _name(raw: str) -> str:
+    value = _text(raw)
+    if not value or len(value) > MAX_NAME:
+        raise AppError(
+            "VALIDATION_FAILED",
+            details={"field": "name", "reason": "name_required"},
+        )
+    return value
+
+
+def _description(raw: str) -> str:
+    value = _text(raw)
+    if not value or len(value) > MAX_DESCRIPTION:
+        raise AppError(
+            "VALIDATION_FAILED",
+            details={"field": "description", "reason": "description_required"},
+        )
+    return value
+
+
+def _instructions(raw: str) -> str:
+    value = str(raw or "").strip()
+    if not value or len(value) > MAX_INSTRUCTIONS:
+        raise AppError(
+            "VALIDATION_FAILED",
+            details={
+                "field": "instructions",
+                "reason": "instructions_required",
+            },
+        )
+    return value
+
+
+def _emoji(raw: str | None) -> str:
+    value = _text(raw)
+    if len(value) > 16:
+        raise AppError(
+            "VALIDATION_FAILED",
+            details={"field": "emoji", "reason": "emoji_too_long"},
+        )
+    return value
+
+
+def _color(raw: str | None) -> str:
+    value = _text(raw)
+    if value and not COLOR_RE.match(value):
+        raise AppError(
+            "VALIDATION_FAILED",
+            details={"field": "color", "reason": "color_invalid"},
+        )
+    return value
+
+
+def _model(raw: str | None) -> str | None:
+    value = _text(raw)
+    return value or None
+
+
+def _view(row: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "subagentId": str(row["subagent_id"]),
+        "agentId": str(row["agent_id"]),
+        "name": str(row["name"]),
+        "description": str(row["description"] or ""),
+        "emoji": str(row["emoji"] or ""),
+        "color": str(row["color"] or ""),
+        "instructions": str(row["instructions"] or ""),
+        "model": row["model"],
+        "source": str(row["source"]),
+        "catalogId": row["catalog_id"],
+        "enabled": bool(row["enabled"]),
+        "createdAt": int(row["created_at"]),
+        "updatedAt": int(row["updated_at"]),
+    }
+
+
+def _row(
+    conn: sqlite3.Connection,
+    *,
+    tenant_id: str,
+    agent_id: str,
+    subagent_id: str,
+) -> sqlite3.Row:
+    row = cast(sqlite3.Row | None, conn.execute(
+        "SELECT * FROM subagents WHERE tenant_id = ? AND agent_id = ?"
+        " AND subagent_id = ?",
+        (tenant_id, agent_id, subagent_id),
+    ).fetchone())
+    if row is None:
+        raise AppError(
+            "NOT_FOUND",
+            details={"agentId": agent_id, "subagentId": subagent_id},
+        )
+    return row
+
+
+def list_subagents(
+    conn: sqlite3.Connection, *, tenant_id: str, agent_id: str,
+) -> list[dict[str, Any]]:
+    get_agent(conn, tenant_id=tenant_id, agent_id=agent_id)
+    rows = conn.execute(
+        "SELECT * FROM subagents WHERE tenant_id = ? AND agent_id = ?"
+        " ORDER BY name COLLATE NOCASE, id",
+        (tenant_id, agent_id),
+    ).fetchall()
+    return [_view(row) for row in rows]
+
+
+def get_subagent(
+    conn: sqlite3.Connection,
+    *,
+    tenant_id: str,
+    agent_id: str,
+    subagent_id: str,
+) -> dict[str, Any]:
+    return _view(_row(
+        conn, tenant_id=tenant_id, agent_id=agent_id,
+        subagent_id=subagent_id,
+    ))
+
+
+def create_subagent(
+    conn: sqlite3.Connection,
+    *,
+    tenant_id: str,
+    agent_id: str,
+    slug: str,
+    name: str,
+    description: str,
+    instructions: str,
+    emoji: str = "",
+    color: str = "",
+    model: str | None = None,
+    source: str = "created",
+    catalog_id: str | None = None,
+    by: str = "system",
+) -> dict[str, Any]:
+    get_agent(conn, tenant_id=tenant_id, agent_id=agent_id)
+    subagent_id = _slug(slug)
+    values = {
+        "name": _name(name),
+        "description": _description(description),
+        "instructions": _instructions(instructions),
+        "emoji": _emoji(emoji),
+        "color": _color(color),
+        "model": _model(model),
+    }
+    now = _now()
+    try:
+        conn.execute(
+            """
+            INSERT INTO subagents
+              (tenant_id, agent_id, subagent_id, name, description, emoji,
+               color, instructions, model, source, catalog_id, enabled,
+               created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+            """,
+            (
+                tenant_id, agent_id, subagent_id, values["name"],
+                values["description"], values["emoji"], values["color"],
+                values["instructions"], values["model"], source, catalog_id,
+                now, now,
+            ),
+        )
+    except sqlite3.IntegrityError as exc:
+        raise AppError(
+            "CONFLICT",
+            details={"field": "slug", "reason": "slug_taken",
+                     "subagentId": subagent_id},
+        ) from exc
+    conn.commit()
+    audit.record(
+        conn, tenant_id=tenant_id, action="subagent.create",
+        result="ok", actor_id=by, resource_type="subagent",
+        resource_id=subagent_id,
+        detail={"agentId": agent_id, "source": source},
+    )
+    return get_subagent(
+        conn, tenant_id=tenant_id, agent_id=agent_id,
+        subagent_id=subagent_id,
+    )
+
+
+def update_subagent(
+    conn: sqlite3.Connection,
+    *,
+    tenant_id: str,
+    agent_id: str,
+    subagent_id: str,
+    name: str | None = None,
+    description: str | None = None,
+    instructions: str | None = None,
+    emoji: str | None = None,
+    color: str | None = None,
+    model: str | None = None,
+    by: str = "system",
+) -> dict[str, Any]:
+    _row(
+        conn, tenant_id=tenant_id, agent_id=agent_id,
+        subagent_id=subagent_id,
+    )
+    updates: dict[str, Any] = {}
+    if name is not None:
+        updates["name"] = _name(name)
+    if description is not None:
+        updates["description"] = _description(description)
+    if instructions is not None:
+        updates["instructions"] = _instructions(instructions)
+    if emoji is not None:
+        updates["emoji"] = _emoji(emoji)
+    if color is not None:
+        updates["color"] = _color(color)
+    if model is not None:
+        updates["model"] = _model(model)
+    if updates:
+        updates["updated_at"] = _now()
+        assignments = ", ".join(f"{key} = ?" for key in updates)
+        conn.execute(
+            f"UPDATE subagents SET {assignments}"
+            " WHERE tenant_id = ? AND agent_id = ? AND subagent_id = ?",
+            (
+                *updates.values(), tenant_id, agent_id, subagent_id,
+            ),
+        )
+        conn.commit()
+        audit.record(
+            conn, tenant_id=tenant_id, action="subagent.update",
+            result="ok", actor_id=by, resource_type="subagent",
+            resource_id=subagent_id,
+            detail={"agentId": agent_id, "fields": sorted(updates)},
+        )
+    return get_subagent(
+        conn, tenant_id=tenant_id, agent_id=agent_id,
+        subagent_id=subagent_id,
+    )
+
+
+def delete_subagent(
+    conn: sqlite3.Connection,
+    *,
+    tenant_id: str,
+    agent_id: str,
+    subagent_id: str,
+    by: str = "system",
+) -> None:
+    _row(
+        conn, tenant_id=tenant_id, agent_id=agent_id,
+        subagent_id=subagent_id,
+    )
+    conn.execute(
+        "DELETE FROM subagents WHERE tenant_id = ? AND agent_id = ?"
+        " AND subagent_id = ?",
+        (tenant_id, agent_id, subagent_id),
+    )
+    conn.commit()
+    audit.record(
+        conn, tenant_id=tenant_id, action="subagent.delete",
+        result="ok", actor_id=by, resource_type="subagent",
+        resource_id=subagent_id, detail={"agentId": agent_id},
+    )
+
+
+def install_catalog(
+    conn: sqlite3.Connection,
+    *,
+    tenant_id: str,
+    agent_id: str,
+    catalog_id: str,
+    by: str = "system",
+) -> dict[str, Any]:
+    entry = catalog.get_entry(catalog_id)
+    if entry is None:
+        raise AppError(
+            "NOT_FOUND", details={"catalogId": catalog_id},
+        )
+    get_agent(conn, tenant_id=tenant_id, agent_id=agent_id)
+    existing = conn.execute(
+        "SELECT * FROM subagents WHERE tenant_id = ? AND agent_id = ?"
+        " AND catalog_id = ?",
+        (tenant_id, agent_id, catalog_id),
+    ).fetchone()
+    if existing is not None:
+        return _view(existing)
+    return create_subagent(
+        conn,
+        tenant_id=tenant_id,
+        agent_id=agent_id,
+        slug=entry["slug"],
+        name=entry["name"],
+        description=entry["description"],
+        instructions=entry["instructions"],
+        emoji=entry["emoji"],
+        color=entry["color"],
+        source="catalog",
+        catalog_id=catalog_id,
+        by=by,
+    )

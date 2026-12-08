@@ -122,10 +122,12 @@ interface Props {
   onClose?: () => void;
   /** Side-panel width in px (chat layout); ignored by the route page. */
   width?: number;
+  /** Render only the workspace body, for a parent-owned modal header. */
+  modal?: boolean;
 }
 
 export function WorkspacePage({
-  scope: scopeProp, label: labelProp, onClose, width,
+  scope: scopeProp, label: labelProp, onClose, width, modal = false,
 }: Props = {}) {
   const [params] = useSearchParams();
   const scope = scopeProp ?? params.get("scope") ?? "user";
@@ -1057,6 +1059,10 @@ export function WorkspacePage({
       </Dialog>
     </>
   );
+
+  if (onClose && modal) {
+    return <div className={styles.modalBody}>{content}</div>;
+  }
 
   if (onClose) {
     return (

@@ -8,9 +8,10 @@ import {
   adminStorage,
   invites,
   roles,
+  storageApi,
   users,
 } from "@/lib/api/endpoints";
-import type { SecurityRule } from "@/lib/api/wire";
+import type { SecurityRule, StorageBackendCreate } from "@/lib/api/wire";
 
 export const adminKeys = {
   users: ["admin-users"] as const,
@@ -167,6 +168,8 @@ export const adminConfigKeys = {
   overview: ["admin-overview"] as const,
   providers: ["admin-providers"] as const,
   storage: ["admin-storage"] as const,
+  storageBackends: ["admin-storage-backends"] as const,
+  storageOptions: ["storage-options"] as const,
   backupAuto: ["admin-backup-auto"] as const,
   security: ["admin-security"] as const,
 };
@@ -237,6 +240,64 @@ export function useStorageSnapshot() {
     queryKey: adminConfigKeys.storage,
     queryFn: adminStorage.get,
     refetchInterval: 30_000,
+  });
+}
+
+export function useStorageBackends() {
+  return useQuery({
+    queryKey: adminConfigKeys.storageBackends,
+    queryFn: adminStorage.listBackends,
+  });
+}
+
+function useInvalidateStorage() {
+  const client = useQueryClient();
+  return () => {
+    void client.invalidateQueries({ queryKey: adminConfigKeys.storageBackends });
+    void client.invalidateQueries({ queryKey: adminConfigKeys.storage });
+    void client.invalidateQueries({ queryKey: adminConfigKeys.storageOptions });
+  };
+}
+
+export function useCreateStorageBackend() {
+  const invalidate = useInvalidateStorage();
+  return useMutation({
+    mutationFn: (body: StorageBackendCreate) => adminStorage.createBackend(body),
+    onSuccess: invalidate,
+  });
+}
+
+export function useUpdateStorageBackend() {
+  const invalidate = useInvalidateStorage();
+  return useMutation({
+    mutationFn: ({ backendId, ...body }: {
+      backendId: string;
+    } & Partial<StorageBackendCreate>) =>
+      adminStorage.updateBackend(backendId, body),
+    onSuccess: invalidate,
+  });
+}
+
+export function useRemoveStorageBackend() {
+  const invalidate = useInvalidateStorage();
+  return useMutation({
+    mutationFn: adminStorage.removeBackend,
+    onSuccess: invalidate,
+  });
+}
+
+export function useProbeStorageBackend() {
+  const invalidate = useInvalidateStorage();
+  return useMutation({
+    mutationFn: adminStorage.probeBackend,
+    onSuccess: invalidate,
+  });
+}
+
+export function useStorageOptions() {
+  return useQuery({
+    queryKey: adminConfigKeys.storageOptions,
+    queryFn: storageApi.options,
   });
 }
 

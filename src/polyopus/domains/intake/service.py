@@ -279,16 +279,31 @@ def open_ticket(
     title = _clean_title(str(payload.get("text", "")))
     scope = list(scope) if scope else list(cfg.default_scope)
 
+    source_cfg = json.loads(source["config_json"] or "{}")
+    channel_agent = str(source_cfg.get("agent_id") or "").strip()
+    agent_version_id: str | None = None
+    if channel_agent:
+        from polyopus.domains.agents import service as agents_service
+
+        try:
+            agent_version_id = agents_service.pin_version(
+                conn, tenant_id=tenant, agent_id=channel_agent,
+            )
+        except AppError:
+            channel_agent = ""
     # ADR-012: all execution lands on thread+turn; the ticket carries the mandate
     conn.execute(
         """
         INSERT INTO threads
-          (tenant_id, thread_id, owner_id, title, status, created_at, updated_at)
-        VALUES (?, ?, 'system', ?, 'active', ?, ?)
+          (tenant_id, thread_id, owner_id, agent_id, agent_version_id, title,
+           status, created_at, updated_at)
+        VALUES (?, ?, 'system', ?, ?, ?, 'active', ?, ?)
         """,
-        (tenant, thread_id, title, now, now),
+        (
+            tenant, thread_id, channel_agent or None, agent_version_id,
+            title, now, now,
+        ),
     )
-    source_cfg = json.loads(source["config_json"] or "{}")
     max_tokens = source_cfg.get("max_total_tokens")
     budget: dict[str, int] = {}
     if max_tokens:

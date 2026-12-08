@@ -69,6 +69,7 @@ def list_atoms(
     kind: str | None = None,
     status: str | None = None,
     source: str | None = None,
+    agent_id: str | None = None,
     cursor: str | None = None,
     limit: int = 30,
 ) -> tuple[list[dict[str, Any]], str | None]:
@@ -84,6 +85,9 @@ def list_atoms(
     if source:
         where.append("source = ?")
         params.append(source)
+    if agent_id:
+        where.append("(agent_id = ? OR agent_id = '*')")
+        params.append(agent_id)
     rows = conn.execute(
         "SELECT * FROM memory_atoms WHERE " + " AND ".join(where)
         + " ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?",
@@ -110,6 +114,7 @@ def create_atom(
     text: str,
     confidence: float = 1.0,
     evidence: dict[str, Any] | None = None,
+    agent_id: str = "*",
     by: str = "system",
 ) -> dict[str, Any]:
     atom_id = "ma_" + secrets.token_hex(8)
@@ -119,9 +124,9 @@ def create_atom(
         INSERT INTO memory_atoms
           (atom_id, tenant_id, agent_id, kind, text, confidence, status,
            valid_from, source, evidence_json, created_at, updated_at)
-        VALUES (?, ?, '*', ?, ?, ?, 'active', ?, 'explicit_user', ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, 'active', ?, 'explicit_user', ?, ?, ?)
         """,
-        (atom_id, tenant_id, kind, text, confidence, now,
+        (atom_id, tenant_id, agent_id, kind, text, confidence, now,
          json.dumps({**(evidence or {}), "explicit": True, "by": by}, ensure_ascii=False),
          now, now),
     )
@@ -214,14 +219,22 @@ def delete_atom(
 
 
 def search_atoms(
-    conn: sqlite3.Connection, tenant_id: str, query: str, *, limit: int = 20
+    conn: sqlite3.Connection, tenant_id: str, query: str, *,
+    agent_id: str | None = None, limit: int = 20,
 ) -> list[dict[str, Any]]:
     needle = f"%{query.strip()}%"
+    clause = ""
+    params: list[Any] = [tenant_id, needle]
+    if agent_id:
+        clause = "AND (agent_id = ? OR agent_id = '*') "
+        params.append(agent_id)
+    params.append(limit)
     rows = conn.execute(
         "SELECT * FROM memory_atoms WHERE tenant_id = ? "
         "AND status IN ('active', 'pending_review') AND text LIKE ? "
+        + clause +
         "ORDER BY updated_at DESC LIMIT ?",
-        (tenant_id, needle, limit),
+        tuple(params),
     ).fetchall()
     return [{"atom": _row_to_atom(row), "score": 1.0} for row in rows]
 

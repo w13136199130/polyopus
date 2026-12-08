@@ -182,7 +182,9 @@ MODELS: tuple[Model, ...] = (
         f("model", "str", required=False), f("tools", "arr:str"),
         f("avatar", "str", required=False), f("color", "str", required=False),
         f("tagline", "str", required=False),
+        f("mbti", "str", required=False),
         f("visibility", "enum:private|all", required=False),
+        f("storageBackendId", "str", required=False),
         f("storageBackend", "str", required=False),
         f("storageRoot", "str", required=False),
         f("workspaceDir", "str", required=False),
@@ -201,6 +203,7 @@ MODELS: tuple[Model, ...] = (
     Model("AgentCreate", (
         f("name", "str"), f("description", "str", required=False),
         f("model", "str", required=False), f("systemPrompt", "str", required=False),
+        f("storageBackendId", "str", required=False),
     )),
     Model("AgentPatch", (
         f("name", "str", required=False), f("description", "str", required=False),
@@ -210,9 +213,43 @@ MODELS: tuple[Model, ...] = (
         f("avatar", "str", required=False),
         f("color", "str", required=False),
         f("tagline", "str", required=False),
+        f("mbti", "str", required=False),
         f("visibility", "enum:private|all", required=False),
+        f("storageBackendId", "str", required=False),
     )),
     Model("AgentTestRequest", (f("message", "str"),)),
+    Model("StorageBackend", (
+        f("backendId", "str"), f("name", "str"),
+        f("kind", "enum:local|s3"),
+        f("status", "enum:active|error|disabled"),
+        f("isDefault", "bool"), f("config", "json"),
+        f("rootHint", "str"), f("hasSecret", "bool"),
+        f("createdAt", "ts"), f("updatedAt", "ts"),
+    )),
+    Model("StorageBackendList", (f("items", "arr:obj:StorageBackend"),)),
+    Model("StorageBackendCreate", (
+        f("name", "str"), f("kind", "enum:local|s3"),
+        f("config", "json"), f("secretAccessKey", "str", required=False),
+        f("status", "enum:active|error|disabled", required=False),
+    )),
+    Model("StorageBackendPatch", (
+        f("name", "str", required=False),
+        f("kind", "enum:local|s3", required=False),
+        f("config", "json", required=False),
+        f("secretAccessKey", "str", required=False),
+        f("status", "enum:active|error|disabled", required=False),
+    )),
+    Model("StorageProbeResult", (
+        f("ok", "bool"), f("latencyMs", "int"), f("message", "str"),
+        f("status", "enum:active|error|disabled", required=False),
+    )),
+    Model("StorageOption", (
+        f("backendId", "str"), f("name", "str"),
+        f("kind", "enum:local|s3"),
+        f("status", "enum:active|error|disabled"),
+        f("isDefault", "bool"), f("rootHint", "str"),
+    )),
+    Model("StorageOptionList", (f("items", "arr:obj:StorageOption"),)),
     Model("AgentFile", (
         f("name", "str"), f("content", "str"), f("updatedAt", "ts"),
     )),
@@ -1631,6 +1668,23 @@ OPS: tuple[Op, ...] = (
        params=(Param("role", "query", "enum:api|worker|scheduler"),)),
     Op("GET", "/admin/config-versions", "listConfigVersions",
        "Current config version per scope", "admin", "ConfigVersionList"),
+    Op("GET", "/storage/backends", "listStorageOptions",
+       "Storage backend options for expert binding", "storage", "StorageOptionList"),
+    Op("GET", "/admin/storage/backends", "listStorageBackends",
+       "List configured storage backends", "admin", "StorageBackendList"),
+    Op("POST", "/admin/storage/backends", "createStorageBackend",
+       "Create and probe a storage backend", "admin", "StorageBackend",
+       body="StorageBackendCreate"),
+    Op("PATCH", "/admin/storage/backends/{backendId}", "updateStorageBackend",
+       "Update a storage backend", "admin", "StorageBackend",
+       params=(Param("backendId", "path", "str", required=True),),
+       body="StorageBackendPatch"),
+    Op("DELETE", "/admin/storage/backends/{backendId}", "deleteStorageBackend",
+       "Delete a storage backend binding", "admin", "Ok",
+       params=(Param("backendId", "path", "str", required=True),)),
+    Op("POST", "/admin/storage/backends/{backendId}/probe", "probeStorageBackend",
+       "Probe a storage backend and update its status", "admin", "StorageProbeResult",
+       params=(Param("backendId", "path", "str", required=True),)),
     Op("GET", "/admin/backup", "listBackups", "List backup archives", "admin",
        "BackupList", params=(Param("cursor", "query", "str"), Param("limit", "query", "int"))),
     Op("GET", "/admin/backup/status", "getBackupStatus", "Is a backup/restore running", "admin",
@@ -1827,7 +1881,7 @@ def assert_valid_name(name: str, where: str) -> None:
 
 
 def validate_spec() -> None:
-    assert len(MODELS) == 281, len(MODELS)
+    assert len(MODELS) == 288, len(MODELS)
     names = {m.name for m in MODELS}
     for m in MODELS:
         assert_valid_name(m.name, "model name")
