@@ -21,6 +21,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any, cast
 
+from polyopus.domains.capabilities.subagents import parse_profile
 from polyopus.domains.skills import service as skills_service
 from polyopus.kernel.tools import GATEWAY_SPECS
 from polyopus.platform.errors import AppError
@@ -241,7 +242,8 @@ def _subagent_specs(
         return MappingProxyType({})
     marks = ",".join("?" for _ in subagent_ids)
     rows = conn.execute(
-        "SELECT subagent_id, name, description, instructions, model, enabled"
+        "SELECT subagent_id, name, description, instructions, model, enabled,"
+        " capabilities_json"
         " FROM subagents WHERE tenant_id = ? AND agent_id = ?"
         f" AND subagent_id IN ({marks})",
         (tenant_id, agent_id, *subagent_ids),
@@ -254,6 +256,9 @@ def _subagent_specs(
             "instructions": str(row["instructions"] or ""),
             "model": str(row["model"]) if row["model"] else None,
             "enabled": bool(row["enabled"]),
+            "capabilities": parse_profile(
+                row["capabilities_json"],
+            ).to_dict(),
         })
     return MappingProxyType(out)
 

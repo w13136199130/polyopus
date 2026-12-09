@@ -852,9 +852,9 @@
       "sha256": "571f9300111e2cbe07cbf7faf95091b907fc2c4180b56c0e7bb1e535ac8dd9f6"
     },
     "subagents": {
-      "ddl": "CREATE TABLE subagents (\n  id            INTEGER PRIMARY KEY AUTOINCREMENT,\n  tenant_id     TEXT NOT NULL,\n  agent_id      TEXT NOT NULL,\n  subagent_id   TEXT NOT NULL,\n  name          TEXT NOT NULL,\n  description   TEXT NOT NULL DEFAULT '',\n  emoji         TEXT NOT NULL DEFAULT '',\n  color         TEXT NOT NULL DEFAULT '',\n  instructions  TEXT NOT NULL DEFAULT '',\n  model         TEXT,\n  source        TEXT NOT NULL DEFAULT 'created',\n  catalog_id    TEXT,\n  enabled       INTEGER NOT NULL DEFAULT 1,\n  created_at    INTEGER NOT NULL,\n  updated_at    INTEGER NOT NULL,\n  UNIQUE (tenant_id, agent_id, subagent_id)\n);",
+      "ddl": "CREATE TABLE subagents (\n  id            INTEGER PRIMARY KEY AUTOINCREMENT,\n  tenant_id     TEXT NOT NULL,\n  agent_id      TEXT NOT NULL,\n  subagent_id   TEXT NOT NULL,\n  name          TEXT NOT NULL,\n  description   TEXT NOT NULL DEFAULT '',\n  emoji         TEXT NOT NULL DEFAULT '',\n  color         TEXT NOT NULL DEFAULT '',\n  instructions  TEXT NOT NULL DEFAULT '',\n  model         TEXT,\n  capabilities_json TEXT,           -- CAP-15: tools/skills/knowledge/memoryScope 子集\n  source        TEXT NOT NULL DEFAULT 'created',\n  catalog_id    TEXT,\n  enabled       INTEGER NOT NULL DEFAULT 1,\n  created_at    INTEGER NOT NULL,\n  updated_at    INTEGER NOT NULL,\n  UNIQUE (tenant_id, agent_id, subagent_id)\n);",
       "indexes": [],
-      "sha256": "dd6216e8f675679229573e5749862dc08a82fb2fd4847b8f5ad96ddcb626fe75"
+      "sha256": "495a2c995ba3943957a3e9624aca3ac4811710b0b1ae188fe315d4d0878d53a2"
     },
     "subscriptions": {
       "ddl": "CREATE TABLE subscriptions (\n  id            INTEGER PRIMARY KEY AUTOINCREMENT,\n  tenant_id     TEXT NOT NULL,\n  subscription_id TEXT NOT NULL UNIQUE,\n  ticket_id     TEXT NOT NULL REFERENCES tickets(ticket_id),\n  event_thread_id TEXT NOT NULL,\n  filter_json   TEXT,\n  created_at    INTEGER NOT NULL,\n  UNIQUE (ticket_id, event_thread_id)\n);",

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from sqlite3 import Connection
+from typing import Any
 
 from fastapi import APIRouter, Depends
 from pydantic import AliasChoices, BaseModel, Field
@@ -24,6 +25,7 @@ class SubagentCreateBody(BaseModel):
     emoji: str = Field(default="", max_length=16)
     color: str = Field(default="", max_length=7)
     model: str | None = None
+    capabilities: dict[str, Any] | None = None
 
 
 class SubagentPatchBody(BaseModel):
@@ -33,6 +35,7 @@ class SubagentPatchBody(BaseModel):
     emoji: str | None = Field(default=None, max_length=16)
     color: str | None = Field(default=None, max_length=7)
     model: str | None = None
+    capabilities: dict[str, Any] | None = None
 
 
 class SubagentInstallBody(BaseModel):
@@ -73,6 +76,7 @@ def create_subagent(
         emoji=body.emoji,
         color=body.color,
         model=body.model,
+        capabilities=body.capabilities,
         by=user.user_id,
     )
 
@@ -112,6 +116,7 @@ def update_subagent(
         emoji=body.emoji,
         color=body.color,
         model=body.model,
+        capabilities=body.capabilities,
         by=user.user_id,
     )
 

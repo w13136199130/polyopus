@@ -54,10 +54,13 @@ def test_definition_crud(client: TestClient) -> None:
         "instructions": "先列问题，再给依据。",
         "emoji": "🔎",
         "color": "#2563EB",
+        "capabilities": {"tools": ["fs.read"], "memoryScope": "user"},
     }
     created = client.post(f"/api/v1/agents/{agent_id}/subagents", json=body)
     assert created.status_code == 201, created.text
     assert created.json()["subagentId"] == "research-assistant"
+    assert created.json()["capabilities"]["tools"] == ["fs.read"]
+    assert created.json()["capabilities"]["memoryScope"] == "user"
 
     listed = client.get(f"/api/v1/agents/{agent_id}/subagents")
     assert listed.status_code == 200

@@ -1398,6 +1398,7 @@ CREATE TABLE subagents (
   color         TEXT NOT NULL DEFAULT '',
   instructions  TEXT NOT NULL DEFAULT '',
   model         TEXT,
+  capabilities_json TEXT,           -- CAP-15: tools/skills/knowledge/memoryScope 子集
   source        TEXT NOT NULL DEFAULT 'created',
   catalog_id    TEXT,
   enabled       INTEGER NOT NULL DEFAULT 1,

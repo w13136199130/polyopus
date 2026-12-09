@@ -6,13 +6,16 @@ expert. It is not a published expert; delegation uses the definition directly.
 
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
 import time
+from collections.abc import Mapping
 from typing import Any, cast
 
 from polyopus.domains.agents.service import get_agent
 from polyopus.domains.audit import service as audit
+from polyopus.domains.capabilities.subagents import parse_profile
 from polyopus.domains.subagents import catalog
 from polyopus.platform.errors import AppError
 
@@ -109,6 +112,7 @@ def _view(row: sqlite3.Row) -> dict[str, Any]:
         "color": str(row["color"] or ""),
         "instructions": str(row["instructions"] or ""),
         "model": row["model"],
+        "capabilities": parse_profile(row["capabilities_json"]).to_dict(),
         "source": str(row["source"]),
         "catalogId": row["catalog_id"],
         "enabled": bool(row["enabled"]),
@@ -174,6 +178,7 @@ def create_subagent(
     emoji: str = "",
     color: str = "",
     model: str | None = None,
+    capabilities: Mapping[str, object] | None = None,
     source: str = "created",
     catalog_id: str | None = None,
     by: str = "system",
@@ -187,6 +192,10 @@ def create_subagent(
         "emoji": _emoji(emoji),
         "color": _color(color),
         "model": _model(model),
+        "capabilities": (
+            json.dumps(parse_profile(capabilities).to_dict(), ensure_ascii=False)
+            if capabilities is not None else None
+        ),
     }
     now = _now()
     try:
@@ -194,14 +203,15 @@ def create_subagent(
             """
             INSERT INTO subagents
               (tenant_id, agent_id, subagent_id, name, description, emoji,
-               color, instructions, model, source, catalog_id, enabled,
-               created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+               color, instructions, model, capabilities_json, source,
+               catalog_id, enabled, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
             """,
             (
                 tenant_id, agent_id, subagent_id, values["name"],
                 values["description"], values["emoji"], values["color"],
-                values["instructions"], values["model"], source, catalog_id,
+                values["instructions"], values["model"],
+                values["capabilities"], source, catalog_id,
                 now, now,
             ),
         )
@@ -236,6 +246,7 @@ def update_subagent(
     emoji: str | None = None,
     color: str | None = None,
     model: str | None = None,
+    capabilities: Mapping[str, object] | None = None,
     by: str = "system",
 ) -> dict[str, Any]:
     _row(
@@ -255,6 +266,10 @@ def update_subagent(
         updates["color"] = _color(color)
     if model is not None:
         updates["model"] = _model(model)
+    if capabilities is not None:
+        updates["capabilities_json"] = json.dumps(
+            parse_profile(capabilities).to_dict(), ensure_ascii=False,
+        )
     if updates:
         updates["updated_at"] = _now()
         assignments = ", ".join(f"{key} = ?" for key in updates)

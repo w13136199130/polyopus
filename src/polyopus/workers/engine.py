@@ -30,6 +30,10 @@ from polyopus.domains.capabilities.snapshot import (
     load_snapshot,
     manifest_for_snapshot,
 )
+from polyopus.domains.capabilities.subagents import (
+    child_tools,
+    parse_profile,
+)
 from polyopus.domains.connectors.tool_catalog import ConnectorToolBinding
 from polyopus.kernel.models import FakeModel
 from polyopus.kernel.models import gateway as gateway_types
@@ -563,19 +567,75 @@ def _load_child(row: sqlite3.Row) -> _ChildState:
 def _child_tool_specs(
     conn: sqlite3.Connection, *, tenant_id: str, parent_agent_id: str | None,
     workspace: Path | None,
+    allowed_tools: frozenset[str] | None = None,
 ) -> tuple[gateway_types.ToolSpec, ...]:
     if workspace is None:
         return ()
     from polyopus.domains.tools import service as tools_svc
 
-    keys = [
-        key for key in ("fs.read", "fs.write")
-        if tools_svc.effective_enabled(
-            conn, tenant_id=tenant_id, agent_id=parent_agent_id,
-            tool_key=key,
+    if allowed_tools is None:
+        allowed_tools = frozenset(
+            key for key in ("fs.read", "fs.write")
+            if tools_svc.effective_enabled(
+                conn, tenant_id=tenant_id, agent_id=parent_agent_id,
+                tool_key=key,
+            )
         )
-    ]
-    return tuple(GATEWAY_SPECS[key] for key in keys)
+    return tuple(
+        GATEWAY_SPECS[key]
+        for key in sorted(GATEWAY_SPECS)
+        if key in allowed_tools
+    )
+
+
+def _live_parent_tools(
+    conn: sqlite3.Connection, *, tenant_id: str, agent_id: str | None,
+) -> frozenset[str]:
+    from polyopus.domains.tools import service as tools_svc
+
+    return frozenset(
+        key for key in GATEWAY_SPECS
+        if tools_svc.effective_enabled(
+            conn, tenant_id=tenant_id, agent_id=agent_id, tool_key=key,
+        )
+    )
+
+
+def _child_allowed_tools(
+    conn: sqlite3.Connection,
+    *,
+    tenant_id: str,
+    thread_id: str,
+    parent_agent_id: str | None,
+    child_agent_id: str,
+) -> frozenset[str]:
+    """parent snapshot tools ∩ the child profile (CAP-15b)."""
+    from polyopus.config import load_settings
+    from polyopus.domains.subagents import service as subagents_service
+
+    snapshot = load_snapshot(
+        conn, tenant_id=tenant_id, thread_id=thread_id,
+        enabled=load_settings().capability_snapshot_read,
+    )
+    parent_tools = (
+        snapshot.tools if snapshot.tools is not None
+        else _live_parent_tools(
+            conn, tenant_id=tenant_id, agent_id=parent_agent_id,
+        )
+    )
+    frozen = (snapshot.subagent_specs or {}).get(child_agent_id)
+    if frozen is not None:
+        profile = parse_profile(frozen.get("capabilities"))
+    else:
+        try:
+            row = subagents_service.get_subagent(
+                conn, tenant_id=tenant_id, agent_id=parent_agent_id or "",
+                subagent_id=child_agent_id,
+            )
+        except AppError:
+            return frozenset(child_tools(parent_tools, parse_profile(None)))
+        profile = parse_profile(row.get("capabilities"))
+    return frozenset(child_tools(parent_tools, profile))
 
 
 def _child_gate(
@@ -1084,11 +1144,24 @@ async def _delegate_to_subagent(
     else:
         gateway = resolved.gateway
 
+    allowed_tools = _child_allowed_tools(
+        conn, tenant_id=tenant_id, thread_id=thread_id,
+        parent_agent_id=parent_agent_id, child_agent_id=agent_id,
+    )
+    tools = _child_tool_specs(
+        conn, tenant_id=tenant_id, parent_agent_id=parent_agent_id,
+        workspace=workspace, allowed_tools=allowed_tools,
+    )
+    read_line = "可读取工作区文件（fs.read）" if "fs.read" in allowed_tools else ""
+    write_line = (
+        "写入文件（fs.write）需要主会话人工批准，被拒绝时不要重复尝试。"
+        if "fs.write" in allowed_tools else ""
+    )
     child_prompt = str(subagent.get("instructions") or "").strip()
     system_prompt = (
         f"你是子智能体「{subagent['name']}」。\n{child_prompt}\n\n"
-        "你只负责完成主智能体交办的子任务。可读取工作区文件（fs.read）；"
-        "写入文件（fs.write）需要主会话人工批准，被拒绝时不要重复尝试。"
+        "你只负责完成主智能体交办的子任务。"
+        f"{read_line}{write_line}"
         "不能调用其他子智能体。完成后用简洁中文返回：结论、依据（文件路径/行号）、"
         "未解决项。不要寒暄。"
     )
@@ -1096,10 +1169,6 @@ async def _delegate_to_subagent(
     user_content = (
         f"主任务：{context[:2000]}\n\n子任务：{task}"
         if context else f"子任务：{task}"
-    )
-    tools = _child_tool_specs(
-        conn, tenant_id=tenant_id, parent_agent_id=parent_agent_id,
-        workspace=workspace,
     )
     state = _ChildState(
         delegation_id="sg_" + secrets.token_hex(8),
@@ -1174,10 +1243,15 @@ def _resume_child_delegation(
         gateway = resolved.gateway
     workspace = cfg.workspace or _workspace_default()
     parent_agent_id = _agent_of(conn, state.thread_id)
+    allowed_tools = _child_allowed_tools(
+        conn, tenant_id=state.tenant_id, thread_id=state.thread_id,
+        parent_agent_id=parent_agent_id, child_agent_id=state.agent_id,
+    )
     tools = _child_tool_specs(
         conn, tenant_id=state.tenant_id,
         parent_agent_id=parent_agent_id,
         workspace=workspace,
+        allowed_tools=allowed_tools,
     )
     return asyncio.run(_drive_child(
         conn, store, state,

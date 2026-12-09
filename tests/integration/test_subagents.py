@@ -12,6 +12,7 @@ from polyopus.domains.agents import service as agents
 from polyopus.domains.attention import service as attention
 from polyopus.domains.conversations import service as conversations
 from polyopus.domains.subagents import service as subagents
+from polyopus.domains.tools import service as tools
 from polyopus.kernel.models import gateway as gt
 from polyopus.platform.db import migrator as m
 from polyopus.platform.events.store import EventStore
@@ -40,12 +41,13 @@ def _agent(conn, *, name: str, prompt: str, model: str, publish: bool) -> str:
 def _subagent(
     conn, parent_id: str, *, name: str, instructions: str,
     model: str | None = None,
+    capabilities: dict | None = None,
 ) -> str:
     row = subagents.create_subagent(
         conn, tenant_id="default", agent_id=parent_id,
         slug="sa-" + str(abs(hash(name)) % 10_000_000),
         name=name, description=f"{name} 的说明", instructions=instructions,
-        model=model, by="u",
+        model=model, capabilities=capabilities, by="u",
     )
     # CAP-10: a thread pins the published capability snapshot, so a subagent
     # added after v1 must be published before it can be delegated to.
@@ -274,6 +276,71 @@ def _post(conn, thread_id: str) -> str:
     return turn_id
 
 
+def test_child_default_profile_cannot_write(tmp_path: Path) -> None:
+    conn = _env(tmp_path)
+    parent_id = _agent(
+        conn, name="默认只读父专家", prompt="负责委派。", model="parent-model",
+        publish=True,
+    )
+    child_id = _subagent(
+        conn, parent_id, name="默认只读子智能体",
+        instructions="只读。", model="child-model",
+    )
+    thread_id = _thread(conn, parent_id, [child_id])
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    child = Recorder()
+    status = asyncio.run(engine.run_turn(
+        conn, EventStore(conn), _post(conn, thread_id), owner="test",
+        model=DelegatingParent(child_id),
+        config=engine.EngineConfig(workspace=ws, subagent_model=child),
+    ))
+    assert status == "completed"
+    names = {tool.name for tool in child.requests[0].tools}
+    assert "fs.read" in names
+    assert "fs.write" not in names
+
+
+def test_child_grant_cannot_exceed_parent_tools(tmp_path: Path) -> None:
+    conn = _env(tmp_path)
+    parent_id = _agent(
+        conn, name="禁用写入父专家", prompt="负责委派。", model="parent-model",
+        publish=False,
+    )
+    child_id = _subagent(
+        conn, parent_id, name="申请写入子智能体",
+        instructions="申请写入。", model="child-model",
+        capabilities={"tools": ["fs.read", "fs.write"]},
+    )
+    # Parent publishes again with fs.write disabled; the child grant remains
+    # in its profile but cannot exceed the parent snapshot.
+    items = tools.agent_bindings(
+        conn, tenant_id="default", agent_id=parent_id,
+    )["items"]
+    tools.set_agent_bindings(
+        conn, tenant_id="default", agent_id=parent_id,
+        items=[
+            {**item, "enabled": False if item["toolKey"] == "fs.write"
+             else item["enabled"]}
+            for item in items
+        ],
+    )
+    agents.publish_agent(conn, tenant_id="default", agent_id=parent_id, by="u")
+    thread_id = _thread(conn, parent_id, [child_id])
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    child = Recorder()
+    status = asyncio.run(engine.run_turn(
+        conn, EventStore(conn), _post(conn, thread_id), owner="test",
+        model=DelegatingParent(child_id),
+        config=engine.EngineConfig(workspace=ws, subagent_model=child),
+    ))
+    assert status == "completed"
+    names = {tool.name for tool in child.requests[0].tools}
+    assert "fs.read" in names
+    assert "fs.write" not in names
+
+
 def test_unselected_or_deleted_subagents_are_not_delegatable(
     tmp_path: Path,
 ) -> None:
@@ -479,6 +546,7 @@ def _write_flow(tmp_path: Path) -> tuple[Path, sqlite3.Connection, str, str]:
     child_id = _subagent(
         conn, parent_id, name="写入专家",
         instructions="你负责写文件。", model="child-model",
+        capabilities={"tools": ["fs.read", "fs.write"]},
     )
     thread_id = _thread(conn, parent_id, [child_id])
     store = EventStore(conn)
@@ -607,6 +675,7 @@ def test_child_can_pause_twice_without_finishing_the_parent(tmp_path: Path) -> N
     child_id = _subagent(
         conn, parent_id, name="双写专家",
         instructions="你负责写两个文件。", model="child-model",
+        capabilities={"tools": ["fs.read", "fs.write"]},
     )
     thread_id = _thread(conn, parent_id, [child_id])
     store = EventStore(conn)
