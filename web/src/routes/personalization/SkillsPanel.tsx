@@ -217,10 +217,13 @@ export function SkillsPanel({
   const agentSkillsQuery = useAgentSkills(selectedExpertId);
   const setAgentSkills = useSetAgentSkills(selectedExpertId ?? "");
   const [draftBindings, setDraftBindings] = useState<string[]>([]);
+  const [draftEnabled, setDraftEnabled] = useState<Record<string, boolean>>({});
   useEffect(() => {
     if (!manageBindings) return;
-    setDraftBindings(
-      (agentSkillsQuery.data?.items ?? []).map((item) => item.skillId),
+    const items = agentSkillsQuery.data?.items ?? [];
+    setDraftBindings(items.map((item) => item.skillId));
+    setDraftEnabled(
+      Object.fromEntries(items.map((item) => [item.skillId, item.enabled])),
     );
   }, [manageBindings, agentSkillsQuery.data]);
   const [sub, setSub] = useState<SkillSub>("installed");
@@ -247,8 +250,56 @@ export function SkillsPanel({
   const [uninstallTarget, setUninstallTarget] = useState<Skill | null>(null);
   const detailQuery = useCatalogSkill(viewingId);
 
+  function expertItems(): Array<{ skillId: string; enabled: boolean }> {
+    return (agentSkillsQuery.data?.items ?? []).map((item) => ({
+      skillId: item.skillId,
+      enabled: item.enabled,
+    }));
+  }
+
   function toggleSkill(skillId: string, enabled: boolean, builtin: boolean) {
     setNotice(null);
+    if (manageBindings) {
+      if (draftBindingsMode) {
+        if (!draftBindings.includes(skillId)) {
+          setNotice({
+            message: "先在卡片上勾选装配，再调整启用状态",
+            tone: "warning",
+          });
+          return;
+        }
+        setDraftEnabled((current) => ({ ...current, [skillId]: enabled }));
+        setNotice({
+          message: "已更新草稿，保存装配后生效",
+          tone: enabled ? "success" : "warning",
+        });
+        return;
+      }
+      const items = expertItems();
+      if (!items.some((item) => item.skillId === skillId)) {
+        setNotice({
+          message: "先装配该技能，再调整启用状态",
+          tone: "warning",
+        });
+        return;
+      }
+      setAgentSkills.mutate(
+        items.map((item) => (
+          item.skillId === skillId ? { ...item, enabled } : item
+        )),
+        {
+          onSuccess: () => setNotice({
+            message: `${enabled ? "已启用" : "已停用"}${builtin ? "内置技能" : "技能"}`,
+            tone: enabled ? "success" : "warning",
+          }),
+          onError: (cause) => setNotice({
+            message: cause instanceof Error ? `操作失败：${cause.message}` : "操作失败",
+            tone: "error",
+          }),
+        },
+      );
+      return;
+    }
     setEnabled.mutate({ skillId, enabled }, {
       onSuccess: () => setNotice({
         message: `${enabled ? "已启用" : "已停用"}${builtin ? "内置技能" : "技能"}`,
@@ -263,6 +314,12 @@ export function SkillsPanel({
 
   function toggleBinding(skillId: string, selected: boolean) {
     if (draftBindingsMode) {
+      if (selected) {
+        setDraftEnabled((current) => ({
+          ...current,
+          [skillId]: current[skillId] ?? true,
+        }));
+      }
       setDraftBindings((current) => (
         selected
           ? [...current, skillId]
@@ -271,10 +328,11 @@ export function SkillsPanel({
       return;
     }
     if (!selectedExpertId) return;
-    const current = (agentSkillsQuery.data?.items ?? []).map((item) => item.skillId);
+    const items = expertItems();
     const next = selected
-      ? [...current.filter((id) => id !== skillId), skillId]
-      : current.filter((id) => id !== skillId);
+      ? [...items.filter((item) => item.skillId !== skillId),
+         { skillId, enabled: true }]
+      : items.filter((item) => item.skillId !== skillId);
     setAgentSkills.mutate(next, {
       onError: (cause) => setNotice({
         message: cause instanceof Error ? `操作失败：${cause.message}` : "操作失败",
@@ -286,7 +344,12 @@ export function SkillsPanel({
   async function saveBindings() {
     if (!manageBindings) return;
     try {
-      await setAgentSkills.mutateAsync(draftBindings);
+      await setAgentSkills.mutateAsync(
+        draftBindings.map((skillId) => ({
+          skillId,
+          enabled: draftEnabled[skillId] ?? true,
+        })),
+      );
       setNotice({
         message: `已保存技能装配（${draftBindings.length} 个）`,
         tone: "success",
@@ -306,10 +369,9 @@ export function SkillsPanel({
       return;
     }
     if (selectedExpertId) {
-      const remaining = (agentSkillsQuery.data?.items ?? [])
-        .map((item) => item.skillId)
-        .filter((skillId) => skillId !== skill.skillId);
-      setAgentSkills.mutate(remaining, {
+      const next = expertItems()
+        .filter((item) => item.skillId !== skill.skillId);
+      setAgentSkills.mutate(next, {
         onSuccess: () => {
           setUninstallTarget(null);
           setNotice({ message: `已卸载「${skill.name}」`, tone: "success" });
@@ -352,17 +414,43 @@ export function SkillsPanel({
     () => new Set(draftBindings),
     [draftBindings],
   );
+  const expertEnabled = useMemo(
+    () => new Map(
+      (agentSkillsQuery.data?.items ?? []).map(
+        (item) => [item.skillId, item.enabled] as const,
+      ),
+    ),
+    [agentSkillsQuery.data],
+  );
+  const displaySkills = useMemo(() => {
+    if (!manageBindings) return skills;
+    return skills.map((skill) => {
+      const saved = expertEnabled.get(skill.skillId);
+      const assembled = draftBindingSet.has(skill.skillId);
+      const enabled = assembled && skill.skillId in draftEnabled
+        ? draftEnabled[skill.skillId]
+        : saved ?? skill.enabled !== false;
+      return { ...skill, enabled };
+    });
+  }, [skills, manageBindings, expertEnabled, draftBindingSet, draftEnabled]);
   const installedSkills = useMemo(
-    () => skills.filter((skill) => (
+    () => displaySkills.filter((skill) => (
       !skill.builtin
       && (draftBindingsMode || boundSkillIds.has(skill.skillId))
     )),
-    [skills, boundSkillIds, draftBindingsMode],
+    [displaySkills, boundSkillIds, draftBindingsMode],
   );
   const builtinSkills = useMemo(
-    () => skills.filter((skill) => skill.builtin),
-    [skills],
+    () => displaySkills.filter((skill) => skill.builtin),
+    [displaySkills],
   );
+  const detailEnabled = detailQuery.data
+    ? (manageBindings
+        ? (draftBindingsMode && detailQuery.data.skillId in draftEnabled
+            ? draftEnabled[detailQuery.data.skillId]
+            : expertEnabled.get(detailQuery.data.skillId) ?? true)
+        : detailQuery.data.enabled !== false)
+    : false;
   const visibleSkills = useMemo(
     () => installedSkills.filter((skill) => (
       !needle
@@ -918,10 +1006,10 @@ export function SkillsPanel({
                 action={(
                   <span className={styles.skillSourceToggle}>
                     <span>
-                      {detailQuery.data.enabled === false ? "已停用" : "已启用"}
+                      {detailEnabled ? "已启用" : "已停用"}
                     </span>
                     <Switch
-                      checked={detailQuery.data.enabled !== false}
+                      checked={detailEnabled}
                       label="启用技能"
                       testId="skill-detail-toggle"
                       onChange={(next) =>

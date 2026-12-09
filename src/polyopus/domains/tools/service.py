@@ -38,6 +38,18 @@ def _spec_payload(internal: str) -> dict[str, Any]:
     }
 
 
+# CAP-12: least privilege by default. The baseline keeps the core read tools
+# plus file writes (still policy-gated); demo/plugin/MCP tools are opt-in.
+# `read_only` is exported for future expert presets.
+READ_ONLY_TOOLS: tuple[str, ...] = (
+    "fs.read", "fs.list", "fs.glob", "fs.grep", "time.now",
+)
+WORKSPACE_WRITE_TOOLS: tuple[str, ...] = (
+    *READ_ONLY_TOOLS, "fs.write", "fs.edit",
+)
+BASELINE_TOOLS = frozenset(WORKSPACE_WRITE_TOOLS)
+
+
 def ensure_builtin_tools(conn: sqlite3.Connection) -> None:
     now = _now()
     for internal in GATEWAY_SPECS:
@@ -48,6 +60,48 @@ def ensure_builtin_tools(conn: sqlite3.Connection) -> None:
             " ON CONFLICT(tool_key) DO NOTHING",
             (internal, json.dumps(_spec_payload(internal), ensure_ascii=False),
              now, now),
+        )
+    backfill_legacy_agents(conn, now=now)
+    conn.commit()
+
+
+def backfill_legacy_agents(
+    conn: sqlite3.Connection, *, now: int | None = None,
+) -> int:
+    """Materialise the old default-open set for experts with no rows yet.
+
+    CAP-12 flips "no row" to deny. Experts created before the flip must keep
+    exactly what they had, so this copies the current global state once.
+    """
+    cursor = conn.execute(
+        "INSERT INTO tool_settings"
+        " (tenant_id, agent_id, tool_key, enabled, updated_at)"
+        " SELECT a.tenant_id, a.agent_id, t.tool_key, t.enabled_global, ?"
+        " FROM agents a CROSS JOIN tools t"
+        " WHERE a.deleted_at IS NULL"
+        "  AND NOT EXISTS ("
+        "    SELECT 1 FROM tool_settings s"
+        "    WHERE s.tenant_id = a.tenant_id AND s.agent_id = a.agent_id"
+        "  )",
+        (now or _now(),),
+    )
+    return cursor.rowcount
+
+
+def seed_agent_defaults(
+    conn: sqlite3.Connection, *, tenant_id: str, agent_id: str,
+) -> None:
+    """Give a new expert explicit rows: baseline on, everything else off."""
+    ensure_builtin_tools(conn)
+    now = _now()
+    for key in GATEWAY_SPECS:
+        conn.execute(
+            "INSERT INTO tool_settings"
+            " (tenant_id, agent_id, tool_key, enabled, updated_at)"
+            " VALUES (?, ?, ?, ?, ?)"
+            " ON CONFLICT(tenant_id, agent_id, tool_key) DO UPDATE SET"
+            "  enabled = excluded.enabled, updated_at = excluded.updated_at",
+            (tenant_id, agent_id, key, int(key in BASELINE_TOOLS), now),
         )
     conn.commit()
 
@@ -141,9 +195,7 @@ def agent_bindings(
     items = []
     for row in rows:
         config = json.loads(row["config_json"] or "{}")
-        enabled = bool(row["enabled"]) if row["enabled"] is not None else bool(
-            row["enabled_global"]
-        )
+        enabled = bool(row["enabled"]) if row["enabled"] is not None else False
         items.append({
             "toolKey": row["tool_key"],
             "enabled": enabled and bool(row["enabled_global"]),
@@ -206,6 +258,12 @@ def effective_enabled(
         "SELECT enabled FROM tool_settings WHERE tenant_id = ? AND agent_id = ?"
         " AND tool_key = ?", (tenant_id, agent_id, tool_key),
     ).fetchone()
-    if setting is None:
-        return True
-    return bool(setting[0])
+    if setting is not None:
+        return bool(setting[0])
+    # Legacy compatibility: an expert with no rows at all predates CAP-12 and
+    # keeps the old default-open behaviour until the backfill materialises it.
+    legacy = conn.execute(
+        "SELECT 1 FROM tool_settings WHERE tenant_id = ? AND agent_id = ? LIMIT 1",
+        (tenant_id, agent_id),
+    ).fetchone()
+    return legacy is None

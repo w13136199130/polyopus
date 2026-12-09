@@ -14,6 +14,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import AliasChoices, BaseModel, Field, field_validator
 
 from polyopus.api.deps import get_db, get_store, require_permission
+from polyopus.domains.capabilities.snapshot import thread_capability_state
 from polyopus.domains.conversations import service
 from polyopus.domains.identity.service import User
 from polyopus.platform.db.migrator import connect
@@ -152,6 +153,26 @@ def delete_thread(
     return service.delete_thread(
         conn, tenant_id=user.tenant_id, owner_id=user.user_id,
         thread_id=thread_id, compact=compact,
+    )
+
+
+@router.get("/{thread_id}/capabilities")
+def get_thread_capabilities(
+    thread_id: str,
+    request: Request,
+    user: User = Depends(require_permission("chat:read")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    # Ownership check: get_thread raises 404 for another user's thread.
+    service.get_thread(
+        conn, tenant_id=user.tenant_id, owner_id=user.user_id,
+        thread_id=thread_id,
+    )
+    return thread_capability_state(
+        conn,
+        tenant_id=user.tenant_id,
+        thread_id=thread_id,
+        workspace_root=request.app.state.settings.workspace_dir,
     )
 
 

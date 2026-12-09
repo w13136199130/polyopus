@@ -437,10 +437,51 @@ def get_any_skill(
     )
 
 
-def read_bindings(
+def _binding_entries(text: str) -> list[dict[str, Any]]:
+    """Parse v2 `{skills:[{id,enabled}]}` and legacy `{skillIds:[...]}`."""
+    try:
+        data = json.loads(text or "{}")
+    except ValueError:
+        return []
+    if not isinstance(data, dict):
+        return []
+    raw = data.get("skills")
+    entries: list[dict[str, Any]] = []
+    if isinstance(raw, list):
+        for item in raw:
+            if isinstance(item, str):
+                skill_id, enabled = item, True
+            elif isinstance(item, dict):
+                skill_id = str(item.get("id") or item.get("skillId") or "")
+                enabled = bool(item.get("enabled", True))
+            else:
+                continue
+            if skill_id.strip():
+                entries.append({
+                    "skillId": skill_id.strip(), "enabled": enabled,
+                })
+    if not entries:
+        ids = data.get("skillIds")
+        if isinstance(ids, list):
+            entries = [
+                {"skillId": str(item), "enabled": True}
+                for item in ids if isinstance(item, str)
+            ]
+    seen: set[str] = set()
+    unique: list[dict[str, Any]] = []
+    for entry in entries:
+        skill_id = str(entry["skillId"])
+        if skill_id in seen:
+            continue
+        seen.add(skill_id)
+        unique.append(entry)
+    return unique
+
+
+def read_binding_entries(
     conn: sqlite3.Connection, *, tenant_id: str, agent_id: str,
     workspace_root: Path | None,
-) -> list[str]:
+) -> list[dict[str, Any]]:
     text = ""
     if workspace_root is not None:
         on_disk = agent_workspace.read_draft_files(
@@ -454,14 +495,39 @@ def read_bindings(
             " AND name = ?", (tenant_id, agent_id, BINDINGS_FILE),
         ).fetchone()
         text = str(row["content"]) if row else ""
-    try:
-        data = json.loads(text or "{}")
-    except ValueError:
-        return []
-    ids = data.get("skillIds") if isinstance(data, dict) else None
-    if not isinstance(ids, list):
-        return []
-    return [str(item) for item in ids if isinstance(item, str)]
+    return _binding_entries(text)
+
+
+def read_bindings(
+    conn: sqlite3.Connection, *, tenant_id: str, agent_id: str,
+    workspace_root: Path | None,
+) -> list[str]:
+    """All bound ids, including per-expert disabled entries."""
+    return [
+        str(entry["skillId"])
+        for entry in read_binding_entries(
+            conn, tenant_id=tenant_id, agent_id=agent_id,
+            workspace_root=workspace_root,
+        )
+    ]
+
+
+def enabled_skill_ids(
+    conn: sqlite3.Connection, *, tenant_id: str, agent_id: str,
+    workspace_root: Path | None,
+) -> list[str]:
+    disabled = (
+        disabled_skills(workspace_root, tenant_id)
+        if workspace_root is not None else set()
+    )
+    return [
+        str(entry["skillId"])
+        for entry in read_binding_entries(
+            conn, tenant_id=tenant_id, agent_id=agent_id,
+            workspace_root=workspace_root,
+        )
+        if entry["enabled"] and str(entry["skillId"]) not in disabled
+    ]
 
 
 def agent_bindings(
@@ -474,15 +540,16 @@ def agent_bindings(
     library = all_skills(workspace_root, tenant_id=tenant_id)
     disabled = disabled_skills(workspace_root, tenant_id)
     items = []
-    for skill_id in read_bindings(
+    for entry in read_binding_entries(
         conn, tenant_id=tenant_id, agent_id=agent_id,
         workspace_root=workspace_root,
     ):
+        skill_id = str(entry["skillId"])
         skill = library.get(skill_id)
         if skill:
             items.append({
                 **skill,
-                "enabled": skill_id not in disabled,
+                "enabled": bool(entry["enabled"]) and skill_id not in disabled,
             })
     return items
 
@@ -490,6 +557,7 @@ def agent_bindings(
 def set_agent_bindings(
     conn: sqlite3.Connection, *, tenant_id: str, agent_id: str,
     skill_ids: list[str], by: str, workspace_root: Path | None,
+    enabled: dict[str, bool] | None = None,
 ) -> list[dict[str, Any]]:
     get_agent(conn, tenant_id=tenant_id, agent_id=agent_id)
     if workspace_root is None:
@@ -505,7 +573,14 @@ def set_agent_bindings(
             )
         if skill_id not in clean:
             clean.append(skill_id)
-    payload = json.dumps({"skillIds": clean}, ensure_ascii=False)
+    flags = enabled or {}
+    payload = json.dumps({
+        "version": 2,
+        "skills": [
+            {"id": skill_id, "enabled": bool(flags.get(skill_id, True))}
+            for skill_id in clean
+        ],
+    }, ensure_ascii=False)
     agent_files.put_file(
         conn, tenant_id=tenant_id, agent_id=agent_id, name=BINDINGS_FILE,
         content=payload, by=by, workspace_root=workspace_root,
@@ -514,7 +589,9 @@ def set_agent_bindings(
     return [
         {
             **library[skill_id],
-            "enabled": skill_id not in disabled,
+            "enabled": (
+                bool(flags.get(skill_id, True)) and skill_id not in disabled
+            ),
         }
         for skill_id in clean
     ]
@@ -530,10 +607,13 @@ def binding_files(
     library = all_skills(workspace_root, tenant_id=tenant_id)
     disabled = disabled_skills(workspace_root, tenant_id)
     files: dict[str, str] = {}
-    for skill_id in read_bindings(
+    for entry in read_binding_entries(
         conn, tenant_id=tenant_id, agent_id=agent_id,
         workspace_root=workspace_root,
     ):
+        skill_id = str(entry["skillId"])
+        if not entry["enabled"]:
+            continue
         skill = library.get(skill_id)
         if not skill:
             continue

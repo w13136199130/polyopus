@@ -601,8 +601,14 @@ export interface AgentSkillBindingList {
   items: AgentSkillBinding[];
 }
 
+export interface AgentSkillBindingItem {
+  skillId: string;
+  enabled: boolean;
+}
+
 export interface AgentSkillBindingPut {
-  skillIds: string[];
+  skillIds?: string[];
+  items?: AgentSkillBindingItem[];
 }
 
 export interface WorkspaceEntry {
@@ -714,6 +720,16 @@ export interface Thread {
 export interface ThreadList {
   items: Thread[];
   nextCursor?: string;
+}
+
+export interface ThreadCapabilities {
+  threadId: string;
+  agentId?: string;
+  agentVersionId?: string;
+  source: string;
+  capabilitiesHash: string;
+  settings: Record<string, unknown>;
+  manifest: Record<string, unknown>;
 }
 
 export interface ThreadCreate {

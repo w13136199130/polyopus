@@ -1006,10 +1006,18 @@ export const agents = {
       `/agents/${encodeURIComponent(agentId)}/skills`,
     )),
   setSkills: op("PUT", "/agents/{agent_id}/skills", (
-    agentId: string, skillIds: string[],
+    agentId: string,
+    payload: string[] | Array<{ skillId: string; enabled: boolean }>,
   ) => apiFetch<{ items: AgentSkillBinding[] }>(
     `/agents/${encodeURIComponent(agentId)}/skills`,
-    { method: "PUT", body: JSON.stringify({ skillIds }) },
+    {
+      method: "PUT",
+      body: JSON.stringify(
+        typeof payload[0] === "string"
+          ? { skillIds: payload }
+          : { items: payload },
+      ),
+    },
   )),
   listVersions: op("GET", "/agents/{agent_id}/versions", (agentId: string) =>
     apiFetch<AgentVersionListResponse>(

@@ -371,6 +371,7 @@
 | GET | `/threads/{id}/messages` | 历史消息，`before/after/limit` |
 | POST | `/threads/{id}/turns` | 发送消息，幂等键 |
 | GET | `/threads/{id}/events` | SSE，`after_seq`/Last-Event-ID |
+| GET | `/threads/{id}/capabilities` | 导出会话解析出的能力清单与 `capabilitiesHash`（重放/审计） |
 | GET | `/turns/{turnId}/runs` | 执行尝试列表 |
 | GET | `/runs/{runId}/steps` | Run 的步骤 |
 | GET | `/turns/{turnId}/trace` | Turn + Runs 回放 |
@@ -424,7 +425,7 @@
 | GET | `/agents/{id}/files` | 配置文件列表 |
 | GET/PUT/DELETE | `/agents/{id}/files/{name}` | 配置文件读写删 |
 | POST | `/agents/{id}/files/{name}/rename` | 配置文件重命名（`{to}`） |
-| GET/PUT | `/agents/{id}/skills` | 专家装配的技能列表 / 覆盖装配（`{skillIds}`） |
+| GET/PUT | `/agents/{id}/skills` | 专家装配的技能列表 / 覆盖装配（`{skillIds}` 或 `{items:[{skillId,enabled}]}`；启用状态按专家） |
 | GET | `/skills` | 全租户技能目录（跨包） |
 | GET | `/skills/{skill_id}` | 技能详情（技能包或内置技能，含 SKILL.md 内容） |
 | PUT | `/skills/{skill_id}/enabled` | 启用/停用技能（内置或技能包，租户级设置） |

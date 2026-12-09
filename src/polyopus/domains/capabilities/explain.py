@@ -99,16 +99,22 @@ def _skill_state(
     tenant_id: str, agent_id: str, skill_id: str,
     workspace_root: Path | None,
 ) -> tuple[bool, str]:
-    bound = skills_service.read_bindings(
-        conn, tenant_id=tenant_id, agent_id=agent_id,
-        workspace_root=workspace_root,
-    )
+    entries = {
+        str(entry["skillId"]): bool(entry["enabled"])
+        for entry in skills_service.read_binding_entries(
+            conn, tenant_id=tenant_id, agent_id=agent_id,
+            workspace_root=workspace_root,
+        )
+    }
     if workspace_root is not None and skill_id in skills_service.disabled_skills(
         workspace_root, tenant_id,
     ):
         return False, "tenant_disabled"
-    if skill_id in bound:
-        return True, "expert_bound"
+    if skill_id in entries:
+        return (
+            (True, "expert_bound") if entries[skill_id]
+            else (False, "expert_disabled")
+        )
     return False, "not_bound"
 
 

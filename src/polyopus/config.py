@@ -41,6 +41,9 @@ class Settings(BaseSettings):
     # CAP-03: compute the capability resolver alongside the engine read path
     # and log differences. Log-only; never changes a turn.
     capability_shadow_enabled: bool = True
+    # CAP-10: pinned threads read model/tools/subagents from the published
+    # capabilities_json. Disable to fall back to the live tables.
+    capability_snapshot_read: bool = True
     access_ttl_seconds: int = 8 * 3600
     session_ttl_seconds: int = 30 * 86400
     # absolute link base for outbound replies (V05-08); the reply payload's

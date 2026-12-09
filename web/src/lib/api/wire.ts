@@ -1196,6 +1196,11 @@ export interface AgentSkillBinding {
   enabled: boolean;
 }
 
+export interface AgentSkillBindingItem {
+  skillId: string;
+  enabled: boolean;
+}
+
 export interface AgentFileListResponse {
   agentId: string;
   items: AgentFile[];

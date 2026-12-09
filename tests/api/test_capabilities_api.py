@@ -59,7 +59,7 @@ def test_effective_returns_the_resolved_capabilities(client: TestClient) -> None
     assert len(body["promptHash"]) == 64
     assert "fs.read" in body["tools"]
     assert body["subagents"] == ["general-purpose"]
-    assert body["provenance"]["tools"] == "catalog"
+    assert body["provenance"]["tools"] == "expert"
 
 
 def test_effective_honours_thread_overrides(client: TestClient) -> None:
@@ -95,7 +95,7 @@ def test_explain_tool_reports_explicit_disable(client: TestClient) -> None:
     )
     assert default.status_code == 200, default.text
     assert default.json()["enabled"] is True
-    assert default.json()["reason"] == "default_open"
+    assert default.json()["reason"] == "expert_allowlist"
 
     disabled = client.patch(
         f"/api/v1/agents/{agent_id}/tools",
@@ -143,6 +143,31 @@ def test_publish_diff_reports_draft_changes(client: TestClient) -> None:
         {"key": item["key"], "kind": item["kind"]}
         for item in body["diffs"]
     ]
+
+
+def test_thread_capabilities_export_is_pinned(client: TestClient) -> None:
+    agent_id = _published_agent(client, "导出专家")
+    thread = client.post("/api/v1/threads", json={"agentId": agent_id})
+    assert thread.status_code == 201, thread.text
+    thread_id = str(thread.json()["threadId"])
+
+    first = client.get(f"/api/v1/threads/{thread_id}/capabilities")
+    assert first.status_code == 200, first.text
+    first_body = first.json()
+    assert first_body["source"] == "snapshot"
+    assert first_body["capabilitiesHash"]
+    assert first_body["manifest"]["model"] == "fake"
+
+    client.patch(f"/api/v1/agents/{agent_id}", json={"model": "model-v2"})
+    published = client.post(f"/api/v1/agents/{agent_id}/publish")
+    assert published.status_code == 200, published.text
+
+    again = client.get(f"/api/v1/threads/{thread_id}/capabilities")
+    assert again.status_code == 200, again.text
+    assert again.json()["capabilitiesHash"] == first_body["capabilitiesHash"]
+
+    missing = client.get("/api/v1/threads/th_missing/capabilities")
+    assert missing.status_code == 404
 
 
 def test_effective_unknown_expert_is_404(client: TestClient) -> None:

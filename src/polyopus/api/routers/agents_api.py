@@ -369,11 +369,19 @@ class AgentFileWriteBody(BaseModel):
     content: str = Field(max_length=200_000)
 
 
+class AgentSkillItemBody(BaseModel):
+    skill_id: str = Field(
+        validation_alias=AliasChoices("skillId", "skill_id"),
+    )
+    enabled: bool = True
+
+
 class AgentBindingsBody(BaseModel):
     skill_ids: list[str] = Field(
         default_factory=list,
         validation_alias=AliasChoices("skillIds", "skill_ids"),
     )
+    items: list[AgentSkillItemBody] = Field(default_factory=list)
 
 
 class AgentChannelsBody(BaseModel):
@@ -487,9 +495,15 @@ def set_agent_skills(
     user: User = Depends(require_permission("agent:write")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
+    if body.items:
+        skill_ids = [item.skill_id for item in body.items]
+        enabled = {item.skill_id: item.enabled for item in body.items}
+    else:
+        skill_ids = body.skill_ids
+        enabled = None
     return {"items": skills_service.set_agent_bindings(
         conn, tenant_id=user.tenant_id, agent_id=agent_id,
-        skill_ids=body.skill_ids, by=user.user_id,
+        skill_ids=skill_ids, enabled=enabled, by=user.user_id,
         workspace_root=request.app.state.settings.workspace_dir,
     )}
 

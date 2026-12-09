@@ -358,7 +358,13 @@ MODELS: tuple[Model, ...] = (
         f("path", "str"), f("enabled", "bool"),
     )),
     Model("AgentSkillBindingList", (f("items", "arr:obj:AgentSkillBinding"),)),
-    Model("AgentSkillBindingPut", (f("skillIds", "arr:str"),)),
+    Model("AgentSkillBindingItem", (
+        f("skillId", "str"), f("enabled", "bool"),
+    )),
+    Model("AgentSkillBindingPut", (
+        f("skillIds", "arr:str", required=False),
+        f("items", "arr:obj:AgentSkillBindingItem", required=False),
+    )),
     Model("WorkspaceEntry", (
         f("name", "str"), f("path", "str"), f("type", "enum:file|dir"),
         f("size", "int"), f("modified", "ts"),
@@ -416,6 +422,12 @@ MODELS: tuple[Model, ...] = (
         f("lastMessageAt", "ts", required=False),
     )),
     Model("ThreadList", (f("items", "arr:obj:Thread"), f("nextCursor", "str", required=False))),
+    Model("ThreadCapabilities", (
+        f("threadId", "ref:th"), f("agentId", "ref:ag", required=False),
+        f("agentVersionId", "str", required=False), f("source", "str"),
+        f("capabilitiesHash", "str"), f("settings", "json"),
+        f("manifest", "json"),
+    )),
     Model("ThreadCreate", (f("agentId", "ref:ag"), f("title", "str", required=False))),
     Model("ThreadPatch", (
         f("title", "str", required=False),
@@ -1306,6 +1318,10 @@ OPS: tuple[Op, ...] = (
        body="ThreadCreate"),
     Op("GET", "/threads/{threadId}", "getThread", "Get one thread", "threads", "Thread",
        params=(Param("threadId", "path", "str", required=True),)),
+    Op("GET", "/threads/{threadId}/capabilities", "getThreadCapabilities",
+       "Export the capabilities this thread resolves to", "threads",
+       "ThreadCapabilities",
+       params=(Param("threadId", "path", "str", required=True),)),
     Op("PATCH", "/threads/{threadId}", "updateThread", "Rename / archive a thread", "threads", "Thread",
        params=(Param("threadId", "path", "str", required=True),), body="ThreadPatch"),
     Op("DELETE", "/threads/{threadId}", "deleteThread",
@@ -1914,7 +1930,7 @@ def assert_valid_name(name: str, where: str) -> None:
 
 
 def validate_spec() -> None:
-    assert len(MODELS) == 291, len(MODELS)
+    assert len(MODELS) == 293, len(MODELS)
     names = {m.name for m in MODELS}
     for m in MODELS:
         assert_valid_name(m.name, "model name")

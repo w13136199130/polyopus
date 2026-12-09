@@ -75,9 +75,14 @@ def copy_config(
                 workspace_root=workspace_root,
             )
             skill_ids = [str(item["skillId"]) for item in source_items]
+            enabled = {
+                str(item["skillId"]): bool(item["enabled"])
+                for item in source_items
+            }
             skills_service.set_agent_bindings(
                 conn, tenant_id=tenant_id, agent_id=target_agent_id,
-                skill_ids=skill_ids, by=by, workspace_root=workspace_root,
+                skill_ids=skill_ids, enabled=enabled, by=by,
+                workspace_root=workspace_root,
             )
             copied["skills"] = len(skill_ids)
         elif module == "subagents":

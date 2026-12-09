@@ -30,6 +30,7 @@ _KNOWN_COUNTERS = (
     "poly_turn_finished_total", "poly_tool_calls_total",
     "poly_usage_tokens_total", "poly_usage_cost_micros_total",
     "poly_capability_shadow_diff_total",
+    "poly_capability_snapshot_missing_total",
 )
 _KNOWN_HISTOGRAMS = ("poly_turn_duration_seconds",)
 _KNOWN_GAUGES = ("poly_queue_depth", "poly_slo_target_ratio")

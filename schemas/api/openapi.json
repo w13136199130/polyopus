@@ -3422,6 +3422,55 @@
         ]
       }
     },
+    "/threads/{threadId}/capabilities": {
+      "get": {
+        "operationId": "getThreadCapabilities",
+        "summary": "Export the capabilities this thread resolves to",
+        "tags": [
+          "threads"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThreadCapabilities"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "threadId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
     "/threads/{threadId}/messages": {
       "get": {
         "operationId": "listMessages",
@@ -15937,6 +15986,22 @@
           "items"
         ]
       },
+      "AgentSkillBindingItem": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "skillId": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "skillId",
+          "enabled"
+        ]
+      },
       "AgentSkillBindingPut": {
         "type": "object",
         "additionalProperties": false,
@@ -15946,11 +16011,14 @@
             "items": {
               "type": "string"
             }
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentSkillBindingItem"
+            }
           }
-        },
-        "required": [
-          "skillIds"
-        ]
+        }
       },
       "WorkspaceEntry": {
         "type": "object",
@@ -16361,6 +16429,44 @@
         },
         "required": [
           "items"
+        ]
+      },
+      "ThreadCapabilities": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "threadId": {
+            "type": "string",
+            "x-id-prefix": "th"
+          },
+          "agentId": {
+            "type": "string",
+            "x-id-prefix": "ag"
+          },
+          "agentVersionId": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "capabilitiesHash": {
+            "type": "string"
+          },
+          "settings": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "manifest": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "threadId",
+          "source",
+          "capabilitiesHash",
+          "settings",
+          "manifest"
         ]
       },
       "ThreadCreate": {

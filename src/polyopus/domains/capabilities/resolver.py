@@ -165,7 +165,7 @@ def _skill_ids(
         ids = _files_skill_ids(files)
     else:
         ids = tuple(
-            skills_service.read_bindings(
+            skills_service.enabled_skill_ids(
                 conn,
                 tenant_id=tenant_id,
                 agent_id=agent_id,

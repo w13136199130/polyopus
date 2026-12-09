@@ -23,6 +23,12 @@ from typing import cast
 
 from polyopus.domains.agents import models as agents_registry
 from polyopus.domains.attention import service as attention
+from polyopus.domains.capabilities.manifest import capabilities_hash
+from polyopus.domains.capabilities.snapshot import (
+    CapabilitySnapshot,
+    load_snapshot,
+    manifest_for_snapshot,
+)
 from polyopus.domains.connectors.tool_catalog import ConnectorToolBinding
 from polyopus.kernel.models import FakeModel
 from polyopus.kernel.models import gateway as gateway_types
@@ -614,9 +620,13 @@ def _child_gate(
             "deny", decision.matched,
             f"scope_violation: {spec.required_scope} not in mandate scope",
         )
-    if decision.effect != "deny" and not tools_svc.effective_enabled(
-        conn, tenant_id=tenant_id, agent_id=parent_agent_id,
-        tool_key=internal,
+    if (
+        decision.effect != "deny"
+        and internal != SUBAGENT_TOOL  # governed by session selection, not the registry
+        and not tools_svc.effective_enabled(
+            conn, tenant_id=tenant_id, agent_id=parent_agent_id,
+            tool_key=internal,
+        )
     ):
         decision = Decision("deny", decision.matched, "tool_disabled")
     return decision
@@ -1502,9 +1512,20 @@ async def run_turn(
         conn, tenant_id=tenant_id, thread_id=thread_id,
         workspace_root=load_settings().workspace_dir,
     )
+    # CAP-10: a published thread reads the frozen capability manifest. A
+    # session model still wins (it is an allowed L2 override); a draft or
+    # pre-CAP-08 thread has no snapshot and falls back to the pinned config.
+    snapshot = _thread_snapshot(
+        conn, tenant_id=tenant_id, thread_id=thread_id,
+    )
+    run_capabilities_hash = capabilities_hash(manifest_for_snapshot(
+        conn, tenant_id=tenant_id, snapshot=snapshot, settings=session,
+        workspace_root=load_settings().workspace_dir,
+    ))
+    session = _session_with_snapshot(session, snapshot)
     model_hint = cfg.model_hint or (
         str(session["model"]) if session.get("model") else None
-    ) or agent_ctx.model
+    ) or snapshot.model or agent_ctx.model
     resolved = registry.resolve(model_hint)
 
     # V1-05 defense in depth: post_turn already rejects over-quota requests,
@@ -1532,10 +1553,11 @@ async def run_turn(
             """
             INSERT INTO runs
               (tenant_id, run_id, turn_id, attempt, status, lease_owner, lease_until,
-               heartbeat_at, last_step_idx, started_at)
-            VALUES (?, ?, ?, ?, 'leased', ?, ?, ?, -1, ?)
+               heartbeat_at, last_step_idx, started_at, capabilities_hash)
+            VALUES (?, ?, ?, ?, 'leased', ?, ?, ?, -1, ?, ?)
             """,
-            (tenant_id, run_id, turn_id, attempt, owner, now + 60, now, now),
+            (tenant_id, run_id, turn_id, attempt, owner, now + 60, now, now,
+             run_capabilities_hash),
         )
     except sqlite3.IntegrityError as exc:
         # two workers raced the same turn: UNIQUE(turn_id, attempt) decides
@@ -1567,7 +1589,7 @@ async def run_turn(
     # 未选库或未命中时什么也不加，保持旧会话行为不变。
     kb_context, kb_citations = _kb_evidence(
         conn, tenant_id=tenant_id, query=user_content,
-        kb_ids=session.get("kbIds"),
+        kb_ids=_effective_kb_ids(session, snapshot),
     )
     kb_context = kb_context or ""
     if kb_citations:
@@ -1632,6 +1654,8 @@ async def run_turn(
     runtime_tools = {} if mode != "act" else _runtime_tools(
         conn, tenant_id=tenant_id,
         workspace=cfg.workspace, agent_id=quota_agent, session=session,
+        allowed_tools=snapshot.tools,
+        allowed_subagents=snapshot.subagents,
     )
     if mode == "act":
         _shadow_capabilities(
@@ -1732,9 +1756,13 @@ async def run_turn(
                         "deny", decision.matched,
                         f"scope_violation: {spec.required_scope} not in mandate scope",
                     )
-                if decision.effect != "deny" and not tools_svc.effective_enabled(
-                    conn, tenant_id=tenant_id, agent_id=quota_agent,
-                    tool_key=internal,
+                if (
+                    decision.effect != "deny"
+                    and internal != SUBAGENT_TOOL
+                    and not tools_svc.effective_enabled(
+                        conn, tenant_id=tenant_id, agent_id=quota_agent,
+                        tool_key=internal,
+                    )
                 ):
                     decision = Decision("deny", decision.matched, "tool_disabled")
 
@@ -1933,9 +1961,18 @@ def resume_after_approval(
         conn, tenant_id=tenant_id, thread_id=thread_id,
         workspace_root=load_settings().workspace_dir,
     )
+    snapshot = _thread_snapshot(
+        conn, tenant_id=tenant_id, thread_id=thread_id,
+    )
+    run_capabilities_hash = capabilities_hash(manifest_for_snapshot(
+        conn, tenant_id=tenant_id, snapshot=snapshot, settings=session,
+        workspace_root=load_settings().workspace_dir,
+    ))
+    session = _session_with_snapshot(session, snapshot)
     model_hint = (
         cfg.model_hint
         or (str(session["model"]) if session.get("model") else None)
+        or snapshot.model
         or agent_ctx.model
     )
     resolved = registry.resolve(model_hint)
@@ -1945,6 +1982,12 @@ def resume_after_approval(
     if run_row is None:
         raise AppError("TURN_NOT_FOUND", details={"turn_id": turn_id})
     run_id = str(run_row["run_id"])
+    conn.execute(
+        "UPDATE runs SET capabilities_hash = COALESCE(capabilities_hash, ?)"
+        " WHERE run_id = ?",
+        (run_capabilities_hash, run_id),
+    )
+    conn.commit()
     lease.claim(conn, run_id, owner, 60)
     _set_turn_status(conn, turn_id, "running")
 
@@ -1975,6 +2018,8 @@ def resume_after_approval(
         conn, tenant_id=tenant_id,
         workspace=workspace, agent_id=_agent_of(conn, thread_id),
         session=session,
+        allowed_tools=snapshot.tools,
+        allowed_subagents=snapshot.subagents,
     )
     if mode == "act":
         _shadow_capabilities(
@@ -2257,6 +2302,52 @@ def _thread_version_id(conn: sqlite3.Connection, thread_id: str) -> str | None:
     return str(row[0]) if row is not None and row[0] else None
 
 
+def _thread_snapshot(
+    conn: sqlite3.Connection, *, tenant_id: str, thread_id: str,
+) -> CapabilitySnapshot:
+    from polyopus.config import load_settings
+
+    snapshot = load_snapshot(
+        conn, tenant_id=tenant_id, thread_id=thread_id,
+        enabled=load_settings().capability_snapshot_read,
+    )
+    if snapshot.source == "missing":
+        from polyopus.platform.observability import metrics
+
+        metrics.counter("poly_capability_snapshot_missing_total")
+        tlog.log(
+            logger, 30, "capability.snapshot.missing",
+            thread_id=thread_id, version_id=snapshot.version_id,
+        )
+    return snapshot
+
+
+def _effective_kb_ids(
+    session: dict[str, object], snapshot: CapabilitySnapshot,
+) -> object:
+    """Session key wins; snapshot default fills in only when the key is absent."""
+    if "kbIds" in session:
+        return session.get("kbIds")
+    if snapshot.knowledge:
+        return sorted(snapshot.knowledge)
+    return session.get("kbIds")
+
+
+def _session_with_snapshot(
+    session: dict[str, object], snapshot: CapabilitySnapshot,
+) -> dict[str, object]:
+    """Apply frozen expert defaults the thread did not override.
+
+    New threads already inherit `subagentIds` at creation; this covers old
+    channel/team threads and keeps delegation validation aligned with the
+    tools the model can actually see.
+    """
+    merged = dict(session)
+    if "subagentIds" not in merged and snapshot.subagents:
+        merged["subagentIds"] = sorted(snapshot.subagents)
+    return merged
+
+
 def _shadow_capabilities(
     conn: sqlite3.Connection,
     *,
@@ -2476,6 +2567,14 @@ class _RuntimeTool:
     connector: ConnectorToolBinding | None = None
 
 
+def _global_tool_enabled(conn: sqlite3.Connection, tool_key: str) -> bool:
+    """Instance-level kill switch; per-expert switches do not apply to a snapshot."""
+    row = conn.execute(
+        "SELECT enabled_global FROM tools WHERE tool_key = ?", (tool_key,),
+    ).fetchone()
+    return row is None or bool(row[0])
+
+
 def _runtime_tools(
     conn: sqlite3.Connection,
     *,
@@ -2483,9 +2582,13 @@ def _runtime_tools(
     workspace: Path | None,
     agent_id: str | None,
     session: dict[str, object],
+    allowed_tools: frozenset[str] | None = None,
+    allowed_subagents: frozenset[str] | None = None,
 ) -> dict[str, _RuntimeTool]:
     """Builtin + enabled MCP tools for this turn.
 
+    `allowed_tools` / `allowed_subagents` come from the pinned capability
+    snapshot (CAP-10); None means "no snapshot, use live tables".
     MCP tools are risk=high / side_effects=True so the policy engine asks by
     default; they are filtered by the session's connector selection or the
     connector's default-open flag (tool_catalog.bindings)."""
@@ -2495,10 +2598,16 @@ def _runtime_tools(
     out: dict[str, _RuntimeTool] = {}
     if workspace is not None:
         for key, spec in GATEWAY_SPECS.items():
-            if tools_svc.effective_enabled(
+            if allowed_tools is not None:
+                if key not in allowed_tools or not _global_tool_enabled(
+                    conn, key,
+                ):
+                    continue
+            elif not tools_svc.effective_enabled(
                 conn, tenant_id=tenant_id, agent_id=agent_id, tool_key=key
             ):
-                out[key] = _RuntimeTool(key, spec, POLICY_SPECS[key])
+                continue
+            out[key] = _RuntimeTool(key, spec, POLICY_SPECS[key])
     selected = session.get("connectorIds")
     try:
         bindings = tool_catalog.bindings(
@@ -2530,6 +2639,8 @@ def _runtime_tools(
     selected_subagents = session.get("subagentIds")
     if isinstance(selected_subagents, list) and selected_subagents:
         wanted = [str(item) for item in selected_subagents if item]
+        if allowed_subagents is not None:
+            wanted = [item for item in wanted if item in allowed_subagents]
         if wanted and agent_id:
             marks = ",".join("?" for _ in wanted)
             rows = conn.execute(

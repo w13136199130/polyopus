@@ -245,6 +245,12 @@ def create_agent(
     subagent_service.ensure_default_subagent(
         conn, tenant_id=tenant_id, agent_id=agent_id, by=created_by,
     )
+    # CAP-12: explicit least-privilege baseline; later tools default to off.
+    from polyopus.domains.tools import service as tools_service
+
+    tools_service.seed_agent_defaults(
+        conn, tenant_id=tenant_id, agent_id=agent_id,
+    )
     # No files yet: the draft dir is materialised on the first file write so
     # "missing dir" can still mean "legacy DB rows" during migration.
     return get_agent(conn, tenant_id=tenant_id, agent_id=agent_id)

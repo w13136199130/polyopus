@@ -615,9 +615,15 @@ class AgentSkillBindingList(BaseModel):
     model_config = ConfigDict(extra="forbid")
     items: list[AgentSkillBinding]
 
+class AgentSkillBindingItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    skillId: str
+    enabled: bool
+
 class AgentSkillBindingPut(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    skillIds: list[str]
+    skillIds: list[str] | None = None
+    items: list[AgentSkillBindingItem] | None = None
 
 class WorkspaceEntry(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -729,6 +735,16 @@ class ThreadList(BaseModel):
     model_config = ConfigDict(extra="forbid")
     items: list[Thread]
     nextCursor: str | None = None
+
+class ThreadCapabilities(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    threadId: str
+    agentId: str | None = None
+    agentVersionId: str | None = None
+    source: str
+    capabilitiesHash: str
+    settings: dict[str, Any]
+    manifest: dict[str, Any]
 
 class ThreadCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")

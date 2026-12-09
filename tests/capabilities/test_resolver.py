@@ -10,7 +10,6 @@ from polyopus.domains.agents import service as agents
 from polyopus.domains.capabilities.resolver import resolve_capabilities
 from polyopus.domains.conversations import service as conversations
 from polyopus.domains.tools import service as tools_service
-from polyopus.kernel.tools import GATEWAY_SPECS
 from polyopus.platform.errors import AppError
 
 TENANT = "default"
@@ -27,14 +26,14 @@ def test_published_expert_baseline(capability_world) -> None:
 
     assert resolved.model == "fake"
     assert len(resolved.prompt_hash) == 64
-    assert resolved.tools == tuple(sorted(GATEWAY_SPECS))
+    assert resolved.tools == tuple(sorted(tools_service.BASELINE_TOOLS))
     assert resolved.subagents == ("general-purpose",)
     assert resolved.skills == ()
     assert resolved.connectors == ()
     assert resolved.knowledge == ()
     assert resolved.channels == ()
     assert resolved.memory == {"enabled": True, "scope": "user"}
-    assert resolved.provenance["tools"] == "catalog"
+    assert resolved.provenance["tools"] == "expert"
     assert resolved.provenance["model"] == "expert"
     assert resolved.version_id is not None
 
@@ -89,7 +88,9 @@ def test_explicit_tool_setting_excludes_a_builtin(capability_world) -> None:
     world.conn.execute(
         "INSERT INTO tool_settings"
         " (tenant_id, agent_id, tool_key, enabled, updated_at)"
-        " VALUES (?, ?, 'fs.write', 0, ?)",
+        " VALUES (?, ?, 'fs.write', 0, ?)"
+        " ON CONFLICT(tenant_id, agent_id, tool_key) DO UPDATE SET"
+        " enabled = 0, updated_at = excluded.updated_at",
         (TENANT, world.experts["published"], int(time.time())),
     )
     world.conn.commit()
@@ -185,4 +186,4 @@ def test_to_dict_is_api_shaped(capability_world) -> None:
 
     assert payload["agentId"] == world.experts["published"]
     assert isinstance(payload["tools"], list)
-    assert payload["provenance"]["tools"] == "catalog"
+    assert payload["provenance"]["tools"] == "expert"

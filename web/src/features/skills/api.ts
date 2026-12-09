@@ -245,7 +245,9 @@ export function useAgentSkills(agentId: string | null) {
 export function useSetAgentSkills(agentId: string) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (skillIds: string[]) => agents.setSkills(agentId, skillIds),
+    mutationFn: (
+      payload: string[] | Array<{ skillId: string; enabled: boolean }>,
+    ) => agents.setSkills(agentId, payload),
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: skillKeys.agent(agentId) });
     },

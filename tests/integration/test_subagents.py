@@ -47,6 +47,9 @@ def _subagent(
         name=name, description=f"{name} 的说明", instructions=instructions,
         model=model, by="u",
     )
+    # CAP-10: a thread pins the published capability snapshot, so a subagent
+    # added after v1 must be published before it can be delegated to.
+    agents.publish_agent(conn, tenant_id="default", agent_id=parent_id, by="u")
     return str(row["subagentId"])
 
 
