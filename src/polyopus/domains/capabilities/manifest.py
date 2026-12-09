@@ -24,7 +24,8 @@ HASH_EXCLUDED = frozenset({"provenance"})
 
 _KNOWN_KEYS = frozenset({
     "version", "model", "promptHash", "skills", "tools", "connectors",
-    "knowledge", "subagents", "channels", "memory", "provenance",
+    "knowledge", "subagents", "subagentSpecs", "channels", "memory",
+    "provenance",
 })
 
 
@@ -54,6 +55,9 @@ def build_manifest(resolved: EffectiveCapabilities) -> dict[str, object]:
         "connectors": list(resolved.connectors),
         "knowledge": list(resolved.knowledge),
         "subagents": list(resolved.subagents),
+        "subagentSpecs": {
+            key: dict(value) for key, value in resolved.subagent_specs.items()
+        },
         "channels": list(resolved.channels),
         "memory": dict(resolved.memory),
         "provenance": dict(resolved.provenance),
@@ -101,6 +105,11 @@ def validate_manifest(manifest: Mapping[str, object]) -> tuple[str, ...]:
         problems.append("model must be a string or null")
     if not isinstance(manifest.get("promptHash"), str):
         problems.append("promptHash must be a string")
+    specs = manifest.get("subagentSpecs", {})
+    if not isinstance(specs, Mapping):
+        problems.append("subagentSpecs must be an object")
+    elif not all(isinstance(spec, Mapping) for spec in specs.values()):
+        problems.append("subagentSpecs values must be objects")
     if not isinstance(manifest.get("memory"), Mapping):
         problems.append("memory must be an object")
     if not isinstance(manifest.get("provenance"), Mapping):
@@ -134,10 +143,10 @@ def manifest_diff(
     """Human-readable publish diff; list keys report missing/extra ids."""
     diffs: list[dict[str, object]] = []
     for key in ("model", "promptHash", "skills", "tools", "connectors",
-                "knowledge", "subagents", "channels", "memory"):
+                "knowledge", "subagents", "subagentSpecs", "channels", "memory"):
         before = old.get(key)
         after = new.get(key)
-        if key == "memory":
+        if key in ("memory", "subagentSpecs"):
             left = dict(before) if isinstance(before, Mapping) else {}
             right = dict(after) if isinstance(after, Mapping) else {}
             if left != right:

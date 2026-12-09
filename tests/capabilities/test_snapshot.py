@@ -20,6 +20,8 @@ def test_published_thread_loads_the_snapshot(capability_world) -> None:
     assert snapshot.model == "fake"
     assert snapshot.tools is not None and "fs.read" in snapshot.tools
     assert snapshot.subagents == frozenset({"general-purpose"})
+    assert snapshot.subagent_specs is not None
+    assert "instructions" in snapshot.subagent_specs["general-purpose"]
     assert snapshot.frozen is True
 
 

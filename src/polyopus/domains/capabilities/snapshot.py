@@ -10,8 +10,10 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any, Literal, cast
 
 from polyopus.domains.capabilities.manifest import (
@@ -36,10 +38,21 @@ class CapabilitySnapshot:
     connectors: frozenset[str] | None
     knowledge: frozenset[str] | None
     subagents: frozenset[str] | None
+    subagent_specs: Mapping[str, Mapping[str, object]] | None
 
     @property
     def frozen(self) -> bool:
         return self.source == "snapshot"
+
+
+def _specs(value: object) -> Mapping[str, Mapping[str, object]] | None:
+    if not isinstance(value, Mapping):
+        return None
+    out: dict[str, Mapping[str, object]] = {}
+    for key, spec in value.items():
+        if isinstance(key, str) and isinstance(spec, Mapping):
+            out[key] = MappingProxyType(dict(spec))
+    return MappingProxyType(out)
 
 
 def _ids(value: object) -> frozenset[str] | None:
@@ -69,6 +82,7 @@ def _empty(
         connectors=None,
         knowledge=None,
         subagents=None,
+        subagent_specs=None,
     )
 
 
@@ -118,6 +132,7 @@ def load_snapshot(
         connectors=_ids(manifest.get("connectors")),
         knowledge=_ids(manifest.get("knowledge")),
         subagents=_ids(manifest.get("subagents")),
+        subagent_specs=_specs(manifest.get("subagentSpecs")),
     )
 
 

@@ -232,6 +232,48 @@ def test_parent_delegates_to_subagent(tmp_path: Path) -> None:
     conn.close()
 
 
+def test_pinned_thread_uses_frozen_subagent_instructions(tmp_path: Path) -> None:
+    conn = _env(tmp_path)
+    parent_id = _agent(
+        conn, name="快照专家", prompt="负责委派。", model="parent-model",
+        publish=True,
+    )
+    child_id = _subagent(
+        conn, parent_id, name="冻结子智能体",
+        instructions="v1 指令：只读调查。", model="child-model",
+    )
+    thread_id = _thread(conn, parent_id, [child_id])
+
+    # Live edit without republishing must not affect the pinned thread.
+    subagents.update_subagent(
+        conn, tenant_id="default", agent_id=parent_id,
+        subagent_id=child_id, instructions="v2 指令：不要执行。", by="u",
+    )
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    child = ReadingChild()
+    status = asyncio.run(engine.run_turn(
+        conn, EventStore(conn), _post(conn, thread_id), owner="test",
+        model=DelegatingParent(child_id),
+        config=engine.EngineConfig(
+            workspace=ws, subagent_model=child, max_tool_rounds=2,
+        ),
+    ))
+    assert status == "completed"
+    system = str(child.requests[0].messages[0].content)
+    assert "v1 指令" in system
+    assert "v2 指令" not in system
+
+
+def _post(conn, thread_id: str) -> str:
+    turn_id, _ = conversations.post_turn(
+        conn, EventStore(conn), tenant_id="default", owner_id="u",
+        thread_id=thread_id, content="请委派子智能体",
+    )
+    return turn_id
+
+
 def test_unselected_or_deleted_subagents_are_not_delegatable(
     tmp_path: Path,
 ) -> None:
@@ -261,10 +303,13 @@ def test_unselected_or_deleted_subagents_are_not_delegatable(
         tool.name == "subagent.delegate" for tool in parent.requests[0].tools
     )
 
-    # Deleted definition: the stale id in thread settings is ignored.
+    # Deleted definition: republish so new threads no longer snapshot it.
     subagents.delete_subagent(
         conn, tenant_id="default", agent_id=parent_id,
         subagent_id=child_id, by="u",
+    )
+    agents.publish_agent(
+        conn, tenant_id="default", agent_id=parent_id, by="u",
     )
     stale_thread = _thread(conn, parent_id, [child_id])
     stale_turn, _ = conversations.post_turn(

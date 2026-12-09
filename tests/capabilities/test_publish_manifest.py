@@ -35,6 +35,10 @@ def test_publish_writes_a_hashed_manifest(capability_world) -> None:
     assert manifest["version"] == capability_manifest.MANIFEST_VERSION
     assert "fs.read" in manifest["tools"]
     assert manifest["subagents"] == ["general-purpose"]
+    specs = manifest["subagentSpecs"]
+    assert isinstance(specs, dict)
+    assert "general-purpose" in specs
+    assert "instructions" in specs["general-purpose"]
     assert capability_manifest.manifest_hash(text) == (
         capability_manifest.capabilities_hash(manifest)
     )

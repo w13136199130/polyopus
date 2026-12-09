@@ -16,7 +16,7 @@ import hashlib
 import json
 import sqlite3
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, cast
@@ -42,6 +42,10 @@ class EffectiveCapabilities:
     channels: tuple[str, ...]
     memory: Mapping[str, object]
     provenance: Mapping[str, str]
+    # CAP-14: instructions/model/enabled frozen with the published version.
+    subagent_specs: Mapping[str, Mapping[str, object]] = field(
+        default_factory=lambda: MappingProxyType({}),
+    )
 
     def to_dict(self) -> dict[str, object]:
         """Camel-case payload for the explain API (CAP-04)."""
@@ -226,6 +230,34 @@ def _subagent_ids(
     return tuple(item for item in session_ids if item in enabled)
 
 
+def _subagent_specs(
+    conn: sqlite3.Connection,
+    *,
+    tenant_id: str,
+    agent_id: str,
+    subagent_ids: tuple[str, ...],
+) -> Mapping[str, Mapping[str, object]]:
+    if not subagent_ids:
+        return MappingProxyType({})
+    marks = ",".join("?" for _ in subagent_ids)
+    rows = conn.execute(
+        "SELECT subagent_id, name, description, instructions, model, enabled"
+        " FROM subagents WHERE tenant_id = ? AND agent_id = ?"
+        f" AND subagent_id IN ({marks})",
+        (tenant_id, agent_id, *subagent_ids),
+    ).fetchall()
+    out: dict[str, Mapping[str, object]] = {}
+    for row in rows:
+        out[str(row["subagent_id"])] = MappingProxyType({
+            "name": str(row["name"]),
+            "description": str(row["description"] or ""),
+            "instructions": str(row["instructions"] or ""),
+            "model": str(row["model"]) if row["model"] else None,
+            "enabled": bool(row["enabled"]),
+        })
+    return MappingProxyType(out)
+
+
 def _channel_ids(
     conn: sqlite3.Connection,
     *,
@@ -331,6 +363,12 @@ def resolve_capabilities(
     provenance["tools"] = tools_source
     provenance["channels"] = "expert"
     provenance["memory"] = "expert"
+    subagent_ids = _subagent_ids(
+        conn,
+        tenant_id=tenant_id,
+        agent_id=agent_id,
+        session_ids=session_subagents,
+    )
 
     return EffectiveCapabilities(
         agent_id=agent_id,
@@ -347,11 +385,12 @@ def resolve_capabilities(
         tools=tools,
         connectors=connectors,
         knowledge=knowledge,
-        subagents=_subagent_ids(
+        subagents=subagent_ids,
+        subagent_specs=_subagent_specs(
             conn,
             tenant_id=tenant_id,
             agent_id=agent_id,
-            session_ids=session_subagents,
+            subagent_ids=subagent_ids,
         ),
         channels=_channel_ids(
             conn,

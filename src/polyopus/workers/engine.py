@@ -17,6 +17,7 @@ import re
 import secrets
 import sqlite3
 import time
+from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import cast
@@ -1037,18 +1038,31 @@ async def _delegate_to_subagent(
     if not parent_agent_id:
         raise ToolError("SUBAGENT_NOT_SELECTED", "当前会话没有绑定专家")
 
+    from polyopus.config import load_settings
     from polyopus.domains.agents import service as agents_service
     from polyopus.domains.subagents import service as subagents_service
 
-    try:
-        subagent = subagents_service.get_subagent(
-            conn, tenant_id=tenant_id, agent_id=parent_agent_id,
-            subagent_id=agent_id,
-        )
-    except AppError as exc:
-        raise ToolError(
-            "SUBAGENT_NOT_FOUND", "子智能体不存在或不属于当前专家",
-        ) from exc
+    snapshot = load_snapshot(
+        conn, tenant_id=tenant_id, thread_id=thread_id,
+        enabled=load_settings().capability_snapshot_read,
+    )
+    frozen = (snapshot.subagent_specs or {}).get(agent_id)
+    if frozen is not None:
+        subagent = {
+            "name": str(frozen.get("name") or agent_id),
+            "instructions": str(frozen.get("instructions") or ""),
+            "model": frozen.get("model"),
+        }
+    else:
+        try:
+            subagent = subagents_service.get_subagent(
+                conn, tenant_id=tenant_id, agent_id=parent_agent_id,
+                subagent_id=agent_id,
+            )
+        except AppError as exc:
+            raise ToolError(
+                "SUBAGENT_NOT_FOUND", "子智能体不存在或不属于当前专家",
+            ) from exc
 
     child_model = str(subagent.get("model") or "").strip() or None
     if not child_model:
@@ -1656,6 +1670,7 @@ async def run_turn(
         workspace=cfg.workspace, agent_id=quota_agent, session=session,
         allowed_tools=snapshot.tools,
         allowed_subagents=snapshot.subagents,
+        subagent_specs=snapshot.subagent_specs,
     )
     if mode == "act":
         _shadow_capabilities(
@@ -2020,6 +2035,7 @@ def resume_after_approval(
         session=session,
         allowed_tools=snapshot.tools,
         allowed_subagents=snapshot.subagents,
+        subagent_specs=snapshot.subagent_specs,
     )
     if mode == "act":
         _shadow_capabilities(
@@ -2584,6 +2600,7 @@ def _runtime_tools(
     session: dict[str, object],
     allowed_tools: frozenset[str] | None = None,
     allowed_subagents: frozenset[str] | None = None,
+    subagent_specs: Mapping[str, Mapping[str, object]] | None = None,
 ) -> dict[str, _RuntimeTool]:
     """Builtin + enabled MCP tools for this turn.
 
@@ -2650,11 +2667,27 @@ def _runtime_tools(
                 " ORDER BY name COLLATE NOCASE",
                 (tenant_id, agent_id, *wanted),
             ).fetchall()
-            if rows:
+            live = {str(row["subagent_id"]): row for row in rows}
+            frozen = subagent_specs or {}
+            entries: list[tuple[str, str, str]] = []
+            for subagent_id in wanted:
+                frozen_spec = frozen.get(subagent_id)
+                if frozen_spec is not None:
+                    entries.append((
+                        subagent_id,
+                        str(frozen_spec.get("name") or subagent_id),
+                        str(frozen_spec.get("description") or "无描述"),
+                    ))
+                elif subagent_id in live:
+                    row = live[subagent_id]
+                    entries.append((
+                        subagent_id, str(row["name"]),
+                        str(row["description"] or "无描述"),
+                    ))
+            if entries:
                 lines = [
-                    f"- {row['name']}（{row['subagent_id']}）："
-                    f"{row['description'] or '无描述'}"
-                    for row in rows
+                    f"- {name}（{subagent_id}）：{description}"
+                    for subagent_id, name, description in entries
                 ]
                 spec = gateway_types.ToolSpec(
                     name=SUBAGENT_TOOL,
@@ -2668,7 +2701,7 @@ def _runtime_tools(
                         "properties": {
                             "agent_id": {
                                 "type": "string",
-                                "enum": [str(row["subagent_id"]) for row in rows],
+                                "enum": [item[0] for item in entries],
                                 "description": "目标子智能体 ID",
                             },
                             "task": {
