@@ -226,7 +226,13 @@ def create_subagent(
         conn, tenant_id=tenant_id, action="subagent.create",
         result="ok", actor_id=by, resource_type="subagent",
         resource_id=subagent_id,
-        detail={"agentId": agent_id, "source": source},
+        detail={
+            "agentId": agent_id,
+            "source": source,
+            "capabilitiesHash": audit.capability_digest(
+                parse_profile(capabilities).to_dict(),
+            ),
+        },
     )
     return get_subagent(
         conn, tenant_id=tenant_id, agent_id=agent_id,
@@ -249,7 +255,7 @@ def update_subagent(
     capabilities: Mapping[str, object] | None = None,
     by: str = "system",
 ) -> dict[str, Any]:
-    _row(
+    current = _row(
         conn, tenant_id=tenant_id, agent_id=agent_id,
         subagent_id=subagent_id,
     )
@@ -281,11 +287,20 @@ def update_subagent(
             ),
         )
         conn.commit()
+        detail: dict[str, Any] = {
+            "agentId": agent_id, "fields": sorted(updates),
+        }
+        if capabilities is not None:
+            detail["capabilitiesBeforeHash"] = audit.capability_digest(
+                parse_profile(current["capabilities_json"]).to_dict(),
+            )
+            detail["capabilitiesAfterHash"] = audit.capability_digest(
+                parse_profile(capabilities).to_dict(),
+            )
         audit.record(
             conn, tenant_id=tenant_id, action="subagent.update",
             result="ok", actor_id=by, resource_type="subagent",
-            resource_id=subagent_id,
-            detail={"agentId": agent_id, "fields": sorted(updates)},
+            resource_id=subagent_id, detail=detail,
         )
     return get_subagent(
         conn, tenant_id=tenant_id, agent_id=agent_id,
@@ -301,7 +316,7 @@ def delete_subagent(
     subagent_id: str,
     by: str = "system",
 ) -> None:
-    _row(
+    current = _row(
         conn, tenant_id=tenant_id, agent_id=agent_id,
         subagent_id=subagent_id,
     )
@@ -314,7 +329,13 @@ def delete_subagent(
     audit.record(
         conn, tenant_id=tenant_id, action="subagent.delete",
         result="ok", actor_id=by, resource_type="subagent",
-        resource_id=subagent_id, detail={"agentId": agent_id},
+        resource_id=subagent_id,
+        detail={
+            "agentId": agent_id,
+            "capabilitiesBeforeHash": audit.capability_digest(
+                parse_profile(current["capabilities_json"]).to_dict(),
+            ),
+        },
     )
 
 

@@ -244,6 +244,7 @@ def update_agent(
         mbti=body.mbti, visibility=body.visibility,
         knowledge=body.knowledge,
         storage_backend_id=body.storage_backend_id,
+        by=user.user_id,
     ), request, user, conn)
 
 

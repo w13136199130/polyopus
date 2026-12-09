@@ -12,6 +12,7 @@ import sqlite3
 import time
 from typing import Any
 
+from polyopus.domains.audit import service as audit
 from polyopus.kernel.tools import GATEWAY_SPECS, POLICY_SPECS
 from polyopus.platform.errors import AppError
 
@@ -165,13 +166,23 @@ def get_tool(conn: sqlite3.Connection, tool_key: str) -> dict[str, Any]:
 
 def set_global_enabled(
     conn: sqlite3.Connection, tool_key: str, enabled: bool,
+    *, by: str = "system",
 ) -> dict[str, Any]:
-    get_tool(conn, tool_key)
+    before = get_tool(conn, tool_key)
     conn.execute(
         "UPDATE tools SET enabled_global = ?, updated_at = ? WHERE tool_key = ?",
         (int(enabled), _now(), tool_key),
     )
     conn.commit()
+    audit.record_capability_change(
+        conn,
+        action="tool.set_global",
+        actor_id=by,
+        resource_type="tool",
+        resource_id=tool_key,
+        before={"enabled": bool(before["enabledGlobal"])},
+        after={"enabled": enabled},
+    )
     return get_tool(conn, tool_key)
 
 
@@ -209,11 +220,18 @@ def set_agent_bindings(
     tenant_id: str,
     agent_id: str,
     items: list[dict[str, Any]],
+    by: str = "system",
 ) -> dict[str, Any]:
     from polyopus.domains.agents import service as agents
 
     agents.get_agent(conn, tenant_id=tenant_id, agent_id=agent_id)
     ensure_builtin_tools(conn)
+    before = {
+        str(item["toolKey"]): bool(item["enabled"])
+        for item in agent_bindings(
+            conn, tenant_id=tenant_id, agent_id=agent_id,
+        )["items"]
+    }
     keys = {str(item.get("toolKey") or "") for item in items}
     known = {
         str(row[0]) for row in conn.execute(
@@ -237,7 +255,22 @@ def set_agent_bindings(
              json.dumps(item.get("config") or {}, ensure_ascii=False), now),
         )
     conn.commit()
-    return agent_bindings(conn, tenant_id=tenant_id, agent_id=agent_id)
+    after = agent_bindings(conn, tenant_id=tenant_id, agent_id=agent_id)
+    audit.record_capability_change(
+        conn,
+        action="tool.bind_agent",
+        tenant_id=tenant_id,
+        actor_id=by,
+        resource_type="agent",
+        resource_id=agent_id,
+        before=before,
+        after={
+            str(item["toolKey"]): bool(item["enabled"])
+            for item in after["items"]
+        },
+        extra={"toolKeys": sorted(keys)},
+    )
+    return after
 
 
 def effective_enabled(

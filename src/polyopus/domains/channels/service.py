@@ -186,6 +186,13 @@ def set_agent_channels(
     ).fetchone()
     if agent is None:
         raise AppError("NOT_FOUND", details={"agentId": agent_id})
+    before = [
+        channel["channelId"]
+        for channel in list_agent_channels(
+            conn, tenant_id=tenant_id, agent_id=agent_id,
+        )
+        if channel["enabled"]
+    ]
     wanted: list[str] = []
     for raw in channel_ids:
         item = str(raw).strip()
@@ -214,7 +221,11 @@ def set_agent_channels(
     audit.record(
         conn, tenant_id=tenant_id, action="channel.bind_agent", result="ok",
         actor_id=by, resource_type="agent", resource_id=agent_id,
-        detail={"channelIds": wanted},
+        detail={
+            "channelIds": wanted,
+            "beforeHash": audit.capability_digest(before),
+            "afterHash": audit.capability_digest(wanted),
+        },
     )
     return list_agent_channels(conn, tenant_id=tenant_id, agent_id=agent_id)
 

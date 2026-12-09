@@ -91,6 +91,53 @@ def record(
         return None
 
 
+def capability_digest(value: Any) -> str:
+    """Stable hash for before/after capability payloads (no secrets copied)."""
+    body = json.dumps(
+        value, sort_keys=True, ensure_ascii=False, separators=(",", ":"),
+    )
+    return hashlib.sha256(body.encode("utf-8")).hexdigest()
+
+
+def record_capability_change(
+    conn: sqlite3.Connection,
+    *,
+    action: str,
+    tenant_id: str = TENANT,
+    actor_id: str | None = None,
+    resource_type: str | None = None,
+    resource_id: str | None = None,
+    before: Any = None,
+    after: Any = None,
+    extra: dict[str, Any] | None = None,
+) -> str | None:
+    """Audit one capability mutation with before/after hashes.
+
+    Full payloads are intentionally not stored: instructions and file contents
+    can be large/sensitive. The hashes prove what changed; `extra` may carry
+    short ids/counts for readability.
+    """
+    before_hash = capability_digest(before)
+    after_hash = capability_digest(after)
+    detail: dict[str, Any] = {
+        "beforeHash": before_hash,
+        "afterHash": after_hash,
+        "changed": before_hash != after_hash,
+    }
+    if extra:
+        detail.update(extra)
+    return record(
+        conn,
+        action=action,
+        result="ok",
+        tenant_id=tenant_id,
+        actor_id=actor_id,
+        resource_type=resource_type,
+        resource_id=resource_id,
+        detail=detail,
+    )
+
+
 def _where(
     *,
     tenant_id: str,

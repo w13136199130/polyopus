@@ -29,6 +29,7 @@ from typing import Any
 from polyopus.domains.agents import files as agent_files
 from polyopus.domains.agents import workspace as agent_workspace
 from polyopus.domains.agents.service import get_agent
+from polyopus.domains.audit import service as audit
 from polyopus.domains.skills import builtin
 from polyopus.platform.errors import AppError
 
@@ -562,6 +563,10 @@ def set_agent_bindings(
     get_agent(conn, tenant_id=tenant_id, agent_id=agent_id)
     if workspace_root is None:
         raise AppError("VALIDATION_FAILED", details={"field": "workspace"})
+    before = read_binding_entries(
+        conn, tenant_id=tenant_id, agent_id=agent_id,
+        workspace_root=workspace_root,
+    )
     library = all_skills(workspace_root, tenant_id=tenant_id)
     clean: list[str] = []
     for raw in skill_ids:
@@ -586,7 +591,7 @@ def set_agent_bindings(
         content=payload, by=by, workspace_root=workspace_root,
     )
     disabled = disabled_skills(workspace_root, tenant_id)
-    return [
+    items = [
         {
             **library[skill_id],
             "enabled": (
@@ -595,6 +600,24 @@ def set_agent_bindings(
         }
         for skill_id in clean
     ]
+    audit.record_capability_change(
+        conn,
+        action="skill.bind_agent",
+        tenant_id=tenant_id,
+        actor_id=by,
+        resource_type="agent",
+        resource_id=agent_id,
+        before=before,
+        after=[
+            {
+                "skillId": item["skillId"],
+                "enabled": bool(item["enabled"]),
+            }
+            for item in items
+        ],
+        extra={"skillIds": clean},
+    )
+    return items
 
 
 def binding_files(

@@ -53,10 +53,12 @@ def list_tools(
 def update_tool(
     tool_key: str,
     body: ToolPatchBody,
-    _user: User = Depends(require_permission("extension:write")),
+    user: User = Depends(require_permission("extension:write")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
-    return service.set_global_enabled(conn, tool_key, body.enabled_global)
+    return service.set_global_enabled(
+        conn, tool_key, body.enabled_global, by=user.user_id,
+    )
 
 
 @router.get("/agents/{agent_id}/tools")
@@ -84,4 +86,5 @@ def update_agent_tools(
              "config": item.config}
             for item in body.items
         ],
+        by=user.user_id,
     )

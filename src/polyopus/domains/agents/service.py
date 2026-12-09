@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from polyopus.domains.agents import workspace as agent_workspace
+from polyopus.domains.audit import service as audit
 from polyopus.domains.storage import service as storage_service
 from polyopus.platform.errors import AppError
 
@@ -291,8 +292,13 @@ def update_agent(
     visibility: str | None = None,
     storage_backend_id: str | None = None,
     knowledge: list[str] | None = None,
+    by: str = "system",
 ) -> dict[str, Any]:
     get_agent(conn, tenant_id=tenant_id, agent_id=agent_id)
+    before_knowledge = (
+        list(_draft_config(conn, agent_id).get("knowledge") or [])
+        if knowledge is not None else None
+    )
     updates: list[str] = []
     params: list[object] = []
     clean_knowledge: list[str] | None = None
@@ -410,6 +416,18 @@ def update_agent(
         except sqlite3.IntegrityError as exc:
             raise AppError("CONFLICT", details={"reason": "agent_name_taken"}) from exc
     conn.commit()
+    if knowledge is not None:
+        audit.record_capability_change(
+            conn,
+            action="agent.knowledge_update",
+            tenant_id=tenant_id,
+            actor_id=by,
+            resource_type="agent",
+            resource_id=agent_id,
+            before=before_knowledge or [],
+            after=clean_knowledge or [],
+            extra={"kbIds": clean_knowledge or []},
+        )
     return get_agent(conn, tenant_id=tenant_id, agent_id=agent_id)
 
 
