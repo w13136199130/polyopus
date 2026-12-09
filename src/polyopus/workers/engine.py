@@ -439,6 +439,7 @@ class _ChildState:
     rounds: int = 0
     approval_id: str | None = None
     ticket_id: str | None = None
+    capabilities_hash: str | None = None
     status: str = "running"
 
 
@@ -504,9 +505,9 @@ def _persist_child(conn: sqlite3.Connection, state: _ChildState) -> None:
           (delegation_id, tenant_id, thread_id, parent_turn_id, parent_run_id,
            parent_call_id, parent_args_json, agent_id, agent_name, child_model,
            task, parent_user, messages_json, pending_json, usage_json,
-           tools_json, rounds, approval_id, status, ticket_id, created_at,
-           updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           tools_json, rounds, approval_id, status, ticket_id,
+           capabilities_hash, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(delegation_id) DO UPDATE SET
           messages_json = excluded.messages_json,
           pending_json = excluded.pending_json,
@@ -515,6 +516,7 @@ def _persist_child(conn: sqlite3.Connection, state: _ChildState) -> None:
           rounds = excluded.rounds,
           approval_id = excluded.approval_id,
           status = excluded.status,
+          capabilities_hash = excluded.capabilities_hash,
           updated_at = excluded.updated_at
         """,
         (
@@ -528,7 +530,7 @@ def _persist_child(conn: sqlite3.Connection, state: _ChildState) -> None:
             json.dumps(usage, ensure_ascii=False),
             json.dumps(state.tools_used, ensure_ascii=False),
             state.rounds, state.approval_id, state.status, state.ticket_id,
-            now, now,
+            state.capabilities_hash, now, now,
         ),
     )
     conn.commit()
@@ -560,6 +562,7 @@ def _load_child(row: sqlite3.Row) -> _ChildState:
         rounds=int(row["rounds"] or 0),
         approval_id=row["approval_id"],
         ticket_id=row["ticket_id"],
+        capabilities_hash=row["capabilities_hash"],
         status=str(row["status"]),
     )
 
@@ -1039,6 +1042,9 @@ async def _drive_child(
         input_tokens=state.input_tokens, output_tokens=state.output_tokens,
         cached_tokens=state.cached_tokens,
         first_token_ms=state.first_token_ms,
+        agent_id=_agent_of(conn, state.thread_id),
+        subagent_id=state.agent_id,
+        delegation_id=state.delegation_id,
     )
     result: dict[str, object] = {
         "agentId": state.agent_id,
@@ -1170,6 +1176,10 @@ async def _delegate_to_subagent(
         f"主任务：{context[:2000]}\n\n子任务：{task}"
         if context else f"子任务：{task}"
     )
+    child_capabilities_hash = capabilities_hash(manifest_for_snapshot(
+        conn, tenant_id=tenant_id, snapshot=snapshot, settings=session,
+        workspace_root=workspace,
+    ))
     state = _ChildState(
         delegation_id="sg_" + secrets.token_hex(8),
         tenant_id=tenant_id,
@@ -1189,6 +1199,7 @@ async def _delegate_to_subagent(
         ],
         owner=owner,
         ticket_id=ticket_id,
+        capabilities_hash=child_capabilities_hash,
     )
     store.append(
         thread_id,
@@ -2415,9 +2426,15 @@ def _thread_snapshot(
 def _effective_kb_ids(
     session: dict[str, object], snapshot: CapabilitySnapshot,
 ) -> object:
-    """Session key wins; snapshot default fills in only when the key is absent."""
+    """Session key wins but stays inside the expert's allowed KB set (CAP-17)."""
     if "kbIds" in session:
-        return session.get("kbIds")
+        requested = session.get("kbIds")
+        if snapshot.knowledge and isinstance(requested, list):
+            return [
+                item for item in requested
+                if isinstance(item, str) and item in snapshot.knowledge
+            ]
+        return requested
     if snapshot.knowledge:
         return sorted(snapshot.knowledge)
     return session.get("kbIds")
@@ -2604,6 +2621,9 @@ def _record_usage(
     output_tokens: int,
     cached_tokens: int,
     first_token_ms: int | None,
+    agent_id: str | None = None,
+    subagent_id: str | None = None,
+    delegation_id: str | None = None,
 ) -> None:
     from polyopus.domains.usage import service as usage_svc
 
@@ -2616,34 +2636,48 @@ def _record_usage(
         "SELECT ticket_id FROM turns WHERE turn_id = ?", (turn_id,)
     ).fetchone()
     ticket_id = str(ticket_row[0]) if ticket_row is not None and ticket_row[0] else None
+    if agent_id is None:
+        thread_row = conn.execute(
+            "SELECT agent_id FROM threads WHERE thread_id = ?", (thread_id,),
+        ).fetchone()
+        agent_id = (
+            str(thread_row[0]) if thread_row is not None and thread_row[0]
+            else None
+        )
     conn.execute(
         """
         INSERT INTO usage_ledger
-          (tenant_id, entry_id, ticket_id, turn_id, model, input_tokens,
-           output_tokens, cache_read, latency_ms, cost_micros, currency,
-           price_version, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          (tenant_id, entry_id, ticket_id, turn_id, agent_id, subagent_id,
+           delegation_id, model, input_tokens, output_tokens, cache_read,
+           latency_ms, cost_micros, currency, price_version, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
-        (tenant_id, entry_id, ticket_id, turn_id, model, input_tokens,
-         output_tokens, cached_tokens, first_token_ms, cost.cost_micros,
-         cost.currency, cost.price_version, _now()),
+        (tenant_id, entry_id, ticket_id, turn_id, agent_id, subagent_id,
+         delegation_id, model, input_tokens, output_tokens, cached_tokens,
+         first_token_ms, cost.cost_micros, cost.currency, cost.price_version,
+         _now()),
     )
     conn.commit()
     if ticket_id:
         usage_svc.refresh_ticket_cost(conn, ticket_id, tenant_id=tenant_id)
+    payload: dict[str, object] = {
+        "scope": "turn",
+        "model": model,
+        "input_tokens": input_tokens,
+        "output_tokens": output_tokens,
+        "cached_tokens": cached_tokens,
+        "cost_micros": cost.cost_micros,
+        "currency": cost.currency,
+        "price_version": cost.price_version,
+    }
+    if subagent_id:
+        payload["subagent_id"] = subagent_id
+    if delegation_id:
+        payload["delegation_id"] = delegation_id
     store.append(
         thread_id,
         "usage.recorded",
-        {
-            "scope": "turn",
-            "model": model,
-            "input_tokens": input_tokens,
-            "output_tokens": output_tokens,
-            "cached_tokens": cached_tokens,
-            "cost_micros": cost.cost_micros,
-            "currency": cost.currency,
-            "price_version": cost.price_version,
-        },
+        payload,
         tenant_id=tenant_id,
         turn_id=turn_id,
     )

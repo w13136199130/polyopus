@@ -13,6 +13,7 @@ from polyopus.domains.attention import service as attention
 from polyopus.domains.conversations import service as conversations
 from polyopus.domains.subagents import service as subagents
 from polyopus.domains.tools import service as tools
+from polyopus.domains.usage import service as usage
 from polyopus.kernel.models import gateway as gt
 from polyopus.platform.db import migrator as m
 from polyopus.platform.events.store import EventStore
@@ -274,6 +275,57 @@ def _post(conn, thread_id: str) -> str:
         thread_id=thread_id, content="请委派子智能体",
     )
     return turn_id
+
+
+def test_child_usage_is_attributed_to_subagent(tmp_path: Path) -> None:
+    conn = _env(tmp_path)
+    parent_id = _agent(
+        conn, name="用量父专家", prompt="负责委派。", model="parent-model",
+        publish=True,
+    )
+    child_id = _subagent(
+        conn, parent_id, name="用量子智能体",
+        instructions="只读。", model="child-model",
+    )
+    thread_id = _thread(conn, parent_id, [child_id])
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "notes.txt").write_text("alpha\n", encoding="utf-8")
+    child = ReadingChild()
+    status = asyncio.run(engine.run_turn(
+        conn, EventStore(conn), _post(conn, thread_id), owner="test",
+        model=DelegatingParent(child_id),
+        config=engine.EngineConfig(
+            workspace=ws, subagent_model=child, max_tool_rounds=2,
+        ),
+    ))
+    assert status == "completed"
+
+    row = conn.execute(
+        "SELECT agent_id, delegation_id, input_tokens, output_tokens"
+        " FROM usage_ledger WHERE subagent_id = ?",
+        (child_id,),
+    ).fetchone()
+    assert row is not None
+    assert str(row["agent_id"]) == parent_id
+    assert row["delegation_id"]
+    assert int(row["input_tokens"]) > 0
+    assert int(row["output_tokens"]) > 0
+
+    child_run = conn.execute(
+        "SELECT capabilities_hash FROM subagent_runs"
+        " WHERE delegation_id = ?",
+        (str(row["delegation_id"]),),
+    ).fetchone()
+    assert child_run is not None and child_run["capabilities_hash"]
+
+    summary = usage.summary(
+        conn, tenant_id="default", group_by="subagent", window="day",
+    )
+    assert any(
+        item["subagentId"] == child_id for item in summary["items"]
+    )
+    assert summary["bySubagent"]
 
 
 def test_child_default_profile_cannot_write(tmp_path: Path) -> None:

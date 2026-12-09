@@ -280,6 +280,7 @@ export interface Agent {
   version: number;
   model?: string;
   tools: string[];
+  knowledge?: string[];
   avatar?: string;
   color?: string;
   tagline?: string;
@@ -329,6 +330,7 @@ export interface AgentPatch {
   tagline?: string;
   mbti?: string;
   visibility?: "private" | "all";
+  knowledge?: string[];
   storageBackendId?: string;
 }
 

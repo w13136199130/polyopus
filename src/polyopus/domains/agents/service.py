@@ -123,6 +123,7 @@ def _view(conn: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]:
         "version": int(row["published_version"] or 0),
         "model": row["model"] or config.get("model"),
         "tools": list(config.get("tools") or []),
+        "knowledge": list(config.get("knowledge") or []),
         "systemPrompt": config.get("systemPrompt") or "",
         "draftSystemPrompt": draft.get("systemPrompt") or "",
         "draftModel": draft.get("model") or "",
@@ -289,10 +290,33 @@ def update_agent(
     mbti: str | None = None,
     visibility: str | None = None,
     storage_backend_id: str | None = None,
+    knowledge: list[str] | None = None,
 ) -> dict[str, Any]:
     get_agent(conn, tenant_id=tenant_id, agent_id=agent_id)
     updates: list[str] = []
     params: list[object] = []
+    clean_knowledge: list[str] | None = None
+    if knowledge is not None:
+        clean_knowledge = []
+        for raw in knowledge:
+            kb_id = str(raw).strip()
+            if kb_id and kb_id not in clean_knowledge:
+                clean_knowledge.append(kb_id)
+        if clean_knowledge:
+            marks = ",".join("?" for _ in clean_knowledge)
+            rows = conn.execute(
+                "SELECT kb_id FROM knowledge_bases WHERE tenant_id = ?"
+                " AND deleted_at IS NULL"
+                f" AND kb_id IN ({marks})",
+                (tenant_id, *clean_knowledge),
+            ).fetchall()
+            found = {str(row[0]) for row in rows}
+            missing = [kb for kb in clean_knowledge if kb not in found]
+            if missing:
+                raise AppError(
+                    "VALIDATION_FAILED",
+                    details={"field": "knowledge", "unknown": missing},
+                )
     if name is not None:
         updates.append("name = ?")
         params.append(name.strip())
@@ -341,8 +365,10 @@ def update_agent(
                 raise AppError("CONFLICT", details={"reason": "publish_first"})
         updates.append("status = ?")
         params.append(status)
-    if name is not None or model is not None or system_prompt is not None or color is not None or tagline is not None or mbti is not None:
+    if name is not None or model is not None or system_prompt is not None or color is not None or tagline is not None or mbti is not None or knowledge is not None:
         config = _draft_config(conn, agent_id)
+        if knowledge is not None:
+            config["knowledge"] = clean_knowledge or []
         if model is not None:
             config["model"] = model
         if system_prompt is not None:
@@ -371,7 +397,7 @@ def update_agent(
             " AND version = 0",
             (json.dumps(config, ensure_ascii=False), agent_id),
         )
-    if updates or system_prompt is not None or color is not None or tagline is not None or mbti is not None:
+    if updates or system_prompt is not None or color is not None or tagline is not None or mbti is not None or knowledge is not None:
         updates.append("updated_at = ?")
         params.append(_now())
         updates.append("version = version + 1")

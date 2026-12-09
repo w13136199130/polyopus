@@ -346,11 +346,16 @@ def resolve_capabilities(
         connectors = _strings(config.get("connectors"))
         provenance["connectors"] = "expert"
 
+    expert_knowledge = _strings(config.get("knowledge"))
     if "kbIds" in session:
-        knowledge = _strings(session.get("kbIds"))
+        requested = _strings(session.get("kbIds"))
+        knowledge = (
+            tuple(item for item in requested if item in expert_knowledge)
+            if expert_knowledge else requested
+        )
         provenance["knowledge"] = "session"
     else:
-        knowledge = _strings(config.get("knowledge"))
+        knowledge = expert_knowledge
         provenance["knowledge"] = "expert"
 
     if "subagentIds" in session:

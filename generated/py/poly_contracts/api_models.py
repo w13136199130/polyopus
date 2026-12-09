@@ -295,6 +295,7 @@ class Agent(BaseModel):
     version: int
     model: str | None = None
     tools: list[str]
+    knowledge: list[str] | None = None
     avatar: str | None = None
     color: str | None = None
     tagline: str | None = None
@@ -344,6 +345,7 @@ class AgentPatch(BaseModel):
     tagline: str | None = None
     mbti: str | None = None
     visibility: Literal["private", "all"] | None = None
+    knowledge: list[str] | None = None
     storageBackendId: str | None = None
 
 class AgentTestRequest(BaseModel):

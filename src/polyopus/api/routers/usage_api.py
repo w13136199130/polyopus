@@ -18,7 +18,7 @@ router = APIRouter(prefix="/usage", tags=["usage"])
 def usage_summary(
     window: str = Query(default="day"),
     range_days: int | None = Query(default=None, alias="range", ge=1, le=365),
-    group_by: str = Query(default="model", alias="groupBy", pattern="^(model|agent|day)$"),
+    group_by: str = Query(default="model", alias="groupBy", pattern="^(model|agent|subagent|day)$"),
     as_user: str | None = Query(default=None, alias="asUser"),
     agent_id: str | None = Query(default=None, alias="agentId"),
     user: User = Depends(require_permission("usage:read")),
@@ -34,7 +34,7 @@ def usage_summary(
 def usage_export(
     window: str = Query(default="day"),
     range_days: int | None = Query(default=None, alias="range", ge=1, le=365),
-    group_by: str = Query(default="model", alias="groupBy", pattern="^(model|agent|day)$"),
+    group_by: str = Query(default="model", alias="groupBy", pattern="^(model|agent|subagent|day)$"),
     as_user: str | None = Query(default=None, alias="asUser"),
     agent_id: str | None = Query(default=None, alias="agentId"),
     user: User = Depends(require_permission("usage:read")),

@@ -161,6 +161,7 @@ def _window_start(window: str, now: int) -> int:
 GROUP_EXPR = {
     "model": "model",
     "agent": "COALESCE(agent_id, 'builtin')",
+    "subagent": "subagent_id",
     "day": "strftime('%Y-%m-%d', created_at, 'unixepoch')",
 }
 
@@ -197,6 +198,7 @@ def _group_rows(
             "key": key,
             "model": key if group_by == "model" else None,
             "agentId": key if group_by == "agent" else None,
+            "subagentId": key if group_by == "subagent" else None,
             "day": key if group_by == "day" else None,
             "turns": int(row["turns"] or 0),
             "inputTokens": int(row["input_tokens"] or 0),
@@ -239,12 +241,19 @@ def summary(
         where += " AND agent_id = ?"
         args.append(agent_id)
 
+    items_where = where
+    if group_by == "subagent":
+        items_where += " AND subagent_id IS NOT NULL"
     items = _group_rows(
-        conn, where=where, args=args, group_by=group_by, bucket=bucket,
+        conn, where=items_where, args=args, group_by=group_by, bucket=bucket,
     )
     by_day = _group_rows(conn, where=where, args=args, group_by="day", bucket=bucket)
     by_agent = _group_rows(conn, where=where, args=args, group_by="agent", bucket=bucket)
     by_model = _group_rows(conn, where=where, args=args, group_by="model", bucket=bucket)
+    by_subagent = _group_rows(
+        conn, where=where + " AND subagent_id IS NOT NULL", args=args,
+        group_by="subagent", bucket=bucket,
+    )
     totals = conn.execute(
         f"""
         SELECT count(DISTINCT turn_id) AS turns,
@@ -265,6 +274,7 @@ def summary(
         "items": items,
         "byDay": by_day,
         "byAgent": by_agent,
+        "bySubagent": by_subagent,
         "byModel": by_model,
         "totals": {
             "turns": int(totals["turns"] or 0),
@@ -287,6 +297,8 @@ def export_csv(rows: list[dict[str, object]], group_by: str = "model") -> str:
         for col in header:
             if col in ("agent", "group"):
                 values.append(str(item.get("group", "")))
+            elif col == "subagent":
+                values.append(str(item.get("subagentId") or item.get("group", "")))
             elif col == "day":
                 values.append(str(item.get("day") or item.get("group", "")))
             else:

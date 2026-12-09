@@ -14770,6 +14770,12 @@
               "type": "string"
             }
           },
+          "knowledge": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "avatar": {
             "type": "string"
           },
@@ -14953,6 +14959,12 @@
               "private",
               "all"
             ]
+          },
+          "knowledge": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
           "storageBackendId": {
             "type": "string"

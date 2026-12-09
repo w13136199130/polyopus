@@ -12,6 +12,7 @@ import { MemoryPanel } from "./MemoryPanel";
 import { ProfileFilesPanel } from "./ProfileFilesPanel";
 import {
   ChannelsPanel,
+  KnowledgePanel,
   PluginsPanel,
   ToolsPanel,
 } from "./PersonalizationPanels";
@@ -22,13 +23,14 @@ import styles from "./PersonalizationPage.module.css";
 
 type Tab =
   | "skills" | "subagents" | "tools" | "plugins" | "mbti"
-  | "memory" | "channels" | "files";
+  | "memory" | "knowledge" | "channels" | "files";
 
 const MODULES: Array<[Tab, string, IconName]> = [
   ["skills", "技能", "spark"],
   ["subagents", "子智能体", "users"],
   ["tools", "工具", "sliders"],
   ["plugins", "插件", "puzzle"],
+  ["knowledge", "知识库", "database"],
   ["mbti", "MBTI", "bot"],
   ["memory", "记忆", "book"],
   ["channels", "通道", "cloud"],
@@ -39,6 +41,7 @@ const TITLES: Record<Tab, string> = {
   subagents: "子智能体",
   tools: "工具",
   plugins: "插件",
+  knowledge: "知识库",
   mbti: "MBTI",
   memory: "记忆",
   channels: "通道",
@@ -161,6 +164,7 @@ export function PersonalizationPage() {
         {tab === "subagents" ? <SubagentsPanel agent={selectedAgent} /> : null}
         {tab === "tools" ? <ToolsPanel agent={selectedAgent} /> : null}
         {tab === "plugins" ? <PluginsPanel agent={selectedAgent} /> : null}
+        {tab === "knowledge" ? <KnowledgePanel agent={selectedAgent} /> : null}
         {tab === "mbti" ? (
           <div className={styles.panel}>
             <MbtiPanel agent={selectedAgent ?? undefined} />

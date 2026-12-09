@@ -723,6 +723,7 @@ export interface AgentRow {
   version: number;
   model: string | null;
   tools: string[];
+  knowledge?: string[];
   systemPrompt: string;
   draftSystemPrompt?: string;
   draftModel?: string;

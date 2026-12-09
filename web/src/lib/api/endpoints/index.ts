@@ -859,6 +859,7 @@ export const agents = {
       systemPrompt?: string; status?: string;
       avatar?: string; color?: string; tagline?: string; mbti?: string;
       visibility?: "private" | "all";
+      knowledge?: string[];
       storageBackendId?: string;
     },
   ) => apiFetch<AgentRow>(`/agents/${encodeURIComponent(agentId)}`, {

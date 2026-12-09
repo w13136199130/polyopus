@@ -52,6 +52,7 @@ class AgentPatchBody(BaseModel):
     tagline: str | None = None
     mbti: str | None = None
     visibility: str | None = None
+    knowledge: list[str] | None = None
     storage_backend_id: str | None = Field(
         default=None,
         validation_alias=AliasChoices("storageBackendId", "storage_backend_id"),
@@ -241,6 +242,7 @@ def update_agent(
         system_prompt=body.system_prompt, status=body.status,
         avatar=body.avatar, color=body.color, tagline=body.tagline,
         mbti=body.mbti, visibility=body.visibility,
+        knowledge=body.knowledge,
         storage_backend_id=body.storage_backend_id,
     ), request, user, conn)
 

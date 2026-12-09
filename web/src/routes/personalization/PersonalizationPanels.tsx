@@ -9,6 +9,8 @@ import {
 import {
   useAgentChannels, useSetAgentChannels,
 } from "@/features/channels/api";
+import { useKnowledgeBases } from "@/features/knowledge/api";
+import { useUpdateAgent } from "@/features/agents/api";
 import {
   usePlugins, useTogglePlugin, PLUGIN_RUNTIME_AVAILABLE,
 } from "@/features/plugins/api";
@@ -598,6 +600,94 @@ export function ChannelsPanel({ agent }: PanelProps) {
           </div>
         )
       ) : null}
+    </div>
+  );
+}
+
+export function KnowledgePanel({ agent }: PanelProps) {
+  const query = useKnowledgeBases();
+  const update = useUpdateAgent();
+  const canWrite = useCan("agent:write");
+  const [selected, setSelected] = useState<string[]>([]);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    setSelected([...(agent?.knowledge ?? [])]);
+  }, [agent?.agentId, agent?.knowledge]);
+
+  if (!agent) return <NoExpert />;
+
+  const items = query.data?.items ?? [];
+  const agentId = agent.agentId;
+
+  function toggle(kbId: string, next: boolean) {
+    setSelected((current) => (
+      next
+        ? [...current.filter((id) => id !== kbId), kbId]
+        : current.filter((id) => id !== kbId)
+    ));
+  }
+
+  async function save() {
+    setNotice(null);
+    try {
+      await update.mutateAsync({
+        agentId,
+        body: { knowledge: selected },
+      });
+      setNotice("已保存专家默认知识库");
+    } catch (cause) {
+      setNotice(cause instanceof Error ? `保存失败：${cause.message}` : "保存失败");
+    }
+  }
+
+  return (
+    <div className={styles.panel}>
+      <div className={styles.panelNote}>
+        这里是「{agent.name}」的默认知识库；会话内可以临时增删，但不能超出这个范围。
+        <Link to="/knowledge"> 打开知识库</Link>
+      </div>
+      <PanelState
+        loading={query.isLoading}
+        error={query.isError}
+        onRetry={() => void query.refetch()}
+      />
+      {!query.isLoading && !query.isError ? (
+        items.length === 0 ? <Empty title="还没有知识库" /> : (
+          <div className={styles.cards}>
+            {items.map((kb) => (
+              <article key={kb.kbId} className={styles.miniCard}>
+                <div className={styles.miniHead}>
+                  <b>{kb.name}</b>
+                  <span className={styles.spacer} />
+                  <Switch
+                    testId={`personalization-kb-${kb.kbId}`}
+                    label={`${selected.includes(kb.kbId) ? "移除" : "加入"} ${kb.name}`}
+                    checked={selected.includes(kb.kbId)}
+                    disabled={!canWrite || update.isPending}
+                    onChange={(next) => toggle(kb.kbId, next)}
+                  />
+                </div>
+                <span className={styles.miniMeta}>
+                  {kb.docCount} 文档 · {kb.chunkCount} 片段
+                </span>
+              </article>
+            ))}
+          </div>
+        )
+      ) : null}
+      <div className={styles.panelNote}>
+        <Button
+          size="sm"
+          data-testid="personalization-kb-save"
+          loading={update.isPending}
+          disabled={!canWrite}
+          onClick={() => void save()}
+        >
+          保存默认知识库
+        </Button>
+        {notice ? <span className={styles.miniMeta}> {notice}</span> : null}
+      </div>
     </div>
   );
 }
