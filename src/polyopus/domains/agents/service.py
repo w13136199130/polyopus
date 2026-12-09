@@ -381,6 +381,73 @@ def update_agent(
     return get_agent(conn, tenant_id=tenant_id, agent_id=agent_id)
 
 
+def _draft_version_id(conn: sqlite3.Connection, agent_id: str) -> str | None:
+    row = conn.execute(
+        "SELECT id FROM agent_versions WHERE agent_id = ? AND version = 0",
+        (agent_id,),
+    ).fetchone()
+    return str(row[0]) if row is not None else None
+
+
+def _manifest_for(
+    conn: sqlite3.Connection, *,
+    tenant_id: str,
+    agent_id: str,
+    version_id: str | None,
+    workspace_root: Path | None,
+) -> dict[str, object]:
+    from polyopus.domains.capabilities import manifest as capability_manifest
+    from polyopus.domains.capabilities.resolver import resolve_capabilities
+
+    resolved = resolve_capabilities(
+        conn,
+        tenant_id=tenant_id,
+        agent_id=agent_id,
+        version_id=version_id,
+        workspace_root=workspace_root,
+    )
+    return capability_manifest.build_manifest(resolved)
+
+
+def _publish_problems(
+    conn: sqlite3.Connection, *,
+    tenant_id: str,
+    manifest: dict[str, object],
+    workspace_root: Path | None,
+) -> list[str]:
+    """Block publish on a corrupt manifest or a binding that no longer exists."""
+    from polyopus.domains.capabilities import manifest as capability_manifest
+
+    problems = list(capability_manifest.validate_manifest(manifest))
+    problems.extend(capability_manifest.validate_against_registry(manifest))
+
+    skills = manifest.get("skills")
+    if workspace_root is not None and isinstance(skills, list):
+        from polyopus.domains.skills import service as skills_service
+
+        known = skills_service.all_skills(workspace_root, tenant_id=tenant_id)
+        problems.extend(
+            f"skill_missing:{skill_id}"
+            for skill_id in skills if str(skill_id) not in known
+        )
+
+    kb_ids = manifest.get("knowledge")
+    if isinstance(kb_ids, list) and kb_ids:
+        placeholders = ",".join("?" for _ in kb_ids)
+        rows = conn.execute(
+            "SELECT kb_id FROM knowledge_bases WHERE tenant_id = ?"
+            " AND deleted_at IS NULL"
+            f" AND kb_id IN ({placeholders})",
+            (tenant_id, *[str(item) for item in kb_ids]),
+        ).fetchall()
+        found = {str(row[0]) for row in rows}
+        problems.extend(
+            f"knowledge_missing:{kb_id}"
+            for kb_id in kb_ids if str(kb_id) not in found
+        )
+    return problems
+
+
 def publish_agent(
     conn: sqlite3.Connection, *, tenant_id: str, agent_id: str, by: str,
     workspace_root: Path | None = None,
@@ -391,6 +458,22 @@ def publish_agent(
     ).fetchone()
     if row is None:
         raise AppError("NOT_FOUND", details={"agentId": agent_id})
+    manifest = _manifest_for(
+        conn, tenant_id=tenant_id, agent_id=agent_id,
+        version_id=_draft_version_id(conn, agent_id),
+        workspace_root=workspace_root,
+    )
+    problems = _publish_problems(
+        conn, tenant_id=tenant_id, manifest=manifest,
+        workspace_root=workspace_root,
+    )
+    if problems:
+        raise AppError(
+            "VALIDATION_FAILED",
+            details={"fields": problems[:20]},
+        )
+    from polyopus.domains.capabilities import manifest as capability_manifest
+
     config = _draft_config(conn, agent_id)
     files = {str(item["name"]): str(item["content"])
              for item in conn.execute(
@@ -417,11 +500,12 @@ def publish_agent(
     )
     conn.execute(
         "INSERT INTO agent_versions (tenant_id, agent_id, version, config_json,"
-        " files_json, published_by, published_at, is_current)"
-        " VALUES (?, ?, ?, ?, ?, ?, ?, 1)",
+        " files_json, capabilities_json, published_by, published_at, is_current)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)",
         (tenant_id, agent_id, next_version,
          json.dumps(config, ensure_ascii=False),
-         json.dumps(files, ensure_ascii=False), by, now),
+         json.dumps(files, ensure_ascii=False),
+         capability_manifest.canonical_json(manifest), by, now),
     )
     # The workspace draft is authoritative: publish also refreshes the DB
     # index so list/version APIs and the next rollback see the same files.
@@ -452,6 +536,75 @@ def publish_agent(
         version=next_version, files=files,
     )
     return get_agent(conn, tenant_id=tenant_id, agent_id=agent_id)
+
+
+def publish_diff(
+    conn: sqlite3.Connection, *,
+    tenant_id: str,
+    agent_id: str,
+    workspace_root: Path | None = None,
+) -> dict[str, Any]:
+    """Draft manifest vs the current published snapshot.
+
+    Old versions published before CAP-08 have no `capabilities_json`; the
+    response marks those as `source="live"` instead of pretending they were
+    frozen.
+    """
+    from polyopus.domains.capabilities import manifest as capability_manifest
+
+    get_agent(conn, tenant_id=tenant_id, agent_id=agent_id)
+    draft_id = _draft_version_id(conn, agent_id)
+    if draft_id is None:
+        raise AppError("NOT_FOUND", details={"agentId": agent_id})
+    draft_manifest = _manifest_for(
+        conn, tenant_id=tenant_id, agent_id=agent_id,
+        version_id=draft_id, workspace_root=workspace_root,
+    )
+    published_row = conn.execute(
+        "SELECT id, version, capabilities_json FROM agent_versions"
+        " WHERE tenant_id = ? AND agent_id = ? AND is_current = 1"
+        " ORDER BY version DESC LIMIT 1",
+        (tenant_id, agent_id),
+    ).fetchone()
+
+    published: dict[str, Any] | None = None
+    published_manifest: dict[str, object] = {}
+    if published_row is not None:
+        raw = published_row["capabilities_json"]
+        stored = capability_manifest.manifest_from_text(
+            str(raw) if raw else None,
+        )
+        source = "snapshot"
+        if stored is None:
+            stored = _manifest_for(
+                conn, tenant_id=tenant_id, agent_id=agent_id,
+                version_id=str(published_row["id"]),
+                workspace_root=workspace_root,
+            )
+            source = "live"
+        published_manifest = stored
+        published = {
+            "versionId": str(published_row["id"]),
+            "version": int(published_row["version"]),
+            "hash": capability_manifest.capabilities_hash(stored),
+            "source": source,
+            "manifest": stored,
+        }
+
+    return {
+        "agentId": agent_id,
+        "draft": {
+            "versionId": draft_id,
+            "hash": capability_manifest.capabilities_hash(draft_manifest),
+            "manifest": draft_manifest,
+        },
+        "published": published,
+        "diffs": list(
+            capability_manifest.manifest_diff(
+                published_manifest, draft_manifest,
+            )
+        ),
+    }
 
 
 def delete_agent(

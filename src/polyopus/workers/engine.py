@@ -1633,6 +1633,18 @@ async def run_turn(
         conn, tenant_id=tenant_id,
         workspace=cfg.workspace, agent_id=quota_agent, session=session,
     )
+    if mode == "act":
+        _shadow_capabilities(
+            conn,
+            tenant_id=tenant_id,
+            thread_id=thread_id,
+            agent_id=quota_agent,
+            session=session,
+            runtime_tools=set(runtime_tools),
+            model=model_hint,
+            skills=agent_ctx.skills,
+            workspace_root=load_settings().workspace_dir,
+        )
     toolspecs = tuple(tool.gateway for tool in runtime_tools.values())
     wire_to_internal = {
         tool.gateway.name: key for key, tool in runtime_tools.items()
@@ -1921,11 +1933,12 @@ def resume_after_approval(
         conn, tenant_id=tenant_id, thread_id=thread_id,
         workspace_root=load_settings().workspace_dir,
     )
-    resolved = registry.resolve(
+    model_hint = (
         cfg.model_hint
         or (str(session["model"]) if session.get("model") else None)
         or agent_ctx.model
     )
+    resolved = registry.resolve(model_hint)
     run_row = conn.execute(
         "SELECT * FROM runs WHERE turn_id = ? ORDER BY attempt DESC LIMIT 1", (turn_id,)
     ).fetchone()
@@ -1963,6 +1976,18 @@ def resume_after_approval(
         workspace=workspace, agent_id=_agent_of(conn, thread_id),
         session=session,
     )
+    if mode == "act":
+        _shadow_capabilities(
+            conn,
+            tenant_id=tenant_id,
+            thread_id=thread_id,
+            agent_id=_agent_of(conn, thread_id),
+            session=session,
+            runtime_tools=set(runtime_tools),
+            model=model_hint,
+            skills=agent_ctx.skills,
+            workspace_root=load_settings().workspace_dir,
+        )
 
     # A child write paused the parent turn. Resume the child state machine
     # first; its result becomes the delegate tool's output.
@@ -2223,6 +2248,84 @@ def _agent_of(conn: sqlite3.Connection, thread_id: str) -> str:
         (thread_id,),
     ).fetchone()
     return str(row[0]) if row else "agent:default"
+
+
+def _thread_version_id(conn: sqlite3.Connection, thread_id: str) -> str | None:
+    row = conn.execute(
+        "SELECT agent_version_id FROM threads WHERE thread_id = ?", (thread_id,),
+    ).fetchone()
+    return str(row[0]) if row is not None and row[0] else None
+
+
+def _shadow_capabilities(
+    conn: sqlite3.Connection,
+    *,
+    tenant_id: str,
+    thread_id: str,
+    agent_id: str | None,
+    session: dict[str, object],
+    runtime_tools: set[str],
+    model: str | None,
+    skills: tuple[str, ...],
+    workspace_root: Path | None,
+) -> None:
+    """CAP-03: log resolver drift, never change the turn.
+
+    The resolver is a second opinion. A failure here must not fail the turn,
+    so every exception is swallowed after one structured log line.
+    """
+    from polyopus.config import load_settings
+
+    if not load_settings().capability_shadow_enabled:
+        return
+    if not agent_id or agent_id == "agent:default":
+        return
+
+    from polyopus.domains.capabilities import shadow as capability_shadow
+    from polyopus.platform.observability import metrics
+
+    version_id = _thread_version_id(conn, thread_id)
+    try:
+        observed = capability_shadow.observed_capabilities(
+            conn,
+            tenant_id=tenant_id,
+            agent_id=agent_id,
+            session=session,
+            runtime_tool_keys=runtime_tools,
+            model=model,
+            skills=skills,
+        )
+        diffs = capability_shadow.collect(
+            conn,
+            tenant_id=tenant_id,
+            agent_id=agent_id,
+            session=session,
+            observed=observed,
+            version_id=version_id,
+            workspace_root=workspace_root,
+        )
+    except Exception as exc:  # noqa: BLE001 - shadow must never break a turn
+        tlog.log(
+            logger, 30, "capability.shadow.error",
+            thread_id=thread_id, agent_id=agent_id,
+            error=type(exc).__name__,
+        )
+        return
+    if not diffs:
+        return
+    for diff in diffs:
+        metrics.counter(
+            "poly_capability_shadow_diff_total",
+            capability=diff.capability,
+            kind=diff.kind,
+        )
+    tlog.log(
+        logger, 20, "capability.shadow",
+        thread_id=thread_id,
+        agent_id=agent_id,
+        version_id=version_id,
+        diffs=[diff.to_dict() for diff in diffs][:20],
+    )
 
 
 _ASK_QUESTIONS = re.compile(r"```json\s*(\{.*?\})\s*```", re.S)

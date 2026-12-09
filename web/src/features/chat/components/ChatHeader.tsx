@@ -1,4 +1,5 @@
 import { Button } from "@/components/ui";
+import { CapabilitySummary } from "@/features/capabilities/CapabilitySummary";
 import { NotificationBell } from "@/features/notifications/NotificationBell";
 import type { AgentRow, Thread } from "@/lib/api/wire";
 import { SessionMenu } from "./SessionMenu";
@@ -103,6 +104,12 @@ export function ChatHeader({
           />
         ) : null}
       </div>
+
+      <CapabilitySummary
+        agent={agent}
+        threadId={thread?.threadId}
+        compact
+      />
 
       <div className={styles.spacer} />
 

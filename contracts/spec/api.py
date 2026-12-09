@@ -218,6 +218,24 @@ MODELS: tuple[Model, ...] = (
         f("storageBackendId", "str", required=False),
     )),
     Model("AgentTestRequest", (f("message", "str"),)),
+    Model("AgentEffective", (
+        f("agentId", "ref:ag"), f("versionId", "str", required=False),
+        f("model", "str", required=False), f("promptHash", "str"),
+        f("skills", "arr:str"), f("tools", "arr:str"),
+        f("connectors", "arr:str"), f("knowledge", "arr:str"),
+        f("subagents", "arr:str"), f("channels", "arr:str"),
+        f("memory", "json"), f("provenance", "json"),
+    )),
+    Model("AgentExplain", (
+        f("agentId", "ref:ag"), f("versionId", "str", required=False),
+        f("capability", "str"), f("item", "str", required=False),
+        f("enabled", "bool"), f("source", "str"), f("reason", "str"),
+        f("value", "arr:str"), f("provenance", "json"),
+    )),
+    Model("AgentPublishDiff", (
+        f("agentId", "ref:ag"), f("draft", "json"),
+        f("published", "json", required=False), f("diffs", "arr:json"),
+    )),
     Model("StorageBackend", (
         f("backendId", "str"), f("name", "str"),
         f("kind", "enum:local|s3"),
@@ -1132,6 +1150,21 @@ OPS: tuple[Op, ...] = (
     Op("POST", "/agents/{agentId}/test", "testAgent", "Test the draft without publishing",
        "agents", "Turn",
        params=(Param("agentId", "path", "str", required=True),), body="AgentTestRequest"),
+    Op("GET", "/agents/{agentId}/effective", "getAgentEffective",
+       "Resolve effective capabilities", "agents", "AgentEffective",
+       params=(Param("agentId", "path", "str", required=True),
+               Param("threadId", "query", "str"),
+               Param("versionId", "query", "str"))),
+    Op("GET", "/agents/{agentId}/explain", "explainAgentCapability",
+       "Explain one capability decision", "agents", "AgentExplain",
+       params=(Param("agentId", "path", "str", required=True),
+               Param("capability", "query", "str", required=True),
+               Param("item", "query", "str"),
+               Param("threadId", "query", "str"),
+               Param("versionId", "query", "str"))),
+    Op("GET", "/agents/{agentId}/publish-diff", "getAgentPublishDiff",
+       "Draft vs published capability diff", "agents", "AgentPublishDiff",
+       params=(Param("agentId", "path", "str", required=True),)),
     Op("GET", "/agents/{agentId}/files", "listAgentFiles", "List agent config files",
        "agents", "AgentFileList",
        params=(Param("agentId", "path", "str", required=True),)),
@@ -1881,7 +1914,7 @@ def assert_valid_name(name: str, where: str) -> None:
 
 
 def validate_spec() -> None:
-    assert len(MODELS) == 288, len(MODELS)
+    assert len(MODELS) == 291, len(MODELS)
     names = {m.name for m in MODELS}
     for m in MODELS:
         assert_valid_name(m.name, "model name")

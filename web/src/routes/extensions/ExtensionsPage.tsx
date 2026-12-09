@@ -17,6 +17,7 @@ import {
   usePlugins,
   useTogglePlugin,
   useUninstallPlugin,
+  PLUGIN_RUNTIME_AVAILABLE,
 } from "@/features/plugins/api";
 import {
   useAgentTools,
@@ -250,6 +251,11 @@ export function ExtensionsPage() {
                 { key: "market", label: "插件市场 v1.1", testId: "plugin-view-market" },
               ]}
             />
+            {!PLUGIN_RUNTIME_AVAILABLE ? (
+              <div className={styles.notice} data-testid="plugin-runtime-notice">
+                插件当前仅登记，运行时未开放；启用状态不会执行任何工具。
+              </div>
+            ) : null}
             {pluginView === "market" ? (
               <Empty
                 title="插件市场随 v1.1 接入"
@@ -292,7 +298,7 @@ export function ExtensionsPage() {
                               ? styles.badgeEnabled
                               : styles.badgeDisabled
                           }`}>
-                            {plugin.status === "enabled" ? "已启用" : plugin.status}
+                            {plugin.status === "enabled" ? "已登记" : plugin.status}
                           </span>
                         </td>
                         <td>
@@ -308,15 +314,15 @@ export function ExtensionsPage() {
                             <span className={styles.toggleCell}>
                               <Switch
                                 testId="plugin-enabled"
-                                label={`启用 ${plugin.name}`}
+                                label={`登记 ${plugin.name}`}
                                 checked={plugin.status === "enabled"}
-                                disabled={!canWrite}
+                                disabled={!canWrite || !PLUGIN_RUNTIME_AVAILABLE}
                                 onChange={(next) => togglePlugin.mutate({
                                   pluginId: plugin.pluginId,
                                   enabled: next,
                                 }, { onError: (err) => setError(messageOf(err)) })}
                               />
-                              启用
+                              登记
                             </span>
                             <Button size="sm" variant="danger"
                               disabled={!canWrite}

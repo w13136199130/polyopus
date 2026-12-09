@@ -1131,7 +1131,6 @@ def create_manual(
     now = _now()
     ticket_id = "tk_" + secrets.token_hex(8)
     mandate_id = "md_" + secrets.token_hex(8)
-    thread_id = "th_" + secrets.token_hex(12)
     policy_version = policy.active_version_or_bootstrap(conn, tenant)
     # Manual tickets are explicit user requests; allow the write tool so the
     # policy gate can ask, instead of denying at the mandate scope layer.
@@ -1159,14 +1158,12 @@ def create_manual(
         (tenant, mandate_id, ticket_id, policy_version, json.dumps(scope),
          "explicit", json.dumps(["manual"]), now),
     )
-    conn.execute(
-        """
-        INSERT INTO threads
-          (tenant_id, thread_id, owner_id, title, status, created_at, updated_at)
-        VALUES (?, ?, 'system', ?, 'active', ?, ?)
-        """,
-        (tenant, thread_id, title, now, now),
+    # CAP-06: the execution thread comes from the factory; manual tickets have
+    # no expert, so this inherits nothing and stays a plain system thread.
+    thread = conversations.create_thread(
+        conn, tenant_id=tenant, owner_id="system", title=title,
     )
+    thread_id = thread.thread_id
     conn.commit()
     link_thread(conn, ticket_id, thread_id)
     if content and content.strip():

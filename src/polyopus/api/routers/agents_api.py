@@ -8,9 +8,10 @@ from fastapi import APIRouter, Depends, Query, Request
 from pydantic import AliasChoices, BaseModel, Field
 
 from polyopus.api.deps import get_db, get_store, require_permission
+from polyopus.domains.agents import config_transfer, service
 from polyopus.domains.agents import files as files_service
-from polyopus.domains.agents import config_transfer
-from polyopus.domains.agents import service
+from polyopus.domains.capabilities import explain as capability_explain
+from polyopus.domains.capabilities import resolver as capability_resolver
 from polyopus.domains.channels import service as channel_service
 from polyopus.domains.conversations import service as conversations
 from polyopus.domains.identity.service import User
@@ -148,6 +149,81 @@ def get_agent(
     return _decorate_storage(
         service.get_agent(conn, tenant_id=user.tenant_id, agent_id=agent_id),
         request, user, conn,
+    )
+
+
+def _thread_overrides(
+    conn: Connection, user: User, thread_id: str | None,
+) -> tuple[dict[str, object], str | None]:
+    if not thread_id:
+        return {}, None
+    thread = conversations.get_thread(
+        conn, tenant_id=user.tenant_id, owner_id=user.user_id,
+        thread_id=thread_id,
+    )
+    return thread.settings, thread.agent_version_id
+
+
+@router.get("/{agent_id}/effective")
+def get_agent_effective(
+    agent_id: str,
+    request: Request,
+    thread_id: str | None = Query(default=None, alias="threadId"),
+    version_id: str | None = Query(default=None, alias="versionId"),
+    user: User = Depends(require_permission("agent:read")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    settings, pinned = _thread_overrides(conn, user, thread_id)
+    resolved = capability_resolver.resolve_capabilities(
+        conn,
+        tenant_id=user.tenant_id,
+        agent_id=agent_id,
+        settings=settings,
+        version_id=version_id or pinned,
+        user_id=user.user_id,
+        workspace_root=request.app.state.settings.workspace_dir,
+    )
+    return resolved.to_dict()
+
+
+@router.get("/{agent_id}/explain")
+def explain_agent_capability(
+    agent_id: str,
+    request: Request,
+    capability: str = Query(...),
+    item: str | None = Query(default=None),
+    thread_id: str | None = Query(default=None, alias="threadId"),
+    version_id: str | None = Query(default=None, alias="versionId"),
+    user: User = Depends(require_permission("agent:read")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    settings, pinned = _thread_overrides(conn, user, thread_id)
+    explanation = capability_explain.explain_capability(
+        conn,
+        tenant_id=user.tenant_id,
+        agent_id=agent_id,
+        capability=capability,
+        item=item,
+        settings=settings,
+        version_id=version_id or pinned,
+        user_id=user.user_id,
+        workspace_root=request.app.state.settings.workspace_dir,
+    )
+    return explanation.to_dict()
+
+
+@router.get("/{agent_id}/publish-diff")
+def get_publish_diff(
+    agent_id: str,
+    request: Request,
+    user: User = Depends(require_permission("agent:read")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    return service.publish_diff(
+        conn,
+        tenant_id=user.tenant_id,
+        agent_id=agent_id,
+        workspace_root=request.app.state.settings.workspace_dir,
     )
 
 

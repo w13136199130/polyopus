@@ -1,5 +1,5 @@
 {
-  "count": 250,
+  "count": 253,
   "ops": [
     {
       "method": "DELETE",
@@ -195,11 +195,23 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/agents/{agent_id}/effective"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/agents/{agent_id}/explain"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/agents/{agent_id}/files"
     },
     {
       "method": "GET",
       "path": "/api/v1/agents/{agent_id}/files/{name}"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/agents/{agent_id}/publish-diff"
     },
     {
       "method": "GET",

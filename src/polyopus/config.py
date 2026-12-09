@@ -38,6 +38,9 @@ class Settings(BaseSettings):
     # Optional local skill-market catalog; empty uses the bundled catalog.
     skill_market_dir: Path | None = None
     embedded_worker: bool = True
+    # CAP-03: compute the capability resolver alongside the engine read path
+    # and log differences. Log-only; never changes a turn.
+    capability_shadow_enabled: bool = True
     access_ttl_seconds: int = 8 * 3600
     session_ttl_seconds: int = 30 * 86400
     # absolute link base for outbound replies (V05-08); the reply payload's

@@ -486,6 +486,7 @@ CREATE TABLE agent_versions (
   version       INTEGER NOT NULL,
   config_json   TEXT NOT NULL,
   files_json    TEXT,
+  capabilities_json TEXT,            -- CAP-08: 发布时冻结的能力清单（含 hash 校验）
   published_by  TEXT,
   published_at  INTEGER NOT NULL,
   is_current    INTEGER NOT NULL DEFAULT 0,

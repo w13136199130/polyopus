@@ -42,6 +42,8 @@ class AgentContext:
     system_prompt: str = ""
     model: str | None = None
     name: str | None = None
+    # Materialised skill ids from the pinned/draft files (CAP-03 shadow).
+    skills: tuple[str, ...] = ()
 
 
 PROMPT_FILES = ("SOUL.md", "IDENTITY.md", "AGENTS.md", "TOOLS.md")
@@ -222,10 +224,16 @@ def agent_context(
     )
     if personality:
         prompt = f"{prompt}\n\n{personality}" if prompt else personality
+    skills = tuple(sorted({
+        parts[1]
+        for key in files
+        if (parts := key.split("/")) and len(parts) >= 3 and parts[0] == "skills"
+    }))
     return AgentContext(
         system_prompt=prompt,
         model=str(config.get("model") or "").strip() or None,
         name=str(row["name"]) if row["name"] else None,
+        skills=skills,
     )
 
 

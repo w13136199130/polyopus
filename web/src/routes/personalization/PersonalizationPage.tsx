@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { Button } from "@/components/ui";
 import { useAgents } from "@/features/agents/api";
+import { CapabilitySummary } from "@/features/capabilities/CapabilitySummary";
 import { PageShell } from "@/layouts/PageShell";
 import icons, { type IconName } from "@/layouts/icons";
 import { AgentConfigDrawer } from "./AgentConfigDrawer";
@@ -144,6 +145,9 @@ export function PersonalizationPage() {
               配置操作
             </Button>
           </div>
+        ) : null}
+        {tab !== "files" && selectedAgent ? (
+          <CapabilitySummary agent={selectedAgent} />
         ) : null}
         {tab === "skills" ? (
           <div className={styles.panel}>

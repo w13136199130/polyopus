@@ -679,6 +679,41 @@ export interface SubagentCatalog {
   items: SubagentCatalogEntry[];
 }
 
+export type CapabilityKey =
+  | "prompt" | "model" | "skills" | "tools" | "connectors"
+  | "knowledge" | "subagents" | "channels" | "memory";
+
+export type CapabilitySource = "catalog" | "expert" | "session";
+
+/** CAP-04: resolved capabilities for an expert (optionally one thread). */
+export interface AgentEffective {
+  agentId: string;
+  versionId: string | null;
+  model: string | null;
+  promptHash: string;
+  skills: string[];
+  tools: string[];
+  connectors: string[];
+  knowledge: string[];
+  subagents: string[];
+  channels: string[];
+  memory: { enabled: boolean; scope: string; captureMode?: string };
+  provenance: Partial<Record<CapabilityKey, CapabilitySource>>;
+}
+
+/** CAP-04: why one capability is enabled/disabled. */
+export interface AgentExplain {
+  agentId: string;
+  versionId: string | null;
+  capability: CapabilityKey;
+  item: string | null;
+  enabled: boolean;
+  source: CapabilitySource;
+  reason: string;
+  value: string[];
+  provenance: Partial<Record<CapabilityKey, CapabilitySource>>;
+}
+
 export interface AgentRow {
   id: string;
   agentId: string;

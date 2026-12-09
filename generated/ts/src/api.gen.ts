@@ -336,6 +336,40 @@ export interface AgentTestRequest {
   message: string;
 }
 
+export interface AgentEffective {
+  agentId: string;
+  versionId?: string;
+  model?: string;
+  promptHash: string;
+  skills: string[];
+  tools: string[];
+  connectors: string[];
+  knowledge: string[];
+  subagents: string[];
+  channels: string[];
+  memory: Record<string, unknown>;
+  provenance: Record<string, unknown>;
+}
+
+export interface AgentExplain {
+  agentId: string;
+  versionId?: string;
+  capability: string;
+  item?: string;
+  enabled: boolean;
+  source: string;
+  reason: string;
+  value: string[];
+  provenance: Record<string, unknown>;
+}
+
+export interface AgentPublishDiff {
+  agentId: string;
+  draft: Record<string, unknown>;
+  published?: Record<string, unknown>;
+  diffs: Record<string, unknown>[];
+}
+
 export interface StorageBackend {
   backendId: string;
   name: string;

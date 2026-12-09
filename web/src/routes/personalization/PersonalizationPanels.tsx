@@ -9,7 +9,9 @@ import {
 import {
   useAgentChannels, useSetAgentChannels,
 } from "@/features/channels/api";
-import { usePlugins, useTogglePlugin } from "@/features/plugins/api";
+import {
+  usePlugins, useTogglePlugin, PLUGIN_RUNTIME_AVAILABLE,
+} from "@/features/plugins/api";
 import { useCan } from "@/lib/auth/permissions";
 import {
   useAgentTools, useSetAgentTools, useTools,
@@ -141,11 +143,12 @@ export function ToolsPanel({ agent }: PanelProps) {
       sideEffects: meta?.sideEffects ?? false,
       idempotent: meta?.idempotent ?? true,
     };
-  }).sort((left, right) => (
-    categoryRank(left.category) - categoryRank(right.category)
-    || left.label.localeCompare(right.label)
-    || left.toolKey.localeCompare(right.toolKey)
-  ));
+  }).filter((row) => PLUGIN_RUNTIME_AVAILABLE || row.source !== "plugin")
+    .sort((left, right) => (
+      categoryRank(left.category) - categoryRank(right.category)
+      || left.label.localeCompare(right.label)
+      || left.toolKey.localeCompare(right.toolKey)
+    ));
   const needle = search.trim().toLowerCase();
   const visible = rows.filter((row) => {
     if (filter === "enabled" && !row.enabled) return false;
@@ -245,6 +248,11 @@ export function ToolsPanel({ agent }: PanelProps) {
       <div className={toolStyles.meta}>
         这些开关只影响「{agent.name}」，切换后立即保存；实例管理员未启用的工具不可编辑。
       </div>
+      {!PLUGIN_RUNTIME_AVAILABLE ? (
+        <div className={toolStyles.meta} data-testid="tools-plugin-notice">
+          插件工具运行时未开放，已从可配置列表隐藏。
+        </div>
+      ) : null}
       <PanelState
         loading={query.isLoading || catalogQuery.isLoading}
         error={query.isError}
@@ -386,21 +394,13 @@ export function ToolsPanel({ agent }: PanelProps) {
 
 export function PluginsPanel({ agent }: PanelProps) {
   const pluginsQuery = usePlugins();
-  const toolsQuery = useAgentTools(agent?.agentId ?? null);
-  const save = useSetAgentTools(agent?.agentId ?? "");
   const togglePlugin = useTogglePlugin();
   const canManagePlugins = useCan("extension:write");
-  const [draft, setDraft] = useState<AgentToolBinding[]>([]);
   const [search, setSearch] = useState("");
-  const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<{
     message: string;
     tone: ToastTone;
   } | null>(null);
-
-  useEffect(() => {
-    if (toolsQuery.data?.items) setDraft(toolsQuery.data.items);
-  }, [toolsQuery.data]);
 
   if (!agent) return <NoExpert />;
 
@@ -411,58 +411,12 @@ export function PluginsPanel({ agent }: PanelProps) {
       .toLowerCase().includes(needle);
   });
 
-  const busy = saving || save.isPending;
-
-  function pluginEnabled(plugin: { tools: string[] }): boolean {
-    if (plugin.tools.length === 0) return false;
-    return plugin.tools.every((key) => (
-      draft.find((row) => row.toolKey === key)?.enabled === true
-    ));
-  }
-
-  async function persistPlugins(
-    next: AgentToolBinding[], message: string,
-  ) {
-    const previous = draft;
-    setDraft(next);
-    setSaving(true);
-    try {
-      await save.mutateAsync(
-        next.map((item) => ({ toolKey: item.toolKey, enabled: item.enabled })),
-      );
-      setNotice({ message, tone: "success" });
-    } catch (cause) {
-      setDraft(previous);
-      setNotice({
-        message: cause instanceof Error ? `保存失败：${cause.message}` : "保存失败",
-        tone: "error",
-      });
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  function togglePluginTools(
-    plugin: { pluginId: string; name: string; tools: string[] },
-    next: boolean,
-  ) {
-    const nextDraft = draft.map((row) => (
-      plugin.tools.includes(row.toolKey)
-        ? { ...row, enabled: next }
-        : row
-    ));
-    void persistPlugins(
-      nextDraft,
-      `${plugin.name} 已${next ? "对本专家启用" : "停用"}`,
-    );
-  }
-
   function enableInstance(plugin: { pluginId: string; name: string }) {
     togglePlugin.mutate(
       { pluginId: plugin.pluginId, enabled: true },
       {
         onSuccess: () => setNotice({
-          message: `已启用实例插件 ${plugin.name}，现在可以按专家开关`,
+          message: `已登记实例插件 ${plugin.name}；运行时开放后才会执行`,
           tone: "success",
         }),
         onError: (cause) => setNotice({
@@ -495,11 +449,16 @@ export function PluginsPanel({ agent }: PanelProps) {
         </Link>
       </div>
       <div className={toolStyles.meta}>
-        插件本身由实例安装；这里控制「{agent.name}」能否调用插件注册的工具，卡片开关切换后立即保存。
-        实例停用或没有注册工具的插件不可开启。
+        插件由实例安装；当前没有执行插件工具的运行时，因此这里只展示已登记的插件，
+        不提供“按专家启用”开关。
       </div>
+      {!PLUGIN_RUNTIME_AVAILABLE ? (
+        <div className={toolStyles.meta} data-testid="plugin-runtime-notice">
+          插件运行时尚未开放：安装与登记可用，但工具不会被执行；运行时上线后再开放按专家启用。
+        </div>
+      ) : null}
       <PanelState
-        loading={pluginsQuery.isLoading || toolsQuery.isLoading}
+        loading={pluginsQuery.isLoading}
         error={pluginsQuery.isError}
         onRetry={() => void pluginsQuery.refetch()}
       />
@@ -516,37 +475,27 @@ export function PluginsPanel({ agent }: PanelProps) {
             />
           ) : (
             <div className={toolStyles.pluginsGrid}>
-              {plugins.map((plugin) => {
-                const blocked = plugin.status !== "enabled"
-                  || plugin.tools.length === 0;
-                const enabled = !blocked && pluginEnabled(plugin);
-                return (
-                  <article
-                    key={plugin.pluginId}
-                    className={toolStyles.pluginCard}
-                    data-testid="personalization-plugin-card"
-                  >
-                    <div className={toolStyles.pluginHead}>
-                      <span className={toolStyles.icon}>🧩</span>
-                      <span className={toolStyles.pluginIdentity}>
-                        <b>{plugin.name}</b>
-                        <span className={toolStyles.pluginMeta}>
-                          <span>v{plugin.version}</span>
-                          <StatusTag tone={plugin.status === "enabled"
-                            ? "green" : "neutral"}>
-                            {plugin.status === "enabled" ? "实例启用" : "实例停用"}
-                          </StatusTag>
-                          {plugin.signed ? <span>已签名</span> : null}
-                        </span>
+              {plugins.map((plugin) => (
+                <article
+                  key={plugin.pluginId}
+                  className={toolStyles.pluginCard}
+                  data-testid="personalization-plugin-card"
+                >
+                  <div className={toolStyles.pluginHead}>
+                    <span className={toolStyles.icon}>🧩</span>
+                    <span className={toolStyles.pluginIdentity}>
+                      <b>{plugin.name}</b>
+                      <span className={toolStyles.pluginMeta}>
+                        <span>v{plugin.version}</span>
+                        <StatusTag tone={plugin.status === "enabled"
+                          ? "green" : "neutral"}>
+                          {plugin.status === "enabled" ? "已登记" : "未登记"}
+                        </StatusTag>
+                        {plugin.signed ? <span>已签名</span> : null}
                       </span>
-                      <Switch
-                        testId="personalization-plugin-toggle"
-                        label={`${enabled ? "停用" : "启用"} ${plugin.name} 的插件工具`}
-                        checked={enabled}
-                        disabled={blocked || busy}
-                        onChange={(next) => togglePluginTools(plugin, next)}
-                      />
-                    </div>
+                    </span>
+                    <StatusTag tone="neutral">运行时未开放</StatusTag>
+                  </div>
                     <p className={toolStyles.meta}>
                       {plugin.tools.length
                         ? `${plugin.tools.length} 个工具`
@@ -576,8 +525,7 @@ export function PluginsPanel({ agent }: PanelProps) {
                       ) : null}
                     </div>
                   </article>
-                );
-              })}
+                ))}
             </div>
           )}
         </>

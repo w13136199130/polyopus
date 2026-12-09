@@ -350,6 +350,40 @@ class AgentTestRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     message: str
 
+class AgentEffective(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    agentId: str
+    versionId: str | None = None
+    model: str | None = None
+    promptHash: str
+    skills: list[str]
+    tools: list[str]
+    connectors: list[str]
+    knowledge: list[str]
+    subagents: list[str]
+    channels: list[str]
+    memory: dict[str, Any]
+    provenance: dict[str, Any]
+
+class AgentExplain(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    agentId: str
+    versionId: str | None = None
+    capability: str
+    item: str | None = None
+    enabled: bool
+    source: str
+    reason: str
+    value: list[str]
+    provenance: dict[str, Any]
+
+class AgentPublishDiff(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    agentId: str
+    draft: dict[str, Any]
+    published: dict[str, Any] | None = None
+    diffs: list[dict[str, Any]]
+
 class StorageBackend(BaseModel):
     model_config = ConfigDict(extra="forbid")
     backendId: str

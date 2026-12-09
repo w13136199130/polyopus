@@ -14,7 +14,6 @@ from typing import Any, cast
 from polyopus.platform.errors import AppError
 from polyopus.platform.events.store import EventStore
 
-
 DEFAULT_THREAD_TITLE = "新对话"
 
 
@@ -82,6 +81,36 @@ def _thread(row: sqlite3.Row) -> Thread:
     )
 
 
+def _initial_settings(
+    conn: sqlite3.Connection,
+    *,
+    tenant_id: str,
+    agent_id: str | None,
+    settings: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Expert defaults for a fresh conversation.
+
+    The factory is the only place that applies them, so a UI thread, a
+    channel thread and a team room start from the same capability set.
+    An explicit key (including an empty list) is a session-level override.
+    """
+    initial = dict(settings or {})
+    if not agent_id or "subagentIds" in initial:
+        return initial
+    from polyopus.domains.subagents import service as subagent_svc
+
+    defaults = [
+        row["subagentId"]
+        for row in subagent_svc.list_subagents(
+            conn, tenant_id=tenant_id, agent_id=agent_id
+        )
+        if row["enabled"]
+    ][:50]
+    if defaults:
+        initial["subagentIds"] = defaults
+    return initial
+
+
 def create_thread(
     conn: sqlite3.Connection,
     *,
@@ -92,10 +121,18 @@ def create_thread(
     settings: dict[str, Any] | None = None,
     branch_of: str | None = None,
 ) -> Thread:
+    """The only thread factory (CAP-06).
+
+    ``owner_id`` stays the execution identity (channels pass ``system``);
+    entry-specific choices arrive through ``settings`` and never by inserting
+    rows into ``threads`` from another module.
+    """
     thread_id = "th_" + secrets.token_hex(12)
     now = int(time.time())
     version_id = None
-    initial_settings = dict(settings or {})
+    initial_settings = _initial_settings(
+        conn, tenant_id=tenant_id, agent_id=agent_id, settings=settings,
+    )
     if agent_id:
         from polyopus.domains.agents import service as agent_svc
 
@@ -103,20 +140,6 @@ def create_thread(
         version_id = agent_svc.pin_version(
             conn, tenant_id=tenant_id, agent_id=agent_id
         )
-        # v1.1: new conversations inherit the expert's installed subagents.
-        # An explicit key (including an empty list) is a session-level override.
-        if "subagentIds" not in initial_settings:
-            from polyopus.domains.subagents import service as subagent_svc
-
-            defaults = [
-                row["subagentId"]
-                for row in subagent_svc.list_subagents(
-                    conn, tenant_id=tenant_id, agent_id=agent_id
-                )
-                if row["enabled"]
-            ][:50]
-            if defaults:
-                initial_settings["subagentIds"] = defaults
     conn.execute(
         """
         INSERT INTO threads

@@ -11,6 +11,8 @@ import type {
   AdminSettings,
   AgentFile,
   AgentFileListResponse,
+  AgentEffective,
+  AgentExplain,
   AgentListResponse,
   AgentSkillBinding,
   AgentVersion,
@@ -875,6 +877,35 @@ export const agents = {
       `/agents/${encodeURIComponent(agentId)}/test`,
       { method: "POST", body: JSON.stringify({ message }) },
     )),
+  effective: op("GET", "/agents/{agent_id}/effective", (
+    agentId: string,
+    params?: { threadId?: string; versionId?: string },
+  ) => {
+    const query = new URLSearchParams();
+    if (params?.threadId) query.set("threadId", params.threadId);
+    if (params?.versionId) query.set("versionId", params.versionId);
+    const suffix = query.toString();
+    return apiFetch<AgentEffective>(
+      `/agents/${encodeURIComponent(agentId)}/effective${suffix ? `?${suffix}` : ""}`,
+    );
+  }),
+  explain: op("GET", "/agents/{agent_id}/explain", (
+    agentId: string,
+    params: {
+      capability: string;
+      item?: string;
+      threadId?: string;
+      versionId?: string;
+    },
+  ) => {
+    const query = new URLSearchParams({ capability: params.capability });
+    if (params.item) query.set("item", params.item);
+    if (params.threadId) query.set("threadId", params.threadId);
+    if (params.versionId) query.set("versionId", params.versionId);
+    return apiFetch<AgentExplain>(
+      `/agents/${encodeURIComponent(agentId)}/explain?${query.toString()}`,
+    );
+  }),
   copyConfig: op("POST", "/agents/{agent_id}/config/copy", (
     agentId: string, sourceAgentId: string, modules: string[],
   ) => apiFetch<{

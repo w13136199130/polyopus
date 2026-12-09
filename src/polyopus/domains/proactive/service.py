@@ -14,7 +14,7 @@ import secrets
 import sqlite3
 import time
 from datetime import datetime
-from typing import Any
+from typing import Any, cast
 
 from polyopus.domains.notifications import service as notifications
 from polyopus.platform.errors import AppError
@@ -185,36 +185,42 @@ def _last_event_at(
 
 def _last_user_message(
     conn: sqlite3.Connection, tenant_id: str, user_id: str, agent_id: str,
-):
+) -> sqlite3.Row | None:
     clause = " AND t.agent_id = ?" if agent_id else ""
     params: list[Any] = [tenant_id, user_id]
     if agent_id:
         params.append(agent_id)
-    return conn.execute(
-        "SELECT m.message_id, m.content, m.created_at FROM messages m"
-        " JOIN threads t ON t.tenant_id = m.tenant_id"
-        "  AND t.thread_id = m.thread_id"
-        " WHERE t.tenant_id = ? AND t.owner_id = ? AND t.status = 'active'"
-        " AND t.deleted_at IS NULL AND m.role = 'user' AND m.deleted_at IS NULL"
-        + clause
-        + " ORDER BY m.created_at DESC, m.id DESC LIMIT 1",
-        tuple(params),
-    ).fetchone()
+    return cast(
+        sqlite3.Row | None,
+        conn.execute(
+            "SELECT m.message_id, m.content, m.created_at FROM messages m"
+            " JOIN threads t ON t.tenant_id = m.tenant_id"
+            "  AND t.thread_id = m.thread_id"
+            " WHERE t.tenant_id = ? AND t.owner_id = ? AND t.status = 'active'"
+            " AND t.deleted_at IS NULL AND m.role = 'user' AND m.deleted_at IS NULL"
+            + clause
+            + " ORDER BY m.created_at DESC, m.id DESC LIMIT 1",
+            tuple(params),
+        ).fetchone(),
+    )
 
 
 def _latest_negative_emotion(
     conn: sqlite3.Connection, tenant_id: str, user_id: str, agent_id: str,
-):
+) -> sqlite3.Row | None:
     clause = " AND (agent_id = ? OR agent_id IS NULL)" if agent_id else ""
     params: list[Any] = [tenant_id, user_id]
     if agent_id:
         params.append(agent_id)
-    return conn.execute(
-        "SELECT id, mood, note, created_at FROM emotion_diaries"
-        " WHERE tenant_id = ? AND user_id = ?" + clause
-        + " ORDER BY created_at DESC, id DESC LIMIT 1",
-        tuple(params),
-    ).fetchone()
+    return cast(
+        sqlite3.Row | None,
+        conn.execute(
+            "SELECT id, mood, note, created_at FROM emotion_diaries"
+            " WHERE tenant_id = ? AND user_id = ?" + clause
+            + " ORDER BY created_at DESC, id DESC LIMIT 1",
+            tuple(params),
+        ).fetchone(),
+    )
 
 
 def _daily_target(ts: int, daily_time: str) -> int:

@@ -66,6 +66,42 @@ export function useTestAgent() {
   });
 }
 
+/** CAP-04/05: resolved capabilities for the expert (or one thread). */
+export function useAgentEffective(
+  agentId: string | null, threadId?: string | null,
+) {
+  return useQuery({
+    queryKey: ["agent-effective", agentId ?? "none", threadId ?? "none"],
+    queryFn: () => agents.effective(agentId as string, {
+      threadId: threadId ?? undefined,
+    }),
+    enabled: agentId !== null,
+    staleTime: 5_000,
+  });
+}
+
+/** CAP-04/05: explain one capability; disabled until a capability is chosen. */
+export function useAgentExplain(
+  agentId: string | null,
+  capability: string | null,
+  item?: string,
+  threadId?: string | null,
+) {
+  return useQuery({
+    queryKey: [
+      "agent-explain", agentId ?? "none", capability ?? "none",
+      item ?? "", threadId ?? "none",
+    ],
+    queryFn: () => agents.explain(agentId as string, {
+      capability: capability as string,
+      item,
+      threadId: threadId ?? undefined,
+    }),
+    enabled: agentId !== null && capability !== null,
+    staleTime: 5_000,
+  });
+}
+
 export function useAgentFiles(agentId: string | null) {
   return useQuery({
     queryKey: ["agent-files", agentId ?? "none"],

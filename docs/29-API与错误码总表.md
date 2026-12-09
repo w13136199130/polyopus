@@ -464,6 +464,9 @@
 | GET | `/agents/{id}/versions/{version}` | 版本快照 |
 | POST | `/agents/{id}/rollback` | 回滚到草稿 |
 | POST | `/agents/{id}/test` | 试运行 |
+| GET | `/agents/{id}/effective` | 解析当前专家的有效能力（可选 `threadId` / `versionId`） |
+| GET | `/agents/{id}/explain` | 解释某一能力为什么可用/不可用（`capability`，可选 `item` / `threadId`） |
+| GET | `/agents/{id}/publish-diff` | 草稿能力清单与当前发布快照的差异（老版本无快照时标记 `source=live`） |
 | POST | `/agents/{id}/config/copy` | 从另一专家复制模块配置（技能/子智能体/工具/插件/MBTI/通道/记忆设置） |
 | POST | `/agents/{id}/config/reset` | 重置单个模块为默认（`module`） |
 

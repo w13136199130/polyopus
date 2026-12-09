@@ -275,35 +275,30 @@ def open_ticket(
 
     ticket_id = "tk_" + secrets.token_hex(8)
     mandate_id = "md_" + secrets.token_hex(8)
-    thread_id = "th_" + secrets.token_hex(12)
     title = _clean_title(str(payload.get("text", "")))
     scope = list(scope) if scope else list(cfg.default_scope)
 
     source_cfg = json.loads(source["config_json"] or "{}")
     channel_agent = str(source_cfg.get("agent_id") or "").strip()
-    agent_version_id: str | None = None
     if channel_agent:
         from polyopus.domains.agents import service as agents_service
 
         try:
-            agent_version_id = agents_service.pin_version(
+            agents_service.get_agent(
                 conn, tenant_id=tenant, agent_id=channel_agent,
             )
         except AppError:
             channel_agent = ""
-    # ADR-012: all execution lands on thread+turn; the ticket carries the mandate
-    conn.execute(
-        """
-        INSERT INTO threads
-          (tenant_id, thread_id, owner_id, agent_id, agent_version_id, title,
-           status, created_at, updated_at)
-        VALUES (?, ?, 'system', ?, ?, ?, 'active', ?, ?)
-        """,
-        (
-            tenant, thread_id, channel_agent or None, agent_version_id,
-            title, now, now,
-        ),
+    # ADR-012/CAP-06: all execution lands on thread+turn, and every entry
+    # goes through the factory so the channel thread inherits the expert's
+    # subagents and pins the same version a UI-created thread would.
+    from polyopus.domains.conversations import service as conversations
+
+    thread = conversations.create_thread(
+        conn, tenant_id=tenant, owner_id="system",
+        title=title, agent_id=channel_agent or None,
     )
+    thread_id = thread.thread_id
     max_tokens = source_cfg.get("max_total_tokens")
     budget: dict[str, int] = {}
     if max_tokens:
