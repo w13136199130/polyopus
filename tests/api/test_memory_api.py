@@ -78,6 +78,17 @@ def test_memory_crud_search_export_and_pause(client: TestClient) -> None:
     assert searched.status_code == 200
     assert searched.json()["items"][0]["atom"]["id"] == atom["id"]
 
+    summary = client.get("/api/v1/memories/summary")
+    assert summary.status_code == 200
+    body = summary.json()
+    assert body["total"] == 1
+    assert body["active"] == 1
+    assert body["pending"] == 0
+    assert body["byKind"]["preference"] == 1
+    assert len(body["growth"]) == 7
+    assert sum(day["count"] for day in body["growth"]) == 1
+    assert body["recent"][0]["id"] == atom["id"]
+
     exported = client.get("/api/v1/memories/export")
     assert exported.status_code == 200
     assert exported.json()["format"] == "json"
@@ -96,6 +107,83 @@ def test_memory_crud_search_export_and_pause(client: TestClient) -> None:
     retired = client.get("/api/v1/memories", params={"status": "retired"})
     assert retired.json()["items"][0]["id"] == atom["id"]
     assert client.get(f"/api/v1/memories/{atom['id']}").json()["status"] == "retired"
+
+
+def test_memory_events_and_emotion_diary(client: TestClient) -> None:
+    login(client)
+
+    created = client.post(
+        "/api/v1/memories",
+        json={"kind": "fact", "text": "项目使用 SQLite 持久化"},
+    )
+    atom = created.json()
+    patched = client.patch(
+        f"/api/v1/memories/{atom['id']}",
+        json={"status": "active", "reason": "review"},
+    )
+    assert patched.status_code == 200
+
+    events = client.get("/api/v1/memories/events")
+    assert events.status_code == 200
+    kinds = [item["kind"] for item in events.json()["items"]]
+    assert "promoted" in kinds
+    assert events.json()["items"][0]["text"] == atom["text"]
+
+    emotion = client.post(
+        "/api/v1/memories/emotions",
+        json={"mood": "calm", "note": "今天把记忆页理顺了"},
+    )
+    assert emotion.status_code == 201, emotion.text
+    entry = emotion.json()
+    assert entry["mood"] == "calm"
+
+    listed = client.get("/api/v1/memories/emotions")
+    assert [item["entryId"] for item in listed.json()["items"]] == [entry["entryId"]]
+
+    invalid = client.post(
+        "/api/v1/memories/emotions",
+        json={"mood": "unknown", "note": "x"},
+    )
+    assert invalid.status_code == 400
+
+    removed = client.delete(f"/api/v1/memories/emotions/{entry['entryId']}")
+    assert removed.status_code == 200
+    assert client.get("/api/v1/memories/emotions").json()["items"] == []
+
+
+def test_memory_settings_roundtrip(client: TestClient) -> None:
+    login(client)
+
+    defaults = client.get("/api/v1/memories/settings")
+    assert defaults.status_code == 200
+    assert defaults.json()["captureMode"] == "turn_end"
+    assert defaults.json()["enabled"] is True
+
+    saved = client.put(
+        "/api/v1/memories/settings",
+        json={
+            "enabled": True, "captureMode": "idle",
+            "idleMinutes": 30, "intervalMinutes": 120,
+            "extractorModel": "model-under-test",
+        },
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["captureMode"] == "idle"
+    assert saved.json()["idleMinutes"] == 30
+    assert saved.json()["extractorModel"] == "model-under-test"
+
+    fetched = client.get("/api/v1/memories/settings")
+    assert fetched.json()["idleMinutes"] == 30
+    assert fetched.json()["extractorModel"] == "model-under-test"
+
+    invalid = client.put(
+        "/api/v1/memories/settings",
+        json={
+            "enabled": True, "captureMode": "later",
+            "idleMinutes": 1, "intervalMinutes": 1,
+        },
+    )
+    assert invalid.status_code == 422
 
 
 def test_memory_missing_returns_stable_code(client: TestClient) -> None:

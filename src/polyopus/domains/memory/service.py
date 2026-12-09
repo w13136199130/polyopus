@@ -116,6 +116,67 @@ def load_raw(conn: sqlite3.Connection, tenant_id: str) -> list[dict[str, Any]]:
     return out
 
 
+def pending_raw(
+    conn: sqlite3.Connection,
+    tenant_id: str,
+    *,
+    thread_id: str | None = None,
+) -> list[tuple[str, dict[str, Any]]]:
+    """Raw events not yet consumed by the extractor (optionally one thread)."""
+    out: list[tuple[str, dict[str, Any]]] = []
+    for row in conn.execute(
+        "SELECT event_id, payload_json FROM memory_events"
+        " WHERE tenant_id = ? AND kind = 'raw' ORDER BY id",
+        (tenant_id,),
+    ).fetchall():
+        try:
+            payload = json.loads(str(row["payload_json"] or "{}"))
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(payload, dict) or payload.get("processed_at"):
+            continue
+        if thread_id is not None and str(payload.get("thread_id")) != thread_id:
+            continue
+        out.append((str(row["event_id"]), payload))
+    return out
+
+
+def mark_raw_processed(
+    conn: sqlite3.Connection,
+    tenant_id: str,
+    event_ids: list[str],
+    *,
+    now: int | None = None,
+) -> int:
+    """Stamp processed raw events so the next extractor run skips them."""
+    if not event_ids:
+        return 0
+    stamp = now or _now()
+    marked = 0
+    for event_id in event_ids:
+        row = conn.execute(
+            "SELECT payload_json FROM memory_events"
+            " WHERE tenant_id = ? AND event_id = ? AND kind = 'raw'",
+            (tenant_id, event_id),
+        ).fetchone()
+        if row is None:
+            continue
+        try:
+            payload = json.loads(str(row["payload_json"] or "{}"))
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(payload, dict):
+            continue
+        payload["processed_at"] = stamp
+        conn.execute(
+            "UPDATE memory_events SET payload_json = ? WHERE event_id = ?",
+            (json.dumps(payload, ensure_ascii=False), event_id),
+        )
+        marked += 1
+    conn.commit()
+    return marked
+
+
 # ---- tier 2: extraction (rule-based v1; LLM extractor is a later tier) -------
 
 

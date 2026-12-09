@@ -16,6 +16,30 @@ async function login(page: import("@playwright/test").Page) {
   await page.waitForURL("**/chat");
 }
 
+async function openTools(page: import("@playwright/test").Page) {
+  await page.getByTestId("composer-plus").click();
+  await expect(page.getByRole("dialog", { name: "输入选项" })).toBeVisible();
+}
+
+test("chat: first message titles an empty new conversation", async ({ page }) => {
+  await login(page);
+  await page.getByTestId("new-chat").click();
+  await page.waitForURL(/threadId=/);
+  const threadId = new URL(page.url()).searchParams.get("threadId")!;
+  const title = "帮我整理一份发布检查清单";
+  const box = page.getByLabel("消息输入框");
+  await box.fill(title);
+  await box.press("Enter");
+
+  await expect.poll(async () => {
+    const response = await page.request.get("/api/v1/threads");
+    const body = await response.json() as {
+      items: Array<{ threadId: string; title: string }>;
+    };
+    return body.items.find((item) => item.threadId === threadId)?.title;
+  }).toBe(title);
+});
+
 test("chat: send, stream, approve a write, reload restores", async ({ page }) => {
   await login(page);
 
@@ -184,7 +208,9 @@ test("chat: welcome quick-start sends on click", async ({ page }) => {
 
   const welcome = page.getByTestId("quick-prompt").first();
   await expect(welcome).toBeVisible();
+  await openTools(page);
   await expect(page.getByTestId("composer-model")).toBeVisible();
+  await page.keyboard.press("Escape");
   // prototype: at the bottom of a fresh conversation there is nothing to jump to
   await expect(page.getByTestId("scroll-bottom")).toHaveCount(0);
 
@@ -230,9 +256,12 @@ test("chat: Plan mode produces a plan card and can execute in Act", async ({ pag
   await page.getByTestId("new-chat").click();
   await page.waitForURL(/threadId=/);
 
+  await openTools(page);
   await page.getByTestId("composer-mode").click();
   await page.getByTestId("composer-mode-plan").click();
+  await openTools(page);
   await expect(page.getByTestId("composer-mode")).toContainText("Plan");
+  await page.keyboard.press("Escape");
 
   await page.getByLabel("消息输入框").fill("帮我规划发布流程");
   await page.getByLabel("消息输入框").press("Enter");
@@ -242,7 +271,9 @@ test("chat: Plan mode produces a plan card and can execute in Act", async ({ pag
 
   await page.getByTestId("mode-execute").click();
   await expect(page.getByTestId("bubble-user").last()).toContainText("请执行上面的计划");
+  await openTools(page);
   await expect(page.getByTestId("composer-mode")).toContainText("Act");
+  await page.keyboard.press("Escape");
 });
 
 test("chat: Ask mode asks first and can skip into Act", async ({ page }) => {
@@ -250,9 +281,12 @@ test("chat: Ask mode asks first and can skip into Act", async ({ page }) => {
   await page.getByTestId("new-chat").click();
   await page.waitForURL(/threadId=/);
 
+  await openTools(page);
   await page.getByTestId("composer-mode").click();
   await page.getByTestId("composer-mode-ask").click();
+  await openTools(page);
   await expect(page.getByTestId("composer-mode")).toContainText("Ask");
+  await page.keyboard.press("Escape");
   await page.getByLabel("消息输入框").fill("帮我整理需求");
   await page.getByLabel("消息输入框").press("Enter");
 
@@ -260,13 +294,16 @@ test("chat: Ask mode asks first and can skip into Act", async ({ page }) => {
   await expect(card).toBeVisible({ timeout: 20_000 });
   await page.getByTestId("mode-skip").click();
   await expect(page.getByTestId("bubble-user").last()).toContainText("跳过澄清");
+  await openTools(page);
   await expect(page.getByTestId("composer-mode")).toContainText("Act");
+  await page.keyboard.press("Escape");
 });
 
 test("chat: Plan card can turn into a ticket", async ({ page }) => {
   await login(page);
   await page.getByTestId("new-chat").click();
   await page.waitForURL(/threadId=/);
+  await openTools(page);
   await page.getByTestId("composer-mode").click();
   await page.getByTestId("composer-mode-plan").click();
   await page.getByLabel("消息输入框").fill("规划一次发布检查");
@@ -349,4 +386,16 @@ test("chat: ignored task suggestion stays hidden after reload", async ({ page })
   await page.goto(threadUrl);
   await expect(page.getByTestId("tool-card")).toBeVisible({ timeout: 20_000 });
   await expect(page.getByTestId("chat-task-suggest")).toHaveCount(0);
+});
+
+test("chat: follow-up suggestions follow the answer", async ({ page }) => {
+  await login(page);
+  await page.getByTestId("new-chat").click();
+  await page.waitForURL(/threadId=/);
+  const box = page.getByLabel("消息输入框");
+  await box.fill("你好");
+  await box.press("Enter");
+  await expect(page.getByTestId("bubble-assistant").first())
+    .toContainText("echo[", { timeout: 20_000 });
+  await expect(page.getByTestId("next-card")).toHaveCount(0);
 });

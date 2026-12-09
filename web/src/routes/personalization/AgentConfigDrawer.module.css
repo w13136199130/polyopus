@@ -1,0 +1,234 @@
+/* Config copy / reset / effective preview drawer. */
+
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.footerHint {
+  color: var(--text-3);
+  font-size: 12px;
+}
+
+.spacer { flex: 1; }
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+
+.select {
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+}
+
+.select:focus {
+  outline: none;
+  border-color: var(--primary);
+}
+
+.moduleGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.moduleOption {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  cursor: pointer;
+  transition: border-color 120ms ease, background 120ms ease;
+}
+
+.moduleOption:hover { border-color: var(--primary-border); }
+
+.moduleOption:has(input:checked) {
+  border-color: var(--primary-border);
+  background: var(--primary-soft);
+}
+
+.moduleOption input {
+  margin-top: 3px;
+  accent-color: var(--primary);
+}
+
+.moduleOption span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.moduleOption b {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.moduleOption small {
+  color: var(--text-3);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.count {
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text-3);
+  font-size: 11px;
+  font-style: normal;
+  font-weight: 500;
+}
+
+.warning {
+  padding: 9px 12px;
+  border: 1px solid var(--amber-border, #f0d9a8);
+  border-radius: 8px;
+  background: var(--amber-soft, #fff8e6);
+  color: var(--amber, #d97706);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.result {
+  padding: 9px 12px;
+  border: 1px solid var(--green-border, #b6e7cf);
+  border-radius: 8px;
+  background: var(--green-soft, #eafaf3);
+  color: var(--green, #00a870);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.error {
+  padding: 9px 12px;
+  border: 1px solid var(--red-border, #f3c1bd);
+  border-radius: 8px;
+  background: var(--red-soft, #fdf0ef);
+  color: var(--red, #d54941);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 2px;
+}
+
+.resetList {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.resetRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.resetRow > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.resetRow b {
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.resetRow small {
+  color: var(--text-3);
+  font-size: 12px;
+}
+
+.summary {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.summaryCard {
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.summaryCard h4 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 0 8px;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.summaryCard h4 span {
+  color: var(--primary);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.summaryCard p {
+  margin: 0;
+  color: var(--text-3);
+  font-size: 12px;
+  line-height: 1.55;
+  word-break: break-word;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.chip {
+  max-width: 100%;
+  overflow: hidden;
+  padding: 2px 7px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.resetNote {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.6;
+}

@@ -13,9 +13,9 @@
     "usage_ledger"
   ],
   "counts": {
-    "candidate": 103,
-    "first": 95,
-    "indexes": 59
+    "candidate": 109,
+    "first": 101,
+    "indexes": 63
   },
   "deferred": [
     "workflows",
@@ -169,6 +169,11 @@
       "sha256": "9912c8f216adf23b6ffff9ba69e28b12467c86dabf5a639b19fb59097c1bffe0",
       "table": "knowledge_docs"
     },
+    "idx_emotion_diaries_scope": {
+      "ddl": "CREATE INDEX idx_emotion_diaries_scope\n  ON emotion_diaries(tenant_id, user_id, agent_id, created_at);",
+      "sha256": "56f486dcd291081affe1687af6db77423d8d568026c9e934e825cf573e788c07",
+      "table": "emotion_diaries"
+    },
     "idx_events_thread_seq": {
       "ddl": "CREATE INDEX idx_events_thread_seq ON events(tenant_id, thread_id, seq);",
       "sha256": "40cc748e304c4a345ca65de42a7c710582b0a816ec0b0937d71ca672ca7c3b3d",
@@ -199,6 +204,16 @@
       "sha256": "7dc9289ef0d26b836aaaf882febdb1a8a5774c302fb69b08d1ee878f18e1920a",
       "table": "memory_atoms"
     },
+    "idx_memory_topic_atoms_atom": {
+      "ddl": "CREATE INDEX idx_memory_topic_atoms_atom\n  ON memory_topic_atoms(tenant_id, atom_id);",
+      "sha256": "71d938bce0efb68e56be5bc296c2d8df376081c3a575f1ede131c8697f8ddaf4",
+      "table": "memory_topic_atoms"
+    },
+    "idx_memory_topics_scope": {
+      "ddl": "CREATE INDEX idx_memory_topics_scope\n  ON memory_topics(tenant_id, agent_id, status);",
+      "sha256": "7caaee575d3d608bb3039e9f3f1bfa5286668c71bb1382834c5135414f103500",
+      "table": "memory_topics"
+    },
     "idx_messages_thread": {
       "ddl": "CREATE INDEX idx_messages_thread ON messages(tenant_id, thread_id, seq);",
       "sha256": "8f996c43ebc4dce9b9210d4f084d7414857535b99a986b07fd366086b44b779c",
@@ -228,6 +243,11 @@
       "ddl": "CREATE INDEX idx_policy_eval ON policy_rules(tenant_id, enabled, priority DESC);",
       "sha256": "dd78334039f500f75c5d57f6e6f99f2c7c032ce06e8695884ff628bd1737751e",
       "table": "policy_rules"
+    },
+    "idx_proactive_events_scope": {
+      "ddl": "CREATE INDEX idx_proactive_events_scope\n  ON proactive_events(tenant_id, user_id, agent_id, created_at DESC);",
+      "sha256": "36bef13941654ebc1f2411fa04e765ef2860ae7d194ce9e4411a2e7bc48b1d31",
+      "table": "proactive_events"
     },
     "idx_reports_ticket": {
       "ddl": "CREATE INDEX idx_reports_ticket ON reports(ticket_id, created_at DESC);",
@@ -533,6 +553,13 @@
       ],
       "sha256": "25a6063e15261ad434e0a1e1483e215fa78f4beb1c53c5bf816c5119e46d79d8"
     },
+    "emotion_diaries": {
+      "ddl": "CREATE TABLE emotion_diaries (\n  id            INTEGER PRIMARY KEY AUTOINCREMENT,\n  tenant_id     TEXT NOT NULL,\n  user_id       TEXT NOT NULL,\n  agent_id      TEXT,\n  mood          TEXT NOT NULL,              -- happy|calm|tired|anxious|excited|sad\n  note          TEXT NOT NULL,\n  created_at    INTEGER NOT NULL\n);",
+      "indexes": [
+        "idx_emotion_diaries_scope"
+      ],
+      "sha256": "95fa7ce4ea4aa5157785b03508e0bcd3c12d8c31b5351424c02368067b9776ad"
+    },
     "evals": {
       "ddl": "CREATE TABLE evals (\n  id            INTEGER PRIMARY KEY AUTOINCREMENT,\n  tenant_id     TEXT NOT NULL,\n  eval_id       TEXT NOT NULL UNIQUE,\n  trigger_id    TEXT NOT NULL,\n  status        TEXT NOT NULL, -- queued|running|decided|failed|unavailable\n  decision_json TEXT,\n  model         TEXT,\n  started_at    INTEGER,\n  finished_at   INTEGER\n);",
       "indexes": [],
@@ -626,6 +653,25 @@
       ],
       "sha256": "5e274a3980f46ea20210ba9e9f913ef6883d965c79958d7650d268a933e4b858"
     },
+    "memory_settings": {
+      "ddl": "CREATE TABLE memory_settings (\n  id                INTEGER PRIMARY KEY AUTOINCREMENT,\n  tenant_id         TEXT NOT NULL,\n  user_id           TEXT NOT NULL,\n  agent_id          TEXT NOT NULL DEFAULT '',\n  enabled           INTEGER NOT NULL DEFAULT 1,\n  capture_mode      TEXT NOT NULL DEFAULT 'turn_end', -- turn_end|idle|interval\n  idle_minutes      INTEGER NOT NULL DEFAULT 15,\n  interval_minutes  INTEGER NOT NULL DEFAULT 60,\n  extractor_model   TEXT NOT NULL DEFAULT '',\n  last_run_at       INTEGER,\n  updated_at        INTEGER NOT NULL,\n  UNIQUE (tenant_id, user_id, agent_id)\n);",
+      "indexes": [],
+      "sha256": "586e61e0e09d7922f1cb3d24112f5fad67cf00bc421c46722911b423fb5f72f5"
+    },
+    "memory_topic_atoms": {
+      "ddl": "CREATE TABLE memory_topic_atoms (\n  topic_id      TEXT NOT NULL,\n  atom_id       TEXT NOT NULL,\n  tenant_id     TEXT NOT NULL,\n  created_at    INTEGER NOT NULL,\n  PRIMARY KEY (topic_id, atom_id)\n);",
+      "indexes": [
+        "idx_memory_topic_atoms_atom"
+      ],
+      "sha256": "0ac1df8f635c55e3988e438c36e8586eb5c1d856f2a4d629225c55f1fc83f0a5"
+    },
+    "memory_topics": {
+      "ddl": "-- 记忆树：主题聚类 + 摘要（原子仍以 memory_atoms 为准）\nCREATE TABLE memory_topics (\n  id            INTEGER PRIMARY KEY AUTOINCREMENT,\n  topic_id      TEXT NOT NULL UNIQUE,\n  tenant_id     TEXT NOT NULL,\n  agent_id      TEXT NOT NULL DEFAULT '',\n  title         TEXT NOT NULL,\n  summary       TEXT NOT NULL DEFAULT '',\n  kind          TEXT NOT NULL DEFAULT 'fact',\n  atom_count    INTEGER NOT NULL DEFAULT 0,\n  confidence    REAL NOT NULL DEFAULT 0,\n  status        TEXT NOT NULL DEFAULT 'active', -- active|archived\n  built_at      INTEGER NOT NULL,\n  created_at    INTEGER NOT NULL,\n  updated_at    INTEGER NOT NULL,\n  UNIQUE (tenant_id, agent_id, title)\n);",
+      "indexes": [
+        "idx_memory_topics_scope"
+      ],
+      "sha256": "7f0fbb566cda87217d1677c92ea8bef25ed4c9e0b007cb2d295f9145b00741a6"
+    },
     "messages": {
       "ddl": "CREATE TABLE messages (\n  id            INTEGER PRIMARY KEY AUTOINCREMENT,\n  tenant_id     TEXT NOT NULL,\n  message_id    TEXT NOT NULL UNIQUE,\n  thread_id     TEXT NOT NULL,\n  turn_id       TEXT,\n  role          TEXT NOT NULL, -- system|user|assistant|tool\n  content       TEXT NOT NULL DEFAULT '',\n  content_json  TEXT,          -- 结构化 blocks（工具卡/引用/文件）\n  status        TEXT NOT NULL DEFAULT 'completed', -- streaming|completed|failed|cancelled\n  seq           INTEGER NOT NULL,\n  created_at    INTEGER NOT NULL,\n  updated_at    INTEGER NOT NULL,\n  deleted_at    INTEGER,\n  UNIQUE (thread_id, seq)\n);",
       "indexes": [
@@ -680,6 +726,18 @@
         "idx_policy_eval"
       ],
       "sha256": "5e50fe0b505cc4ad8bee357313ab3b2933c56d6b1406265930434a952e885286"
+    },
+    "proactive_events": {
+      "ddl": "CREATE TABLE proactive_events (\n  id            INTEGER PRIMARY KEY AUTOINCREMENT,\n  event_id      TEXT NOT NULL UNIQUE,\n  tenant_id     TEXT NOT NULL,\n  user_id       TEXT NOT NULL,\n  agent_id      TEXT NOT NULL DEFAULT '',\n  trigger_kind  TEXT NOT NULL,             -- schedule|idle|emotion|conversation|manual\n  trigger_key   TEXT NOT NULL,\n  status        TEXT NOT NULL,             -- sent|failed\n  thread_id     TEXT,\n  message_id    TEXT,\n  message       TEXT NOT NULL,\n  reason        TEXT,\n  created_at    INTEGER NOT NULL,\n  UNIQUE (tenant_id, user_id, trigger_key)\n);",
+      "indexes": [
+        "idx_proactive_events_scope"
+      ],
+      "sha256": "b39df23b82e7005b0fe65500fbd130772c65d0389f4ea628d7147b7451d20ca8"
+    },
+    "proactive_settings": {
+      "ddl": "-- 主动关怀：按用户/专家配置触发器，事件表记录真正发出的消息\nCREATE TABLE proactive_settings (\n  id                    INTEGER PRIMARY KEY AUTOINCREMENT,\n  tenant_id             TEXT NOT NULL,\n  user_id               TEXT NOT NULL,\n  agent_id              TEXT NOT NULL DEFAULT '',\n  enabled               INTEGER NOT NULL DEFAULT 0,\n  schedule_enabled      INTEGER NOT NULL DEFAULT 1,\n  daily_time            TEXT NOT NULL DEFAULT '09:00',\n  idle_hours            INTEGER NOT NULL DEFAULT 0,\n  emotion_trigger       INTEGER NOT NULL DEFAULT 1,\n  conversation_trigger  INTEGER NOT NULL DEFAULT 1,\n  cooldown_hours        INTEGER NOT NULL DEFAULT 4,\n  last_run_at           INTEGER,\n  updated_at            INTEGER NOT NULL,\n  UNIQUE (tenant_id, user_id, agent_id)\n);",
+      "indexes": [],
+      "sha256": "08edf2e603dd5a927edd53b159d6185405ac5045ec2f637e261400a1301518c7"
     },
     "providers": {
       "ddl": "CREATE TABLE providers (\n  id            INTEGER PRIMARY KEY AUTOINCREMENT,\n  tenant_id     TEXT NOT NULL,\n  provider_id   TEXT NOT NULL UNIQUE,\n  name          TEXT NOT NULL,\n  kind          TEXT NOT NULL,\n  base_url      TEXT,\n  api_key_enc   TEXT,\n  status        TEXT NOT NULL DEFAULT 'unconfigured', -- unconfigured|authorized|error\n  models_json   TEXT,\n  created_at    INTEGER NOT NULL,\n  updated_at    INTEGER NOT NULL,\n  version       INTEGER NOT NULL DEFAULT 1,\n  UNIQUE (tenant_id, name)\n);",

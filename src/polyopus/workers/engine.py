@@ -1882,8 +1882,8 @@ async def run_turn(
 
     _finish(conn, store, tenant_id=tenant_id, thread_id=thread_id,
             turn_id=turn_id, run_id=run_id, status="completed")
-    _harvest_memory(conn, tenant_id=tenant_id, thread_id=thread_id,
-                    turn_id=turn_id)
+    await _harvest_memory(conn, tenant_id=tenant_id, thread_id=thread_id,
+                          turn_id=turn_id)
     return "completed"
 
 
@@ -2189,8 +2189,9 @@ def resume_after_approval(
     _finish(conn, store, tenant_id=tenant_id, thread_id=thread_id,
             turn_id=turn_id, run_id=run_id, status="completed",
             note=f"approval {decision}")
-    _harvest_memory(conn, tenant_id=tenant_id, thread_id=thread_id,
-                    turn_id=turn_id)
+    asyncio.run(_harvest_memory(
+        conn, tenant_id=tenant_id, thread_id=thread_id, turn_id=turn_id,
+    ))
     return "completed"
 
 
@@ -2258,23 +2259,53 @@ def _open_ask_attention(
     )
 
 
-def _harvest_memory(
+async def _harvest_memory(
     conn: sqlite3.Connection, *, tenant_id: str, thread_id: str, turn_id: str
 ) -> None:
-    """docs/13 §4.1 write path, rule-based tier: raw -> candidate -> atom."""
+    """docs/13 §4.1 write path, rule-based tier: raw -> candidate -> atom.
+
+    The account setting decides whether extraction happens now (turn_end) or is
+    deferred to the idle/interval worker. Raw capture still happens at turn end
+    so the worker has something to consume.
+    """
     from polyopus.domains import memory as memory_svc
     from polyopus.domains.memory import api as memory_api
 
     if memory_api.writes_paused(conn, tenant_id, thread_id):
         return
-    memory_svc.capture_raw(conn, tenant_id, thread_id, turn_id)
-    raw = memory_svc.load_raw(conn, tenant_id)
-    candidates = memory_svc.extract_candidates(raw)
-    if not candidates:
+    settings = memory_api.settings_for_thread(conn, tenant_id, thread_id)
+    if not settings.get("enabled"):
         return
-    agent_id = _agent_of(conn, thread_id)
+    memory_svc.capture_raw(conn, tenant_id, thread_id, turn_id)
+    if settings.get("captureMode") != "turn_end":
+        return
+    pending = memory_svc.pending_raw(
+        conn, tenant_id, thread_id=thread_id,
+    )
+    if not pending:
+        return
+    raw_items = [item for _, item in pending]
+    candidates = None
+    model_hint = str(settings.get("extractorModel") or "").strip()
+    if model_hint:
+        from polyopus.domains.memory import extractor as memory_extractor
+
+        candidates = await memory_extractor.extract_with_model(
+            conn, raw_items, model_hint=model_hint, tenant_id=tenant_id,
+        )
+    if candidates is None:
+        candidates = memory_svc.extract_candidates(raw_items)
+    if not candidates:
+        memory_svc.mark_raw_processed(
+            conn, tenant_id, [event_id for event_id, _ in pending],
+        )
+        return
+    agent_id = settings.get("agentId") or _agent_of(conn, thread_id)
     memory_svc.stage_candidates(conn, tenant_id, agent_id, candidates)
     memory_svc.promote(conn, tenant_id, agent_id)
+    memory_svc.mark_raw_processed(
+        conn, tenant_id, [event_id for event_id, _ in pending],
+    )
 
 
 def _record_usage(

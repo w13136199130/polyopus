@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import {
-  Button, Dialog, ErrorState, Loading,
+  Button, Dialog, ErrorState, Loading, Toast,
 } from "@/components/ui";
 import { useCan } from "@/lib/auth/permissions";
 import { ApiError } from "@/lib/api/client";
@@ -28,26 +28,52 @@ const COLORS = [
   "#059669", "#D97706", "#475569", "#DB2777",
 ];
 
+const CATEGORY_ICONS: Record<string, keyof typeof icons> = {
+  general: "spark",
+  engineering: "terminal",
+  design: "edit",
+  data: "chart",
+  research: "book",
+  marketing: "send",
+  product: "package",
+  project: "folder",
+  testing: "checks",
+  security: "shield",
+  finance: "chart",
+  sales: "send",
+  hr: "users",
+  legal: "book",
+  "supply-chain": "package",
+  gis: "monitor",
+  game: "puzzle",
+  "paid-media": "chart",
+  spatial: "cpu",
+  specialized: "spark",
+  support: "chat",
+  ops: "sliders",
+};
+
+const EYE_ICON =
+  "M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"
+  + "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z";
+const DOWNLOAD_ICON = "M12 3v12m0 0 5-5m-5 5-5-5M4 21h16";
+
 type Notice = { message: string; tone: "success" | "error" };
 
 function PanelNotice({ notice }: { notice: Notice | null }) {
   const [visible, setVisible] = useState(notice);
   useEffect(() => {
     setVisible(notice);
-    if (!notice) return;
-    const timer = window.setTimeout(() => setVisible(null), 4000);
-    return () => window.clearTimeout(timer);
   }, [notice]);
   if (!visible) return null;
   return (
-    <p
-      className={`${styles.notice} ${
-        visible.tone === "error" ? styles.noticeError : ""
-      }`}
-      data-testid="subagent-notice"
-    >
-      {visible.message}
-    </p>
+    <span data-testid="subagent-notice">
+      <Toast
+        message={visible.message}
+        tone={visible.tone}
+        onClose={() => setVisible(null)}
+      />
+    </span>
   );
 }
 
@@ -315,6 +341,104 @@ function SubagentEditor({
   );
 }
 
+function SubagentDetail({
+  entry, categoryLabel, installed, canWrite, installing, onClose, onInstall,
+}: {
+  entry: SubagentCatalogEntry;
+  categoryLabel: string;
+  installed: boolean;
+  canWrite: boolean;
+  installing: boolean;
+  onClose: () => void;
+  onInstall: (entry: SubagentCatalogEntry) => void;
+}) {
+  return (
+    <AgentModuleDialog
+      open
+      onOpenChange={(next) => { if (!next) onClose(); }}
+      title="查看子智能体"
+      footer={(
+        <>
+          <span className={styles.editorHint}>
+            {installed ? "已安装到当前专家" : `目录：${categoryLabel}`}
+          </span>
+          <span className={styles.spacer} />
+          <Button
+            variant="secondary"
+            data-testid="subagent-view-close"
+            onClick={onClose}
+          >
+            关闭
+          </Button>
+          {installed ? null : (
+            <Button
+              data-testid="subagent-view-install"
+              className={styles.installButton}
+              loading={installing}
+              disabled={!canWrite}
+              onClick={() => onInstall(entry)}
+            >
+              <svg
+                className={styles.btnIcon}
+                viewBox="0 0 24 24"
+                aria-hidden="true"
+              >
+                <path d={DOWNLOAD_ICON} />
+              </svg>
+              安装
+            </Button>
+          )}
+        </>
+      )}
+    >
+      <div className={styles.detailHead}>
+        <div
+          className={styles.detailAvatar}
+          style={{
+            background: `color-mix(in srgb, ${entry.color} 16%, var(--surface))`,
+          }}
+        >
+          {entry.emoji || entry.name.slice(0, 1)}
+        </div>
+        <div className={styles.detailIdentity}>
+          <b>{entry.name}</b>
+          <span>{categoryLabel}</span>
+        </div>
+      </div>
+      <div className={styles.detailMeta}>
+        <div>
+          <span className={styles.detailLabel}>标识（Slug）</span>
+          <code>{entry.slug}</code>
+        </div>
+        <div>
+          <span className={styles.detailLabel}>来源</span>
+          <span>内置目录</span>
+        </div>
+        <div>
+          <span className={styles.detailLabel}>配色</span>
+          <span className={styles.detailColor}>
+            <i style={{ background: entry.color }} />
+            {entry.color}
+          </span>
+        </div>
+      </div>
+      <section className={styles.detailSection}>
+        <h4>描述</h4>
+        <p>{entry.description}</p>
+      </section>
+      <section className={styles.detailSection}>
+        <h4>指令内容</h4>
+        <pre
+          className={styles.detailInstructions}
+          data-testid="subagent-view-instructions"
+        >
+          {entry.instructions}
+        </pre>
+      </section>
+    </AgentModuleDialog>
+  );
+}
+
 export function SubagentsPanel({ agent }: { agent: AgentRow | null }) {
   const canWrite = useCan("agent:write");
   const query = useSubagents(agent?.agentId ?? null);
@@ -324,6 +448,7 @@ export function SubagentsPanel({ agent }: { agent: AgentRow | null }) {
   const [view, setView] = useState("installed");
   const [search, setSearch] = useState("");
   const [editor, setEditor] = useState<{ row?: SubagentRow } | null>(null);
+  const [viewing, setViewing] = useState<SubagentCatalogEntry | null>(null);
   const [deleting, setDeleting] = useState<SubagentRow | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
 
@@ -407,8 +532,10 @@ export function SubagentsPanel({ agent }: { agent: AgentRow | null }) {
           className={`${styles.tab} ${view === "installed" ? styles.tabOn : ""}`}
           onClick={() => setView("installed")}
         >
+          <svg className={styles.tabIcon} viewBox="0 0 24 24" aria-hidden="true">
+            <path d={icons.checks} />
+          </svg>
           已安装
-          <span className={styles.tabCount}>{installed.length}</span>
         </button>
         <button
           type="button"
@@ -418,6 +545,9 @@ export function SubagentsPanel({ agent }: { agent: AgentRow | null }) {
           className={`${styles.tab} ${view === "all" ? styles.tabOn : ""}`}
           onClick={() => setView("all")}
         >
+          <svg className={styles.tabIcon} viewBox="0 0 24 24" aria-hidden="true">
+            <path d={icons.grid} />
+          </svg>
           全部分类
         </button>
         {categories.map((category) => (
@@ -432,8 +562,11 @@ export function SubagentsPanel({ agent }: { agent: AgentRow | null }) {
             }`}
             onClick={() => setView(category.key)}
           >
+            <svg className={styles.tabIcon} viewBox="0 0 24 24" aria-hidden="true">
+              <path d={icons[CATEGORY_ICONS[category.key] ?? "grid"]} />
+            </svg>
             {category.label}
-            <span className={styles.tabCount}>{category.count}</span>
+            <span className={styles.tabCount}>({category.count})</span>
           </button>
         ))}
       </div>
@@ -462,6 +595,8 @@ export function SubagentsPanel({ agent }: { agent: AgentRow | null }) {
                 key={item.subagentId}
                 className={styles.card}
                 data-testid="subagent-card"
+                data-slug={item.subagentId}
+                style={{ borderTopColor: item.color || "transparent" }}
               >
                 <div
                   className={styles.avatar}
@@ -484,8 +619,7 @@ export function SubagentsPanel({ agent }: { agent: AgentRow | null }) {
                   </div>
                   <p className={styles.cardDesc}>{item.description}</p>
                   <div className={styles.cardFoot}>
-                    <code>{item.subagentId}</code>
-                    <span className={styles.spacer} />
+                    <code title={item.subagentId}>{item.subagentId}</code>
                     <button
                       type="button"
                       className={styles.iconButton}
@@ -537,8 +671,10 @@ export function SubagentsPanel({ agent }: { agent: AgentRow | null }) {
             return (
               <article
                 key={entry.catalogId}
-                className={styles.card}
+                className={`${styles.card} ${styles.catalogCard}`}
                 data-testid="subagent-catalog-card"
+                data-slug={entry.catalogId}
+                style={{ borderTopColor: entry.color }}
               >
                 <div
                   className={styles.avatar}
@@ -554,20 +690,51 @@ export function SubagentsPanel({ agent }: { agent: AgentRow | null }) {
                   </div>
                   <p className={styles.cardDesc}>{entry.description}</p>
                   <div className={styles.cardFoot}>
-                    <code>{entry.slug}</code>
-                    <span className={styles.spacer} />
+                    <code title={entry.slug}>{entry.slug}</code>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className={styles.cardAction}
+                      data-testid={`subagent-view-${entry.catalogId}`}
+                      onClick={() => setViewing(entry)}
+                    >
+                      <svg
+                        className={styles.btnIcon}
+                        viewBox="0 0 24 24"
+                        aria-hidden="true"
+                      >
+                        <path d={EYE_ICON} />
+                      </svg>
+                      查看
+                    </Button>
                     {already ? (
-                      <span className={styles.installedLabel}>已安装</span>
+                      <span className={styles.installedAction}>
+                        <svg
+                          className={styles.btnIcon}
+                          viewBox="0 0 24 24"
+                          aria-hidden="true"
+                        >
+                          <path d={icons.checks} />
+                        </svg>
+                        已安装
+                      </span>
                     ) : (
                       <Button
                         size="sm"
-                        variant="outline"
+                        className={`${styles.installButton} ${styles.cardAction}`}
                         data-testid={`subagent-install-${entry.catalogId}`}
                         loading={install.isPending
                           && install.variables === entry.catalogId}
                         disabled={!canWrite || install.isPending}
                         onClick={() => installEntry(entry)}
                       >
+                        <svg
+                          className={styles.btnIcon}
+                          viewBox="0 0 24 24"
+                          aria-hidden="true"
+                        >
+                          <path d={DOWNLOAD_ICON} />
+                        </svg>
                         安装
                       </Button>
                     )}
@@ -585,6 +752,35 @@ export function SubagentsPanel({ agent }: { agent: AgentRow | null }) {
           row={editor.row}
           onClose={() => setEditor(null)}
           onSaved={(message) => setNotice({ message, tone: "success" })}
+        />
+      ) : null}
+
+      {viewing ? (
+        <SubagentDetail
+          entry={viewing}
+          categoryLabel={categories.find(
+            (item) => item.key === viewing.category,
+          )?.label ?? viewing.category}
+          installed={installedCatalogIds.has(viewing.catalogId)}
+          canWrite={canWrite}
+          installing={install.isPending
+            && install.variables === viewing.catalogId}
+          onClose={() => setViewing(null)}
+          onInstall={(entry) => {
+            install.mutate(entry.catalogId, {
+              onSuccess: () => {
+                setViewing(null);
+                setNotice({
+                  message: `已安装「${entry.name}」`, tone: "success",
+                });
+              },
+              onError: (cause) => setNotice({
+                message: cause instanceof Error
+                  ? `安装失败：${cause.message}` : "安装失败",
+                tone: "error",
+              }),
+            });
+          }}
         />
       ) : null}
 

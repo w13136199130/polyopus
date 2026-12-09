@@ -338,3 +338,46 @@ def install_catalog(
         catalog_id=catalog_id,
         by=by,
     )
+
+
+def ensure_default_subagent(
+    conn: sqlite3.Connection,
+    *,
+    tenant_id: str,
+    agent_id: str,
+    by: str = "system",
+) -> None:
+    """Create the built-in 通用子智能体 once; never resurrect a deleted one."""
+    if conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'subagents'",
+    ).fetchone() is None:
+        return  # pre-0046 schema (migration tests); 0047 backfills instead
+    existing = conn.execute(
+        "SELECT 1 FROM subagents WHERE tenant_id = ? AND agent_id = ?"
+        " AND catalog_id = ?",
+        (tenant_id, agent_id, catalog.DEFAULT_CATALOG_ID),
+    ).fetchone()
+    if existing is not None:
+        return
+    entry = catalog.get_entry(catalog.DEFAULT_CATALOG_ID)
+    if entry is None:
+        return
+    try:
+        create_subagent(
+            conn,
+            tenant_id=tenant_id,
+            agent_id=agent_id,
+            slug=entry["slug"],
+            name=entry["name"],
+            description=entry["description"],
+            instructions=entry["instructions"],
+            emoji=entry["emoji"],
+            color=entry["color"],
+            source="catalog",
+            catalog_id=catalog.DEFAULT_CATALOG_ID,
+            by=by,
+        )
+    except AppError as exc:
+        # A user-created definition already owns the slug: keep it.
+        if exc.code != "CONFLICT":
+            raise

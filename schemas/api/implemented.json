@@ -1,5 +1,5 @@
 {
-  "count": 232,
+  "count": 250,
   "ops": [
     {
       "method": "DELETE",
@@ -64,6 +64,14 @@
     {
       "method": "DELETE",
       "path": "/api/v1/me/api-keys/{api_key_id}"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/memories/emotions/{entry_id}"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/memories/topics/{topic_id}"
     },
     {
       "method": "DELETE",
@@ -311,6 +319,14 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/memories/emotions"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/memories/events"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/memories/export"
     },
     {
@@ -320,6 +336,18 @@
     {
       "method": "GET",
       "path": "/api/v1/memories/search"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/memories/settings"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/memories/summary"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/memories/topics"
     },
     {
       "method": "GET",
@@ -340,6 +368,14 @@
     {
       "method": "GET",
       "path": "/api/v1/plugins"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/proactive/events"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/proactive/settings"
     },
     {
       "method": "GET",
@@ -515,6 +551,10 @@
     },
     {
       "method": "PATCH",
+      "path": "/api/v1/memories/topics/{topic_id}"
+    },
+    {
+      "method": "PATCH",
       "path": "/api/v1/memories/{memory_id}"
     },
     {
@@ -588,6 +628,14 @@
     {
       "method": "POST",
       "path": "/api/v1/agents"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/agents/{agent_id}/config/copy"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/agents/{agent_id}/config/reset"
     },
     {
       "method": "POST",
@@ -747,7 +795,19 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/memories/emotions"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/memories/pause"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/memories/topics/rebuild"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/memories/{memory_id}/resolve"
     },
     {
       "method": "POST",
@@ -764,6 +824,10 @@
     {
       "method": "POST",
       "path": "/api/v1/plugins/{plugin_id}/install"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/proactive/run"
     },
     {
       "method": "POST",
@@ -916,6 +980,14 @@
     {
       "method": "PUT",
       "path": "/api/v1/auth/me/personality"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/memories/settings"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/proactive/settings"
     },
     {
       "method": "PUT",

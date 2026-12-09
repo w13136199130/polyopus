@@ -1,10 +1,12 @@
 /** 个性化：页头右上角模块切换 + 对应面板（对齐 Octop 交互）。 */
 
+import { useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { Button } from "@/components/ui";
 import { useAgents } from "@/features/agents/api";
 import { PageShell } from "@/layouts/PageShell";
 import icons, { type IconName } from "@/layouts/icons";
+import { AgentConfigDrawer } from "./AgentConfigDrawer";
 import { MemoryPanel } from "./MemoryPanel";
 import { ProfileFilesPanel } from "./ProfileFilesPanel";
 import {
@@ -44,6 +46,7 @@ const TITLES: Record<Tab, string> = {
 
 export function PersonalizationPage() {
   const [params, setParams] = useSearchParams();
+  const [configOpen, setConfigOpen] = useState(false);
   const agentsQuery = useAgents();
   const agents = agentsQuery.data?.items ?? [];
   const expertParam = params.get("agent");
@@ -130,6 +133,16 @@ export function PersonalizationPage() {
             >
               ＋
             </Link>
+            <span className={styles.spacer} />
+            <Button
+              size="sm"
+              variant="outline"
+              data-testid="personalization-config"
+              disabled={!selectedAgent}
+              onClick={() => setConfigOpen(true)}
+            >
+              配置操作
+            </Button>
           </div>
         ) : null}
         {tab === "skills" ? (
@@ -150,23 +163,7 @@ export function PersonalizationPage() {
           </div>
         ) : null}
         {tab === "memory" ? (
-          <>
-            <div className={styles.filesLink}>
-              <span>
-                记忆按当前专家隔离；暂停写入仍是账号级设置。
-                USER.md / MEMORY.md 是只读视图。
-              </span>
-              <Button
-                size="sm"
-                variant="outline"
-                data-testid="personalization-files-link"
-                onClick={() => go("files")}
-              >
-                查看文件视图
-              </Button>
-            </div>
-            <MemoryPanel agentId={selectedAgent?.agentId} />
-          </>
+          <MemoryPanel agentId={selectedAgent?.agentId} />
         ) : null}
         {tab === "files" ? (
           <>
@@ -185,6 +182,12 @@ export function PersonalizationPage() {
           </>
         ) : null}
         {tab === "channels" ? <ChannelsPanel agent={selectedAgent} /> : null}
+        <AgentConfigDrawer
+          open={configOpen}
+          agent={selectedAgent}
+          agents={agents}
+          onClose={() => setConfigOpen(false)}
+        />
       </div>
     </PageShell>
   );

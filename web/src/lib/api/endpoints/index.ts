@@ -40,11 +40,19 @@ import type {
   MessageListResponse,
   MemoryAtom,
   MemoryAtomListResponse,
+  MemoryEvent,
   MemoryExport,
   MemoryPauseState,
   MemorySearchResult,
+  MemorySettings,
+  MemorySummary,
+  MemoryTopic,
+  MemoryTopicListResponse,
+  EmotionEntry,
   ModelListResponse,
   NotificationListResponse,
+  ProactiveEvent,
+  ProactiveSettings,
   NotificationRow,
   PluginRow,
   PostTurnResponse,
@@ -867,6 +875,28 @@ export const agents = {
       `/agents/${encodeURIComponent(agentId)}/test`,
       { method: "POST", body: JSON.stringify({ message }) },
     )),
+  copyConfig: op("POST", "/agents/{agent_id}/config/copy", (
+    agentId: string, sourceAgentId: string, modules: string[],
+  ) => apiFetch<{
+    sourceAgentId: string;
+    targetAgentId: string;
+    modules: string[];
+    copied: Record<string, number>;
+    skipped: Record<string, number>;
+    warnings: string[];
+  }>(
+    `/agents/${encodeURIComponent(agentId)}/config/copy`,
+    {
+      method: "POST",
+      body: JSON.stringify({ sourceAgentId, modules }),
+    },
+  )),
+  resetConfig: op("POST", "/agents/{agent_id}/config/reset", (
+    agentId: string, module: string,
+  ) => apiFetch<{ agentId: string; module: string; cleared: number }>(
+    `/agents/${encodeURIComponent(agentId)}/config/reset`,
+    { method: "POST", body: JSON.stringify({ module }) },
+  )),
   subagents: op("GET", "/agents/{agent_id}/subagents", (agentId: string) =>
     apiFetch<{ items: SubagentRow[] }>(
       `/agents/${encodeURIComponent(agentId)}/subagents`,
@@ -1358,6 +1388,88 @@ export const memories = {
     if (agentId) query.set("agentId", agentId);
     return apiFetch<MemorySearchResult>(`/memories/search?${query.toString()}`);
   }),
+  summary: op("GET", "/memories/summary", (agentId?: string) => {
+    const query = new URLSearchParams();
+    if (agentId) query.set("agentId", agentId);
+    const suffix = query.toString();
+    return apiFetch<MemorySummary>(
+      `/memories/summary${suffix ? `?${suffix}` : ""}`,
+    );
+  }),
+  topics: op("GET", "/memories/topics", (agentId?: string) => {
+    const query = new URLSearchParams();
+    if (agentId) query.set("agentId", agentId);
+    const suffix = query.toString();
+    return apiFetch<MemoryTopicListResponse>(
+      `/memories/topics${suffix ? `?${suffix}` : ""}`,
+    );
+  }),
+  rebuildTopics: op("POST", "/memories/topics/rebuild", (agentId?: string) =>
+    apiFetch<MemoryTopicListResponse>("/memories/topics/rebuild", {
+      method: "POST", body: JSON.stringify({ agentId }),
+    })),
+  updateTopic: op("PATCH", "/memories/topics/{topic_id}", (
+    topicId: string, body: { title?: string; summary?: string },
+  ) => apiFetch<MemoryTopic>(
+    `/memories/topics/${encodeURIComponent(topicId)}`,
+    { method: "PATCH", body: JSON.stringify(body) },
+  )),
+  removeTopic: op("DELETE", "/memories/topics/{topic_id}", (topicId: string) =>
+    apiFetch<{ ok: boolean; topicId: string }>(
+      `/memories/topics/${encodeURIComponent(topicId)}`,
+      { method: "DELETE" },
+    )),
+  events: op("GET", "/memories/events", (agentId?: string) => {
+    const query = new URLSearchParams();
+    if (agentId) query.set("agentId", agentId);
+    const suffix = query.toString();
+    return apiFetch<{ items: MemoryEvent[] }>(
+      `/memories/events${suffix ? `?${suffix}` : ""}`,
+    );
+  }),
+  settings: op("GET", "/memories/settings", (agentId?: string) => {
+    const query = new URLSearchParams();
+    if (agentId) query.set("agentId", agentId);
+    const suffix = query.toString();
+    return apiFetch<MemorySettings>(
+      `/memories/settings${suffix ? `?${suffix}` : ""}`,
+    );
+  }),
+  setSettings: op("PUT", "/memories/settings", (body: {
+    enabled: boolean;
+    captureMode: "turn_end" | "idle" | "interval";
+    idleMinutes: number;
+    intervalMinutes: number;
+    extractorModel?: string;
+    agentId?: string;
+  }) => apiFetch<MemorySettings>("/memories/settings", {
+    method: "PUT", body: JSON.stringify(body),
+  })),
+  resolve: op("POST", "/memories/{memory_id}/resolve", (
+    memoryId: string, keep: "new" | "old",
+  ) => apiFetch<MemoryAtom>(
+    `/memories/${encodeURIComponent(memoryId)}/resolve`,
+    { method: "POST", body: JSON.stringify({ keep }) },
+  )),
+  emotions: op("GET", "/memories/emotions", (agentId?: string) => {
+    const query = new URLSearchParams();
+    if (agentId) query.set("agentId", agentId);
+    const suffix = query.toString();
+    return apiFetch<{ items: EmotionEntry[] }>(
+      `/memories/emotions${suffix ? `?${suffix}` : ""}`,
+    );
+  }),
+  createEmotion: op("POST", "/memories/emotions", (body: {
+    mood: string; note: string; agentId?: string;
+  }) => apiFetch<EmotionEntry>("/memories/emotions", {
+    method: "POST", body: JSON.stringify(body),
+  })),
+  removeEmotion: op("DELETE", "/memories/emotions/{entry_id}", (
+    entryId: string,
+  ) => apiFetch<{ ok: boolean; entryId: string }>(
+    `/memories/emotions/${encodeURIComponent(entryId)}`,
+    { method: "DELETE" },
+  )),
   export: op("GET", "/memories/export", (format: "jsonl" | "json" = "json") =>
     apiFetch<MemoryExport>(`/memories/export?format=${format}`)),
   getPause: op("GET", "/memories/pause", () =>
@@ -1380,6 +1492,42 @@ export const memories = {
     )),
 };
 
+export const proactive = {
+  settings: op("GET", "/proactive/settings", (agentId?: string) => {
+    const query = new URLSearchParams();
+    if (agentId) query.set("agentId", agentId);
+    const suffix = query.toString();
+    return apiFetch<ProactiveSettings>(
+      `/proactive/settings${suffix ? `?${suffix}` : ""}`,
+    );
+  }),
+  setSettings: op("PUT", "/proactive/settings", (body: {
+    enabled: boolean;
+    scheduleEnabled: boolean;
+    dailyTime: string;
+    idleHours: number;
+    emotionTrigger: boolean;
+    conversationTrigger: boolean;
+    cooldownHours: number;
+    agentId?: string;
+  }) => apiFetch<ProactiveSettings>("/proactive/settings", {
+    method: "PUT", body: JSON.stringify(body),
+  })),
+  events: op("GET", "/proactive/events", (
+    agentId?: string, limit = 50,
+  ) => {
+    const query = new URLSearchParams({ limit: String(limit) });
+    if (agentId) query.set("agentId", agentId);
+    return apiFetch<{ items: ProactiveEvent[] }>(
+      `/proactive/events?${query.toString()}`,
+    );
+  }),
+  run: op("POST", "/proactive/run", (agentId?: string) =>
+    apiFetch<ProactiveEvent>("/proactive/run", {
+      method: "POST", body: JSON.stringify({ agentId }),
+    })),
+};
+
 export const storageApi = {
   options: op("GET", "/storage/backends", () =>
     apiFetch<{ items: StorageOptionRow[] }>("/storage/backends")),
@@ -1388,7 +1536,8 @@ export const storageApi = {
 export const ENDPOINT_GROUPS = [
   auth, threads, attentions, sources, channels, cronJobs, tickets, usage,
   users, roles, invites, notifications, agents, teams, tools, knowledge,
-  connectors, plugins, settings, adminOps, models, workspace, memories, skills,
+  connectors, plugins, settings, adminOps, models, workspace, memories, proactive,
+  skills,
   skillMarket, expertMarket, subagentCatalog,
   adminModels, adminStorage, adminSecurity, adminOverview, storageApi,
 ];

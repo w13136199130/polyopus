@@ -23,10 +23,16 @@ type MenuKey =
   | "kb"
   | "connector"
   | "subagent"
+  | "expert"
+  | "skills"
   | "approval"
   | "mention"
   | "slash"
   | null;
+
+const TOOL_MENUS = new Set<MenuKey>([
+  "model", "mode", "kb", "connector", "subagent", "expert", "skills", "approval",
+]);
 
 interface Attachment {
   name: string;
@@ -307,7 +313,20 @@ export function Composer({
 
   const files = flattenFiles(mentionFiles);
   const modelText = modelValue || modelLabel || "默认模型";
+  const modeText = mode === "ask" ? "Ask" : mode === "plan" ? "Plan" : "Act";
   const busy = disabled;
+
+  const toolRows: Array<[MenuKey, string, string, string]> = [
+    ["mode", "✦", "对话模式", modeText],
+    ["model", "⚙", "模型", modelText],
+    ["connector", "⇄", "连接器", connectorIds.length ? `${connectorIds.length} 个` : "关"],
+    ["kb", "◇", "知识库", kbIds.length ? `${kbIds.length} 个` : "关"],
+    ["skills", "✧", "技能", "按专家"],
+    ["expert", "◉", "专家", `${experts.length} 位`],
+    ["subagent", "◈", "子智能体", subagentIds.length ? `${subagentIds.length} 个` : "关"],
+    ["approval", "✓", "审批策略", approvalPolicy === "auto" ? "全允许" : "每次"],
+  ];
+  const showToolMenu = menu === "plus" || TOOL_MENUS.has(menu);
 
   const hasUsage = Boolean(usage && (usage.input > 0 || usage.output > 0));
 
@@ -380,30 +399,49 @@ export function Composer({
 
       <div className={styles.composer}>
         {menu ? (
-          <div className={styles.popover} role="dialog" aria-label="输入选项">
-            {menu === "plus" ? (
-              <div className={styles.plusGrid}>
-                {[
-                  ["附件", "＋", () => fileInput.current?.click()],
-                  ["知识库", "◇", () => setMenu("kb")],
-                  ["连接器", "⇄", () => setMenu("connector")],
-                  ["子智能体", "◈", () => setMenu("subagent")],
-                  ["模型", "✦", () => setMenu("model")],
-                ].map(([label, icon, action]) => (
-                  <button
-                    key={label as string}
-                    type="button"
-                    className={styles.plusItem}
-                    onClick={() => {
-                      (action as () => void)();
-                    }}
-                  >
-                    <span aria-hidden="true">{icon as string}</span>
-                    {label as string}
-                  </button>
-                ))}
-              </div>
-            ) : null}
+          <div
+            className={`${styles.popover} ${
+              showToolMenu ? styles.toolPopover : ""
+            }`}
+            role="dialog"
+            aria-label="输入选项"
+          >
+            {showToolMenu ? (
+              <div className={styles.toolShell}>
+                <div className={styles.toolNav}>
+                  <div className={styles.menuTitle}>更多工具</div>
+                  {toolRows.map(([key, icon, label, value]) => {
+                    const testId = key === "connector"
+                      ? "composer-connectors"
+                      : key === "subagent"
+                        ? "composer-subagents"
+                        : `composer-${key}`;
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        className={`${styles.toolRow} ${
+                          menu === key ? styles.toolRowOn : ""
+                        }`}
+                        data-testid={testId}
+                        onClick={() => setMenu(key)}
+                      >
+                        <span className={styles.toolRowIcon} aria-hidden="true">
+                          {icon}
+                        </span>
+                        <span className={styles.toolRowLabel}>{label}</span>
+                        <span className={styles.toolRowMeta}>{value}</span>
+                        <span className={styles.toolRowChev} aria-hidden="true">›</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className={styles.toolDetail}>
+                  {menu === "plus" ? (
+                    <p className={styles.toolHint}>
+                      选择左侧工具，配置本会话的模式、模型或上下文。
+                    </p>
+                  ) : null}
 
             {menu === "mode" ? (
               <div className={styles.menuList}>
@@ -465,6 +503,9 @@ export function Composer({
                     恢复默认模型
                   </button>
                 ) : null}
+                <a className={styles.menuClear} href="/admin?tab=models">
+                  管理模型
+                </a>
               </div>
             ) : null}
 
@@ -500,6 +541,7 @@ export function Composer({
                 <p className={styles.menuHint}>
                   启用的库会在每轮对话前检索，并把命中的片段作为依据交给模型。
                 </p>
+                <a className={styles.menuClear} href="/knowledge">管理知识库</a>
               </div>
             ) : null}
 
@@ -530,6 +572,7 @@ export function Composer({
                 <p className={styles.menuHint}>
                   选择会记录在本会话；连接器工具的执行委派在 v1.1 接入。
                 </p>
+                <a className={styles.menuClear} href="/connections">管理连接器</a>
               </div>
             ) : null}
 
@@ -565,6 +608,53 @@ export function Composer({
                 <p className={styles.menuHint}>
                   选中的子智能体可读取工作区文件；写文件需要审批，不能再次委派。
                 </p>
+                <a
+                  className={styles.menuClear}
+                  href="/personalization?tab=subagents"
+                >
+                  管理子智能体
+                </a>
+              </div>
+            ) : null}
+
+            {menu === "expert" ? (
+              <div className={styles.menuList}>
+                <div className={styles.menuTitle}>专家</div>
+                {experts.length === 0 ? (
+                  <p className={styles.menuEmpty}>
+                    暂无可用专家；先在「专家」页创建或发布。
+                  </p>
+                ) : (
+                  experts.map((agent) => (
+                    <button
+                      key={agent.agentId}
+                      type="button"
+                      className={styles.menuItem}
+                      data-testid="composer-expert-option"
+                      onClick={() => {
+                        insert(`@${agent.name} `);
+                        setMenu(null);
+                      }}
+                    >
+                      <span>◉ {agent.name}</span>
+                      <span className={styles.menuMeta}>插入提及</span>
+                    </button>
+                  ))
+                )}
+                <a className={styles.menuClear} href="/agents">管理专家</a>
+              </div>
+            ) : null}
+
+            {menu === "skills" ? (
+              <div className={styles.menuList}>
+                <div className={styles.menuTitle}>技能</div>
+                <p className={styles.menuHint}>
+                  技能由专家装配，不能在单个会话里单独启停。
+                  到「个性化 → 技能」调整后，新消息立即使用新装配。
+                </p>
+                <a className={styles.menuClear} href="/personalization?tab=skills">
+                  打开技能设置
+                </a>
               </div>
             ) : null}
 
@@ -596,6 +686,9 @@ export function Composer({
                 <p className={styles.menuHint}>
                   全允许不会绕过策略拒绝（critical、未授权插件、禁用工具）。
                 </p>
+              </div>
+            ) : null}
+                </div>
               </div>
             ) : null}
 
@@ -681,7 +774,7 @@ export function Composer({
         <textarea
           ref={ref}
           className={styles.input}
-          rows={2}
+          rows={1}
           placeholder={streaming ? "回复生成中；Enter 加入队列…" : "回复，或输入 / 命令、@ 文件…"}
           value={value}
           onChange={onChange}
@@ -694,100 +787,54 @@ export function Composer({
           <button
             type="button"
             className={styles.iconBtn}
-            title="添加：附件、知识库、连接器、子智能体、模型"
-            aria-label="添加上下文"
+            title="更多工具：对话模式、模型、连接器、知识库、技能、专家、子智能体、审批"
+            aria-label="更多工具"
             data-testid="composer-plus"
-            onClick={() => setMenu(menu === "plus" ? null : "plus")}
+            onClick={() => setMenu(
+              menu && (menu === "plus" || TOOL_MENUS.has(menu)) ? null : "plus",
+            )}
           >
-            ＋
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M3 3h7v7H3zM14 3h7v7h-7zM14 14h7v7h-7zM3 14h7v7H3z" />
+            </svg>
           </button>
           <button
             type="button"
-            className={`${styles.chip} ${mode === "act" ? styles.chipOn : ""}`}
-            title="运行模式"
-            data-testid="composer-mode"
-            onClick={() => setMenu(menu === "mode" ? null : "mode")}
+            className={styles.iconBtn}
+            title="添加附件（≤10MB；文本内联，其他上传到工作区）"
+            aria-label="添加附件"
+            data-testid="composer-attach"
+            onClick={() => fileInput.current?.click()}
           >
-            {mode === "ask" ? "? Ask" : mode === "plan" ? "◇ Plan" : "✦ Act"}
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 5v14M5 12h14" />
+            </svg>
           </button>
           <button
             type="button"
-            className={styles.chip}
-            data-testid="composer-model"
-            onClick={() => setMenu(menu === "model" ? null : "model")}
-            title="选择本会话模型"
+            className={styles.iconBtn}
+            title="提及专家、知识库或文件"
+            aria-label="提及"
+            onClick={() => {
+              setMenu(menu === "mention" ? null : "mention");
+              if (value.endsWith("@")) setValue(value.slice(0, -1));
+            }}
           >
-            {modelText} <span className={styles.chev}>⌄</span>
+            @
           </button>
           <button
             type="button"
-            className={styles.chip}
-            data-testid="composer-kb"
-            onClick={() => setMenu(menu === "kb" ? null : "kb")}
-            title="选择知识库"
+            className={styles.iconBtn}
+            title="命令"
+            aria-label="命令"
+            onClick={() => setMenu(menu === "slash" ? null : "slash")}
           >
-            知识库 · {kbIds.length || "关"}
-          </button>
-          <button
-            type="button"
-            className={styles.chip}
-            data-testid="composer-connectors"
-            onClick={() => setMenu(menu === "connector" ? null : "connector")}
-            title="选择连接器"
-          >
-            连接器 · {connectorIds.length}
-          </button>
-          <button
-            type="button"
-            className={styles.chip}
-            data-testid="composer-subagents"
-            onClick={() => setMenu(menu === "subagent" ? null : "subagent")}
-            title="选择子智能体"
-          >
-            子智能体 · {subagentIds.length}
-          </button>
-          <button
-            type="button"
-            className={styles.chip}
-            data-testid="composer-approval"
-            onClick={() => setMenu(menu === "approval" ? null : "approval")}
-            title="工具审批策略"
-          >
-            审批 · {approvalPolicy === "auto" ? "全允许" : "每次"}
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M4 17l6-6-6-6M12 19h8" />
+            </svg>
           </button>
 
           <div className={styles.right}>
-            <button
-              type="button"
-              className={styles.iconBtn}
-              title="添加附件（≤10MB；文本内联，其他上传到工作区）"
-              aria-label="添加附件"
-              data-testid="composer-attach"
-              onClick={() => fileInput.current?.click()}
-            >
-              📎
-            </button>
-            <button
-              type="button"
-              className={styles.iconBtn}
-              title="提及专家、知识库或文件"
-              aria-label="提及"
-              onClick={() => {
-                setMenu(menu === "mention" ? null : "mention");
-                if (value.endsWith("@")) setValue(value.slice(0, -1));
-              }}
-            >
-              @
-            </button>
-            <button
-              type="button"
-              className={styles.iconBtn}
-              title="命令"
-              aria-label="命令"
-              onClick={() => setMenu(menu === "slash" ? null : "slash")}
-            >
-              /
-            </button>
             {streaming ? (
               <button
                 type="button"

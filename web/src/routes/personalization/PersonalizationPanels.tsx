@@ -3,12 +3,14 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import {
-  Button, Empty, ErrorState, Loading, StatusTag, Switch,
+  Button, Chip, Dialog, Empty, ErrorState, Loading, StatusTag, Switch, Toast,
+  type ToastTone,
 } from "@/components/ui";
 import {
   useAgentChannels, useSetAgentChannels,
 } from "@/features/channels/api";
-import { usePlugins } from "@/features/plugins/api";
+import { usePlugins, useTogglePlugin } from "@/features/plugins/api";
+import { useCan } from "@/lib/auth/permissions";
 import {
   useAgentTools, useSetAgentTools, useTools,
 } from "@/features/tools/api";
@@ -16,21 +18,11 @@ import type {
   AgentRow, AgentToolBinding,
 } from "@/lib/api/wire";
 import styles from "./PersonalizationPage.module.css";
+import toolStyles from "./ToolsPluginsPanel.module.css";
 
 interface PanelProps {
   agent: AgentRow | null;
 }
-
-const TOOL_LABELS: Record<string, string> = {
-  "fs.list": "列出目录",
-  "fs.read": "读取文件",
-  "fs.write": "写入文件",
-  "fs.edit": "编辑文件",
-  "fs.glob": "查找文件",
-  "fs.grep": "搜索内容",
-  "time.now": "当前时间",
-  "demo.sleep": "演示等待",
-};
 
 function NoExpert() {
   return (
@@ -55,11 +47,75 @@ function PanelState({
   return null;
 }
 
+const TOOL_CATEGORY_ORDER = [
+  "文件与终端", "规划与子智能体", "用户交互", "网页与浏览器",
+  "媒体生成", "记忆", "定时任务", "系统", "插件工具", "其他",
+];
+
+const TOOL_META: Record<string, { label: string; icon: string; category: string }> = {
+  "fs.list": { label: "列出目录", icon: "📂", category: "文件与终端" },
+  "fs.read": { label: "读取文件", icon: "📄", category: "文件与终端" },
+  "fs.write": { label: "写入文件", icon: "✏️", category: "文件与终端" },
+  "fs.edit": { label: "编辑文件", icon: "📝", category: "文件与终端" },
+  "fs.glob": { label: "查找文件", icon: "🔍", category: "文件与终端" },
+  "fs.grep": { label: "搜索内容", icon: "🔎", category: "文件与终端" },
+  "time.now": { label: "当前时间", icon: "🕒", category: "系统" },
+  "demo.sleep": { label: "演示等待", icon: "⏱️", category: "系统" },
+  "subagent": { label: "子智能体任务", icon: "👥", category: "规划与子智能体" },
+};
+
+const RISK_LABELS: Record<string, string> = {
+  low: "低风险",
+  medium: "中风险",
+  high: "高风险",
+  critical: "严重",
+};
+
+const SOURCE_LABELS: Record<string, string> = {
+  builtin: "内置",
+  plugin: "插件",
+  mcp: "MCP",
+};
+
+function sourceLabel(source: string): string {
+  return SOURCE_LABELS[source] ?? source;
+}
+
+function metaOfTool(toolKey: string, source: string) {
+  const known = TOOL_META[toolKey];
+  return known ?? {
+    label: toolKey,
+    icon: source === "builtin" ? "🔧" : "🧩",
+    category: source === "builtin" ? "其他" : "插件工具",
+  };
+}
+
+function categoryRank(name: string): number {
+  const index = TOOL_CATEGORY_ORDER.indexOf(name);
+  return index < 0 ? TOOL_CATEGORY_ORDER.length : index;
+}
+
 export function ToolsPanel({ agent }: PanelProps) {
   const query = useAgentTools(agent?.agentId ?? null);
   const catalogQuery = useTools();
   const save = useSetAgentTools(agent?.agentId ?? "");
   const [draft, setDraft] = useState<AgentToolBinding[]>([]);
+  const [saving, setSaving] = useState(false);
+  const [notice, setNotice] = useState<{
+    message: string;
+    tone: ToastTone;
+  } | null>(null);
+  const [search, setSearch] = useState("");
+  const [filter, setFilter] = useState<"all" | "enabled" | "disabled">("all");
+  const [viewing, setViewing] = useState<{
+    toolKey: string;
+    label: string;
+    description: string;
+    risk: string;
+    source: string;
+    scopes: string[];
+    schema: Record<string, unknown>;
+  } | null>(null);
 
   useEffect(() => {
     if (query.data?.items) setDraft(query.data.items);
@@ -70,21 +126,124 @@ export function ToolsPanel({ agent }: PanelProps) {
   const catalog = new Map(
     (catalogQuery.data?.items ?? []).map((item) => [item.toolKey, item]),
   );
-  const rows = [...draft].sort((left, right) => (
-    left.toolKey.localeCompare(right.toolKey)
+  const rows = draft.map((binding) => {
+    const meta = catalog.get(binding.toolKey);
+    const display = metaOfTool(binding.toolKey, meta?.source ?? "builtin");
+    return {
+      ...binding,
+      ...display,
+      description: meta?.description ?? "",
+      risk: meta?.risk ?? "low",
+      source: meta?.source ?? "builtin",
+      scopes: meta?.scopes ?? [],
+      schema: meta?.inputSchema ?? {},
+      enabledGlobal: meta?.enabledGlobal ?? true,
+      sideEffects: meta?.sideEffects ?? false,
+      idempotent: meta?.idempotent ?? true,
+    };
+  }).sort((left, right) => (
+    categoryRank(left.category) - categoryRank(right.category)
+    || left.label.localeCompare(right.label)
+    || left.toolKey.localeCompare(right.toolKey)
   ));
+  const needle = search.trim().toLowerCase();
+  const visible = rows.filter((row) => {
+    if (filter === "enabled" && !row.enabled) return false;
+    if (filter === "disabled" && row.enabled) return false;
+    if (!needle) return true;
+    return `${row.label} ${row.toolKey} ${row.description} ${row.category}`
+      .toLowerCase().includes(needle);
+  });
+  const groups = new Map<string, typeof visible>();
+  for (const row of visible) {
+    groups.set(row.category, [...(groups.get(row.category) ?? []), row]);
+  }
+  const groupEntries = [...groups.entries()].sort(
+    ([left], [right]) => categoryRank(left) - categoryRank(right),
+  );
+  const enabledCount = rows.filter((row) => row.enabled).length;
+  const editable = rows.filter((row) => row.enabledGlobal);
 
-  async function saveTools() {
-    if (!agent) return;
-    await save.mutateAsync(
-      draft.map((item) => ({ toolKey: item.toolKey, enabled: item.enabled })),
-    );
+  const busy = saving || save.isPending;
+
+  async function persistTools(next: AgentToolBinding[], message: string) {
+    const previous = draft;
+    setDraft(next);
+    setSaving(true);
+    try {
+      await save.mutateAsync(
+        next.map((item) => ({ toolKey: item.toolKey, enabled: item.enabled })),
+      );
+      setNotice({ message, tone: "success" });
+    } catch (cause) {
+      setDraft(previous);
+      setNotice({
+        message: cause instanceof Error ? `保存失败：${cause.message}` : "保存失败",
+        tone: "error",
+      });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function toggleTool(toolKey: string, label: string, enabled: boolean) {
+    const next = draft.map((row) => (
+      row.toolKey === toolKey ? { ...row, enabled } : row
+    ));
+    void persistTools(next, `${label}已${enabled ? "启用" : "停用"}`);
+  }
+
+  function setAll(enabled: boolean) {
+    const keys = new Set(editable.map((row) => row.toolKey));
+    const next = draft.map((row) => (
+      keys.has(row.toolKey) ? { ...row, enabled } : row
+    ));
+    void persistTools(next, enabled ? "已全部启用" : "已全部停用");
   }
 
   return (
-    <div className={styles.panel}>
-      <div className={styles.panelNote}>
-        这些开关只影响「{agent.name}」；全局注册状态由实例管理员维护。
+    <div className={toolStyles.panel}>
+      <div className={toolStyles.toolbar}>
+        <input
+          className={toolStyles.search}
+          type="search"
+          aria-label="搜索工具"
+          placeholder="搜索工具名称、key 或说明"
+          data-testid="tools-search"
+          value={search}
+          onChange={(event) => setSearch(event.target.value)}
+        />
+        <div className={toolStyles.chips}>
+          {(["all", "enabled", "disabled"] as const).map((key) => (
+            <Chip key={key} active={filter === key} onClick={() => setFilter(key)}>
+              {key === "all" ? "全部" : key === "enabled" ? "已启用" : "未启用"}
+            </Chip>
+          ))}
+        </div>
+        <span className={toolStyles.spacer} />
+        <span className={toolStyles.meta}>
+          已启用 {enabledCount} / {rows.length}
+        </span>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={busy}
+          onClick={() => setAll(true)}
+        >
+          全部启用
+        </Button>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={busy}
+          onClick={() => setAll(false)}
+        >
+          全部停用
+        </Button>
+      </div>
+
+      <div className={toolStyles.meta}>
+        这些开关只影响「{agent.name}」，切换后立即保存；实例管理员未启用的工具不可编辑。
       </div>
       <PanelState
         loading={query.isLoading || catalogQuery.isLoading}
@@ -93,45 +252,134 @@ export function ToolsPanel({ agent }: PanelProps) {
       />
       {!query.isLoading && !query.isError ? (
         <>
-          {rows.length === 0 ? <Empty title="没有可配置的工具" /> : (
-            <div className={styles.cards}>
-              {rows.map((tool) => {
-                const meta = catalog.get(tool.toolKey);
-                return (
-                  <article key={tool.toolKey} className={styles.miniCard}>
-                    <div className={styles.miniHead}>
-                      <b>{TOOL_LABELS[tool.toolKey] ?? tool.toolKey}</b>
-                      <span className={styles.miniMeta}>{tool.toolKey}</span>
-                      <span className={styles.spacer} />
-                      <Switch
-                        testId="personalization-agent-tool"
-                        label={`启用 ${tool.toolKey}`}
-                        checked={tool.enabled}
-                        onChange={(next) => setDraft((current) => current.map(
-                          (row) => row.toolKey === tool.toolKey
-                            ? { ...row, enabled: next } : row,
-                        ))}
-                      />
-                    </div>
-                    <p className={styles.miniDesc}>
-                      {meta?.description || "暂无说明"}
-                    </p>
-                  </article>
-                );
-              })}
+          {visible.length === 0 ? (
+            <Empty
+              title="没有匹配的工具"
+              hint="换个关键词、状态或分类试试。"
+            />
+          ) : (
+            <div className={toolStyles.panel}>
+              {groupEntries.map(([category, items]) => (
+                <section key={category} className={toolStyles.group}>
+                  <div className={toolStyles.groupHead}>
+                    <b>{category}</b>
+                    <span className={toolStyles.groupCount}>{items.length}</span>
+                  </div>
+                  <div className={toolStyles.grid}>
+                    {items.map((tool) => (
+                      <article
+                        key={tool.toolKey}
+                        className={toolStyles.card}
+                        data-testid="personalization-tool-card"
+                      >
+                        <div className={toolStyles.cardHead}>
+                          <span className={toolStyles.icon}>{tool.icon}</span>
+                          <span className={toolStyles.identity}>
+                            <b>{tool.label}</b>
+                            <code>{tool.toolKey}</code>
+                          </span>
+                          <span className={toolStyles.spacer} />
+                          <Switch
+                            testId="personalization-agent-tool"
+                            label={`启用 ${tool.toolKey}`}
+                            checked={tool.enabled}
+                            disabled={!tool.enabledGlobal || busy}
+                            onChange={(next) => toggleTool(
+                              tool.toolKey, tool.label, next,
+                            )}
+                          />
+                        </div>
+                        <p className={toolStyles.cardDesc}>
+                          {tool.description || "暂无说明"}
+                        </p>
+                        <div className={toolStyles.tags}>
+                          <span className={`${toolStyles.tag} ${
+                            tool.risk === "low" ? toolStyles.riskLow
+                              : tool.risk === "medium" ? toolStyles.riskMedium
+                                : toolStyles.riskHigh
+                          }`}>
+                            {RISK_LABELS[tool.risk] ?? tool.risk}
+                          </span>
+                          {tool.sideEffects ? (
+                            <span className={toolStyles.tag}>有副作用</span>
+                          ) : null}
+                          {!tool.enabledGlobal ? (
+                            <span className={`${toolStyles.tag} ${toolStyles.blocked}`}>
+                              实例未启用
+                            </span>
+                          ) : null}
+                        </div>
+                        <div className={toolStyles.cardFoot}>
+                          <code>{sourceLabel(tool.source)}</code>
+                          <span className={toolStyles.spacer} />
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => setViewing({
+                              toolKey: tool.toolKey,
+                              label: tool.label,
+                              description: tool.description,
+                              risk: tool.risk,
+                              source: tool.source,
+                              scopes: tool.scopes,
+                              schema: tool.schema,
+                            })}
+                          >
+                            查看
+                          </Button>
+                        </div>
+                      </article>
+                    ))}
+                  </div>
+                </section>
+              ))}
             </div>
           )}
-          <div className={styles.rowActions}>
-            <Button
-              data-testid="personalization-tools-save"
-              loading={save.isPending}
-              onClick={() => void saveTools()}
-            >
-              保存工具设置
-            </Button>
-          </div>
         </>
       ) : null}
+
+      <Dialog
+        open={viewing !== null}
+        onOpenChange={(open) => { if (!open) setViewing(null); }}
+        title={viewing ? viewing.label : "工具详情"}
+        width={560}
+        align="top"
+        footer={(
+          <Button variant="secondary" data-testid="tool-detail-close" onClick={() => setViewing(null)}>关闭</Button>
+        )}
+      >
+        {viewing ? (
+          <div className={toolStyles.detail}>
+            <div className={toolStyles.detailRow}>
+              <b>{viewing.toolKey}</b>
+              <span>{RISK_LABELS[viewing.risk] ?? viewing.risk}</span>
+              <span>来源 {sourceLabel(viewing.source)}</span>
+            </div>
+            <p className={styles.miniDesc}>
+              {viewing.description || "暂无说明"}
+            </p>
+            <div className={toolStyles.detailRow}>
+              <b>Scopes</b>
+              {viewing.scopes.length
+                ? viewing.scopes.map((scope) => (
+                  <span key={scope} className={toolStyles.tag}>{scope}</span>
+                ))
+                : <span>无</span>}
+            </div>
+            <div>
+              <div className={toolStyles.detailRow}><b>输入参数</b></div>
+              <pre className={toolStyles.schema}>
+                {JSON.stringify(viewing.schema ?? {}, null, 2)}
+              </pre>
+            </div>
+          </div>
+        ) : null}
+      </Dialog>
+      <Toast
+        message={notice?.message ?? null}
+        tone={notice?.tone}
+        onClose={() => setNotice(null)}
+      />
     </div>
   );
 }
@@ -140,7 +388,15 @@ export function PluginsPanel({ agent }: PanelProps) {
   const pluginsQuery = usePlugins();
   const toolsQuery = useAgentTools(agent?.agentId ?? null);
   const save = useSetAgentTools(agent?.agentId ?? "");
+  const togglePlugin = useTogglePlugin();
+  const canManagePlugins = useCan("extension:write");
   const [draft, setDraft] = useState<AgentToolBinding[]>([]);
+  const [search, setSearch] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [notice, setNotice] = useState<{
+    message: string;
+    tone: ToastTone;
+  } | null>(null);
 
   useEffect(() => {
     if (toolsQuery.data?.items) setDraft(toolsQuery.data.items);
@@ -148,7 +404,14 @@ export function PluginsPanel({ agent }: PanelProps) {
 
   if (!agent) return <NoExpert />;
 
-  const plugins = pluginsQuery.data?.items ?? [];
+  const needle = search.trim().toLowerCase();
+  const plugins = (pluginsQuery.data?.items ?? []).filter((plugin) => {
+    if (!needle) return true;
+    return `${plugin.name} ${plugin.pluginId} ${plugin.tools.join(" ")}`
+      .toLowerCase().includes(needle);
+  });
+
+  const busy = saving || save.isPending;
 
   function pluginEnabled(plugin: { tools: string[] }): boolean {
     if (plugin.tools.length === 0) return false;
@@ -157,27 +420,83 @@ export function PluginsPanel({ agent }: PanelProps) {
     ));
   }
 
-  function togglePluginTools(pluginId: string, next: boolean) {
-    const plugin = plugins.find((item) => item.pluginId === pluginId);
-    if (!plugin) return;
-    setDraft((current) => current.map((row) => (
+  async function persistPlugins(
+    next: AgentToolBinding[], message: string,
+  ) {
+    const previous = draft;
+    setDraft(next);
+    setSaving(true);
+    try {
+      await save.mutateAsync(
+        next.map((item) => ({ toolKey: item.toolKey, enabled: item.enabled })),
+      );
+      setNotice({ message, tone: "success" });
+    } catch (cause) {
+      setDraft(previous);
+      setNotice({
+        message: cause instanceof Error ? `保存失败：${cause.message}` : "保存失败",
+        tone: "error",
+      });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function togglePluginTools(
+    plugin: { pluginId: string; name: string; tools: string[] },
+    next: boolean,
+  ) {
+    const nextDraft = draft.map((row) => (
       plugin.tools.includes(row.toolKey)
         ? { ...row, enabled: next }
         : row
-    )));
+    ));
+    void persistPlugins(
+      nextDraft,
+      `${plugin.name} 已${next ? "对本专家启用" : "停用"}`,
+    );
   }
 
-  async function savePlugins() {
-    if (!agent) return;
-    await save.mutateAsync(
-      draft.map((item) => ({ toolKey: item.toolKey, enabled: item.enabled })),
+  function enableInstance(plugin: { pluginId: string; name: string }) {
+    togglePlugin.mutate(
+      { pluginId: plugin.pluginId, enabled: true },
+      {
+        onSuccess: () => setNotice({
+          message: `已启用实例插件 ${plugin.name}，现在可以按专家开关`,
+          tone: "success",
+        }),
+        onError: (cause) => setNotice({
+          message: cause instanceof Error
+            ? `启用实例失败：${cause.message}` : "启用实例失败",
+          tone: "error",
+        }),
+      },
     );
   }
 
   return (
-    <div className={styles.panel}>
-      <div className={styles.panelNote}>
-        插件本身由实例安装；这里控制「{agent.name}」能否调用插件注册的工具。
+    <div className={toolStyles.panel}>
+      <div className={toolStyles.toolbar}>
+        <input
+          className={toolStyles.search}
+          type="search"
+          aria-label="搜索插件"
+          placeholder="搜索插件名称、ID 或工具"
+          data-testid="plugins-search"
+          value={search}
+          onChange={(event) => setSearch(event.target.value)}
+        />
+        <span className={toolStyles.spacer} />
+        <span className={toolStyles.meta}>
+          {pluginsQuery.data?.items.length ?? 0} 个实例插件
+        </span>
+        <Link to="/admin?tab=plugins">
+          <Button size="sm" variant="outline">打开插件管理</Button>
+        </Link>
+      </div>
+      <div className={toolStyles.meta}>
+        插件本身由实例安装；这里控制「{agent.name}」能否调用插件注册的工具，卡片开关切换后立即保存。
+        实例停用或没有注册工具的插件不可开启。
       </div>
       <PanelState
         loading={pluginsQuery.isLoading || toolsQuery.isLoading}
@@ -186,47 +505,88 @@ export function PluginsPanel({ agent }: PanelProps) {
       />
       {!pluginsQuery.isLoading && !pluginsQuery.isError ? (
         <>
-          {plugins.length === 0 ? <Empty title="还没有安装插件" /> : (
-            <div className={styles.cards}>
+          {plugins.length === 0 ? (
+            <Empty
+              title={needle ? "没有匹配的插件" : "还没有安装插件"}
+              hint={needle ? "换个关键词试试。" : "到管理台「插件管理」安装后即可配置。"}
+              action={needle ? undefined : {
+                label: "打开插件管理",
+                onClick: () => { window.location.href = "/admin?tab=plugins"; },
+              }}
+            />
+          ) : (
+            <div className={toolStyles.pluginsGrid}>
               {plugins.map((plugin) => {
-                const enabled = pluginEnabled(plugin);
+                const blocked = plugin.status !== "enabled"
+                  || plugin.tools.length === 0;
+                const enabled = !blocked && pluginEnabled(plugin);
                 return (
-                  <article key={plugin.pluginId} className={styles.miniCard}>
-                    <div className={styles.miniHead}>
-                      <b>{plugin.name}</b>
-                      <StatusTag tone={plugin.status === "enabled" ? "green" : "neutral"}>
-                        {plugin.status === "enabled" ? "实例启用" : "实例停用"}
-                      </StatusTag>
-                      <span className={styles.spacer} />
+                  <article
+                    key={plugin.pluginId}
+                    className={toolStyles.pluginCard}
+                    data-testid="personalization-plugin-card"
+                  >
+                    <div className={toolStyles.pluginHead}>
+                      <span className={toolStyles.icon}>🧩</span>
+                      <span className={toolStyles.pluginIdentity}>
+                        <b>{plugin.name}</b>
+                        <span className={toolStyles.pluginMeta}>
+                          <span>v{plugin.version}</span>
+                          <StatusTag tone={plugin.status === "enabled"
+                            ? "green" : "neutral"}>
+                            {plugin.status === "enabled" ? "实例启用" : "实例停用"}
+                          </StatusTag>
+                          {plugin.signed ? <span>已签名</span> : null}
+                        </span>
+                      </span>
                       <Switch
                         testId="personalization-plugin-toggle"
                         label={`${enabled ? "停用" : "启用"} ${plugin.name} 的插件工具`}
                         checked={enabled}
-                        disabled={plugin.status !== "enabled" || plugin.tools.length === 0}
-                        onChange={(next) => togglePluginTools(plugin.pluginId, next)}
+                        disabled={blocked || busy}
+                        onChange={(next) => togglePluginTools(plugin, next)}
                       />
                     </div>
-                    <p className={styles.miniDesc}>
+                    <p className={toolStyles.meta}>
                       {plugin.tools.length
-                        ? `工具：${plugin.tools.join("、")}`
+                        ? `${plugin.tools.length} 个工具`
                         : "未注册工具"}
                     </p>
+                    <div className={toolStyles.toolChips}>
+                      {plugin.tools.map((tool) => (
+                        <span key={tool} className={toolStyles.toolChip}>{tool}</span>
+                      ))}
+                    </div>
+                    <div className={toolStyles.pluginFoot}>
+                      <code>{plugin.pluginId}</code>
+                      <span className={toolStyles.spacer} />
+                      {plugin.status !== "enabled" && canManagePlugins ? (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          data-testid={`plugin-enable-instance-${plugin.pluginId}`}
+                          loading={togglePlugin.isPending}
+                          onClick={() => enableInstance(plugin)}
+                        >
+                          启用实例
+                        </Button>
+                      ) : null}
+                      {plugin.permissions.length ? (
+                        <span>权限 {plugin.permissions.length} 项</span>
+                      ) : null}
+                    </div>
                   </article>
                 );
               })}
             </div>
           )}
-          <div className={styles.rowActions}>
-            <Button
-              data-testid="personalization-plugins-save"
-              loading={save.isPending}
-              onClick={() => void savePlugins()}
-            >
-              保存插件工具
-            </Button>
-          </div>
         </>
       ) : null}
+      <Toast
+        message={notice?.message ?? null}
+        tone={notice?.tone}
+        onClose={() => setNotice(null)}
+      />
     </div>
   );
 }

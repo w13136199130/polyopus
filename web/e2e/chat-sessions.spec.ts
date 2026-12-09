@@ -18,6 +18,11 @@ async function newThread(page: import("@playwright/test").Page) {
   return new URL(page.url()).searchParams.get("threadId")!;
 }
 
+async function openTools(page: import("@playwright/test").Page) {
+  await page.getByTestId("composer-plus").click();
+  await expect(page.getByRole("dialog", { name: "输入选项" })).toBeVisible();
+}
+
 test("chat: rail groups conversations by expert and creates with the selection", async ({ page }) => {
   await login(page);
   const stamp = Date.now();
@@ -134,20 +139,21 @@ test("chat: composer KB/approval/attachment/@// menus work and persist", async (
 
   const threadId = await newThread(page);
 
-  // knowledge base chip -> checkbox -> count, persists across reload
+  // knowledge base -> checkbox -> count, persists across reload
+  await openTools(page);
   await page.getByTestId("composer-kb").click();
   const popover = page.getByRole("dialog", { name: "输入选项" });
   await expect(popover).toBeVisible();
   await popover.getByRole("checkbox").first().click();
-  await expect(page.getByTestId("composer-kb")).toContainText("知识库 · 1");
+  await expect(page.getByTestId("composer-kb")).toContainText("1 个");
   await page.getByTestId("chat-header").click(); // close popover
 
   // approval policy -> 全允许 (engine upgrades ask only; deny still wins)
+  await openTools(page);
   await page.getByTestId("composer-approval").click();
   await page.getByRole("dialog", { name: "输入选项" })
     .getByRole("button", { name: /本会话全允许/ })
     .click();
-  await expect(page.getByTestId("composer-approval")).toContainText("全允许");
   // the assertion above is optimistic; wait for the PATCH before reload
   await expect
     .poll(async () => {
@@ -159,8 +165,10 @@ test("chat: composer KB/approval/attachment/@// menus work and persist", async (
     .toBe("auto");
 
   await page.reload();
-  await expect(page.getByTestId("composer-kb")).toContainText("知识库 · 1");
+  await openTools(page);
+  await expect(page.getByTestId("composer-kb")).toContainText("1 个");
   await expect(page.getByTestId("composer-approval")).toContainText("全允许");
+  await page.keyboard.press("Escape");
 
   // attachment: text file becomes a removable chip, content joins the turn
   await page.getByTestId("composer-file").setInputFiles({
@@ -214,7 +222,9 @@ test("chat: composer KB/approval/attachment/@// menus work and persist", async (
   await page.getByRole("dialog", { name: "输入选项" })
     .getByRole("button", { name: /\/plan/ })
     .click();
+  await openTools(page);
   await expect(page.getByTestId("composer-mode")).toContainText("Plan");
+  await page.keyboard.press("Escape");
 });
 
 test("chat: Dock opens files/trace/terminal and persists its state", async ({ page }) => {
@@ -377,6 +387,7 @@ test("chat: knowledge citations appear on the answer", async ({ page }) => {
   await page.reload();
   await page.waitForURL("**/chat");
   await newThread(page);
+  await openTools(page);
   await page.getByTestId("composer-kb").click();
   await page.getByRole("dialog", { name: "输入选项" })
     .getByRole("checkbox").first().click();

@@ -444,7 +444,7 @@
 | GET/POST | `/agents/{id}/subagents` | 专家子智能体列表 / 新建（slug、名称、描述、Emoji、配色、指令） |
 | PATCH/DELETE | `/agents/{id}/subagents/{subagent_id}` | 编辑 / 删除子智能体定义 |
 | POST | `/agents/{id}/subagents/install` | 从内置目录安装到该专家（`catalogId`，重复安装幂等） |
-| GET | `/subagent-catalog?q=&category=` | 子智能体目录：分类计数 + 条目（内置精选） |
+| GET | `/subagent-catalog?q=&category=` | 子智能体目录：22 类、70 条（Octop MIT 精选 49 + 自建 21），分类计数 + 搜索 |
 | GET/PUT | `/agents/{id}/channels` | 专家通道绑定（一个通道只路由到一个专家） |
 | GET | `/workspace/docs?scope=` | 只读语义文档投影：AGENTS（专家配置）/ USER（账号）/ MEMORY（active 记忆）/ BOOTSTRAP、PROACTIVE（未接入空态） |
 | GET | `/workspace/tree?scope=` | 作用域目录树；`user` 或 `agent:<id>` |
@@ -464,6 +464,8 @@
 | GET | `/agents/{id}/versions/{version}` | 版本快照 |
 | POST | `/agents/{id}/rollback` | 回滚到草稿 |
 | POST | `/agents/{id}/test` | 试运行 |
+| POST | `/agents/{id}/config/copy` | 从另一专家复制模块配置（技能/子智能体/工具/插件/MBTI/通道/记忆设置） |
+| POST | `/agents/{id}/config/reset` | 重置单个模块为默认（`module`） |
 
 ### 3.5 连接器 / 扩展
 
@@ -557,6 +559,19 @@
 | GET | `/memories` | 列表，`kind/status/source/cursor` |
 | POST | `/memories` | 显式写入（白名单来源） |
 | GET | `/memories/search` | 检索，`q/limit` |
+| GET | `/memories/summary` | 记忆概览：状态/类型计数、近 7 天增长、最近更新（`agentId` 可选） |
+| GET | `/memories/events` | 记忆整理记录（采纳/忽略/删除等事件，`agentId` 可选） |
+| GET/POST | `/memories/emotions` | 情绪日记列表 / 新增（`mood/note/agentId`） |
+| DELETE | `/memories/emotions/{entryId}` | 删除情绪日记 |
+| GET/PUT | `/memories/settings` | 记忆提取设置（启用、回合结束/空闲/间隔、分钟数、提取模型；空=规则提取） |
+| GET | `/memories/topics` | 记忆树主题列表（按专家聚合生效记忆，含摘要与原子） |
+| POST | `/memories/topics/rebuild` | 按最新生效记忆重建主题聚类（`agentId` 可选） |
+| PATCH | `/memories/topics/{topicId}` | 修改主题标题/摘要 |
+| DELETE | `/memories/topics/{topicId}` | 删除主题分组，原子记忆保留 |
+| GET/PUT | `/proactive/settings` | 主动关怀设置：启停、每日时间、空闲小时、情绪/对话触发、发送间隔 |
+| GET | `/proactive/events` | 主动关怀发送记录（含失败原因与会话链接） |
+| POST | `/proactive/run` | 手动发送一条主动关怀（`agentId` 可选） |
+| POST | `/memories/{memoryId}/resolve` | 解决冲突：`keep=new|old` |
 | GET | `/memories/export` | 导出 JSONL/JSON |
 | GET | `/memories/pause` | 读取暂停写入状态 |
 | POST | `/memories/pause` | 暂停/恢复写入，`{paused,until}` |

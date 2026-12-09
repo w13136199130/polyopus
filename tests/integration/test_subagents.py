@@ -295,19 +295,23 @@ def test_installed_subagents_inherit_into_new_thread(tmp_path: Path) -> None:
         instructions="你负责只读调查。", model="child-model",
     )
 
-    rows = subagents.list_subagents(
-        conn, tenant_id="default", agent_id=parent_id,
-    )
-    assert [row["subagentId"] for row in rows] == [child_id]
-    assert rows[0]["model"] == "child-model"
-    assert subagents.list_subagents(
+    rows = {
+        row["subagentId"]: row for row in subagents.list_subagents(
+            conn, tenant_id="default", agent_id=parent_id,
+        )
+    }
+    assert set(rows) == {child_id, "general-purpose"}
+    assert rows[child_id]["model"] == "child-model"
+    assert [row["subagentId"] for row in subagents.list_subagents(
         conn, tenant_id="default", agent_id=other_id,
-    ) == []
+    )] == ["general-purpose"]
 
     inherited = conversations.create_thread(
         conn, tenant_id="default", owner_id="u", agent_id=parent_id,
     )
-    assert inherited.settings["subagentIds"] == [child_id]
+    assert set(inherited.settings["subagentIds"]) == {
+        child_id, "general-purpose",
+    }
 
     explicit = conversations.create_thread(
         conn, tenant_id="default", owner_id="u", agent_id=parent_id,

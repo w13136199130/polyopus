@@ -1,0 +1,314 @@
+/** 记忆设置：Octop 式分区列表，沿用 PolyOpus 主题色。 */
+
+import { useEffect, useState } from "react";
+import { Button, Switch } from "@/components/ui";
+import type { MemorySettings } from "@/lib/api/wire";
+import {
+  useMemoryExport,
+  useMemoryPause,
+  useMemorySettings,
+  useSetMemoryPause,
+  useSetMemorySettings,
+} from "@/features/memory/api";
+import { useModels } from "@/features/chat/api";
+import icons from "@/layouts/icons";
+import styles from "./MemoryPanel.module.css";
+
+const DEFAULTS: MemorySettings = {
+  enabled: true,
+  captureMode: "turn_end",
+  idleMinutes: 15,
+  intervalMinutes: 60,
+  extractorModel: "",
+  lastRunAt: null,
+};
+
+export function MemorySettingsTab({
+  agentId, onNotice, onError,
+}: {
+  agentId?: string;
+  onNotice: (message: string) => void;
+  onError: (message: string) => void;
+}) {
+  const settingsQuery = useMemorySettings(agentId);
+  const saveSettings = useSetMemorySettings(agentId);
+  const pauseQuery = useMemoryPause();
+  const setPause = useSetMemoryPause();
+  const exportMemory = useMemoryExport();
+  const modelsQuery = useModels();
+  const [draft, setDraft] = useState<MemorySettings>(DEFAULTS);
+
+  useEffect(() => {
+    if (settingsQuery.data) setDraft(settingsQuery.data);
+  }, [settingsQuery.data]);
+
+  const paused = pauseQuery.data?.paused ?? false;
+  const extractorModels = (modelsQuery.data?.items ?? []).filter(
+    (model) => model.configured,
+  );
+
+  function save() {
+    saveSettings.mutate(
+      {
+        enabled: draft.enabled,
+        captureMode: draft.captureMode,
+        idleMinutes: draft.idleMinutes,
+        intervalMinutes: draft.intervalMinutes,
+        extractorModel: draft.extractorModel,
+      },
+      {
+        onSuccess: () => onNotice("已保存记忆提取设置"),
+        onError: (err) => onError(
+          err instanceof Error ? err.message : "保存失败",
+        ),
+      },
+    );
+  }
+
+  return (
+    <div className={styles.settings}>
+      <header className={styles.settingsHeader}>
+        <span className={styles.settingsHeaderIcon}>
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d={icons.database} />
+          </svg>
+        </span>
+        <div>
+          <h2>记忆设置</h2>
+          <p>控制当前专家是否使用记忆，以及对话内容何时被整理成长记忆。</p>
+        </div>
+      </header>
+
+      <section className={styles.settingsList}>
+        <div className={styles.settingsRow}>
+          <span className={styles.rowIcon}>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d={icons.database} />
+            </svg>
+          </span>
+          <div className={styles.rowBody}>
+            <h3>存储记忆</h3>
+            <p>允许专家读取已有记忆，并从新对话中持续积累记忆。</p>
+          </div>
+          <div className={styles.rowControl}>
+            <span className={draft.enabled ? styles.stateOn : styles.stateOff}>
+              {draft.enabled ? "已开启" : "已关闭"}
+            </span>
+            <Switch
+              checked={draft.enabled}
+              label="启用记忆"
+              testId="memory-extract-enabled"
+              onChange={(next) => setDraft((current) => ({
+                ...current, enabled: next,
+              }))}
+            />
+          </div>
+        </div>
+
+        <div className={styles.rowDivider} />
+
+        <div className={styles.settingsRow}>
+          <span className={styles.rowIcon}>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d={icons.spark} />
+            </svg>
+          </span>
+          <div className={styles.rowBody}>
+            <h3>记忆提取时机</h3>
+            <p>选择何时把对话记忆整理为可召回的长期记忆。</p>
+            <div className={styles.radioGroup}>
+              {[
+                ["turn_end", "回合结束立即提炼", "每次回复完成后立即整理，最及时。"],
+                ["idle", "对话空闲后提炼", "等对话安静一段时间再提炼，记忆质量最好。"],
+                ["interval", "固定间隔提炼", "每隔固定时间批量提炼，可能整理到进行中的对话。"],
+              ].map(([value, title, hint]) => (
+                <label
+                  key={value}
+                  className={`${styles.radioOption} ${
+                    draft.captureMode === value ? styles.radioOn : ""
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="memory-capture-mode"
+                    value={value}
+                    data-testid={`memory-capture-${value}`}
+                    checked={draft.captureMode === value}
+                    onChange={() => setDraft((current) => ({
+                      ...current,
+                      captureMode: value as MemorySettings["captureMode"],
+                    }))}
+                  />
+                  <span className={styles.radioText}>
+                    <b>
+                      {title}
+                      {value === "idle" ? (
+                        <em className={styles.recommendTag}>推荐</em>
+                      ) : null}
+                    </b>
+                    <small>{hint}</small>
+                    {value === "idle" && draft.captureMode === "idle" ? (
+                      <span className={styles.inlineNumber}>
+                        对话空闲
+                        <input
+                          type="number"
+                          min={0}
+                          max={1440}
+                          data-testid="memory-idle-minutes"
+                          value={draft.idleMinutes}
+                          onChange={(event) => setDraft((current) => ({
+                            ...current,
+                            idleMinutes: Number(event.target.value) || 0,
+                          }))}
+                        />
+                        分钟后提炼
+                      </span>
+                    ) : null}
+                    {value === "interval" && draft.captureMode === "interval" ? (
+                      <span className={styles.inlineNumber}>
+                        每
+                        <input
+                          type="number"
+                          min={1}
+                          max={10080}
+                          data-testid="memory-interval-minutes"
+                          value={draft.intervalMinutes}
+                          onChange={(event) => setDraft((current) => ({
+                            ...current,
+                            intervalMinutes: Number(event.target.value) || 1,
+                          }))}
+                        />
+                        分钟提炼一次
+                      </span>
+                    ) : null}
+                  </span>
+                </label>
+              ))}
+            </div>
+            <div className={styles.infoBanner}>
+              空闲时间只决定何时开始提炼；请求超时或临时服务错误会按设置重试，
+              模型不可用时自动回退规则提取，不会阻塞对话。
+            </div>
+          </div>
+        </div>
+
+        <div className={styles.rowDivider} />
+
+        <div className={styles.settingsRow}>
+          <span className={styles.rowIcon}>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d={icons.cpu} />
+            </svg>
+          </span>
+          <div className={styles.rowBody}>
+            <h3>记忆提取模型</h3>
+            <p>选择规则提取或一个已配置模型；模型失败会自动回退规则。</p>
+            <select
+              className={styles.settingsSelect}
+              data-testid="memory-extractor-model"
+              value={draft.extractorModel}
+              onChange={(event) => setDraft((current) => ({
+                ...current, extractorModel: event.target.value,
+              }))}
+            >
+              <option value="">规则提取（不使用模型）</option>
+              {extractorModels.map((model) => (
+                <option key={model.modelId} value={model.name}>
+                  {model.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        <div className={styles.rowDivider} />
+
+        <div className={styles.settingsRow}>
+          <span className={styles.rowIcon}>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d={icons.sliders} />
+            </svg>
+          </span>
+          <div className={styles.rowBody}>
+            <h3>记忆高级设置</h3>
+            <p>账号级暂停、导出与作用范围。</p>
+            <div className={styles.advanced}>
+              <div className={styles.settingRow}>
+                <span className={styles.pauseLabel}>暂停写入（账号级）</span>
+                <Switch
+                  checked={paused}
+                  disabled={pauseQuery.isLoading || setPause.isPending}
+                  label="暂停记忆写入"
+                  testId="memory-pause"
+                  onChange={(next) =>
+                    setPause.mutate({ paused: next }, {
+                      onSuccess: () => onNotice(
+                        next ? "已暂停记忆写入" : "已恢复记忆写入",
+                      ),
+                      onError: (err) => onError(
+                        err instanceof Error ? err.message : "状态更新失败",
+                      ),
+                    })}
+                />
+                <span className={styles.cardHint}>
+                  {paused ? "当前已暂停写入。" : "当前会按规则写入记忆。"}
+                </span>
+              </div>
+              <div className={styles.settingRow}>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  loading={exportMemory.isPending}
+                  onClick={() => exportMemory.mutate("json", {
+                    onSuccess: (data) => {
+                      const blob = new Blob(
+                        [JSON.stringify(data, null, 2)],
+                        { type: "application/json;charset=utf-8" },
+                      );
+                      const url = URL.createObjectURL(blob);
+                      const anchor = document.createElement("a");
+                      anchor.href = url;
+                      anchor.download = "polyopus-memories.json";
+                      anchor.click();
+                      URL.revokeObjectURL(url);
+                    },
+                    onError: (err) => onError(
+                      err instanceof Error ? err.message : "导出失败",
+                    ),
+                  })}
+                >
+                  导出 JSON
+                </Button>
+              </div>
+              <p className={styles.scopeNote}>
+                {agentId
+                  ? "当前查看的是所选专家的记忆；专家记忆包含该专家自己的条目和账号级（*）条目。"
+                  : "当前查看的是账号级记忆，未按专家过滤。"}
+                暂停写入仍是账号级设置；MEMORY.md / USER.md 为只读投影。
+              </p>
+              <span className={styles.cardHint}>
+                最近一次后台提取：
+                {settingsQuery.data?.lastRunAt
+                  ? new Date(settingsQuery.data.lastRunAt).toLocaleString("zh-CN")
+                  : "尚未运行"}
+              </span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <footer className={styles.settingsFooter}>
+        <span className={styles.cardHint}>
+          保存后新会话生效；当前对话不会被删除。
+        </span>
+        <Button
+          data-testid="memory-settings-save"
+          loading={saveSettings.isPending}
+          onClick={save}
+        >
+          保存
+        </Button>
+      </footer>
+    </div>
+  );
+}

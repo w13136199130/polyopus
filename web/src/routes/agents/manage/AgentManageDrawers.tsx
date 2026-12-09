@@ -123,6 +123,7 @@ function ToolsPanel({ agent, onClose, onNotice, onError }: PanelProps) {
   const save = useSetAgentTools(agent.agentId);
   const [draft, setDraft] = useState<AgentToolBinding[]>([]);
   const [tab, setTab] = useState<ToolTab>("builtin");
+  const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     if (toolsQuery.data?.items) setDraft(toolsQuery.data.items);
@@ -168,15 +169,30 @@ function ToolsPanel({ agent, onClose, onNotice, onError }: PanelProps) {
     return rank(left) - rank(right);
   });
 
-  async function saveTools() {
+  const busy = saving || save.isPending;
+
+  async function persistTools(next: AgentToolBinding[], message: string) {
+    const previous = draft;
+    setDraft(next);
+    setSaving(true);
     try {
       await save.mutateAsync(
-        draft.map((item) => ({ toolKey: item.toolKey, enabled: item.enabled })),
+        next.map((item) => ({ toolKey: item.toolKey, enabled: item.enabled })),
       );
-      onNotice("已保存工具设置");
+      onNotice(message);
     } catch (err) {
+      setDraft(previous);
       onError(err instanceof Error ? err.message : "保存失败");
+    } finally {
+      setSaving(false);
     }
+  }
+
+  function toggleTool(item: { toolKey: string; label: string }, next: boolean) {
+    const rows = draft.map((row) => (
+      row.toolKey === item.toolKey ? { ...row, enabled: next } : row
+    ));
+    void persistTools(rows, `${item.label}已${next ? "启用" : "停用"}`);
   }
 
   return (
@@ -186,16 +202,9 @@ function ToolsPanel({ agent, onClose, onNotice, onError }: PanelProps) {
       title="工具"
       footer={(
         <>
-          <span className={styles.muted}>关闭后模型无法调用对应工具</span>
+          <span className={styles.muted}>开关切换后立即保存</span>
           <span className={styles.spacer} />
-          <Button
-            data-testid="agent-save-tools"
-            disabled={!canWrite}
-            loading={save.isPending}
-            onClick={() => void saveTools()}
-          >
-            保存工具设置
-          </Button>
+          <Button variant="secondary" onClick={onClose}>关闭</Button>
         </>
       )}
     >
@@ -255,12 +264,8 @@ function ToolsPanel({ agent, onClose, onNotice, onError }: PanelProps) {
                       testId="agent-tool-toggle"
                       label={`启用 ${item.label}`}
                       checked={item.enabled}
-                      disabled={!canWrite}
-                      onChange={(next) => setDraft((current) => current.map((row) => (
-                        row.toolKey === item.toolKey
-                          ? { ...row, enabled: next }
-                          : row
-                      )))}
+                      disabled={!canWrite || busy}
+                      onChange={(next) => toggleTool(item, next)}
                     />
                   </div>
                   <p className={styles.moduleCardDesc}>

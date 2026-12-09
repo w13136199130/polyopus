@@ -955,6 +955,22 @@ export interface MemoryAtomListResponse {
   nextCursor?: string | null;
 }
 
+/** Rebuildable topic cluster over active atoms (memory tree). */
+export interface MemoryTopic {
+  topicId: string;
+  title: string;
+  summary: string;
+  kind: MemoryKind;
+  atomCount: number;
+  confidence: number;
+  builtAt: string;
+  atoms: MemoryAtom[];
+}
+
+export interface MemoryTopicListResponse {
+  items: MemoryTopic[];
+}
+
 export interface MemoryHit {
   atom: MemoryAtom;
   score: number;
@@ -965,10 +981,72 @@ export interface MemorySearchResult {
   items: MemoryHit[];
 }
 
+export interface MemorySummary {
+  total: number;
+  active: number;
+  pending: number;
+  retired: number;
+  byKind: Record<string, number>;
+  activeByKind: Record<string, number>;
+  growth: Array<{ date: string; count: number }>;
+  newLast7Days: number;
+  recent: MemoryAtom[];
+}
+
+export interface MemoryEvent {
+  eventId: string;
+  atomId: string;
+  kind: string;
+  atomKind: string;
+  text: string;
+  agentId?: string | null;
+  payload: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface EmotionEntry {
+  entryId: string;
+  mood: string;
+  note: string;
+  agentId?: string | null;
+  createdAt: string;
+}
+
+export interface MemorySettings {
+  enabled: boolean;
+  captureMode: "turn_end" | "idle" | "interval";
+  idleMinutes: number;
+  intervalMinutes: number;
+  extractorModel: string;
+  lastRunAt?: string | null;
+}
+
 export interface MemoryPauseState {
   paused: boolean;
   until?: string | null;
   updatedAt: string;
+}
+
+export interface ProactiveSettings {
+  enabled: boolean;
+  scheduleEnabled: boolean;
+  dailyTime: string;
+  idleHours: number;
+  emotionTrigger: boolean;
+  conversationTrigger: boolean;
+  cooldownHours: number;
+  lastRunAt?: string | null;
+}
+
+export interface ProactiveEvent {
+  eventId: string;
+  trigger: "schedule" | "idle" | "emotion" | "conversation" | "manual";
+  status: "sent" | "failed";
+  threadId: string | null;
+  messageId: string | null;
+  message: string;
+  reason: string | null;
+  createdAt: string;
 }
 
 export interface MemoryExport {

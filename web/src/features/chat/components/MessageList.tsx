@@ -9,6 +9,7 @@ import { MarkdownView } from "@/components/markdown/MarkdownView";
 import { workspaceDownloadUrl } from "@/lib/api/endpoints";
 import icons, { type IconName } from "@/layouts/icons";
 import { formatAnswers, parseAskContent, type AskQuestion } from "../ask-format";
+import { followUpPrompts } from "./nextPrompts";
 import styles from "./MessageList.module.css";
 
 interface Props {
@@ -756,6 +757,20 @@ export function MessageList({
   const showFollowUps =
     !snapshot.turnId || snapshot.status === "finished" || snapshot.status === "idle";
   const hasAssistant = bubbles.some((bubble) => bubble.role === "assistant");
+  const lastTrace = last?.turnId ? traceFor(byTurn, last.turnId) : null;
+  const contextualFollowUps = last
+    ? followUpPrompts(last.content ?? "", lastTrace)
+    : [];
+
+  async function copyLastAnswer() {
+    if (!last?.content) return;
+    try {
+      await navigator.clipboard.writeText(last.content);
+      onNotice?.("已复制回答");
+    } catch {
+      onNotice?.("复制失败，请手动选择文本");
+    }
+  }
 
   return (
     <div className={styles.scroll} ref={onScrollRef} data-testid="message-scroll">
@@ -851,23 +866,36 @@ export function MessageList({
                 />
               );
             })}
-            {showFollowUps && last?.role === "assistant" && hasAssistant ? (
+            {showFollowUps && last?.role === "assistant" && hasAssistant
+              && contextualFollowUps.length > 0 ? (
               <div className={styles.nextCard} data-testid="next-card">
                 <b>接下来</b>
+                {contextualFollowUps.map((prompt) => (
+                  <button
+                    key={prompt}
+                    type="button"
+                    className={styles.nextChip}
+                    onClick={() => onQuickPrompt?.(prompt)}
+                  >
+                    {prompt}
+                  </button>
+                ))}
                 <button
                   type="button"
                   className={styles.nextChip}
-                  onClick={() => onQuickPrompt?.("补一个回归测试")}
+                  onClick={() => void copyLastAnswer()}
                 >
-                  补一个回归测试
+                  复制回答
                 </button>
-                <button
-                  type="button"
-                  className={styles.nextChip}
-                  onClick={() => onFollowUp?.("trace")}
-                >
-                  查看运行轨迹
-                </button>
+                {lastTrace?.steps.length || lastTrace?.files.length ? (
+                  <button
+                    type="button"
+                    className={styles.nextChip}
+                    onClick={() => onFollowUp?.("trace")}
+                  >
+                    查看运行轨迹
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   className={styles.nextChip}

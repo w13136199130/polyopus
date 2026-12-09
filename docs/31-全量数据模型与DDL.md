@@ -57,9 +57,9 @@
 
 `connector_catalog` `connector_instances` `connector_oauth_states` `connector_bindings` `channels` `agent_channels` `channel_bindings` `channel_messages` `plugins` `plugin_signatures` `skill_packages`
 
-### 2.6 知识 / 记忆（6）
+### 2.6 知识 / 记忆（8）
 
-`knowledge_bases` `knowledge_docs` `knowledge_chunks` `knowledge_acl` `memory_atoms` `memory_events`
+`knowledge_bases` `knowledge_docs` `knowledge_chunks` `knowledge_acl` `memory_atoms` `memory_events` `emotion_diaries` `memory_settings`
 
 > 记忆模型以 `13 §7` 为准：`memory_atoms`（事实/偏好/情节/画像统一原子）+ `memory_events`（审计）；
 > `memory_edges` / `memory_profiles` 为 v1.5，画像以 `kind=profile` 的 atom 存储，`USER.md` 放 `payload_json`。
@@ -925,9 +925,39 @@ CREATE TABLE memory_atoms (
   updated_at    INTEGER NOT NULL
 );
 CREATE INDEX idx_memory_ns ON memory_atoms(tenant_id, agent_id, status);
+
+-- 记忆树：主题聚类 + 摘要（原子仍以 memory_atoms 为准）
+CREATE TABLE memory_topics (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  topic_id      TEXT NOT NULL UNIQUE,
+  tenant_id     TEXT NOT NULL,
+  agent_id      TEXT NOT NULL DEFAULT '',
+  title         TEXT NOT NULL,
+  summary       TEXT NOT NULL DEFAULT '',
+  kind          TEXT NOT NULL DEFAULT 'fact',
+  atom_count    INTEGER NOT NULL DEFAULT 0,
+  confidence    REAL NOT NULL DEFAULT 0,
+  status        TEXT NOT NULL DEFAULT 'active', -- active|archived
+  built_at      INTEGER NOT NULL,
+  created_at    INTEGER NOT NULL,
+  updated_at    INTEGER NOT NULL,
+  UNIQUE (tenant_id, agent_id, title)
+);
+CREATE INDEX idx_memory_topics_scope
+  ON memory_topics(tenant_id, agent_id, status);
+
+CREATE TABLE memory_topic_atoms (
+  topic_id      TEXT NOT NULL,
+  atom_id       TEXT NOT NULL,
+  tenant_id     TEXT NOT NULL,
+  created_at    INTEGER NOT NULL,
+  PRIMARY KEY (topic_id, atom_id)
+);
+CREATE INDEX idx_memory_topic_atoms_atom
+  ON memory_topic_atoms(tenant_id, atom_id);
 ```
 
-> `memory_edges` / `memory_profiles` 不建表：关系走 `memory_atoms` 的 `payload_json`，画像走 `kind=profile`；v1.5 再评估图模型。
+> `memory_edges` / `memory_profiles` 不建表：关系走 `memory_atoms` 的 `payload_json`，画像走 `kind=profile`；主题层级走 `memory_topics` + `memory_topic_atoms`；v1.5 再评估图模型。
 
 ### 3.9 云主机（v1.1）
 
@@ -1543,6 +1573,70 @@ CREATE TABLE memory_events (
   created_at    INTEGER NOT NULL
 );
 CREATE INDEX idx_memory_events ON memory_events(tenant_id, atom_id, created_at);
+
+CREATE TABLE emotion_diaries (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  tenant_id     TEXT NOT NULL,
+  user_id       TEXT NOT NULL,
+  agent_id      TEXT,
+  mood          TEXT NOT NULL,              -- happy|calm|tired|anxious|excited|sad
+  note          TEXT NOT NULL,
+  created_at    INTEGER NOT NULL
+);
+CREATE INDEX idx_emotion_diaries_scope
+  ON emotion_diaries(tenant_id, user_id, agent_id, created_at);
+
+CREATE TABLE memory_settings (
+  id                INTEGER PRIMARY KEY AUTOINCREMENT,
+  tenant_id         TEXT NOT NULL,
+  user_id           TEXT NOT NULL,
+  agent_id          TEXT NOT NULL DEFAULT '',
+  enabled           INTEGER NOT NULL DEFAULT 1,
+  capture_mode      TEXT NOT NULL DEFAULT 'turn_end', -- turn_end|idle|interval
+  idle_minutes      INTEGER NOT NULL DEFAULT 15,
+  interval_minutes  INTEGER NOT NULL DEFAULT 60,
+  extractor_model   TEXT NOT NULL DEFAULT '',
+  last_run_at       INTEGER,
+  updated_at        INTEGER NOT NULL,
+  UNIQUE (tenant_id, user_id, agent_id)
+);
+
+-- 主动关怀：按用户/专家配置触发器，事件表记录真正发出的消息
+CREATE TABLE proactive_settings (
+  id                    INTEGER PRIMARY KEY AUTOINCREMENT,
+  tenant_id             TEXT NOT NULL,
+  user_id               TEXT NOT NULL,
+  agent_id              TEXT NOT NULL DEFAULT '',
+  enabled               INTEGER NOT NULL DEFAULT 0,
+  schedule_enabled      INTEGER NOT NULL DEFAULT 1,
+  daily_time            TEXT NOT NULL DEFAULT '09:00',
+  idle_hours            INTEGER NOT NULL DEFAULT 0,
+  emotion_trigger       INTEGER NOT NULL DEFAULT 1,
+  conversation_trigger  INTEGER NOT NULL DEFAULT 1,
+  cooldown_hours        INTEGER NOT NULL DEFAULT 4,
+  last_run_at           INTEGER,
+  updated_at            INTEGER NOT NULL,
+  UNIQUE (tenant_id, user_id, agent_id)
+);
+
+CREATE TABLE proactive_events (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  event_id      TEXT NOT NULL UNIQUE,
+  tenant_id     TEXT NOT NULL,
+  user_id       TEXT NOT NULL,
+  agent_id      TEXT NOT NULL DEFAULT '',
+  trigger_kind  TEXT NOT NULL,             -- schedule|idle|emotion|conversation|manual
+  trigger_key   TEXT NOT NULL,
+  status        TEXT NOT NULL,             -- sent|failed
+  thread_id     TEXT,
+  message_id    TEXT,
+  message       TEXT NOT NULL,
+  reason        TEXT,
+  created_at    INTEGER NOT NULL,
+  UNIQUE (tenant_id, user_id, trigger_key)
+);
+CREATE INDEX idx_proactive_events_scope
+  ON proactive_events(tenant_id, user_id, agent_id, created_at DESC);
 
 -- 外部身份映射（IM / webhook）
 CREATE TABLE source_actors (

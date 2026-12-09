@@ -12,6 +12,11 @@ async function login(page: import("@playwright/test").Page) {
   await page.waitForURL("**/chat");
 }
 
+async function openTools(page: import("@playwright/test").Page) {
+  await page.getByTestId("composer-plus").click();
+  await expect(page.getByRole("dialog", { name: "输入选项" })).toBeVisible();
+}
+
 async function createExpert(
   page: import("@playwright/test").Page, name: string,
 ): Promise<string> {
@@ -74,12 +79,17 @@ test("subagents: create, edit and delete a definition per expert", async ({ page
   await page.getByTestId("subagent-name").fill("研究小助手 v2");
   await page.getByTestId("subagent-save").click();
   await expect(page.getByTestId("subagent-notice")).toContainText("已保存");
-  await expect(page.getByTestId("subagent-card")).toContainText("研究小助手 v2");
+  await expect(page.getByTestId("subagent-card")
+    .filter({ hasText: "研究小助手 v2" })).toBeVisible();
 
   await page.getByTestId("subagent-delete-research-bot").click();
   await page.getByTestId("subagent-delete-confirm").click();
   await expect(page.getByTestId("subagent-notice")).toContainText("已删除");
-  await expect(page.getByTestId("subagent-card")).toHaveCount(0);
+  await expect(page.getByTestId("subagent-card").filter({ hasText: "研究小助手" }))
+    .toHaveCount(0);
+  // Every expert keeps the built-in 通用子智能体 unless it is deleted too.
+  await expect(page.getByTestId("subagent-card")
+    .filter({ hasText: "通用子智能体" })).toBeVisible();
 
   await page.request.delete(`/api/v1/agents/${agentId}`);
 });
@@ -93,21 +103,30 @@ test("subagents: catalog install, inherit into a chat and delegate", async ({ pa
   await page.goto(`/personalization?tab=subagents&agent=${agentId}`);
   await page.getByTestId("subagent-tab-all").click();
   await page.getByTestId("subagent-tab-engineering").click();
-  const catalogCard = page.getByTestId("subagent-catalog-card")
-    .filter({ hasText: "代码审查" });
+  const catalogCard = page.locator(
+    '[data-testid="subagent-catalog-card"][data-slug="code-reviewer"]',
+  );
   await expect(catalogCard).toBeVisible();
+  await catalogCard.getByTestId("subagent-view-code-reviewer").click();
+  const detail = page.getByRole("dialog", { name: "查看子智能体" });
+  await expect(detail.getByTestId("subagent-view-instructions"))
+    .toContainText("审查");
+  await detail.getByTestId("subagent-view-close").click();
   await catalogCard.getByRole("button", { name: "安装" }).click();
   await expect(page.getByTestId("subagent-notice")).toContainText("已安装");
 
   await page.getByTestId("subagent-tab-installed").click();
-  await expect(page.getByTestId("subagent-card")
-    .filter({ hasText: "代码审查" })).toBeVisible();
+  await expect(page.locator(
+    '[data-testid="subagent-card"][data-slug="code-reviewer"]',
+  )).toBeVisible();
 
   await page.goto("/chat");
   await page.getByTestId("expert-pick").filter({ hasText: expertName }).click();
   await page.getByTestId("new-chat").click();
   await page.waitForURL(/threadId=/);
-  await expect(page.getByTestId("composer-subagents")).toContainText("1");
+  await openTools(page);
+  await expect(page.getByTestId("composer-subagents")).toContainText("2");
+  await page.keyboard.press("Escape");
 
   await page.getByLabel("消息输入框").fill("请委派子智能体读一下说明");
   await page.getByLabel("消息输入框").press("Enter");
@@ -203,7 +222,9 @@ test("subagents: expert drawer manages definitions and new chats inherit", async
   await page.getByTestId("expert-pick").filter({ hasText: expertName }).click();
   await page.getByTestId("new-chat").click();
   await page.waitForURL(/threadId=/);
-  await expect(page.getByTestId("composer-subagents")).toContainText("1");
+  await openTools(page);
+  await expect(page.getByTestId("composer-subagents")).toContainText("2");
+  await page.keyboard.press("Escape");
 
   await page.request.delete(`/api/v1/agents/${agentId}`);
 });

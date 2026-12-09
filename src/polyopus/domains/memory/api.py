@@ -12,7 +12,8 @@ import json
 import secrets
 import sqlite3
 import time
-from datetime import UTC, datetime
+from collections import Counter
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from polyopus.platform.errors import AppError
@@ -246,6 +247,387 @@ def export_atoms(conn: sqlite3.Connection, tenant_id: str) -> list[dict[str, Any
         (tenant_id,),
     ).fetchall()
     return [_row_to_atom(row) for row in rows]
+
+
+def summary(
+    conn: sqlite3.Connection,
+    tenant_id: str,
+    *,
+    agent_id: str | None = None,
+    days: int = 7,
+) -> dict[str, Any]:
+    """Dashboard counts, 7-day growth and recent updates for one scope."""
+    where = ["tenant_id = ?", "status != 'candidate'"]
+    params: list[Any] = [tenant_id]
+    if agent_id:
+        where.append("(agent_id = ? OR agent_id = '*')")
+        params.append(agent_id)
+    clause = " AND ".join(where)
+    rows = conn.execute(
+        "SELECT status, kind, created_at FROM memory_atoms WHERE " + clause,
+        tuple(params),
+    ).fetchall()
+    statuses = Counter(str(row["status"]) for row in rows)
+    kinds = Counter(str(row["kind"]) for row in rows)
+    active_kinds = Counter(
+        str(row["kind"]) for row in rows if str(row["status"]) == "active"
+    )
+
+    today = datetime.now(UTC).date()
+    window = [today - timedelta(days=offset) for offset in range(days - 1, -1, -1)]
+    buckets = {day.isoformat(): 0 for day in window}
+    for row in rows:
+        created = datetime.fromtimestamp(
+            int(row["created_at"]), tz=UTC,
+        ).date().isoformat()
+        if created in buckets:
+            buckets[created] += 1
+
+    recent_rows = conn.execute(
+        "SELECT * FROM memory_atoms WHERE " + clause
+        + " ORDER BY updated_at DESC, id DESC LIMIT 6",
+        tuple(params),
+    ).fetchall()
+
+    return {
+        "total": len(rows),
+        "active": statuses.get("active", 0),
+        "pending": statuses.get("pending_review", 0),
+        "retired": statuses.get("retired", 0),
+        "byKind": dict(kinds),
+        "activeByKind": dict(active_kinds),
+        "growth": [
+            {"date": day, "count": buckets[day]} for day in buckets
+        ],
+        "newLast7Days": sum(
+            count for day, count in buckets.items()
+        ),
+        "recent": [_row_to_atom(row) for row in recent_rows],
+    }
+
+
+def list_events(
+    conn: sqlite3.Connection,
+    tenant_id: str,
+    *,
+    agent_id: str | None = None,
+    limit: int = 100,
+) -> list[dict[str, Any]]:
+    where = ["e.tenant_id = ?"]
+    params: list[Any] = [tenant_id]
+    if agent_id:
+        where.append("(a.agent_id = ? OR a.agent_id = '*')")
+        params.append(agent_id)
+    params.append(limit)
+    rows = conn.execute(
+        "SELECT e.event_id, e.atom_id, e.kind, e.payload_json, e.created_at,"
+        " a.text, a.kind AS atom_kind, a.agent_id"
+        " FROM memory_events e"
+        " JOIN memory_atoms a ON a.tenant_id = e.tenant_id"
+        "  AND a.atom_id = e.atom_id"
+        " WHERE " + " AND ".join(where)
+        + " ORDER BY e.created_at DESC, e.id DESC LIMIT ?",
+        tuple(params),
+    ).fetchall()
+    out: list[dict[str, Any]] = []
+    for row in rows:
+        try:
+            payload = json.loads(str(row["payload_json"] or "{}"))
+        except (TypeError, ValueError):
+            payload = {}
+        out.append({
+            "eventId": str(row["event_id"]),
+            "atomId": str(row["atom_id"]),
+            "kind": str(row["kind"]),
+            "atomKind": str(row["atom_kind"]),
+            "text": str(row["text"] or ""),
+            "agentId": row["agent_id"],
+            "payload": payload if isinstance(payload, dict) else {},
+            "createdAt": _iso(row["created_at"]),
+        })
+    return out
+
+
+EMOTION_MOODS = {"happy", "calm", "tired", "anxious", "excited", "sad"}
+
+
+def _emotion_view(row: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "entryId": str(row["id"]),
+        "mood": str(row["mood"]),
+        "note": str(row["note"]),
+        "agentId": row["agent_id"],
+        "createdAt": _iso(row["created_at"]),
+    }
+
+
+def list_emotions(
+    conn: sqlite3.Connection,
+    tenant_id: str,
+    user_id: str,
+    *,
+    agent_id: str | None = None,
+    limit: int = 50,
+) -> list[dict[str, Any]]:
+    where = ["tenant_id = ?", "user_id = ?"]
+    params: list[Any] = [tenant_id, user_id]
+    if agent_id:
+        where.append("(agent_id = ? OR agent_id IS NULL)")
+        params.append(agent_id)
+    params.append(limit)
+    rows = conn.execute(
+        "SELECT * FROM emotion_diaries WHERE " + " AND ".join(where)
+        + " ORDER BY created_at DESC, id DESC LIMIT ?",
+        tuple(params),
+    ).fetchall()
+    return [_emotion_view(row) for row in rows]
+
+
+def create_emotion(
+    conn: sqlite3.Connection,
+    tenant_id: str,
+    user_id: str,
+    *,
+    mood: str,
+    note: str,
+    agent_id: str | None = None,
+) -> dict[str, Any]:
+    if mood not in EMOTION_MOODS:
+        raise AppError(
+            "VALIDATION_FAILED",
+            details={"field": "mood", "reason": "unsupported_mood"},
+        )
+    text = note.strip()
+    if not text or len(text) > 2000:
+        raise AppError(
+            "VALIDATION_FAILED",
+            details={"field": "note", "reason": "note_required"},
+        )
+    now = _now()
+    cursor = conn.execute(
+        "INSERT INTO emotion_diaries"
+        " (tenant_id, user_id, agent_id, mood, note, created_at)"
+        " VALUES (?, ?, ?, ?, ?, ?)",
+        (tenant_id, user_id, agent_id, mood, text, now),
+    )
+    conn.commit()
+    row = conn.execute(
+        "SELECT * FROM emotion_diaries WHERE id = ?", (cursor.lastrowid,),
+    ).fetchone()
+    assert row is not None
+    return _emotion_view(row)
+
+
+def delete_emotion(
+    conn: sqlite3.Connection,
+    tenant_id: str,
+    user_id: str,
+    entry_id: str,
+) -> bool:
+    try:
+        numeric = int(entry_id)
+    except (TypeError, ValueError):
+        return False
+    cursor = conn.execute(
+        "DELETE FROM emotion_diaries"
+        " WHERE id = ? AND tenant_id = ? AND user_id = ?",
+        (numeric, tenant_id, user_id),
+    )
+    conn.commit()
+    return cursor.rowcount > 0
+
+
+CAPTURE_MODES = {"turn_end", "idle", "interval"}
+SETTINGS_DEFAULTS = {
+    "enabled": True,
+    "captureMode": "turn_end",
+    "idleMinutes": 15,
+    "intervalMinutes": 60,
+    "extractorModel": "",
+    "lastRunAt": None,
+}
+
+
+def _settings_view(row: sqlite3.Row | None) -> dict[str, Any]:
+    if row is None:
+        return dict(SETTINGS_DEFAULTS)
+    return {
+        "enabled": bool(row["enabled"]),
+        "captureMode": str(row["capture_mode"]),
+        "idleMinutes": int(row["idle_minutes"]),
+        "intervalMinutes": int(row["interval_minutes"]),
+        "extractorModel": str(row["extractor_model"] or ""),
+        "lastRunAt": _iso(row["last_run_at"]),
+    }
+
+
+def get_settings(
+    conn: sqlite3.Connection,
+    tenant_id: str,
+    user_id: str,
+    agent_id: str = "",
+) -> dict[str, Any]:
+    row = conn.execute(
+        "SELECT * FROM memory_settings WHERE tenant_id = ? AND user_id = ?"
+        " AND agent_id = ?",
+        (tenant_id, user_id, agent_id),
+    ).fetchone()
+    return _settings_view(row)
+
+
+def set_settings(
+    conn: sqlite3.Connection,
+    tenant_id: str,
+    user_id: str,
+    *,
+    enabled: bool,
+    capture_mode: str,
+    idle_minutes: int,
+    interval_minutes: int,
+    extractor_model: str = "",
+    agent_id: str = "",
+) -> dict[str, Any]:
+    if capture_mode not in CAPTURE_MODES:
+        raise AppError(
+            "VALIDATION_FAILED",
+            details={"field": "captureMode", "reason": "unsupported_mode"},
+        )
+    idle = max(0, min(int(idle_minutes), 24 * 60))
+    interval = max(1, min(int(interval_minutes), 7 * 24 * 60))
+    model = extractor_model.strip()
+    now = _now()
+    conn.execute(
+        """
+        INSERT INTO memory_settings
+          (tenant_id, user_id, agent_id, enabled, capture_mode, idle_minutes,
+           interval_minutes, extractor_model, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(tenant_id, user_id, agent_id) DO UPDATE SET
+          enabled = excluded.enabled,
+          capture_mode = excluded.capture_mode,
+          idle_minutes = excluded.idle_minutes,
+          interval_minutes = excluded.interval_minutes,
+          extractor_model = excluded.extractor_model,
+          updated_at = excluded.updated_at
+        """,
+        (tenant_id, user_id, agent_id, int(enabled), capture_mode,
+         idle, interval, model, now),
+    )
+    conn.commit()
+    return get_settings(conn, tenant_id, user_id, agent_id)
+
+
+def reset_settings(
+    conn: sqlite3.Connection,
+    tenant_id: str,
+    user_id: str,
+    agent_id: str = "",
+) -> dict[str, Any]:
+    conn.execute(
+        "DELETE FROM memory_settings WHERE tenant_id = ? AND user_id = ?"
+        " AND agent_id = ?",
+        (tenant_id, user_id, agent_id),
+    )
+    conn.commit()
+    return get_settings(conn, tenant_id, user_id, agent_id)
+
+
+def settings_for_thread(
+    conn: sqlite3.Connection, tenant_id: str, thread_id: str,
+) -> dict[str, Any]:
+    row = conn.execute(
+        "SELECT owner_id, COALESCE(agent_id, '') AS agent_id"
+        " FROM threads WHERE tenant_id = ? AND thread_id = ?",
+        (tenant_id, thread_id),
+    ).fetchone()
+    if row is None:
+        return {
+            "userId": "",
+            "agentId": "",
+            **dict(SETTINGS_DEFAULTS),
+        }
+    user_id = str(row["owner_id"])
+    agent_id = str(row["agent_id"])
+    return {
+        "userId": user_id,
+        "agentId": agent_id,
+        **get_settings(conn, tenant_id, user_id, agent_id),
+    }
+
+
+def resolve_conflict(
+    conn: sqlite3.Connection,
+    tenant_id: str,
+    atom_id: str,
+    *,
+    keep: str,
+    by: str = "system",
+) -> dict[str, Any] | None:
+    """Resolve a pending conflict flagged by ``supersedes``.
+
+    ``keep="new"`` promotes the new atom and retires the old one; ``keep="old"``
+    retires the new atom and restores the old one.
+    """
+    if keep not in {"new", "old"}:
+        raise AppError(
+            "VALIDATION_FAILED",
+            details={"field": "keep", "reason": "keep_new_or_old"},
+        )
+    row = conn.execute(
+        "SELECT * FROM memory_atoms WHERE tenant_id = ? AND atom_id = ?",
+        (tenant_id, atom_id),
+    ).fetchone()
+    if row is None:
+        return None
+    old_id = str(row["supersedes"] or "")
+    if not old_id:
+        raise AppError(
+            "VALIDATION_FAILED",
+            details={"field": "atomId", "reason": "not_a_conflict"},
+        )
+    now = _now()
+    if keep == "new":
+        conn.execute(
+            "UPDATE memory_atoms SET status = 'active', valid_to = NULL"
+            " WHERE tenant_id = ? AND atom_id = ?",
+            (tenant_id, atom_id),
+        )
+        conn.execute(
+            "UPDATE memory_atoms SET status = 'retired', valid_to = ?"
+            " WHERE tenant_id = ? AND atom_id = ?",
+            (now, tenant_id, old_id),
+        )
+        event_kind = "promoted"
+    else:
+        conn.execute(
+            "UPDATE memory_atoms SET status = 'retired', valid_to = ?"
+            " WHERE tenant_id = ? AND atom_id = ?",
+            (now, tenant_id, atom_id),
+        )
+        conn.execute(
+            "UPDATE memory_atoms SET status = 'active', valid_to = NULL"
+            " WHERE tenant_id = ? AND atom_id = ?",
+            (tenant_id, old_id),
+        )
+        event_kind = "deleted"
+    conn.execute(
+        """
+        INSERT INTO memory_events
+          (event_id, tenant_id, atom_id, kind, payload_json, created_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+        """,
+        (
+            "me_" + secrets.token_hex(8), tenant_id, atom_id, event_kind,
+            json.dumps(
+                {"reason": "conflict_resolved", "keep": keep, "by": by,
+                 "supersedes": old_id},
+                ensure_ascii=False,
+            ),
+            now,
+        ),
+    )
+    conn.commit()
+    return get_atom(conn, tenant_id, atom_id)
 
 
 def pause_state(conn: sqlite3.Connection, user_id: str) -> dict[str, Any]:

@@ -61,7 +61,9 @@ def test_definition_crud(client: TestClient) -> None:
 
     listed = client.get(f"/api/v1/agents/{agent_id}/subagents")
     assert listed.status_code == 200
-    assert [item["name"] for item in listed.json()["items"]] == ["研究助手"]
+    assert {item["name"] for item in listed.json()["items"]} == {
+        "研究助手", "通用子智能体",
+    }
 
     patched = client.patch(
         f"/api/v1/agents/{agent_id}/subagents/research-assistant",
@@ -86,9 +88,9 @@ def test_definition_crud(client: TestClient) -> None:
         f"/api/v1/agents/{agent_id}/subagents/research-assistant",
     )
     assert deleted.status_code == 200
-    assert client.get(
+    assert [item["subagentId"] for item in client.get(
         f"/api/v1/agents/{agent_id}/subagents",
-    ).json()["items"] == []
+    ).json()["items"]] == ["general-purpose"]
     missing = client.patch(
         f"/api/v1/agents/{agent_id}/subagents/research-assistant",
         json={"name": "不存在"},
@@ -100,11 +102,11 @@ def test_catalog_listing_and_install(client: TestClient) -> None:
     catalog = client.get("/api/v1/subagent-catalog")
     assert catalog.status_code == 200
     payload = catalog.json()
-    assert len(payload["items"]) == 20
-    assert sum(item["count"] for item in payload["categories"]) == 20
+    assert len(payload["items"]) == 70
+    assert sum(item["count"] for item in payload["categories"]) == 70
 
     filtered = client.get("/api/v1/subagent-catalog?category=engineering")
-    assert len(filtered.json()["items"]) == 4
+    assert len(filtered.json()["items"]) == 12
     searched = client.get("/api/v1/subagent-catalog?q=审查")
     assert searched.json()["items"]
 
@@ -123,7 +125,7 @@ def test_catalog_listing_and_install(client: TestClient) -> None:
     assert again.json()["subagentId"] == installed.json()["subagentId"]
     assert len(client.get(
         f"/api/v1/agents/{agent_id}/subagents",
-    ).json()["items"]) == 1
+    ).json()["items"]) == 2  # 通用子智能体 + code-reviewer
 
     unknown = client.post(
         f"/api/v1/agents/{agent_id}/subagents/install",

@@ -15,6 +15,19 @@ from polyopus.platform.errors import AppError
 from polyopus.platform.events.store import EventStore
 
 
+DEFAULT_THREAD_TITLE = "新对话"
+
+
+def title_from_content(content: str) -> str:
+    """First meaningful line, trimmed to a sidebar-friendly length."""
+    line = next(
+        (part.strip() for part in content.splitlines() if part.strip()), "",
+    )
+    line = re.sub(r"\s+", " ", line)
+    line = re.sub(r"^[#>*`~\-\s]+", "", line).strip()
+    return line[:30].strip() or DEFAULT_THREAD_TITLE
+
+
 def parse_settings(raw: object) -> dict[str, Any]:
     """Decode `threads.settings_json`, failing open to an empty object.
 
@@ -569,6 +582,24 @@ def post_turn(
             """,
             (tenant_id, message_id, thread_id, turn_id, content, msg_seq, now, now),
         )
+        title_row = conn.execute(
+            "SELECT title FROM threads WHERE tenant_id = ? AND thread_id = ?",
+            (tenant_id, thread_id),
+        ).fetchone()
+        first_user_message = conn.execute(
+            "SELECT COUNT(*) FROM messages WHERE thread_id = ?"
+            " AND role = 'user' AND deleted_at IS NULL",
+            (thread_id,),
+        ).fetchone()[0] == 1
+        if (
+            title_row is not None
+            and first_user_message
+            and str(title_row["title"] or "").strip() in ("", DEFAULT_THREAD_TITLE)
+        ):
+            conn.execute(
+                "UPDATE threads SET title = ? WHERE tenant_id = ? AND thread_id = ?",
+                (title_from_content(content), tenant_id, thread_id),
+            )
         conn.execute(
             """
             INSERT INTO turns

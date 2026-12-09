@@ -1,12 +1,15 @@
-"""Curated subagent catalog shown in 个性化 → 子智能体.
+"""Subagent catalog shown in 个性化 → 子智能体.
 
-The catalog is static: installing an entry copies its definition into the
-selected expert (no remote marketplace dependency). Categories drive the
-counts/chips in the UI.
+Curated entries are defined inline; the larger library is vendored from
+TencentCloud/Octop (MIT) as Markdown under ``library/zh/``. Installing an
+entry copies its definition into the selected expert; nothing is fetched
+from the network at runtime.
 """
 
 from __future__ import annotations
 
+import re
+from pathlib import Path
 from typing import Any
 
 CATEGORIES: tuple[tuple[str, str], ...] = (
@@ -17,11 +20,86 @@ CATEGORIES: tuple[tuple[str, str], ...] = (
     ("research", "学术"),
     ("marketing", "市场"),
     ("product", "产品"),
+    ("project", "项目管理"),
+    ("testing", "测试"),
     ("security", "安全"),
+    ("finance", "金融"),
+    ("sales", "销售"),
+    ("hr", "人力资源"),
+    ("legal", "法务"),
+    ("supply-chain", "供应链"),
+    ("gis", "地理信息"),
+    ("game", "游戏开发"),
+    ("paid-media", "付费媒体"),
+    ("spatial", "空间计算"),
+    ("specialized", "专项"),
+    ("support", "支持"),
     ("ops", "运维"),
 )
 
 CATEGORY_LABELS = dict(CATEGORIES)
+
+LIBRARY_ROOT = Path(__file__).resolve().parent / "library" / "zh"
+
+# Octop's top-level directory → our category key.
+_DIVISION_CATEGORY = {
+    "academic": "research",
+    "design": "design",
+    "engineering": "engineering",
+    "finance": "finance",
+    "game-development": "game",
+    "gis": "gis",
+    "hr": "hr",
+    "legal": "legal",
+    "marketing": "marketing",
+    "paid-media": "paid-media",
+    "product": "product",
+    "project-management": "project",
+    "sales": "sales",
+    "security": "security",
+    "spatial-computing": "spatial",
+    "specialized": "specialized",
+    "supply-chain": "supply-chain",
+    "support": "support",
+    "testing": "testing",
+}
+
+_COLOR_NAMES = {
+    "blue": "#2563EB",
+    "green": "#059669",
+    "purple": "#7C3AED",
+    "violet": "#8B5CF6",
+    "orange": "#EA580C",
+    "amber": "#D97706",
+    "yellow": "#CA8A04",
+    "cyan": "#0891B2",
+    "teal": "#0D9488",
+    "indigo": "#4338CA",
+    "slate": "#475569",
+    "red": "#DC2626",
+    "pink": "#DB2777",
+    "板岩": "#475569",
+}
+
+DEFAULT_CATALOG_ID = "general-purpose"
+DEFAULT_SUBAGENT_INSTRUCTIONS = """
+你是一个通用子智能体，用于处理复杂、多步骤、上下文相对独立的任务。
+主智能体会在需要额外调查、梳理材料或并行处理时把你委派出去。
+
+## 工作方式
+1. 先确认目标、边界、可用资料和期望产出；信息不足时先列出缺口。
+2. 只处理被委派的子任务，不擅自扩大范围；需要更多上下文时明确说明。
+3. 优先阅读工作区中的相关文件，区分事实、推断和未知。
+4. 需要写文件时先说明计划与目标路径，等待主会话人工批准；被拒绝后不要重复尝试。
+5. 不能再次委派其他子智能体。
+
+## 输出格式
+用简洁中文返回：
+- 结论：直接回答子任务
+- 依据：文件路径/行号或数据来源
+- 未解决项：仍缺什么、下一步建议
+不要寒暄，不要重复主任务的背景。
+""".strip()
 
 
 def _entry(
@@ -47,7 +125,17 @@ def _entry(
     }
 
 
-CATALOG_ENTRIES: tuple[dict[str, Any], ...] = (
+_CURATED_ENTRIES: tuple[dict[str, Any], ...] = (
+    _entry(
+        catalog_id=DEFAULT_CATALOG_ID,
+        category="general",
+        slug="general-purpose",
+        name="通用子智能体",
+        description="通用子 agent，用于复杂、多步骤、上下文独立的任务；主流程需要额外调查或分派时使用。",
+        emoji="🤖",
+        color="#1677FF",
+        instructions=DEFAULT_SUBAGENT_INSTRUCTIONS,
+    ),
     _entry(
         catalog_id="research-assistant",
         category="general",
@@ -348,6 +436,68 @@ CATALOG_ENTRIES: tuple[dict[str, Any], ...] = (
 任何一项缺失都要明确标红，不要用“应该没问题”带过。
 """,
     ),
+)
+
+
+def _frontmatter(text: str) -> tuple[dict[str, str], str]:
+    match = re.match(r"^---\r?\n(.*?)\r?\n---\r?\n?(.*)$", text, re.S)
+    if not match:
+        return {}, text.strip()
+    fields: dict[str, str] = {}
+    for line in match.group(1).splitlines():
+        if ":" not in line:
+            continue
+        key, value = line.split(":", 1)
+        fields[key.strip()] = value.strip().strip("\"'")
+    return fields, match.group(2).strip()
+
+
+def _color(raw: str) -> str:
+    value = raw.strip()
+    if re.fullmatch(r"#[0-9a-fA-F]{6}", value):
+        return value
+    return _COLOR_NAMES.get(value.lower(), "#6366F1")
+
+
+def _load_library() -> list[dict[str, Any]]:
+    entries: list[dict[str, Any]] = []
+    if not LIBRARY_ROOT.is_dir():
+        return entries
+    for path in sorted(LIBRARY_ROOT.rglob("*.md")):
+        division = path.parent.name
+        category = _DIVISION_CATEGORY.get(division)
+        if category is None:
+            continue
+        fields, body = _frontmatter(path.read_text(encoding="utf-8"))
+        name = fields.get("name", "").strip()
+        description = fields.get("description", "").strip()
+        if not name or not description or not body:
+            continue
+        slug = path.stem
+        entries.append(_entry(
+            catalog_id=slug,
+            category=category,
+            slug=slug,
+            name=name,
+            description=description,
+            emoji=fields.get("emoji", "").strip() or "🤖",
+            color=_color(fields.get("color", "")),
+            instructions=body,
+        ))
+    return entries
+
+
+CATALOG_ENTRIES: tuple[dict[str, Any], ...] = tuple(
+    sorted(
+        [*_CURATED_ENTRIES, *_load_library()],
+        key=lambda item: (
+            next(
+                index for index, (key, _) in enumerate(CATEGORIES)
+                if key == item["category"]
+            ),
+            item["name"],
+        ),
+    )
 )
 
 _ENTRIES_BY_ID = {item["catalogId"]: item for item in CATALOG_ENTRIES}

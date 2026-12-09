@@ -37,6 +37,7 @@ from polyopus.api.routers import (
     notifications,
     outbound_api,
     plugins_api,
+    proactive_api,
     quota_api,
     roles_api,
     settings_api,
@@ -89,7 +90,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             from polyopus.workers.channels_loop import start_embedded as start_channels
             from polyopus.workers.data_jobs_loop import start_embedded as start_jobs
             from polyopus.workers.delegations_loop import start_embedded as start_delegations
+            from polyopus.workers.memory_loop import start_embedded as start_memory
             from polyopus.workers.outbox_loop import start_embedded as start_outbox
+            from polyopus.workers.proactive_loop import start_embedded as start_proactive
             from polyopus.workers.scheduler_loop import start_embedded as start_scheduler
             from polyopus.workers.ticket_loop import start_embedded as start_tickets
             from polyopus.workers.worker_loop import start_embedded as start_turns
@@ -101,6 +104,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             stops.append(start_jobs(effective.resolved_db_path))
             stops.append(start_channels(effective.resolved_db_path))
             stops.append(start_delegations(effective.resolved_db_path))
+            stops.append(start_memory(effective.resolved_db_path))
+            stops.append(start_proactive(effective.resolved_db_path))
         try:
             yield
         finally:
@@ -150,6 +155,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(quota_api.router, prefix="/api/v1")
     app.include_router(notifications.router, prefix="/api/v1")
     app.include_router(memory_api.router, prefix="/api/v1")
+    app.include_router(proactive_api.router, prefix="/api/v1")
     app.include_router(metrics_api.router)
 
     @app.middleware("http")

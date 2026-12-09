@@ -310,3 +310,27 @@ def test_thread_preview_strips_markdown(client: TestClient) -> None:
         if item["threadId"] == thread_id
     )
     assert row["preview"] == "标题 重点 code a b 链接"
+
+
+def test_first_turn_replaces_placeholder_title(client: TestClient) -> None:
+    thread = _create(client, "新对话")
+    first = client.post(
+        f"/api/v1/threads/{thread}/turns",
+        json={"content": "帮我规划一下下周的发布计划\n再列一个检查清单"},
+    )
+    assert first.status_code == 202, first.text
+    titled = next(
+        item for item in client.get("/api/v1/threads").json()["items"]
+        if item["threadId"] == thread
+    )
+    assert titled["title"] == "帮我规划一下下周的发布计划"
+
+    second = client.post(
+        f"/api/v1/threads/{thread}/turns", json={"content": "再加一个回滚方案"},
+    )
+    assert second.status_code == 202, second.text
+    unchanged = next(
+        item for item in client.get("/api/v1/threads").json()["items"]
+        if item["threadId"] == thread
+    )
+    assert unchanged["title"] == titled["title"]

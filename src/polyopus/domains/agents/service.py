@@ -239,6 +239,12 @@ def create_agent(
         (tenant_id, agent_id, json.dumps(config, ensure_ascii=False), now),
     )
     conn.commit()
+    # Every expert starts with the built-in 通用子智能体; users may edit/delete it.
+    from polyopus.domains.subagents import service as subagent_service
+
+    subagent_service.ensure_default_subagent(
+        conn, tenant_id=tenant_id, agent_id=agent_id, by=created_by,
+    )
     # No files yet: the draft dir is materialised on the first file write so
     # "missing dir" can still mean "legacy DB rows" during migration.
     return get_agent(conn, tenant_id=tenant_id, agent_id=agent_id)

@@ -12,6 +12,11 @@ export const memoryKeys = {
      filters.source ?? "", filters.agentId ?? ""] as const,
   pause: ["memories", "pause"] as const,
   search: (query: string) => ["memories", "search", query] as const,
+  summary: (agentId?: string) => ["memories", "summary", agentId ?? ""] as const,
+  events: (agentId?: string) => ["memories", "events", agentId ?? ""] as const,
+  emotions: (agentId?: string) => ["memories", "emotions", agentId ?? ""] as const,
+  settings: (agentId?: string) => ["memories", "settings", agentId ?? ""] as const,
+  topics: (agentId?: string) => ["memory-topics", agentId ?? ""] as const,
 };
 
 export function useMemories(filters: {
@@ -25,6 +30,121 @@ export function useMemories(filters: {
 
 export function useMemoryPause() {
   return useQuery({ queryKey: memoryKeys.pause, queryFn: memories.getPause });
+}
+
+export function useMemorySummary(agentId?: string) {
+  return useQuery({
+    queryKey: memoryKeys.summary(agentId),
+    queryFn: () => memories.summary(agentId),
+  });
+}
+
+export function useMemoryEvents(agentId?: string) {
+  return useQuery({
+    queryKey: memoryKeys.events(agentId),
+    queryFn: () => memories.events(agentId),
+  });
+}
+
+export function useMemorySettings(agentId?: string) {
+  return useQuery({
+    queryKey: memoryKeys.settings(agentId),
+    queryFn: () => memories.settings(agentId),
+  });
+}
+
+export function useSetMemorySettings(agentId?: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (body: {
+      enabled: boolean;
+      captureMode: "turn_end" | "idle" | "interval";
+      idleMinutes: number;
+      intervalMinutes: number;
+      extractorModel?: string;
+    }) => memories.setSettings({ ...body, agentId }),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: memoryKeys.settings(agentId) });
+    },
+  });
+}
+
+export function useMemoryTopics(agentId?: string) {
+  return useQuery({
+    queryKey: memoryKeys.topics(agentId),
+    queryFn: () => memories.topics(agentId),
+  });
+}
+
+export function useRebuildTopics(agentId?: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => memories.rebuildTopics(agentId),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: memoryKeys.topics(agentId) });
+    },
+  });
+}
+
+export function useUpdateTopic(agentId?: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: {
+      topicId: string; body: { title?: string; summary?: string };
+    }) => memories.updateTopic(input.topicId, input.body),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: memoryKeys.topics(agentId) });
+    },
+  });
+}
+
+export function useDeleteTopic(agentId?: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (topicId: string) => memories.removeTopic(topicId),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: memoryKeys.topics(agentId) });
+    },
+  });
+}
+
+export function useResolveConflict() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { atomId: string; keep: "new" | "old" }) =>
+      memories.resolve(input.atomId, input.keep),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ["memories"] });
+    },
+  });
+}
+
+export function useEmotionDiary(agentId?: string) {
+  return useQuery({
+    queryKey: memoryKeys.emotions(agentId),
+    queryFn: () => memories.emotions(agentId),
+  });
+}
+
+export function useCreateEmotion(agentId?: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { mood: string; note: string; agentId?: string }) =>
+      memories.createEmotion(body),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: memoryKeys.emotions(agentId) });
+    },
+  });
+}
+
+export function useDeleteEmotion(agentId?: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (entryId: string) => memories.removeEmotion(entryId),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: memoryKeys.emotions(agentId) });
+    },
+  });
 }
 
 export function useSetMemoryPause() {

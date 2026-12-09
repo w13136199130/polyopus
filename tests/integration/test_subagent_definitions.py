@@ -50,12 +50,16 @@ def test_definition_crud_and_per_expert_isolation(tmp_path: Path) -> None:
     assert created["source"] == "created"
     assert created["enabled"] is True
 
-    assert [row["subagentId"] for row in subagents.list_subagents(
+    assert {row["subagentId"] for row in subagents.list_subagents(
         conn, tenant_id="default", agent_id=first,
-    )] == ["research-assistant"]
-    assert subagents.list_subagents(
+    )} == {"research-assistant", "general-purpose"}
+    assert [row["subagentId"] for row in subagents.list_subagents(
         conn, tenant_id="default", agent_id=second,
-    ) == []
+    )] == ["general-purpose"]
+    assert subagents.get_subagent(
+        conn, tenant_id="default", agent_id=first,
+        subagent_id="general-purpose",
+    )["name"] == "通用子智能体"
 
     updated = subagents.update_subagent(
         conn, tenant_id="default", agent_id=first,
@@ -74,9 +78,9 @@ def test_definition_crud_and_per_expert_isolation(tmp_path: Path) -> None:
         conn, tenant_id="default", agent_id=first,
         subagent_id="research-assistant",
     )
-    assert subagents.list_subagents(
+    assert [row["subagentId"] for row in subagents.list_subagents(
         conn, tenant_id="default", agent_id=first,
-    ) == []
+    )] == ["general-purpose"]
     with pytest.raises(AppError) as missing:
         subagents.get_subagent(
             conn, tenant_id="default", agent_id=first,
@@ -122,10 +126,14 @@ def test_catalog_install_is_idempotent_and_editable(tmp_path: Path) -> None:
     agent_id = _agent(conn, "目录专家")
 
     payload = catalog.catalog_payload()
-    assert len(payload["items"]) == 20
-    assert sum(item["count"] for item in payload["categories"]) == 20
+    assert len(payload["items"]) == 70
+    assert sum(item["count"] for item in payload["categories"]) == 70
+    general = next(
+        item for item in payload["categories"] if item["key"] == "general"
+    )
+    assert general["count"] == 3
     engineering = catalog.catalog_payload(category="engineering")
-    assert len(engineering["items"]) == 4
+    assert len(engineering["items"]) == 12
     assert all(item["category"] == "engineering" for item in engineering["items"])
 
     installed = subagents.install_catalog(
@@ -142,7 +150,7 @@ def test_catalog_install_is_idempotent_and_editable(tmp_path: Path) -> None:
     assert again["subagentId"] == installed["subagentId"]
     assert len(subagents.list_subagents(
         conn, tenant_id="default", agent_id=agent_id,
-    )) == 1
+    )) == 2  # built-in 通用子智能体 + code-reviewer
 
     edited = subagents.update_subagent(
         conn, tenant_id="default", agent_id=agent_id,
@@ -150,6 +158,16 @@ def test_catalog_install_is_idempotent_and_editable(tmp_path: Path) -> None:
     )
     assert edited["name"] == "代码审查（本地）"
     assert edited["catalogId"] == "code-reviewer"
+
+    library_entry = catalog.get_entry("engineering-code-reviewer")
+    assert library_entry is not None
+    assert len(library_entry["instructions"]) > 800
+    imported = subagents.install_catalog(
+        conn, tenant_id="default", agent_id=agent_id,
+        catalog_id="engineering-code-reviewer", by="u",
+    )
+    assert imported["catalogId"] == "engineering-code-reviewer"
+    assert len(imported["instructions"]) > 800
 
     with pytest.raises(AppError) as missing:
         subagents.install_catalog(
@@ -174,14 +192,18 @@ def test_migration_converts_legacy_agent_bindings(tmp_path: Path) -> None:
     )
     conn.commit()
 
-    m.apply(conn, [item for item in migrations if item.version == 46])
-    rows = subagents.list_subagents(
-        conn, tenant_id="default", agent_id=parent,
-    )
-    assert [row["subagentId"] for row in rows] == [child]
-    assert rows[0]["name"] == "旧子专家"
-    assert rows[0]["source"] == "migrated"
-    assert rows[0]["instructions"] == ""
+    m.apply(conn, [item for item in migrations if item.version >= 46])
+    rows = {
+        row["subagentId"]: row
+        for row in subagents.list_subagents(
+            conn, tenant_id="default", agent_id=parent,
+        )
+    }
+    assert set(rows) == {child, "general-purpose"}
+    assert rows[child]["name"] == "旧子专家"
+    assert rows[child]["source"] == "migrated"
+    assert rows[child]["instructions"] == ""
+    assert rows["general-purpose"]["catalogId"] == "general-purpose"
     assert conn.execute(
         "SELECT count(*) FROM sqlite_master WHERE type='table'"
         " AND name='agent_subagents'"

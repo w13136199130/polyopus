@@ -9,6 +9,7 @@ from pydantic import AliasChoices, BaseModel, Field
 
 from polyopus.api.deps import get_db, get_store, require_permission
 from polyopus.domains.agents import files as files_service
+from polyopus.domains.agents import config_transfer
 from polyopus.domains.agents import service
 from polyopus.domains.channels import service as channel_service
 from polyopus.domains.conversations import service as conversations
@@ -87,6 +88,18 @@ def _decorate_storage(
 
 class AgentTestBody(BaseModel):
     message: str = Field(min_length=1)
+
+
+class AgentConfigCopyBody(BaseModel):
+    source_agent_id: str = Field(
+        min_length=1,
+        validation_alias=AliasChoices("sourceAgentId", "source_agent_id"),
+    )
+    modules: list[str] = Field(min_length=1)
+
+
+class AgentConfigResetBody(BaseModel):
+    module: str = Field(min_length=1)
 
 
 @router.get("")
@@ -235,6 +248,45 @@ def test_agent(
         "messageId": message_id, "status": "queued",
         "input": {"content": body.message},
     }
+
+
+@router.post("/{agent_id}/config/copy")
+def copy_agent_config(
+    agent_id: str,
+    body: AgentConfigCopyBody,
+    request: Request,
+    user: User = Depends(require_permission("agent:write")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    return config_transfer.copy_config(
+        conn,
+        tenant_id=user.tenant_id,
+        target_agent_id=agent_id,
+        source_agent_id=body.source_agent_id,
+        modules=body.modules,
+        workspace_root=request.app.state.settings.workspace_dir,
+        user_id=user.user_id,
+        by=user.user_id,
+    )
+
+
+@router.post("/{agent_id}/config/reset")
+def reset_agent_config(
+    agent_id: str,
+    body: AgentConfigResetBody,
+    request: Request,
+    user: User = Depends(require_permission("agent:write")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    return config_transfer.reset_module(
+        conn,
+        tenant_id=user.tenant_id,
+        agent_id=agent_id,
+        module=body.module,
+        workspace_root=request.app.state.settings.workspace_dir,
+        user_id=user.user_id,
+        by=user.user_id,
+    )
 
 
 class AgentFileWriteBody(BaseModel):
