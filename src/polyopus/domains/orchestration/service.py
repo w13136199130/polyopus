@@ -390,6 +390,8 @@ def _delegation_view(
         "summary": payload.get("summary"),
         "reason": payload.get("reason"),
         "roomThreadId": payload.get("room_thread_id"),
+        "agentVersionId": payload.get("agent_version_id"),
+        "capabilitiesHash": payload.get("capabilities_hash"),
         "attempts": int(row["attempts"] or 0),
         "maxAttempts": int(row["max_attempts"] or DELEGATION_MAX_ATTEMPTS),
         "leaseUntil": row["lease_until"],
@@ -435,6 +437,8 @@ def create_delegation(
     dedupe_key: str | None = None,
     parent_ticket_id: str | None = None,
     room_thread_id: str = "",
+    agent_version_id: str | None = None,
+    capabilities_hash: str | None = None,
     by: str = "system",
 ) -> dict[str, Any]:
     """Persist one dispatch; `(tenant, dedupe_key)` makes retries idempotent."""
@@ -455,11 +459,23 @@ def create_delegation(
 
     delegation_id = "dg_" + secrets.token_hex(8)
     now = _now()
+    from polyopus.domains.agents import service as agents_service
+    from polyopus.domains.capabilities.snapshot import agent_capability_hash
+
+    frozen_version = agent_version_id or agents_service.pin_version(
+        conn, tenant_id=tenant_id, agent_id=member_agent_id,
+    )
+    frozen_hash = capabilities_hash or agent_capability_hash(
+        conn, tenant_id=tenant_id, agent_id=member_agent_id,
+        version_id=frozen_version,
+    )
     payload = {
         "task": clean_task,
         "speaker": speaker,
         "by": by,
         "room_thread_id": room_thread_id,
+        "agent_version_id": frozen_version,
+        "capabilities_hash": frozen_hash,
     }
     conn.execute(
         "INSERT INTO delegations (delegation_id, tenant_id, team_id,"
@@ -709,6 +725,9 @@ def start_claimed(
                 conn, tenant_id=tenant_id, owner_id=by,
                 title=f"成员 · {speaker}"[:60],
                 agent_id=str(row["member_agent_id"]),
+                agent_version_id=(
+                    str(payload.get("agent_version_id") or "") or None
+                ),
             )
             child = thread.thread_id
             payload["child_thread_id"] = child

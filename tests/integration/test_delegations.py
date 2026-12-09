@@ -149,6 +149,41 @@ def test_team_run_executes_member_and_summarizes(
         conn.close()
 
 
+def test_delegation_freezes_member_version_before_publish(
+    env: tuple[Path, TestClient],
+) -> None:
+    db, client = env
+    lead = _agent(client, "冻结协调者")
+    member = _agent(client, "冻结成员")
+    published = client.post(f"/api/v1/agents/{member}/publish")
+    assert published.status_code == 200, published.text
+    team_id = _team(client, lead, member)
+
+    run = _start(client, team_id)
+    delegation = run["delegations"][0]
+    frozen_version = delegation["agentVersionId"]
+    frozen_hash = delegation["capabilitiesHash"]
+    assert frozen_version
+    assert frozen_hash
+
+    # Publishing after the delegation was created must not move the child.
+    client.patch(f"/api/v1/agents/{member}", json={"model": "model-v2"})
+    client.post(f"/api/v1/agents/{member}/publish")
+
+    conn = m.connect(db)
+    try:
+        process_once(conn)
+        row = _delegation_row(conn, delegation["delegationId"])
+        thread = conn.execute(
+            "SELECT agent_version_id FROM threads WHERE thread_id = ?",
+            (row["child_thread_id"],),
+        ).fetchone()
+        assert thread is not None
+        assert str(thread["agent_version_id"]) == str(frozen_version)
+    finally:
+        conn.close()
+
+
 def test_stop_scopes(env: tuple[Path, TestClient]) -> None:
     db, client = env
     lead = _agent(client, "协调者")

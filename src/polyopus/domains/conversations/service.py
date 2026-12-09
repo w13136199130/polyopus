@@ -120,6 +120,7 @@ def create_thread(
     agent_id: str | None = None,
     settings: dict[str, Any] | None = None,
     branch_of: str | None = None,
+    agent_version_id: str | None = None,
 ) -> Thread:
     """The only thread factory (CAP-06).
 
@@ -137,8 +138,25 @@ def create_thread(
         from polyopus.domains.agents import service as agent_svc
 
         agent_svc.get_agent(conn, tenant_id=tenant_id, agent_id=agent_id)
-        version_id = agent_svc.pin_version(
-            conn, tenant_id=tenant_id, agent_id=agent_id
+        if agent_version_id:
+            row = conn.execute(
+                "SELECT id FROM agent_versions WHERE tenant_id = ?"
+                " AND agent_id = ? AND CAST(id AS TEXT) = ?",
+                (tenant_id, agent_id, agent_version_id),
+            ).fetchone()
+            if row is None:
+                raise AppError(
+                    "VALIDATION_FAILED",
+                    details={"field": "agentVersionId"},
+                )
+            version_id = str(row[0])
+        else:
+            version_id = agent_svc.pin_version(
+                conn, tenant_id=tenant_id, agent_id=agent_id
+            )
+    elif agent_version_id:
+        raise AppError(
+            "VALIDATION_FAILED", details={"field": "agentVersionId"},
         )
     conn.execute(
         """

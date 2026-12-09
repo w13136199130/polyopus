@@ -172,6 +172,38 @@ def _settings(raw: object) -> dict[str, object]:
     return parsed if isinstance(parsed, dict) else {}
 
 
+def agent_capability_hash(
+    conn: sqlite3.Connection,
+    *,
+    tenant_id: str,
+    agent_id: str,
+    version_id: str,
+    workspace_root: Path | None = None,
+) -> str:
+    """Hash a specific expert version; used to freeze team delegations."""
+    row = cast(
+        sqlite3.Row | None,
+        conn.execute(
+            "SELECT capabilities_json FROM agent_versions"
+            " WHERE tenant_id = ? AND agent_id = ? AND CAST(id AS TEXT) = ?",
+            (tenant_id, agent_id, version_id),
+        ).fetchone(),
+    )
+    if row is not None:
+        stored = manifest_from_text(
+            str(row["capabilities_json"]) if row["capabilities_json"] else None,
+        )
+        if stored is not None:
+            return capabilities_hash(stored)
+    from polyopus.domains.capabilities.resolver import resolve_capabilities
+
+    resolved = resolve_capabilities(
+        conn, tenant_id=tenant_id, agent_id=agent_id,
+        version_id=version_id, workspace_root=workspace_root,
+    )
+    return capabilities_hash(build_manifest(resolved))
+
+
 def thread_capability_state(
     conn: sqlite3.Connection,
     *,
@@ -223,6 +255,7 @@ def snapshot_provenance(snapshot: CapabilitySnapshot) -> dict[str, str]:
 __all__ = [
     "CapabilitySnapshot",
     "SnapshotSource",
+    "agent_capability_hash",
     "load_snapshot",
     "manifest_for_snapshot",
     "snapshot_provenance",
