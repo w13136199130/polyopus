@@ -25,6 +25,8 @@ import type {
   BatchAnswerResponse,
   ApiKeyRow,
   AuditRow,
+  QuotaExplain,
+  QuotaMatrix,
   QuotaRow,
   BackupRow,
   DataJobRow,
@@ -678,10 +680,46 @@ export const adminOps = {
   quotas: op("GET", "/admin/quotas", () =>
     apiFetch<{ items: QuotaRow[] }>("/admin/quotas")),
   createQuota: op("POST", "/admin/quotas", (body: {
-    scope: string; scopeId: string; metric: string; limit: number; window: string;
+    scope: string; scopeId: string; subjectId?: string;
+    metric: string; limit: number; window: string;
   }) => apiFetch<QuotaRow>("/admin/quotas", {
     method: "POST", body: JSON.stringify(body),
   })),
+  quotaMatrix: op("GET", "/admin/quotas/matrix", (params?: {
+    q?: string; limit?: number; offset?: number;
+  }) => {
+    const query = new URLSearchParams();
+    if (params?.q) query.set("q", params.q);
+    if (params?.limit !== undefined) query.set("limit", String(params.limit));
+    if (params?.offset !== undefined) query.set("offset", String(params.offset));
+    const suffix = query.size ? `?${query.toString()}` : "";
+    return apiFetch<QuotaMatrix>(`/admin/quotas/matrix${suffix}`);
+  }),
+  batchQuotas: op("POST", "/admin/quotas/batch", (body: {
+    items: Array<{
+      scope: string; scopeId: string; subjectId?: string;
+      metric: string; limit: number; window: string;
+    }>;
+  }) => apiFetch<{ updated: number; skipped: number }>("/admin/quotas/batch", {
+    method: "POST", body: JSON.stringify(body),
+  })),
+  exportQuotaMatrix: op("GET", "/admin/quotas/matrix/export", (q: string = "") => {
+    const query = q ? `?q=${encodeURIComponent(q)}` : "";
+    return apiFetch<{ csv: string; filename: string }>(
+      `/admin/quotas/matrix/export${query}`,
+    );
+  }),
+  importQuotaMatrix: op("POST", "/admin/quotas/matrix/import", (csv: string) =>
+    apiFetch<{ updated: number; skipped: number }>(
+      "/admin/quotas/matrix/import",
+      { method: "POST", body: JSON.stringify({ csv }) },
+    )),
+  explainQuota: op("GET", "/admin/quotas/explain", (
+    userId: string, agentId: string,
+  ) => {
+    const query = new URLSearchParams({ userId, agentId });
+    return apiFetch<QuotaExplain>(`/admin/quotas/explain?${query.toString()}`);
+  }),
   updateQuota: op("PATCH", "/admin/quotas/{quota_id}", (
     quotaId: string, limit: number,
   ) => apiFetch<QuotaRow>(`/admin/quotas/${encodeURIComponent(quotaId)}`, {

@@ -546,14 +546,18 @@ def post_turn(
     the private-by-default ownership check."""
     if system_thread_ok:
         row = conn.execute(
-            "SELECT thread_id FROM threads WHERE tenant_id = ? AND thread_id = ? "
-            "AND owner_id = 'system' AND deleted_at IS NULL",
+            "SELECT thread_id, agent_id FROM threads WHERE tenant_id = ?"
+            " AND thread_id = ? AND owner_id = 'system' AND deleted_at IS NULL",
             (tenant_id, thread_id),
         ).fetchone()
         if row is None:
             raise AppError("NOT_FOUND", details={"reason": "hidden"})
+        agent_id = str(row["agent_id"]) if row["agent_id"] else None
     else:
-        get_thread(conn, tenant_id=tenant_id, owner_id=owner_id, thread_id=thread_id)
+        thread_view = get_thread(
+            conn, tenant_id=tenant_id, owner_id=owner_id, thread_id=thread_id,
+        )
+        agent_id = thread_view.agent_id
     if not content.strip():
         raise AppError("VALIDATION_FAILED", details={"fields": {"content": "required"}})
     if mode not in ("act", "ask", "plan"):
@@ -596,24 +600,33 @@ def post_turn(
     try:
         from polyopus.domains.usage import quota as quota_svc
 
+        quota_subject = quota_user_id
+        if quota_subject is None and owner_id != "system":
+            quota_subject = owner_id
         violation = quota_svc.check(
-            conn, tenant_id=tenant_id, user_id=quota_user_id or owner_id,
-            model=quota_svc.default_model(conn),
+            conn, tenant_id=tenant_id, user_id=quota_subject,
+            agent_id=agent_id, model=quota_svc.default_model(conn),
         )
         if violation is not None:
             conn.execute("ROLLBACK")
             from polyopus.domains.notifications import service as notifications
 
-            notifications.notify(
-                conn, tenant_id=tenant_id, user_id=quota_user_id or owner_id,
-                kind="system", title="配额已超限",
-                body=(f"{violation.scope}/{violation.metric} 已用 "
-                      f"{violation.used} >= 上限 {violation.limit}"),
-                link="/usage",
-                dedupe_key=(f"quota:{violation.scope}:{violation.metric}:"
-                            f"{violation.window}:{violation.limit}"),
+            code = (
+                "EXPERT_ACCESS_DENIED" if violation.denied
+                else "QUOTA_EXCEEDED"
             )
-            raise AppError("QUOTA_EXCEEDED", details=violation.details())
+            if quota_subject:
+                notifications.notify(
+                    conn, tenant_id=tenant_id, user_id=quota_subject,
+                    kind="system",
+                    title=("专家调用受限" if violation.denied else "配额已超限"),
+                    body=(f"{violation.scope}/{violation.metric} 已用 "
+                          f"{violation.used} >= 上限 {violation.limit}"),
+                    link="/usage",
+                    dedupe_key=(f"quota:{violation.scope}:{violation.metric}:"
+                                f"{violation.window}:{violation.limit}"),
+                )
+            raise AppError(code, details=violation.details())
         conn.execute(
             """
             INSERT INTO messages

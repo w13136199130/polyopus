@@ -9825,7 +9825,8 @@
               "enum": [
                 "tenant",
                 "user",
-                "agent"
+                "agent",
+                "user_agent"
               ]
             }
           },
@@ -9845,6 +9846,53 @@
             }
           }
         ]
+      },
+      "post": {
+        "operationId": "createQuota",
+        "summary": "Create or replace a quota limit",
+        "tags": [
+          "admin"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Quota"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuotaCreate"
+              }
+            }
+          }
+        }
       }
     },
     "/admin/quotas/{quotaId}": {
@@ -9904,6 +9952,275 @@
             }
           }
         }
+      }
+    },
+    "/admin/quotas/matrix": {
+      "get": {
+        "operationId": "quotaMatrix",
+        "summary": "User x expert quota matrix",
+        "tags": [
+          "admin"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuotaMatrix"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ]
+      }
+    },
+    "/admin/quotas/matrix/export": {
+      "get": {
+        "operationId": "exportQuotaMatrix",
+        "summary": "Export the quota matrix as CSV",
+        "tags": [
+          "admin"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuotaCsv"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/admin/quotas/matrix/import": {
+      "post": {
+        "operationId": "importQuotaMatrix",
+        "summary": "Import user x expert quota rows from CSV",
+        "tags": [
+          "admin"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuotaBatchResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuotaCsv"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/quotas/batch": {
+      "post": {
+        "operationId": "batchQuotas",
+        "summary": "Set many quota limits",
+        "tags": [
+          "admin"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuotaBatchResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuotaBatch"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/quotas/explain": {
+      "get": {
+        "operationId": "explainQuota",
+        "summary": "Explain the quota layers for one user x expert",
+        "tags": [
+          "admin"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuotaExplain"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "userId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "agentId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
       }
     },
     "/admin/audit/export": {
@@ -20654,10 +20971,14 @@
             "enum": [
               "tenant",
               "user",
-              "agent"
+              "agent",
+              "user_agent"
             ]
           },
           "scopeId": {
+            "type": "string"
+          },
+          "subjectId": {
             "type": "string"
           },
           "metric": {
@@ -20721,6 +21042,321 @@
         },
         "required": [
           "limitValue"
+        ]
+      },
+      "QuotaCreate": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "scope": {
+            "type": "string",
+            "enum": [
+              "tenant",
+              "user",
+              "model",
+              "user_agent"
+            ]
+          },
+          "scopeId": {
+            "type": "string"
+          },
+          "subjectId": {
+            "type": "string"
+          },
+          "metric": {
+            "type": "string",
+            "enum": [
+              "tokens",
+              "cost",
+              "requests"
+            ]
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "window": {
+            "type": "string",
+            "enum": [
+              "day",
+              "month",
+              "absolute"
+            ]
+          }
+        },
+        "required": [
+          "scope",
+          "scopeId",
+          "metric",
+          "limit",
+          "window"
+        ]
+      },
+      "QuotaUsage": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "type": "integer"
+          },
+          "used": {
+            "type": "integer"
+          },
+          "window": {
+            "type": "string",
+            "enum": [
+              "day",
+              "month",
+              "absolute"
+            ]
+          }
+        },
+        "required": [
+          "limit",
+          "used",
+          "window"
+        ]
+      },
+      "QuotaMatrixRow": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "userId": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "agentId": {
+            "type": "string"
+          },
+          "agentName": {
+            "type": "string"
+          },
+          "lastUsedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "limits": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "userId",
+          "agentId",
+          "limits"
+        ]
+      },
+      "QuotaMatrix": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/QuotaMatrixRow"
+            }
+          },
+          "total": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ]
+      },
+      "QuotaBatchItem": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "scope": {
+            "type": "string",
+            "enum": [
+              "tenant",
+              "user",
+              "model",
+              "user_agent"
+            ]
+          },
+          "scopeId": {
+            "type": "string"
+          },
+          "subjectId": {
+            "type": "string"
+          },
+          "metric": {
+            "type": "string",
+            "enum": [
+              "tokens",
+              "cost",
+              "requests"
+            ]
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "window": {
+            "type": "string",
+            "enum": [
+              "day",
+              "month",
+              "absolute"
+            ]
+          }
+        },
+        "required": [
+          "scope",
+          "scopeId",
+          "metric",
+          "limit",
+          "window"
+        ]
+      },
+      "QuotaBatch": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/QuotaBatchItem"
+            }
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "QuotaBatchResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "updated": {
+            "type": "integer"
+          },
+          "skipped": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "updated",
+          "skipped"
+        ]
+      },
+      "QuotaCsv": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "csv": {
+            "type": "string"
+          },
+          "filename": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "csv"
+        ]
+      },
+      "QuotaExplainLayer": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "scope": {
+            "type": "string",
+            "enum": [
+              "tenant",
+              "user",
+              "model",
+              "user_agent"
+            ]
+          },
+          "scopeId": {
+            "type": "string"
+          },
+          "subjectId": {
+            "type": "string"
+          },
+          "metric": {
+            "type": "string",
+            "enum": [
+              "tokens",
+              "cost",
+              "requests"
+            ]
+          },
+          "window": {
+            "type": "string",
+            "enum": [
+              "day",
+              "month",
+              "absolute"
+            ]
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "used": {
+            "type": "integer"
+          },
+          "denied": {
+            "type": "boolean"
+          },
+          "violated": {
+            "type": "boolean"
+          },
+          "retryAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "scope",
+          "scopeId",
+          "metric",
+          "window",
+          "limit",
+          "used",
+          "denied",
+          "violated"
+        ]
+      },
+      "QuotaExplain": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "userId": {
+            "type": "string"
+          },
+          "agentId": {
+            "type": "string"
+          },
+          "allowed": {
+            "type": "boolean"
+          },
+          "code": {
+            "type": "string"
+          },
+          "retryAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "layers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/QuotaExplainLayer"
+            }
+          }
+        },
+        "required": [
+          "userId",
+          "agentId",
+          "allowed",
+          "layers"
         ]
       },
       "AuditExport": {

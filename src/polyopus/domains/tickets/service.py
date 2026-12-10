@@ -459,18 +459,32 @@ def run_assignment(
     )
     conn.commit()
 
-    # V05-18 source/day + V1-05 tenant/user/model quotas are pre-checked
-    # before this assignment starts; then no turn is launched at all.
+    # V05-18 source/day + V1-05/CAP-22a tenant/user/expert quotas are
+    # pre-checked before this assignment starts; then no turn is launched.
     status = "blocked"
     from polyopus.domains.usage import quota as quota_svc
 
     actor = json.loads(ticket["actor_json"] or "{}").get("id")
+    quota_subject = quota_svc.subject_for_actor(
+        conn, tenant_id=tenant, actor_id=str(actor) if actor else None,
+    )
+    thread_agent = conn.execute(
+        "SELECT agent_id FROM threads WHERE thread_id = ?", (thread_id,),
+    ).fetchone()
+    quota_agent = (
+        str(thread_agent[0]) if thread_agent is not None and thread_agent[0]
+        else None
+    )
     quota_violation = quota_svc.check(
-        conn, tenant_id=tenant, user_id=str(actor) if actor else None,
+        conn, tenant_id=tenant, user_id=quota_subject, agent_id=quota_agent,
         model=quota_svc.default_model(conn),
     )
     if quota_violation is not None:
-        pre_exceeded, pre_reason = True, "quota_exceeded"
+        pre_exceeded = True
+        pre_reason = (
+            "expert_access_denied" if quota_violation.denied
+            else "quota_exceeded"
+        )
     else:
         pre_exceeded, pre_reason = _budget_exceeded(conn, ticket, budget)
     if not pre_exceeded:
@@ -482,7 +496,7 @@ def run_assignment(
             conn, store,
             tenant_id=tenant, owner_id="system", thread_id=thread_id,
             content=text, status="running",
-            quota_user_id=str(actor) if actor else None,
+            quota_user_id=quota_subject,
         )
         try:
             config = engine_config or _default_engine_config()
@@ -513,11 +527,18 @@ def run_assignment(
 
     ticket_cost = usage_svc.ticket_cost_micros(conn, ticket_id, tenant_id=tenant)
     if quota_violation is not None:
-        summary = (
-            f"配额超限：{quota_violation.metric} 已用 {quota_violation.used} "
-            f">= 上限 {quota_violation.limit}"
-            f"（{quota_violation.scope}/{quota_violation.window}）"
-        )
+        if quota_violation.denied:
+            summary = (
+                "无权调用该专家："
+                f"用户 {quota_violation.subject_id} 的额度为 0"
+                f"（{quota_violation.scope}/{quota_violation.window}）"
+            )
+        else:
+            summary = (
+                f"配额超限：{quota_violation.metric} 已用 {quota_violation.used} "
+                f">= 上限 {quota_violation.limit}"
+                f"（{quota_violation.scope}/{quota_violation.window}）"
+            )
     elif exceeded:
         summary = _budget_summary(conn, ticket, budget, budget_reason, total_tokens)
     else:

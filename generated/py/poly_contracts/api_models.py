@@ -1802,8 +1802,9 @@ class UserImportResult(BaseModel):
 class Quota(BaseModel):
     model_config = ConfigDict(extra="forbid")
     id: str
-    scope: Literal["tenant", "user", "agent"]
+    scope: Literal["tenant", "user", "agent", "user_agent"]
     scopeId: str
+    subjectId: str | None = None
     metric: Literal["tokens", "cost", "requests", "storage", "concurrency"]
     limitValue: int
     window: Literal["day", "month", "absolute"]
@@ -1816,6 +1817,81 @@ class QuotaList(BaseModel):
 class QuotaPatch(BaseModel):
     model_config = ConfigDict(extra="forbid")
     limitValue: int
+
+class QuotaCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    scope: Literal["tenant", "user", "model", "user_agent"]
+    scopeId: str
+    subjectId: str | None = None
+    metric: Literal["tokens", "cost", "requests"]
+    limit: int
+    window: Literal["day", "month", "absolute"]
+
+class QuotaUsage(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    limit: int
+    used: int
+    window: Literal["day", "month", "absolute"]
+
+class QuotaMatrixRow(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    userId: str
+    username: str | None = None
+    displayName: str | None = None
+    agentId: str
+    agentName: str | None = None
+    lastUsedAt: datetime | None = None
+    limits: dict[str, Any]
+
+class QuotaMatrix(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    items: list[QuotaMatrixRow]
+    total: int
+
+class QuotaBatchItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    scope: Literal["tenant", "user", "model", "user_agent"]
+    scopeId: str
+    subjectId: str | None = None
+    metric: Literal["tokens", "cost", "requests"]
+    limit: int
+    window: Literal["day", "month", "absolute"]
+
+class QuotaBatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    items: list[QuotaBatchItem]
+
+class QuotaBatchResult(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    updated: int
+    skipped: int
+
+class QuotaCsv(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    csv: str
+    filename: str | None = None
+
+class QuotaExplainLayer(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    scope: Literal["tenant", "user", "model", "user_agent"]
+    scopeId: str
+    subjectId: str | None = None
+    metric: Literal["tokens", "cost", "requests"]
+    window: Literal["day", "month", "absolute"]
+    limit: int
+    used: int
+    denied: bool
+    violated: bool
+    retryAt: datetime | None = None
+
+class QuotaExplain(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    userId: str
+    agentId: str
+    allowed: bool
+    code: str | None = None
+    retryAt: datetime | None = None
+    layers: list[QuotaExplainLayer]
 
 class AuditExport(BaseModel):
     model_config = ConfigDict(extra="forbid")

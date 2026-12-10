@@ -15,20 +15,33 @@ export class ApiError extends Error {
   readonly status: number;
   readonly code: string;
   readonly traceId?: string;
+  readonly details: Record<string, unknown>;
 
-  constructor(status: number, code: string, message: string, traceId?: string) {
+  constructor(
+    status: number,
+    code: string,
+    message: string,
+    traceId?: string,
+    details: Record<string, unknown> = {},
+  ) {
     super(message || code);
     this.name = "ApiError";
     this.status = status;
     this.code = code;
     this.traceId = traceId;
+    this.details = details;
   }
 }
 
 const BASE = "/api/v1";
 
 interface Envelope {
-  error?: { code?: string; message?: string; traceId?: string };
+  error?: {
+    code?: string;
+    message?: string;
+    traceId?: string;
+    details?: Record<string, unknown>;
+  };
 }
 
 let unauthorizedInFlight = false;
@@ -86,6 +99,7 @@ export async function apiFetch<T>(
       env.error?.code ?? "INTERNAL_ERROR",
       env.error?.message ?? `HTTP ${response.status}`,
       env.error?.traceId,
+      env.error?.details ?? {},
     );
     if (response.status === 401 && !skipUnauthorized) fireUnauthorizedOnce();
     throw error;

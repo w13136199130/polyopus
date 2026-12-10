@@ -1787,8 +1787,9 @@ export interface UserImportResult {
 
 export interface Quota {
   id: string;
-  scope: "tenant" | "user" | "agent";
+  scope: "tenant" | "user" | "agent" | "user_agent";
   scopeId: string;
+  subjectId?: string;
   metric: "tokens" | "cost" | "requests" | "storage" | "concurrency";
   limitValue: number;
   window: "day" | "month" | "absolute";
@@ -1801,6 +1802,81 @@ export interface QuotaList {
 
 export interface QuotaPatch {
   limitValue: number;
+}
+
+export interface QuotaCreate {
+  scope: "tenant" | "user" | "model" | "user_agent";
+  scopeId: string;
+  subjectId?: string;
+  metric: "tokens" | "cost" | "requests";
+  limit: number;
+  window: "day" | "month" | "absolute";
+}
+
+export interface QuotaUsage {
+  limit: number;
+  used: number;
+  window: "day" | "month" | "absolute";
+}
+
+export interface QuotaMatrixRow {
+  userId: string;
+  username?: string;
+  displayName?: string;
+  agentId: string;
+  agentName?: string;
+  lastUsedAt?: string;
+  limits: Record<string, unknown>;
+}
+
+export interface QuotaMatrix {
+  items: QuotaMatrixRow[];
+  total: number;
+}
+
+export interface QuotaBatchItem {
+  scope: "tenant" | "user" | "model" | "user_agent";
+  scopeId: string;
+  subjectId?: string;
+  metric: "tokens" | "cost" | "requests";
+  limit: number;
+  window: "day" | "month" | "absolute";
+}
+
+export interface QuotaBatch {
+  items: QuotaBatchItem[];
+}
+
+export interface QuotaBatchResult {
+  updated: number;
+  skipped: number;
+}
+
+export interface QuotaCsv {
+  csv: string;
+  filename?: string;
+}
+
+export interface QuotaExplainLayer {
+  scope: "tenant" | "user" | "model" | "user_agent";
+  scopeId: string;
+  subjectId?: string;
+  metric: "tokens" | "cost" | "requests";
+  window: "day" | "month" | "absolute";
+  limit: number;
+  used: number;
+  denied: boolean;
+  violated: boolean;
+  retryAt?: string;
+}
+
+export interface QuotaExplain {
+  userId: string;
+  agentId: string;
+  allowed: boolean;
+  code?: string;
+  retryAt?: string;
+  layers: QuotaExplainLayer[];
 }
 
 export interface AuditExport {

@@ -1631,11 +1631,39 @@ async def run_turn(
     # but a turn may have been queued before the limit was lowered.
     from polyopus.domains.usage import quota as quota_svc
 
+    quota_thread = conn.execute(
+        "SELECT owner_id, agent_id FROM threads WHERE thread_id = ?",
+        (thread_id,),
+    ).fetchone()
+    quota_owner = (
+        str(quota_thread["owner_id"]) if quota_thread is not None else "system"
+    )
+    quota_thread_agent = (
+        str(quota_thread["agent_id"])
+        if quota_thread is not None and quota_thread["agent_id"] else None
+    )
+    quota_user: str | None = quota_owner if quota_owner != "system" else None
+    if quota_user is None and turn["ticket_id"]:
+        actor_row = conn.execute(
+            "SELECT actor_json FROM tickets WHERE ticket_id = ?",
+            (turn["ticket_id"],),
+        ).fetchone()
+        actor = None
+        if actor_row is not None and actor_row[0]:
+            try:
+                actor = json.loads(str(actor_row[0])).get("id")
+            except ValueError:
+                actor = None
+        quota_user = quota_svc.subject_for_actor(
+            conn, tenant_id=tenant_id, actor_id=str(actor) if actor else None,
+        )
     violation = quota_svc.check(
-        conn, tenant_id=tenant_id, model=resolved.model
+        conn, tenant_id=tenant_id, user_id=quota_user,
+        agent_id=quota_thread_agent, model=resolved.model,
     )
     if violation is not None:
-        raise AppError("QUOTA_EXCEEDED", details=violation.details())
+        code = "EXPERT_ACCESS_DENIED" if violation.denied else "QUOTA_EXCEEDED"
+        raise AppError(code, details=violation.details())
 
     existing = conn.execute(
         "SELECT status, attempt FROM runs WHERE turn_id = ? ORDER BY attempt DESC LIMIT 1",
@@ -2642,26 +2670,47 @@ def _record_usage(
         "SELECT ticket_id FROM turns WHERE turn_id = ?", (turn_id,)
     ).fetchone()
     ticket_id = str(ticket_row[0]) if ticket_row is not None and ticket_row[0] else None
+    thread_row = conn.execute(
+        "SELECT owner_id, agent_id FROM threads WHERE thread_id = ?",
+        (thread_id,),
+    ).fetchone()
+    owner_id = (
+        str(thread_row["owner_id"]) if thread_row is not None else "system"
+    )
     if agent_id is None:
-        thread_row = conn.execute(
-            "SELECT agent_id FROM threads WHERE thread_id = ?", (thread_id,),
-        ).fetchone()
         agent_id = (
-            str(thread_row[0]) if thread_row is not None and thread_row[0]
-            else None
+            str(thread_row["agent_id"])
+            if thread_row is not None and thread_row["agent_id"] else None
+        )
+    user_id: str | None = owner_id if owner_id != "system" else None
+    if user_id is None and ticket_id:
+        from polyopus.domains.usage import quota as quota_svc
+
+        actor_row = conn.execute(
+            "SELECT actor_json FROM tickets WHERE ticket_id = ?", (ticket_id,),
+        ).fetchone()
+        actor = None
+        if actor_row is not None and actor_row[0]:
+            try:
+                actor = json.loads(str(actor_row[0])).get("id")
+            except ValueError:
+                actor = None
+        user_id = quota_svc.subject_for_actor(
+            conn, tenant_id=tenant_id, actor_id=str(actor) if actor else None,
         )
     conn.execute(
         """
         INSERT INTO usage_ledger
-          (tenant_id, entry_id, ticket_id, turn_id, agent_id, subagent_id,
-           delegation_id, model, input_tokens, output_tokens, cache_read,
-           latency_ms, cost_micros, currency, price_version, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          (tenant_id, entry_id, user_id, ticket_id, turn_id, agent_id,
+           subagent_id, delegation_id, model, input_tokens, output_tokens,
+           cache_read, latency_ms, cost_micros, currency, price_version,
+           created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
-        (tenant_id, entry_id, ticket_id, turn_id, agent_id, subagent_id,
-         delegation_id, model, input_tokens, output_tokens, cached_tokens,
-         first_token_ms, cost.cost_micros, cost.currency, cost.price_version,
-         _now()),
+        (tenant_id, entry_id, user_id, ticket_id, turn_id, agent_id,
+         subagent_id, delegation_id, model, input_tokens, output_tokens,
+         cached_tokens, first_token_ms, cost.cost_micros, cost.currency,
+         cost.price_version, _now()),
     )
     conn.commit()
     if ticket_id:

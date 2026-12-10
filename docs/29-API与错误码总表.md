@@ -247,6 +247,7 @@
 | code | HTTP | 说明 |
 |---|---:|---|
 | `QUOTA_EXCEEDED` | 402 | 配额超限 |
+| `EXPERT_ACCESS_DENIED` | 403 | 无权调用该专家（用户×专家额度为 0） |
 | `TOKEN_QUOTA_EXCEEDED` | 402 | Token 配额超限 |
 | `PROVIDER_NAME_TAKEN` | 409 | 提供商名占用 |
 | `PROVIDER_INVALID` | 400 | 配置无效 |
@@ -542,7 +543,13 @@
 | POST | `/admin/backup/{backupId}/restore` | 恢复（先校验和 + schema 版本检查） |
 | GET | `/admin/overview` | 系统概览/队列/错误率/成本 |
 | GET | `/admin/quotas` | 三层配额列表 |
+| POST | `/admin/quotas` | 新建/覆盖配额上限 |
 | PATCH | `/admin/quotas/{quotaId}` | 修改配额上限 |
+| GET | `/admin/quotas/matrix` | 用户×专家配额矩阵（分页/搜索） |
+| GET | `/admin/quotas/matrix/export` | 导出配额矩阵 CSV |
+| POST | `/admin/quotas/matrix/import` | 导入用户×专家配额 CSV |
+| POST | `/admin/quotas/batch` | 批量设置配额 |
+| GET | `/admin/quotas/explain` | 解释某用户×专家的配额命中层 |
 | GET | `/admin/audit` | 审计日志 |
 | GET | `/admin/audit/export` | 审计导出 CSV/JSON |
 | DELETE | `/admin/tenants/{tenantId}` | 删除租户（二次确认 + 名称校验） |

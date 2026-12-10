@@ -35,6 +35,7 @@ export interface UseChatStream {
 export function useChatStream(
   threadId: string | null,
   onRollback: (content: string) => void = () => undefined,
+  onSendError: (error: unknown) => void = () => undefined,
 ): UseChatStream {
   const client = useQueryClient();
   const store = useMemo(() => new ChatStreamStore(), []);
@@ -42,6 +43,8 @@ export function useChatStream(
   const ackTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const rollbackRef = useRef(onRollback);
   rollbackRef.current = onRollback;
+  const sendErrorRef = useRef(onSendError);
+  sendErrorRef.current = onSendError;
   // wiring below is mounted once; read the CURRENT thread through a ref so
   // invalidations don't live in a stale closure from the first render
   const threadIdRef = useRef(threadId);
@@ -173,10 +176,11 @@ export function useChatStream(
       // sent bubble does not vanish while the model is still streaming.
       void client.invalidateQueries({ queryKey: chatKeys.messages(threadId) });
       return true;
-    } catch {
+    } catch (error) {
       if (ackTimer.current) clearTimeout(ackTimer.current);
       const restored = store.rollback();
       if (restored) rollbackRef.current(restored);
+      sendErrorRef.current(error);
       return false;
     }
   };

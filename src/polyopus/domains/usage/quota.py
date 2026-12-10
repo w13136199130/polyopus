@@ -1,8 +1,9 @@
-"""Three-layer quotas (V1-05): tenant / user / model.
+"""Quotas (V1-05 + CAP-22a): tenant / user / model / user×agent.
 
 Limits live in `quota_limits`; usage is read from `usage_ledger` (tokens,
 cost) and `turns` (requests, so queued work counts before it completes).
-`limit_value=0` means unlimited.
+For tenant/user/model, `limit_value=0` means unlimited. For `user_agent`,
+0 means the user may not call that expert at all (EXPERT_ACCESS_DENIED).
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ from polyopus.platform.errors import AppError
 TENANT = "default"
 METRICS = ("tokens", "cost", "requests")
 WINDOWS = ("day", "month", "absolute")
+SCOPES = ("tenant", "user", "model", "user_agent")
 
 
 @dataclass(frozen=True)
@@ -28,16 +30,31 @@ class QuotaViolation:
     limit: int
     used: int
     window: str
+    subject_id: str = ""
+    denied: bool = False
+
+    @property
+    def retry_at(self) -> int | None:
+        if self.window == "absolute":
+            return None
+        return _retry_at(self.window, int(time.time()))
 
     def details(self) -> dict[str, Any]:
-        return {
+        payload: dict[str, Any] = {
             "scope": self.scope,
+            "quotaScope": self.scope,
             "scopeId": self.scope_id,
             "metric": self.metric,
             "limit": self.limit,
             "used": self.used,
             "window": self.window,
         }
+        if self.subject_id:
+            payload["subjectId"] = self.subject_id
+        retry_at = self.retry_at
+        if retry_at is not None:
+            payload["retryAt"] = retry_at
+        return payload
 
 
 def _bounds(window: str, now: int) -> tuple[int, int]:
@@ -60,6 +77,73 @@ def _bounds(window: str, now: int) -> tuple[int, int]:
     return start, now + day
 
 
+def _retry_at(window: str, now: int) -> int | None:
+    start, _ = _bounds(window, now)
+    if window == "day":
+        return start + 86400
+    if window == "absolute":
+        return None
+    import calendar
+    import datetime
+
+    current = datetime.datetime.fromtimestamp(start, tz=datetime.UTC)
+    year = current.year + (1 if current.month == 12 else 0)
+    month = 1 if current.month == 12 else current.month + 1
+    return calendar.timegm(
+        datetime.datetime(year, month, 1, tzinfo=datetime.UTC).utctimetuple()
+    )
+
+
+def _validated(
+    *, scope: str, scope_id: str, subject_id: str, metric: str,
+    limit_value: int, window: str,
+) -> tuple[str, str]:
+    if scope not in SCOPES:
+        raise AppError("VALIDATION_FAILED", details={"scope": scope})
+    if metric not in METRICS:
+        raise AppError("VALIDATION_FAILED", details={"metric": metric})
+    if window not in WINDOWS:
+        raise AppError("VALIDATION_FAILED", details={"window": window})
+    if limit_value < 0:
+        raise AppError("VALIDATION_FAILED", details={"limit": limit_value})
+    subject_id = subject_id.strip()
+    if scope == "user_agent":
+        if not subject_id:
+            raise AppError("VALIDATION_FAILED", details={"subjectId": "required"})
+        if not scope_id:
+            raise AppError("VALIDATION_FAILED", details={"scopeId": "required"})
+    elif subject_id:
+        raise AppError("VALIDATION_FAILED", details={"subjectId": "user_agent_only"})
+    return subject_id, scope_id
+
+
+def _upsert(
+    conn: sqlite3.Connection, *,
+    tenant_id: str,
+    scope: str,
+    scope_id: str,
+    subject_id: str,
+    metric: str,
+    limit_value: int,
+    window: str,
+    now: int,
+) -> None:
+    conn.execute(
+        """
+        INSERT INTO quota_limits
+          (quota_id, tenant_id, scope, scope_id, subject_id, metric,
+           limit_value, window, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(tenant_id, scope, scope_id, subject_id, metric, window)
+        DO UPDATE SET
+          limit_value = excluded.limit_value,
+          updated_at = excluded.updated_at
+        """,
+        ("ql_" + secrets.token_hex(8), tenant_id, scope, scope_id, subject_id,
+         metric, limit_value, window, now),
+    )
+
+
 def set_limit(
     conn: sqlite3.Connection, *,
     tenant_id: str,
@@ -68,34 +152,59 @@ def set_limit(
     metric: str,
     limit_value: int,
     window: str,
+    subject_id: str = "",
 ) -> dict[str, Any]:
-    if scope not in ("tenant", "user", "model"):
-        raise AppError("VALIDATION_FAILED", details={"scope": scope})
-    if metric not in METRICS:
-        raise AppError("VALIDATION_FAILED", details={"metric": metric})
-    if window not in WINDOWS:
-        raise AppError("VALIDATION_FAILED", details={"window": window})
-    if limit_value < 0:
-        raise AppError("VALIDATION_FAILED", details={"limit": limit_value})
+    subject_id, scope_id = _validated(
+        scope=scope, scope_id=scope_id, subject_id=subject_id,
+        metric=metric, limit_value=limit_value, window=window,
+    )
     now = int(time.time())
-    conn.execute(
-        """
-        INSERT INTO quota_limits
-          (quota_id, tenant_id, scope, scope_id, metric, limit_value, window,
-           updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(tenant_id, scope, scope_id, metric, window) DO UPDATE SET
-          limit_value = excluded.limit_value,
-          updated_at = excluded.updated_at
-        """,
-        ("ql_" + secrets.token_hex(8), tenant_id, scope, scope_id, metric,
-         limit_value, window, now),
+    _upsert(
+        conn, tenant_id=tenant_id, scope=scope, scope_id=scope_id,
+        subject_id=subject_id, metric=metric, limit_value=limit_value,
+        window=window, now=now,
     )
     conn.commit()
     return {
-        "scope": scope, "scopeId": scope_id, "metric": metric,
-        "limit": limit_value, "window": window,
+        "scope": scope, "scopeId": scope_id, "subjectId": subject_id,
+        "metric": metric, "limit": limit_value, "window": window,
     }
+
+
+def set_limits(
+    conn: sqlite3.Connection, *,
+    tenant_id: str,
+    items: list[dict[str, Any]],
+) -> dict[str, int]:
+    """Validate every row first, then upsert in one transaction."""
+    if not items:
+        raise AppError("VALIDATION_FAILED", details={"items": "required"})
+    if len(items) > 500:
+        raise AppError("VALIDATION_FAILED", details={"items": "max_500"})
+    now = int(time.time())
+    clean: list[tuple[str, str, str, str, int, str]] = []
+    for item in items:
+        scope = str(item.get("scope") or "")
+        scope_id = str(item.get("scopeId") or item.get("scope_id") or "")
+        subject_id, scope_id = _validated(
+            scope=scope, scope_id=scope_id,
+            subject_id=str(item.get("subjectId") or item.get("subject_id") or ""),
+            metric=str(item.get("metric") or ""),
+            limit_value=int(item.get("limit") or 0),
+            window=str(item.get("window") or ""),
+        )
+        clean.append((
+            scope, scope_id, subject_id, str(item["metric"]),
+            int(item.get("limit") or 0), str(item["window"]),
+        ))
+    for scope, scope_id, subject_id, metric, limit_value, window in clean:
+        _upsert(
+            conn, tenant_id=tenant_id, scope=scope, scope_id=scope_id,
+            subject_id=subject_id, metric=metric, limit_value=limit_value,
+            window=window, now=now,
+        )
+    conn.commit()
+    return {"updated": len(clean), "skipped": 0}
 
 
 def update_limit(
@@ -118,21 +227,34 @@ def update_limit(
     assert row is not None
     return {
         "quotaId": row["quota_id"], "scope": row["scope"],
-        "scopeId": row["scope_id"], "metric": row["metric"],
-        "limit": int(row["limit_value"]), "window": row["window"],
+        "scopeId": row["scope_id"], "subjectId": row["subject_id"],
+        "metric": row["metric"], "limit": int(row["limit_value"]),
+        "window": row["window"],
     }
 
 
-def list_limits(conn: sqlite3.Connection, tenant_id: str) -> list[dict[str, Any]]:
-    rows = conn.execute(
-        "SELECT * FROM quota_limits WHERE tenant_id = ? ORDER BY id",
-        (tenant_id,),
-    ).fetchall()
+def list_limits(
+    conn: sqlite3.Connection,
+    tenant_id: str,
+    *,
+    scope: str | None = None,
+    subject_id: str | None = None,
+) -> list[dict[str, Any]]:
+    sql = "SELECT * FROM quota_limits WHERE tenant_id = ?"
+    params: list[object] = [tenant_id]
+    if scope is not None:
+        sql += " AND scope = ?"
+        params.append(scope)
+    if subject_id is not None:
+        sql += " AND subject_id = ?"
+        params.append(subject_id)
+    rows = conn.execute(sql + " ORDER BY id", params).fetchall()
     return [
         {
             "quotaId": row["quota_id"],
             "scope": row["scope"],
             "scopeId": row["scope_id"],
+            "subjectId": row["subject_id"],
             "metric": row["metric"],
             "limit": int(row["limit_value"]),
             "window": row["window"],
@@ -149,6 +271,7 @@ def used(
     metric: str,
     window: str,
     now: int | None = None,
+    subject_id: str = "",
 ) -> int:
     ts = now or int(time.time())
     start, end = _bounds(window, ts)
@@ -159,6 +282,26 @@ def used(
                 "ON th.thread_id = t.thread_id WHERE t.tenant_id = ? "
                 "AND th.owner_id = ? AND t.created_at >= ? AND t.created_at < ?",
                 (tenant_id, scope_id, start, end),
+            ).fetchone()
+        elif scope == "user_agent":
+            # UI turns are visible before execution (thread owner); system
+            # turns are attributed through the ledger once they run.
+            row = conn.execute(
+                "SELECT count(*) FROM ("
+                "  SELECT t.turn_id FROM turns t JOIN threads th"
+                "    ON th.thread_id = t.thread_id"
+                "  WHERE t.tenant_id = ? AND th.agent_id = ?"
+                "    AND th.owner_id = ? AND t.created_at >= ? AND t.created_at < ?"
+                "  UNION"
+                "  SELECT l.turn_id FROM usage_ledger l"
+                "  WHERE l.tenant_id = ? AND l.agent_id = ? AND l.user_id = ?"
+                "    AND l.turn_id IS NOT NULL"
+                "    AND l.created_at >= ? AND l.created_at < ?"
+                ")",
+                (
+                    tenant_id, scope_id, subject_id, start, end,
+                    tenant_id, scope_id, subject_id, start, end,
+                ),
             ).fetchone()
         elif scope == "model":
             # Turns can emit several ledger rows; one request per turn.
@@ -180,6 +323,9 @@ def used(
     if scope == "user":
         where += " AND user_id = ?"
         params.append(scope_id)
+    elif scope == "user_agent":
+        where += " AND user_id = ? AND agent_id = ?"
+        params.extend([subject_id, scope_id])
     elif scope == "model":
         where += " AND model = ?"
         params.append(scope_id)
@@ -201,41 +347,379 @@ def default_model(conn: sqlite3.Connection) -> str:
     return agents_registry.Registry(conn).resolve().model
 
 
+_MATRIX_CTE = """
+WITH combos AS (
+  SELECT user_id, agent_id, MAX(created_at) AS last_used
+  FROM usage_ledger
+  WHERE tenant_id = ? AND user_id IS NOT NULL AND user_id != ''
+    AND agent_id IS NOT NULL AND agent_id != '' AND created_at >= ?
+  GROUP BY user_id, agent_id
+  UNION ALL
+  SELECT th.owner_id, th.agent_id, MAX(t.created_at)
+  FROM turns t JOIN threads th ON th.thread_id = t.thread_id
+  WHERE t.tenant_id = ? AND th.owner_id != 'system'
+    AND th.agent_id IS NOT NULL AND t.created_at >= ?
+  GROUP BY th.owner_id, th.agent_id
+  UNION ALL
+  SELECT subject_id, scope_id, NULL FROM quota_limits
+  WHERE tenant_id = ? AND scope = 'user_agent' AND subject_id != ''
+), merged AS (
+  SELECT user_id, agent_id, MAX(last_used) AS last_used
+  FROM combos GROUP BY user_id, agent_id
+)
+"""
+
+_MATRIX_FROM = """
+FROM merged m
+LEFT JOIN users u
+  ON u.tenant_id = ? AND u.user_id = m.user_id
+LEFT JOIN agents a
+  ON a.tenant_id = ? AND a.agent_id = m.agent_id
+"""
+
+_MATRIX_WHERE = """
+WHERE (? = '' OR m.user_id LIKE ? OR COALESCE(u.username, '') LIKE ?
+       OR COALESCE(u.display_name, '') LIKE ? OR m.agent_id LIKE ?
+       OR COALESCE(a.name, '') LIKE ?)
+"""
+
+
+def _matrix_rows(
+    conn: sqlite3.Connection, tenant_id: str, q: str, cutoff: int,
+    page_limit: int, page_offset: int,
+) -> tuple[list[sqlite3.Row], int]:
+    like = f"%{q}%"
+    base_params: list[object] = [
+        tenant_id, cutoff, tenant_id, cutoff, tenant_id,
+        tenant_id, tenant_id, q, like, like, like, like, like,
+    ]
+    count = conn.execute(
+        _MATRIX_CTE + "SELECT COUNT(*) " + _MATRIX_FROM + _MATRIX_WHERE,
+        base_params,
+    ).fetchone()
+    rows = conn.execute(
+        _MATRIX_CTE
+        + "SELECT m.user_id, m.agent_id, m.last_used, u.username,"
+        " u.display_name, a.name AS agent_name "
+        + _MATRIX_FROM
+        + _MATRIX_WHERE
+        + " ORDER BY (m.last_used IS NULL), m.last_used DESC,"
+        " m.user_id, m.agent_id LIMIT ? OFFSET ?",
+        base_params + [page_limit, page_offset],
+    ).fetchall()
+    return rows, int(count[0]) if count is not None else 0
+
+
+def _limits_of(
+    conn: sqlite3.Connection, *,
+    tenant_id: str, user_id: str, agent_id: str, now: int,
+) -> dict[str, dict[str, Any]]:
+    rows = conn.execute(
+        "SELECT metric, limit_value, window FROM quota_limits"
+        " WHERE tenant_id = ? AND scope = 'user_agent'"
+        " AND subject_id = ? AND scope_id = ? ORDER BY id",
+        (tenant_id, user_id, agent_id),
+    ).fetchall()
+    out: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        metric = str(row["metric"])
+        if metric in out:
+            continue  # one window per metric in the matrix (first configured)
+        limit = int(row["limit_value"])
+        window = str(row["window"])
+        out[metric] = {
+            "limit": limit,
+            "window": window,
+            "used": used(
+                conn, tenant_id=tenant_id, scope="user_agent",
+                scope_id=agent_id, subject_id=user_id, metric=metric,
+                window=window, now=now,
+            ),
+        }
+    return out
+
+
+def _matrix_item(
+    conn: sqlite3.Connection, tenant_id: str, row: sqlite3.Row, now: int,
+) -> dict[str, Any]:
+    return {
+        "userId": str(row["user_id"]),
+        "username": row["username"],
+        "displayName": row["display_name"],
+        "agentId": str(row["agent_id"]),
+        "agentName": row["agent_name"],
+        "lastUsedAt": (
+            int(row["last_used"]) if row["last_used"] is not None else None
+        ),
+        "limits": _limits_of(
+            conn, tenant_id=tenant_id, user_id=str(row["user_id"]),
+            agent_id=str(row["agent_id"]), now=now,
+        ),
+    }
+
+
+def matrix(
+    conn: sqlite3.Connection,
+    tenant_id: str,
+    *,
+    q: str = "",
+    limit: int = 50,
+    offset: int = 0,
+    now: int | None = None,
+) -> dict[str, Any]:
+    """User × expert pairs that have a limit or usage in the last 30 days."""
+    ts = now or int(time.time())
+    page_limit = max(1, min(limit, 200))
+    page_offset = max(0, offset)
+    rows, total = _matrix_rows(
+        conn, tenant_id, q.strip(), ts - 30 * 86400,
+        page_limit, page_offset,
+    )
+    return {
+        "items": [_matrix_item(conn, tenant_id, row, ts) for row in rows],
+        "total": total,
+    }
+
+
+def explain(
+    conn: sqlite3.Connection, *,
+    tenant_id: str,
+    user_id: str,
+    agent_id: str,
+    model: str | None = None,
+    now: int | None = None,
+) -> dict[str, Any]:
+    """Every configured layer for one user×expert call, with the first hit."""
+    ts = now or int(time.time())
+    layers: list[dict[str, Any]] = []
+    scopes: list[tuple[str, str, str]] = [
+        ("tenant", tenant_id, ""),
+        ("user", user_id, ""),
+        ("user_agent", agent_id, user_id),
+    ]
+    if model:
+        scopes.append(("model", model, ""))
+    code: str | None = None
+    retry_at: int | None = None
+    for scope, scope_id, subject_id in scopes:
+        if scope == "user_agent":
+            rows = conn.execute(
+                "SELECT * FROM quota_limits WHERE tenant_id = ? AND scope = ?"
+                " AND scope_id = ? AND subject_id = ? ORDER BY limit_value, id",
+                (tenant_id, scope, scope_id, subject_id),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM quota_limits WHERE tenant_id = ? AND scope = ?"
+                " AND scope_id = ? AND subject_id = '' AND limit_value > 0"
+                " ORDER BY id",
+                (tenant_id, scope, scope_id),
+            ).fetchall()
+        for row in rows:
+            limit = int(row["limit_value"])
+            metric = str(row["metric"])
+            window = str(row["window"])
+            denied = scope == "user_agent" and limit == 0
+            current = (
+                0 if denied else used(
+                    conn, tenant_id=tenant_id, scope=scope,
+                    scope_id=scope_id, subject_id=subject_id, metric=metric,
+                    window=window, now=ts,
+                )
+            )
+            violated = denied or current >= limit
+            layer: dict[str, Any] = {
+                "scope": scope, "scopeId": scope_id,
+                "subjectId": subject_id, "metric": metric, "window": window,
+                "limit": limit, "used": current, "denied": denied,
+                "violated": violated,
+            }
+            if violated:
+                layer["retryAt"] = QuotaViolation(
+                    scope, scope_id, metric, limit, current, window,
+                    subject_id=subject_id, denied=denied,
+                ).retry_at
+            layers.append(layer)
+            if violated and code is None:
+                code = "EXPERT_ACCESS_DENIED" if denied else "QUOTA_EXCEEDED"
+                retry_at = layer["retryAt"]
+    return {
+        "userId": user_id,
+        "agentId": agent_id,
+        "allowed": code is None,
+        "code": code,
+        "retryAt": retry_at,
+        "layers": layers,
+    }
+
+
+MATRIX_CSV_HEADER = [
+    "userId", "username", "agentId", "agentName",
+    "requestsLimit", "requestsWindow", "requestsUsed",
+    "tokensLimit", "tokensWindow", "tokensUsed",
+    "costLimit", "costWindow", "costUsed",
+]
+
+
+def matrix_csv(
+    conn: sqlite3.Connection, tenant_id: str, *, q: str = "",
+) -> dict[str, str]:
+    import csv
+    import io
+
+    ts = int(time.time())
+    rows, _ = _matrix_rows(
+        conn, tenant_id, q.strip(), ts - 30 * 86400, 10_000, 0,
+    )
+    items = [_matrix_item(conn, tenant_id, row, ts) for row in rows]
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+    writer.writerow(MATRIX_CSV_HEADER)
+    for item in items:
+        limits = item["limits"]
+        row: list[Any] = [
+            item["userId"], item["username"] or "", item["agentId"],
+            item["agentName"] or "",
+        ]
+        for metric in ("requests", "tokens", "cost"):
+            entry = limits.get(metric)
+            row.extend([
+                entry["limit"] if entry else "",
+                entry["window"] if entry else "",
+                entry["used"] if entry else "",
+            ])
+        writer.writerow(row)
+    return {"filename": "quota-matrix.csv", "csv": buffer.getvalue()}
+
+
+def import_csv(
+    conn: sqlite3.Connection, tenant_id: str, *, text: str,
+) -> dict[str, int]:
+    """Upsert `userId,agentId,metric,limit,window` rows; bad rows are skipped."""
+    import csv
+    import io
+
+    reader = csv.DictReader(io.StringIO(text))
+    items: list[dict[str, Any]] = []
+    skipped = 0
+    for row in reader:
+        user_id = str(row.get("userId") or row.get("user_id") or "").strip()
+        agent_id = str(row.get("agentId") or row.get("agent_id") or "").strip()
+        metric = str(row.get("metric") or "").strip()
+        window = str(row.get("window") or "day").strip() or "day"
+        try:
+            limit_value = int(str(row.get("limit") or "0").strip())
+            _validated(
+                scope="user_agent", scope_id=agent_id, subject_id=user_id,
+                metric=metric, limit_value=limit_value, window=window,
+            )
+        except (AppError, TypeError, ValueError):
+            skipped += 1
+            continue
+        items.append({
+            "scope": "user_agent", "scopeId": agent_id,
+            "subjectId": user_id, "metric": metric,
+            "limit": limit_value, "window": window,
+        })
+    if not items:
+        return {"updated": 0, "skipped": skipped}
+    result = set_limits(conn, tenant_id=tenant_id, items=items)
+    return {"updated": result["updated"], "skipped": skipped}
+
+
 def check(
     conn: sqlite3.Connection, *,
     tenant_id: str,
     user_id: str | None = None,
     model: str | None = None,
+    agent_id: str | None = None,
     now: int | None = None,
 ) -> QuotaViolation | None:
-    """First exceeded limit in tenant -> user -> model order, or None."""
-    scopes = [("tenant", tenant_id)]
+    """First violated limit in tenant -> user -> user_agent -> model order.
+
+    A `user_agent` row with `limit_value=0` denies access (403); all other
+    rows only trip once usage reaches the limit (402)."""
+    scopes: list[tuple[str, str, str]] = [("tenant", tenant_id, "")]
     if user_id:
-        scopes.append(("user", user_id))
+        scopes.append(("user", user_id, ""))
+        if agent_id:
+            scopes.append(("user_agent", agent_id, user_id))
     if model:
-        scopes.append(("model", model))
-    for scope, scope_id in scopes:
-        rows = conn.execute(
-            "SELECT * FROM quota_limits WHERE tenant_id = ? AND scope = ? "
-            "AND scope_id = ? AND limit_value > 0 ORDER BY id",
-            (tenant_id, scope, scope_id),
-        ).fetchall()
+        scopes.append(("model", model, ""))
+    for scope, scope_id, subject_id in scopes:
+        if scope == "user_agent":
+            rows = conn.execute(
+                "SELECT * FROM quota_limits WHERE tenant_id = ? AND scope = ?"
+                " AND scope_id = ? AND subject_id = ? ORDER BY limit_value, id",
+                (tenant_id, scope, scope_id, subject_id),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM quota_limits WHERE tenant_id = ? AND scope = ? "
+                "AND scope_id = ? AND subject_id = '' AND limit_value > 0"
+                " ORDER BY id",
+                (tenant_id, scope, scope_id),
+            ).fetchall()
         for row in rows:
             limit = int(row["limit_value"])
             metric = str(row["metric"])
             window = str(row["window"])
+            if scope == "user_agent" and limit == 0:
+                return QuotaViolation(
+                    scope, scope_id, metric, limit, 0, window,
+                    subject_id=subject_id, denied=True,
+                )
             current = used(
                 conn, tenant_id=tenant_id, scope=scope, scope_id=scope_id,
                 metric=metric, window=window, now=now,
+                subject_id=subject_id,
             )
             if current >= limit:
                 return QuotaViolation(
-                    scope, scope_id, metric, limit, current, window
+                    scope, scope_id, metric, limit, current, window,
+                    subject_id=subject_id,
                 )
     return None
 
 
+def subject_for_actor(
+    conn: sqlite3.Connection, *, tenant_id: str, actor_id: str | None,
+) -> str | None:
+    """Resolve an inbound actor to a local user for quota admission.
+
+    Returns None when the actor is unknown or not linked; callers must not
+    invent a user in that case (tenant/user quotas still apply).
+    """
+    actor = (actor_id or "").strip()
+    if not actor:
+        return None
+    row = conn.execute(
+        "SELECT user_id FROM users WHERE tenant_id = ? AND user_id = ?"
+        " AND status = 'active' AND deleted_at IS NULL",
+        (tenant_id, actor),
+    ).fetchone()
+    if row is not None and row[0]:
+        return str(row[0])
+    has_table = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table'"
+        " AND name = 'source_actors'",
+    ).fetchone()
+    if has_table is None:
+        return None
+    row = conn.execute(
+        "SELECT a.linked_user_id FROM source_actors a JOIN users u"
+        " ON u.user_id = a.linked_user_id"
+        " WHERE a.tenant_id = ? AND a.actor_id = ? AND a.status = 'active'"
+        " AND u.status = 'active' AND u.deleted_at IS NULL",
+        (tenant_id, actor),
+    ).fetchone()
+    if row is None or not row[0]:
+        return None
+    return str(row[0])
+
+
 __all__ = [
-    "METRICS", "QuotaViolation", "WINDOWS", "check", "default_model",
-    "list_limits", "set_limit", "update_limit", "used",
+    "METRICS", "QuotaViolation", "SCOPES", "WINDOWS", "check", "default_model",
+    "explain", "import_csv", "list_limits", "matrix", "matrix_csv",
+    "set_limit", "set_limits", "subject_for_actor", "update_limit", "used",
 ]

@@ -924,11 +924,55 @@ export interface AdminSettings {
 
 export interface QuotaRow {
   quotaId: string;
-  scope: "tenant" | "user" | "model";
+  scope: "tenant" | "user" | "model" | "user_agent";
   scopeId: string;
+  subjectId?: string;
   metric: "tokens" | "cost" | "requests";
   limit: number;
   window: "day" | "month" | "absolute";
+}
+
+export interface QuotaUsage {
+  limit: number;
+  used: number;
+  window: "day" | "month" | "absolute";
+}
+
+export interface QuotaMatrixRow {
+  userId: string;
+  username: string | null;
+  displayName: string | null;
+  agentId: string;
+  agentName: string | null;
+  lastUsedAt: number | null;
+  limits: Partial<Record<"requests" | "tokens" | "cost", QuotaUsage>>;
+}
+
+export interface QuotaMatrix {
+  items: QuotaMatrixRow[];
+  total: number;
+}
+
+export interface QuotaExplainLayer {
+  scope: "tenant" | "user" | "model" | "user_agent";
+  scopeId: string;
+  subjectId?: string;
+  metric: "tokens" | "cost" | "requests";
+  window: "day" | "month" | "absolute";
+  limit: number;
+  used: number;
+  denied: boolean;
+  violated: boolean;
+  retryAt?: number;
+}
+
+export interface QuotaExplain {
+  userId: string;
+  agentId: string;
+  allowed: boolean;
+  code?: string;
+  retryAt?: number;
+  layers: QuotaExplainLayer[];
 }
 
 export interface AuditRow {

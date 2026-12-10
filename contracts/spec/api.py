@@ -1021,13 +1021,55 @@ MODELS: tuple[Model, ...] = (
     )),
     Model("Quota", (
         f("id", "ref:qt"),
-        f("scope", "enum:tenant|user|agent"), f("scopeId", "str"),
+        f("scope", "enum:tenant|user|agent|user_agent"), f("scopeId", "str"),
+        f("subjectId", "str", required=False),
         f("metric", "enum:tokens|cost|requests|storage|concurrency"),
         f("limitValue", "int"), f("window", "enum:day|month|absolute"),
         f("updatedAt", "ts"),
     )),
     Model("QuotaList", (f("items", "arr:obj:Quota"),)),
     Model("QuotaPatch", (f("limitValue", "int"),)),
+    Model("QuotaCreate", (
+        f("scope", "enum:tenant|user|model|user_agent"), f("scopeId", "str"),
+        f("subjectId", "str", required=False),
+        f("metric", "enum:tokens|cost|requests"), f("limit", "int"),
+        f("window", "enum:day|month|absolute"),
+    )),
+    Model("QuotaUsage", (
+        f("limit", "int"), f("used", "int"),
+        f("window", "enum:day|month|absolute"),
+    )),
+    Model("QuotaMatrixRow", (
+        f("userId", "str"), f("username", "str", required=False),
+        f("displayName", "str", required=False), f("agentId", "str"),
+        f("agentName", "str", required=False),
+        f("lastUsedAt", "ts", required=False),
+        f("limits", "json"),
+    )),
+    Model("QuotaMatrix", (
+        f("items", "arr:obj:QuotaMatrixRow"), f("total", "int"),
+    )),
+    Model("QuotaBatchItem", (
+        f("scope", "enum:tenant|user|model|user_agent"), f("scopeId", "str"),
+        f("subjectId", "str", required=False),
+        f("metric", "enum:tokens|cost|requests"), f("limit", "int"),
+        f("window", "enum:day|month|absolute"),
+    )),
+    Model("QuotaBatch", (f("items", "arr:obj:QuotaBatchItem"),)),
+    Model("QuotaBatchResult", (f("updated", "int"), f("skipped", "int"))),
+    Model("QuotaCsv", (f("csv", "str"), f("filename", "str", required=False))),
+    Model("QuotaExplainLayer", (
+        f("scope", "enum:tenant|user|model|user_agent"), f("scopeId", "str"),
+        f("subjectId", "str", required=False), f("metric", "enum:tokens|cost|requests"),
+        f("window", "enum:day|month|absolute"), f("limit", "int"),
+        f("used", "int"), f("denied", "bool"), f("violated", "bool"),
+        f("retryAt", "ts", required=False),
+    )),
+    Model("QuotaExplain", (
+        f("userId", "str"), f("agentId", "str"), f("allowed", "bool"),
+        f("code", "str", required=False), f("retryAt", "ts", required=False),
+        f("layers", "arr:obj:QuotaExplainLayer"),
+    )),
     Model("AuditExport", (f("url", "str"), f("expiresAt", "ts"))),
     Model("SsoProvider", (
         f("id", "ref:sp"), f("kind", "enum:oidc|oauth|ldap"), f("name", "str"),
@@ -1697,11 +1739,29 @@ OPS: tuple[Op, ...] = (
     Op("GET", "/admin/data-jobs/{jobId}", "getDataJob", "Export/delete job progress", "admin",
        "DataJob", params=(Param("jobId", "path", "str", required=True),)),
     Op("GET", "/admin/quotas", "listQuotas", "List quota limits", "admin", "QuotaList",
-       params=(Param("scope", "query", "enum:tenant|user|agent"),
+       params=(Param("scope", "query", "enum:tenant|user|agent|user_agent"),
                Param("metric", "query", "enum:tokens|cost|requests|storage|concurrency"))),
+    Op("POST", "/admin/quotas", "createQuota", "Create or replace a quota limit",
+       "admin", "Quota", body="QuotaCreate"),
     Op("PATCH", "/admin/quotas/{quotaId}", "updateQuota", "Update a quota limit", "admin",
        "Quota", params=(Param("quotaId", "path", "str", required=True),),
        body="QuotaPatch"),
+    Op("GET", "/admin/quotas/matrix", "quotaMatrix", "User x expert quota matrix",
+       "admin", "QuotaMatrix",
+       params=(Param("q", "query", "str"), Param("limit", "query", "int"),
+               Param("offset", "query", "int"))),
+    Op("GET", "/admin/quotas/matrix/export", "exportQuotaMatrix",
+       "Export the quota matrix as CSV", "admin", "QuotaCsv",
+       params=(Param("q", "query", "str"),)),
+    Op("POST", "/admin/quotas/matrix/import", "importQuotaMatrix",
+       "Import user x expert quota rows from CSV", "admin", "QuotaBatchResult",
+       body="QuotaCsv"),
+    Op("POST", "/admin/quotas/batch", "batchQuotas", "Set many quota limits",
+       "admin", "QuotaBatchResult", body="QuotaBatch"),
+    Op("GET", "/admin/quotas/explain", "explainQuota",
+       "Explain the quota layers for one user x expert", "admin", "QuotaExplain",
+       params=(Param("userId", "query", "str", required=True),
+               Param("agentId", "query", "str", required=True))),
     Op("GET", "/admin/audit/export", "exportAudit", "Export audit log as CSV/JSON",
        "audit", "AuditExport",
        params=(Param("fromTs", "query", "ts"), Param("toTs", "query", "ts"),
@@ -1932,7 +1992,7 @@ def assert_valid_name(name: str, where: str) -> None:
 
 
 def validate_spec() -> None:
-    assert len(MODELS) == 293, len(MODELS)
+    assert len(MODELS) == 303, len(MODELS)
     names = {m.name for m in MODELS}
     for m in MODELS:
         assert_valid_name(m.name, "model name")

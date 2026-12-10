@@ -49,6 +49,7 @@
   "error.EMAIL_TAKEN": "邮箱占用",
   "error.ENV_INVALID": "环境变量格式错误",
   "error.ENV_KEY_TAKEN": "变量重复",
+  "error.EXPERT_ACCESS_DENIED": "无权调用该专家（用户×专家额度为 0）",
   "error.EXPERT_MARKET_FAILED": "专家市场请求或专家包无效",
   "error.EXPERT_MARKET_TIMEOUT": "专家市场请求超时",
   "error.EXPERT_TEMPLATE_NOT_FOUND": "模板不存在",

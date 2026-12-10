@@ -626,10 +626,14 @@ def fan_out(
         latest is None or str(latest[0]) in TERMINAL_TURN_STATES
     ):
         from polyopus.domains import conversations
+        from polyopus.domains.usage import quota as quota_svc
 
+        subject = quota_svc.subject_for_actor(
+            conn, tenant_id=tenant, actor_id=str(trigger["actor_id"] or ""),
+        )
         conversations.post_turn(
             conn, store, tenant_id=tenant, owner_id="system",
-            thread_id=thread_id, content=text,
+            thread_id=thread_id, content=text, quota_user_id=subject,
         )
     return ticket_id
 

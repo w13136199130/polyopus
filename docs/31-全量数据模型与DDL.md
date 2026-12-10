@@ -1521,13 +1521,14 @@ CREATE TABLE quota_limits (
   id            INTEGER PRIMARY KEY AUTOINCREMENT,
   quota_id      TEXT NOT NULL UNIQUE,
   tenant_id     TEXT NOT NULL,
-  scope         TEXT NOT NULL,              -- tenant|user|model (V1-05)
-  scope_id      TEXT NOT NULL,
+  scope         TEXT NOT NULL,              -- tenant|user|model|user_agent (V1-05/CAP-22a)
+  scope_id      TEXT NOT NULL,              -- tenant|user|model|agent id
+  subject_id    TEXT NOT NULL DEFAULT '',   -- user id; only for user_agent
   metric        TEXT NOT NULL,              -- tokens|cost|requests (V1-05)
   limit_value   INTEGER NOT NULL,
   window        TEXT NOT NULL,              -- day|month|absolute
   updated_at    INTEGER NOT NULL,
-  UNIQUE (tenant_id, scope, scope_id, metric, window)
+  UNIQUE (tenant_id, scope, scope_id, subject_id, metric, window)
 );
 
 CREATE TABLE schema_migrations (

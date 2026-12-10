@@ -48,6 +48,7 @@ import {
 } from "@/lib/api/hooks";
 import type { Message, Thread, ThreadSettings } from "@/lib/api/wire";
 import { useChatStream } from "@/features/chat/useChatStream";
+import { quotaMessage } from "@/features/usage/quotaMessage";
 import { ChatHeader } from "@/features/chat/components/ChatHeader";
 import { Composer } from "@/features/chat/components/Composer";
 import { Dock, type DockTab } from "@/features/chat/components/Dock";
@@ -235,7 +236,11 @@ export function ChatPage() {
   const [deleteTarget, setDeleteTarget] = useState<Thread | null>(null);
 
   const onRollback = useCallback((content: string) => setRestored(content), []);
-  const { store, send, trackTurn } = useChatStream(threadId, onRollback);
+  const onSendError = useCallback((error: unknown) => {
+    const text = quotaMessage(error);
+    if (text) setNotice(text);
+  }, []);
+  const { store, send, trackTurn } = useChatStream(threadId, onRollback, onSendError);
   const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);

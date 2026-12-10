@@ -49,6 +49,7 @@
   "error.EMAIL_TAKEN": "Email taken",
   "error.ENV_INVALID": "Env invalid",
   "error.ENV_KEY_TAKEN": "Env key taken",
+  "error.EXPERT_ACCESS_DENIED": "Expert access denied",
   "error.EXPERT_MARKET_FAILED": "Expert market failed",
   "error.EXPERT_MARKET_TIMEOUT": "Expert market timeout",
   "error.EXPERT_TEMPLATE_NOT_FOUND": "Expert template not found",

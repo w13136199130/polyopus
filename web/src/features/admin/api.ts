@@ -88,6 +88,7 @@ import type { AuditRow, BackupRow, DataJobRow, QuotaRow } from "@/lib/api/wire";
 
 export const adminOpsKeys = {
   quotas: ["admin-quotas"] as const,
+  quotaMatrix: (q: string) => ["admin-quota-matrix", q] as const,
   audit: (filter: string) => ["admin-audit", filter] as const,
   backups: ["admin-backups"] as const,
   dataJobs: ["admin-data-jobs"] as const,
@@ -114,6 +115,35 @@ export function useUpdateQuota() {
     mutationFn: (input: { quotaId: string; limit: number }) =>
       adminOps.updateQuota(input.quotaId, input.limit),
     onSuccess: () => void client.invalidateQueries({ queryKey: adminOpsKeys.quotas }),
+  });
+}
+
+export function useQuotaMatrix(q: string) {
+  return useQuery({
+    queryKey: adminOpsKeys.quotaMatrix(q),
+    queryFn: () => adminOps.quotaMatrix({ q, limit: 100 }),
+  });
+}
+
+export function useBatchQuotas() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: adminOps.batchQuotas,
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: adminOpsKeys.quotas });
+      void client.invalidateQueries({ queryKey: ["admin-quota-matrix"] });
+    },
+  });
+}
+
+export function useImportQuotaMatrix() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: adminOps.importQuotaMatrix,
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: adminOpsKeys.quotas });
+      void client.invalidateQueries({ queryKey: ["admin-quota-matrix"] });
+    },
   });
 }
 
