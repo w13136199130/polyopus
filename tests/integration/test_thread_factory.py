@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from polyopus.domains.agents import service as agents
+from polyopus.domains.channels import service as channels
 from polyopus.domains.conversations import service as conversations
 from polyopus.domains.intake import service as intake
 from polyopus.domains.subagents import service as subagents
@@ -65,13 +66,27 @@ def world(tmp_path: Path) -> Iterator[World]:
     source_id = "src_factory"
     now = int(time.time())
     conn.execute(
+        "INSERT INTO channels"
+        " (channel_id, tenant_id, kind, display_name, config_json,"
+        "  credential_ref, status, created_at, updated_at)"
+        " VALUES ('ch_factory', ?, 'feishu', '工厂通道', '{}', NULL,"
+        " 'active', ?, ?)",
+        (TENANT, now, now),
+    )
+    channels.set_agent_channels(
+        conn, tenant_id=TENANT, agent_id=agent_id,
+        channel_ids=["ch_factory"], by=admin_id,
+    )
+    conn.execute(
         "INSERT INTO sources"
         " (tenant_id, source_id, kind, name, config_json, status, created_at, updated_at)"
         " VALUES (?, ?, 'webhook', 'factory', ?, 'active', ?, ?)",
         (
             TENANT, source_id,
             json.dumps({
-                "agent_id": agent_id,
+                # Stale mirror must lose to agent_channels.
+                "agent_id": "ag_stale_mirror",
+                "channel_id": "ch_factory",
                 "allow_actors": [],
                 "explicit_patterns": [],
                 "default_scope": ["workspace:default", "fs:write"],
@@ -190,3 +205,60 @@ def test_channel_and_ui_threads_resolve_the_same_capabilities(world: World) -> N
     assert channel_effective.subagents == ui_effective.subagents
     assert channel_effective.knowledge == ui_effective.knowledge
     assert channel_effective.connectors == ui_effective.connectors
+
+
+def test_stale_channel_binding_warns_and_does_not_bind_an_expert(
+    world: World,
+) -> None:
+    conn = world.conn
+    now = int(time.time())
+    conn.execute(
+        "INSERT INTO sources"
+        " (tenant_id, source_id, kind, name, config_json, status, created_at, updated_at)"
+        " VALUES (?, 'src_missing', 'webhook', 'missing', ?, 'active', ?, ?)",
+        (
+            TENANT,
+            json.dumps({
+                "channel_id": "ch_missing",
+                "allow_actors": [],
+                "explicit_patterns": [],
+                "default_scope": ["workspace:default"],
+                "reply_style": "full",
+            }, ensure_ascii=False),
+            now, now,
+        ),
+    )
+    conn.execute(
+        "INSERT INTO agent_channels"
+        " (tenant_id, agent_id, channel_id, enabled, created_at, updated_at)"
+        " VALUES (?, 'ag_missing', 'ch_missing', 1, ?, ?)",
+        (TENANT, now, now),
+    )
+    conn.execute(
+        "INSERT INTO triggers"
+        " (tenant_id, trigger_id, source_id, dedupe_key, thread_key,"
+        "  actor_id, actor_kind, payload_json, disposition, received_at)"
+        " VALUES (?, 'trg_missing', 'src_missing', 'd1', 'ci:main',"
+        " 'alice', 'user', ?, 'accepted', ?)",
+        (TENANT, json.dumps({"text": "build failed"}, ensure_ascii=False), now),
+    )
+    conn.commit()
+    source = conn.execute(
+        "SELECT * FROM sources WHERE source_id = 'src_missing'",
+    ).fetchone()
+    assert source is not None
+    ticket_id = intake.open_ticket(
+        conn, EventStore(conn), source, "trg_missing",
+    )
+    thread_id = tickets.thread_of_ticket(conn, ticket_id)
+    row = _thread_row(conn, thread_id)
+    assert row["agent_id"] is None
+
+    assert conn.execute(
+        "SELECT 1 FROM audit_log WHERE action = 'channel.agent_missing'"
+        " ORDER BY id DESC LIMIT 1",
+    ).fetchone() is not None
+    assert conn.execute(
+        "SELECT COUNT(*) FROM notifications WHERE kind = 'system'"
+        " AND title = '通道绑定失效'",
+    ).fetchone()[0] >= 1

@@ -1679,7 +1679,10 @@ async def run_turn(
 
     user_content = _user_content(conn, turn_id)
     agent_id = _agent_of(conn, thread_id)
-    hints = memory_svc.recall(conn, tenant_id, agent_id, user_content)
+    hints = memory_svc.recall(
+        conn, tenant_id, agent_id, user_content,
+        owner_id=memory_svc.owner_of_thread(conn, thread_id),
+    )
     memory_block = ""
     if hints:
         lines = "\n".join(f"- [{h['kind']}] {h['text']}" for h in hints)
@@ -2602,8 +2605,11 @@ async def _harvest_memory(
         )
         return
     agent_id = settings.get("agentId") or _agent_of(conn, thread_id)
-    memory_svc.stage_candidates(conn, tenant_id, agent_id, candidates)
-    memory_svc.promote(conn, tenant_id, agent_id)
+    owner_id = memory_svc.owner_of_thread(conn, thread_id)
+    memory_svc.stage_candidates(
+        conn, tenant_id, agent_id, candidates, owner_id=owner_id,
+    )
+    memory_svc.promote(conn, tenant_id, agent_id, owner_id=owner_id)
     memory_svc.mark_raw_processed(
         conn, tenant_id, [event_id for event_id, _ in pending],
     )

@@ -249,6 +249,84 @@ def evaluate_gate(cfg: SourceConfig, trigger: sqlite3.Row) -> GateResult:
 # ---- Ticket + Mandate (docs/09 §6/§7, ADR-012 execution basis) ---------------
 
 
+def _channel_bound_agent(
+    conn: sqlite3.Connection,
+    *,
+    tenant_id: str,
+    source_cfg: dict[str, Any],
+) -> str:
+    """Resolve the expert from `agent_channels` (single source of truth)."""
+    channel_id = str(source_cfg.get("channel_id") or "").strip()
+    if channel_id:
+        row = conn.execute(
+            "SELECT agent_id FROM agent_channels"
+            " WHERE tenant_id = ? AND channel_id = ? AND enabled = 1",
+            (tenant_id, channel_id),
+        ).fetchone()
+        agent_id = str(row[0]) if row is not None and row[0] else ""
+    else:
+        # Legacy webhook sources may still carry an explicit agent_id.
+        agent_id = str(source_cfg.get("agent_id") or "").strip()
+    if not agent_id:
+        return ""
+    from polyopus.domains.agents import service as agents_service
+
+    try:
+        agents_service.get_agent(
+            conn, tenant_id=tenant_id, agent_id=agent_id,
+        )
+    except AppError:
+        _warn_invalid_binding(
+            conn, tenant_id=tenant_id, channel_id=channel_id,
+            agent_id=agent_id,
+            resource_id=channel_id or str(source_cfg.get("source_id") or ""),
+        )
+        return ""
+    return agent_id
+
+
+def _warn_invalid_binding(
+    conn: sqlite3.Connection,
+    *,
+    tenant_id: str,
+    channel_id: str,
+    agent_id: str,
+    resource_id: str,
+) -> None:
+    """Surface a stale channel→expert binding instead of silently running."""
+    from polyopus.domains.audit import service as audit
+    from polyopus.domains.notifications import service as notifications
+
+    audit.record(
+        conn,
+        action="channel.agent_missing",
+        result="failed",
+        tenant_id=tenant_id,
+        resource_type="channel",
+        resource_id=resource_id,
+        detail={"channelId": channel_id, "agentId": agent_id},
+    )
+    owners = conn.execute(
+        "SELECT user_id FROM users WHERE tenant_id = ? AND is_owner = 1"
+        " AND status = 'active'",
+        (tenant_id,),
+    ).fetchall()
+    for row in owners:
+        notifications.notify(
+            conn,
+            tenant_id=tenant_id,
+            user_id=str(row["user_id"]),
+            kind="system",
+            title="通道绑定失效",
+            body=(
+                f"通道 {channel_id or resource_id} 绑定的专家 {agent_id}"
+                " 不存在或已删除，消息已按无专家会话处理。"
+            ),
+            link="/channels",
+            dedupe_key=f"channel-agent-missing:{resource_id}",
+        )
+
+
 def open_ticket(
     conn: sqlite3.Connection,
     store: EventStore,
@@ -279,16 +357,9 @@ def open_ticket(
     scope = list(scope) if scope else list(cfg.default_scope)
 
     source_cfg = json.loads(source["config_json"] or "{}")
-    channel_agent = str(source_cfg.get("agent_id") or "").strip()
-    if channel_agent:
-        from polyopus.domains.agents import service as agents_service
-
-        try:
-            agents_service.get_agent(
-                conn, tenant_id=tenant, agent_id=channel_agent,
-            )
-        except AppError:
-            channel_agent = ""
+    channel_agent = _channel_bound_agent(
+        conn, tenant_id=tenant, source_cfg=source_cfg,
+    )
     # ADR-012/CAP-06: all execution lands on thread+turn, and every entry
     # goes through the factory so the channel thread inherits the expert's
     # subagents and pins the same version a UI-created thread would.

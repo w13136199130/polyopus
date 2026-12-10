@@ -660,15 +660,62 @@ def publish_diff(
 def delete_agent(
     conn: sqlite3.Connection, *, tenant_id: str, agent_id: str,
     workspace_root: Path | None = None,
+    by: str = "system",
 ) -> None:
     get_agent(conn, tenant_id=tenant_id, agent_id=agent_id)
+    now = _now()
+    channels = conn.execute(
+        "SELECT channel_id FROM agent_channels WHERE tenant_id = ? AND agent_id = ?",
+        (tenant_id, agent_id),
+    ).fetchall()
+    subagents = conn.execute(
+        "SELECT COUNT(*) FROM subagents WHERE tenant_id = ? AND agent_id = ?",
+        (tenant_id, agent_id),
+    ).fetchone()
+    threads = conn.execute(
+        "SELECT COUNT(*) FROM threads WHERE tenant_id = ? AND agent_id = ?"
+        " AND status = 'active'",
+        (tenant_id, agent_id),
+    ).fetchone()
     conn.execute(
         "UPDATE agents SET deleted_at = ?, updated_at = ?, version = version + 1,"
         " name = name || ' · deleted-' || agent_id"
         " WHERE tenant_id = ? AND agent_id = ?",
-        (_now(), _now(), tenant_id, agent_id),
+        (now, now, tenant_id, agent_id),
+    )
+    # CAP-21: cascade the capability bindings; history stays for audit.
+    conn.execute(
+        "DELETE FROM agent_channels WHERE tenant_id = ? AND agent_id = ?",
+        (tenant_id, agent_id),
+    )
+    conn.execute(
+        "DELETE FROM subagents WHERE tenant_id = ? AND agent_id = ?",
+        (tenant_id, agent_id),
+    )
+    conn.execute(
+        "DELETE FROM agent_files WHERE tenant_id = ? AND agent_id = ?",
+        (tenant_id, agent_id),
+    )
+    conn.execute(
+        "UPDATE threads SET status = 'archived', updated_at = ?"
+        " WHERE tenant_id = ? AND agent_id = ? AND status = 'active'",
+        (now, tenant_id, agent_id),
     )
     conn.commit()
+    audit.record(
+        conn,
+        action="agent.delete",
+        result="ok",
+        tenant_id=tenant_id,
+        actor_id=by,
+        resource_type="agent",
+        resource_id=agent_id,
+        detail={
+            "channels": [str(row["channel_id"]) for row in channels],
+            "subagents": int(subagents[0]) if subagents is not None else 0,
+            "archivedThreads": int(threads[0]) if threads is not None else 0,
+        },
+    )
     agent_workspace.purge_best_effort(
         workspace_root, tenant_id=tenant_id, agent_id=agent_id,
     )

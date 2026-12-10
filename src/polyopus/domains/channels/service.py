@@ -216,7 +216,6 @@ def set_agent_channels(
             " VALUES (?, ?, ?, 1, ?, ?)",
             (tenant_id, agent_id, channel_id, now, now),
         )
-    _sync_channel_source_agents(conn, tenant_id)
     conn.commit()
     audit.record(
         conn, tenant_id=tenant_id, action="channel.bind_agent", result="ok",
@@ -228,48 +227,6 @@ def set_agent_channels(
         },
     )
     return list_agent_channels(conn, tenant_id=tenant_id, agent_id=agent_id)
-
-
-def _sync_channel_source_agents(conn: sqlite3.Connection, tenant_id: str) -> None:
-    """Mirror bindings into the hidden source config used by intake."""
-    bindings = {
-        str(row["channel_id"]): str(row["agent_id"])
-        for row in conn.execute(
-            "SELECT channel_id, agent_id FROM agent_channels WHERE tenant_id = ?",
-            (tenant_id,),
-        ).fetchall()
-    }
-    rows = conn.execute(
-        "SELECT * FROM channels WHERE tenant_id = ?", (tenant_id,),
-    ).fetchall()
-    for row in rows:
-        cfg = _config(row)
-        source_id = str(cfg.get("source_id") or "")
-        if not source_id:
-            continue
-        source = conn.execute(
-            "SELECT config_json FROM sources WHERE tenant_id = ? AND source_id = ?",
-            (tenant_id, source_id),
-        ).fetchone()
-        if source is None:
-            continue
-        try:
-            source_cfg = json.loads(str(source["config_json"] or "{}"))
-        except ValueError:
-            source_cfg = {}
-        if not isinstance(source_cfg, dict):
-            source_cfg = {}
-        bound = bindings.get(str(row["channel_id"]))
-        if bound:
-            source_cfg["agent_id"] = bound
-        else:
-            source_cfg.pop("agent_id", None)
-        conn.execute(
-            "UPDATE sources SET config_json = ?, updated_at = ?"
-            " WHERE tenant_id = ? AND source_id = ?",
-            (json.dumps(source_cfg, ensure_ascii=False), _now(),
-             tenant_id, source_id),
-        )
 
 
 def create_channel(

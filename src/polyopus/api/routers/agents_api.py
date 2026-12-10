@@ -258,6 +258,7 @@ def delete_agent(
     service.delete_agent(
         conn, tenant_id=user.tenant_id, agent_id=agent_id,
         workspace_root=request.app.state.settings.workspace_dir,
+        by=user.user_id,
     )
     return {"ok": True, "agentId": agent_id}
 

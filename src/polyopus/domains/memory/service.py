@@ -65,6 +65,18 @@ def _agent_of_thread(conn: sqlite3.Connection, thread_id: str) -> str:
     return str(row[0]) if row else DEFAULT_AGENT
 
 
+def owner_of_thread(
+    conn: sqlite3.Connection, thread_id: str,
+) -> str | None:
+    row = conn.execute(
+        "SELECT owner_id FROM threads WHERE thread_id = ?", (thread_id,),
+    ).fetchone()
+    if row is None or not row[0]:
+        return None
+    owner = str(row[0])
+    return None if owner == "system" else owner
+
+
 # ---- tier 1: raw capture -----------------------------------------------------
 
 
@@ -94,7 +106,8 @@ def capture_raw(
                 f"raw:{turn_id}:{row['role']}",
                 json.dumps(
                     {"thread_id": thread_id, "turn_id": turn_id,
-                     "role": row["role"], "text": text},
+                     "role": row["role"], "text": text,
+                     "owner_id": owner_of_thread(conn, thread_id)},
                     ensure_ascii=False,
                 ),
                 _now(),
@@ -226,20 +239,23 @@ def extract_candidates(raw_items: list[dict[str, Any]]) -> list[Candidate]:
 def stage_candidates(
     conn: sqlite3.Connection, tenant_id: str, agent_id: str,
     candidates: list[Candidate],
+    *, owner_id: str | None = None,
 ) -> list[str]:
     atom_ids: list[str] = []
     now = _now()
+    scope = "user" if owner_id else "expert"
     for cand in candidates:
         atom_id = "ma_" + secrets.token_hex(8)
         conn.execute(
             """
             INSERT INTO memory_atoms
-              (atom_id, tenant_id, agent_id, kind, text, confidence, status,
-               valid_from, source, evidence_json, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, 'candidate', ?, ?, ?, ?, ?)
+              (atom_id, tenant_id, agent_id, owner_id, scope, kind, text,
+               confidence, status, valid_from, source, evidence_json,
+               created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'candidate', ?, ?, ?, ?, ?)
             """,
-            (atom_id, tenant_id, agent_id, cand.kind, cand.text,
-             cand.confidence, now, cand.source,
+            (atom_id, tenant_id, agent_id, owner_id or "", scope,
+             cand.kind, cand.text, cand.confidence, now, cand.source,
              json.dumps(cand.evidence, ensure_ascii=False), now, now),
         )
         atom_ids.append(atom_id)
@@ -256,7 +272,7 @@ def _normalize(text: str) -> str:
 
 def promote(
     conn: sqlite3.Connection, tenant_id: str, agent_id: str,
-    *, now: int | None = None,
+    *, owner_id: str | None = None, now: int | None = None,
 ) -> dict[str, int]:
     """Apply the rule ladder to every candidate. Returns counters."""
     ts = now or _now()
@@ -264,8 +280,9 @@ def promote(
              "conflict_review": 0, "rejected_sensitive": 0}
     rows = conn.execute(
         "SELECT * FROM memory_atoms WHERE tenant_id = ? AND agent_id = ? "
+        "AND COALESCE(owner_id, '') = ? "
         "AND status = 'candidate' ORDER BY id",
-        (tenant_id, agent_id),
+        (tenant_id, agent_id, owner_id or ""),
     ).fetchall()
     for row in rows:
         text = str(row["text"])
@@ -298,7 +315,9 @@ def promote(
             stats["skipped_low_confidence"] += 1
             continue
 
-        duplicate = _find_duplicate(conn, tenant_id, agent_id, text)
+        duplicate = _find_duplicate(
+            conn, tenant_id, agent_id, text, owner_id=owner_id,
+        )
         if duplicate is not None:
             conn.execute(
                 """
@@ -319,7 +338,9 @@ def promote(
             stats["merged"] += 1
             continue
 
-        conflicting = _find_conflict(conn, tenant_id, agent_id, text)
+        conflicting = _find_conflict(
+            conn, tenant_id, agent_id, text, owner_id=owner_id,
+        )
         if conflicting is not None:
             # docs/13 §4.4: keep both, close the old window, flag for review
             conn.execute(
@@ -355,21 +376,26 @@ def promote(
     return stats
 
 
-def _active_atoms(conn: sqlite3.Connection, tenant_id: str, agent_id: str) -> list[sqlite3.Row]:
+def _active_atoms(
+    conn: sqlite3.Connection, tenant_id: str, agent_id: str,
+    owner_id: str | None = None,
+) -> list[sqlite3.Row]:
     return list(
         conn.execute(
             "SELECT * FROM memory_atoms WHERE tenant_id = ? AND agent_id = ? "
+            "AND COALESCE(owner_id, '') = ? "
             "AND status IN ('active', 'pending_review')",
-            (tenant_id, agent_id),
+            (tenant_id, agent_id, owner_id or ""),
         ).fetchall()
     )
 
 
 def _find_duplicate(
-    conn: sqlite3.Connection, tenant_id: str, agent_id: str, text: str
+    conn: sqlite3.Connection, tenant_id: str, agent_id: str, text: str,
+    *, owner_id: str | None = None,
 ) -> sqlite3.Row | None:
     target = _normalize(text)
-    for row in _active_atoms(conn, tenant_id, agent_id):
+    for row in _active_atoms(conn, tenant_id, agent_id, owner_id):
         if _normalize(str(row["text"])) == target:
             return row
         ratio = difflib.SequenceMatcher(
@@ -381,14 +407,15 @@ def _find_duplicate(
 
 
 def _find_conflict(
-    conn: sqlite3.Connection, tenant_id: str, agent_id: str, text: str
+    conn: sqlite3.Connection, tenant_id: str, agent_id: str, text: str,
+    *, owner_id: str | None = None,
 ) -> sqlite3.Row | None:
     """Same subject, different assertion: 'X 是 A' vs 'X 是 B'."""
     match = re.match(r"^(.{2,12}?)(是|在|为|改为)\s*(.+)$", text.strip())
     if not match:
         return None
     subject = _normalize(match.group(1))
-    for row in _active_atoms(conn, tenant_id, agent_id):
+    for row in _active_atoms(conn, tenant_id, agent_id, owner_id):
         other = re.match(r"^(.{2,12}?)(是|在|为|改为)\s*(.+)$", str(row["text"]).strip())
         if not other:
             continue
@@ -417,7 +444,7 @@ def _bigrams(text: str) -> set[str]:
 
 def recall(
     conn: sqlite3.Connection, tenant_id: str, agent_id: str, query: str,
-    *, top_n: int = RECALL_TOP_N,
+    *, owner_id: str | None = None, top_n: int = RECALL_TOP_N,
 ) -> list[dict[str, str]]:
     """Budgeted top-N active atoms; CJK bigram overlap + kind hints + recency."""
     query_bigrams = _bigrams(query)
@@ -427,13 +454,17 @@ def recall(
     wanted_kinds = {
         kind for pattern, kind in KIND_QUERY_HINTS if pattern.search(query)
     }
-    scored: list[tuple[float, int, sqlite3.Row]] = []
-    for row in conn.execute(
+    sql = (
         "SELECT * FROM memory_atoms WHERE tenant_id = ? "
         "AND agent_id IN (?, '*') "
-        "AND status = 'active' AND (valid_to IS NULL OR valid_to > ?)",
-        (tenant_id, agent_id, _now()),
-    ).fetchall():
+        "AND status = 'active' AND (valid_to IS NULL OR valid_to > ?)"
+    )
+    params: list[object] = [tenant_id, agent_id, _now()]
+    if owner_id:
+        sql += " AND (owner_id = ? OR scope = 'expert')"
+        params.append(owner_id)
+    scored: list[tuple[float, int, sqlite3.Row]] = []
+    for row in conn.execute(sql, tuple(params)).fetchall():
         text = str(row["text"])
         chars = set(_normalize(text))
         char_overlap = len(query_chars & chars) / len(query_chars)

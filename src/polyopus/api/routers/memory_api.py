@@ -104,7 +104,7 @@ def list_memories(
 ) -> dict[str, object]:
     items, next_cursor = service.list_atoms(
         conn, user.tenant_id, kind=kind, status=status, source=source,
-        agent_id=agent_id, cursor=cursor, limit=limit,
+        agent_id=agent_id, owner_id=user.user_id, cursor=cursor, limit=limit,
     )
     return {"items": items, "nextCursor": next_cursor}
 
@@ -118,7 +118,7 @@ def create_memory(
     return service.create_atom(
         conn, user.tenant_id, kind=body.kind, text=body.text,
         confidence=body.confidence, evidence=body.evidence,
-        agent_id=body.agent_id or "*", by=user.user_id,
+        agent_id=body.agent_id or "*", owner_id=user.user_id, by=user.user_id,
     )
 
 
@@ -131,7 +131,7 @@ def search_memories(
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     return {"query": q, "items": service.search_atoms(
-        conn, user.tenant_id, q, agent_id=agent_id, limit=limit,
+        conn, user.tenant_id, q, agent_id=agent_id, owner_id=user.user_id, limit=limit,
     )}
 
 
@@ -141,7 +141,7 @@ def export_memories(
     user: User = Depends(require_permission("memory:export")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
-    return {"format": format, "items": service.export_atoms(conn, user.tenant_id)}
+    return {"format": format, "items": service.export_atoms(conn, user.tenant_id, owner_id=user.user_id)}
 
 
 @router.get("/pause")
@@ -170,7 +170,7 @@ def memory_summary(
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     return service.summary(
-        conn, user.tenant_id, agent_id=agent_id,
+        conn, user.tenant_id, agent_id=agent_id, owner_id=user.user_id,
     )
 
 
@@ -183,7 +183,7 @@ def memory_events(
 ) -> dict[str, object]:
     return {
         "items": service.list_events(
-            conn, user.tenant_id, agent_id=agent_id, limit=limit,
+            conn, user.tenant_id, agent_id=agent_id, owner_id=user.user_id, limit=limit,
         )
     }
 
@@ -314,7 +314,7 @@ def get_memory(
     user: User = Depends(require_permission("memory:read")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
-    atom = service.get_atom(conn, user.tenant_id, memory_id)
+    atom = service.get_atom(conn, user.tenant_id, memory_id, owner_id=user.user_id)
     if atom is None:
         raise AppError("MEMORY_NOT_FOUND", details={"memoryId": memory_id})
     return atom
@@ -328,7 +328,7 @@ def update_memory(
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     atom = service.update_atom(
-        conn, user.tenant_id, memory_id,
+        conn, user.tenant_id, memory_id, owner_id=user.user_id,
         text=body.text, status=body.status, reason=body.reason, by=user.user_id,
     )
     if atom is None:
@@ -344,7 +344,7 @@ def resolve_memory_conflict(
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     atom = service.resolve_conflict(
-        conn, user.tenant_id, memory_id, keep=body.keep, by=user.user_id,
+        conn, user.tenant_id, memory_id, keep=body.keep, owner_id=user.user_id, by=user.user_id,
     )
     if atom is None:
         raise AppError("MEMORY_NOT_FOUND", details={"memoryId": memory_id})
@@ -357,6 +357,6 @@ def delete_memory(
     user: User = Depends(require_permission("memory:write")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
-    if not service.delete_atom(conn, user.tenant_id, memory_id, by=user.user_id):
+    if not service.delete_atom(conn, user.tenant_id, memory_id, owner_id=user.user_id, by=user.user_id):
         raise AppError("MEMORY_NOT_FOUND", details={"memoryId": memory_id})
     return {"ok": True, "memoryId": memory_id}

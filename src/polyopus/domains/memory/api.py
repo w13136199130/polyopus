@@ -41,6 +41,8 @@ def _row_to_atom(row: sqlite3.Row) -> dict[str, Any]:
         "confidence": float(row["confidence"]),
         "status": str(row["status"]),
         "source": str(row["source"]),
+        "ownerId": row["owner_id"],
+        "scope": str(row["scope"] or "user"),
         "validFrom": _iso(row["valid_from"]),
         "validTo": _iso(row["valid_to"]),
         "supersedes": row["supersedes"],
@@ -71,6 +73,7 @@ def list_atoms(
     status: str | None = None,
     source: str | None = None,
     agent_id: str | None = None,
+    owner_id: str | None = None,
     cursor: str | None = None,
     limit: int = 30,
 ) -> tuple[list[dict[str, Any]], str | None]:
@@ -89,6 +92,9 @@ def list_atoms(
     if agent_id:
         where.append("(agent_id = ? OR agent_id = '*')")
         params.append(agent_id)
+    if owner_id:
+        where.append("(owner_id = ? OR scope = 'expert')")
+        params.append(owner_id)
     rows = conn.execute(
         "SELECT * FROM memory_atoms WHERE " + " AND ".join(where)
         + " ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?",
@@ -99,11 +105,16 @@ def list_atoms(
     return [_row_to_atom(row) for row in page], next_cursor
 
 
-def get_atom(conn: sqlite3.Connection, tenant_id: str, atom_id: str) -> dict[str, Any] | None:
-    row = conn.execute(
-        "SELECT * FROM memory_atoms WHERE tenant_id = ? AND atom_id = ?",
-        (tenant_id, atom_id),
-    ).fetchone()
+def get_atom(
+    conn: sqlite3.Connection, tenant_id: str, atom_id: str,
+    *, owner_id: str | None = None,
+) -> dict[str, Any] | None:
+    sql = "SELECT * FROM memory_atoms WHERE tenant_id = ? AND atom_id = ?"
+    params: list[object] = [tenant_id, atom_id]
+    if owner_id:
+        sql += " AND (owner_id = ? OR scope = 'expert')"
+        params.append(owner_id)
+    row = conn.execute(sql, tuple(params)).fetchone()
     return _row_to_atom(row) if row else None
 
 
@@ -116,6 +127,8 @@ def create_atom(
     confidence: float = 1.0,
     evidence: dict[str, Any] | None = None,
     agent_id: str = "*",
+    owner_id: str = "",
+    scope: str = "user",
     by: str = "system",
 ) -> dict[str, Any]:
     atom_id = "ma_" + secrets.token_hex(8)
@@ -123,11 +136,13 @@ def create_atom(
     conn.execute(
         """
         INSERT INTO memory_atoms
-          (atom_id, tenant_id, agent_id, kind, text, confidence, status,
-           valid_from, source, evidence_json, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, 'active', ?, 'explicit_user', ?, ?, ?)
+          (atom_id, tenant_id, agent_id, owner_id, scope, kind, text,
+           confidence, status, valid_from, source, evidence_json,
+           created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, 'explicit_user', ?, ?, ?)
         """,
-        (atom_id, tenant_id, agent_id, kind, text, confidence, now,
+        (atom_id, tenant_id, agent_id, owner_id, scope, kind, text,
+         confidence, now,
          json.dumps({**(evidence or {}), "explicit": True, "by": by}, ensure_ascii=False),
          now, now),
     )
@@ -152,12 +167,15 @@ def update_atom(
     text: str | None = None,
     status: str | None = None,
     reason: str | None = None,
+    owner_id: str | None = None,
     by: str = "system",
 ) -> dict[str, Any] | None:
-    row = conn.execute(
-        "SELECT * FROM memory_atoms WHERE tenant_id = ? AND atom_id = ?",
-        (tenant_id, atom_id),
-    ).fetchone()
+    sql = "SELECT * FROM memory_atoms WHERE tenant_id = ? AND atom_id = ?"
+    params0: list[object] = [tenant_id, atom_id]
+    if owner_id:
+        sql += " AND (owner_id = ? OR scope = 'expert')"
+        params0.append(owner_id)
+    row = conn.execute(sql, tuple(params0)).fetchone()
     if row is None:
         return None
     now = _now()
@@ -172,9 +190,14 @@ def update_atom(
         if status == "retired":
             sets.append("valid_to = ?")
             params.append(now)
+    where = "tenant_id = ? AND atom_id = ?"
+    tail: list[object] = [tenant_id, atom_id]
+    if owner_id:
+        where += " AND (owner_id = ? OR scope = 'expert')"
+        tail.append(owner_id)
     conn.execute(
-        f"UPDATE memory_atoms SET {', '.join(sets)} WHERE tenant_id = ? AND atom_id = ?",
-        (*params, tenant_id, atom_id),
+        f"UPDATE memory_atoms SET {', '.join(sets)} WHERE {where}",
+        (*params, *tail),
     )
     conn.execute(
         """
@@ -188,23 +211,31 @@ def update_atom(
          now),
     )
     conn.commit()
-    return get_atom(conn, tenant_id, atom_id)
+    return get_atom(conn, tenant_id, atom_id, owner_id=owner_id)
 
 
 def delete_atom(
-    conn: sqlite3.Connection, tenant_id: str, atom_id: str, *, by: str = "system"
+    conn: sqlite3.Connection, tenant_id: str, atom_id: str, *,
+    owner_id: str | None = None, by: str = "system",
 ) -> bool:
-    row = conn.execute(
-        "SELECT atom_id FROM memory_atoms WHERE tenant_id = ? AND atom_id = ?",
-        (tenant_id, atom_id),
-    ).fetchone()
+    sql = "SELECT atom_id FROM memory_atoms WHERE tenant_id = ? AND atom_id = ?"
+    params0: list[object] = [tenant_id, atom_id]
+    if owner_id:
+        sql += " AND (owner_id = ? OR scope = 'expert')"
+        params0.append(owner_id)
+    row = conn.execute(sql, tuple(params0)).fetchone()
     if row is None:
         return False
     now = _now()
+    where = "tenant_id = ? AND atom_id = ?"
+    tail: list[object] = [now, now, tenant_id, atom_id]
+    if owner_id:
+        where += " AND (owner_id = ? OR scope = 'expert')"
+        tail.append(owner_id)
     conn.execute(
         "UPDATE memory_atoms SET status = 'retired', valid_to = ?, updated_at = ? "
-        "WHERE tenant_id = ? AND atom_id = ?",
-        (now, now, tenant_id, atom_id),
+        f"WHERE {where}",
+        tuple(tail),
     )
     conn.execute(
         """
@@ -221,14 +252,17 @@ def delete_atom(
 
 def search_atoms(
     conn: sqlite3.Connection, tenant_id: str, query: str, *,
-    agent_id: str | None = None, limit: int = 20,
+    agent_id: str | None = None, owner_id: str | None = None, limit: int = 20,
 ) -> list[dict[str, Any]]:
     needle = f"%{query.strip()}%"
     clause = ""
     params: list[Any] = [tenant_id, needle]
     if agent_id:
-        clause = "AND (agent_id = ? OR agent_id = '*') "
+        clause += "AND (agent_id = ? OR agent_id = '*') "
         params.append(agent_id)
+    if owner_id:
+        clause += "AND (owner_id = ? OR scope = 'expert') "
+        params.append(owner_id)
     params.append(limit)
     rows = conn.execute(
         "SELECT * FROM memory_atoms WHERE tenant_id = ? "
@@ -240,12 +274,19 @@ def search_atoms(
     return [{"atom": _row_to_atom(row), "score": 1.0} for row in rows]
 
 
-def export_atoms(conn: sqlite3.Connection, tenant_id: str) -> list[dict[str, Any]]:
-    rows = conn.execute(
-        "SELECT * FROM memory_atoms WHERE tenant_id = ? AND status != 'candidate' "
-        "ORDER BY created_at",
-        (tenant_id,),
-    ).fetchall()
+def export_atoms(
+    conn: sqlite3.Connection, tenant_id: str, *,
+    owner_id: str | None = None,
+) -> list[dict[str, Any]]:
+    sql = (
+        "SELECT * FROM memory_atoms WHERE tenant_id = ? "
+        "AND status != 'candidate'"
+    )
+    params: list[object] = [tenant_id]
+    if owner_id:
+        sql += " AND (owner_id = ? OR scope = 'expert')"
+        params.append(owner_id)
+    rows = conn.execute(sql + " ORDER BY created_at", tuple(params)).fetchall()
     return [_row_to_atom(row) for row in rows]
 
 
@@ -254,6 +295,7 @@ def summary(
     tenant_id: str,
     *,
     agent_id: str | None = None,
+    owner_id: str | None = None,
     days: int = 7,
 ) -> dict[str, Any]:
     """Dashboard counts, 7-day growth and recent updates for one scope."""
@@ -262,6 +304,9 @@ def summary(
     if agent_id:
         where.append("(agent_id = ? OR agent_id = '*')")
         params.append(agent_id)
+    if owner_id:
+        where.append("(owner_id = ? OR scope = 'expert')")
+        params.append(owner_id)
     clause = " AND ".join(where)
     rows = conn.execute(
         "SELECT status, kind, created_at FROM memory_atoms WHERE " + clause,
@@ -311,6 +356,7 @@ def list_events(
     tenant_id: str,
     *,
     agent_id: str | None = None,
+    owner_id: str | None = None,
     limit: int = 100,
 ) -> list[dict[str, Any]]:
     where = ["e.tenant_id = ?"]
@@ -318,6 +364,9 @@ def list_events(
     if agent_id:
         where.append("(a.agent_id = ? OR a.agent_id = '*')")
         params.append(agent_id)
+    if owner_id:
+        where.append("(a.owner_id = ? OR a.scope = 'expert')")
+        params.append(owner_id)
     params.append(limit)
     rows = conn.execute(
         "SELECT e.event_id, e.atom_id, e.kind, e.payload_json, e.created_at,"
@@ -561,6 +610,7 @@ def resolve_conflict(
     atom_id: str,
     *,
     keep: str,
+    owner_id: str | None = None,
     by: str = "system",
 ) -> dict[str, Any] | None:
     """Resolve a pending conflict flagged by ``supersedes``.
@@ -573,10 +623,12 @@ def resolve_conflict(
             "VALIDATION_FAILED",
             details={"field": "keep", "reason": "keep_new_or_old"},
         )
-    row = conn.execute(
-        "SELECT * FROM memory_atoms WHERE tenant_id = ? AND atom_id = ?",
-        (tenant_id, atom_id),
-    ).fetchone()
+    sql = "SELECT * FROM memory_atoms WHERE tenant_id = ? AND atom_id = ?"
+    params: list[object] = [tenant_id, atom_id]
+    if owner_id:
+        sql += " AND (owner_id = ? OR scope = 'expert')"
+        params.append(owner_id)
+    row = conn.execute(sql, tuple(params)).fetchone()
     if row is None:
         return None
     old_id = str(row["supersedes"] or "")
