@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { Button, Dialog, Drawer } from "@/components/ui";
 import { useCan } from "@/lib/auth/permissions";
+import { agents as agentsApi } from "@/lib/api/endpoints";
 import type { AgentRow } from "@/lib/api/wire";
 import {
   useAgentFiles,
@@ -166,6 +167,25 @@ export function AgentEditDrawer({
     }
   }
 
+  async function exportBundle() {
+    if (!agent) return;
+    try {
+      const data = await agentsApi.exportBundle(agent.agentId);
+      const blob = new Blob([JSON.stringify(data, null, 2)], {
+        type: "application/json",
+      });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `${agent.name || agent.agentId}.bundle.json`;
+      anchor.click();
+      URL.revokeObjectURL(url);
+      onNotice("已导出专家配置（不含密钥/通道/记忆）");
+    } catch (err) {
+      onError(err instanceof Error ? err.message : "导出失败");
+    }
+  }
+
   async function saveFileNow() {
     if (!activeFile) return;
     try {
@@ -226,6 +246,13 @@ export function AgentEditDrawer({
         width={620}
         footer={(
           <>
+            <Button
+              variant="ghost"
+              data-testid="agent-export-bundle"
+              onClick={() => void exportBundle()}
+            >
+              导出配置
+            </Button>
             <Button variant="secondary" onClick={() => handleOpenChange(false)}>
               取消
             </Button>

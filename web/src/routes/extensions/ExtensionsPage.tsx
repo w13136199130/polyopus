@@ -48,7 +48,7 @@ function AgentToolsPanel({ onNotice }: { onNotice: (message: string) => void }) 
   }, [query.data]);
 
   if (agents.length === 0) {
-    return <Empty title="先在专家页创建一个 Agent" />;
+    return <Empty title="先在专家页创建一个专家" />;
   }
 
   return (
@@ -63,7 +63,7 @@ function AgentToolsPanel({ onNotice }: { onNotice: (message: string) => void }) 
           <option key={agent.agentId} value={agent.agentId}>{agent.name}</option>
         ))}
       </select>
-      {query.isLoading ? <Loading label="载入 Agent 工具…" /> : (
+      {query.isLoading ? <Loading label="载入专家工具…" /> : (
         <>
           <div className={styles.tableWrap}>
             <table className={styles.table}>
@@ -102,10 +102,10 @@ function AgentToolsPanel({ onNotice }: { onNotice: (message: string) => void }) 
             loading={save.isPending}
             onClick={() => save.mutate(
               draft.map((item) => ({ toolKey: item.toolKey, enabled: item.enabled })),
-              { onSuccess: () => onNotice("已保存 Agent 工具设置") },
+              { onSuccess: () => onNotice("已保存专家工具设置") },
             )}
           >
-            保存 Agent 设置
+            保存专家设置
           </Button>
         </>
       )}
@@ -204,7 +204,7 @@ export function ExtensionsPage() {
             { key: "plugins", label: "插件", testId: "ext-tab-plugins" },
             { key: "skills", label: "技能包", testId: "ext-tab-skills" },
             { key: "tools", label: "工具", testId: "ext-tab-tools" },
-            { key: "agent", label: "Agent 工具", testId: "ext-tab-agent" },
+            { key: "agent", label: "专家工具", testId: "ext-tab-agent" },
           ]}
         />
       }
@@ -419,7 +419,7 @@ export function ExtensionsPage() {
         {tab === "agent" ? (
           <section className={styles.panel}>
             <div className={styles.head}>
-              <h2>Agent 工具设置</h2>
+              <h2>专家工具设置</h2>
               <span>只缩小可用集合，不扩大策略</span>
             </div>
             <AgentToolsPanel onNotice={setNotice} />

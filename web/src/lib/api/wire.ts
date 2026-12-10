@@ -652,6 +652,11 @@ export interface SubagentRow {
   model: string | null;
   source: "created" | "catalog" | "migrated";
   catalogId: string | null;
+  catalogVersion?: string;
+  catalogHash?: string;
+  catalogLatestVersion?: string | null;
+  catalogLatestHash?: string | null;
+  upgradeAvailable: boolean;
   enabled: boolean;
   createdAt: number;
   updatedAt: number;
@@ -722,7 +727,8 @@ export interface AgentRow {
   status: "draft" | "published" | "disabled";
   version: number;
   model: string | null;
-  tools: string[];
+  /** CAP-25 legacy field; new experts always report an empty list. */
+  tools?: string[];
   knowledge?: string[];
   systemPrompt: string;
   draftSystemPrompt?: string;
@@ -754,11 +760,48 @@ export interface AgentTemplate {
   model: string;
   emoji: string;
   tags: string[];
+  tier?: string;
+}
+
+export interface CapabilityTier {
+  id: string;
+  name: string;
+  description: string;
+  tools: string;
+  maxSubagents?: number | null;
+  allowKnowledge: boolean;
+  allowConnectors: boolean;
+}
+
+export interface AgentBundle {
+  format: string;
+  version: number;
+  agent: {
+    name: string;
+    description?: string;
+    systemPrompt?: string;
+    model?: string;
+    mbti?: string;
+  };
+  manifest: Record<string, unknown>;
+  source?: { agentId?: string; versionId?: string | null };
+  external?: string[];
+}
+
+export interface AgentBundleImportResult {
+  agentId: string;
+  name: string;
+  versionId?: string | null;
+  capabilitiesHash: string;
+  sourceHash: string;
+  hashMatched: boolean;
+  warnings: string[];
 }
 
 export interface AgentListResponse {
   items: AgentRow[];
   templates: AgentTemplate[];
+  tiers?: CapabilityTier[];
 }
 
 export interface TeamMemberRow {

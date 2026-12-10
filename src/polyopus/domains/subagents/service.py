@@ -102,6 +102,46 @@ def _model(raw: str | None) -> str | None:
     return value or None
 
 
+def _catalog_state(row: sqlite3.Row) -> dict[str, Any]:
+    keys = row.keys()
+    stored_hash = str(row["content_hash"] or "") if "content_hash" in keys else ""
+    stored_version = (
+        str(row["catalog_version"] or "") if "catalog_version" in keys else ""
+    )
+    catalog_id = str(row["catalog_id"] or "")
+    entry = catalog.get_entry(catalog_id) if catalog_id else None
+    if entry is None:
+        return {
+            "catalogVersion": stored_version,
+            "catalogHash": stored_hash,
+            "catalogLatestVersion": None,
+            "catalogLatestHash": None,
+            "upgradeAvailable": False,
+        }
+    latest_hash = catalog.content_hash(entry)
+    latest_version = catalog.version_of(entry)
+    row_hash = catalog.content_hash({
+        "catalogId": catalog_id,
+        "name": row["name"],
+        "description": row["description"],
+        "emoji": row["emoji"],
+        "color": row["color"],
+        "instructions": row["instructions"],
+    })
+    stale = (
+        stored_hash != latest_hash
+        or row_hash != latest_hash
+        or (bool(latest_version) and stored_version != latest_version)
+    )
+    return {
+        "catalogVersion": stored_version,
+        "catalogHash": stored_hash,
+        "catalogLatestVersion": latest_version,
+        "catalogLatestHash": latest_hash,
+        "upgradeAvailable": stale,
+    }
+
+
 def _view(row: sqlite3.Row) -> dict[str, Any]:
     return {
         "subagentId": str(row["subagent_id"]),
@@ -115,6 +155,7 @@ def _view(row: sqlite3.Row) -> dict[str, Any]:
         "capabilities": parse_profile(row["capabilities_json"]).to_dict(),
         "source": str(row["source"]),
         "catalogId": row["catalog_id"],
+        **_catalog_state(row),
         "enabled": bool(row["enabled"]),
         "createdAt": int(row["created_at"]),
         "updatedAt": int(row["updated_at"]),
@@ -181,6 +222,8 @@ def create_subagent(
     capabilities: Mapping[str, object] | None = None,
     source: str = "created",
     catalog_id: str | None = None,
+    catalog_version: str | None = None,
+    content_hash: str | None = None,
     by: str = "system",
 ) -> dict[str, Any]:
     get_agent(conn, tenant_id=tenant_id, agent_id=agent_id)
@@ -204,14 +247,16 @@ def create_subagent(
             INSERT INTO subagents
               (tenant_id, agent_id, subagent_id, name, description, emoji,
                color, instructions, model, capabilities_json, source,
-               catalog_id, enabled, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+               catalog_id, catalog_version, content_hash, enabled,
+               created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
             """,
             (
                 tenant_id, agent_id, subagent_id, values["name"],
                 values["description"], values["emoji"], values["color"],
                 values["instructions"], values["model"],
                 values["capabilities"], source, catalog_id,
+                catalog_version, content_hash,
                 now, now,
             ),
         )
@@ -372,7 +417,95 @@ def install_catalog(
         color=entry["color"],
         source="catalog",
         catalog_id=catalog_id,
+        catalog_version=catalog.version_of(entry),
+        content_hash=catalog.content_hash(entry),
         by=by,
+    )
+
+
+def upgradable_subagents(
+    conn: sqlite3.Connection, *, tenant_id: str, agent_id: str,
+) -> list[dict[str, Any]]:
+    """Catalog-backed definitions whose stored copy differs from upstream."""
+    get_agent(conn, tenant_id=tenant_id, agent_id=agent_id)
+    rows = conn.execute(
+        "SELECT * FROM subagents WHERE tenant_id = ? AND agent_id = ?"
+        " AND catalog_id IS NOT NULL ORDER BY name COLLATE NOCASE, id",
+        (tenant_id, agent_id),
+    ).fetchall()
+    return [
+        view for row in rows
+        if (view := _view(row))["upgradeAvailable"]
+    ]
+
+
+def upgrade_catalog(
+    conn: sqlite3.Connection,
+    *,
+    tenant_id: str,
+    agent_id: str,
+    subagent_id: str,
+    by: str = "system",
+) -> dict[str, Any]:
+    """Explicitly replace a catalog-installed definition with upstream text."""
+    current = _row(
+        conn, tenant_id=tenant_id, agent_id=agent_id,
+        subagent_id=subagent_id,
+    )
+    catalog_id = str(current["catalog_id"] or "")
+    entry = catalog.get_entry(catalog_id) if catalog_id else None
+    if entry is None:
+        raise AppError(
+            "NOT_FOUND",
+            details={"agentId": agent_id, "subagentId": subagent_id,
+                     "catalogId": catalog_id},
+        )
+    latest_hash = catalog.content_hash(entry)
+    latest_version = catalog.version_of(entry)
+    row_hash = catalog.content_hash({
+        "catalogId": catalog_id,
+        "name": current["name"],
+        "description": current["description"],
+        "emoji": current["emoji"],
+        "color": current["color"],
+        "instructions": current["instructions"],
+    })
+    if (
+        str(current["content_hash"] or "") == latest_hash
+        and row_hash == latest_hash
+        and str(current["catalog_version"] or "") == latest_version
+    ):
+        return _view(current)
+    before = str(current["content_hash"] or "")
+    now = _now()
+    conn.execute(
+        "UPDATE subagents SET name = ?, description = ?, instructions = ?,"
+        " emoji = ?, color = ?, catalog_version = ?, content_hash = ?,"
+        " source = 'catalog', updated_at = ?"
+        " WHERE tenant_id = ? AND agent_id = ? AND subagent_id = ?",
+        (
+            str(entry["name"]), str(entry["description"]),
+            str(entry["instructions"]), str(entry.get("emoji") or ""),
+            str(entry.get("color") or ""), latest_version, latest_hash, now,
+            tenant_id, agent_id, subagent_id,
+        ),
+    )
+    conn.commit()
+    audit.record(
+        conn, tenant_id=tenant_id, action="subagent.catalog_upgrade",
+        result="ok", actor_id=by, resource_type="subagent",
+        resource_id=subagent_id,
+        detail={
+            "agentId": agent_id,
+            "catalogId": catalog_id,
+            "catalogVersion": latest_version,
+            "contentHashBefore": before,
+            "contentHashAfter": latest_hash,
+        },
+    )
+    return get_subagent(
+        conn, tenant_id=tenant_id, agent_id=agent_id,
+        subagent_id=subagent_id,
     )
 
 
@@ -411,6 +544,8 @@ def ensure_default_subagent(
             color=entry["color"],
             source="catalog",
             catalog_id=catalog.DEFAULT_CATALOG_ID,
+            catalog_version=catalog.version_of(entry),
+            content_hash=catalog.content_hash(entry),
             by=by,
         )
     except AppError as exc:

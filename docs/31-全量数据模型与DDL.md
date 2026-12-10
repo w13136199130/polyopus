@@ -1401,11 +1401,15 @@ CREATE TABLE subagents (
   capabilities_json TEXT,           -- CAP-15: tools/skills/knowledge/memoryScope 子集
   source        TEXT NOT NULL DEFAULT 'created',
   catalog_id    TEXT,
+  catalog_version TEXT,              -- CAP-24: upstream version when provided
+  content_hash  TEXT,                -- CAP-24: catalog definition hash fallback
   enabled       INTEGER NOT NULL DEFAULT 1,
   created_at    INTEGER NOT NULL,
   updated_at    INTEGER NOT NULL,
   UNIQUE (tenant_id, agent_id, subagent_id)
 );
+CREATE INDEX idx_subagents_catalog
+  ON subagents(tenant_id, catalog_id, updated_at);
 
 CREATE TABLE agent_workspace_files (
   agent_id      TEXT NOT NULL,

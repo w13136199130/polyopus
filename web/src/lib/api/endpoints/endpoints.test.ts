@@ -21,9 +21,9 @@ describe("endpoint whitelist (P0-2: contract types != implementation)", () => {
         routed.push(wrapper.route);
       }
     }
-    // 236 typed wrappers; admin/audit, backup, outbox and webhook ops are
+    // 240 typed wrappers; admin/audit, backup, outbox and webhook ops are
     // intentionally not wrapped by the client.
-    expect(routed.length).toBe(236);
+    expect(routed.length).toBe(240);
 
     for (const [method, path] of routed) {
       const full = path.startsWith("/api/") || path === "/healthz"

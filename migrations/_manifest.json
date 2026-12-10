@@ -15,7 +15,7 @@
   "counts": {
     "candidate": 109,
     "first": 101,
-    "indexes": 63
+    "indexes": 64
   },
   "deferred": [
     "workflows",
@@ -283,6 +283,11 @@
       "ddl": "CREATE INDEX idx_steer_turn ON steer_queue(turn_id, status, created_at);",
       "sha256": "555a871bb877e1b34dcbc7a44df08bf03415aac1549469b3fa797ed121383723",
       "table": "steer_queue"
+    },
+    "idx_subagents_catalog": {
+      "ddl": "CREATE INDEX idx_subagents_catalog\n  ON subagents(tenant_id, catalog_id, updated_at);",
+      "sha256": "aa0807ee0d7a5954d2765208f8d239908567bfae9823191e853c212abac7be0a",
+      "table": "subagents"
     },
     "idx_threads_owner": {
       "ddl": "CREATE INDEX idx_threads_owner ON threads(tenant_id, owner_id, pinned DESC, last_message_at DESC);",
@@ -852,9 +857,11 @@
       "sha256": "571f9300111e2cbe07cbf7faf95091b907fc2c4180b56c0e7bb1e535ac8dd9f6"
     },
     "subagents": {
-      "ddl": "CREATE TABLE subagents (\n  id            INTEGER PRIMARY KEY AUTOINCREMENT,\n  tenant_id     TEXT NOT NULL,\n  agent_id      TEXT NOT NULL,\n  subagent_id   TEXT NOT NULL,\n  name          TEXT NOT NULL,\n  description   TEXT NOT NULL DEFAULT '',\n  emoji         TEXT NOT NULL DEFAULT '',\n  color         TEXT NOT NULL DEFAULT '',\n  instructions  TEXT NOT NULL DEFAULT '',\n  model         TEXT,\n  capabilities_json TEXT,           -- CAP-15: tools/skills/knowledge/memoryScope 子集\n  source        TEXT NOT NULL DEFAULT 'created',\n  catalog_id    TEXT,\n  enabled       INTEGER NOT NULL DEFAULT 1,\n  created_at    INTEGER NOT NULL,\n  updated_at    INTEGER NOT NULL,\n  UNIQUE (tenant_id, agent_id, subagent_id)\n);",
-      "indexes": [],
-      "sha256": "495a2c995ba3943957a3e9624aca3ac4811710b0b1ae188fe315d4d0878d53a2"
+      "ddl": "CREATE TABLE subagents (\n  id            INTEGER PRIMARY KEY AUTOINCREMENT,\n  tenant_id     TEXT NOT NULL,\n  agent_id      TEXT NOT NULL,\n  subagent_id   TEXT NOT NULL,\n  name          TEXT NOT NULL,\n  description   TEXT NOT NULL DEFAULT '',\n  emoji         TEXT NOT NULL DEFAULT '',\n  color         TEXT NOT NULL DEFAULT '',\n  instructions  TEXT NOT NULL DEFAULT '',\n  model         TEXT,\n  capabilities_json TEXT,           -- CAP-15: tools/skills/knowledge/memoryScope 子集\n  source        TEXT NOT NULL DEFAULT 'created',\n  catalog_id    TEXT,\n  catalog_version TEXT,              -- CAP-24: upstream version when provided\n  content_hash  TEXT,                -- CAP-24: catalog definition hash fallback\n  enabled       INTEGER NOT NULL DEFAULT 1,\n  created_at    INTEGER NOT NULL,\n  updated_at    INTEGER NOT NULL,\n  UNIQUE (tenant_id, agent_id, subagent_id)\n);",
+      "indexes": [
+        "idx_subagents_catalog"
+      ],
+      "sha256": "f999d30a829a00ae7738e595eeafb7fc342d42a35f4733ebc78188a708e2b93e"
     },
     "subscriptions": {
       "ddl": "CREATE TABLE subscriptions (\n  id            INTEGER PRIMARY KEY AUTOINCREMENT,\n  tenant_id     TEXT NOT NULL,\n  subscription_id TEXT NOT NULL UNIQUE,\n  ticket_id     TEXT NOT NULL REFERENCES tickets(ticket_id),\n  event_thread_id TEXT NOT NULL,\n  filter_json   TEXT,\n  created_at    INTEGER NOT NULL,\n  UNIQUE (ticket_id, event_thread_id)\n);",

@@ -279,7 +279,7 @@ export interface Agent {
   status: "draft" | "published" | "disabled";
   version: number;
   model?: string;
-  tools: string[];
+  tools?: string[];
   knowledge?: string[];
   avatar?: string;
   color?: string;
@@ -303,12 +303,74 @@ export interface AgentTemplate {
   model: string;
   emoji: string;
   tags: string[];
+  tier?: string;
+}
+
+export interface CapabilityTier {
+  id: string;
+  name: string;
+  description: string;
+  tools: string;
+  maxSubagents?: number;
+  allowKnowledge: boolean;
+  allowConnectors: boolean;
 }
 
 export interface AgentList {
   items: Agent[];
   nextCursor?: string;
   templates?: AgentTemplate[];
+  tiers?: CapabilityTier[];
+}
+
+export interface AgentBundle {
+  format: string;
+  version: number;
+  agent: Record<string, unknown>;
+  manifest: Record<string, unknown>;
+  source?: Record<string, unknown>;
+  external?: string[];
+}
+
+export interface AgentBundleImportRequest {
+  bundle: Record<string, unknown>;
+  name?: string;
+}
+
+export interface AgentBundleImportResult {
+  agentId: string;
+  name: string;
+  versionId?: string;
+  capabilitiesHash: string;
+  sourceHash: string;
+  hashMatched: boolean;
+  warnings: string[];
+}
+
+export interface SubagentDefinition {
+  subagentId: string;
+  agentId: string;
+  name: string;
+  description: string;
+  emoji: string;
+  color: string;
+  instructions: string;
+  model?: string;
+  capabilities: Record<string, unknown>;
+  source: string;
+  catalogId?: string;
+  catalogVersion?: string;
+  catalogHash?: string;
+  catalogLatestVersion?: string;
+  catalogLatestHash?: string;
+  upgradeAvailable: boolean;
+  enabled: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SubagentList {
+  items: SubagentDefinition[];
 }
 
 export interface AgentCreate {

@@ -502,6 +502,218 @@
         }
       }
     },
+    "/agents/import-bundle": {
+      "post": {
+        "operationId": "importAgentBundle",
+        "summary": "Create an expert from a portable bundle",
+        "tags": [
+          "agents"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentBundleImportResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentBundleImportRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/agents/{agentId}/subagents/upgrades": {
+      "get": {
+        "operationId": "listSubagentUpgrades",
+        "summary": "List catalog subagents with a newer upstream definition",
+        "tags": [
+          "agents"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubagentList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/agents/{agentId}/subagents/{subagentId}/upgrade": {
+      "post": {
+        "operationId": "upgradeSubagent",
+        "summary": "Explicitly upgrade one catalog subagent",
+        "tags": [
+          "agents"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubagentDefinition"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "subagentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/agents/{agentId}/bundle": {
+      "get": {
+        "operationId": "exportAgentBundle",
+        "summary": "Export a portable expert bundle",
+        "tags": [
+          "agents"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentBundle"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "versionId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
     "/agents/{agentId}": {
       "get": {
         "operationId": "getAgent",
@@ -15085,7 +15297,8 @@
             "type": "array",
             "items": {
               "type": "string"
-            }
+            },
+            "description": "legacy config.tools; always empty on new experts"
           },
           "knowledge": {
             "type": "array",
@@ -15142,7 +15355,6 @@
           "name",
           "status",
           "version",
-          "tools",
           "createdAt",
           "updatedAt"
         ]
@@ -15174,6 +15386,9 @@
             "items": {
               "type": "string"
             }
+          },
+          "tier": {
+            "type": "string"
           }
         },
         "required": [
@@ -15184,6 +15399,41 @@
           "model",
           "emoji",
           "tags"
+        ]
+      },
+      "CapabilityTier": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "tools": {
+            "type": "string"
+          },
+          "maxSubagents": {
+            "type": "integer"
+          },
+          "allowKnowledge": {
+            "type": "boolean"
+          },
+          "allowConnectors": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description",
+          "tools",
+          "allowKnowledge",
+          "allowConnectors"
         ]
       },
       "AgentList": {
@@ -15203,6 +15453,198 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/AgentTemplate"
+            }
+          },
+          "tiers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CapabilityTier"
+            }
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "AgentBundle": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "format": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer"
+          },
+          "agent": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "manifest": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "source": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "external": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "format",
+          "version",
+          "agent",
+          "manifest"
+        ]
+      },
+      "AgentBundleImportRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "bundle": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "bundle"
+        ]
+      },
+      "AgentBundleImportResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "agentId": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "versionId": {
+            "type": "string"
+          },
+          "capabilitiesHash": {
+            "type": "string"
+          },
+          "sourceHash": {
+            "type": "string"
+          },
+          "hashMatched": {
+            "type": "boolean"
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "agentId",
+          "name",
+          "capabilitiesHash",
+          "sourceHash",
+          "hashMatched",
+          "warnings"
+        ]
+      },
+      "SubagentDefinition": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "subagentId": {
+            "type": "string"
+          },
+          "agentId": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "emoji": {
+            "type": "string"
+          },
+          "color": {
+            "type": "string"
+          },
+          "instructions": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "capabilities": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "source": {
+            "type": "string"
+          },
+          "catalogId": {
+            "type": "string"
+          },
+          "catalogVersion": {
+            "type": "string"
+          },
+          "catalogHash": {
+            "type": "string"
+          },
+          "catalogLatestVersion": {
+            "type": "string"
+          },
+          "catalogLatestHash": {
+            "type": "string"
+          },
+          "upgradeAvailable": {
+            "type": "boolean"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "subagentId",
+          "agentId",
+          "name",
+          "description",
+          "emoji",
+          "color",
+          "instructions",
+          "capabilities",
+          "source",
+          "upgradeAvailable",
+          "enabled",
+          "createdAt",
+          "updatedAt"
+        ]
+      },
+      "SubagentList": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SubagentDefinition"
             }
           }
         },

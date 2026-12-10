@@ -73,3 +73,12 @@ export function useInstallSubagent(agentId: string) {
     onSuccess: invalidate,
   });
 }
+
+export function useUpgradeSubagent(agentId: string) {
+  const invalidate = useInvalidate(agentId);
+  return useMutation({
+    mutationFn: (subagentId: string) =>
+      agents.upgradeSubagent(agentId, subagentId),
+    onSuccess: invalidate,
+  });
+}

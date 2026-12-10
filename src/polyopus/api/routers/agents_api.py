@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from sqlite3 import Connection
+from typing import Any
 
 from fastapi import APIRouter, Depends, Query, Request
 from pydantic import AliasChoices, BaseModel, Field
 
 from polyopus.api.deps import get_db, get_store, require_permission
+from polyopus.domains.agents import bundle as agent_bundle
 from polyopus.domains.agents import config_transfer, service
 from polyopus.domains.agents import files as files_service
 from polyopus.domains.capabilities import explain as capability_explain
@@ -36,6 +38,11 @@ class AgentCreateBody(BaseModel):
         default=None,
         validation_alias=AliasChoices("storageBackendId", "storage_backend_id"),
     )
+
+
+class AgentBundleImportBody(BaseModel):
+    bundle: dict[str, Any]
+    name: str | None = Field(default=None, max_length=100)
 
 
 class AgentPatchBody(BaseModel):
@@ -121,6 +128,7 @@ def list_agents(
             _decorate_storage(item, request, user, conn) for item in items
         ],
         "templates": list(service.BUILTIN_TEMPLATES),
+        "tiers": list(agent_bundle.CAPABILITY_TIERS),
     }
 
 
@@ -138,6 +146,35 @@ def create_agent(
         storage_backend_id=body.storage_backend_id,
         workspace_root=request.app.state.settings.workspace_dir,
     ), request, user, conn)
+
+
+@router.get("/{agent_id}/bundle")
+def export_agent_bundle(
+    agent_id: str,
+    request: Request,
+    version_id: str | None = Query(default=None, alias="versionId"),
+    user: User = Depends(require_permission("agent:read")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    return agent_bundle.export_bundle(
+        conn, tenant_id=user.tenant_id, agent_id=agent_id,
+        version_id=version_id,
+        workspace_root=request.app.state.settings.workspace_dir,
+    )
+
+
+@router.post("/import-bundle", status_code=201)
+def import_agent_bundle(
+    body: AgentBundleImportBody,
+    request: Request,
+    user: User = Depends(require_permission("agent:write")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    return agent_bundle.import_bundle(
+        conn, tenant_id=user.tenant_id, bundle=body.bundle,
+        created_by=user.user_id, name=body.name, by=user.user_id,
+        workspace_root=request.app.state.settings.workspace_dir,
+    )
 
 
 @router.get("/{agent_id}")

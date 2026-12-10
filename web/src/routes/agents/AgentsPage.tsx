@@ -4,7 +4,7 @@
  * respectively — no fake cloud scopes.
  */
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import {
   Button,
@@ -22,8 +22,8 @@ import {
 import { PageShell } from "@/layouts/PageShell";
 import { TeamPanel } from "@/features/teams/components/TeamPanel";
 import { useCan } from "@/lib/auth/permissions";
-import type { AgentRow } from "@/lib/api/wire";
-import { useAgents, useDeleteAgent, usePublishAgent, useUpdateAgent } from "@/features/agents/api";
+import type { AgentBundle, AgentRow } from "@/lib/api/wire";
+import { useAgents, useDeleteAgent, useImportAgentBundle, usePublishAgent, useUpdateAgent } from "@/features/agents/api";
 import {
   useExpertMarket,
   useInstallExpertMarket,
@@ -110,6 +110,8 @@ export function AgentsPage() {
   const [editingSection, setEditingSection] = useState<"basic" | "test">("basic");
   const [pendingPublish, setPendingPublish] = useState<AgentRow | null>(null);
   const [pendingDelete, setPendingDelete] = useState<AgentRow | null>(null);
+  const importFileRef = useRef<HTMLInputElement | null>(null);
+  const importBundle = useImportAgentBundle();
 
   // Deep links from the chat rail: ?new=1 opens the create drawer, ?agent=<id>
   // opens that expert's edit drawer, then the params are consumed.
@@ -160,6 +162,24 @@ export function AgentsPage() {
   function openCreate() {
     setCreateTemplate(null);
     setCreateOpen(true);
+  }
+
+  async function importFromFile(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    try {
+      const parsed = JSON.parse(await file.text()) as AgentBundle;
+      const result = await importBundle.mutateAsync({ bundle: parsed });
+      showNotice(
+        result.hashMatched
+          ? `已导入 ${result.name}，能力快照一致`
+          : `已导入 ${result.name}，外部引用未迁移`,
+      );
+      openAgent(result.agentId);
+    } catch (err) {
+      showNotice(messageOf(err), "error");
+    }
   }
 
   function openAgent(agentId: string, section: "basic" | "test" = "basic") {
@@ -298,6 +318,23 @@ export function AgentsPage() {
                   <Button size="sm" data-testid="agent-new" disabled={!canWrite} onClick={openCreate}>
                     ＋ 新建专家
                   </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    data-testid="agent-import"
+                    disabled={!canWrite}
+                    loading={importBundle.isPending}
+                    onClick={() => importFileRef.current?.click()}
+                  >
+                    导入配置
+                  </Button>
+                  <input
+                    ref={importFileRef}
+                    type="file"
+                    accept="application/json,.json"
+                    hidden
+                    onChange={(event) => void importFromFile(event)}
+                  />
                   <Button
                     size="sm"
                     variant="outline"

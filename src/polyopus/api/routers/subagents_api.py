@@ -97,6 +97,32 @@ def install_subagent(
     )
 
 
+@router.get("/{agent_id}/subagents/upgrades")
+def list_subagent_upgrades(
+    agent_id: str,
+    user: User = Depends(require_permission("agent:read")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    return {
+        "items": service.upgradable_subagents(
+            conn, tenant_id=user.tenant_id, agent_id=agent_id,
+        )
+    }
+
+
+@router.post("/{agent_id}/subagents/{subagent_id}/upgrade")
+def upgrade_subagent(
+    agent_id: str,
+    subagent_id: str,
+    user: User = Depends(require_permission("agent:write")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    return service.upgrade_catalog(
+        conn, tenant_id=user.tenant_id, agent_id=agent_id,
+        subagent_id=subagent_id, by=user.user_id,
+    )
+
+
 @router.patch("/{agent_id}/subagents/{subagent_id}")
 def update_subagent(
     agent_id: str,

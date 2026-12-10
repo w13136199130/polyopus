@@ -57,12 +57,6 @@ export function AgentsTable({
       render: (agent) => agent.model || "默认模型",
     },
     {
-      key: "tools",
-      header: "工具",
-      width: "70px",
-      render: (agent) => agent.tools.length,
-    },
-    {
       key: "updated",
       header: "更新时间",
       width: "110px",

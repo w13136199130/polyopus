@@ -1,5 +1,5 @@
 {
-  "count": 259,
+  "count": 263,
   "ops": [
     {
       "method": "DELETE",
@@ -203,6 +203,10 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/agents/{agent_id}/bundle"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/agents/{agent_id}/channels"
     },
     {
@@ -232,6 +236,10 @@
     {
       "method": "GET",
       "path": "/api/v1/agents/{agent_id}/subagents"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/agents/{agent_id}/subagents/upgrades"
     },
     {
       "method": "GET",
@@ -667,6 +675,10 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/agents/import-bundle"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/agents/{agent_id}/config/copy"
     },
     {
@@ -692,6 +704,10 @@
     {
       "method": "POST",
       "path": "/api/v1/agents/{agent_id}/subagents/install"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/agents/{agent_id}/subagents/{subagent_id}/upgrade"
     },
     {
       "method": "POST",

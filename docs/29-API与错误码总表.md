@@ -418,8 +418,10 @@
 
 | Method | Path | 说明 |
 |---|---|---|
-| GET | `/agents` | 列表 |
+| GET | `/agents` | 列表（含模板与能力档） |
 | POST | `/agents` | 创建 |
+| POST | `/agents/import-bundle` | 从单专家 bundle 导入并发布 |
+| GET | `/agents/{id}/bundle` | 导出单专家 bundle（不含密钥/通道/记忆） |
 | GET | `/agents/{id}` | 详情 |
 | PATCH | `/agents/{id}` | 更新草稿 |
 | DELETE | `/agents/{id}` | 删除 |
@@ -446,6 +448,8 @@
 | GET/POST | `/agents/{id}/subagents` | 专家子智能体列表 / 新建（slug、名称、描述、Emoji、配色、指令） |
 | PATCH/DELETE | `/agents/{id}/subagents/{subagent_id}` | 编辑 / 删除子智能体定义 |
 | POST | `/agents/{id}/subagents/install` | 从内置目录安装到该专家（`catalogId`，重复安装幂等） |
+| GET | `/agents/{id}/subagents/upgrades` | 目录子智能体可升级列表（本地改动/上游更新） |
+| POST | `/agents/{id}/subagents/{subagent_id}/upgrade` | 显式升级到当前目录版本 |
 | GET | `/subagent-catalog?q=&category=` | 子智能体目录：22 类、70 条（Octop MIT 精选 49 + 自建 21），分类计数 + 搜索 |
 | GET/PUT | `/agents/{id}/channels` | 专家通道绑定（一个通道只路由到一个专家） |
 | GET | `/workspace/docs?scope=` | 只读语义文档投影：AGENTS（专家配置）/ USER（账号）/ MEMORY（active 记忆）/ BOOTSTRAP、PROACTIVE（未接入空态） |

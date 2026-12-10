@@ -11,7 +11,7 @@ import type {
 } from "@/lib/api/wire";
 import {
   useCreateSubagent, useDeleteSubagent, useInstallSubagent,
-  useSubagentCatalog, useSubagents, useUpdateSubagent,
+  useSubagentCatalog, useSubagents, useUpdateSubagent, useUpgradeSubagent,
 } from "@/features/subagents/api";
 import icons from "@/layouts/icons";
 import { AgentModuleDialog } from "@/routes/agents/manage/AgentModuleDialog";
@@ -444,6 +444,7 @@ export function SubagentsPanel({ agent }: { agent: AgentRow | null }) {
   const query = useSubagents(agent?.agentId ?? null);
   const catalogQuery = useSubagentCatalog();
   const install = useInstallSubagent(agent?.agentId ?? "");
+  const upgrade = useUpgradeSubagent(agent?.agentId ?? "");
   const remove = useDeleteSubagent(agent?.agentId ?? "");
   const [view, setView] = useState("installed");
   const [search, setSearch] = useState("");
@@ -620,6 +621,33 @@ export function SubagentsPanel({ agent }: { agent: AgentRow | null }) {
                   <p className={styles.cardDesc}>{item.description}</p>
                   <div className={styles.cardFoot}>
                     <code title={item.subagentId}>{item.subagentId}</code>
+                    {item.upgradeAvailable && (
+                      <button
+                        type="button"
+                        className={styles.iconButton}
+                        data-testid={`subagent-upgrade-${item.subagentId}`}
+                        title="目录已更新，点击升级"
+                        aria-label={`升级 ${item.name}`}
+                        disabled={!canWrite}
+                        onClick={() => {
+                          upgrade.mutate(item.subagentId, {
+                            onSuccess: () => setNotice({
+                              message: `已升级「${item.name}」到当前目录版本`,
+                              tone: "success",
+                            }),
+                            onError: (cause) => setNotice({
+                              message: cause instanceof ApiError
+                                ? `升级失败：${cause.message}` : "升级失败",
+                              tone: "error",
+                            }),
+                          });
+                        }}
+                      >
+                        <svg viewBox="0 0 24 24" aria-hidden="true">
+                          <path d={icons.refresh} />
+                        </svg>
+                      </button>
+                    )}
                     <button
                       type="button"
                       className={styles.iconButton}

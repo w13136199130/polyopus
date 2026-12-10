@@ -8,6 +8,8 @@ from the network at runtime.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 from pathlib import Path
 from typing import Any
@@ -505,6 +507,28 @@ _ENTRIES_BY_ID = {item["catalogId"]: item for item in CATALOG_ENTRIES}
 
 def get_entry(catalog_id: str) -> dict[str, Any] | None:
     return _ENTRIES_BY_ID.get(catalog_id)
+
+
+def content_hash(entry: dict[str, Any]) -> str:
+    """Stable hash of everything that defines the installed definition.
+
+    Upstream entries may not carry a version, so this is the fallback used to
+    detect a stale copy after a catalog update.
+    """
+    payload = {
+        key: str(entry.get(key) or "").strip()
+        for key in ("catalogId", "name", "description", "emoji", "color",
+                    "instructions")
+    }
+    encoded = json.dumps(
+        payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+    ).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def version_of(entry: dict[str, Any]) -> str:
+    """Optional upstream version; empty when the catalog does not provide one."""
+    return str(entry.get("version") or "").strip()
 
 
 def catalog_payload(

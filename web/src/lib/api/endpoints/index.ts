@@ -13,6 +13,8 @@ import type {
   AgentFileListResponse,
   AgentEffective,
   AgentExplain,
+  AgentBundle,
+  AgentBundleImportResult,
   AgentListResponse,
   AgentSkillBinding,
   AgentVersion,
@@ -890,6 +892,19 @@ export const agents = {
   }) => apiFetch<AgentRow>("/agents", {
     method: "POST", body: JSON.stringify(body),
   })),
+  exportBundle: op("GET", "/agents/{agent_id}/bundle", (
+    agentId: string, versionId?: string,
+  ) => {
+    const suffix = versionId ? `?versionId=${encodeURIComponent(versionId)}` : "";
+    return apiFetch<AgentBundle>(
+      `/agents/${encodeURIComponent(agentId)}/bundle${suffix}`,
+    );
+  }),
+  importBundle: op("POST", "/agents/import-bundle", (
+    bundle: AgentBundle, name?: string,
+  ) => apiFetch<AgentBundleImportResult>("/agents/import-bundle", {
+    method: "POST", body: JSON.stringify({ bundle, name }),
+  })),
   update: op("PATCH", "/agents/{agent_id}", (
     agentId: string,
     body: {
@@ -1003,6 +1018,17 @@ export const agents = {
   ) => apiFetch<SubagentRow>(
     `/agents/${encodeURIComponent(agentId)}/subagents/install`,
     { method: "POST", body: JSON.stringify({ catalogId }) },
+  )),
+  subagentUpgrades: op("GET", "/agents/{agent_id}/subagents/upgrades", (
+    agentId: string,
+  ) => apiFetch<{ items: SubagentRow[] }>(
+    `/agents/${encodeURIComponent(agentId)}/subagents/upgrades`,
+  )),
+  upgradeSubagent: op("POST", "/agents/{agent_id}/subagents/{subagent_id}/upgrade", (
+    agentId: string, subagentId: string,
+  ) => apiFetch<SubagentRow>(
+    `/agents/${encodeURIComponent(agentId)}/subagents/${encodeURIComponent(subagentId)}/upgrade`,
+    { method: "POST" },
   )),
   channels: op("GET", "/agents/{agent_id}/channels", (agentId: string) =>
     apiFetch<{ items: AgentChannelRow[] }>(

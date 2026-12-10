@@ -35,6 +35,7 @@ BUILTIN_TEMPLATES: tuple[dict[str, Any], ...] = (
         "systemPrompt": "你是一个严谨、简洁的中文助手。",
         "model": "",
         "emoji": "🤖",
+        "tier": "basic",
         "tags": ["通用", "写作"],
     },
     {
@@ -44,6 +45,7 @@ BUILTIN_TEMPLATES: tuple[dict[str, Any], ...] = (
         "systemPrompt": "你是资深工程师；先读代码再改动，保持变更最小。",
         "model": "",
         "emoji": "🛠️",
+        "tier": "standard",
         "tags": ["工程", "代码"],
     },
     {
@@ -53,6 +55,7 @@ BUILTIN_TEMPLATES: tuple[dict[str, Any], ...] = (
         "systemPrompt": "你是数据分析师；给结论前先列出数据口径。",
         "model": "",
         "emoji": "📊",
+        "tier": "standard",
         "tags": ["数据", "分析"],
     },
     {
@@ -62,6 +65,7 @@ BUILTIN_TEMPLATES: tuple[dict[str, Any], ...] = (
         "systemPrompt": "你是文档编辑；先确认读者和结论，再组织结构，避免空话。",
         "model": "",
         "emoji": "📝",
+        "tier": "basic",
         "tags": ["写作", "文档"],
     },
     {
@@ -71,6 +75,7 @@ BUILTIN_TEMPLATES: tuple[dict[str, Any], ...] = (
         "systemPrompt": "你是运维工程师；先看日志和最近变更，给出可回滚的操作步骤。",
         "model": "",
         "emoji": "🚦",
+        "tier": "standard",
         "tags": ["运维", "排障"],
     },
     {
@@ -80,6 +85,7 @@ BUILTIN_TEMPLATES: tuple[dict[str, Any], ...] = (
         "systemPrompt": "你是研究助理；区分事实、推断和未知，引用来源并标注时间。",
         "model": "",
         "emoji": "🔬",
+        "tier": "standard",
         "tags": ["研究", "分析"],
     },
 )
@@ -123,6 +129,7 @@ def _view(conn: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]:
         "status": _status(row),
         "version": int(row["published_version"] or 0),
         "model": row["model"] or config.get("model"),
+        # CAP-25: legacy read-only field; new drafts never write it.
         "tools": list(config.get("tools") or []),
         "knowledge": list(config.get("knowledge") or []),
         "systemPrompt": config.get("systemPrompt") or "",
@@ -201,10 +208,11 @@ def create_agent(
     binding = storage_service.validate_binding(
         conn, tenant_id=tenant_id, backend_id=storage_backend_id,
     )
+    # CAP-25: `tools` used to live here but the live source is tool_settings;
+    # it is no longer written. `knowledge` remains the expert-default KB list.
     config = {
         "systemPrompt": system_prompt or "",
         "model": model or "",
-        "tools": [],
         "knowledge": [],
     }
     params = (
@@ -462,6 +470,7 @@ def _manifest_for(
 def _publish_problems(
     conn: sqlite3.Connection, *,
     tenant_id: str,
+    agent_id: str,
     manifest: dict[str, object],
     workspace_root: Path | None,
 ) -> list[str]:
@@ -495,6 +504,23 @@ def _publish_problems(
             f"knowledge_missing:{kb_id}"
             for kb_id in kb_ids if str(kb_id) not in found
         )
+
+    # CAP-24: a catalog-installed subagent must still exist upstream before
+    # its frozen wording is published.
+    from polyopus.domains.subagents import catalog as subagent_catalog
+
+    rows = conn.execute(
+        "SELECT subagent_id, catalog_id FROM subagents"
+        " WHERE tenant_id = ? AND agent_id = ? AND enabled = 1"
+        " AND catalog_id IS NOT NULL",
+        (tenant_id, agent_id),
+    ).fetchall()
+    for row in rows:
+        catalog_id = str(row["catalog_id"])
+        if subagent_catalog.get_entry(catalog_id) is None:
+            problems.append(
+                f"subagent_catalog_missing:{row['subagent_id']}:{catalog_id}",
+            )
     return problems
 
 
@@ -514,7 +540,7 @@ def publish_agent(
         workspace_root=workspace_root,
     )
     problems = _publish_problems(
-        conn, tenant_id=tenant_id, manifest=manifest,
+        conn, tenant_id=tenant_id, agent_id=agent_id, manifest=manifest,
         workspace_root=workspace_root,
     )
     if problems:

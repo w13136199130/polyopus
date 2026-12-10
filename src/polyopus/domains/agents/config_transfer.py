@@ -111,7 +111,10 @@ def copy_config(
                     description=item["description"], instructions=item["instructions"],
                     emoji=item["emoji"], color=item["color"],
                     model=item["model"], source=item["source"],
-                    catalog_id=catalog_id, by=by,
+                    catalog_id=catalog_id,
+                    catalog_version=item.get("catalogVersion"),
+                    content_hash=item.get("catalogHash"),
+                    by=by,
                 )
                 count += 1
             copied["subagents"] = count

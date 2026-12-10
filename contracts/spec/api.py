@@ -179,7 +179,9 @@ MODELS: tuple[Model, ...] = (
     Model("Agent", (
         f("id", "ref:ag"), f("name", "str"), f("description", "str", required=False),
         f("status", "enum:draft|published|disabled"), f("version", "int"),
-        f("model", "str", required=False), f("tools", "arr:str"),
+        f("model", "str", required=False),
+        f("tools", "arr:str", required=False,
+          desc="legacy config.tools; always empty on new experts"),
         f("knowledge", "arr:str", required=False),
         f("avatar", "str", required=False), f("color", "str", required=False),
         f("tagline", "str", required=False),
@@ -196,11 +198,46 @@ MODELS: tuple[Model, ...] = (
         f("id", "str"), f("name", "str"), f("description", "str"),
         f("systemPrompt", "str"), f("model", "str"),
         f("emoji", "str"), f("tags", "arr:str"),
+        f("tier", "str", required=False),
+    )),
+    Model("CapabilityTier", (
+        f("id", "str"), f("name", "str"), f("description", "str"),
+        f("tools", "str"), f("maxSubagents", "int", required=False),
+        f("allowKnowledge", "bool"), f("allowConnectors", "bool"),
     )),
     Model("AgentList", (
         f("items", "arr:obj:Agent"), f("nextCursor", "str", required=False),
         f("templates", "arr:obj:AgentTemplate", required=False),
+        f("tiers", "arr:obj:CapabilityTier", required=False),
     )),
+    Model("AgentBundle", (
+        f("format", "str"), f("version", "int"), f("agent", "json"),
+        f("manifest", "json"), f("source", "json", required=False),
+        f("external", "arr:str", required=False),
+    )),
+    Model("AgentBundleImportRequest", (
+        f("bundle", "json"), f("name", "str", required=False),
+    )),
+    Model("AgentBundleImportResult", (
+        f("agentId", "str"), f("name", "str"),
+        f("versionId", "str", required=False),
+        f("capabilitiesHash", "str"), f("sourceHash", "str"),
+        f("hashMatched", "bool"), f("warnings", "arr:str"),
+    )),
+    Model("SubagentDefinition", (
+        f("subagentId", "str"), f("agentId", "str"), f("name", "str"),
+        f("description", "str"), f("emoji", "str"), f("color", "str"),
+        f("instructions", "str"), f("model", "str", required=False),
+        f("capabilities", "json"), f("source", "str"),
+        f("catalogId", "str", required=False),
+        f("catalogVersion", "str", required=False),
+        f("catalogHash", "str", required=False),
+        f("catalogLatestVersion", "str", required=False),
+        f("catalogLatestHash", "str", required=False),
+        f("upgradeAvailable", "bool"), f("enabled", "bool"),
+        f("createdAt", "ts"), f("updatedAt", "ts"),
+    )),
+    Model("SubagentList", (f("items", "arr:obj:SubagentDefinition"),)),
     Model("AgentCreate", (
         f("name", "str"), f("description", "str", required=False),
         f("model", "str", required=False), f("systemPrompt", "str", required=False),
@@ -1195,6 +1232,21 @@ OPS: tuple[Op, ...] = (
        )),
     Op("POST", "/agents", "createAgent", "Create a draft agent", "agents", "Agent",
        body="AgentCreate"),
+    Op("POST", "/agents/import-bundle", "importAgentBundle",
+       "Create an expert from a portable bundle", "agents",
+       "AgentBundleImportResult", body="AgentBundleImportRequest"),
+    Op("GET", "/agents/{agentId}/subagents/upgrades", "listSubagentUpgrades",
+       "List catalog subagents with a newer upstream definition", "agents",
+       "SubagentList", params=(Param("agentId", "path", "str", required=True),)),
+    Op("POST", "/agents/{agentId}/subagents/{subagentId}/upgrade",
+       "upgradeSubagent", "Explicitly upgrade one catalog subagent", "agents",
+       "SubagentDefinition",
+       params=(Param("agentId", "path", "str", required=True),
+               Param("subagentId", "path", "str", required=True))),
+    Op("GET", "/agents/{agentId}/bundle", "exportAgentBundle",
+       "Export a portable expert bundle", "agents", "AgentBundle",
+       params=(Param("agentId", "path", "str", required=True),
+               Param("versionId", "query", "str"))),
     Op("GET", "/agents/{agentId}", "getAgent", "Get one agent", "agents", "Agent",
        params=(Param("agentId", "path", "str", required=True),)),
     Op("PATCH", "/agents/{agentId}", "updateAgent", "Update agent draft fields", "agents", "Agent",
@@ -1992,7 +2044,7 @@ def assert_valid_name(name: str, where: str) -> None:
 
 
 def validate_spec() -> None:
-    assert len(MODELS) == 303, len(MODELS)
+    assert len(MODELS) == 309, len(MODELS)
     names = {m.name for m in MODELS}
     for m in MODELS:
         assert_valid_name(m.name, "model name")

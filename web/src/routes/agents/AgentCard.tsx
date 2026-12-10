@@ -120,7 +120,7 @@ export function AgentCard({
         </span>
         <div className={styles.identity}>
           <b className={styles.name} title={agent.name}>{agent.name}</b>
-          <span className={styles.id} title={agent.agentId}>Agent ID · {agent.agentId}</span>
+          <span className={styles.id} title={agent.agentId}>专家 ID · {agent.agentId}</span>
           <div className={styles.meta}>
             <StatusTag
               tone={agent.status === "published" ? "green" : "amber"}

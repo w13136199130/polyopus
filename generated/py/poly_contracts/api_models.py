@@ -294,7 +294,7 @@ class Agent(BaseModel):
     status: Literal["draft", "published", "disabled"]
     version: int
     model: str | None = None
-    tools: list[str]
+    tools: list[str] | None = Field(default=None, description="legacy config.tools; always empty on new experts")
     knowledge: list[str] | None = None
     avatar: str | None = None
     color: str | None = None
@@ -318,12 +318,74 @@ class AgentTemplate(BaseModel):
     model: str
     emoji: str
     tags: list[str]
+    tier: str | None = None
+
+class CapabilityTier(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: str
+    name: str
+    description: str
+    tools: str
+    maxSubagents: int | None = None
+    allowKnowledge: bool
+    allowConnectors: bool
 
 class AgentList(BaseModel):
     model_config = ConfigDict(extra="forbid")
     items: list[Agent]
     nextCursor: str | None = None
     templates: list[AgentTemplate] | None = None
+    tiers: list[CapabilityTier] | None = None
+
+class AgentBundle(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    format: str
+    version: int
+    agent: dict[str, Any]
+    manifest: dict[str, Any]
+    source: dict[str, Any] | None = None
+    external: list[str] | None = None
+
+class AgentBundleImportRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    bundle: dict[str, Any]
+    name: str | None = None
+
+class AgentBundleImportResult(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    agentId: str
+    name: str
+    versionId: str | None = None
+    capabilitiesHash: str
+    sourceHash: str
+    hashMatched: bool
+    warnings: list[str]
+
+class SubagentDefinition(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    subagentId: str
+    agentId: str
+    name: str
+    description: str
+    emoji: str
+    color: str
+    instructions: str
+    model: str | None = None
+    capabilities: dict[str, Any]
+    source: str
+    catalogId: str | None = None
+    catalogVersion: str | None = None
+    catalogHash: str | None = None
+    catalogLatestVersion: str | None = None
+    catalogLatestHash: str | None = None
+    upgradeAvailable: bool
+    enabled: bool
+    createdAt: datetime
+    updatedAt: datetime
+
+class SubagentList(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    items: list[SubagentDefinition]
 
 class AgentCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")

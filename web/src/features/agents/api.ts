@@ -25,6 +25,17 @@ export function useCreateAgent() {
   return useMutation({ mutationFn: agents.create, onSuccess: invalidate });
 }
 
+export function useImportAgentBundle() {
+  const invalidate = useInvalidate();
+  return useMutation({
+    mutationFn: (input: {
+      bundle: Parameters<typeof agents.importBundle>[0];
+      name?: string;
+    }) => agents.importBundle(input.bundle, input.name),
+    onSuccess: invalidate,
+  });
+}
+
 export function useUpdateAgent() {
   const invalidate = useInvalidate();
   return useMutation({
