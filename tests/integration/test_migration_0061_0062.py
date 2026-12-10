@@ -42,7 +42,7 @@ def test_0061_preserves_old_quota_rows_and_adds_subject(tmp_path: Path) -> None:
     try:
         mods = m.discover(MIGRATIONS)
         applied = m.apply(conn, [item for item in mods if item.version > 60])
-        assert [item.version for item in applied] == [61, 62, 63]
+        assert [item.version for item in applied] == [61, 62, 63, 64]
 
         row = conn.execute(
             "SELECT quota_id, scope, scope_id, subject_id, limit_value"

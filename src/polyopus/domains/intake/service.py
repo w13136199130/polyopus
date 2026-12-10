@@ -155,6 +155,7 @@ def normalize(body: dict[str, Any], headers_actor: str | None) -> dict[str, Any]
         "thread_key": str(_alias(body, "thread_key", "threadKey") or "default"),
         "text": str(body.get("text", "")),
         "external_id": _alias(body, "external_id", "externalId"),
+        "routing": body.get("routing") if isinstance(body.get("routing"), dict) else {},
     }
 
 
@@ -357,7 +358,10 @@ def open_ticket(
     scope = list(scope) if scope else list(cfg.default_scope)
 
     source_cfg = json.loads(source["config_json"] or "{}")
-    channel_agent = _channel_bound_agent(
+    routing = payload.get("routing") if isinstance(payload.get("routing"), dict) else {}
+    routed_agent = str(routing.get("agentId") or "")
+    channel_id = str(source_cfg.get("channel_id") or "")
+    channel_agent = routed_agent or _channel_bound_agent(
         conn, tenant_id=tenant, source_cfg=source_cfg,
     )
     # ADR-012/CAP-06: all execution lands on thread+turn, and every entry
@@ -370,6 +374,14 @@ def open_ticket(
         title=title, agent_id=channel_agent or None,
     )
     thread_id = thread.thread_id
+    if routed_agent and channel_id:
+        from polyopus.domains.channels import routing as channel_routing
+
+        channel_routing.set_state(
+            conn, tenant_id=tenant, channel_id=channel_id,
+            thread_key=str(trigger["thread_key"]), agent_id=routed_agent,
+            route_id=str(routing.get("routeId") or ""),
+        )
     max_tokens = source_cfg.get("max_total_tokens")
     budget: dict[str, int] = {}
     if max_tokens:
@@ -557,16 +569,19 @@ def fan_out(
     ticket id, or None when no live subscription owns the thread."""
     tenant = str(source["tenant_id"] or TENANT)
     key = str(trigger["thread_key"])
-    row = conn.execute(
+    payload = json.loads(str(trigger["payload_json"]) or "{}")
+    routing = payload.get("routing") if isinstance(payload.get("routing"), dict) else {}
+    routed_agent = str(routing.get("agentId") or "")
+    rows = conn.execute(
         """
         SELECT s.ticket_id FROM subscriptions s
         JOIN tickets t ON t.ticket_id = s.ticket_id
         WHERE s.tenant_id = ? AND s.event_thread_id = ? AND t.state = 'open'
-        ORDER BY s.id LIMIT 1
+        ORDER BY s.id
         """,
         (tenant, key),
-    ).fetchone()
-    if row is None:
+    ).fetchall()
+    if not rows:
         # hygiene: a ticket ended without hitting its release hook (crash
         # window) — drop stale rows so the thread can open new tickets again
         conn.execute(
@@ -581,7 +596,40 @@ def fan_out(
         conn.commit()
         return None
 
-    ticket_id = str(row["ticket_id"])
+    from polyopus.domains.tickets import service as ticket_service
+
+    selected: str | None = None
+    for candidate in rows:
+        ticket_id = str(candidate["ticket_id"])
+        if not routed_agent:
+            selected = ticket_id
+            break
+        try:
+            thread_id = ticket_service.thread_of_ticket(conn, ticket_id)
+        except AppError:
+            continue
+        row = conn.execute(
+            "SELECT agent_id FROM threads WHERE thread_id = ?", (thread_id,),
+        ).fetchone()
+        if row is not None and str(row["agent_id"] or "") == routed_agent:
+            selected = ticket_id
+            break
+    if selected is None:
+        # The routed expert has no open ticket on this external thread: open
+        # a new one instead of hijacking another expert's conversation.
+        return None
+    ticket_id = selected
+    if routed_agent:
+        from polyopus.domains.channels import routing as channel_routing
+
+        source_cfg = json.loads(str(source["config_json"] or "{}"))
+        channel_id = str(source_cfg.get("channel_id") or "")
+        if channel_id:
+            channel_routing.set_state(
+                conn, tenant_id=tenant, channel_id=channel_id,
+                thread_key=key, agent_id=routed_agent,
+                route_id=str(routing.get("routeId") or ""),
+            )
     conn.execute(
         "UPDATE triggers SET disposition = 'fanned_out' WHERE trigger_id = ?",
         (str(trigger["trigger_id"]),),

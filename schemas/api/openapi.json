@@ -986,6 +986,161 @@
         ]
       }
     },
+    "/channels/{channelId}/routes": {
+      "get": {
+        "operationId": "listChannelRoutes",
+        "summary": "List channel routing rules",
+        "tags": [
+          "channels"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChannelRouteList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "channelId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "put": {
+        "operationId": "setChannelRoutes",
+        "summary": "Replace channel routing rules",
+        "tags": [
+          "channels"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChannelRouteList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "channelId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChannelRoutes"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/channels/{channelId}/routes/test": {
+      "post": {
+        "operationId": "testChannelRoute",
+        "summary": "Dry-run one message against the channel routes",
+        "tags": [
+          "channels"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChannelRouteDecision"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "channelId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
     "/agents/{agentId}": {
       "get": {
         "operationId": "getAgent",
@@ -16022,6 +16177,156 @@
         },
         "required": [
           "items"
+        ]
+      },
+      "ChannelRoute": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "routeId": {
+            "type": "string"
+          },
+          "channelId": {
+            "type": "string"
+          },
+          "priority": {
+            "type": "integer"
+          },
+          "matchType": {
+            "type": "string",
+            "enum": [
+              "command",
+              "mention",
+              "keyword",
+              "sender",
+              "default"
+            ]
+          },
+          "pattern": {
+            "type": "string"
+          },
+          "agentId": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "routeId",
+          "channelId",
+          "priority",
+          "matchType",
+          "pattern",
+          "agentId",
+          "enabled",
+          "createdAt",
+          "updatedAt"
+        ]
+      },
+      "ChannelRouteInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "priority": {
+            "type": "integer"
+          },
+          "matchType": {
+            "type": "string",
+            "enum": [
+              "command",
+              "mention",
+              "keyword",
+              "sender",
+              "default"
+            ]
+          },
+          "pattern": {
+            "type": "string"
+          },
+          "agentId": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "matchType",
+          "agentId"
+        ]
+      },
+      "ChannelRoutes": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChannelRouteInput"
+            }
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "ChannelRouteList": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChannelRoute"
+            }
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "ChannelRouteDecision": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "agentId": {
+            "type": "string"
+          },
+          "routeId": {
+            "type": "string"
+          },
+          "matchType": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "explicit",
+              "sticky",
+              "rule",
+              "binding",
+              "none"
+            ]
+          },
+          "stale": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "agentId",
+          "routeId",
+          "matchType",
+          "source",
+          "stale"
         ]
       },
       "PluginInstallRequest": {

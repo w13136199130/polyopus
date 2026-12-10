@@ -34,6 +34,9 @@ import type {
   DataJobRow,
   AttentionListResponse,
   ChannelListResponse,
+  ChannelRoute,
+  ChannelRouteDecision,
+  ChannelRouteInput,
   ChannelRow,
   ConnectorCatalogRow,
   ConnectorInstanceRow,
@@ -601,6 +604,23 @@ export const channels = {
     apiFetch<ChannelRow & { ok: boolean; error: string | null }>(
       `/channels/${encodeURIComponent(channelId)}/probe`, { method: "POST" },
     )),
+  routes: op("GET", "/channels/{channel_id}/routes", (channelId: string) =>
+    apiFetch<{ items: ChannelRoute[] }>(
+      `/channels/${encodeURIComponent(channelId)}/routes`,
+    )),
+  setRoutes: op("PUT", "/channels/{channel_id}/routes", (
+    channelId: string, items: ChannelRouteInput[],
+  ) => apiFetch<{ items: ChannelRoute[] }>(
+    `/channels/${encodeURIComponent(channelId)}/routes`,
+    { method: "PUT", body: JSON.stringify({ items }) },
+  )),
+  testRoute: op("POST", "/channels/{channel_id}/routes/test", (
+    channelId: string,
+    body: { text: string; actor?: string; threadKey?: string; mentions?: string[] },
+  ) => apiFetch<ChannelRouteDecision>(
+    `/channels/${encodeURIComponent(channelId)}/routes/test`,
+    { method: "POST", body: JSON.stringify(body) },
+  )),
 };
 
 export const connectors = {

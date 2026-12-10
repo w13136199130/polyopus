@@ -610,6 +610,8 @@
 | PATCH | `/channels/{channelId}` | 修改配置/启停 |
 | DELETE | `/channels/{channelId}` | 删除 |
 | POST | `/channels/{channelId}/probe` | 探测并返回缺失凭证 |
+| GET/PUT | `/channels/{channelId}/routes` | 通道路由规则列表 / 整体替换 |
+| POST | `/channels/{channelId}/routes/test` | 路由干跑：返回命中专家与规则 |
 | GET | `/channel-bindings` | 绑定列表，`channelId/agentId` |
 | POST | `/channel-bindings` | 绑定 Agent |
 | PATCH | `/channel-bindings/{bindingId}` | 群聊/@ 规则 |

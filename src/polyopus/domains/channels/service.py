@@ -24,6 +24,7 @@ from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
 from polyopus.domains.audit import service as audit
 from polyopus.domains.channels import cards as cardkit
+from polyopus.domains.channels import routing as channel_routing
 from polyopus.domains.intake import service as intake
 from polyopus.platform.errors import AppError
 from polyopus.platform.events.store import EventStore
@@ -1674,6 +1675,24 @@ def handle_event(
     if not inserted:
         return {"duplicate": True, "externalId": external_id}
 
+    mention_values: list[str] = []
+    for item in mentions:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or "").strip()
+        if name:
+            mention_values.append(name)
+        identity = item.get("id") if isinstance(item.get("id"), dict) else {}
+        for key in ("open_id", "user_id", "union_id"):
+            value = str((identity or {}).get(key) or "").strip()
+            if value:
+                mention_values.append(value)
+    route = channel_routing.resolve(
+        conn, tenant_id=tenant_id, channel_id=channel_id,
+        thread_key=chat_id, text=text, actor=actor,
+        mentions=tuple(mention_values),
+    )
+
     source = _source_of(conn, tenant_id, row)
     trigger_body = {
         "kind": "feishu.message",
@@ -1682,6 +1701,7 @@ def handle_event(
         "actor": {"id": actor, "kind": "user"},
         "text": text,
         "raw": body,
+        "routing": route.to_dict(),
     }
     trigger_id, _key, duplicate = intake.receive(
         conn, store, source, trigger_body, headers_actor=actor,

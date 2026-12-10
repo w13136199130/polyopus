@@ -249,6 +249,25 @@ MODELS: tuple[Model, ...] = (
         f("installedAt", "ts"),
     )),
     Model("PluginList", (f("items", "arr:obj:Plugin"),)),
+    Model("ChannelRoute", (
+        f("routeId", "str"), f("channelId", "str"), f("priority", "int"),
+        f("matchType", "enum:command|mention|keyword|sender|default"),
+        f("pattern", "str"), f("agentId", "str"), f("enabled", "bool"),
+        f("createdAt", "ts"), f("updatedAt", "ts"),
+    )),
+    Model("ChannelRouteInput", (
+        f("priority", "int", required=False),
+        f("matchType", "enum:command|mention|keyword|sender|default"),
+        f("pattern", "str", required=False), f("agentId", "str"),
+        f("enabled", "bool", required=False),
+    )),
+    Model("ChannelRoutes", (f("items", "arr:obj:ChannelRouteInput"),)),
+    Model("ChannelRouteList", (f("items", "arr:obj:ChannelRoute"),)),
+    Model("ChannelRouteDecision", (
+        f("agentId", "str"), f("routeId", "str"), f("matchType", "str"),
+        f("source", "enum:explicit|sticky|rule|binding|none"),
+        f("stale", "bool"),
+    )),
     Model("PluginInstallRequest", (
         f("manifest", "json"), f("signature", "str", required=False),
         f("signer", "str", required=False),
@@ -1277,6 +1296,17 @@ OPS: tuple[Op, ...] = (
        "admin", "Plugin", params=(Param("pluginId", "path", "str", required=True),)),
     Op("DELETE", "/plugins/{pluginId}", "uninstallPlugin", "Uninstall a plugin",
        "admin", "Ok", params=(Param("pluginId", "path", "str", required=True),)),
+    Op("GET", "/channels/{channelId}/routes", "listChannelRoutes",
+       "List channel routing rules", "channels", "ChannelRouteList",
+       params=(Param("channelId", "path", "str", required=True),)),
+    Op("PUT", "/channels/{channelId}/routes", "setChannelRoutes",
+       "Replace channel routing rules", "channels", "ChannelRouteList",
+       params=(Param("channelId", "path", "str", required=True),),
+       body="ChannelRoutes"),
+    Op("POST", "/channels/{channelId}/routes/test", "testChannelRoute",
+       "Dry-run one message against the channel routes", "channels",
+       "ChannelRouteDecision",
+       params=(Param("channelId", "path", "str", required=True),)),
     Op("GET", "/agents/{agentId}", "getAgent", "Get one agent", "agents", "Agent",
        params=(Param("agentId", "path", "str", required=True),)),
     Op("PATCH", "/agents/{agentId}", "updateAgent", "Update agent draft fields", "agents", "Agent",
@@ -2074,7 +2104,7 @@ def assert_valid_name(name: str, where: str) -> None:
 
 
 def validate_spec() -> None:
-    assert len(MODELS) == 312, len(MODELS)
+    assert len(MODELS) == 317, len(MODELS)
     names = {m.name for m in MODELS}
     for m in MODELS:
         assert_valid_name(m.name, "model name")

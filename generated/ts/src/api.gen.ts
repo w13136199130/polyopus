@@ -395,6 +395,42 @@ export interface PluginList {
   items: Plugin[];
 }
 
+export interface ChannelRoute {
+  routeId: string;
+  channelId: string;
+  priority: number;
+  matchType: "command" | "mention" | "keyword" | "sender" | "default";
+  pattern: string;
+  agentId: string;
+  enabled: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ChannelRouteInput {
+  priority?: number;
+  matchType: "command" | "mention" | "keyword" | "sender" | "default";
+  pattern?: string;
+  agentId: string;
+  enabled?: boolean;
+}
+
+export interface ChannelRoutes {
+  items: ChannelRouteInput[];
+}
+
+export interface ChannelRouteList {
+  items: ChannelRoute[];
+}
+
+export interface ChannelRouteDecision {
+  agentId: string;
+  routeId: string;
+  matchType: string;
+  source: "explicit" | "sticky" | "rule" | "binding" | "none";
+  stale: boolean;
+}
+
 export interface PluginInstallRequest {
   manifest: Record<string, unknown>;
   signature?: string;

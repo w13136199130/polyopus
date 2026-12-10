@@ -53,9 +53,9 @@
 
 `agents` `agent_versions` `agent_files` `agent_skills` `subagents` `agent_workspace_files` `expert_templates` `providers` `models` `model_prices` `tools` `tool_settings` `policy_rules` `policy_bundles` `tool_calls` `skills` `secrets` `storage_backends` `agent_storage_bindings` `teams` `team_members`
 
-### 2.5 连接器 / 扩展 / 渠道（12）
+### 2.5 连接器 / 扩展 / 渠道（14）
 
-`connector_catalog` `connector_instances` `connector_oauth_states` `connector_bindings` `channels` `agent_channels` `channel_bindings` `channel_messages` `plugins` `plugin_signatures` `plugin_tools` `skill_packages`
+`connector_catalog` `connector_instances` `connector_oauth_states` `connector_bindings` `channels` `agent_channels` `channel_routes` `channel_route_state` `channel_bindings` `channel_messages` `plugins` `plugin_signatures` `plugin_tools` `skill_packages`
 
 ### 2.6 知识 / 记忆（8）
 
@@ -1483,6 +1483,34 @@ CREATE TABLE plugin_signatures (
   signer        TEXT,
   signed_at     INTEGER NOT NULL,
   PRIMARY KEY (plugin_id, version)
+);
+
+CREATE TABLE channel_routes (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  tenant_id     TEXT NOT NULL,
+  route_id      TEXT NOT NULL UNIQUE,
+  channel_id    TEXT NOT NULL,
+  priority      INTEGER NOT NULL DEFAULT 100,
+  match_type    TEXT NOT NULL,              -- command|mention|keyword|sender|default
+  pattern       TEXT NOT NULL DEFAULT '',
+  agent_id      TEXT NOT NULL,
+  enabled       INTEGER NOT NULL DEFAULT 1,
+  created_at    INTEGER NOT NULL,
+  updated_at    INTEGER NOT NULL,
+  UNIQUE (tenant_id, channel_id, priority)
+);
+
+CREATE INDEX idx_channel_routes_channel
+  ON channel_routes(tenant_id, channel_id, enabled, priority);
+
+CREATE TABLE channel_route_state (
+  tenant_id     TEXT NOT NULL,
+  channel_id    TEXT NOT NULL,
+  thread_key    TEXT NOT NULL,
+  agent_id      TEXT NOT NULL,
+  route_id      TEXT NOT NULL DEFAULT '',
+  updated_at    INTEGER NOT NULL,
+  PRIMARY KEY (tenant_id, channel_id, thread_key)
 );
 
 CREATE TABLE skill_packages (

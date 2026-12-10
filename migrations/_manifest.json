@@ -13,9 +13,9 @@
     "usage_ledger"
   ],
   "counts": {
-    "candidate": 110,
-    "first": 102,
-    "indexes": 65
+    "candidate": 112,
+    "first": 104,
+    "indexes": 66
   },
   "deferred": [
     "workflows",
@@ -88,6 +88,11 @@
       "ddl": "CREATE INDEX idx_branch_thread ON thread_branches(thread_id, created_at);",
       "sha256": "737b7a19b6b1a4c8a4ba8c8a7da3dcf74c6e89dea8009c84ab132a40a327ad0e",
       "table": "thread_branches"
+    },
+    "idx_channel_routes_channel": {
+      "ddl": "CREATE INDEX idx_channel_routes_channel\n  ON channel_routes(tenant_id, channel_id, enabled, priority);",
+      "sha256": "c0dec36b6354394f8c9964c7dcd57684d20393a4ec2b54e80534a08c733dadf2",
+      "table": "channel_routes"
     },
     "idx_chmsg_actor": {
       "ddl": "CREATE INDEX idx_chmsg_actor ON channel_messages(tenant_id, actor_id, created_at);",
@@ -466,6 +471,18 @@
         "idx_chmsg_retry"
       ],
       "sha256": "fc4e22883a3342a11dc02be33d8883cd0c9bff4f45232a06288d04360eaa564c"
+    },
+    "channel_route_state": {
+      "ddl": "CREATE TABLE channel_route_state (\n  tenant_id     TEXT NOT NULL,\n  channel_id    TEXT NOT NULL,\n  thread_key    TEXT NOT NULL,\n  agent_id      TEXT NOT NULL,\n  route_id      TEXT NOT NULL DEFAULT '',\n  updated_at    INTEGER NOT NULL,\n  PRIMARY KEY (tenant_id, channel_id, thread_key)\n);",
+      "indexes": [],
+      "sha256": "6e6674a8fd01d70e456cd55b2f3dbf4b869aa7de105712b714921c3e055ba519"
+    },
+    "channel_routes": {
+      "ddl": "CREATE TABLE channel_routes (\n  id            INTEGER PRIMARY KEY AUTOINCREMENT,\n  tenant_id     TEXT NOT NULL,\n  route_id      TEXT NOT NULL UNIQUE,\n  channel_id    TEXT NOT NULL,\n  priority      INTEGER NOT NULL DEFAULT 100,\n  match_type    TEXT NOT NULL,              -- command|mention|keyword|sender|default\n  pattern       TEXT NOT NULL DEFAULT '',\n  agent_id      TEXT NOT NULL,\n  enabled       INTEGER NOT NULL DEFAULT 1,\n  created_at    INTEGER NOT NULL,\n  updated_at    INTEGER NOT NULL,\n  UNIQUE (tenant_id, channel_id, priority)\n);",
+      "indexes": [
+        "idx_channel_routes_channel"
+      ],
+      "sha256": "c3f8b567b11003f33103cd75076ef3207b05f44f68c91d5c06406719fdef57f0"
     },
     "channels": {
       "ddl": "-- 渠道：账号配置、绑定与消息（入站幂等）\nCREATE TABLE channels (\n  id            INTEGER PRIMARY KEY AUTOINCREMENT,\n  channel_id    TEXT NOT NULL UNIQUE,\n  tenant_id     TEXT NOT NULL,\n  kind          TEXT NOT NULL,             -- feishu|dingtalk|wecom|qq|telegram|discord\n  display_name  TEXT NOT NULL,\n  config_json   TEXT,                      -- 非敏感配置（app_id、回调地址等）\n  credential_ref TEXT,                     -- secrets 引用，不存明文\n  status        TEXT NOT NULL DEFAULT 'disabled', -- active|disabled|error|expired\n  last_error    TEXT,\n  created_at    INTEGER NOT NULL,\n  updated_at    INTEGER NOT NULL,\n  UNIQUE (tenant_id, display_name)\n);",

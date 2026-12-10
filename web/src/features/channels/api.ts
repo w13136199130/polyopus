@@ -2,10 +2,12 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { agents, channels } from "@/lib/api/endpoints";
+import type { ChannelRouteInput } from "@/lib/api/wire";
 
 export const channelKeys = {
   list: ["channels"] as const,
   agent: (agentId: string) => ["agent-channels", agentId] as const,
+  routes: (channelId: string) => ["channel-routes", channelId] as const,
 };
 
 export function useChannels() {
@@ -68,4 +70,34 @@ export function useProbeChannel() {
 export function useDeleteChannel() {
   const invalidate = useInvalidate();
   return useMutation({ mutationFn: channels.remove, onSuccess: invalidate });
+}
+
+export function useChannelRoutes(channelId: string | null) {
+  return useQuery({
+    queryKey: channelKeys.routes(channelId ?? ""),
+    queryFn: () => channels.routes(channelId as string),
+    enabled: Boolean(channelId),
+  });
+}
+
+export function useSetChannelRoutes(channelId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (items: ChannelRouteInput[]) =>
+      channels.setRoutes(channelId, items),
+    onSuccess: () => {
+      void client.invalidateQueries({
+        queryKey: channelKeys.routes(channelId),
+      });
+      void client.invalidateQueries({ queryKey: channelKeys.list });
+    },
+  });
+}
+
+export function useTestChannelRoute(channelId: string) {
+  return useMutation({
+    mutationFn: (body: {
+      text: string; actor?: string; threadKey?: string; mentions?: string[];
+    }) => channels.testRoute(channelId, body),
+  });
 }

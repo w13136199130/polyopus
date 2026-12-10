@@ -409,6 +409,42 @@ class PluginList(BaseModel):
     model_config = ConfigDict(extra="forbid")
     items: list[Plugin]
 
+class ChannelRoute(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    routeId: str
+    channelId: str
+    priority: int
+    matchType: Literal["command", "mention", "keyword", "sender", "default"]
+    pattern: str
+    agentId: str
+    enabled: bool
+    createdAt: datetime
+    updatedAt: datetime
+
+class ChannelRouteInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    priority: int | None = None
+    matchType: Literal["command", "mention", "keyword", "sender", "default"]
+    pattern: str | None = None
+    agentId: str
+    enabled: bool | None = None
+
+class ChannelRoutes(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    items: list[ChannelRouteInput]
+
+class ChannelRouteList(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    items: list[ChannelRoute]
+
+class ChannelRouteDecision(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    agentId: str
+    routeId: str
+    matchType: str
+    source: Literal["explicit", "sticky", "rule", "binding", "none"]
+    stale: bool
+
 class PluginInstallRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     manifest: dict[str, Any]

@@ -263,6 +263,34 @@ export interface ChannelListResponse {
   supported: string[];
 }
 
+export interface ChannelRoute {
+  routeId: string;
+  channelId: string;
+  priority: number;
+  matchType: "command" | "mention" | "keyword" | "sender" | "default";
+  pattern: string;
+  agentId: string;
+  enabled: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface ChannelRouteInput {
+  priority?: number;
+  matchType: "command" | "mention" | "keyword" | "sender" | "default";
+  pattern?: string;
+  agentId: string;
+  enabled?: boolean;
+}
+
+export interface ChannelRouteDecision {
+  agentId: string;
+  routeId: string;
+  matchType: string;
+  source: "explicit" | "sticky" | "rule" | "binding" | "none";
+  stale: boolean;
+}
+
 export interface AgentChannelRow extends ChannelRow {
   enabled: boolean;
   agentId: string | null;

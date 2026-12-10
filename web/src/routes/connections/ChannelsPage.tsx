@@ -2,12 +2,15 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { Button, Dialog, Drawer, ErrorState, Loading, StatusTag, Switch } from "@/components/ui";
 import { PageShell } from "@/layouts/PageShell";
-import type { ChannelRow } from "@/lib/api/wire";
+import type { ChannelRouteInput, ChannelRow } from "@/lib/api/wire";
+import { useAgents } from "@/features/agents/api";
 import {
+  useChannelRoutes,
   useChannels,
   useCreateChannel,
   useDeleteChannel,
   useProbeChannel,
+  useSetChannelRoutes,
   useUpdateChannel,
 } from "@/features/channels/api";
 import styles from "./ChannelsPage.module.css";
@@ -281,12 +284,31 @@ function ChannelDrawer({
   onSubmit: (form: ChannelForm) => void;
 }) {
   const [form, setForm] = useState<ChannelForm>(EMPTY_FORM);
+  const routesQuery = useChannelRoutes(row?.channelId ?? null);
+  const saveRoutes = useSetChannelRoutes(row?.channelId ?? "");
+  const agentsQuery = useAgents();
+  const [routesDraft, setRoutesDraft] = useState<ChannelRouteInput[]>([]);
 
   // Reset the form whenever the target changes (create vs edit).
   useEffect(() => {
     if (!open) return;
     setForm(row ? formOf(row) : EMPTY_FORM);
   }, [open, row]);
+
+  useEffect(() => {
+    if (!open || !row) return;
+    setRoutesDraft((routesQuery.data?.items ?? []).map((item) => ({
+      priority: item.priority, matchType: item.matchType,
+      pattern: item.pattern, agentId: item.agentId, enabled: item.enabled,
+    })));
+  }, [open, row, routesQuery.data]);
+
+  const experts = agentsQuery.data?.items ?? [];
+  const setRoute = (index: number, patch: Partial<ChannelRouteInput>) => {
+    setRoutesDraft((current) => current.map((item, i) => (
+      i === index ? { ...item, ...patch } : item
+    )));
+  };
 
   const set = (field: keyof ChannelForm, value: string) =>
     setForm((current) => ({ ...current, [field]: value }));
@@ -380,6 +402,109 @@ function ChannelDrawer({
             />
           </label>
         </section>
+
+        {row ? (
+          <section className={styles.section}>
+            <h3>专家路由</h3>
+            <p className={styles.hint}>
+              按命令 / @mention / 关键词 / 发送者把同一通道路由到不同专家；
+              普通消息沿用当前专家，显式切换会新建执行线程。
+            </p>
+            {routesQuery.isLoading ? <Loading label="载入路由规则…" /> : (
+              <>
+                {routesDraft.length === 0 ? (
+                  <p className={styles.hint}>
+                    未配置规则：消息按通道当前绑定的专家处理。
+                  </p>
+                ) : null}
+                {routesDraft.map((item, index) => (
+                  <div className={styles.inline} key={`${index}-${item.matchType}`}>
+                    <select
+                      value={item.matchType}
+                      data-testid="channel-route-type"
+                      onChange={(event) => setRoute(index, {
+                        matchType: event.target.value as ChannelRouteInput["matchType"],
+                      })}
+                    >
+                      <option value="command">命令</option>
+                      <option value="mention">@mention</option>
+                      <option value="keyword">关键词</option>
+                      <option value="sender">发送者</option>
+                      <option value="default">兜底</option>
+                    </select>
+                    <input
+                      data-testid="channel-route-pattern"
+                      placeholder={item.matchType === "command" ? "/review"
+                        : item.matchType === "mention" ? "数据专家"
+                          : item.matchType === "default" ? "（兜底无需填写）" : "关键词"}
+                      disabled={item.matchType === "default"}
+                      value={item.pattern ?? ""}
+                      onChange={(event) => setRoute(index, { pattern: event.target.value })}
+                    />
+                    <select
+                      value={item.agentId}
+                      data-testid="channel-route-agent"
+                      onChange={(event) => setRoute(index, { agentId: event.target.value })}
+                    >
+                      {experts.map((agent) => (
+                        <option key={agent.agentId} value={agent.agentId}>
+                          {agent.name}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="number"
+                      min={0}
+                      title="优先级（越小越先）"
+                      value={item.priority ?? 100}
+                      style={{ width: 72 }}
+                      onChange={(event) => setRoute(index, {
+                        priority: Number(event.target.value) || 0,
+                      })}
+                    />
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => setRoutesDraft((current) =>
+                        current.filter((_, i) => i !== index))}
+                    >
+                      删除
+                    </Button>
+                  </div>
+                ))}
+                <div className={styles.inline}>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    data-testid="channel-route-add"
+                    disabled={experts.length === 0}
+                    onClick={() => setRoutesDraft((current) => [...current, {
+                      priority: 100 + current.length,
+                      matchType: "keyword",
+                      pattern: "",
+                      agentId: experts[0]?.agentId ?? "",
+                      enabled: true,
+                    }])}
+                  >
+                    添加规则
+                  </Button>
+                  <Button
+                    size="sm"
+                    data-testid="channel-route-save"
+                    loading={saveRoutes.isPending}
+                    disabled={routesDraft.some((item) => (
+                      !item.agentId
+                      || (item.matchType !== "default" && !(item.pattern ?? "").trim())
+                    ))}
+                    onClick={() => saveRoutes.mutate(routesDraft)}
+                  >
+                    保存路由
+                  </Button>
+                </div>
+              </>
+            )}
+          </section>
+        ) : null}
 
         <section className={styles.section}>
           <h3>通道设置</h3>

@@ -9,6 +9,7 @@ from fastapi import APIRouter, BackgroundTasks, Body, Depends
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 from polyopus.api.deps import get_db, get_store, require_permission
+from polyopus.domains.channels import routing as channel_routing
 from polyopus.domains.channels import service
 from polyopus.domains.identity.service import User
 from polyopus.platform.errors import AppError
@@ -65,6 +66,35 @@ class ChannelPatchBody(BaseModel):
     )
     approvers: list[str] | None = None
     status: str | None = None
+
+
+class ChannelRouteItem(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    priority: int = 100
+    match_type: str = Field(
+        validation_alias=AliasChoices("matchType", "match_type"),
+    )
+    pattern: str = ""
+    agent_id: str = Field(
+        validation_alias=AliasChoices("agentId", "agent_id"),
+    )
+    enabled: bool = True
+
+
+class ChannelRoutesBody(BaseModel):
+    items: list[ChannelRouteItem]
+
+
+class ChannelRouteTestBody(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    text: str
+    actor: str = ""
+    thread_key: str = Field(
+        default="", validation_alias=AliasChoices("threadKey", "thread_key"),
+    )
+    mentions: list[str] = Field(default_factory=list)
 
 
 @router.get("")
@@ -137,6 +167,49 @@ def probe_channel(
 ) -> dict[str, object]:
     return service.probe(
         conn, tenant_id=user.tenant_id, channel_id=channel_id,
+    )
+
+
+@router.get("/{channel_id}/routes")
+def list_channel_routes(
+    channel_id: str,
+    user: User = Depends(require_permission("source:read")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    return {
+        "items": channel_routing.list_routes(
+            conn, tenant_id=user.tenant_id, channel_id=channel_id,
+        )
+    }
+
+
+@router.put("/{channel_id}/routes")
+def set_channel_routes(
+    channel_id: str,
+    body: ChannelRoutesBody,
+    user: User = Depends(require_permission("source:write")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    return {
+        "items": channel_routing.set_routes(
+            conn, tenant_id=user.tenant_id, channel_id=channel_id,
+            items=[item.model_dump() for item in body.items],
+            by=user.user_id,
+        )
+    }
+
+
+@router.post("/{channel_id}/routes/test")
+def test_channel_route(
+    channel_id: str,
+    body: ChannelRouteTestBody,
+    user: User = Depends(require_permission("source:read")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    return channel_routing.test_route(
+        conn, tenant_id=user.tenant_id, channel_id=channel_id,
+        thread_key=body.thread_key or "preview", text=body.text,
+        actor=body.actor, mentions=body.mentions,
     )
 
 
