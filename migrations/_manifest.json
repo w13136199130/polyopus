@@ -13,9 +13,9 @@
     "usage_ledger"
   ],
   "counts": {
-    "candidate": 109,
-    "first": 101,
-    "indexes": 64
+    "candidate": 110,
+    "first": 102,
+    "indexes": 65
   },
   "deferred": [
     "workflows",
@@ -233,6 +233,11 @@
       "ddl": "CREATE INDEX idx_outbox_pending ON outbox(status, next_retry_at);",
       "sha256": "f23550f966db9e36f470e1a44cdfb6a8507f5ad42a310f409848e4792634454c",
       "table": "outbox"
+    },
+    "idx_plugin_tools_plugin": {
+      "ddl": "CREATE INDEX idx_plugin_tools_plugin\n  ON plugin_tools(tenant_id, plugin_id, enabled);",
+      "sha256": "cfd039bf772ca00f8f31bcb6ada1dff5970fff0a45a836e4bdb59672cf8f5719",
+      "table": "plugin_tools"
     },
     "idx_policy_bundle_active": {
       "ddl": "CREATE INDEX idx_policy_bundle_active ON policy_bundles(tenant_id, status, version DESC);",
@@ -713,10 +718,17 @@
       "indexes": [],
       "sha256": "bc11a3665c5e93d6c41135d1a83c9371813429fa06cdd2a0313b094b4b2ab0b4"
     },
+    "plugin_tools": {
+      "ddl": "CREATE TABLE plugin_tools (\n  id            INTEGER PRIMARY KEY AUTOINCREMENT,\n  tenant_id     TEXT NOT NULL,\n  plugin_id     TEXT NOT NULL,\n  tool_name     TEXT NOT NULL,\n  tool_key      TEXT NOT NULL UNIQUE,\n  wire_name     TEXT NOT NULL,\n  description   TEXT NOT NULL DEFAULT '',\n  input_schema_json TEXT NOT NULL DEFAULT '{}',\n  enabled       INTEGER NOT NULL DEFAULT 1,\n  discovered_at INTEGER NOT NULL,\n  updated_at    INTEGER NOT NULL,\n  UNIQUE (tenant_id, plugin_id, tool_name)\n);",
+      "indexes": [
+        "idx_plugin_tools_plugin"
+      ],
+      "sha256": "516f30c09d063a871307f49bfdc6416333f5886f7237f743b7eb860c7e31906d"
+    },
     "plugins": {
-      "ddl": "CREATE TABLE plugins (\n  id            INTEGER PRIMARY KEY AUTOINCREMENT,\n  plugin_id     TEXT NOT NULL UNIQUE,\n  tenant_id     TEXT NOT NULL,\n  version       TEXT NOT NULL,\n  manifest_json TEXT NOT NULL,\n  status        TEXT NOT NULL,              -- installed|enabled|disabled|failed\n  signature     TEXT,\n  installed_at  INTEGER NOT NULL\n);",
+      "ddl": "CREATE TABLE plugins (\n  id            INTEGER PRIMARY KEY AUTOINCREMENT,\n  plugin_id     TEXT NOT NULL UNIQUE,\n  tenant_id     TEXT NOT NULL,\n  version       TEXT NOT NULL,\n  manifest_json TEXT NOT NULL,\n  status        TEXT NOT NULL,              -- registered|ready|disabled|failed\n  signature     TEXT,\n  runtime_kind  TEXT NOT NULL DEFAULT 'none', -- none|mcp\n  discovered_at INTEGER,\n  last_error    TEXT,\n  installed_at  INTEGER NOT NULL\n);",
       "indexes": [],
-      "sha256": "092f83a528f5750a02d9f7b54e237f7c27bbe8968c4def870c3a04968437ba34"
+      "sha256": "7cf6f55c3f9c02b65ba05d2ba28e4d6e01e3ac8adbb45dcb26806ea2f663194b"
     },
     "policy_bundles": {
       "ddl": "-- 策略包：发布/灰度/回滚\nCREATE TABLE policy_bundles (\n  id            INTEGER PRIMARY KEY AUTOINCREMENT,\n  bundle_id     TEXT NOT NULL UNIQUE,\n  tenant_id     TEXT NOT NULL,\n  version       INTEGER NOT NULL,\n  status        TEXT NOT NULL,             -- draft|active|rolled_back\n  rules_json    TEXT NOT NULL,             -- 规则快照\n  created_by    TEXT NOT NULL,\n  created_at    INTEGER NOT NULL,\n  activated_at  INTEGER,\n  UNIQUE (tenant_id, version)\n);",

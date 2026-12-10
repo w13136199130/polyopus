@@ -1,5 +1,5 @@
 {
-  "count": 263,
+  "count": 264,
   "ops": [
     {
       "method": "DELETE",
@@ -872,6 +872,10 @@
     {
       "method": "POST",
       "path": "/api/v1/plugins/examples/install"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/plugins/examples/install-runtime"
     },
     {
       "method": "POST",

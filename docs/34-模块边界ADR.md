@@ -420,6 +420,32 @@ CAP-01..25 需要“同一专家+会话，从 UI/通道/团队进入行为一致
 
 ---
 
+## ADR-018 · 插件是带签名的 MCP server，不是新的运行时
+
+**Context**
+
+CAP-07 只做到“插件只登记、不执行”。如果为插件另造 RPC/沙箱，会与 MCP、连接器、策略、审批形成两套链路；
+而 in-process import 会让插件读写进程密钥与数据库。
+
+**Decision**
+
+1. **plugin = 签名 MCP manifest**：v2 清单声明 `runtime`（stdio/http、command/args/env/cwd/timeout）。
+2. **复用 MCP 客户端**：安装时 `tools/list` 发现并缓存；执行走同一个 `tools/call`、超时和错误模型。
+3. **复用治理链**：插件工具注册为 `source='plugin'`、risk=high、sideEffects=True；审批/审计/usage 与连接器一致。
+4. **按专家授权**：工具进入 `tool_settings`，默认拒绝；安装/全局启用不等于专家可用。
+5. **签名覆盖 runtime**：防止安装后替换 command/env；只接受本地可信 signer。
+6. **隔离基线**：不继承进程环境变量（仅最小运行时变量 + 声明 env）、显式 cwd、进程组 kill、输出上限、1–120s 超时。
+7. **v1 兼容**：无 runtime 的旧 manifest 继续登记，`runtimeReady=false`，UI 不提供可执行开关。
+
+**Consequences**
+
+- 插件与连接器只有“来源”不同；新生态工具无需再造执行链。
+- 插件市场/远程分发不在本阶段；远程安装需要额外的信任与沙箱策略。
+- 插件若需要网络/文件权限，仍由 MCP server 自身与部署环境约束；v1 只承诺“可信本地插件”。
+- 插件工具默认不进任何专家的工具集，管理员必须显式启用。
+
+---
+
 ## 决议对文档的影响
 
 | 文档 | 修改 |
@@ -429,7 +455,7 @@ CAP-01..25 需要“同一专家+会话，从 UI/通道/团队进入行为一致
 | `33` | 删除 `domains/admin/`；domain 数 17→16；identity 增加 preferences；application/admin_service |
 | `28` | 增加 `CAP-EXP-001..010`（能力闭环）与测试映射 |
 | `29` | 增加 effective/explain/publish-diff、bundle、user_agent 配额矩阵/explain |
-| `34` | 本文件 ADR-016/017：快照投影、默认拒绝/配额/显式升级 |
+| `34` | 本文件 ADR-016/017/018：快照投影、默认拒绝/配额/显式升级、插件 MCP 运行时 |
 | `30` | 管理端仍走 `api/routers/admin` |
 
 ---
@@ -449,3 +475,4 @@ CAP-01..25 需要“同一专家+会话，从 UI/通道/团队进入行为一致
 - [x] `user_agent.limit=0` 返回 403，不按“不限”处理
 - [x] 删除专家级联清理绑定并归档线程
 - [x] 目录升级必须显式触发；bundle 不含密钥/通道/记忆
+- [x] 插件只经签名 MCP runtime 执行；未在专家侧启用的插件工具不可调用

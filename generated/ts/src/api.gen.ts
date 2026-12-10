@@ -373,6 +373,34 @@ export interface SubagentList {
   items: SubagentDefinition[];
 }
 
+export interface Plugin {
+  id: string;
+  pluginId: string;
+  name: string;
+  version: string;
+  apiVersion: string;
+  status: "registered" | "ready" | "enabled" | "disabled" | "failed";
+  permissions: string[];
+  tools: string[];
+  toolCount: number;
+  runtimeKind: "none" | "mcp";
+  runtimeReady: boolean;
+  discoveredAt?: string;
+  lastError?: string;
+  signed: boolean;
+  installedAt: string;
+}
+
+export interface PluginList {
+  items: Plugin[];
+}
+
+export interface PluginInstallRequest {
+  manifest: Record<string, unknown>;
+  signature?: string;
+  signer?: string;
+}
+
 export interface AgentCreate {
   name: string;
   description?: string;

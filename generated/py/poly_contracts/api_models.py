@@ -387,6 +387,34 @@ class SubagentList(BaseModel):
     model_config = ConfigDict(extra="forbid")
     items: list[SubagentDefinition]
 
+class Plugin(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: str
+    pluginId: str
+    name: str
+    version: str
+    apiVersion: str
+    status: Literal["registered", "ready", "enabled", "disabled", "failed"]
+    permissions: list[str]
+    tools: list[str]
+    toolCount: int
+    runtimeKind: Literal["none", "mcp"]
+    runtimeReady: bool
+    discoveredAt: datetime | None = None
+    lastError: str | None = None
+    signed: bool
+    installedAt: datetime
+
+class PluginList(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    items: list[Plugin]
+
+class PluginInstallRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    manifest: dict[str, Any]
+    signature: str | None = None
+    signer: str | None = None
+
 class AgentCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str

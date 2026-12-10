@@ -78,7 +78,7 @@ def test_invalid_signature_and_api_version_rejected(
     assert bad.status_code == 403
     assert bad.json()["error"]["code"] == "PLUGIN_SIGNATURE_INVALID"
 
-    future = dict(manifest, apiVersion="2.0")
+    future = dict(manifest, apiVersion="3.0")
     future_sig = plugins.sign_manifest(future, secret)
     rejected = client.post("/api/v1/plugins/example.bad/install", json={
         "manifest": future, "signature": future_sig, "signer": "local",
@@ -86,6 +86,15 @@ def test_invalid_signature_and_api_version_rejected(
     assert rejected.status_code == 400
     assert rejected.json()["error"]["code"] == "VALIDATION_FAILED"
     assert rejected.json()["error"]["details"]["reason"] == "api_version_incompatible"
+
+    # v2 without a runtime is an invalid archive, not an unknown version.
+    missing_runtime = dict(manifest, apiVersion="2.0")
+    missing_sig = plugins.sign_manifest(missing_runtime, secret)
+    invalid = client.post("/api/v1/plugins/example.bad/install", json={
+        "manifest": missing_runtime, "signature": missing_sig, "signer": "local",
+    })
+    assert invalid.status_code == 400
+    assert invalid.json()["error"]["code"] == "PLUGIN_INVALID_ARCHIVE"
 
     unknown_signer = dict(manifest)
     sig = plugins.sign_manifest(unknown_signer, secret, signer="remote")

@@ -12,7 +12,7 @@ import {
 import { useKnowledgeBases } from "@/features/knowledge/api";
 import { useUpdateAgent } from "@/features/agents/api";
 import {
-  usePlugins, useTogglePlugin, PLUGIN_RUNTIME_AVAILABLE,
+  usePlugins, useTogglePlugin,
 } from "@/features/plugins/api";
 import { useCan } from "@/lib/auth/permissions";
 import {
@@ -102,6 +102,7 @@ function categoryRank(name: string): number {
 export function ToolsPanel({ agent }: PanelProps) {
   const query = useAgentTools(agent?.agentId ?? null);
   const catalogQuery = useTools();
+  const pluginsQuery = usePlugins();
   const save = useSetAgentTools(agent?.agentId ?? "");
   const [draft, setDraft] = useState<AgentToolBinding[]>([]);
   const [saving, setSaving] = useState(false);
@@ -130,6 +131,12 @@ export function ToolsPanel({ agent }: PanelProps) {
   const catalog = new Map(
     (catalogQuery.data?.items ?? []).map((item) => [item.toolKey, item]),
   );
+  const runtimePlugins = (pluginsQuery.data?.items ?? [])
+    .filter((plugin) => plugin.runtimeReady);
+  const pluginRuntimeReady = runtimePlugins.length > 0;
+  const isRuntimePluginTool = (toolKey: string) => runtimePlugins.some(
+    (plugin) => toolKey.startsWith(`plugin.${plugin.pluginId}.`),
+  );
   const rows = draft.map((binding) => {
     const meta = catalog.get(binding.toolKey);
     const display = metaOfTool(binding.toolKey, meta?.source ?? "builtin");
@@ -145,7 +152,7 @@ export function ToolsPanel({ agent }: PanelProps) {
       sideEffects: meta?.sideEffects ?? false,
       idempotent: meta?.idempotent ?? true,
     };
-  }).filter((row) => PLUGIN_RUNTIME_AVAILABLE || row.source !== "plugin")
+  }).filter((row) => row.source !== "plugin" || isRuntimePluginTool(row.toolKey))
     .sort((left, right) => (
       categoryRank(left.category) - categoryRank(right.category)
       || left.label.localeCompare(right.label)
@@ -250,7 +257,7 @@ export function ToolsPanel({ agent }: PanelProps) {
       <div className={toolStyles.meta}>
         这些开关只影响「{agent.name}」，切换后立即保存；实例管理员未启用的工具不可编辑。
       </div>
-      {!PLUGIN_RUNTIME_AVAILABLE ? (
+      {!pluginRuntimeReady ? (
         <div className={toolStyles.meta} data-testid="tools-plugin-notice">
           插件工具运行时未开放，已从可配置列表隐藏。
         </div>
@@ -406,6 +413,8 @@ export function PluginsPanel({ agent }: PanelProps) {
 
   if (!agent) return <NoExpert />;
 
+  const runtimeReady = (pluginsQuery.data?.items ?? [])
+    .some((plugin) => plugin.runtimeReady);
   const needle = search.trim().toLowerCase();
   const plugins = (pluginsQuery.data?.items ?? []).filter((plugin) => {
     if (!needle) return true;
@@ -454,7 +463,7 @@ export function PluginsPanel({ agent }: PanelProps) {
         插件由实例安装；当前没有执行插件工具的运行时，因此这里只展示已登记的插件，
         不提供“按专家启用”开关。
       </div>
-      {!PLUGIN_RUNTIME_AVAILABLE ? (
+      {!runtimeReady ? (
         <div className={toolStyles.meta} data-testid="plugin-runtime-notice">
           插件运行时尚未开放：安装与登记可用，但工具不会被执行；运行时上线后再开放按专家启用。
         </div>
@@ -491,12 +500,18 @@ export function PluginsPanel({ agent }: PanelProps) {
                         <span>v{plugin.version}</span>
                         <StatusTag tone={plugin.status === "enabled"
                           ? "green" : "neutral"}>
-                          {plugin.status === "enabled" ? "已登记" : "未登记"}
+                          {plugin.runtimeReady
+                            ? "可执行"
+                            : plugin.status === "enabled" ? "已登记" : "未登记"}
                         </StatusTag>
                         {plugin.signed ? <span>已签名</span> : null}
                       </span>
                     </span>
-                    <StatusTag tone="neutral">运行时未开放</StatusTag>
+                    {plugin.runtimeReady ? (
+                      <StatusTag tone="green">可执行</StatusTag>
+                    ) : (
+                      <StatusTag tone="neutral">运行时未开放</StatusTag>
+                    )}
                   </div>
                     <p className={toolStyles.meta}>
                       {plugin.tools.length

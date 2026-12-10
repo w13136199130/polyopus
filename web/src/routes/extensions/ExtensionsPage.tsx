@@ -14,10 +14,10 @@ import { useAgents } from "@/features/agents/api";
 import {
   useInstallExamples,
   useInstallPlugin,
+  useInstallRuntimeExample,
   usePlugins,
   useTogglePlugin,
   useUninstallPlugin,
-  PLUGIN_RUNTIME_AVAILABLE,
 } from "@/features/plugins/api";
 import {
   useAgentTools,
@@ -119,6 +119,7 @@ export function ExtensionsPage() {
   const toolsQuery = useTools();
   const setToolGlobal = useSetToolGlobal();
   const installExamples = useInstallExamples();
+  const installRuntime = useInstallRuntimeExample();
   const installPlugin = useInstallPlugin();
   const togglePlugin = useTogglePlugin();
   const uninstallPlugin = useUninstallPlugin();
@@ -163,6 +164,9 @@ export function ExtensionsPage() {
 
   const plugins = pluginsQuery.data?.items ?? [];
   const tools = toolsQuery.data?.items ?? [];
+  // CAP-07 stopgap is over only once at least one signed MCP runtime plugin
+  // has been discovered; the example registry manifests stay non-executable.
+  const runtimeReady = plugins.some((plugin) => plugin.runtimeReady);
 
   async function submitInstall(event: React.FormEvent) {
     event.preventDefault();
@@ -233,6 +237,21 @@ export function ExtensionsPage() {
               </Button>
               <Button
                 size="sm"
+                variant="outline"
+                data-testid="plugin-install-runtime"
+                disabled={!canWrite}
+                loading={installRuntime.isPending}
+                onClick={() => installRuntime.mutate(undefined, {
+                  onSuccess: (plugin) => setNotice(
+                    `已安装可执行插件 ${plugin.name}（${plugin.tools.length} 个工具）`,
+                  ),
+                  onError: (err) => setError(messageOf(err)),
+                })}
+              >
+                安装运行时示例
+              </Button>
+              <Button
+                size="sm"
                 variant="ghost"
                 data-testid="plugin-install-signed"
                 disabled={!canWrite}
@@ -251,9 +270,10 @@ export function ExtensionsPage() {
                 { key: "market", label: "插件市场 v1.1", testId: "plugin-view-market" },
               ]}
             />
-            {!PLUGIN_RUNTIME_AVAILABLE ? (
+            {!runtimeReady ? (
               <div className={styles.notice} data-testid="plugin-runtime-notice">
                 插件当前仅登记，运行时未开放；启用状态不会执行任何工具。
+                安装「运行时示例」可验证 MCP 执行链。
               </div>
             ) : null}
             {pluginView === "market" ? (
@@ -294,11 +314,13 @@ export function ExtensionsPage() {
                         </td>
                         <td>
                           <span className={`${styles.badge} ${
-                            plugin.status === "enabled"
+                            plugin.status === "ready" || plugin.status === "enabled"
                               ? styles.badgeEnabled
                               : styles.badgeDisabled
                           }`}>
-                            {plugin.status === "enabled" ? "已登记" : plugin.status}
+                            {plugin.status === "ready"
+                              ? "可执行"
+                              : plugin.status === "enabled" ? "已登记" : plugin.status}
                           </span>
                         </td>
                         <td>
@@ -315,8 +337,8 @@ export function ExtensionsPage() {
                               <Switch
                                 testId="plugin-enabled"
                                 label={`登记 ${plugin.name}`}
-                                checked={plugin.status === "enabled"}
-                                disabled={!canWrite || !PLUGIN_RUNTIME_AVAILABLE}
+                                checked={plugin.status === "ready" || plugin.status === "enabled"}
+                                disabled={!canWrite || !plugin.runtimeReady}
                                 onChange={(next) => togglePlugin.mutate({
                                   pluginId: plugin.pluginId,
                                   enabled: next,

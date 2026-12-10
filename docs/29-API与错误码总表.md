@@ -214,6 +214,8 @@
 | `PLUGIN_INVALID_ARCHIVE` | 400 | 插件包损坏 |
 | `PLUGIN_ALREADY_EXISTS` | 409 | 已安装 |
 | `PLUGIN_INSTALL_FAILED` | 500 | 安装失败 |
+| `PLUGIN_RUNTIME_UNAVAILABLE` | 503 | 插件运行时未就绪 |
+| `PLUGIN_CALL_FAILED` | 502 | 插件工具调用失败 |
 | `PLUGIN_SIGNATURE_INVALID` | 403 | 签名校验失败 |
 | `SKILL_ALREADY_EXISTS` | 409 | 技能已存在 |
 | `SKILL_IMPORT_FAILED` | 400 | 技能导入失败 |
@@ -489,8 +491,10 @@
 | POST | `/connectors/oauth/start` | 发起 OAuth |
 | GET | `/connectors/oauth/pending/{state}` | 轮询 |
 | GET | `/connectors/oauth/callback` | 回调 |
-| GET | `/plugins` | 插件列表 |
-| POST | `/plugins/{id}/install` | 安装 |
+| GET | `/plugins` | 插件列表（含 runtimeReady/toolCount） |
+| POST | `/plugins/examples/install` | 安装仅登记的示例插件（v1） |
+| POST | `/plugins/examples/install-runtime` | 安装可执行 MCP 示例插件（v2） |
+| POST | `/plugins/{id}/install` | 安装签名 manifest（v1/v2） |
 | PATCH | `/plugins/{id}` | 启停/更新 |
 | DELETE | `/plugins/{id}` | 卸载 |
 | GET | `/skill-packages` | 技能包 |

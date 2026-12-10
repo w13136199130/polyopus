@@ -53,9 +53,9 @@
 
 `agents` `agent_versions` `agent_files` `agent_skills` `subagents` `agent_workspace_files` `expert_templates` `providers` `models` `model_prices` `tools` `tool_settings` `policy_rules` `policy_bundles` `tool_calls` `skills` `secrets` `storage_backends` `agent_storage_bindings` `teams` `team_members`
 
-### 2.5 连接器 / 扩展 / 渠道（11）
+### 2.5 连接器 / 扩展 / 渠道（12）
 
-`connector_catalog` `connector_instances` `connector_oauth_states` `connector_bindings` `channels` `agent_channels` `channel_bindings` `channel_messages` `plugins` `plugin_signatures` `skill_packages`
+`connector_catalog` `connector_instances` `connector_oauth_states` `connector_bindings` `channels` `agent_channels` `channel_bindings` `channel_messages` `plugins` `plugin_signatures` `plugin_tools` `skill_packages`
 
 ### 2.6 知识 / 记忆（8）
 
@@ -1451,10 +1451,30 @@ CREATE TABLE plugins (
   tenant_id     TEXT NOT NULL,
   version       TEXT NOT NULL,
   manifest_json TEXT NOT NULL,
-  status        TEXT NOT NULL,              -- installed|enabled|disabled|failed
+  status        TEXT NOT NULL,              -- registered|ready|disabled|failed
   signature     TEXT,
+  runtime_kind  TEXT NOT NULL DEFAULT 'none', -- none|mcp
+  discovered_at INTEGER,
+  last_error    TEXT,
   installed_at  INTEGER NOT NULL
 );
+
+CREATE TABLE plugin_tools (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  tenant_id     TEXT NOT NULL,
+  plugin_id     TEXT NOT NULL,
+  tool_name     TEXT NOT NULL,
+  tool_key      TEXT NOT NULL UNIQUE,
+  wire_name     TEXT NOT NULL,
+  description   TEXT NOT NULL DEFAULT '',
+  input_schema_json TEXT NOT NULL DEFAULT '{}',
+  enabled       INTEGER NOT NULL DEFAULT 1,
+  discovered_at INTEGER NOT NULL,
+  updated_at    INTEGER NOT NULL,
+  UNIQUE (tenant_id, plugin_id, tool_name)
+);
+CREATE INDEX idx_plugin_tools_plugin
+  ON plugin_tools(tenant_id, plugin_id, enabled);
 
 CREATE TABLE plugin_signatures (
   plugin_id     TEXT NOT NULL,

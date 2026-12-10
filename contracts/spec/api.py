@@ -238,6 +238,21 @@ MODELS: tuple[Model, ...] = (
         f("createdAt", "ts"), f("updatedAt", "ts"),
     )),
     Model("SubagentList", (f("items", "arr:obj:SubagentDefinition"),)),
+    Model("Plugin", (
+        f("id", "str"), f("pluginId", "str"), f("name", "str"),
+        f("version", "str"), f("apiVersion", "str"),
+        f("status", "enum:registered|ready|enabled|disabled|failed"),
+        f("permissions", "arr:str"), f("tools", "arr:str"),
+        f("toolCount", "int"), f("runtimeKind", "enum:none|mcp"),
+        f("runtimeReady", "bool"), f("discoveredAt", "ts", required=False),
+        f("lastError", "str", required=False), f("signed", "bool"),
+        f("installedAt", "ts"),
+    )),
+    Model("PluginList", (f("items", "arr:obj:Plugin"),)),
+    Model("PluginInstallRequest", (
+        f("manifest", "json"), f("signature", "str", required=False),
+        f("signer", "str", required=False),
+    )),
     Model("AgentCreate", (
         f("name", "str"), f("description", "str", required=False),
         f("model", "str", required=False), f("systemPrompt", "str", required=False),
@@ -1247,6 +1262,21 @@ OPS: tuple[Op, ...] = (
        "Export a portable expert bundle", "agents", "AgentBundle",
        params=(Param("agentId", "path", "str", required=True),
                Param("versionId", "query", "str"))),
+    Op("GET", "/plugins", "listPlugins", "List installed plugins", "admin",
+       "PluginList"),
+    Op("POST", "/plugins/examples/install", "installExamplePlugins",
+       "Install registered example plugins", "admin", "PluginList"),
+    Op("POST", "/plugins/examples/install-runtime",
+       "installRuntimeExamplePlugin", "Install the executable MCP example",
+       "admin", "Plugin"),
+    Op("POST", "/plugins/{pluginId}/install", "installPlugin",
+       "Install a signed plugin manifest", "admin", "Plugin",
+       params=(Param("pluginId", "path", "str", required=True),),
+       body="PluginInstallRequest"),
+    Op("PATCH", "/plugins/{pluginId}", "updatePlugin", "Enable or disable a plugin",
+       "admin", "Plugin", params=(Param("pluginId", "path", "str", required=True),)),
+    Op("DELETE", "/plugins/{pluginId}", "uninstallPlugin", "Uninstall a plugin",
+       "admin", "Ok", params=(Param("pluginId", "path", "str", required=True),)),
     Op("GET", "/agents/{agentId}", "getAgent", "Get one agent", "agents", "Agent",
        params=(Param("agentId", "path", "str", required=True),)),
     Op("PATCH", "/agents/{agentId}", "updateAgent", "Update agent draft fields", "agents", "Agent",
@@ -2044,7 +2074,7 @@ def assert_valid_name(name: str, where: str) -> None:
 
 
 def validate_spec() -> None:
-    assert len(MODELS) == 309, len(MODELS)
+    assert len(MODELS) == 312, len(MODELS)
     names = {m.name for m in MODELS}
     for m in MODELS:
         assert_valid_name(m.name, "model name")

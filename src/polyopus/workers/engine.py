@@ -35,6 +35,7 @@ from polyopus.domains.capabilities.subagents import (
     parse_profile,
 )
 from polyopus.domains.connectors.tool_catalog import ConnectorToolBinding
+from polyopus.domains.plugins.runtime import PluginToolBinding
 from polyopus.kernel.models import FakeModel
 from polyopus.kernel.models import gateway as gateway_types
 from polyopus.kernel.tools import (
@@ -1418,14 +1419,19 @@ def _execute_call(
     runtime_tool: _RuntimeTool | None = None,
     display_name: str | None = None,
 ) -> tuple[str, bool]:
-    """Run one allowed builtin or MCP tool; returns (output_json, ok)."""
+    """Run one allowed builtin, MCP or plugin tool; returns (output_json, ok)."""
     connector = runtime_tool.connector if runtime_tool is not None else None
-    source = "mcp" if connector is not None else "builtin"
+    plugin = runtime_tool.plugin if runtime_tool is not None else None
+    source = "plugin" if plugin is not None else (
+        "mcp" if connector is not None else "builtin"
+    )
     if display_name is None:
-        display_name = (
-            f"{connector.tool_name} · {connector.instance_name}"
-            if connector is not None else internal
-        )
+        if plugin is not None:
+            display_name = f"{plugin.tool_name} · {plugin.plugin_name}"
+        elif connector is not None:
+            display_name = f"{connector.tool_name} · {connector.instance_name}"
+        else:
+            display_name = internal
     store.append(
         thread_id,
         "tool.started",
@@ -1443,7 +1449,15 @@ def _execute_call(
     now_tool = _now()
     try:
         output: dict[str, object]
-        if connector is not None:
+        if plugin is not None:
+            from polyopus.domains.plugins import runtime as plugin_runtime
+
+            output = plugin_runtime.call_tool(
+                conn, tenant_id=tenant_id, plugin_id=plugin.plugin_id,
+                tool_name=plugin.tool_name,
+                arguments=_args_of(arguments_json),
+            )
+        elif connector is not None:
             from polyopus.config import load_settings
             from polyopus.domains.connectors import tool_catalog
 
@@ -1496,6 +1510,18 @@ def _execute_call(
             tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
         )
         ok = False
+    if plugin is not None:
+        store.append(
+            thread_id,
+            "plugin.call",
+            {
+                "plugin_id": plugin.plugin_id,
+                "tool_key": plugin.tool_key,
+                "tool": plugin.tool_name,
+                "ok": ok,
+            },
+            tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
+        )
     conn.execute(
         """
         INSERT OR REPLACE INTO steps
@@ -2744,6 +2770,7 @@ class _RuntimeTool:
     gateway: gateway_types.ToolSpec
     policy: ToolPolicySpec
     connector: ConnectorToolBinding | None = None
+    plugin: PluginToolBinding | None = None
 
 
 def _global_tool_enabled(conn: sqlite3.Connection, tool_key: str) -> bool:
@@ -2813,6 +2840,34 @@ def _runtime_tools(
         )
         out[binding.tool_key] = _RuntimeTool(
             binding.tool_key, spec, policy, binding,
+        )
+
+    # D3 plugin runtime: signed MCP servers, discovered at install time.
+    try:
+        from polyopus.domains.plugins import runtime as plugin_runtime
+
+        plugin_bindings = plugin_runtime.bindings(conn, tenant_id=tenant_id)
+    except Exception:  # noqa: BLE001 - one bad plugin must not kill turns
+        plugin_bindings = []
+    for plugin_binding in plugin_bindings:
+        if not tools_svc.effective_enabled(
+            conn, tenant_id=tenant_id, agent_id=agent_id,
+            tool_key=plugin_binding.tool_key,
+        ):
+            continue
+        spec = gateway_types.ToolSpec(
+            name=plugin_binding.wire_name,
+            description=(
+                plugin_binding.description
+                or f"Plugin tool {plugin_binding.tool_name}"
+            ),
+            parameters_json_schema=plugin_binding.input_schema,
+        )
+        policy = ToolPolicySpec(
+            plugin_binding.tool_key, "high", True, source="plugin",
+        )
+        out[plugin_binding.tool_key] = _RuntimeTool(
+            plugin_binding.tool_key, spec, policy, plugin=plugin_binding,
         )
 
     # v1.1 委派：只有会话显式选了该专家已安装的子智能体时才把工具交给模型。

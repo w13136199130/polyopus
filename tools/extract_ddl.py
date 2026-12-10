@@ -179,8 +179,8 @@ def extract() -> dict[str, Any]:
 
 def validate(manifest: dict[str, Any]) -> None:
     tables = manifest["tables"]
-    if len(tables) != 101:
-        raise ExtractError(f"expected 101 tables, got {len(tables)}")
+    if len(tables) != 102:
+        raise ExtractError(f"expected 102 tables, got {len(tables)}")
     leaked = sorted(set(DEFERRED) & set(tables))
     if leaked:
         raise ExtractError(f"deferred tables must have no DDL: {leaked}")

@@ -18,16 +18,19 @@ import os
 import queue
 import re
 import shlex
+import signal
 import subprocess
 import threading
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 PROTOCOL_VERSION = "2024-11-05"
 CLIENT_INFO = {"name": "polyopus", "version": "1.0.1"}
 TIMEOUT_SECONDS = 12.0
+MAX_LINE_BYTES = 1_000_000
 
 
 class McpError(RuntimeError):
@@ -45,6 +48,11 @@ class McpServer:
     args: tuple[str, ...] = ()
     env: dict[str, str] = field(default_factory=dict)
     headers: dict[str, str] = field(default_factory=dict)
+    # D3 plugin isolation: declared env + minimal runtime vars only, sandbox
+    # cwd, hard timeout, and a killable process group.
+    cwd: str = ""
+    timeout_seconds: float = TIMEOUT_SECONDS
+    isolate_env: bool = False
 
 
 @dataclass(frozen=True)
@@ -135,7 +143,9 @@ class _HttpSession:
             method="POST",
         )
         try:
-            with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
+            with urllib.request.urlopen(
+                request, timeout=self.server.timeout_seconds,
+            ) as response:
                 body = response.read().decode("utf-8", errors="replace")
                 session = response.headers.get("Mcp-Session-Id")
                 if session:
@@ -199,18 +209,40 @@ class _HttpSession:
 
 
 class _StdioSession:
+    _RUNTIME_ENV = (
+        "PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "COMSPEC", "TEMP", "TMP",
+        "HOME", "USERPROFILE", "LANG", "LC_ALL",
+    )
+
     def __init__(self, server: McpServer) -> None:
         if not server.command:
             raise McpError(f"{server.name}: stdio command required")
-        args = shlex.split(server.command)
+        if Path(server.command).is_file():
+            args = [server.command]
+        else:
+            args = shlex.split(server.command)
         if not args:
             raise McpError(f"{server.name}: empty command")
-        env = {**os.environ, **server.env}
+        if server.isolate_env:
+            env = {
+                key: os.environ[key] for key in self._RUNTIME_ENV
+                if key in os.environ
+            }
+            env.update(server.env)
+        else:
+            env = {**os.environ, **server.env}
+        popen_kwargs: dict[str, Any] = {}
+        if os.name == "nt":
+            popen_kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+        else:
+            popen_kwargs["start_new_session"] = True
         try:
             self.process = subprocess.Popen(
                 [*args, *server.args],
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL, text=True, bufsize=1, env=env,
+                encoding="utf-8", errors="replace",
+                cwd=server.cwd or None, **popen_kwargs,
             )
         except OSError as exc:
             raise McpError(f"{server.name}: {exc}") from exc
@@ -236,11 +268,13 @@ class _StdioSession:
 
     def _read(self) -> dict[str, Any]:
         try:
-            line = self.lines.get(timeout=TIMEOUT_SECONDS)
+            line = self.lines.get(timeout=self.server.timeout_seconds)
         except queue.Empty as exc:
             raise McpError(f"{self.server.name}: response timeout") from exc
         if line is None:
             raise McpError(f"{self.server.name}: server closed stdout")
+        if len(line) > MAX_LINE_BYTES:
+            raise McpError(f"{self.server.name}: response line too large")
         try:
             value = json.loads(line)
         except ValueError:
@@ -310,10 +344,27 @@ class _StdioSession:
                 self.process.stdin.close()
         except OSError:
             pass
+        pid = self.process.pid
         try:
-            self.process.terminate()
+            if os.name == "nt":
+                subprocess.run(
+                    ["taskkill", "/F", "/T", "/PID", str(pid)],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    check=False,
+                )
+            else:
+                killpg = getattr(os, "killpg", None)
+                getpgid = getattr(os, "getpgid", None)
+                sigkill = getattr(signal, "SIGKILL", signal.SIGTERM)
+                if killpg is not None and getpgid is not None:
+                    killpg(getpgid(pid), sigkill)
+                else:
+                    self.process.terminate()
         except OSError:
-            pass
+            try:
+                self.process.terminate()
+            except OSError:
+                pass
 
 
 def _session(server: McpServer) -> _HttpSession | _StdioSession:

@@ -812,6 +812,10 @@ export const plugins = {
     apiFetch<{ items: PluginRow[] }>("/plugins/examples/install", {
       method: "POST",
     })),
+  installRuntimeExample: op("POST", "/plugins/examples/install-runtime", () =>
+    apiFetch<PluginRow>("/plugins/examples/install-runtime", {
+      method: "POST",
+    })),
   setEnabled: op("PATCH", "/plugins/{plugin_id}", (
     pluginId: string, enabled: boolean,
   ) => apiFetch<PluginRow>(`/plugins/${encodeURIComponent(pluginId)}`, {

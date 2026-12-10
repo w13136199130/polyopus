@@ -934,9 +934,14 @@ export interface PluginRow {
   name: string;
   version: string;
   apiVersion: string;
-  status: "installed" | "enabled" | "disabled" | "failed";
+  status: "registered" | "ready" | "enabled" | "disabled" | "failed";
   permissions: string[];
   tools: string[];
+  toolCount?: number;
+  runtimeKind?: "none" | "mcp";
+  runtimeReady?: boolean;
+  discoveredAt?: number | null;
+  lastError?: string | null;
   signed: boolean;
   installedAt: number;
 }

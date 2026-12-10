@@ -5,7 +5,6 @@ import type { AgentRow } from "@/lib/api/wire";
 import { PluginsPanel } from "./PersonalizationPanels";
 
 vi.mock("@/features/plugins/api", () => ({
-  PLUGIN_RUNTIME_AVAILABLE: false,
   usePlugins: () => ({
     data: {
       items: [{
@@ -40,7 +39,7 @@ const agent: AgentRow = {
   updatedAt: 0,
 };
 
-describe("PluginsPanel (CAP-07 stopgap)", () => {
+describe("PluginsPanel (registered-only plugin)", () => {
   it("does not offer a per-expert switch while the runtime is missing", () => {
     render(
       <MemoryRouter>

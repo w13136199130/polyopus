@@ -50,6 +50,17 @@ def install_examples(
     }
 
 
+@router.post("/examples/install-runtime")
+def install_runtime_example(
+    request: Request,
+    user: User = Depends(require_permission("extension:write")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    return service.install_runtime_example(
+        conn, tenant_id=user.tenant_id, secret_key=_secret(request),
+    )
+
+
 @router.post("/{plugin_id}/install")
 def install_plugin(
     plugin_id: str,

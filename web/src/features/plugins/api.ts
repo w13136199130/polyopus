@@ -6,13 +6,6 @@ import type { PluginRow } from "@/lib/api/wire";
 
 export const pluginKeys = { list: ["plugins"] as const };
 
-/**
- * CAP-07 stopgap: plugin manifests register tools, but there is no runtime
- * that executes `plugin.*` yet. Until that lands, the UI must not offer a
- * per-expert switch that cannot change behavior.
- */
-export const PLUGIN_RUNTIME_AVAILABLE = false;
-
 export function usePlugins() {
   return useQuery({ queryKey: pluginKeys.list, queryFn: plugins.list });
 }
@@ -25,6 +18,14 @@ function useInvalidate() {
 export function useInstallExamples() {
   const invalidate = useInvalidate();
   return useMutation({ mutationFn: plugins.installExamples, onSuccess: invalidate });
+}
+
+export function useInstallRuntimeExample() {
+  const invalidate = useInvalidate();
+  return useMutation({
+    mutationFn: plugins.installRuntimeExample,
+    onSuccess: invalidate,
+  });
 }
 
 /** Install a signed manifest bundle (P1-6): signature comes from a trusted
