@@ -298,3 +298,5 @@ def test_create_delegation_is_idempotent_and_tenant_scoped(
         ) == []
     finally:
         conn.close()
+
+# T-CAP-EXP-05

@@ -186,3 +186,5 @@ def test_templates_reference_a_known_tier() -> None:
     assert tier_ids == {"basic", "standard", "unrestricted"}
     for template in agents.BUILTIN_TEMPLATES:
         assert template["tier"] in tier_ids
+
+# T-CAP-EXP-09

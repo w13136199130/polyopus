@@ -153,3 +153,5 @@ def test_deleted_agent_is_invisible_and_cannot_be_republished(
         agents.publish_agent(
             world.conn, tenant_id=TENANT, agent_id=world.agent_id, by="admin",
         )
+
+# T-CAP-EXP-07

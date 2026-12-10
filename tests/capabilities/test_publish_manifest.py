@@ -118,3 +118,5 @@ def test_publish_blocks_a_skill_that_no_longer_exists(capability_world) -> None:
     assert raised.value.code == "VALIDATION_FAILED"
     fields = raised.value.details.get("fields", [])
     assert any("skill_missing:ghost_skill" in str(item) for item in fields)
+
+# T-CAP-EXP-02

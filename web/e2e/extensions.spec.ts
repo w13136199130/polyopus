@@ -18,21 +18,11 @@ test("extensions: install example plugins", async ({ page }) => {
   await expect(page.getByTestId("plugin-row")).toHaveCount(3, { timeout: 15_000 });
   await expect(page.getByTestId("plugin-row").first()).toContainText("example.");
 
-  // enable toggle on one row round-trips the status badge (click + result
-  // assertion: uncheck()'s instant-state check races the optimistic update)
+  // CAP-07: plugin switches are registered-only until the runtime ships.
   const row = page.getByTestId("plugin-row").first();
   const toggle = row.getByTestId("plugin-enabled");
-  if (!(await toggle.isChecked())) {
-    await toggle.click();
-    await expect(toggle).toBeChecked({ timeout: 10_000 });
-  }
-  await toggle.click();
-  await expect(row.getByText("disabled")).toBeVisible({ timeout: 10_000 });
-  await expect(row.getByTestId("plugin-enabled")).not.toBeChecked();
-  await row.getByTestId("plugin-enabled").click();
-  await expect(row.getByTestId("plugin-enabled")).toBeChecked({
-    timeout: 10_000,
-  });
+  await expect(toggle).toBeDisabled();
+  await expect(row).toContainText("登记");
 
   await row.getByTestId("plugin-detail").click();
   const detail = page.getByRole("dialog", { name: /插件详情/ });

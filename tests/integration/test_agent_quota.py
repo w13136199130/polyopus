@@ -396,3 +396,5 @@ def test_unlinked_channel_actor_is_not_treated_as_the_owner(
         world.conn, EventStore(world.conn), source, trigger,
     ) == "tk_q"
     assert _turn_count(world.conn, thread.thread_id) == 1
+
+# T-CAP-EXP-08

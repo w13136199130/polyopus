@@ -262,3 +262,5 @@ def test_stale_channel_binding_warns_and_does_not_bind_an_expert(
         "SELECT COUNT(*) FROM notifications WHERE kind = 'system'"
         " AND title = '通道绑定失效'",
     ).fetchone()[0] >= 1
+
+# T-CAP-EXP-03

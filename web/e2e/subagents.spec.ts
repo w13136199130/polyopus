@@ -37,6 +37,7 @@ async function createSubagent(
   agentId: string,
   data: {
     slug: string; name: string; description: string; instructions: string;
+    capabilities?: Record<string, unknown>;
   },
 ): Promise<void> {
   const response = await page.request.post(
@@ -44,6 +45,10 @@ async function createSubagent(
     { data },
   );
   expect(response.ok()).toBe(true);
+  // CAP-14: new threads pin the published snapshot, so a definition added
+  // after publish must be published again before delegation can see it.
+  const published = await page.request.post(`/api/v1/agents/${agentId}/publish`);
+  expect(published.ok()).toBe(true);
 }
 
 test("subagents: create, edit and delete a definition per expert", async ({ page }) => {
@@ -119,6 +124,9 @@ test("subagents: catalog install, inherit into a chat and delegate", async ({ pa
   await expect(page.locator(
     '[data-testid="subagent-card"][data-slug="code-reviewer"]',
   )).toBeVisible();
+  // CAP-14: publish so the next chat's pinned snapshot includes it.
+  const published = await page.request.post(`/api/v1/agents/${agentId}/publish`);
+  expect(published.ok()).toBe(true);
 
   await page.goto("/chat");
   await page.getByTestId("expert-pick").filter({ hasText: expertName }).click();
@@ -148,6 +156,8 @@ test("subagents: child write waits for approval, then writes", async ({ page }) 
     name: `写入助手 ${stamp}`,
     description: "负责写文件。",
     instructions: "你负责写文件；先确认目标路径，再写入。",
+    // CAP-15: children are read-only by default; this scenario needs fs.write.
+    capabilities: { tools: ["fs.read", "fs.write"], skills: [], knowledge: [] },
   });
 
   await page.goto("/chat");

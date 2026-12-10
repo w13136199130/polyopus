@@ -98,3 +98,5 @@ def test_presets_are_explicit() -> None:
     assert set(tools.READ_ONLY_TOOLS) <= set(tools.BASELINE_TOOLS)
     assert "fs.write" in tools.BASELINE_TOOLS
     assert "demo.sleep" not in tools.BASELINE_TOOLS
+
+# T-CAP-EXP-04

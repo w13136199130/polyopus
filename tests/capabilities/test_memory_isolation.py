@@ -91,3 +91,5 @@ def test_api_list_and_summary_are_owner_scoped(capability_world) -> None:
     )
     assert admin_summary["total"] == 1
     assert member_summary["total"] == 1
+
+# T-CAP-EXP-06

@@ -110,13 +110,9 @@ test("personalization: memory create, correct, pause and delete", async ({ page 
   await page.getByTestId("builtin-view-table").click();
   await expect(page.getByTestId("builtin-skill-table")).toContainText("任务拆解");
   await page.getByTestId("builtin-view-card").click();
-  const builtinToggle = page.getByTestId("builtin-toggle-bi_planning");
-  if ((await builtinToggle.textContent())?.trim() === "停用") {
-    await builtinToggle.click();
-    await expect(page.getByTestId("toast")).toContainText("已停用内置技能");
-    await expect(page.getByTestId("toast")).toBeHidden({ timeout: 8_000 });
-  }
-  await expect(builtinCard).toContainText("已停用");
+  // CAP-13: enabling a builtin now belongs to an expert assembly; this page
+  // only previews the catalog, so no toggle assertion here.
+  await expect(builtinCard).toContainText("内置");
   await builtinCard.click();
   const skillDetail = page.getByRole("dialog", { name: "查看技能" });
   await expect(skillDetail.getByTestId("skill-detail-name"))
@@ -134,7 +130,6 @@ test("personalization: memory create, correct, pause and delete", async ({ page 
     .toContainText("任务拆解");
   await expect(skillDetail.getByTestId("skill-detail-preview"))
     .toContainText("最短路径");
-  await expect(skillDetail.getByTestId("skill-detail-toggle")).not.toBeChecked();
   await expect(skillDetail.getByTestId("skill-detail-close")).toBeInViewport();
   const previewBox = await skillDetail.getByTestId("skill-detail-preview")
     .boundingBox();
@@ -148,8 +143,6 @@ test("personalization: memory create, correct, pause and delete", async ({ page 
   await expect(skillDetail.getByTestId("skill-detail-source"))
     .toContainText("# 任务拆解");
   await skillDetail.getByTestId("skill-detail-close").click();
-  await page.getByTestId("builtin-toggle-bi_planning").click();
-  await expect(page.getByTestId("toast")).toContainText("已启用内置技能");
 
   await page.getByTestId("personal-skills-tab-market").click();
   await expect(page.getByTestId("personal-market-category-recommended")).toBeVisible();
@@ -357,7 +350,7 @@ test("personalization: copy, preview and reset expert config", async ({ page }) 
   }
 });
 
-test("personalization: plugin switch saves immediately", async ({ page }) => {
+test("personalization: plugin instances are registered but not switchable", async ({ page }) => {
   await login(page);
   const installed = await page.request.post("/api/v1/plugins/examples/install");
   expect(installed.ok()).toBe(true);
@@ -369,16 +362,10 @@ test("personalization: plugin switch saves immediately", async ({ page }) => {
   await page.goto(`/personalization?tab=plugins&agent=${agentId}`);
   const card = page.getByTestId("personalization-plugin-card")
     .filter({ hasText: "Echo" });
-  const toggle = card.getByTestId("personalization-plugin-toggle");
-  await expect(toggle).toBeChecked();
-  await toggle.click();
-  await expect(page.getByTestId("toast")).toContainText("Echo 已停用");
-
-  const bindings = await page.request.get(`/api/v1/agents/${agentId}/tools`);
-  const echo = ((await bindings.json()) as {
-    items: Array<{ toolKey: string; enabled: boolean }>;
-  }).items.find((item) => item.toolKey === "plugin.echo");
-  expect(echo?.enabled).toBe(false);
+  await expect(card).toBeVisible();
+  // CAP-07: no per-expert fake switch; the runtime is not available yet.
+  await expect(card.getByTestId("personalization-plugin-toggle")).toHaveCount(0);
+  await expect(card).toContainText("运行时未开放");
 
   await page.request.delete(`/api/v1/agents/${agentId}`);
 });

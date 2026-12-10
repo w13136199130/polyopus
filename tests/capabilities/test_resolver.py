@@ -187,3 +187,5 @@ def test_to_dict_is_api_shaped(capability_world) -> None:
     assert payload["agentId"] == world.experts["published"]
     assert isinstance(payload["tools"], list)
     assert payload["provenance"]["tools"] == "expert"
+
+# T-CAP-EXP-01

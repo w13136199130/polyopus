@@ -130,3 +130,5 @@ def test_publish_rejects_a_removed_catalog_entry(capability_world) -> None:
         "subagent_catalog_missing" in str(item)
         for item in raised.value.details.get("fields", [])
     )
+
+# T-CAP-EXP-10

@@ -369,6 +369,57 @@ v1 不做独立 Router Session：单层 `thread + turn` + Intake 的 Gate/Eval +
 
 ---
 
+## ADR-016 · 能力快照是发布投影，不是第二真相源
+
+**Context**
+
+CAP-01..25 需要“同一专家+会话，从 UI/通道/团队进入行为一致，且可导出/重放/解释”。
+如果把发布结果写回 live 表，或运行时同时读草稿与快照，就会形成双真相，重演 Octop 的多套存储问题。
+
+**Decision**
+
+1. **live 表是唯一真相**：技能启用、工具开关、子智能体定义、知识库默认值只写 live 表。
+2. **`agent_versions.capabilities_json` 是发布时投影**：只由 `publish_agent` 写入，只存选择（id/开关/hash），不存 KB 正文/凭据/记忆。
+3. **线程锁定版本**：`threads.agent_version_id` 在创建时固定；旧会话继续读旧快照，发布/回滚只影响新会话。
+4. **run 记录 hash**：`runs.capabilities_hash` 指向实际解析结果；导出/重放按快照 + hash 回读，不按当前配置猜。
+5. **外部引用只锚定**：KB/连接器/通道存 `id + version/hash`；不承诺字节冻结，漂移必须可解释。
+6. **`provenance` 不进 hash**：来源标签用于展示；hash 只覆盖能力选择。
+
+**Consequences**
+
+- resolver 是纯读函数，可被 explain/shadow/engine 共用；影子差异只记录、不影响 turn。
+- 发布校验必须在写快照前完成（skills/KB/目录项存在）；失败不产生半发布版本。
+- 新增能力必须先登记到 registry，再决定是否可会话覆盖；否则发布校验失败。
+- 外部引用删改不会静默改变旧线程行为；只会影响新线程，或在 explain 中显示漂移。
+
+---
+
+## ADR-017 · 默认拒绝、用户×专家配额与显式升级
+
+**Context**
+
+能力清单可变后，默认放行会让新专家意外获得插件/MCP/写工具；配额若按“专家总成本”实现，会与“某用户能否调用某专家”的产品语义冲突；
+目录子智能体若自动跟随上游，会静默覆盖用户本地改写。
+
+**Decision**
+
+1. **工具默认拒绝**：新专家写显式 `tool_settings`，只启用 `workspace_write` 基线；插件/MCP/demo 默认关；存量回填保证前后有效工具集 diff=0。
+2. **技能启用下沉专家**：`SKILLS.json` v2 记录 `{id, enabled}`；发布快照只含启用项；会话不能启用专家未启用的技能。
+3. **子智能体最小权限**：`child = parent_snapshot ∩ subagent_profile`；子默认只读，不能二次委派。
+4. **用户×专家配额**：`quota_limits.scope='user_agent'`，`subject_id=user_id`，`scope_id=agent_id`；`limit=0` ⇒ 403 `EXPERT_ACCESS_DENIED`，耗尽 ⇒ 402 `QUOTA_EXCEEDED`。
+5. **准入在创建 turn 之前**：UI/通道/团队/工单共用 `post_turn` 检查；ticket 预检 + engine 兜底；mid-turn 不杀。
+6. **目录升级显式**：安装/发布不覆盖本地副本；`catalog_version/content_hash` 只用于提示“可升级”，升级由用户显式触发。
+7. **bundle 可移植但不带密钥**：只含 manifest + 提示词 + 子智能体定义；连接器/通道/记忆只校验不迁移。
+
+**Consequences**
+
+- 升级旧专家需要回填/基线迁移；未显式允许的能力默认不可用，行为更保守。
+- 配额拒绝必须可解释：错误体带 `quotaScope/subjectId/used/limit/retryAt`；管理端提供矩阵与 explain。
+- 删除专家必须级联清理绑定并归档线程，避免“孤儿能力”与通道静默裸跑。
+- 目录升级会覆盖本地改写，因此必须由用户确认，不能由发布流程自动完成。
+
+---
+
 ## 决议对文档的影响
 
 | 文档 | 修改 |
@@ -376,7 +427,9 @@ v1 不做独立 Router Session：单层 `thread + turn` + Intake 的 Gate/Eval +
 | `31` | 增加 `user_preferences`、`teams/team_members`；`approvals/attentions` 标注 attention 所有；`cron_jobs` 标注 intake |
 | `32` | attention 拥有 approval；kernel 无状态；orchestration 去掉 cron/assignment；agents 去掉 team kind |
 | `33` | 删除 `domains/admin/`；domain 数 17→16；identity 增加 preferences；application/admin_service |
-| `28` | 需求归属不变；ADM 归 admin service |
+| `28` | 增加 `CAP-EXP-001..010`（能力闭环）与测试映射 |
+| `29` | 增加 effective/explain/publish-diff、bundle、user_agent 配额矩阵/explain |
+| `34` | 本文件 ADR-016/017：快照投影、默认拒绝/配额/显式升级 |
 | `30` | 管理端仍走 `api/routers/admin` |
 
 ---
@@ -390,3 +443,9 @@ v1 不做独立 Router Session：单层 `thread + turn` + Intake 的 Gate/Eval +
 - [ ] `agents` 无 team kind
 - [ ] `capabilities` 不 import connectors/extensions 实现
 - [ ] kernel 无 DB/事件依赖
+- [x] 只有 `publish_agent` 写 `agent_versions.capabilities_json`
+- [x] UI/通道/团队/工单只经 `create_thread` 建线程
+- [x] 子运行能力 ⊆ 父快照；子默认只读
+- [x] `user_agent.limit=0` 返回 403，不按“不限”处理
+- [x] 删除专家级联清理绑定并归档线程
+- [x] 目录升级必须显式触发；bundle 不含密钥/通道/记忆
