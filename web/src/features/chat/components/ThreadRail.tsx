@@ -273,15 +273,31 @@ export function ThreadRail({
                 const name = agent?.name ?? (isDefault ? "默认助手" : "已删除专家");
                 const isExpanded = expanded.has(group.key);
                 // A group with many conversations collapses to keep the rail
-                // scannable; search and the active thread always reveal all.
-                const activeInside = group.threads.some(
+                // scannable. The active thread stays visible even when the
+                // group is collapsed, but it no longer forces every thread
+                // open — otherwise "展开更多"/"收起" disappear at random as
+                // the user switches threads.
+                const searching = Boolean(query.trim());
+                const activeThread = group.threads.find(
                   (thread) => thread.threadId === activeId,
                 );
-                const showAll = isExpanded || Boolean(query.trim()) || activeInside;
-                const visibleThreads = showAll
+                let visibleThreads = isExpanded || searching
                   ? group.threads
                   : group.threads.slice(0, MAX_VISIBLE_THREADS);
+                if (
+                  !isExpanded && !searching && activeThread
+                  && !visibleThreads.some(
+                    (thread) => thread.threadId === activeThread.threadId,
+                  )
+                ) {
+                  visibleThreads = [
+                    ...group.threads.slice(0, MAX_VISIBLE_THREADS - 1),
+                    activeThread,
+                  ];
+                }
                 const hiddenCount = group.threads.length - visibleThreads.length;
+                const canToggle = !searching
+                  && group.threads.length > MAX_VISIBLE_THREADS;
                 const description = agent
                   ? agent.description || "已发布专家"
                   : isDefault
@@ -387,7 +403,7 @@ export function ThreadRail({
                             </div>
                           );
                         })}
-                        {hiddenCount > 0 ? (
+                        {canToggle && !isExpanded ? (
                           <button
                             type="button"
                             className={styles.moreThreads}
@@ -401,20 +417,20 @@ export function ThreadRail({
                             展开更多（还有 {hiddenCount} 条）
                           </button>
                         ) : null}
-                        {isExpanded && !activeInside && !query.trim()
-                          && group.threads.length > MAX_VISIBLE_THREADS ? (
-                            <button
-                              type="button"
-                              className={styles.moreThreads}
-                              onClick={() => setExpanded((current) => {
-                                const next = new Set(current);
-                                next.delete(group.key);
-                                return next;
-                              })}
-                            >
-                              收起
-                            </button>
-                          ) : null}
+                        {canToggle && isExpanded ? (
+                          <button
+                            type="button"
+                            className={styles.moreThreads}
+                            data-testid="expert-collapse"
+                            onClick={() => setExpanded((current) => {
+                              const next = new Set(current);
+                              next.delete(group.key);
+                              return next;
+                            })}
+                          >
+                            收起
+                          </button>
+                        ) : null}
                       </div>
                     ) : (
                       <p className={styles.emptyHint}>还没有对话</p>
