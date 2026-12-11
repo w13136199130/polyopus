@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import base64
+import json
+import re
 import secrets
 import sqlite3
 import time
@@ -14,6 +17,12 @@ from polyopus.platform.errors import AppError
 from polyopus.platform.security import tokens
 
 TENANT = "default"
+_AVATAR_PREFIX = "emoji:"
+_AVATAR_MAX_CHARS = 16
+_AVATAR_DATA_RE = re.compile(
+    r"^data:image/(png|jpeg|webp|gif);base64,([A-Za-z0-9+/=\s]+)$", re.S,
+)
+_AVATAR_MAX_BYTES = 512 * 1024
 
 
 def _audit(conn: sqlite3.Connection, *, action: str, tenant_id: str,
@@ -26,8 +35,50 @@ def _audit(conn: sqlite3.Connection, *, action: str, tenant_id: str,
     )
 
 
+def _normalize_avatar(value: str | None) -> str | None:
+    """Accept a preset emoji or a small uploaded image data URL.
+
+    The admin UI downscales uploads to a 256px avatar before sending, so the
+    stored payload stays small; 512KB is the hard ceiling.
+    """
+    if value is None:
+        return None
+    text = value.strip()
+    if not text:
+        return None
+    if text.startswith(_AVATAR_PREFIX):
+        emoji = text[len(_AVATAR_PREFIX):]
+        if not emoji or len(emoji) > _AVATAR_MAX_CHARS or "\n" in emoji or "\r" in emoji:
+            raise AppError("VALIDATION_FAILED", details={"avatar": "invalid_preset"})
+        return text
+    match = _AVATAR_DATA_RE.match(text)
+    if match is None:
+        raise AppError("VALIDATION_FAILED", details={"avatar": "invalid_format"})
+    try:
+        decoded = base64.b64decode("".join(match.group(2).split()), validate=True)
+    except (ValueError, TypeError) as exc:
+        raise AppError("VALIDATION_FAILED", details={"avatar": "invalid_base64"}) from exc
+    if len(decoded) > _AVATAR_MAX_BYTES:
+        raise AppError("VALIDATION_FAILED", details={"avatar": "too_large"})
+    return text
+
+
 def _user_view(row: sqlite3.Row) -> dict[str, Any]:
     roles = [r for r in str(row["roles"] or "").split(",") if r]
+    avatar = str(row["avatar"] or "")
+    avatar_emoji = (
+        avatar[len(_AVATAR_PREFIX):] if avatar.startswith(_AVATAR_PREFIX) else None
+    )
+    avatar_data = avatar if avatar.startswith("data:image/") else None
+    override_raw = row["permissions_json"]
+    permissions_override: list[str] | None = None
+    if override_raw is not None:
+        try:
+            permissions_override = sorted(
+                str(item) for item in json.loads(override_raw)
+            )
+        except (ValueError, TypeError):
+            permissions_override = None
     return {
         "id": row["user_id"],
         "userId": row["user_id"],
@@ -39,6 +90,14 @@ def _user_view(row: sqlite3.Row) -> dict[str, Any]:
         "isOwner": bool(row["is_owner"]),
         "roles": roles,
         "role": roles[0] if roles else "member",
+        "avatarEmoji": avatar_emoji,
+        "avatarDataUrl": avatar_data,
+        "permissionsOverride": permissions_override,
+        "maxAgents": row["max_agents"],
+        "defaultAgentId": row["default_agent_id"],
+        "hasPassword": bool(row["password_hash"]),
+        "mfaEnabled": bool(row["mfa_enabled"]),
+        "agentCount": int(row["agent_count"] or 0),
         "createdAt": row["created_at"],
         "lastLoginAt": row["last_login_at"],
     }
@@ -47,7 +106,12 @@ def _user_view(row: sqlite3.Row) -> dict[str, Any]:
 def list_users(conn: sqlite3.Connection, tenant_id: str) -> list[dict[str, Any]]:
     rows = conn.execute(
         """
-        SELECT u.*, group_concat(r.name, ',') AS roles
+        SELECT u.*, group_concat(r.name, ',') AS roles,
+               (SELECT COUNT(*) FROM agents a
+                 WHERE a.tenant_id = u.tenant_id AND a.created_by = u.user_id
+                   AND a.deleted_at IS NULL) AS agent_count,
+               EXISTS(SELECT 1 FROM user_mfa m
+                       WHERE m.user_id = u.user_id AND m.enabled = 1) AS mfa_enabled
         FROM users u
         LEFT JOIN user_roles ur ON ur.user_id = u.user_id
         LEFT JOIN roles r ON r.role_id = ur.role_id
@@ -61,16 +125,64 @@ def list_users(conn: sqlite3.Connection, tenant_id: str) -> list[dict[str, Any]]
 
 def _get_user(conn: sqlite3.Connection, tenant_id: str, user_id: str) -> sqlite3.Row:
     row = conn.execute(
-        "SELECT u.*, group_concat(r.name, ',') AS roles FROM users u "
-        "LEFT JOIN user_roles ur ON ur.user_id = u.user_id "
-        "LEFT JOIN roles r ON r.role_id = ur.role_id "
-        "WHERE u.tenant_id = ? AND u.user_id = ? AND u.deleted_at IS NULL "
-        "GROUP BY u.id",
+        """
+        SELECT u.*, group_concat(r.name, ',') AS roles,
+               (SELECT COUNT(*) FROM agents a
+                 WHERE a.tenant_id = u.tenant_id AND a.created_by = u.user_id
+                   AND a.deleted_at IS NULL) AS agent_count,
+               EXISTS(SELECT 1 FROM user_mfa m
+                       WHERE m.user_id = u.user_id AND m.enabled = 1) AS mfa_enabled
+        FROM users u
+        LEFT JOIN user_roles ur ON ur.user_id = u.user_id
+        LEFT JOIN roles r ON r.role_id = ur.role_id
+        WHERE u.tenant_id = ? AND u.user_id = ? AND u.deleted_at IS NULL
+        GROUP BY u.id
+        """,
         (tenant_id, user_id),
     ).fetchone()
     if row is None:
         raise AppError("NOT_FOUND", details={"userId": user_id})
     return cast(sqlite3.Row, row)
+
+
+def _validate_default_agent(
+    conn: sqlite3.Connection, *, tenant_id: str, user_id: str,
+    agent_id: str | None,
+) -> str | None:
+    """The default expert must be an existing published expert the user can
+    actually see (public, or their own)."""
+    if agent_id is None:
+        return None
+    text = agent_id.strip()
+    if not text:
+        return None
+    row = conn.execute(
+        "SELECT status, visibility, created_by FROM agents WHERE tenant_id = ? "
+        "AND agent_id = ? AND deleted_at IS NULL",
+        (tenant_id, text),
+    ).fetchone()
+    if row is None:
+        raise AppError("NOT_FOUND", details={"agentId": text})
+    if str(row["status"]) != "published":
+        raise AppError(
+            "VALIDATION_FAILED",
+            details={"defaultAgentId": "not_published"},
+        )
+    if str(row["visibility"] or "private") != "all" and str(row["created_by"]) != user_id:
+        raise AppError(
+            "VALIDATION_FAILED",
+            details={"defaultAgentId": "not_visible"},
+        )
+    return text
+
+
+def _validate_max_agents(value: int | None) -> int | None:
+    """0 = no explicit limit (the drawer switch is off)."""
+    if value is None or value == 0:
+        return None
+    if value < 0:
+        raise AppError("VALIDATION_FAILED", details={"maxAgents": "negative"})
+    return value
 
 
 def create_user(
@@ -82,26 +194,46 @@ def create_user(
     password: str,
     roles: list[str],
     email: str | None = None,
+    avatar: str | None = None,
+    permissions: list[str] | None = None,
+    max_agents: int | None = None,
+    default_agent_id: str | None = None,
     by: str = "system",
 ) -> dict[str, Any]:
     now = int(time.time())
     user_id = "us_" + secrets.token_hex(8)
+    avatar_value = _normalize_avatar(avatar)
+    max_agents_value = _validate_max_agents(max_agents)
+    default_agent_value = _validate_default_agent(
+        conn, tenant_id=tenant_id, user_id=user_id, agent_id=default_agent_id,
+    )
     try:
         conn.execute(
             "INSERT INTO users (tenant_id, user_id, username, display_name,"
-            " email, password_hash, status, is_owner, created_at, updated_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, 'active', 0, ?, ?)",
+            " email, avatar, max_agents, default_agent_id, password_hash,"
+            " status, is_owner, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', 0, ?, ?)",
             (tenant_id, user_id, username, display_name or username,
-             email, hash_password(password), now, now),
+             email, avatar_value, max_agents_value, default_agent_value,
+             hash_password(password), now, now),
         )
     except sqlite3.IntegrityError as exc:
+        conn.rollback()
         reason = "email_taken" if "email" in str(exc).lower() else "username_taken"
         raise AppError("CONFLICT", details={"reason": reason}) from exc
     conn.commit()
     rbac.set_roles(conn, tenant_id=tenant_id, user_id=user_id,
                    role_names=roles, by=by)
+    if permissions is not None:
+        rbac.set_permission_override(
+            conn, tenant_id=tenant_id, user_id=user_id,
+            permissions=permissions,
+        )
     _audit(conn, action="user.create", tenant_id=tenant_id, actor=by,
-           resource_id=user_id, detail={"username": username, "roles": roles})
+           resource_id=user_id, detail={
+               "username": username, "roles": roles,
+               "permissions": permissions, "maxAgents": max_agents_value,
+           })
     return _user_view(_get_user(conn, tenant_id, user_id))
 
 
@@ -111,15 +243,52 @@ def update_user(
     tenant_id: str,
     user_id: str,
     display_name: str | None = None,
+    email: str | None = None,
+    avatar: str | None = None,
     status: str | None = None,
     roles: list[str] | None = None,
+    permissions: list[str] | None = None,
+    max_agents: int | None = None,
+    default_agent_id: str | None = None,
     by: str = "system",
 ) -> dict[str, Any]:
     _get_user(conn, tenant_id, user_id)
     now = int(time.time())
+    avatar_value = _normalize_avatar(avatar)
+    max_agents_value = _validate_max_agents(max_agents)
+    default_agent_value = _validate_default_agent(
+        conn, tenant_id=tenant_id, user_id=user_id, agent_id=default_agent_id,
+    )
     if display_name is not None:
         conn.execute("UPDATE users SET display_name = ? WHERE user_id = ?",
                      (display_name, user_id))
+    if email is not None:
+        normalized_email = email.strip() or None
+        if normalized_email is not None:
+            taken = conn.execute(
+                "SELECT 1 FROM users WHERE tenant_id = ? AND email = ? "
+                "AND user_id != ? LIMIT 1",
+                (tenant_id, normalized_email, user_id),
+            ).fetchone()
+            if taken is not None:
+                raise AppError("CONFLICT", details={"reason": "email_taken"})
+        try:
+            conn.execute("UPDATE users SET email = ? WHERE user_id = ?",
+                         (normalized_email, user_id))
+        except sqlite3.IntegrityError as exc:
+            conn.rollback()
+            raise AppError(
+                "CONFLICT", details={"reason": "email_taken"},
+            ) from exc
+    if avatar is not None:
+        conn.execute("UPDATE users SET avatar = ? WHERE user_id = ?",
+                     (avatar_value, user_id))
+    if max_agents is not None:
+        conn.execute("UPDATE users SET max_agents = ? WHERE user_id = ?",
+                     (max_agents_value, user_id))
+    if default_agent_id is not None:
+        conn.execute("UPDATE users SET default_agent_id = ? WHERE user_id = ?",
+                     (default_agent_value, user_id))
     if status is not None:
         if status not in ("active", "disabled"):
             raise AppError("VALIDATION_FAILED", details={"status": status})
@@ -134,11 +303,50 @@ def update_user(
     if roles is not None:
         rbac.set_roles(conn, tenant_id=tenant_id, user_id=user_id,
                        role_names=roles, by=by)
+        # A role change without an explicit permission list resets the user
+        # to the new role's defaults.
+        rbac.set_permission_override(
+            conn, tenant_id=tenant_id, user_id=user_id,
+            permissions=permissions if permissions is not None else None,
+        )
+    elif permissions is not None:
+        rbac.set_permission_override(
+            conn, tenant_id=tenant_id, user_id=user_id,
+            permissions=permissions,
+        )
+    conn.execute("UPDATE users SET updated_at = ? WHERE user_id = ?",
+                 (now, user_id))
     conn.commit()
     _audit(conn, action="user.update", tenant_id=tenant_id, actor=by,
            resource_id=user_id,
-           detail={"displayName": display_name, "status": status, "roles": roles})
+           detail={
+               "displayName": display_name, "email": email,
+               "avatar": bool(avatar_value), "status": status, "roles": roles,
+               "permissions": permissions, "maxAgents": max_agents,
+           })
     return _user_view(_get_user(conn, tenant_id, user_id))
+
+
+def reset_password(
+    conn: sqlite3.Connection, *, tenant_id: str, user_id: str, by: str,
+) -> dict[str, Any]:
+    """Reset a user's password, revoke their sessions and return the
+    one-time temporary password (docs/29: reset returns a temp password)."""
+    _get_user(conn, tenant_id, user_id)
+    temporary = secrets.token_urlsafe(9)
+    now = int(time.time())
+    conn.execute(
+        "UPDATE users SET password_hash = ?, updated_at = ? WHERE user_id = ?",
+        (hash_password(temporary), now, user_id),
+    )
+    conn.execute(
+        "UPDATE sessions SET revoked_at = ? WHERE tenant_id = ? AND user_id = ? "
+        "AND revoked_at IS NULL", (now, tenant_id, user_id),
+    )
+    conn.commit()
+    _audit(conn, action="user.reset_password", tenant_id=tenant_id, actor=by,
+           resource_id=user_id)
+    return {"userId": user_id, "temporaryPassword": temporary}
 
 
 def delete_user(

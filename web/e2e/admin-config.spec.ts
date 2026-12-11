@@ -14,8 +14,7 @@ async function login(page: import("@playwright/test").Page) {
 
 test("admin: provider create, probe failure, edit and delete", async ({ page }) => {
   await login(page);
-  await page.goto("/admin");
-  await page.getByTestId("admin-tab-models").click();
+  await page.goto("/admin?tab=models");
 
   const name = `E2E Provider ${Date.now()}`;
   await page.getByTestId("provider-new").click();
@@ -74,8 +73,7 @@ test("admin: model config sub-tabs keep v1.1 families honest", async ({ page }) 
 
 test("admin: storage backends and auto-backup settings", async ({ page }) => {
   await login(page);
-  await page.goto("/admin");
-  await page.getByTestId("admin-tab-storage").click();
+  await page.goto("/admin?tab=storage");
   await expect(page.getByText("系统默认")).toBeVisible();
   await expect(page.getByText("实例默认工作区", { exact: true })).toBeVisible();
 
@@ -96,17 +94,15 @@ test("admin: storage backends and auto-backup settings", async ({ page }) => {
   await page.getByTestId("confirm-storage-backend-delete").click();
   await expect(page.getByText(new RegExp(`已删除存储后端 ${name}`))).toBeVisible();
 
-  await page.getByTestId("admin-tab-app").click();
-  await page.getByTestId("admin-subtab-backup").click();
-  await page.getByTestId("backup-auto-enabled").check();
+  await page.goto("/admin?tab=app");
+  await page.getByTestId("admin-subtab-backup").click();  await page.getByTestId("backup-auto-enabled").check();
   await page.getByRole("button", { name: "保存设置" }).click();
   await expect(page.getByText("已保存自动备份设置")).toBeVisible();
 });
 
 test("admin: security posture and policy editor are visible", async ({ page }) => {
   await login(page);
-  await page.goto("/admin");
-  await page.getByTestId("admin-tab-security").click();
+  await page.goto("/admin?tab=security");
   await expect(page.getByText("fs.write").first()).toBeVisible();
   await expect(page.getByText(/当前策略/)).toBeVisible();
 
@@ -120,22 +116,20 @@ test("admin: security posture and policy editor are visible", async ({ page }) =
   await page.keyboard.press("Escape");
 });
 
-test("admin: overview aggregates health and quick shortcuts", async ({ page }) => {
+test("admin: defaults to user management with no overview page", async ({ page }) => {
   await login(page);
   await page.goto("/admin");
-  await expect(page.getByText("活跃会话")).toBeVisible();
-  await expect(page.getByText("待决 Attention")).toBeVisible();
-  await expect(page.getByRole("heading", { name: "数据地图" })).toBeVisible();
-  await page.getByRole("button", { name: /模型配置/ }).click();
-  await expect(page.getByTestId("admin-tab-models")).toHaveAttribute(
+  await expect(page.getByRole("heading", { name: "用户管理", level: 1 })).toBeVisible();
+  await expect(page.getByTestId("admin-subtab-users")).toHaveAttribute(
     "aria-selected", "true",
   );
+  await expect(page.getByRole("button", { name: "概览" })).toHaveCount(0);
+  await expect(page.getByTestId("admin-user-search")).toBeVisible();
 });
 
 test("admin: plugins tab installs and toggles instance plugins", async ({ page }) => {
   await login(page);
-  await page.goto("/admin");
-  await page.getByTestId("admin-tab-plugins").click();
+  await page.goto("/admin?tab=plugins");
   await page.getByTestId("admin-plugin-examples").click();
   const row = page.getByTestId("admin-plugin-row").first();
   await expect(row).toBeVisible({ timeout: 15_000 });

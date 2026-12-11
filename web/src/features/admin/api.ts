@@ -3,7 +3,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   adminModels,
-  adminOverview,
   adminSecurity,
   adminStorage,
   invites,
@@ -23,19 +22,20 @@ export function useAdminUsers() {
   return useQuery({
     queryKey: adminKeys.users,
     queryFn: users.list,
-    refetchInterval: 5_000,
+    refetchInterval: 30_000,
   });
 }
 
-export function useRoles() {
-  return useQuery({ queryKey: adminKeys.roles, queryFn: roles.list });
+export function useRoles(enabled = true) {
+  return useQuery({ queryKey: adminKeys.roles, queryFn: roles.list, enabled });
 }
 
-export function useInvites() {
+export function useInvites(enabled = true) {
   return useQuery({
     queryKey: adminKeys.invites,
     queryFn: invites.list,
-    refetchInterval: 5_000,
+    refetchInterval: enabled ? 5_000 : false,
+    enabled,
   });
 }
 
@@ -56,11 +56,50 @@ export function useUpdateUser() {
   const invalidate = useInvalidate();
   return useMutation({
     mutationFn: (input: {
-      userId: string; displayName?: string; roles?: string[]; status?: string;
+      userId: string; displayName?: string; email?: string; avatar?: string;
+      roles?: string[]; status?: string; permissions?: string[];
+      maxAgents?: number; defaultAgentId?: string;
     }) => users.update(input.userId, {
-      displayName: input.displayName, roles: input.roles, status: input.status,
+      displayName: input.displayName,
+      email: input.email,
+      avatar: input.avatar,
+      roles: input.roles,
+      status: input.status,
+      permissions: input.permissions,
+      maxAgents: input.maxAgents,
+      defaultAgentId: input.defaultAgentId,
     }),
     onSuccess: invalidate,
+  });
+}
+
+export function useResetUserPassword() {
+  return useMutation({ mutationFn: users.resetPassword });
+}
+
+export function useCreateRole() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: roles.create,
+    onSuccess: () => void client.invalidateQueries({ queryKey: adminKeys.roles }),
+  });
+}
+
+export function useUpdateRole() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ roleId, ...body }: {
+      roleId: string; name?: string; description?: string; permissions?: string[];
+    }) => roles.update(roleId, body),
+    onSuccess: () => void client.invalidateQueries({ queryKey: adminKeys.roles }),
+  });
+}
+
+export function useDeleteRole() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: roles.remove,
+    onSuccess: () => void client.invalidateQueries({ queryKey: adminKeys.roles }),
   });
 }
 
@@ -94,10 +133,11 @@ export const adminOpsKeys = {
   dataJobs: ["admin-data-jobs"] as const,
 };
 
-export function useQuotas() {
+export function useQuotas(enabled = true) {
   return useQuery({
     queryKey: adminOpsKeys.quotas,
     queryFn: adminOps.quotas,
+    enabled,
   });
 }
 
@@ -195,7 +235,6 @@ export function useDataJobs() {
 }
 
 export const adminConfigKeys = {
-  overview: ["admin-overview"] as const,
   providers: ["admin-providers"] as const,
   storage: ["admin-storage"] as const,
   storageBackends: ["admin-storage-backends"] as const,
@@ -203,14 +242,6 @@ export const adminConfigKeys = {
   backupAuto: ["admin-backup-auto"] as const,
   security: ["admin-security"] as const,
 };
-
-export function useAdminOverview() {
-  return useQuery({
-    queryKey: adminConfigKeys.overview,
-    queryFn: adminOverview.get,
-    refetchInterval: 15_000,
-  });
-}
 
 export function useProviders() {
   return useQuery({

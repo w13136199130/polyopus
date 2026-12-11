@@ -203,6 +203,29 @@ def create_agent(
     name = name.strip()
     if not name:
         raise AppError("VALIDATION_FAILED", details={"name": "required"})
+    try:
+        owner = conn.execute(
+            "SELECT max_agents FROM users WHERE tenant_id = ? AND user_id = ? "
+            "AND deleted_at IS NULL",
+            (tenant_id, created_by),
+        ).fetchone()
+    except sqlite3.OperationalError:
+        # Legacy/partial schemas (pre-0065) have no limit column.
+        owner = None
+    if owner is not None and owner[0] is not None:
+        used = conn.execute(
+            "SELECT COUNT(*) FROM agents WHERE tenant_id = ? AND created_by = ? "
+            "AND deleted_at IS NULL",
+            (tenant_id, created_by),
+        ).fetchone()
+        if used is not None and int(used[0]) >= int(owner[0]):
+            raise AppError(
+                "CONFLICT",
+                details={
+                    "reason": "agent_limit_reached",
+                    "maxAgents": int(owner[0]),
+                },
+            )
     agent_id = "ag_" + secrets.token_hex(8)
     now = _now()
     binding = storage_service.validate_binding(

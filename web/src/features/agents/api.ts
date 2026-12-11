@@ -7,11 +7,12 @@ export const agentKeys = {
   list: ["agents"] as const,
 };
 
-export function useAgents() {
+export function useAgents(enabled = true) {
   return useQuery({
     queryKey: agentKeys.list,
     queryFn: () => agents.list(),
-    refetchInterval: 10_000,
+    refetchInterval: enabled ? 10_000 : false,
+    enabled,
   });
 }
 

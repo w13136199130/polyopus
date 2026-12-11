@@ -1,34 +1,32 @@
 /**
- * Admin console shell: 概览 / 用户 / 模型 / 存储 / 插件 / 安全 / 应用设置.
- * Header title, subtitle and primary actions follow the active tab; the tab
- * bodies own their sub-tabs and dialogs.
+ * Admin console shell. Each sidebar entry is a standalone page (Octop layout):
+ * there is no admin-level tab row and no overview page. `?tab=` still carries
+ * the deep link so sidebar entries, the command palette and bookmarks work.
+ * The 用户管理 page owns the 8 sub-tabs rendered under its header.
  */
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useNavigate, useSearchParams } from "react-router";
-import { Button, Tabs } from "@/components/ui";
+import { Button } from "@/components/ui";
 import { PageShell } from "@/layouts/PageShell";
 import { useCan } from "@/lib/auth/permissions";
 import { AdminAppTab } from "./AdminAppTab";
 import { AdminAuditTab } from "./AdminAuditTab";
 import { AdminModelsTab } from "./AdminModelsTab";
-import { AdminOverviewTab } from "./AdminOverviewTab";
 import { AdminPluginsTab } from "./AdminPluginsTab";
 import { AdminSecurityTab } from "./AdminSecurityTab";
 import { AdminStorageTab } from "./AdminStorageTab";
+import { AdminUserTabs, parseUserSub, type UserView } from "./AdminUserTabs";
 import { AdminUsersPage } from "./AdminUsersPage";
 import styles from "./AdminPage.module.css";
 
-type Tab = "overview" | "users" | "models" | "storage" | "plugins" | "security" | "app";
+type Tab = "users" | "models" | "storage" | "plugins" | "security" | "app";
 
 const META: Record<Tab, { title: string; subtitle: string }> = {
-  overview: {
-    title: "管理",
-    subtitle: "实例级配置、健康与审计。",
-  },
   users: {
     title: "用户管理",
-    subtitle: "管理内置账号、角色与配额；当前支持密码登录，OIDC / 飞书 / 企微 / 钉钉随 v1.1 接入。",
+    subtitle:
+      "管理内置账号、角色与用户分组；当前支持密码登录，OIDC / 飞书 / 企微 / 钉钉随 v1.1 接入。",
   },
   models: {
     title: "模型配置",
@@ -57,42 +55,48 @@ export function AdminPage() {
   const canAdmin = useCan("admin:write");
   const canUsers = useCan("user:read");
   const canAudit = useCan("audit:read");
-  const canInvite = useCan("invite:write");
-  const canWriteUsers = useCan("user:write");
+  const canUserWrite = useCan("user:write");
+  const canRoles = useCan("role:read");
+  const canQuota = useCan("usage:read");
 
   const [params, setParams] = useSearchParams();
 
-  const tabs: Array<[Tab, string, boolean]> = [
-    ["overview", "概览", canAdmin],
-    ["users", "用户", canUsers],
-    ["models", "模型", canAdmin],
-    ["storage", "存储", canAdmin],
-    ["plugins", "插件", canAdmin],
-    ["security", "安全", canAdmin || canAudit],
-    ["app", "应用设置", canAdmin],
+  const tabs: Array<[Tab, boolean]> = [
+    ["users", canUsers],
+    ["models", canAdmin],
+    ["storage", canAdmin],
+    ["plugins", canAdmin],
+    ["security", canAdmin || canAudit],
+    ["app", canAdmin],
   ];
-  const visible = tabs.filter(([, , allowed]) => allowed);
+  const visible = tabs.filter(([, allowed]) => allowed).map(([key]) => key);
   const requested = params.get("tab") as Tab | null;
-  const tab: Tab = visible.some(([key]) => key === requested)
-    ? (requested as Tab)
-    : (visible[0]?.[0] ?? "users");
-  // Tabs are URL-driven so admin nav entries and deep links survive reloads.
-  const setTab = (next: Tab) => {
-    setParams(
-      (prev) => {
-        const value = new URLSearchParams(prev);
-        value.set("tab", next);
-        return value;
-      },
-      { replace: true },
-    );
+  const tab: Tab = requested && visible.includes(requested)
+    ? requested
+    : (visible[0] ?? "users");
+  // Normalize bare /admin and legacy ?tab=overview to the users page.
+  useEffect(() => {
+    if (requested === tab) return;
+    const next = new URLSearchParams(params);
+    next.set("tab", tab);
+    setParams(next, { replace: true });
+  }, [params, requested, setParams, tab]);
+
+  const rawSub = parseUserSub(params.get("sub"));
+  const userSub: UserView = (
+    (rawSub === "roles" && !canRoles) || (rawSub === "quotas" && !canQuota)
+  ) ? "users" : rawSub;
+  const setUserSub = (next: UserView) => {
+    const value = new URLSearchParams(params);
+    if (next === "users") value.delete("sub");
+    else value.set("sub", next);
+    setParams(value, { replace: true });
   };
+
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  // Header actions open dialogs owned by the active tab.
-  const [createUserSignal, setCreateUserSignal] = useState(0);
-  const [inviteSignal, setInviteSignal] = useState(0);
+  // Header actions open dialogs owned by the active page.
   const [providerSignal, setProviderSignal] = useState(0);
   const [storageSignal, setStorageSignal] = useState(0);
   const [securityEditorSignal, setSecurityEditorSignal] = useState(0);
@@ -102,29 +106,7 @@ export function AdminPage() {
     : META[tab];
 
   let actions: ReactNode = null;
-  if (tab === "users") {
-    actions = (
-      <>
-        <Button
-          size="sm"
-          variant="outline"
-          data-testid="admin-invite-open"
-          disabled={!canInvite}
-          onClick={() => setInviteSignal((value) => value + 1)}
-        >
-          邀请用户
-        </Button>
-        <Button
-          size="sm"
-          data-testid="admin-new-user"
-          disabled={!canWriteUsers}
-          onClick={() => setCreateUserSignal((value) => value + 1)}
-        >
-          ＋ 新建用户
-        </Button>
-      </>
-    );
-  } else if (tab === "models" && (params.get("sub") ?? "chat") === "chat") {
+  if (tab === "models" && (params.get("sub") ?? "chat") === "chat") {
     actions = (
       <Button
         size="sm"
@@ -161,32 +143,25 @@ export function AdminPage() {
       title={meta.title}
       subtitle={meta.subtitle}
       actions={actions}
-      tabs={
-        <Tabs
-          ariaLabel="管理视图"
-          value={tab}
-          onChange={setTab}
-          items={visible.map(([key, label]) => ({
-            key,
-            label,
-            testId: `admin-tab-${key}`,
-          }))}
+      tabs={tab === "users" ? (
+        <AdminUserTabs
+          value={userSub}
+          onChange={setUserSub}
+          canRoles={canRoles}
         />
-      }
+      ) : undefined}
     >
       <div className={styles.page}>
         {notice ? <div className={styles.notice}>{notice}</div> : null}
         {error ? <div className={styles.error}>{error}</div> : null}
 
-        {tab === "overview" ? (
-          <AdminOverviewTab onOpenTab={(next) => setTab(next)} />
-        ) : null}
         {tab === "users" ? (
           <AdminUsersPage
+            sub={userSub}
+            onSubChange={setUserSub}
+            canWrite={canUserWrite}
             onNotice={setNotice}
             onError={setError}
-            createSignal={createUserSignal}
-            inviteSignal={inviteSignal}
           />
         ) : null}
         {tab === "models" ? (

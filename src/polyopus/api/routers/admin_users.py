@@ -6,7 +6,7 @@ from sqlite3 import Connection
 from typing import Literal
 
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel, Field
+from pydantic import AliasChoices, BaseModel, Field
 
 from polyopus.api.deps import get_db, require_permission
 from polyopus.domains.identity import admin
@@ -17,16 +17,43 @@ router = APIRouter(prefix="/users", tags=["users"])
 
 class CreateUserBody(BaseModel):
     username: str = Field(min_length=1, max_length=100)
-    display_name: str | None = Field(default=None, max_length=100)
+    display_name: str | None = Field(
+        default=None, max_length=100,
+        validation_alias=AliasChoices("displayName", "display_name"),
+    )
     email: str | None = Field(default=None, max_length=200)
+    avatar: str | None = Field(default=None, max_length=700_000)
     password: str = Field(min_length=8, max_length=200)
     roles: list[str] = Field(default_factory=lambda: ["member"])
+    permissions: list[str] | None = None
+    max_agents: int | None = Field(
+        default=None, ge=0,
+        validation_alias=AliasChoices("maxAgents", "max_agents"),
+    )
+    default_agent_id: str | None = Field(
+        default=None, max_length=128,
+        validation_alias=AliasChoices("defaultAgentId", "default_agent_id"),
+    )
 
 
 class UpdateUserBody(BaseModel):
-    display_name: str | None = Field(default=None, max_length=100)
+    display_name: str | None = Field(
+        default=None, max_length=100,
+        validation_alias=AliasChoices("displayName", "display_name"),
+    )
+    email: str | None = Field(default=None, max_length=200)
+    avatar: str | None = Field(default=None, max_length=700_000)
     status: Literal["active", "disabled"] | None = None
     roles: list[str] | None = None
+    permissions: list[str] | None = None
+    max_agents: int | None = Field(
+        default=None, ge=0,
+        validation_alias=AliasChoices("maxAgents", "max_agents"),
+    )
+    default_agent_id: str | None = Field(
+        default=None, max_length=128,
+        validation_alias=AliasChoices("defaultAgentId", "default_agent_id"),
+    )
 
 
 @router.get("")
@@ -46,7 +73,9 @@ def create_user(
     return admin.create_user(
         conn, tenant_id=user.tenant_id, username=body.username,
         display_name=body.display_name, email=body.email,
-        password=body.password, roles=body.roles, by=user.user_id,
+        avatar=body.avatar, password=body.password, roles=body.roles,
+        permissions=body.permissions, max_agents=body.max_agents,
+        default_agent_id=body.default_agent_id, by=user.user_id,
     )
 
 
@@ -59,8 +88,21 @@ def update_user(
 ) -> dict[str, object]:
     return admin.update_user(
         conn, tenant_id=actor.tenant_id, user_id=user_id,
-        display_name=body.display_name, status=body.status,
-        roles=body.roles, by=actor.user_id,
+        display_name=body.display_name, email=body.email, avatar=body.avatar,
+        status=body.status, roles=body.roles, permissions=body.permissions,
+        max_agents=body.max_agents, default_agent_id=body.default_agent_id,
+        by=actor.user_id,
+    )
+
+
+@router.post("/{user_id}/reset-password")
+def reset_user_password(
+    user_id: str,
+    actor: User = Depends(require_permission("user:write")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    return admin.reset_password(
+        conn, tenant_id=actor.tenant_id, user_id=user_id, by=actor.user_id,
     )
 
 

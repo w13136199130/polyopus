@@ -17,7 +17,9 @@ import secrets
 import sqlite3
 import time
 from dataclasses import replace
+from typing import Any, cast
 
+from polyopus.domains.audit import service as audit
 from polyopus.domains.identity.service import User
 from polyopus.platform.errors import AppError
 
@@ -47,12 +49,26 @@ BUILTIN: dict[str, tuple[str, ...]] = {
     "auditor": AUDITOR_PERMISSIONS,
 }
 
+# Every point a custom role may grant. `*` stays reserved for the builtin
+# admin role; the write points below are otherwise only reachable through it.
+_ALLOWED_CUSTOM_PERMISSIONS = frozenset(
+    set(MEMBER_PERMISSIONS) | set(AUDITOR_PERMISSIONS)
+    | {"admin:write", "user:write", "invite:write"},
+)
+ALL_PERMISSIONS: tuple[str, ...] = tuple(sorted(_ALLOWED_CUSTOM_PERMISSIONS))
+
 
 def role_id_for(tenant_id: str, name: str) -> str:
     return f"rl_{tenant_id}_{name}"
 
 
 def ensure_builtin_roles(conn: sqlite3.Connection, tenant_id: str) -> None:
+    """Materialize the builtin roles once per tenant.
+
+    Existing rows are left untouched: builtin role permissions are editable in
+    the admin console, so re-syncing them on every login would silently undo
+    an administrator's changes.
+    """
     now = int(time.time())
     for name, permissions in BUILTIN.items():
         row = conn.execute(
@@ -60,16 +76,6 @@ def ensure_builtin_roles(conn: sqlite3.Connection, tenant_id: str) -> None:
             (tenant_id, name),
         ).fetchone()
         if row is not None:
-            current = conn.execute(
-                "SELECT permissions_json FROM roles WHERE role_id = ?",
-                (str(row[0]),),
-            ).fetchone()
-            wanted = json.dumps(list(permissions))
-            if current is None or current[0] != wanted:
-                conn.execute(
-                    "UPDATE roles SET permissions_json = ?, updated_at = ?"
-                    " WHERE role_id = ?", (wanted, now, str(row[0])),
-                )
             continue
         conn.execute(
             """
@@ -116,12 +122,14 @@ def roles_for_user(conn: sqlite3.Connection, user: User) -> tuple[str, ...]:
     return tuple(str(row[0]) for row in rows)
 
 
-def permissions_for_user(conn: sqlite3.Connection, user: User) -> tuple[str, ...]:
+def _role_permission_union(
+    conn: sqlite3.Connection, *, tenant_id: str, user_id: str,
+) -> set[str]:
     rows = conn.execute(
         "SELECT r.permissions_json FROM roles r "
         "JOIN user_roles ur ON ur.role_id = r.role_id "
         "WHERE r.tenant_id = ? AND ur.user_id = ?",
-        (user.tenant_id, user.user_id),
+        (tenant_id, user_id),
     ).fetchall()
     permissions: set[str] = set()
     for row in rows:
@@ -129,7 +137,67 @@ def permissions_for_user(conn: sqlite3.Connection, user: User) -> tuple[str, ...
             permissions.update(str(p) for p in json.loads(row[0] or "[]"))
         except (ValueError, TypeError):
             continue
-    return tuple(sorted(permissions))
+    return permissions
+
+
+def permissions_for_user(conn: sqlite3.Connection, user: User) -> tuple[str, ...]:
+    union = _role_permission_union(
+        conn, tenant_id=user.tenant_id, user_id=user.user_id,
+    )
+    if "*" in union:
+        return ("*",)
+    row = conn.execute(
+        "SELECT permissions_json FROM users WHERE tenant_id = ? AND user_id = ?",
+        (user.tenant_id, user.user_id),
+    ).fetchone()
+    if row is not None and row[0] is not None:
+        try:
+            return tuple(sorted(str(p) for p in json.loads(row[0])))
+        except (ValueError, TypeError):
+            pass
+    return tuple(sorted(union))
+
+
+def set_permission_override(
+    conn: sqlite3.Connection, *, tenant_id: str, user_id: str,
+    permissions: list[str] | None,
+) -> None:
+    """Persist a per-user effective permission snapshot.
+
+    `None` clears the snapshot (the user inherits the role). A snapshot equal
+    to the current role union is also stored as NULL so role edits keep
+    applying; only genuinely customized sets are pinned.
+    """
+    row = conn.execute(
+        "SELECT 1 FROM user_roles ur JOIN roles r ON r.role_id = ur.role_id "
+        "WHERE r.tenant_id = ? AND ur.user_id = ? AND r.name = 'admin'",
+        (tenant_id, user_id),
+    ).fetchone()
+    if row is not None:
+        # Admin always has *; never pin a reduced set.
+        conn.execute(
+            "UPDATE users SET permissions_json = NULL WHERE user_id = ?",
+            (user_id,),
+        )
+        conn.commit()
+        return
+    if permissions is None:
+        conn.execute(
+            "UPDATE users SET permissions_json = NULL WHERE user_id = ?",
+            (user_id,),
+        )
+        conn.commit()
+        return
+    clean = _normalize_permissions(permissions)
+    union = _role_permission_union(
+        conn, tenant_id=tenant_id, user_id=user_id,
+    )
+    payload = None if set(clean) == union else json.dumps(sorted(set(clean)))
+    conn.execute(
+        "UPDATE users SET permissions_json = ? WHERE user_id = ?",
+        (payload, user_id),
+    )
+    conn.commit()
 
 
 def with_permissions(conn: sqlite3.Connection, user: User) -> User:
@@ -202,21 +270,222 @@ def set_roles(
     return tuple(sorted(role_names))
 
 
+def _role_audit(conn: sqlite3.Connection, *, action: str, tenant_id: str,
+                actor: str, role_id: str,
+                detail: dict[str, Any] | None = None) -> None:
+    audit.record(
+        conn, tenant_id=tenant_id, action=action, result="ok",
+        actor_id=actor, resource_type="role", resource_id=role_id,
+        detail=detail or {},
+    )
+
+
+_IMPLIED_READ: dict[str, str] = {
+    "chat:write": "chat:read",
+    "ticket:write": "ticket:read",
+    "attention:write": "attention:read",
+    "agent:write": "agent:read",
+    "team:write": "team:read",
+    "knowledge:write": "knowledge:read",
+    "connector:write": "connector:read",
+    "source:write": "source:read",
+    "cron:write": "cron:read",
+    "extension:write": "extension:read",
+    "memory:write": "memory:read",
+    "memory:export": "memory:read",
+    "user:write": "user:read",
+    "invite:write": "invite:read",
+}
+
+
+def _normalize_permissions(permissions: list[str]) -> list[str]:
+    unknown = sorted({name for name in permissions
+                      if name not in _ALLOWED_CUSTOM_PERMISSIONS})
+    if unknown:
+        raise AppError("VALIDATION_FAILED", details={"permissions": unknown})
+    expanded = list(dict.fromkeys(permissions))
+    # A write/action permission is unusable when its menu is hidden, so imply
+    # the matching read permission.
+    for name in list(expanded):
+        read = _IMPLIED_READ.get(name)
+        if read and read not in expanded:
+            expanded.append(read)
+    return expanded
+
+
+def role_view(row: sqlite3.Row, user_count: int = 0) -> dict[str, Any]:
+    try:
+        permissions = list(json.loads(row["permissions_json"] or "[]"))
+    except (ValueError, TypeError):
+        permissions = []
+    return {
+        "id": row["role_id"],
+        "name": row["name"],
+        "description": row["description"],
+        "builtin": bool(row["builtin"]),
+        "permissions": permissions,
+        "userCount": int(user_count),
+    }
+
+
+def role_member_count(conn: sqlite3.Connection, role_id: str) -> int:
+    row = conn.execute(
+        "SELECT COUNT(DISTINCT ur.user_id) FROM user_roles ur "
+        "JOIN users u ON u.user_id = ur.user_id "
+        "WHERE ur.role_id = ? AND u.deleted_at IS NULL",
+        (role_id,),
+    ).fetchone()
+    return int(row[0]) if row is not None else 0
+
+
+def _get_role(
+    conn: sqlite3.Connection, tenant_id: str, role_id: str,
+) -> sqlite3.Row:
+    row = conn.execute(
+        "SELECT * FROM roles WHERE tenant_id = ? AND role_id = ?",
+        (tenant_id, role_id),
+    ).fetchone()
+    if row is None:
+        raise AppError("NOT_FOUND", details={"roleId": role_id})
+    return cast(sqlite3.Row, row)
+
+
+def create_role(
+    conn: sqlite3.Connection, *, tenant_id: str, name: str,
+    description: str | None, permissions: list[str], by: str = "system",
+) -> dict[str, Any]:
+    ensure_builtin_roles(conn, tenant_id)
+    clean_name = name.strip()
+    if not clean_name:
+        raise AppError("VALIDATION_FAILED", details={"name": "required"})
+    clean_permissions = _normalize_permissions(permissions)
+    now = int(time.time())
+    role_id = new_role_id()
+    try:
+        conn.execute(
+            "INSERT INTO roles (role_id, tenant_id, name, description, builtin,"
+            " permissions_json, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, 0, ?, ?, ?)",
+            (role_id, tenant_id, clean_name, description or None,
+             json.dumps(clean_permissions), now, now),
+        )
+    except sqlite3.IntegrityError as exc:
+        conn.rollback()
+        raise AppError(
+            "CONFLICT", details={"reason": "role_name_taken"},
+        ) from exc
+    conn.commit()
+    _role_audit(conn, action="role.create", tenant_id=tenant_id, actor=by,
+                role_id=role_id,
+                detail={"name": clean_name, "permissions": clean_permissions})
+    return role_view(_get_role(conn, tenant_id, role_id))
+
+
+def update_role(
+    conn: sqlite3.Connection, *, tenant_id: str, role_id: str,
+    name: str | None = None, description: str | None = None,
+    permissions: list[str] | None = None, by: str = "system",
+) -> dict[str, Any]:
+    row = _get_role(conn, tenant_id, role_id)
+    builtin = bool(row["builtin"])
+    current_name = str(row["name"])
+    if builtin:
+        if name is not None and name.strip() != current_name:
+            raise AppError(
+                "CONFLICT", details={"reason": "builtin_role_name"},
+            )
+        if current_name == "admin" and permissions is not None:
+            raise AppError(
+                "CONFLICT", details={"reason": "admin_role_locked"},
+            )
+    clean_permissions = (
+        _normalize_permissions(permissions)
+        if permissions is not None and not (builtin and current_name == "admin")
+        else None
+    )
+    updates: list[str] = []
+    values: list[Any] = []
+    if name is not None and not builtin:
+        clean_name = name.strip()
+        if not clean_name:
+            raise AppError("VALIDATION_FAILED", details={"name": "required"})
+        updates.append("name = ?")
+        values.append(clean_name)
+    if description is not None:
+        updates.append("description = ?")
+        values.append(description.strip() or None)
+    if clean_permissions is not None:
+        updates.append("permissions_json = ?")
+        values.append(json.dumps(clean_permissions))
+    if not updates:
+        return role_view(row, role_member_count(conn, role_id))
+    updates.append("updated_at = ?")
+    values.append(int(time.time()))
+    values.append(role_id)
+    try:
+        conn.execute(
+            f"UPDATE roles SET {', '.join(updates)} WHERE role_id = ?",
+            tuple(values),
+        )
+    except sqlite3.IntegrityError as exc:
+        conn.rollback()
+        raise AppError(
+            "CONFLICT", details={"reason": "role_name_taken"},
+        ) from exc
+    conn.commit()
+    _role_audit(conn, action="role.update", tenant_id=tenant_id, actor=by,
+                role_id=role_id,
+                detail={
+                    "name": name, "description": description,
+                    "permissions": clean_permissions,
+                })
+    return role_view(
+        _get_role(conn, tenant_id, role_id), role_member_count(conn, role_id),
+    )
+
+
+def delete_role(
+    conn: sqlite3.Connection, *, tenant_id: str, role_id: str,
+    by: str = "system",
+) -> None:
+    row = _get_role(conn, tenant_id, role_id)
+    if bool(row["builtin"]):
+        raise AppError("CONFLICT", details={"reason": "builtin_role"})
+    members = role_member_count(conn, role_id)
+    if members:
+        raise AppError(
+            "CONFLICT",
+            details={"reason": "role_in_use", "userCount": members},
+        )
+    conn.execute("DELETE FROM user_roles WHERE role_id = ?", (role_id,))
+    conn.execute("DELETE FROM roles WHERE role_id = ?", (role_id,))
+    conn.commit()
+    _role_audit(conn, action="role.delete", tenant_id=tenant_id, actor=by,
+                role_id=role_id, detail={"name": str(row["name"])})
+
+
 def new_role_id() -> str:
     return "rl_" + secrets.token_hex(8)
 
 
 __all__ = [
+    "ALL_PERMISSIONS",
     "AUDITOR_PERMISSIONS",
     "BUILTIN",
     "MEMBER_PERMISSIONS",
+    "create_role",
+    "delete_role",
     "ensure_builtin_roles",
     "ensure_user_role",
     "has_permission",
     "new_role_id",
     "permissions_for_user",
     "role_id_for",
+    "role_member_count",
+    "role_view",
     "roles_for_user",
+    "set_permission_override",
     "set_roles",
+    "update_role",
     "with_permissions",
 ]

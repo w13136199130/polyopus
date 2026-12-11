@@ -82,6 +82,7 @@ def _user_payload(user: User) -> dict[str, object]:
         "permissions": list(user.permissions),
         "notificationPrefs": user.preferences.get("notifications", {}),
         "mbti": user.preferences.get("mbti"),
+        "defaultAgentId": user.default_agent_id,
     }
 
 
@@ -129,6 +130,11 @@ def login(
         ),
     )
     _require_mfa(conn, user, body.mfa_code)
+    conn.execute(
+        "UPDATE users SET last_login_at = ? WHERE user_id = ?",
+        (int(time.time()), user.user_id),
+    )
+    conn.commit()
     session_id, refresh = create_session(
         conn,
         user,

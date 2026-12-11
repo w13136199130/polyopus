@@ -25,6 +25,7 @@ class User:
     roles: tuple[str, ...] = ()
     permissions: tuple[str, ...] = ()
     preferences: dict[str, object] = field(default_factory=dict)
+    default_agent_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -42,6 +43,11 @@ def _row_to_user(row: sqlite3.Row) -> User:
         prefs = json.loads(str(row["preferences_json"] or "{}")) if "preferences_json" in keys else {}
     except (ValueError, TypeError):
         prefs = {}
+    default_agent_id = (
+        str(row["default_agent_id"])
+        if "default_agent_id" in keys and row["default_agent_id"]
+        else None
+    )
     return User(
         user_id=str(row["user_id"]),
         tenant_id=str(row["tenant_id"]),
@@ -49,6 +55,7 @@ def _row_to_user(row: sqlite3.Row) -> User:
         display_name=row["display_name"],
         is_owner=bool(row["is_owner"]),
         preferences=prefs if isinstance(prefs, dict) else {},
+        default_agent_id=default_agent_id,
     )
 
 

@@ -1,5 +1,5 @@
 {
-  "count": 267,
+  "count": 271,
   "ops": [
     {
       "method": "DELETE",
@@ -80,6 +80,10 @@
     {
       "method": "DELETE",
       "path": "/api/v1/plugins/{plugin_id}"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/roles/{role_id}"
     },
     {
       "method": "DELETE",
@@ -603,6 +607,10 @@
     },
     {
       "method": "PATCH",
+      "path": "/api/v1/roles/{role_id}"
+    },
+    {
+      "method": "PATCH",
       "path": "/api/v1/skill-packs/{pack_id}"
     },
     {
@@ -895,6 +903,10 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/roles"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/skill-market/{entry_id}/install"
     },
     {
@@ -1000,6 +1012,10 @@
     {
       "method": "POST",
       "path": "/api/v1/users"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/users/{user_id}/reset-password"
     },
     {
       "method": "POST",

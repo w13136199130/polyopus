@@ -19,6 +19,7 @@ import {
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { Button, Dialog, Drawer, ErrorState, PageLoading, StreamConnectingIndicator } from "@/components/ui";
 import { useCan } from "@/lib/auth/permissions";
+import { useSession } from "@/lib/auth/session";
 import { useAgents } from "@/features/agents/api";
 import { useSubagents } from "@/features/subagents/api";
 import { useAdminSettings } from "@/features/settings/api";
@@ -180,12 +181,12 @@ function readTab(): DockTab {
 }
 
 export function ChatPage() {
+  const { user } = useSession();
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const { threadId: pathThreadId } = useParams();
   const createTicket = useCreateTicket();
   const threadId = params.get("threadId") ?? pathThreadId ?? null;
-  const draftAgent = params.get("agent") ?? "";
 
   const threadsQuery = useThreads();
   const activeMode = threadsQuery.data?.items.find(
@@ -193,6 +194,14 @@ export function ChatPage() {
   )?.settings?.mode;
   const mode: "act" | "ask" | "plan" = activeMode ?? "act";
   const agentsQuery = useAgents();
+  const defaultAgentId = useMemo(() => {
+    const candidate = user?.defaultAgentId;
+    if (!candidate) return "";
+    return (agentsQuery.data?.items ?? []).some(
+      (agent) => agent.agentId === candidate && agent.status === "published",
+    ) ? candidate : "";
+  }, [agentsQuery.data, user?.defaultAgentId]);
+  const draftAgent = params.get("agent") ?? (threadId ? "" : defaultAgentId);
   const teamsQuery = useTeams();
   const createThread = useCreateThread();
   const updateThread = useUpdateThread();
@@ -546,7 +555,7 @@ export function ChatPage() {
   }
 
   function handleCreate(agentId: string | null) {
-    const target = agentId ?? (draftAgent || null);
+    const target = agentId ?? (draftAgent || defaultAgentId || null);
     // A conversation with no messages is still a draft: 新建 keeps it instead
     // of piling up empty "新对话" rows. Once anything was sent, 新建 makes a
     // fresh one.

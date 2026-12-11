@@ -15,7 +15,6 @@ async function login(page: import("@playwright/test").Page) {
 test("admin: create user, change role, delete", async ({ page }) => {
   await login(page);
   await page.goto("/admin");
-  await page.getByTestId("admin-tab-users").click();
 
   const name = `e2e-user-${Date.now()}`;
   await page.getByTestId("admin-new-user").click();
@@ -23,6 +22,7 @@ test("admin: create user, change role, delete", async ({ page }) => {
   await dialog.getByTestId("admin-new-username").fill(name);
   await dialog.getByTestId("admin-new-email").fill(`${name}@example.com`);
   await dialog.getByTestId("admin-new-password").fill("e2e-password");
+  await dialog.getByTestId("admin-new-password-confirm").fill("e2e-password");
   await dialog.getByTestId("admin-create-user").click();
   await expect(dialog).toHaveCount(0);
 
@@ -32,7 +32,7 @@ test("admin: create user, change role, delete", async ({ page }) => {
   await expect(row).toContainText(`${name}@example.com`);
 
   await row.getByTestId("admin-edit-user").click();
-  const edit = page.getByRole("dialog", { name: "编辑用户" });
+  const edit = page.getByRole("dialog", { name: /编辑用户/ });
   await edit.getByTestId("admin-edit-role").selectOption("auditor");
   await edit.getByTestId("admin-save-user").click();
   await expect(row).toContainText("只读审计");
@@ -42,10 +42,76 @@ test("admin: create user, change role, delete", async ({ page }) => {
   await expect(row).toHaveCount(0);
 });
 
+test("admin: reset password shows a one-time temporary password", async ({ page }) => {
+  await login(page);
+  const name = `reset-user-${Date.now()}`;
+  const created = await page.request.post("/api/v1/users", {
+    data: { username: name, password: "reset-pass-1", roles: ["member"] },
+  });
+  expect(created.ok()).toBe(true);
+
+  await page.goto("/admin");
+  await page.getByTestId("admin-user-search").fill(name);
+  const row = page.getByTestId("admin-user-row").filter({ hasText: name });
+  await expect(row).toBeVisible();
+  await row.getByTestId("admin-reset-password").click();
+  const dialog = page.getByRole("dialog", { name: new RegExp(`重置 ${name}`) });
+  await dialog.getByTestId("admin-reset-password-submit").click();
+  await expect(dialog.getByTestId("admin-reset-password-result")).toBeVisible();
+  await expect(dialog.getByTestId("admin-reset-password-result")).not.toHaveText("");
+});
+
+test("admin: create, edit and delete a custom role", async ({ page }) => {
+  await login(page);
+  await page.goto("/admin?tab=users&sub=roles");
+
+  const name = `客服-${Date.now()}`;
+  await page.getByTestId("admin-role-new").click();
+  const dialog = page.getByRole("dialog", { name: "新建角色" });
+  await dialog.getByTestId("admin-role-name").fill(name);
+  await dialog.getByTestId("admin-role-group-对话").locator("summary").click();
+  await dialog.getByTestId("admin-role-perm-chat:read").click();
+  await dialog.getByTestId("admin-role-group-任务").locator("summary").click();
+  await dialog.getByTestId("admin-role-perm-ticket:read").click();
+  await dialog.getByTestId("admin-role-save").click();
+  await expect(page.getByText(`已创建角色「${name}」`)).toBeVisible();
+
+  const row = page.getByTestId("admin-role-card").filter({ hasText: name });
+  await expect(row).toBeVisible();
+  await expect(row).toContainText("2 项");
+  await row.getByTestId("admin-role-edit").click();
+  const edit = page.getByRole("dialog", { name: new RegExp(`编辑角色 ${name}`) });
+  await edit.getByTestId("admin-role-group-Token 统计").locator("summary").click();
+  await edit.getByTestId("admin-role-perm-usage:read").click();
+  await edit.getByTestId("admin-role-save").click();
+  await expect(row).toContainText("3 项");
+
+  await row.getByTestId("admin-role-delete").click();
+  await page.getByTestId("admin-role-delete-confirm").click();
+  await expect(row).toHaveCount(0);
+});
+
+test("admin: builtin roles can be opened and edited, but not deleted", async ({ page }) => {
+  await login(page);
+  await page.goto("/admin?tab=users&sub=roles");
+
+  const member = page.getByTestId("admin-role-card").filter({ hasText: "成员" });
+  await member.getByTestId("admin-role-edit").click();
+  const dialog = page.getByRole("dialog", { name: /编辑角色/ });
+  await expect(dialog.getByTestId("admin-role-name")).toHaveAttribute("readonly", "");
+  await dialog.getByTestId("admin-role-description").fill("普通成员（已调整）");
+  await dialog.getByTestId("admin-role-save").click();
+  await expect(page.getByText(/已保存角色/)).toBeVisible();
+  await expect(member.getByTestId("admin-role-delete")).toBeDisabled();
+
+  const admin = page.getByTestId("admin-role-card").filter({ hasText: "管理员" });
+  await admin.getByTestId("admin-role-edit").click();
+  await expect(page.getByText(/不能单独调整/)).toBeVisible();
+});
+
 test("admin: create and revoke an invite", async ({ page }) => {
   await login(page);
   await page.goto("/admin");
-  await page.getByTestId("admin-tab-users").click();
 
   const email = `e2e-${Date.now()}@example.com`;
   await page.getByTestId("admin-invite-open").click();
@@ -60,14 +126,13 @@ test("admin: create and revoke an invite", async ({ page }) => {
   await expect(row).toContainText("revoked");
 });
 
-/** P2-7: quotas (users sub-tab), audit (security sub-tab), backup (app). */
+/** P2-7: quotas (users toolbar entry), audit (security sub-tab), backup (app). */
 test("admin: quota create/edit, audit filter, backup create", async ({ page }) => {
   await login(page);
   await page.goto("/admin");
-  await page.getByTestId("admin-tab-users").click();
 
   // quotas: create a user quota, then edit its limit inline
-  await page.getByTestId("admin-subtab-quotas").click();
+  await page.getByTestId("admin-quotas-open").click();
   await page.getByTestId("quota-scope-id").fill("us_console_e2e");
   await page.getByTestId("quota-limit").fill("5");
   await page.getByTestId("quota-create").click();
@@ -80,7 +145,7 @@ test("admin: quota create/edit, audit filter, backup create", async ({ page }) =
   await expect(quotaRow).toContainText("不限");
 
   // audit: filter by user.create from earlier admin actions
-  await page.getByTestId("admin-tab-security").click();
+  await page.goto("/admin?tab=security");
   await page.getByTestId("admin-subtab-audit").click();
   await page.getByTestId("audit-action").fill("user.create");
   await page.keyboard.press("Enter");
@@ -90,7 +155,7 @@ test("admin: quota create/edit, audit filter, backup create", async ({ page }) =
   await expect(page.getByTestId("audit-row").first()).toContainText("user.create");
 
   // backup: create -> ready in 应用设置 / 备份与恢复
-  await page.getByTestId("admin-tab-app").click();
+  await page.goto("/admin?tab=app");
   await page.getByTestId("admin-subtab-backup").click();
   await page.getByTestId("backup-create").click();
   const backupRow = page.getByTestId("backup-row").first();
@@ -103,7 +168,6 @@ test("admin: quota create/edit, audit filter, backup create", async ({ page }) =
 test("admin: bulk disable and CSV dry-run preview", async ({ page }) => {
   await login(page);
   await page.goto("/admin");
-  await page.getByTestId("admin-tab-users").click();
 
   // create two throwaway users
   const stamp = Date.now();
@@ -114,7 +178,6 @@ test("admin: bulk disable and CSV dry-run preview", async ({ page }) => {
     expect(created.ok()).toBe(true);
   }
   await page.reload();
-  await page.getByTestId("admin-tab-users").click();
 
   // select ONLY the throwaway users — disabling the session owner would
   // revoke our own session (correct behavior, but it ends the test)

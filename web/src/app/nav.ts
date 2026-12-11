@@ -34,7 +34,7 @@ export const NAV_GROUPS: ReadonlyArray<{ key: NavGroup; label: string }> = [
 ];
 
 const tabOf = (search: string) =>
-  new URLSearchParams(search).get("tab") ?? "overview";
+  new URLSearchParams(search).get("tab") ?? "users";
 const bucketOf = (search: string) => new URLSearchParams(search).get("bucket");
 
 const under = (pathname: string, base: string) =>

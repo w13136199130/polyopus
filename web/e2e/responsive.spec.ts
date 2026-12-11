@@ -19,7 +19,7 @@ const PAGES: Array<[string, string]> = [
   ["/usage", "Token 统计"],
   ["/skills", "技能包"],
   ["/workspace?scope=user", "工作区"],
-  ["/admin", "管理"],
+  ["/admin", "用户管理"],
   ["/settings", "个人设置"],
 ];
 

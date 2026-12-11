@@ -23,6 +23,7 @@ export interface SessionUser {
   mfaEnabled?: boolean;
   notificationPrefs?: Record<string, boolean>;
   mbti?: string | null;
+  defaultAgentId?: string | null;
 }
 
 export interface Personality {
@@ -621,6 +622,14 @@ export interface AdminUserRow {
   isOwner: boolean;
   roles: string[];
   role: string;
+  avatarEmoji: string | null;
+  avatarDataUrl: string | null;
+  permissionsOverride: string[] | null;
+  maxAgents: number | null;
+  defaultAgentId: string | null;
+  hasPassword: boolean;
+  mfaEnabled: boolean;
+  agentCount: number;
   createdAt: number;
   lastLoginAt: number | null;
 }
@@ -650,6 +659,13 @@ export interface RoleRow {
   description: string | null;
   builtin: boolean;
   permissions: string[];
+  userCount: number;
+}
+
+export interface RoleListResponse {
+  items: RoleRow[];
+  /** Permission points a custom role may grant. */
+  catalog: string[];
 }
 
 export interface NotificationRow {

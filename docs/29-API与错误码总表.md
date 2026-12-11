@@ -338,7 +338,7 @@
 | GET | `/me/tenants` | 我的租户 | session |
 | GET | `/users` | 用户列表 | `user:read` |
 | POST | `/users` | 创建用户 | `user:write` |
-| PATCH | `/users/{userId}` | 修改角色/状态/昵称 | `user:write` |
+| PATCH | `/users/{userId}` | 修改角色/状态/昵称/邮箱/头像/权限快照/专家数上限/默认专家 | `user:write` |
 | DELETE | `/users/{userId}` | 删除（不可删自己） | `user:write` |
 | POST | `/users/{userId}/reset-password` | 重置并返回临时密码 | `user:write` |
 | POST | `/users/batch` | 批量启停/删除 | `user:write` |

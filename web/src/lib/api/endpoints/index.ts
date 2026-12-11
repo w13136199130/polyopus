@@ -514,17 +514,26 @@ export const usage = {
 export const users = {
   list: op("GET", "/users", () => apiFetch<AdminUserListResponse>("/users")),
   create: op("POST", "/users", (body: {
-    username: string; displayName?: string; email?: string;
-    password: string; roles: string[];
+    username: string; displayName?: string; email?: string; avatar?: string;
+    password: string; roles: string[]; permissions?: string[];
+    maxAgents?: number; defaultAgentId?: string;
   }) => apiFetch<AdminUserRow>("/users", {
     method: "POST", body: JSON.stringify(body),
   })),
   update: op("PATCH", "/users/{user_id}", (
     userId: string,
-    body: { displayName?: string; status?: string; roles?: string[] },
+    body: {
+      displayName?: string; email?: string; avatar?: string;
+      status?: string; roles?: string[]; permissions?: string[];
+      maxAgents?: number; defaultAgentId?: string;
+    },
   ) => apiFetch<AdminUserRow>(`/users/${encodeURIComponent(userId)}`, {
     method: "PATCH", body: JSON.stringify(body),
   })),
+  resetPassword: op("POST", "/users/{user_id}/reset-password", (userId: string) =>
+    apiFetch<{ userId: string; temporaryPassword: string }>(
+      `/users/${encodeURIComponent(userId)}/reset-password`, { method: "POST" },
+    )),
   remove: op("DELETE", "/users/{user_id}", (userId: string) =>
     apiFetch<{ userId: string; deleted: boolean }>(
       `/users/${encodeURIComponent(userId)}`, { method: "DELETE" },
@@ -533,7 +542,22 @@ export const users = {
 
 export const roles = {
   list: op("GET", "/roles", () =>
-    apiFetch<{ items: RoleRow[] }>("/roles")),
+    apiFetch<{ items: RoleRow[]; catalog: string[] }>("/roles")),
+  create: op("POST", "/roles", (body: {
+    name: string; description?: string; permissions: string[];
+  }) => apiFetch<RoleRow>("/roles", {
+    method: "POST", body: JSON.stringify(body),
+  })),
+  update: op("PATCH", "/roles/{role_id}", (
+    roleId: string,
+    body: { name?: string; description?: string; permissions?: string[] },
+  ) => apiFetch<RoleRow>(`/roles/${encodeURIComponent(roleId)}`, {
+    method: "PATCH", body: JSON.stringify(body),
+  })),
+  remove: op("DELETE", "/roles/{role_id}", (roleId: string) =>
+    apiFetch<{ roleId: string; deleted: boolean }>(
+      `/roles/${encodeURIComponent(roleId)}`, { method: "DELETE" },
+    )),
 };
 
 export const invites = {

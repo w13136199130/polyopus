@@ -58,7 +58,9 @@ describe("navigation model (four groups / 21 entries)", () => {
     const users = NAV_ITEMS.find((item) => item.label === "用户管理")!;
     expect(isNavActive(models, "/admin", "?tab=models")).toBe(true);
     expect(isNavActive(users, "/admin", "?tab=models")).toBe(false);
-    expect(isNavActive(users, "/admin", "")).toBe(false);
+    // Bare /admin lands on 用户管理 (the overview page is gone).
+    expect(isNavActive(users, "/admin", "")).toBe(true);
+    expect(isNavActive(users, "/admin", "?tab=overview")).toBe(false);
   });
 
   it("marks only the v1.1 pages as planning placeholders", () => {
