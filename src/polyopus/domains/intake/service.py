@@ -395,16 +395,28 @@ def open_ticket(
     from polyopus.domains.policy import service as policy
 
     policy_version = policy.active_version_or_bootstrap(conn, tenant)
+    actor_id = str(trigger["actor_id"])
+    actor_kind = str(trigger["actor_kind"] or "")
+    owner_id = None
+    if actor_kind == "user":
+        known = conn.execute(
+            "SELECT 1 FROM users WHERE tenant_id = ? AND user_id = ? "
+            "AND deleted_at IS NULL",
+            (tenant, actor_id),
+        ).fetchone()
+        if known is not None:
+            owner_id = actor_id
     conn.execute(
         """
         INSERT INTO tickets
           (tenant_id, ticket_id, title, state, bucket, source_id, trigger_id,
-           actor_json, strength, policy_version, scope_json, budget_json,
-           created_at, updated_at)
-        VALUES (?, ?, ?, 'open', 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           actor_json, owner_id, strength, policy_version, scope_json,
+           budget_json, created_at, updated_at)
+        VALUES (?, ?, ?, 'open', 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (tenant, ticket_id, title, cfg.source_id, trigger_id,
-         json.dumps({"id": str(trigger["actor_id"]), "kind": str(trigger["actor_kind"])}),
+         json.dumps({"id": actor_id, "kind": actor_kind}),
+         owner_id,
          strength,
          policy_version,
          json.dumps(scope),

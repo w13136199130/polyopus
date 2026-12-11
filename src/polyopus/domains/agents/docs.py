@@ -84,12 +84,15 @@ def _user_doc(user: User) -> dict[str, Any]:
     )
 
 
-def _memory_doc(conn: sqlite3.Connection, tenant_id: str) -> dict[str, Any]:
+def _memory_doc(
+    conn: sqlite3.Connection, tenant_id: str, owner_id: str,
+) -> dict[str, Any]:
     items: list[dict[str, Any]] = []
     cursor: str | None = None
     while len(items) < 500:
         page, cursor = memory_service.list_atoms(
-            conn, tenant_id, status="active", cursor=cursor, limit=100,
+            conn, tenant_id, owner_id=owner_id, status="active",
+            cursor=cursor, limit=100,
         )
         items.extend(page)
         if not cursor:
@@ -138,7 +141,7 @@ def build_docs(
             workspace_root=workspace_root,
         ))
     docs.append(_user_doc(user))
-    docs.append(_memory_doc(conn, user.tenant_id))
+    docs.append(_memory_doc(conn, user.tenant_id, user.user_id))
     docs.append(_unavailable(
         "BOOTSTRAP.md", "初始化说明",
         "工作区初始化流程随 v1.1 提供。",

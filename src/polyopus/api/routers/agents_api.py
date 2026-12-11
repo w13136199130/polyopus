@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from sqlite3 import Connection
-from typing import Any
+from sqlite3 import Connection, Row
+from typing import Any, cast
 
 from fastapi import APIRouter, Depends, Query, Request
 from pydantic import AliasChoices, BaseModel, Field
@@ -24,6 +24,46 @@ from polyopus.platform.errors import AppError
 from polyopus.platform.events.store import EventStore
 
 router = APIRouter(prefix="/agents", tags=["agents"])
+
+
+def _agent_row(
+    conn: Connection, user: User, agent_id: str, *, write: bool,
+) -> Row:
+    row = conn.execute(
+        "SELECT created_by, visibility FROM agents WHERE tenant_id = ? "
+        "AND agent_id = ? AND deleted_at IS NULL",
+        (user.tenant_id, agent_id),
+    ).fetchone()
+    if row is None:
+        raise AppError("NOT_FOUND", details={"agentId": agent_id})
+    owner = str(row["created_by"] or "")
+    visibility = str(row["visibility"] or "private")
+    if write:
+        allowed = owner == user.user_id
+    else:
+        allowed = owner == user.user_id or visibility == "all"
+    if not allowed:
+        # Hide existence from users who cannot see the expert.
+        raise AppError("NOT_FOUND", details={"agentId": agent_id})
+    return cast(Row, row)
+
+
+def readable_agent(
+    agent_id: str,
+    user: User = Depends(require_permission("agent:read")),
+    conn: Connection = Depends(get_db),
+) -> User:
+    _agent_row(conn, user, agent_id, write=False)
+    return user
+
+
+def writable_agent(
+    agent_id: str,
+    user: User = Depends(require_permission("agent:write")),
+    conn: Connection = Depends(get_db),
+) -> User:
+    _agent_row(conn, user, agent_id, write=True)
+    return user
 
 
 class AgentCreateBody(BaseModel):
@@ -121,7 +161,8 @@ def list_agents(
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     items = service.list_agents(
-        conn, tenant_id=user.tenant_id, status=status, q=q, limit=limit
+        conn, tenant_id=user.tenant_id, status=status, q=q, limit=limit,
+        viewer_id=user.user_id,
     )
     return {
         "items": [
@@ -153,7 +194,7 @@ def export_agent_bundle(
     agent_id: str,
     request: Request,
     version_id: str | None = Query(default=None, alias="versionId"),
-    user: User = Depends(require_permission("agent:read")),
+    user: User = Depends(readable_agent),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     return agent_bundle.export_bundle(
@@ -181,7 +222,7 @@ def import_agent_bundle(
 def get_agent(
     agent_id: str,
     request: Request,
-    user: User = Depends(require_permission("agent:read")),
+    user: User = Depends(readable_agent),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     return _decorate_storage(
@@ -208,7 +249,7 @@ def get_agent_effective(
     request: Request,
     thread_id: str | None = Query(default=None, alias="threadId"),
     version_id: str | None = Query(default=None, alias="versionId"),
-    user: User = Depends(require_permission("agent:read")),
+    user: User = Depends(readable_agent),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     settings, pinned = _thread_overrides(conn, user, thread_id)
@@ -232,7 +273,7 @@ def explain_agent_capability(
     item: str | None = Query(default=None),
     thread_id: str | None = Query(default=None, alias="threadId"),
     version_id: str | None = Query(default=None, alias="versionId"),
-    user: User = Depends(require_permission("agent:read")),
+    user: User = Depends(readable_agent),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     settings, pinned = _thread_overrides(conn, user, thread_id)
@@ -254,7 +295,7 @@ def explain_agent_capability(
 def get_publish_diff(
     agent_id: str,
     request: Request,
-    user: User = Depends(require_permission("agent:read")),
+    user: User = Depends(readable_agent),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     return service.publish_diff(
@@ -270,7 +311,7 @@ def update_agent(
     agent_id: str,
     body: AgentPatchBody,
     request: Request,
-    user: User = Depends(require_permission("agent:write")),
+    user: User = Depends(writable_agent),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     return _decorate_storage(service.update_agent(
@@ -289,7 +330,7 @@ def update_agent(
 def delete_agent(
     agent_id: str,
     request: Request,
-    user: User = Depends(require_permission("agent:write")),
+    user: User = Depends(writable_agent),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     service.delete_agent(
@@ -303,7 +344,7 @@ def delete_agent(
 @router.get("/{agent_id}/channels")
 def list_agent_channels(
     agent_id: str,
-    user: User = Depends(require_permission("agent:read")),
+    user: User = Depends(readable_agent),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     service.get_agent(conn, tenant_id=user.tenant_id, agent_id=agent_id)
@@ -318,7 +359,7 @@ def list_agent_channels(
 def set_agent_channels(
     agent_id: str,
     body: AgentChannelsBody,
-    user: User = Depends(require_permission("agent:write")),
+    user: User = Depends(writable_agent),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     service.get_agent(conn, tenant_id=user.tenant_id, agent_id=agent_id)
@@ -334,7 +375,7 @@ def set_agent_channels(
 def publish_agent(
     agent_id: str,
     request: Request,
-    user: User = Depends(require_permission("agent:write")),
+    user: User = Depends(writable_agent),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     return service.publish_agent(
@@ -347,7 +388,7 @@ def publish_agent(
 def test_agent(
     agent_id: str,
     body: AgentTestBody,
-    user: User = Depends(require_permission("agent:write")),
+    user: User = Depends(writable_agent),
     conn: Connection = Depends(get_db),
     store: EventStore = Depends(get_store),
 ) -> dict[str, object]:
@@ -372,9 +413,10 @@ def copy_agent_config(
     agent_id: str,
     body: AgentConfigCopyBody,
     request: Request,
-    user: User = Depends(require_permission("agent:write")),
+    user: User = Depends(writable_agent),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
+    _agent_row(conn, user, body.source_agent_id, write=False)
     return config_transfer.copy_config(
         conn,
         tenant_id=user.tenant_id,
@@ -392,7 +434,7 @@ def reset_agent_config(
     agent_id: str,
     body: AgentConfigResetBody,
     request: Request,
-    user: User = Depends(require_permission("agent:write")),
+    user: User = Depends(writable_agent),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     return config_transfer.reset_module(
@@ -444,7 +486,7 @@ class AgentRollbackBody(BaseModel):
 def list_agent_files(
     agent_id: str,
     request: Request,
-    user: User = Depends(require_permission("agent:read")),
+    user: User = Depends(readable_agent),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     return {"agentId": agent_id, "items": files_service.list_files(
@@ -458,7 +500,7 @@ def get_agent_file(
     agent_id: str,
     name: str,
     request: Request,
-    user: User = Depends(require_permission("agent:read")),
+    user: User = Depends(readable_agent),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     return files_service.get_file(
@@ -473,7 +515,7 @@ def put_agent_file(
     name: str,
     body: AgentFileWriteBody,
     request: Request,
-    user: User = Depends(require_permission("agent:write")),
+    user: User = Depends(writable_agent),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     return files_service.put_file(
@@ -488,7 +530,7 @@ def delete_agent_file(
     agent_id: str,
     name: str,
     request: Request,
-    user: User = Depends(require_permission("agent:write")),
+    user: User = Depends(writable_agent),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     files_service.delete_file(
@@ -505,7 +547,7 @@ def rename_agent_file(
     name: str,
     body: AgentFileRenameBody,
     request: Request,
-    user: User = Depends(require_permission("agent:write")),
+    user: User = Depends(writable_agent),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     return files_service.rename_file(
@@ -519,7 +561,7 @@ def rename_agent_file(
 def list_agent_skills(
     agent_id: str,
     request: Request,
-    user: User = Depends(require_permission("agent:read")),
+    user: User = Depends(readable_agent),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     return {"items": skills_service.agent_bindings(
@@ -533,7 +575,7 @@ def set_agent_skills(
     agent_id: str,
     body: AgentBindingsBody,
     request: Request,
-    user: User = Depends(require_permission("agent:write")),
+    user: User = Depends(writable_agent),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     if body.items:
@@ -552,7 +594,7 @@ def set_agent_skills(
 @router.get("/{agent_id}/versions")
 def list_agent_versions(
     agent_id: str,
-    user: User = Depends(require_permission("agent:read")),
+    user: User = Depends(readable_agent),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     return {"items": files_service.list_versions(
@@ -564,7 +606,7 @@ def list_agent_versions(
 def get_agent_version(
     agent_id: str,
     version: int,
-    user: User = Depends(require_permission("agent:read")),
+    user: User = Depends(readable_agent),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     return files_service.get_version(
@@ -577,7 +619,7 @@ def rollback_agent(
     agent_id: str,
     body: AgentRollbackBody,
     request: Request,
-    user: User = Depends(require_permission("agent:write")),
+    user: User = Depends(writable_agent),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     return files_service.rollback_agent(

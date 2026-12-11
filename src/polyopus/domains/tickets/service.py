@@ -1161,12 +1161,13 @@ def create_manual(
         """
         INSERT INTO tickets
           (tenant_id, ticket_id, title, state, bucket, priority,
-           actor_json, strength, policy_version, scope_json,
+           actor_json, owner_id, strength, policy_version, scope_json,
            created_at, updated_at)
-        VALUES (?, ?, ?, 'open', 'queued', ?, ?, 'explicit', ?, ?, ?, ?)
+        VALUES (?, ?, ?, 'open', 'queued', ?, ?, ?, 'explicit', ?, ?, ?, ?)
         """,
         (tenant, ticket_id, title, priority,
          json.dumps({"id": created_by, "kind": "user"}),
+         created_by,
          policy_version, json.dumps(scope), now, now),
     )
     conn.execute(

@@ -531,12 +531,20 @@ def mark_read(
 
 def mark_all_read(
     conn: sqlite3.Connection, *, tenant_id: str, now: int | None = None,
+    attention_ids: list[str] | None = None,
 ) -> int:
-    cursor = conn.execute(
+    sql = (
         "UPDATE attentions SET read_at = ? WHERE tenant_id = ? "
-        "AND status = 'pending' AND read_at IS NULL",
-        (now or int(time.time()), tenant_id),
+        "AND status = 'pending' AND read_at IS NULL"
     )
+    params: list[object] = [now or int(time.time()), tenant_id]
+    if attention_ids is not None:
+        if not attention_ids:
+            return 0
+        placeholders = ",".join("?" for _ in attention_ids)
+        sql += f" AND attention_id IN ({placeholders})"
+        params.extend(attention_ids)
+    cursor = conn.execute(sql, params)
     conn.commit()
     return int(cursor.rowcount or 0)
 

@@ -147,6 +147,85 @@ def _resolve_and_resume(
     return actual, status
 
 
+def _is_admin(user: User) -> bool:
+    return "*" in user.permissions
+
+
+_ACCESS_SQL = """
+SELECT a.attention_id,
+       (SELECT tk.owner_id FROM tickets tk
+         WHERE tk.tenant_id = a.tenant_id AND tk.ticket_id = a.ticket_id
+         LIMIT 1) AS ticket_owner,
+       (SELECT tk.assignee_id FROM tickets tk
+         WHERE tk.tenant_id = a.tenant_id AND tk.ticket_id = a.ticket_id
+         LIMIT 1) AS ticket_assignee,
+       (SELECT th.owner_id FROM turns t
+          JOIN threads th ON th.thread_id = t.thread_id
+         WHERE t.tenant_id = a.tenant_id AND t.turn_id = a.turn_id
+         LIMIT 1) AS turn_owner
+FROM attentions a
+WHERE a.tenant_id = ? AND a.attention_id = ?
+"""
+
+
+def _attention_access(
+    conn: Connection, user: User, attention_id: str,
+) -> sqlite3.Row:
+    row = conn.execute(
+        _ACCESS_SQL, (user.tenant_id, attention_id),
+    ).fetchone()
+    if row is None:
+        raise AppError(
+            "ATTENTION_NOT_FOUND", details={"attentionId": attention_id},
+        )
+    if _is_admin(user):
+        return cast(sqlite3.Row, row)
+    owners = {
+        str(row["ticket_owner"] or ""),
+        str(row["ticket_assignee"] or ""),
+        str(row["turn_owner"] or ""),
+    }
+    if user.user_id not in owners:
+        raise AppError(
+            "ATTENTION_NOT_FOUND", details={"attentionId": attention_id},
+        )
+    return cast(sqlite3.Row, row)
+
+
+def _visible_sql(
+    *, include_snoozed: int, read_only: bool = False,
+) -> tuple[str, list[object]]:
+    sql = (
+        "SELECT a.* FROM attentions a "
+        "WHERE a.tenant_id = ? AND a.status = 'pending'"
+    )
+    params: list[object] = []
+    if read_only:
+        sql += " AND a.read_at IS NULL"
+    sql += (
+        " AND (? = 1"
+        " OR EXISTS (SELECT 1 FROM tickets tk WHERE tk.tenant_id = a.tenant_id"
+        "            AND tk.ticket_id = a.ticket_id"
+        "            AND (tk.owner_id = ? OR tk.assignee_id = ?))"
+        " OR EXISTS (SELECT 1 FROM turns t JOIN threads th ON th.thread_id = t.thread_id"
+        "            WHERE t.tenant_id = a.tenant_id AND t.turn_id = a.turn_id"
+        "            AND th.owner_id = ?))"
+    )
+    if not include_snoozed:
+        sql += " AND (a.snoozed_until IS NULL OR a.snoozed_until <= ?)"
+    return sql, params
+
+
+def _visible_params(user: User, *, now: int | None = None) -> list[object]:
+    params: list[object] = [
+        user.tenant_id, int(_is_admin(user)),
+        user.user_id, user.user_id, user.user_id,
+    ]
+    if now is not None:
+        params.append(now)
+    return params
+
+
 def _payload(row: sqlite3.Row) -> dict[str, object]:
     return {
         "attentionId": row["attention_id"],
@@ -171,12 +250,11 @@ def list_attentions(
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     now = int(__import__("time").time())
-    sql = ("SELECT * FROM attentions WHERE tenant_id = ? AND status = 'pending'")
-    params: list[object] = [user.tenant_id]
-    if not include_snoozed:
-        sql += " AND (snoozed_until IS NULL OR snoozed_until <= ?)"
-        params.append(now)
-    sql += " ORDER BY created_at LIMIT 100"
+    sql, _ = _visible_sql(include_snoozed=include_snoozed)
+    sql += " ORDER BY a.created_at LIMIT 100"
+    params = _visible_params(
+        user, now=None if include_snoozed else now,
+    )
     rows = conn.execute(sql, params).fetchall()
     return {"items": [_payload(r) for r in rows]}
 
@@ -190,6 +268,7 @@ def answer(
     conn: Connection = Depends(get_db),
     store: EventStore = Depends(get_store),
 ) -> dict[str, object]:
+    _attention_access(conn, user, attention_id)
     row = conn.execute(
         "SELECT * FROM attentions WHERE tenant_id = ? AND attention_id = ?",
         (user.tenant_id, attention_id),
@@ -235,6 +314,8 @@ def answer_batch(
     """
     decision = _decision_of(body.decision)
     ids = list(dict.fromkeys(body.attention_ids))
+    for aid in ids:
+        _attention_access(conn, user, aid)
     rows = [_pending_approval(conn, user.tenant_id, aid) for aid in ids]
 
     classes = {_action_class(row) for row in rows}
@@ -263,6 +344,7 @@ def mark_read(
     user: User = Depends(require_permission("attention:write")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
+    _attention_access(conn, user, attention_id)
     attention.mark_read(
         conn, tenant_id=user.tenant_id, attention_id=attention_id,
     )
@@ -278,7 +360,16 @@ def mark_all_read(
     user: User = Depends(require_permission("attention:write")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
-    updated = attention.mark_all_read(conn, tenant_id=user.tenant_id)
+    if _is_admin(user):
+        updated = attention.mark_all_read(conn, tenant_id=user.tenant_id)
+        return {"updated": updated}
+    sql, _ = _visible_sql(include_snoozed=1, read_only=True)
+    sql = sql.replace("SELECT a.*", "SELECT a.attention_id", 1)
+    rows = conn.execute(sql, _visible_params(user)).fetchall()
+    ids = [str(row["attention_id"]) for row in rows]
+    updated = attention.mark_all_read(
+        conn, tenant_id=user.tenant_id, attention_ids=ids,
+    )
     return {"updated": updated}
 
 
@@ -289,6 +380,7 @@ def snooze(
     user: User = Depends(require_permission("attention:write")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
+    _attention_access(conn, user, attention_id)
     attention.snooze(
         conn, tenant_id=user.tenant_id, attention_id=attention_id, until=body.until,
     )

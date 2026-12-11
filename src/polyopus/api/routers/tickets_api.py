@@ -21,6 +21,10 @@ router = APIRouter(prefix="/tickets", tags=["tickets"])
 class UpdateTicketBody(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=200)
     content: str | None = Field(default=None, max_length=4000)
+    assignee_id: str | None = Field(
+        default=None, max_length=128,
+        validation_alias=AliasChoices("assigneeId", "assignee_id"),
+    )
 
 
 class CreateTicketBody(BaseModel):
@@ -66,9 +70,33 @@ def _progress(value: object) -> int:
     return max(0, min(100, int(round(percent))))
 
 
+def _is_admin(user: User) -> bool:
+    return "*" in user.permissions
+
+
+def _ticket_access(conn: Connection, user: User, ticket_id: str) -> Row:
+    """Owner/assignee visibility; admins may see unowned system tickets."""
+    row = conn.execute(
+        "SELECT * FROM tickets WHERE tenant_id = ? AND ticket_id = ?",
+        (user.tenant_id, ticket_id),
+    ).fetchone()
+    if row is None:
+        raise AppError("TICKET_NOT_FOUND")
+    owner = str(row["owner_id"] or "")
+    assignee = str(row["assignee_id"] or "")
+    allowed = (
+        user.user_id in (owner, assignee)
+        or (not owner and _is_admin(user))
+    )
+    if not allowed:
+        raise AppError("TICKET_NOT_FOUND")
+    return row  # type: ignore[no-any-return]
+
+
 _LIST_SQL = """
 SELECT t.ticket_id, t.title, t.state, t.bucket, t.strength, t.source_id,
        t.cost_micros, t.created_at, t.actor_json, t.summary, t.policy_version,
+       t.owner_id, t.assignee_id,
        (SELECT COALESCE(u.display_name, u.username) FROM users u
          WHERE u.user_id = json_extract(t.actor_json, '$.id')) AS actor_name,
        s.name AS source_name, s.kind AS source_kind,
@@ -83,6 +111,11 @@ SELECT t.ticket_id, t.title, t.state, t.bucket, t.strength, t.source_id,
 FROM tickets t
 LEFT JOIN sources s ON s.source_id = t.source_id AND s.tenant_id = t.tenant_id
 WHERE t.tenant_id = ?
+  AND (
+    t.owner_id = ?
+    OR t.assignee_id = ?
+    OR (t.owner_id IS NULL AND ? = 1)
+  )
 ORDER BY t.id DESC LIMIT 100
 """
 
@@ -99,6 +132,8 @@ def _ticket_row(row: Row) -> dict[str, object]:
         "sourceName": row["source_name"],
         "sourceKind": row["source_kind"],
         "actor": _actor_of(row["actor_json"], row["actor_name"]),
+        "ownerId": row["owner_id"],
+        "assigneeId": row["assignee_id"],
         "executor": row["executor"],
         "progress": _progress(row["progress"]),
         "summary": row["summary"] or row["report_summary"] or "",
@@ -127,7 +162,10 @@ def create_ticket(
 def list_tickets(
     user: User = Depends(require_permission("ticket:read")), conn: Connection = Depends(get_db)
 ) -> dict[str, object]:
-    rows = conn.execute(_LIST_SQL, (user.tenant_id,)).fetchall()
+    rows = conn.execute(
+        _LIST_SQL,
+        (user.tenant_id, user.user_id, user.user_id, int(_is_admin(user))),
+    ).fetchall()
     return {"items": [_ticket_row(row) for row in rows]}
 
 
@@ -137,8 +175,9 @@ def ticket_counts(
 ) -> dict[str, int]:
     rows = conn.execute(
         "SELECT bucket, count(*) AS n FROM tickets WHERE tenant_id = ? "
+        "AND (owner_id = ? OR assignee_id = ? OR (owner_id IS NULL AND ? = 1)) "
         "GROUP BY bucket",
-        (user.tenant_id,),
+        (user.tenant_id, user.user_id, user.user_id, int(_is_admin(user))),
     ).fetchall()
     counts = {"attention": 0, "running": 0, "queued": 0, "done": 0}
     for row in rows:
@@ -202,6 +241,7 @@ def ticket_timeline(
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     """Whitelisted, ascending ticket history (docs/48 V05-22)."""
+    _ticket_access(conn, user, ticket_id)
     ticket = conn.execute(
         "SELECT * FROM tickets WHERE tenant_id = ? AND ticket_id = ?",
         (user.tenant_id, ticket_id),
@@ -392,11 +432,13 @@ def get_ticket(
     user: User = Depends(require_permission("ticket:read")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
+    _ticket_access(conn, user, ticket_id)
     row = conn.execute(
         """
         SELECT t.ticket_id, t.title, t.state, t.bucket, t.strength, t.source_id,
                t.cost_micros, t.created_at, t.actor_json, t.summary,
                t.policy_version, t.scope_json, t.budget_json,
+               t.owner_id, t.assignee_id,
                (SELECT COALESCE(u.display_name, u.username) FROM users u
                  WHERE u.user_id = json_extract(t.actor_json, '$.id')) AS actor_name,
                s.name AS source_name, s.kind AS source_kind,
@@ -469,6 +511,7 @@ def stop_ticket(
     conn: Connection = Depends(get_db),
     store: EventStore = Depends(get_store),
 ) -> dict[str, object]:
+    _ticket_access(conn, user, ticket_id)
     service.stop(conn, store, ticket_id, by=user.user_id,
                  tenant_id=user.tenant_id)
     return {"ticketId": ticket_id, "state": "ended", "reason": "stopped_by_human"}
@@ -481,6 +524,7 @@ def reassign_ticket(
     conn: Connection = Depends(get_db),
     store: EventStore = Depends(get_store),
 ) -> dict[str, object]:
+    _ticket_access(conn, user, ticket_id)
     service.reassign(
         conn, store, ticket_id, by=user.user_id, tenant_id=user.tenant_id
     )
@@ -494,10 +538,34 @@ def update_ticket(
     user: User = Depends(require_permission("ticket:write")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
-    service.update_ticket(
-        conn, ticket_id=ticket_id, title=body.title, content=body.content,
-        by=user.user_id, tenant_id=user.tenant_id,
-    )
+    row = _ticket_access(conn, user, ticket_id)
+    if body.assignee_id is not None:
+        owner = str(row["owner_id"] or "")
+        if user.user_id != owner and not _is_admin(user):
+            raise AppError("FORBIDDEN", details={"field": "assigneeId"})
+        target = body.assignee_id.strip() or None
+        if target is not None:
+            exists = conn.execute(
+                "SELECT 1 FROM users WHERE tenant_id = ? AND user_id = ? "
+                "AND deleted_at IS NULL AND status = 'active'",
+                (user.tenant_id, target),
+            ).fetchone()
+            if exists is None:
+                raise AppError(
+                    "VALIDATION_FAILED",
+                    details={"assigneeId": "not_found"},
+                )
+        conn.execute(
+            "UPDATE tickets SET assignee_id = ?, updated_at = ? "
+            "WHERE tenant_id = ? AND ticket_id = ?",
+            (target, int(datetime.now(UTC).timestamp()), user.tenant_id, ticket_id),
+        )
+        conn.commit()
+    if body.title is not None or body.content is not None:
+        service.update_ticket(
+            conn, ticket_id=ticket_id, title=body.title, content=body.content,
+            by=user.user_id, tenant_id=user.tenant_id,
+        )
     return {"ticketId": ticket_id, "updated": True}
 
 
@@ -508,6 +576,7 @@ def rerun_ticket(
     conn: Connection = Depends(get_db),
     store: EventStore = Depends(get_store),
 ) -> dict[str, object]:
+    _ticket_access(conn, user, ticket_id)
     service.rerun(
         conn, store, ticket_id, by=user.user_id, tenant_id=user.tenant_id
     )
@@ -520,6 +589,7 @@ def delete_ticket(
     user: User = Depends(require_permission("ticket:write")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
+    _ticket_access(conn, user, ticket_id)
     service.delete_ticket(
         conn, ticket_id=ticket_id, by=user.user_id, tenant_id=user.tenant_id
     )
@@ -534,6 +604,7 @@ def add_ticket_budget(
     conn: Connection = Depends(get_db),
     store: EventStore = Depends(get_store),
 ) -> dict[str, object]:
+    _ticket_access(conn, user, ticket_id)
     budget = service.add_budget(
         conn, store, ticket_id, by=user.user_id,
         additional_cost_micros=body.additional_cost_micros,
@@ -558,6 +629,7 @@ def post_human_message(
     """V05-11 (S8): a human message on the ticket's execution thread. A
     parked open ticket resumes when this turn completes; an ended ticket
     just records the message (never resurrected)."""
+    _ticket_access(conn, user, ticket_id)
     out = service.post_human_message(
         conn, store, ticket_id, user_id=user.user_id, content=body.content,
         tenant_id=user.tenant_id,
