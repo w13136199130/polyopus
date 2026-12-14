@@ -53,7 +53,7 @@ BUILTIN: dict[str, tuple[str, ...]] = {
 # admin role; the write points below are otherwise only reachable through it.
 _ALLOWED_CUSTOM_PERMISSIONS = frozenset(
     set(MEMBER_PERMISSIONS) | set(AUDITOR_PERMISSIONS)
-    | {"admin:write", "user:write", "invite:write"},
+    | {"admin:write", "user:write", "invite:write", "channel:read", "channel:write"},
 )
 ALL_PERMISSIONS: tuple[str, ...] = tuple(sorted(_ALLOWED_CUSTOM_PERMISSIONS))
 
@@ -289,6 +289,7 @@ _IMPLIED_READ: dict[str, str] = {
     "knowledge:write": "knowledge:read",
     "connector:write": "connector:read",
     "source:write": "source:read",
+    "channel:write": "channel:read",
     "cron:write": "cron:read",
     "extension:write": "extension:read",
     "memory:write": "memory:read",

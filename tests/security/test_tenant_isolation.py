@@ -46,10 +46,11 @@ def env(tmp_path: Path) -> Iterator[tuple[Path, TestClient]]:
         )
         conn.execute(
             "INSERT INTO sources (tenant_id, source_id, kind, name, config_json,"
-            " status, created_at, updated_at) VALUES (?, ?, 'webhook', ?, ?,"
-            " 'active', ?, ?)",
+            " status, created_by, created_at, updated_at)"
+            " VALUES (?, ?, 'webhook', ?, ?, 'active', ?, ?, ?)",
             (tenant, f"src_{tenant}", tenant,
-             json.dumps({"secret": "", "allow_actors": [user]}), now, now),
+             json.dumps({"secret": "", "allow_actors": [user]}),
+             user, now, now),
         )
     # B-only resources that A must never reach.
     conn.execute(
@@ -81,15 +82,15 @@ def env(tmp_path: Path) -> Iterator[tuple[Path, TestClient]]:
     )
     conn.execute(
         "INSERT INTO cron_jobs (cron_job_id, tenant_id, name, schedule, timezone,"
-        " action, payload_json, enabled, next_run_at, created_at)"
+        " action, payload_json, enabled, next_run_at, created_at, created_by)"
         " VALUES ('cj_b', 't_b', 'B job', 'interval:3600', 'UTC', 'notify', ?,"
-        " 1, ?, ?)",
+        " 1, ?, ?, 'u_b')",
         (json.dumps({"source_id": "src_t_b", "text": "/polyopus B"}), now + 3600, now),
     )
     conn.execute(
         "INSERT INTO outbox (tenant_id, event_id, topic, payload_json, status,"
         " created_at) VALUES ('t_b', 'reply:tk_b:rp_b', 'reply', ?, 'pending', ?)",
-        (json.dumps({"ticketId": "tk_b"}), now),
+        (json.dumps({"ticketId": "tk_b", "sourceId": "src_t_b"}), now),
     )
     audit.record(
         conn, tenant_id="t_b", action="ticket.stop", result="ok",

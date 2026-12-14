@@ -406,6 +406,18 @@ def open_ticket(
         ).fetchone()
         if known is not None:
             owner_id = actor_id
+    if owner_id is None:
+        # External/system actors have no user identity; the source owner is
+        # the person who configured the integration and should see the ticket.
+        source_owner = str(source["created_by"] or "")
+        if source_owner:
+            known = conn.execute(
+                "SELECT 1 FROM users WHERE tenant_id = ? AND user_id = ? "
+                "AND deleted_at IS NULL",
+                (tenant, source_owner),
+            ).fetchone()
+            if known is not None:
+                owner_id = source_owner
     conn.execute(
         """
         INSERT INTO tickets

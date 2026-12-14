@@ -139,11 +139,12 @@ def create_source(
     conn.execute(
         """
         INSERT INTO sources
-          (tenant_id, source_id, kind, name, config_json, status, created_at, updated_at)
-        VALUES (?, ?, 'webhook', ?, ?, 'active', ?, ?)
+          (tenant_id, source_id, kind, name, config_json, status, created_by,
+           created_at, updated_at)
+        VALUES (?, ?, 'webhook', ?, ?, 'active', ?, ?, ?)
         """,
         (user.tenant_id, source_id, body.name,
-         json.dumps(config, ensure_ascii=False), now, now),
+         json.dumps(config, ensure_ascii=False), user.user_id, now, now),
     )
     conn.commit()
     out: dict[str, object] = dict(_view(source_id, body.name, "active"))
@@ -161,8 +162,9 @@ def list_sources(
     from polyopus.domains.intake import service as intake
 
     rows = conn.execute(
-        "SELECT * FROM sources WHERE tenant_id = ? ORDER BY id",
-        (user.tenant_id,),
+        "SELECT * FROM sources WHERE tenant_id = ? AND created_by = ?"
+        " ORDER BY id",
+        (user.tenant_id, user.user_id),
     ).fetchall()
     items: list[dict[str, object]] = []
     for row in rows:
@@ -172,6 +174,7 @@ def list_sources(
             "kind": row["kind"],
             "name": row["name"],
             "status": row["status"],
+            "createdBy": row["created_by"],
             "createdAt": row["created_at"],
             "callbackUrl": cfg.callback_url or None,
             "assessment": cfg.assessment,
@@ -194,7 +197,9 @@ def pause_source(
     user: User = Depends(require_permission("source:write")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
-    return _set_source_status(conn, user.tenant_id, source_id, "paused")
+    return _set_source_status(
+        conn, user.tenant_id, user.user_id, source_id, "paused",
+    )
 
 
 @router.post("/sources/{source_id}/resume")
@@ -203,7 +208,9 @@ def resume_source(
     user: User = Depends(require_permission("source:write")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
-    return _set_source_status(conn, user.tenant_id, source_id, "active")
+    return _set_source_status(
+        conn, user.tenant_id, user.user_id, source_id, "active",
+    )
 
 
 @router.delete("/sources/{source_id}")
@@ -213,8 +220,9 @@ def delete_source(
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     row = conn.execute(
-        "SELECT kind FROM sources WHERE tenant_id = ? AND source_id = ?",
-        (user.tenant_id, source_id),
+        "SELECT kind FROM sources WHERE tenant_id = ? AND source_id = ?"
+        " AND created_by = ?",
+        (user.tenant_id, source_id, user.user_id),
     ).fetchone()
     if row is None:
         raise AppError("SOURCE_NOT_FOUND")
@@ -232,26 +240,27 @@ def delete_source(
 
 
 def _set_source_status(
-    conn: Connection, tenant_id: str, source_id: str, status: str
+    conn: Connection, tenant_id: str, owner_id: str, source_id: str, status: str
 ) -> dict[str, object]:
     row = conn.execute(
-        "SELECT kind FROM sources WHERE tenant_id = ? AND source_id = ?",
-        (tenant_id, source_id),
+        "SELECT kind FROM sources WHERE tenant_id = ? AND source_id = ?"
+        " AND created_by = ?",
+        (tenant_id, source_id, owner_id),
     ).fetchone()
     if row is None:
         raise AppError("SOURCE_NOT_FOUND")
     now = int(time.time())
     conn.execute(
         "UPDATE sources SET status = ?, updated_at = ? "
-        "WHERE tenant_id = ? AND source_id = ?",
-        (status, now, tenant_id, source_id),
+        "WHERE tenant_id = ? AND source_id = ? AND created_by = ?",
+        (status, now, tenant_id, source_id, owner_id),
     )
     if str(row["kind"]) == "schedule":
         conn.execute(
             "UPDATE cron_jobs SET enabled = ? "
-            "WHERE tenant_id = ? "
+            "WHERE tenant_id = ? AND created_by = ? "
             "AND json_extract(payload_json, '$.source_id') = ?",
-            (1 if status == "active" else 0, tenant_id, source_id),
+            (1 if status == "active" else 0, tenant_id, owner_id, source_id),
         )
     conn.commit()
     return {"sourceId": source_id, "status": status}

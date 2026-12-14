@@ -30,6 +30,7 @@ CASES: list[tuple[str, str, str | None, dict[str, object] | None]] = [
     ("GET", "/api/v1/tickets", "ticket:read", None),
     ("GET", "/api/v1/sources", "source:read", None),
     ("DELETE", "/api/v1/sources/src_missing", "source:write", None),
+    ("GET", "/api/v1/channels", "channel:read", None),
     ("GET", "/api/v1/cron-jobs", "cron:read", None),
     ("GET", "/api/v1/usage/summary", "usage:read", None),
     ("GET", "/api/v1/admin/audit", "audit:read", None),

@@ -150,6 +150,7 @@ def timezone_of(name: str) -> ZoneInfo:
 def upsert_job(
     conn: sqlite3.Connection, *, source_id: str, name: str, schedule: str,
     timezone: str, text: str, tenant_id: str = TENANT,
+    created_by: str = "",
 ) -> str:
     """Create (or re-arm) a job against a kind='schedule' source. The next
     fire is computed from now; `payload_json` carries the source link and the
@@ -163,12 +164,12 @@ def upsert_job(
         """
         INSERT INTO cron_jobs
           (cron_job_id, tenant_id, name, schedule, timezone, action,
-           payload_json, enabled, next_run_at, created_at)
-        VALUES (?, ?, ?, ?, ?, 'notify', ?, 1, ?, ?)
+           payload_json, enabled, next_run_at, created_at, created_by)
+        VALUES (?, ?, ?, ?, ?, 'notify', ?, 1, ?, ?, ?)
         """,
         (cron_job_id, tenant_id, name, schedule, timezone,
          json.dumps({"source_id": source_id, "text": text}, ensure_ascii=False),
-         nxt, now),
+         nxt, now, created_by),
     )
     conn.commit()
     return cron_job_id
@@ -176,7 +177,7 @@ def upsert_job(
 
 def create_schedule_source(
     conn: sqlite3.Connection, *, name: str, timezone: str,
-    tenant_id: str = TENANT,
+    tenant_id: str = TENANT, created_by: str = "",
 ) -> str:
     """A kind='schedule' source whose Gate config admits the scheduler actor
     and needs no explicit pattern: the job's existence IS the explicit signal."""
@@ -185,12 +186,12 @@ def create_schedule_source(
     now = int(time.time())
     conn.execute(
         "INSERT INTO sources (tenant_id, source_id, kind, name, config_json,"
-        " status, created_at, updated_at) VALUES (?, ?, 'schedule', ?, ?,"
-        " 'active', ?, ?)",
+        " status, created_by, created_at, updated_at)"
+        " VALUES (?, ?, 'schedule', ?, ?, 'active', ?, ?, ?)",
         (tenant_id, source_id, name,
          json.dumps({"secret": "", "allow_actors": [SCHEDULER_ACTOR],
                      "explicit_patterns": [], "timezone": timezone}),
-         now, now),
+         created_by, now, now),
     )
     conn.commit()
     return source_id
@@ -221,6 +222,7 @@ def job_view(row: sqlite3.Row) -> dict[str, Any]:
         "timezone": row["timezone"],
         "text": row["text"] or "",
         "enabled": bool(row["enabled"]),
+        "createdBy": str(row["created_by"] or ""),
         "nextRunAt": row["next_run_at"],
         "lastRunAt": row["last_run_at"],
         "createdAt": row["created_at"],
@@ -228,20 +230,30 @@ def job_view(row: sqlite3.Row) -> dict[str, Any]:
 
 
 def list_jobs(
-    conn: sqlite3.Connection, tenant_id: str = TENANT
+    conn: sqlite3.Connection, tenant_id: str = TENANT,
+    owner_id: str | None = None,
 ) -> list[dict[str, Any]]:
+    where = "1=1"
+    params: list[Any] = [tenant_id]
+    if owner_id is not None:
+        where += " AND j.created_by = ?"
+        params.append(owner_id)
     rows = conn.execute(
-        _job_sql() + " ORDER BY j.id DESC", (tenant_id,)
+        _job_sql(where) + " ORDER BY j.id DESC", params
     ).fetchall()
     return [job_view(row) for row in rows]
 
 
 def job(
-    conn: sqlite3.Connection, cron_job_id: str, tenant_id: str = TENANT
+    conn: sqlite3.Connection, cron_job_id: str, tenant_id: str = TENANT,
+    owner_id: str | None = None,
 ) -> dict[str, Any] | None:
-    row = conn.execute(
-        _job_sql("j.cron_job_id = ?"), (tenant_id, cron_job_id)
-    ).fetchone()
+    where = "j.cron_job_id = ?"
+    params: list[Any] = [tenant_id, cron_job_id]
+    if owner_id is not None:
+        where += " AND j.created_by = ?"
+        params.append(owner_id)
+    row = conn.execute(_job_sql(where), params).fetchone()
     return job_view(row) if row is not None else None
 
 
@@ -258,11 +270,15 @@ def latest_job_for_source(
 
 def set_enabled(
     conn: sqlite3.Connection, cron_job_id: str, enabled: bool,
-    tenant_id: str = TENANT,
+    tenant_id: str = TENANT, owner_id: str | None = None,
 ) -> dict[str, Any]:
+    where = "tenant_id = ? AND cron_job_id = ?"
+    params: list[Any] = [tenant_id, cron_job_id]
+    if owner_id is not None:
+        where += " AND created_by = ?"
+        params.append(owner_id)
     row = conn.execute(
-        "SELECT * FROM cron_jobs WHERE tenant_id = ? AND cron_job_id = ?",
-        (tenant_id, cron_job_id),
+        f"SELECT * FROM cron_jobs WHERE {where}", params,
     ).fetchone()
     if row is None:
         raise AppError("NOT_FOUND")
@@ -281,24 +297,28 @@ def set_enabled(
             ("active" if enabled else "paused", int(time.time()), str(source_id)),
         )
     conn.commit()
-    view = job(conn, cron_job_id, tenant_id)
+    view = job(conn, cron_job_id, tenant_id, owner_id)
     assert view is not None
     return view
 
 
 def delete_job(
-    conn: sqlite3.Connection, cron_job_id: str, tenant_id: str = TENANT
+    conn: sqlite3.Connection, cron_job_id: str, tenant_id: str = TENANT,
+    owner_id: str | None = None,
 ) -> None:
+    where = "tenant_id = ? AND cron_job_id = ?"
+    params: list[Any] = [tenant_id, cron_job_id]
+    if owner_id is not None:
+        where += " AND created_by = ?"
+        params.append(owner_id)
     row = conn.execute(
-        "SELECT payload_json FROM cron_jobs WHERE tenant_id = ? AND cron_job_id = ?",
-        (tenant_id, cron_job_id),
+        f"SELECT payload_json FROM cron_jobs WHERE {where}", params,
     ).fetchone()
     if row is None:
         raise AppError("NOT_FOUND")
     source_id = json.loads(row["payload_json"] or "{}").get("source_id")
     conn.execute(
-        "DELETE FROM cron_jobs WHERE tenant_id = ? AND cron_job_id = ?",
-        (tenant_id, cron_job_id),
+        f"DELETE FROM cron_jobs WHERE {where}", params,
     )
     if source_id:
         conn.execute(
@@ -317,12 +337,17 @@ def update_job(
     timezone: str | None = None,
     text: str | None = None,
     tenant_id: str = TENANT,
+    owner_id: str | None = None,
 ) -> dict[str, Any]:
     """Edit a job in place. Re-arms `next_run_at` when the timing changes so
     the scheduler never fires against a stale expression."""
+    where = "tenant_id = ? AND cron_job_id = ?"
+    params: list[Any] = [tenant_id, cron_job_id]
+    if owner_id is not None:
+        where += " AND created_by = ?"
+        params.append(owner_id)
     row = conn.execute(
-        "SELECT * FROM cron_jobs WHERE tenant_id = ? AND cron_job_id = ?",
-        (tenant_id, cron_job_id),
+        f"SELECT * FROM cron_jobs WHERE {where}", params,
     ).fetchone()
     if row is None:
         raise AppError("NOT_FOUND")
@@ -356,7 +381,7 @@ def update_job(
              json.dumps(config), int(time.time()), tenant_id, str(source_id)),
         )
     conn.commit()
-    view = job(conn, cron_job_id, tenant_id)
+    view = job(conn, cron_job_id, tenant_id, owner_id)
     assert view is not None
     return view
 
@@ -367,13 +392,18 @@ def run_now(
     cron_job_id: str,
     *,
     tenant_id: str = TENANT,
+    owner_id: str | None = None,
 ) -> dict[str, Any]:
     """Manual "立即执行": same intake path as a scheduled fire, but with a
     unique external id so it never collides with the scheduled run, and
     without moving `next_run_at`."""
+    where = "tenant_id = ? AND cron_job_id = ?"
+    params: list[Any] = [tenant_id, cron_job_id]
+    if owner_id is not None:
+        where += " AND created_by = ?"
+        params.append(owner_id)
     row = conn.execute(
-        "SELECT * FROM cron_jobs WHERE tenant_id = ? AND cron_job_id = ?",
-        (tenant_id, cron_job_id),
+        f"SELECT * FROM cron_jobs WHERE {where}", params,
     ).fetchone()
     if row is None:
         raise AppError("NOT_FOUND")

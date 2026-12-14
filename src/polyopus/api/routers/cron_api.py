@@ -41,7 +41,9 @@ class PatchCronBody(BaseModel):
 def list_cron_jobs(
     user: User = Depends(require_permission("cron:read")), conn: Connection = Depends(get_db)
 ) -> dict[str, object]:
-    return {"items": schedule_svc.list_jobs(conn, user.tenant_id)}
+    return {"items": schedule_svc.list_jobs(
+        conn, user.tenant_id, owner_id=user.user_id,
+    )}
 
 
 @router.post("/cron-jobs", status_code=201)
@@ -54,13 +56,14 @@ def create_cron_job(
     schedule_svc.parse_schedule(body.schedule)
     schedule_svc.timezone_of(body.timezone)
     source_id = schedule_svc.create_schedule_source(
-        conn, name=body.name, timezone=body.timezone, tenant_id=user.tenant_id
+        conn, name=body.name, timezone=body.timezone,
+        tenant_id=user.tenant_id, created_by=user.user_id,
     )
     try:
         job_id = schedule_svc.upsert_job(
             conn, source_id=source_id, name=body.name,
             schedule=body.schedule, timezone=body.timezone, text=body.text,
-            tenant_id=user.tenant_id,
+            tenant_id=user.tenant_id, created_by=user.user_id,
         )
     except Exception:
         conn.execute(
@@ -69,7 +72,9 @@ def create_cron_job(
         )
         conn.commit()
         raise
-    view = schedule_svc.job(conn, job_id, user.tenant_id)
+    view = schedule_svc.job(
+        conn, job_id, user.tenant_id, owner_id=user.user_id,
+    )
     assert view is not None
     return view
 
@@ -80,7 +85,9 @@ def get_cron_job(
     user: User = Depends(require_permission("cron:read")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
-    view = schedule_svc.job(conn, job_id, user.tenant_id)
+    view = schedule_svc.job(
+        conn, job_id, user.tenant_id, owner_id=user.user_id,
+    )
     if view is None:
         raise AppError("NOT_FOUND", details={"cronJobId": job_id})
     return view
@@ -93,7 +100,9 @@ def patch_cron_job(
     user: User = Depends(require_permission("cron:write")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
-    view = schedule_svc.job(conn, job_id, user.tenant_id)
+    view = schedule_svc.job(
+        conn, job_id, user.tenant_id, owner_id=user.user_id,
+    )
     if view is None:
         raise AppError("NOT_FOUND", details={"cronJobId": job_id})
     if (
@@ -103,15 +112,18 @@ def patch_cron_job(
         if body.enabled is None:
             return view
         return schedule_svc.set_enabled(
-            conn, job_id, body.enabled, tenant_id=user.tenant_id
+            conn, job_id, body.enabled, tenant_id=user.tenant_id,
+            owner_id=user.user_id,
         )
     updated = schedule_svc.update_job(
         conn, job_id, name=body.name, schedule=body.schedule,
         timezone=body.timezone, text=body.text, tenant_id=user.tenant_id,
+        owner_id=user.user_id,
     )
     if body.enabled is not None:
         updated = schedule_svc.set_enabled(
-            conn, job_id, body.enabled, tenant_id=user.tenant_id
+            conn, job_id, body.enabled, tenant_id=user.tenant_id,
+            owner_id=user.user_id,
         )
     return updated
 
@@ -124,7 +136,7 @@ def run_cron_job(
     store: EventStore = Depends(get_store),
 ) -> dict[str, object]:
     return schedule_svc.run_now(
-        conn, store, job_id, tenant_id=user.tenant_id
+        conn, store, job_id, tenant_id=user.tenant_id, owner_id=user.user_id,
     )
 
 
@@ -134,7 +146,9 @@ def delete_cron_job(
     user: User = Depends(require_permission("cron:write")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
-    schedule_svc.delete_job(conn, job_id, user.tenant_id)
+    schedule_svc.delete_job(
+        conn, job_id, user.tenant_id, owner_id=user.user_id,
+    )
     return {"cronJobId": job_id, "deleted": True}
 
 
@@ -144,6 +158,8 @@ def cron_job_runs(
     user: User = Depends(require_permission("cron:read")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
-    if schedule_svc.job(conn, job_id, user.tenant_id) is None:
+    if schedule_svc.job(
+        conn, job_id, user.tenant_id, owner_id=user.user_id,
+    ) is None:
         raise AppError("NOT_FOUND", details={"cronJobId": job_id})
     return {"items": schedule_svc.runs(conn, job_id, user.tenant_id)}

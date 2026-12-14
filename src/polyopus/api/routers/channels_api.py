@@ -99,7 +99,7 @@ class ChannelRouteTestBody(BaseModel):
 
 @router.get("")
 def list_channels(
-    user: User = Depends(require_permission("source:read")),
+    user: User = Depends(require_permission("channel:read")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     return {
@@ -111,7 +111,7 @@ def list_channels(
 @router.post("", status_code=201)
 def create_channel(
     body: ChannelCreateBody,
-    user: User = Depends(require_permission("source:write")),
+    user: User = Depends(require_permission("channel:write")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     return service.create_channel(
@@ -127,7 +127,7 @@ def create_channel(
 def update_channel(
     channel_id: str,
     body: ChannelPatchBody,
-    user: User = Depends(require_permission("source:write")),
+    user: User = Depends(require_permission("channel:write")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     credentials: dict[str, Any] = {}
@@ -149,7 +149,7 @@ def update_channel(
 @router.delete("/{channel_id}")
 def delete_channel(
     channel_id: str,
-    user: User = Depends(require_permission("source:write")),
+    user: User = Depends(require_permission("channel:write")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     service.delete_channel(
@@ -162,7 +162,7 @@ def delete_channel(
 @router.post("/{channel_id}/probe")
 def probe_channel(
     channel_id: str,
-    user: User = Depends(require_permission("source:write")),
+    user: User = Depends(require_permission("channel:write")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     return service.probe(
@@ -173,7 +173,7 @@ def probe_channel(
 @router.get("/{channel_id}/routes")
 def list_channel_routes(
     channel_id: str,
-    user: User = Depends(require_permission("source:read")),
+    user: User = Depends(require_permission("channel:read")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     return {
@@ -187,7 +187,7 @@ def list_channel_routes(
 def set_channel_routes(
     channel_id: str,
     body: ChannelRoutesBody,
-    user: User = Depends(require_permission("source:write")),
+    user: User = Depends(require_permission("channel:write")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     return {
@@ -203,7 +203,7 @@ def set_channel_routes(
 def test_channel_route(
     channel_id: str,
     body: ChannelRouteTestBody,
-    user: User = Depends(require_permission("source:read")),
+    user: User = Depends(require_permission("channel:read")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     return channel_routing.test_route(

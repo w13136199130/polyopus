@@ -121,7 +121,7 @@ export const NAV_ITEMS: readonly NavItem[] = [
     icon: "send",
     milestone: "v1.0",
     group: "setup",
-    permission: "source:read",
+    permission: "channel:read",
   }),
   item({
     path: "/connections",

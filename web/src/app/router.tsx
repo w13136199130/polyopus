@@ -103,7 +103,7 @@ export const appRoutes: RouteObject[] = [
       { path: "teams", element: <RequirePermission permission="team:read"><Navigate to="/agents?tab=team" replace /></RequirePermission> },
       { path: "knowledge", element: <RequirePermission permission="knowledge:read">{load(<KnowledgePage />)}</RequirePermission> },
       { path: "connections", element: <RequirePermission permission="connector:read">{load(<ConnectionsPage />)}</RequirePermission> },
-      { path: "channels", element: <RequirePermission permission="source:read">{load(<ChannelsPage />)}</RequirePermission> },
+      { path: "channels", element: <RequirePermission permission="channel:read">{load(<ChannelsPage />)}</RequirePermission> },
       { path: "sources", element: <RequirePermission permission="source:read">{load(<SourcesPage />)}</RequirePermission> },
       { path: "skills", element: <RequirePermission permission="agent:read">{load(<SkillsPage />)}</RequirePermission> },
       { path: "personalization", element: <RequirePermission permission="settings:read">{load(<PersonalizationPage />)}</RequirePermission> },

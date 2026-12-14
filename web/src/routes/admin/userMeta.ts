@@ -95,8 +95,8 @@ export const PERMISSION_GROUPS: ReadonlyArray<{
   {
     label: "通道",
     permissions: [
-      ["source:read", "通道菜单", "menu"],
-      ["source:write", "通道管理", "action"],
+      ["channel:read", "通道菜单", "menu"],
+      ["channel:write", "通道管理", "action"],
     ],
   },
   {
@@ -150,6 +150,7 @@ export const PERMISSION_IMPLIED_READ: Record<string, string> = {
   "knowledge:write": "knowledge:read",
   "connector:write": "connector:read",
   "source:write": "source:read",
+  "channel:write": "channel:read",
   "cron:write": "cron:read",
   "extension:write": "extension:read",
   "memory:write": "memory:read",

@@ -13,6 +13,7 @@ import { useAgentTools } from "@/features/tools/api";
 import { usePlugins } from "@/features/plugins/api";
 import { useAgentChannels } from "@/features/channels/api";
 import { useMemorySettings } from "@/features/memory/api";
+import { useCan } from "@/lib/auth/permissions";
 import styles from "./AgentConfigDrawer.module.css";
 
 type Section = "copy" | "reset" | "effective";
@@ -44,6 +45,11 @@ export function AgentConfigDrawer({
   onClose: () => void;
 }) {
   const client = useQueryClient();
+  const canChannels = useCan("channel:read");
+  const availableModules = useMemo(
+    () => MODULES.filter(([key]) => key !== "channels" || canChannels),
+    [canChannels],
+  );
   const [section, setSection] = useState<Section>("copy");
   const [sourceId, setSourceId] = useState("");
   const [modules, setModules] = useState<string[]>(DEFAULT_MODULES);
@@ -74,13 +80,13 @@ export function AgentConfigDrawer({
   const sourceSkills = useAgentSkills(sourceIdOrNull);
   const sourceSubagents = useSubagents(sourceIdOrNull);
   const sourceTools = useAgentTools(sourceIdOrNull);
-  const sourceChannels = useAgentChannels(sourceIdOrNull);
+  const sourceChannels = useAgentChannels(sourceIdOrNull, canChannels);
   const sourceMemory = useMemorySettings(open ? effectiveSourceId || undefined : undefined);
 
   const targetSkills = useAgentSkills(targetId);
   const targetSubagents = useSubagents(targetId);
   const targetTools = useAgentTools(targetId);
-  const targetChannels = useAgentChannels(targetId);
+  const targetChannels = useAgentChannels(targetId, canChannels);
   const targetMemory = useMemorySettings(open ? agent?.agentId : undefined);
   const pluginsQuery = usePlugins();
 
@@ -229,7 +235,7 @@ export function AgentConfigDrawer({
                 </label>
 
                 <div className={styles.moduleGrid}>
-                  {MODULES.map(([key, label, hint]) => {
+                  {availableModules.map(([key, label, hint]) => {
                     const count = countOf(key);
                     return (
                       <label key={key} className={styles.moduleOption}>

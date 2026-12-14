@@ -93,3 +93,44 @@ test("sources: generated secret is shown once", async ({ page }) => {
   await page.getByTestId("confirm-delete").click();
   await expect(row).toHaveCount(0);
 });
+
+test("sources: members only see their own sources", async ({ page }) => {
+  await login(page);
+  const stamp = Date.now();
+  const adminSource = `admin-source-${stamp}`;
+  const created = await page.request.post("/api/v1/sources", {
+    data: {
+      name: adminSource,
+      allowActors: ["alice"],
+      explicitPatterns: ["/polyopus"],
+      generateSecret: false,
+    },
+  });
+  expect(created.ok()).toBeTruthy();
+
+  const username = `source_member_${stamp}`;
+  const password = `${username}-pw`;
+  const user = await page.request.post("/api/v1/users", {
+    data: { username, password, roles: ["member"] },
+  });
+  expect(user.ok()).toBeTruthy();
+
+  await page.request.post("/api/v1/auth/logout");
+  const loggedIn = await page.request.post("/api/v1/auth/login", {
+    data: { username, password },
+  });
+  expect(loggedIn.ok()).toBeTruthy();
+
+  await page.goto("/sources");
+  await expect(page.getByTestId("source-row").filter({ hasText: adminSource }))
+    .toHaveCount(0);
+  await expect(page.locator('a[href="/channels"]')).toHaveCount(0);
+
+  const memberSource = `member-source-${stamp}`;
+  await page.getByTestId("source-name-input").fill(memberSource);
+  await page.getByTestId("source-actor-input").fill("external-user");
+  await page.getByTestId("source-pattern-input").fill("/polyopus");
+  await page.getByTestId("source-create-submit").click();
+  await expect(page.getByTestId("source-row").filter({ hasText: memberSource }))
+    .toBeVisible();
+});

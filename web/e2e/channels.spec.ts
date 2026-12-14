@@ -58,3 +58,25 @@ test("channels: create, toggle and delete a Feishu channel", async ({ page }) =>
   await confirm.getByTestId("channel-delete-confirm").click();
   await expect(card).toHaveCount(0);
 });
+
+test("channels: members cannot see or open channel management", async ({ page }) => {
+  await login(page);
+  const username = `chan_member_${Date.now()}`;
+  const password = `${username}-pw`;
+  const created = await page.request.post("/api/v1/users", {
+    data: { username, password, roles: ["member"] },
+  });
+  expect(created.ok()).toBeTruthy();
+
+  await page.request.post("/api/v1/auth/logout");
+  const loggedIn = await page.request.post("/api/v1/auth/login", {
+    data: { username, password },
+  });
+  expect(loggedIn.ok()).toBeTruthy();
+
+  await page.goto("/chat");
+  await expect(page.locator('a[href="/channels"]')).toHaveCount(0);
+
+  await page.goto("/channels");
+  await expect(page.getByTestId("error-page-403")).toBeVisible();
+});

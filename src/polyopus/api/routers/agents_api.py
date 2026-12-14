@@ -345,6 +345,7 @@ def delete_agent(
 def list_agent_channels(
     agent_id: str,
     user: User = Depends(readable_agent),
+    _channel: User = Depends(require_permission("channel:read")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     service.get_agent(conn, tenant_id=user.tenant_id, agent_id=agent_id)
@@ -360,6 +361,7 @@ def set_agent_channels(
     agent_id: str,
     body: AgentChannelsBody,
     user: User = Depends(writable_agent),
+    _channel: User = Depends(require_permission("channel:write")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     service.get_agent(conn, tenant_id=user.tenant_id, agent_id=agent_id)

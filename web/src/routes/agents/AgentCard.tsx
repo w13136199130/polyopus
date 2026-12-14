@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { StatusTag, Switch } from "@/components/ui";
+import { useCan } from "@/lib/auth/permissions";
 import type { AgentRow } from "@/lib/api/wire";
 import icons from "@/layouts/icons";
 import type { AgentManagePanel } from "./manage/AgentManageDrawers";
@@ -89,8 +90,10 @@ export function AgentCard({
 }: AgentCardProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const canChannels = useCan("channel:read");
   const published = agent.status === "published";
   const accent = agent.color || accentFor(agent.agentId);
+  const menuItems = MENU.filter(([panel]) => panel !== "channels" || canChannels);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -205,7 +208,7 @@ export function AgentCard({
           </button>
           {menuOpen ? (
             <div className={styles.menu}>
-              {MENU.map(([panel, label]) => (
+              {menuItems.map(([panel, label]) => (
                 <button
                   key={panel}
                   type="button"

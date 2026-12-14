@@ -407,3 +407,109 @@ def test_memory_topics_are_owner_scoped(
     assert alice_topics
     assert bob_topics == []
     conn.close()
+
+
+def test_sources_are_owner_scoped_and_external_tickets_follow_owner(
+    env: tuple[Path, TestClient, dict[str, str]],
+) -> None:
+    _db, client, ids = env
+    as_user(client, "alice")
+    created = client.post("/api/v1/sources", json={
+        "name": "Alice 的 Webhook 来源",
+        "allowActors": ["external-user"],
+        "explicitPatterns": ["/polyopus"],
+        "generateSecret": False,
+    })
+    assert created.status_code == 201, created.text
+    source_id = created.json()["sourceId"]
+
+    as_user(client, "bob")
+    listed = client.get("/api/v1/sources").json()["items"]
+    assert source_id not in {row["sourceId"] for row in listed}
+    assert client.post(f"/api/v1/sources/{source_id}/pause").status_code == 404
+    assert client.post(f"/api/v1/sources/{source_id}/resume").status_code == 404
+    assert client.delete(f"/api/v1/sources/{source_id}").status_code == 404
+
+    as_user(client, "alice")
+    accepted = client.post(f"/api/v1/webhooks/{source_id}", json={
+        "external_id": f"external-{time.time_ns()}",
+        "thread_key": f"external-{time.time_ns()}",
+        "actor": {"id": "external-user", "kind": "user"},
+        "text": "/polyopus 来自外部来源的任务",
+    })
+    assert accepted.status_code == 202, accepted.text
+    ticket_id = accepted.json()["ticketId"]
+    assert ticket_id
+    assert client.get(f"/api/v1/tickets/{ticket_id}").status_code == 200
+    assert ticket_id in {
+        row["ticketId"] for row in client.get("/api/v1/tickets").json()["items"]
+    }
+
+    as_user(client, "bob")
+    assert ticket_id not in {
+        row["ticketId"] for row in client.get("/api/v1/tickets").json()["items"]
+    }
+    assert client.get(f"/api/v1/tickets/{ticket_id}").status_code == 404
+
+
+def test_cron_jobs_are_owner_scoped(
+    env: tuple[Path, TestClient, dict[str, str]],
+) -> None:
+    _db, client, _ids = env
+    as_user(client, "alice")
+    created = client.post("/api/v1/cron-jobs", json={
+        "name": "Alice 的定时任务",
+        "schedule": "interval:3600",
+        "timezone": "UTC",
+        "text": "/polyopus 每小时检查",
+    })
+    assert created.status_code == 201, created.text
+    job_id = created.json()["cronJobId"]
+
+    as_user(client, "bob")
+    listed = client.get("/api/v1/cron-jobs").json()["items"]
+    assert job_id not in {row["cronJobId"] for row in listed}
+    assert client.get(f"/api/v1/cron-jobs/{job_id}").status_code == 404
+    assert client.patch(f"/api/v1/cron-jobs/{job_id}", json={
+        "enabled": False,
+    }).status_code == 404
+    assert client.post(f"/api/v1/cron-jobs/{job_id}/run").status_code == 404
+    assert client.get(f"/api/v1/cron-jobs/{job_id}/runs").status_code == 404
+    assert client.delete(f"/api/v1/cron-jobs/{job_id}").status_code == 404
+
+    as_user(client, "alice")
+    detail = client.get(f"/api/v1/cron-jobs/{job_id}")
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["createdBy"] == _ids["alice"]
+    assert client.patch(f"/api/v1/cron-jobs/{job_id}", json={
+        "enabled": False,
+    }).status_code == 200
+
+
+def test_channels_require_channel_permission(
+    env: tuple[Path, TestClient, dict[str, str]],
+) -> None:
+    _db, client, _ids = env
+    as_user(client, "bob")
+    me = client.get("/api/v1/auth/me").json()["user"]
+    assert "channel:read" not in me["permissions"]
+    assert client.get("/api/v1/channels").status_code == 403
+    assert client.post("/api/v1/channels", json={
+        "kind": "feishu",
+        "displayName": "Bob 的通道",
+        "appId": "cli_bob",
+        "appSecret": "secret",
+    }).status_code == 403
+
+    assert login(client, "admin", PASSWORD).status_code == 200
+    assert client.get("/api/v1/channels").status_code == 200
+    created = client.post("/api/v1/channels", json={
+        "kind": "feishu",
+        "displayName": "管理员通道",
+        "appId": "cli_admin",
+        "appSecret": "secret",
+    })
+    assert created.status_code == 201, created.text
+
+    as_user(client, "bob")
+    assert client.get("/api/v1/channels").status_code == 403

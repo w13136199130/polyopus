@@ -6,6 +6,7 @@ import { Button } from "@/components/ui";
 import { useAgents } from "@/features/agents/api";
 import { CapabilitySummary } from "@/features/capabilities/CapabilitySummary";
 import { PageShell } from "@/layouts/PageShell";
+import { useCan } from "@/lib/auth/permissions";
 import icons, { type IconName } from "@/layouts/icons";
 import { AgentConfigDrawer } from "./AgentConfigDrawer";
 import { MemoryPanel } from "./MemoryPanel";
@@ -51,6 +52,8 @@ const TITLES: Record<Tab, string> = {
 export function PersonalizationPage() {
   const [params, setParams] = useSearchParams();
   const [configOpen, setConfigOpen] = useState(false);
+  const canChannels = useCan("channel:read");
+  const modules = MODULES.filter(([key]) => key !== "channels" || canChannels);
   const agentsQuery = useAgents();
   const agents = agentsQuery.data?.items ?? [];
   const expertParam = params.get("agent");
@@ -58,7 +61,7 @@ export function PersonalizationPage() {
     ?? agents[0]
     ?? null;
   const tabParam = params.get("tab");
-  const valid = MODULES.some(([key]) => key === tabParam) || tabParam === "files";
+  const valid = modules.some(([key]) => key === tabParam) || tabParam === "files";
   const tab: Tab = valid ? (tabParam as Tab) : "skills";
 
   function go(next: Tab) {
@@ -80,7 +83,7 @@ export function PersonalizationPage() {
       subtitle="配置当前专家的技能、工具、插件、子智能体、通道、人格与记忆。"
       actions={(
         <nav className={styles.moduleSwitch} aria-label="个性化功能">
-          {MODULES.map(([key, label, icon]) => (
+          {modules.map(([key, label, icon]) => (
             <button
               key={key}
               type="button"
@@ -189,7 +192,9 @@ export function PersonalizationPage() {
             <ProfileFilesPanel />
           </>
         ) : null}
-        {tab === "channels" ? <ChannelsPanel agent={selectedAgent} /> : null}
+        {tab === "channels" && canChannels ? (
+          <ChannelsPanel agent={selectedAgent} />
+        ) : null}
         <AgentConfigDrawer
           open={configOpen}
           agent={selectedAgent}

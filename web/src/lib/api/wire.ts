@@ -225,6 +225,7 @@ export interface CronJobView {
   timezone: string;
   text: string;
   enabled: boolean;
+  createdBy?: string;
   nextRunAt: number | null;
   lastRunAt: number | null;
   createdAt: number;
@@ -306,6 +307,7 @@ export interface SourceView {
   webhookUrl?: string;
   secret?: string;
   secretNote?: string;
+  createdBy?: string;
   createdAt?: number;
   callbackUrl?: string | null;
   assessment?: string;

@@ -6,6 +6,7 @@
 
 import { useState } from "react";
 import { Button, Dialog, Empty, ErrorState, Loading } from "@/components/ui";
+import { useCan } from "@/lib/auth/permissions";
 import {
   useChannels,
   useCreateChannel,
@@ -47,6 +48,7 @@ type PendingDelete =
   | null;
 
 export function SourcesTab({ mode = "all" }: { mode?: "all" | "sources" }) {
+  const canChannels = useCan("channel:read");
   const sourcesQuery = useSources();
   const jobsQuery = useCronJobs();
   const createSource = useCreateSource();
@@ -56,7 +58,7 @@ export function SourcesTab({ mode = "all" }: { mode?: "all" | "sources" }) {
   const createJob = useCreateCronJob();
   const toggleJob = useToggleCronJob();
   const deleteJob = useDeleteCronJob();
-  const channelsQuery = useChannels();
+  const channelsQuery = useChannels(canChannels);
   const createChannel = useCreateChannel();
   const updateChannel = useUpdateChannel();
   const probeChannel = useProbeChannel();
@@ -297,7 +299,7 @@ export function SourcesTab({ mode = "all" }: { mode?: "all" | "sources" }) {
         {notice ? <div className={styles.notice}>{notice}</div> : null}
         {error ? <div className={styles.error}>{error}</div> : null}
 
-        {mode !== "sources" ? (
+        {mode !== "sources" && canChannels ? (
         <section className={styles.panel} data-testid="channel-panel">
           <div className={styles.panelHead}>
             <h2>飞书通道</h2>

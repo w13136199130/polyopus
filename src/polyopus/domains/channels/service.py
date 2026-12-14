@@ -280,8 +280,9 @@ def create_channel(
         )
         conn.execute(
             "INSERT INTO sources"
-            " (tenant_id, source_id, kind, name, config_json, status, created_at,"
-            "  updated_at) VALUES (?, ?, ?, ?, ?, 'active', ?, ?)",
+            " (tenant_id, source_id, kind, name, config_json, status,"
+            "  created_by, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, 'active', ?, ?, ?)",
             (
                 tenant_id, source_id, SOURCE_KIND, source_name,
                 json.dumps({
@@ -292,7 +293,7 @@ def create_channel(
                     "channel_id": channel_id,
                     "hidden": True,
                 }, ensure_ascii=False),
-                now, now,
+                by, now, now,
             ),
         )
     except sqlite3.IntegrityError as exc:

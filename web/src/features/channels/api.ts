@@ -10,8 +10,12 @@ export const channelKeys = {
   routes: (channelId: string) => ["channel-routes", channelId] as const,
 };
 
-export function useChannels() {
-  return useQuery({ queryKey: channelKeys.list, queryFn: channels.list });
+export function useChannels(enabled = true) {
+  return useQuery({
+    queryKey: channelKeys.list,
+    queryFn: channels.list,
+    enabled,
+  });
 }
 
 function useInvalidate() {
@@ -41,11 +45,11 @@ export function useUpdateChannel() {
   });
 }
 
-export function useAgentChannels(agentId: string | null) {
+export function useAgentChannels(agentId: string | null, enabled = true) {
   return useQuery({
     queryKey: channelKeys.agent(agentId ?? ""),
     queryFn: () => agents.channels(agentId as string),
-    enabled: Boolean(agentId),
+    enabled: Boolean(agentId) && enabled,
   });
 }
 

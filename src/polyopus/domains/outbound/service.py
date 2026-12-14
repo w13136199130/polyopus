@@ -327,20 +327,26 @@ def list_outbox(
     topic: str | None = None,
     limit: int = 50,
     tenant_id: str = TENANT,
+    owner_id: str | None = None,
 ) -> list[dict[str, Any]]:
-    where: list[str] = ["tenant_id = ?"]
+    where: list[str] = ["o.tenant_id = ?"]
     params: list[Any] = [tenant_id]
+    if owner_id is not None:
+        where.append("s.created_by = ?")
+        params.append(owner_id)
     if status:
-        where.append("status = ?")
+        where.append("o.status = ?")
         params.append(status)
     if topic:
-        where.append("topic = ?")
+        where.append("o.topic = ?")
         params.append(topic)
     params.append(limit)
     rows = conn.execute(
-        "SELECT event_id, topic, status, attempts, next_retry_at, created_at, "
-        "json_extract(payload_json, '$.ticketId') AS ticket_id "
-        f"FROM outbox WHERE {' AND '.join(where)} ORDER BY id DESC LIMIT ?",
+        "SELECT o.event_id, o.topic, o.status, o.attempts, o.next_retry_at,"
+        " o.created_at, json_extract(o.payload_json, '$.ticketId') AS ticket_id "
+        "FROM outbox o LEFT JOIN sources s"
+        " ON s.source_id = json_extract(o.payload_json, '$.sourceId') "
+        f"WHERE {' AND '.join(where)} ORDER BY o.id DESC LIMIT ?",
         params,
     ).fetchall()
     return [
