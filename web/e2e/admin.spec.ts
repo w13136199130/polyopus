@@ -73,18 +73,25 @@ test("admin: create, edit and delete a custom role", async ({ page }) => {
   await dialog.getByTestId("admin-role-perm-chat:read").click();
   await dialog.getByTestId("admin-role-group-任务").locator("summary").click();
   await dialog.getByTestId("admin-role-perm-ticket:read").click();
+  await dialog.getByTestId("admin-role-max-agents").fill("2");
+  await dialog.getByTestId("admin-role-token-limit").fill("1.5");
+  await dialog.getByTestId("admin-role-backend-local").check();
   await dialog.getByTestId("admin-role-save").click();
   await expect(page.getByText(`已创建角色「${name}」`)).toBeVisible();
 
   const row = page.getByTestId("admin-role-card").filter({ hasText: name });
   await expect(row).toBeVisible();
   await expect(row).toContainText("2 项");
+  await expect(row).toContainText("专家 ≤ 2");
+  await expect(row).toContainText("Token 1.5M/月");
   await row.getByTestId("admin-role-edit").click();
   const edit = page.getByRole("dialog", { name: new RegExp(`编辑角色 ${name}`) });
   await edit.getByTestId("admin-role-group-Token 统计").locator("summary").click();
   await edit.getByTestId("admin-role-perm-usage:read").click();
+  await edit.getByTestId("admin-role-max-agents").fill("3");
   await edit.getByTestId("admin-role-save").click();
   await expect(row).toContainText("3 项");
+  await expect(row).toContainText("专家 ≤ 3");
 
   await row.getByTestId("admin-role-delete").click();
   await page.getByTestId("admin-role-delete-confirm").click();
@@ -107,6 +114,7 @@ test("admin: builtin roles can be opened and edited, but not deleted", async ({ 
   const admin = page.getByTestId("admin-role-card").filter({ hasText: "管理员" });
   await admin.getByTestId("admin-role-edit").click();
   await expect(page.getByText(/不能单独调整/)).toBeVisible();
+  await expect(page.getByTestId("admin-role-max-agents")).toBeDisabled();
 });
 
 test("admin: create and revoke an invite", async ({ page }) => {

@@ -125,6 +125,8 @@ export function useUpdateRole() {
   return useMutation({
     mutationFn: ({ roleId, ...body }: {
       roleId: string; name?: string; description?: string; permissions?: string[];
+      maxAgents?: number | null; monthlyTokenLimit?: number | null;
+      allowedBackendTypes?: string[]; storageRoots?: string[];
     }) => roles.update(roleId, body),
     onSuccess: () => void client.invalidateQueries({ queryKey: adminKeys.roles }),
   });

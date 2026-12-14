@@ -679,6 +679,28 @@ def check(
                     scope, scope_id, metric, limit, current, window,
                     subject_id=subject_id,
                 )
+        if scope == "user" and user_id:
+            has_token_month = any(
+                str(row["metric"]) == "tokens" and str(row["window"]) == "month"
+                for row in rows
+            )
+            if not has_token_month:
+                from polyopus.domains.identity import rbac
+
+                role_limit = rbac.user_policy(
+                    conn, tenant_id, user_id,
+                )["monthlyTokenLimit"]
+                if role_limit:
+                    current = used(
+                        conn, tenant_id=tenant_id, scope="user",
+                        scope_id=user_id, metric="tokens", window="month",
+                        now=now,
+                    )
+                    if current >= int(role_limit):
+                        return QuotaViolation(
+                            "user", user_id, "tokens", int(role_limit),
+                            current, "month",
+                        )
     return None
 
 

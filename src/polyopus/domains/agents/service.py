@@ -228,6 +228,82 @@ def list_agents(
     return views
 
 
+def _effective_max_agents(
+    conn: sqlite3.Connection, tenant_id: str, user_id: str,
+) -> int | None:
+    try:
+        row = conn.execute(
+            "SELECT max_agents FROM users WHERE tenant_id = ? AND user_id = ?"
+            " AND deleted_at IS NULL",
+            (tenant_id, user_id),
+        ).fetchone()
+    except sqlite3.OperationalError:
+        row = None
+    if row is not None and row[0] is not None:
+        return int(row[0])
+    from polyopus.domains.identity import rbac
+
+    return cast(
+        int | None,
+        rbac.user_policy(conn, tenant_id, user_id)["maxAgents"],
+    )
+
+
+def _enforce_storage_policy(
+    conn: sqlite3.Connection, *,
+    tenant_id: str, user_id: str, backend_id: str | None,
+) -> None:
+    from polyopus.domains.identity import rbac
+
+    policy = rbac.user_policy(conn, tenant_id, user_id)
+    allowed_kinds = policy["allowedBackendTypes"]
+    allowed_roots = policy["storageRoots"]
+    if allowed_kinds is None and allowed_roots is None:
+        return
+    if not backend_id:
+        raise AppError(
+            "VALIDATION_FAILED",
+            details={
+                "field": "storageBackendId",
+                "reason": "required_by_role_policy",
+            },
+        )
+    backend = storage_service.get_backend(
+        conn, tenant_id=tenant_id, backend_id=backend_id,
+    )
+    kind = str(backend["kind"])
+    if allowed_kinds is not None and kind not in allowed_kinds:
+        raise AppError(
+            "FORBIDDEN",
+            details={
+                "field": "storageBackendId",
+                "reason": "backend_type_not_allowed",
+            },
+        )
+    if kind == "local" and allowed_roots is not None:
+        root = str(backend["config"].get("rootDir") or "").strip()
+        if not root:
+            raise AppError(
+                "FORBIDDEN",
+                details={
+                    "field": "storageBackendId",
+                    "reason": "storage_root_not_allowed",
+                },
+            )
+        resolved = Path(root).expanduser().resolve()
+        allowed = [
+            Path(item).expanduser().resolve() for item in allowed_roots
+        ]
+        if not any(resolved == base or base in resolved.parents for base in allowed):
+            raise AppError(
+                "FORBIDDEN",
+                details={
+                    "field": "storageBackendId",
+                    "reason": "storage_root_not_allowed",
+                },
+            )
+
+
 def create_agent(
     conn: sqlite3.Connection, *,
     tenant_id: str,
@@ -242,33 +318,28 @@ def create_agent(
     name = name.strip()
     if not name:
         raise AppError("VALIDATION_FAILED", details={"name": "required"})
-    try:
-        owner = conn.execute(
-            "SELECT max_agents FROM users WHERE tenant_id = ? AND user_id = ? "
-            "AND deleted_at IS NULL",
-            (tenant_id, created_by),
-        ).fetchone()
-    except sqlite3.OperationalError:
-        # Legacy/partial schemas (pre-0065) have no limit column.
-        owner = None
-    if owner is not None and owner[0] is not None:
+    max_agents = _effective_max_agents(conn, tenant_id, created_by)
+    if max_agents is not None:
         used = conn.execute(
             "SELECT COUNT(*) FROM agents WHERE tenant_id = ? AND created_by = ? "
             "AND deleted_at IS NULL",
             (tenant_id, created_by),
         ).fetchone()
-        if used is not None and int(used[0]) >= int(owner[0]):
+        if used is not None and int(used[0]) >= max_agents:
             raise AppError(
                 "CONFLICT",
                 details={
                     "reason": "agent_limit_reached",
-                    "maxAgents": int(owner[0]),
+                    "maxAgents": max_agents,
                 },
             )
     agent_id = "ag_" + secrets.token_hex(8)
     now = _now()
     binding = storage_service.validate_binding(
         conn, tenant_id=tenant_id, backend_id=storage_backend_id,
+    )
+    _enforce_storage_policy(
+        conn, tenant_id=tenant_id, user_id=created_by, backend_id=binding,
     )
     # CAP-25: `tools` used to live here but the live source is tool_settings;
     # it is no longer written. `knowledge` remains the expert-default KB list.
@@ -364,7 +435,7 @@ def update_agent(
     knowledge: list[str] | None = None,
     by: str = "system",
 ) -> dict[str, Any]:
-    get_agent(conn, tenant_id=tenant_id, agent_id=agent_id)
+    current = get_agent(conn, tenant_id=tenant_id, agent_id=agent_id)
     before_knowledge = (
         list(_draft_config(conn, agent_id).get("knowledge") or [])
         if knowledge is not None else None
@@ -422,6 +493,11 @@ def update_agent(
     if storage_backend_id is not None:
         binding = storage_service.validate_binding(
             conn, tenant_id=tenant_id, backend_id=storage_backend_id,
+        )
+        _enforce_storage_policy(
+            conn, tenant_id=tenant_id,
+            user_id=str(current.get("createdBy") or ""),
+            backend_id=binding,
         )
         updates.append("storage_backend_id = ?")
         params.append(binding)

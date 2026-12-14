@@ -662,6 +662,10 @@ export interface RoleRow {
   builtin: boolean;
   permissions: string[];
   userCount: number;
+  maxAgents: number | null;
+  monthlyTokenLimit: number | null;
+  allowedBackendTypes: string[];
+  storageRoots: string[];
 }
 
 export interface RoleListResponse {

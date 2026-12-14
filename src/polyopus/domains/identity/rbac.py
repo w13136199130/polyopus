@@ -17,6 +17,7 @@ import secrets
 import sqlite3
 import time
 from dataclasses import replace
+from pathlib import Path
 from typing import Any, cast
 
 from polyopus.domains.audit import service as audit
@@ -314,6 +315,67 @@ def _normalize_permissions(permissions: list[str]) -> list[str]:
     return expanded
 
 
+UNSET = object()
+STORAGE_KINDS = ("local", "s3")
+
+
+def _column(row: sqlite3.Row, name: str, default: Any = None) -> Any:
+    return row[name] if name in row.keys() else default
+
+
+def _json_list(value: Any) -> list[str]:
+    if value is None:
+        return []
+    try:
+        parsed = json.loads(str(value))
+    except (TypeError, ValueError):
+        return []
+    if not isinstance(parsed, list):
+        return []
+    return [str(item) for item in parsed if str(item).strip()]
+
+
+def _normalize_limit(value: int | None, field: str) -> int | None:
+    """None/0 = no explicit role limit."""
+    if value is None or value == 0:
+        return None
+    if value < 0:
+        raise AppError("VALIDATION_FAILED", details={field: "negative"})
+    return int(value)
+
+
+def _normalize_backend_types(value: list[str] | None) -> list[str] | None:
+    if value is None:
+        return None
+    items = list(dict.fromkeys(str(item).strip() for item in value))
+    items = [item for item in items if item]
+    unknown = [item for item in items if item not in STORAGE_KINDS]
+    if unknown:
+        raise AppError(
+            "VALIDATION_FAILED",
+            details={"allowedBackendTypes": unknown},
+        )
+    return items or None
+
+
+def _normalize_storage_roots(value: list[str] | None) -> list[str] | None:
+    if value is None:
+        return None
+    roots: list[str] = []
+    for raw in value:
+        text = str(raw).strip()
+        if not text:
+            continue
+        path = Path(text).expanduser()
+        if not path.is_absolute():
+            raise AppError(
+                "VALIDATION_FAILED",
+                details={"storageRoots": "absolute_path_required"},
+            )
+        roots.append(str(path.resolve()))
+    return list(dict.fromkeys(roots)) or None
+
+
 def role_view(row: sqlite3.Row, user_count: int = 0) -> dict[str, Any]:
     try:
         permissions = list(json.loads(row["permissions_json"] or "[]"))
@@ -326,6 +388,12 @@ def role_view(row: sqlite3.Row, user_count: int = 0) -> dict[str, Any]:
         "builtin": bool(row["builtin"]),
         "permissions": permissions,
         "userCount": int(user_count),
+        "maxAgents": _column(row, "max_agents"),
+        "monthlyTokenLimit": _column(row, "monthly_token_limit"),
+        "allowedBackendTypes": _json_list(
+            _column(row, "allowed_backend_types"),
+        ),
+        "storageRoots": _json_list(_column(row, "storage_roots")),
     }
 
 
@@ -337,6 +405,73 @@ def role_member_count(conn: sqlite3.Connection, role_id: str) -> int:
         (role_id,),
     ).fetchone()
     return int(row[0]) if row is not None else 0
+
+
+def user_policy(
+    conn: sqlite3.Connection, tenant_id: str, user_id: str,
+) -> dict[str, Any]:
+    """Most permissive policy across a user's roles.
+
+    `None` means unrestricted. Multiple roles union their allowed backends and
+    roots; a role without a limit makes that dimension unbounded. The admin
+    role (`*`) is always unrestricted.
+    """
+    unrestricted = {
+        "maxAgents": None,
+        "monthlyTokenLimit": None,
+        "allowedBackendTypes": None,
+        "storageRoots": None,
+    }
+    rows = conn.execute(
+        "SELECT r.* FROM roles r JOIN user_roles ur ON ur.role_id = r.role_id "
+        "JOIN users u ON u.user_id = ur.user_id "
+        "WHERE ur.user_id = ? AND u.tenant_id = ? AND u.deleted_at IS NULL",
+        (user_id, tenant_id),
+    ).fetchall()
+    if not rows:
+        return unrestricted
+
+    max_agents_unbounded = False
+    token_unbounded = False
+    backends_unbounded = False
+    roots_unbounded = False
+    max_agents = 0
+    token_limit = 0
+    backends: set[str] = set()
+    roots: set[str] = set()
+    for row in rows:
+        try:
+            permissions = list(json.loads(row["permissions_json"] or "[]"))
+        except (TypeError, ValueError):
+            permissions = []
+        if "*" in permissions:
+            return unrestricted
+        role_max = _column(row, "max_agents")
+        if role_max is None or int(role_max) == 0:
+            max_agents_unbounded = True
+        else:
+            max_agents = max(max_agents, int(role_max))
+        role_token = _column(row, "monthly_token_limit")
+        if role_token is None or int(role_token) == 0:
+            token_unbounded = True
+        else:
+            token_limit = max(token_limit, int(role_token))
+        role_backends = _json_list(_column(row, "allowed_backend_types"))
+        if not role_backends:
+            backends_unbounded = True
+        else:
+            backends.update(role_backends)
+        role_roots = _json_list(_column(row, "storage_roots"))
+        if not role_roots:
+            roots_unbounded = True
+        else:
+            roots.update(role_roots)
+    return {
+        "maxAgents": None if max_agents_unbounded else max_agents,
+        "monthlyTokenLimit": None if token_unbounded else token_limit,
+        "allowedBackendTypes": None if backends_unbounded else sorted(backends),
+        "storageRoots": None if roots_unbounded else sorted(roots),
+    }
 
 
 def _get_role(
@@ -354,21 +489,38 @@ def _get_role(
 def create_role(
     conn: sqlite3.Connection, *, tenant_id: str, name: str,
     description: str | None, permissions: list[str], by: str = "system",
+    max_agents: int | None = None,
+    monthly_token_limit: int | None = None,
+    allowed_backend_types: list[str] | None = None,
+    storage_roots: list[str] | None = None,
 ) -> dict[str, Any]:
     ensure_builtin_roles(conn, tenant_id)
     clean_name = name.strip()
     if not clean_name:
         raise AppError("VALIDATION_FAILED", details={"name": "required"})
     clean_permissions = _normalize_permissions(permissions)
+    clean_max_agents = _normalize_limit(max_agents, "maxAgents")
+    clean_token_limit = _normalize_limit(
+        monthly_token_limit, "monthlyTokenLimit",
+    )
+    clean_backends = _normalize_backend_types(allowed_backend_types)
+    clean_roots = _normalize_storage_roots(storage_roots)
     now = int(time.time())
     role_id = new_role_id()
     try:
         conn.execute(
             "INSERT INTO roles (role_id, tenant_id, name, description, builtin,"
-            " permissions_json, created_at, updated_at)"
-            " VALUES (?, ?, ?, ?, 0, ?, ?, ?)",
-            (role_id, tenant_id, clean_name, description or None,
-             json.dumps(clean_permissions), now, now),
+            " permissions_json, max_agents, monthly_token_limit,"
+            " allowed_backend_types, storage_roots, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                role_id, tenant_id, clean_name, description or None,
+                json.dumps(clean_permissions), clean_max_agents,
+                clean_token_limit,
+                json.dumps(clean_backends) if clean_backends else None,
+                json.dumps(clean_roots) if clean_roots else None,
+                now, now,
+            ),
         )
     except sqlite3.IntegrityError as exc:
         conn.rollback()
@@ -378,7 +530,11 @@ def create_role(
     conn.commit()
     _role_audit(conn, action="role.create", tenant_id=tenant_id, actor=by,
                 role_id=role_id,
-                detail={"name": clean_name, "permissions": clean_permissions})
+                detail={
+                    "name": clean_name, "permissions": clean_permissions,
+                    "maxAgents": clean_max_agents,
+                    "monthlyTokenLimit": clean_token_limit,
+                })
     return role_view(_get_role(conn, tenant_id, role_id))
 
 
@@ -386,16 +542,26 @@ def update_role(
     conn: sqlite3.Connection, *, tenant_id: str, role_id: str,
     name: str | None = None, description: str | None = None,
     permissions: list[str] | None = None, by: str = "system",
+    max_agents: int | None | object = UNSET,
+    monthly_token_limit: int | None | object = UNSET,
+    allowed_backend_types: list[str] | None | object = UNSET,
+    storage_roots: list[str] | None | object = UNSET,
 ) -> dict[str, Any]:
     row = _get_role(conn, tenant_id, role_id)
     builtin = bool(row["builtin"])
     current_name = str(row["name"])
+    policy_changed = any(
+        value is not UNSET for value in (
+            max_agents, monthly_token_limit,
+            allowed_backend_types, storage_roots,
+        )
+    )
     if builtin:
         if name is not None and name.strip() != current_name:
             raise AppError(
                 "CONFLICT", details={"reason": "builtin_role_name"},
             )
-        if current_name == "admin" and permissions is not None:
+        if current_name == "admin" and (permissions is not None or policy_changed):
             raise AppError(
                 "CONFLICT", details={"reason": "admin_role_locked"},
             )
@@ -418,6 +584,34 @@ def update_role(
     if clean_permissions is not None:
         updates.append("permissions_json = ?")
         values.append(json.dumps(clean_permissions))
+    clean_max_agents: int | None = None
+    clean_token_limit: int | None = None
+    clean_backends: list[str] | None = None
+    clean_roots: list[str] | None = None
+    if max_agents is not UNSET:
+        clean_max_agents = _normalize_limit(
+            cast(int | None, max_agents), "maxAgents",
+        )
+        updates.append("max_agents = ?")
+        values.append(clean_max_agents)
+    if monthly_token_limit is not UNSET:
+        clean_token_limit = _normalize_limit(
+            cast(int | None, monthly_token_limit), "monthlyTokenLimit",
+        )
+        updates.append("monthly_token_limit = ?")
+        values.append(clean_token_limit)
+    if allowed_backend_types is not UNSET:
+        clean_backends = _normalize_backend_types(
+            cast(list[str] | None, allowed_backend_types),
+        )
+        updates.append("allowed_backend_types = ?")
+        values.append(json.dumps(clean_backends) if clean_backends else None)
+    if storage_roots is not UNSET:
+        clean_roots = _normalize_storage_roots(
+            cast(list[str] | None, storage_roots),
+        )
+        updates.append("storage_roots = ?")
+        values.append(json.dumps(clean_roots) if clean_roots else None)
     if not updates:
         return role_view(row, role_member_count(conn, role_id))
     updates.append("updated_at = ?")
@@ -439,6 +633,8 @@ def update_role(
                 detail={
                     "name": name, "description": description,
                     "permissions": clean_permissions,
+                    "maxAgents": clean_max_agents,
+                    "monthlyTokenLimit": clean_token_limit,
                 })
     return role_view(
         _get_role(conn, tenant_id, role_id), role_member_count(conn, role_id),

@@ -6,7 +6,6 @@ import {
   Drawer,
   ErrorState,
   Loading,
-  Switch,
   ViewToggle,
 } from "@/components/ui";
 import { useCan } from "@/lib/auth/permissions";
@@ -52,22 +51,20 @@ function permissionCount(role: RoleRow): string {
   return `${role.permissions.length} 项`;
 }
 
-function RolePolicyRow({ label, hint }: { label: string; hint: string }) {
-  return (
-    <div className={styles.field}>
-      <span>{label}</span>
-      <div className={styles.tokenField}>
-        <Switch
-          checked={false}
-          disabled
-          label={`${label}（尚未接入）`}
-          onChange={() => undefined}
-        />
-        <span className={styles.muted}>尚未接入</span>
-      </div>
-      <p className={styles.hint}>{hint}</p>
-    </div>
-  );
+function policySummary(role: RoleRow): string {
+  const parts: string[] = [];
+  if (role.maxAgents) parts.push(`专家 ≤ ${role.maxAgents}`);
+  if (role.monthlyTokenLimit) {
+    const millions = role.monthlyTokenLimit / 1_000_000;
+    parts.push(`Token ${Number.isInteger(millions) ? millions : millions.toFixed(1)}M/月`);
+  }
+  if (role.allowedBackendTypes.length) {
+    parts.push(role.allowedBackendTypes.join(" / "));
+  }
+  if (role.storageRoots.length) {
+    parts.push(`${role.storageRoots.length} 个存储根`);
+  }
+  return parts.length ? parts.join(" · ") : "不限制";
 }
 
 export function AdminRolesPanel({
@@ -86,8 +83,18 @@ export function AdminRolesPanel({
   const [view, setView] = useState<"card" | "table">("card");
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [editing, setEditing] = useState<RoleRow | null>(null);
-  const [form, setForm] = useState<{ name: string; description: string; permissions: string[] }>({
+  const [form, setForm] = useState<{
+    name: string;
+    description: string;
+    permissions: string[];
+    maxAgents: string;
+    monthlyTokenLimit: string;
+    allowedBackendTypes: string[];
+    storageRoots: string;
+  }>({
     name: "", description: "", permissions: [],
+    maxAgents: "", monthlyTokenLimit: "",
+    allowedBackendTypes: [], storageRoots: "",
   });
   const [pendingDelete, setPendingDelete] = useState<RoleRow | null>(null);
 
@@ -103,7 +110,11 @@ export function AdminRolesPanel({
 
   function openCreate() {
     setEditing(null);
-    setForm({ name: "", description: "", permissions: [] });
+    setForm({
+      name: "", description: "", permissions: [],
+      maxAgents: "", monthlyTokenLimit: "",
+      allowedBackendTypes: [], storageRoots: "",
+    });
     setDrawerOpen(true);
   }
 
@@ -115,6 +126,12 @@ export function AdminRolesPanel({
         ? roleDescription(role.name, roles)
         : (role.description ?? ""),
       permissions: role.permissions.filter((permission) => permission !== "*"),
+      maxAgents: role.maxAgents ? String(role.maxAgents) : "",
+      monthlyTokenLimit: role.monthlyTokenLimit
+        ? String(role.monthlyTokenLimit / 1_000_000)
+        : "",
+      allowedBackendTypes: [...role.allowedBackendTypes],
+      storageRoots: role.storageRoots.join("\n"),
     });
     setDrawerOpen(true);
   }
@@ -157,6 +174,36 @@ export function AdminRolesPanel({
       onError("至少选择一个权限");
       return;
     }
+    const maxAgents = form.maxAgents.trim()
+      ? Number(form.maxAgents)
+      : null;
+    if (maxAgents !== null && (!Number.isInteger(maxAgents) || maxAgents < 1)) {
+      onError("专家数量上限需为正整数，留空表示不限制");
+      return;
+    }
+    const tokenMillions = form.monthlyTokenLimit.trim()
+      ? Number(form.monthlyTokenLimit)
+      : null;
+    if (
+      tokenMillions !== null
+      && (!Number.isFinite(tokenMillions) || tokenMillions <= 0)
+    ) {
+      onError("Token 上限需大于 0，留空表示不限制");
+      return;
+    }
+    const monthlyTokenLimit = tokenMillions === null
+      ? null
+      : Math.round(tokenMillions * 1_000_000);
+    const storageRoots = form.storageRoots
+      .split(/\r?\n/)
+      .map((item) => item.trim())
+      .filter(Boolean);
+    const policy = adminRole ? {} : {
+      maxAgents,
+      monthlyTokenLimit,
+      allowedBackendTypes: form.allowedBackendTypes,
+      storageRoots,
+    };
     try {
       if (editing) {
         await updateRole.mutateAsync({
@@ -164,6 +211,7 @@ export function AdminRolesPanel({
           ...(editing.builtin ? {} : { name }),
           description: form.description.trim(),
           permissions: adminRole ? undefined : form.permissions,
+          ...policy,
         });
         onNotice(`已保存角色「${roleLabel(editing.name)}」`);
       } else {
@@ -171,6 +219,7 @@ export function AdminRolesPanel({
           name,
           description: form.description.trim() || undefined,
           permissions: form.permissions,
+          ...policy,
         });
         onNotice(`已创建角色「${name}」`);
       }
@@ -191,15 +240,24 @@ export function AdminRolesPanel({
   }
 
   const busy = createRole.isPending || updateRole.isPending;
+  const policyLocked = editing ? roleIsAdmin(editing.name, roles) : false;
+
+  function toggleBackend(kind: string, checked: boolean) {
+    setForm((current) => ({
+      ...current,
+      allowedBackendTypes: checked
+        ? [...new Set([...current.allowedBackendTypes, kind])]
+        : current.allowedBackendTypes.filter((item) => item !== kind),
+    }));
+  }
 
   return (
     <div className={styles.panel}>
       <div className={styles.roleLegend}>
         <b>角色管理</b>
         <span>
-          角色定义菜单和功能权限，修改后立即影响其成员。用户新建/编辑时只需选择角色。
-          内置角色可调整描述和权限，但不能重命名或删除；管理员角色权限固定为全部。
-          角色级资源策略尚未接入。
+          角色定义菜单、功能权限和资源使用策略，修改后立即影响其成员。用户新建/编辑时只需选择角色。
+          内置角色可调整描述、权限和策略，但不能重命名或删除；管理员角色固定为全部权限且不限制资源。
         </span>
       </div>
 
@@ -262,7 +320,9 @@ export function AdminRolesPanel({
                   </td>
                   <td>{role.userCount} 人</td>
                   <td>{permissionCount(role)}</td>
-                  <td className={styles.muted} title="角色级资源策略尚未接入">未启用</td>
+                  <td className={styles.muted} title={policySummary(role)}>
+                    {policySummary(role)}
+                  </td>
                   <td>
                     <div className={styles.rowActions}>
                       <Button
@@ -318,7 +378,7 @@ export function AdminRolesPanel({
               <div className={styles.roleCardMeta}>
                 <span>{role.userCount} 人</span>
                 <span>{permissionCount(role)}</span>
-                <span>资源策略未启用</span>
+                <span>{policySummary(role)}</span>
               </div>
               <div className={styles.cardFooter}>
                 <span className={styles.spacer} />
@@ -484,24 +544,77 @@ export function AdminRolesPanel({
           <section className={styles.drawerSection}>
             <h3 className={styles.sectionTitle}>资源使用策略</h3>
             <p className={styles.hint}>
-              角色级资源策略尚未接入；当前 Token 与专家数量上限在用户上单独设置。
+              用户级覆盖优先；用户没有单独设置时跟随角色。多个角色并存时取最宽松的策略。
+              管理员角色固定不限制。
             </p>
-            <RolePolicyRow
-              label="可用后端类型"
-              hint="限制该角色用户创建专家时可以选择的后端类型。"
-            />
-            <RolePolicyRow
-              label="允许的存储根目录"
-              hint="限制该角色用户创建专家时的本地存储根目录。"
-            />
-            <RolePolicyRow
-              label="Token 使用上限"
-              hint="该角色用户所有专家累计的输入 + 输出 token。"
-            />
-            <RolePolicyRow
-              label="专家数量上限"
-              hint="该角色用户可创建的专家数量（不含团队）。"
-            />
+            <label className={styles.field}>
+              <span>专家数量上限</span>
+              <input
+                type="number"
+                min="1"
+                step="1"
+                data-testid="admin-role-max-agents"
+                value={form.maxAgents}
+                disabled={policyLocked}
+                placeholder="留空不限制"
+                onChange={(event) => setForm({
+                  ...form, maxAgents: event.target.value,
+                })}
+              />
+              <p className={styles.hint}>该角色用户可创建的专家数量（不含团队）。</p>
+            </label>
+            <label className={styles.field}>
+              <span>Token 使用上限（百万 / 月）</span>
+              <input
+                type="number"
+                min="0.1"
+                step="0.1"
+                data-testid="admin-role-token-limit"
+                value={form.monthlyTokenLimit}
+                disabled={policyLocked}
+                placeholder="留空不限制"
+                onChange={(event) => setForm({
+                  ...form, monthlyTokenLimit: event.target.value,
+                })}
+              />
+              <p className={styles.hint}>
+                该角色用户所有专家累计的输入 + 输出 token；用户显式配额优先。
+              </p>
+            </label>
+            <div className={styles.field}>
+              <span>可用后端类型</span>
+              <div className={styles.tokenField}>
+                {(["local", "s3"] as const).map((kind) => (
+                  <label key={kind}>
+                    <input
+                      type="checkbox"
+                      data-testid={`admin-role-backend-${kind}`}
+                      checked={form.allowedBackendTypes.includes(kind)}
+                      disabled={policyLocked}
+                      onChange={(event) => toggleBackend(kind, event.target.checked)}
+                    />
+                    {kind === "local" ? "本地目录" : "S3 兼容存储"}
+                  </label>
+                ))}
+              </div>
+              <p className={styles.hint}>全部不勾选表示不限制；限制后创建专家必须选择允许的后端。</p>
+            </div>
+            <label className={styles.field}>
+              <span>允许的存储根目录</span>
+              <textarea
+                data-testid="admin-role-storage-roots"
+                rows={3}
+                value={form.storageRoots}
+                disabled={policyLocked}
+                placeholder={"每行一个绝对路径，例如：\n/data/experts"}
+                onChange={(event) => setForm({
+                  ...form, storageRoots: event.target.value,
+                })}
+              />
+              <p className={styles.hint}>
+                仅对本地后端生效；留空不限制，配置后本地根目录必须位于其一之下。
+              </p>
+            </label>
           </section>
         </div>
       </Drawer>

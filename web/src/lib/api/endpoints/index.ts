@@ -550,12 +550,18 @@ export const roles = {
     apiFetch<{ items: RoleRow[]; catalog: string[] }>("/roles")),
   create: op("POST", "/roles", (body: {
     name: string; description?: string; permissions: string[];
+    maxAgents?: number | null; monthlyTokenLimit?: number | null;
+    allowedBackendTypes?: string[]; storageRoots?: string[];
   }) => apiFetch<RoleRow>("/roles", {
     method: "POST", body: JSON.stringify(body),
   })),
   update: op("PATCH", "/roles/{role_id}", (
     roleId: string,
-    body: { name?: string; description?: string; permissions?: string[] },
+    body: {
+      name?: string; description?: string; permissions?: string[];
+      maxAgents?: number | null; monthlyTokenLimit?: number | null;
+      allowedBackendTypes?: string[]; storageRoots?: string[];
+    },
   ) => apiFetch<RoleRow>(`/roles/${encodeURIComponent(roleId)}`, {
     method: "PATCH", body: JSON.stringify(body),
   })),

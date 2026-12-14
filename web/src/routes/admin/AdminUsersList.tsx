@@ -167,30 +167,6 @@ function PasswordField({
   );
 }
 
-function PolicyPlaceholder({
-  label,
-  hint,
-}: {
-  label: string;
-  hint: string;
-}) {
-  return (
-    <div className={styles.field}>
-      <span>{label}</span>
-      <div className={styles.tokenField}>
-        <Switch
-          checked={false}
-          disabled
-          label={`${label}（尚未接入）`}
-          onChange={() => undefined}
-        />
-        <span className={styles.muted}>尚未接入</span>
-      </div>
-      <p className={styles.hint}>{hint}</p>
-    </div>
-  );
-}
-
 
 function roleTone(name: string): string {
   if (name === "admin") return styles.badgeBlue;
@@ -346,7 +322,7 @@ function TokenLimitField({
         <span className={styles.muted}>百万 tokens / 月</span>
       </div>
       <p className={styles.hint}>
-        {hint ?? "该用户所有专家累计的输入 + 输出 token；关闭表示不限制。"}
+        {hint ?? "该用户所有专家累计的输入 + 输出 token；关闭表示跟随角色策略，角色也未设置则不限制。"}
       </p>
     </div>
   );
@@ -1238,16 +1214,11 @@ export function AdminUsersList({
                 />
                 <span className={styles.muted}>个专家</span>
               </div>
-              <p className={styles.hint}>该用户可创建的专家数量（不含团队）；关闭表示不限制。</p>
+              <p className={styles.hint}>该用户可创建的专家数量（不含团队）；关闭表示跟随角色策略，角色也未设置则不限制。</p>
             </div>
-            <PolicyPlaceholder
-              label="可用后端类型"
-              hint="限制该用户创建专家时可以选择的后端类型；后端类型策略尚未接入。"
-            />
-            <PolicyPlaceholder
-              label="允许的存储根目录"
-              hint="限制该用户创建专家时的本地存储根目录；存储根目录策略尚未接入。"
-            />
+            <p className={styles.hint}>
+              可用后端类型与存储根目录跟随所选角色的资源策略；用户级覆盖尚未接入。
+            </p>
           </section>
         </form>
       </Drawer>
@@ -1386,16 +1357,11 @@ export function AdminUsersList({
                 />
                 <span className={styles.muted}>个专家</span>
               </div>
-              <p className={styles.hint}>该用户可创建的专家数量（不含团队）；关闭表示不限制。</p>
+              <p className={styles.hint}>该用户可创建的专家数量（不含团队）；关闭表示跟随角色策略，角色也未设置则不限制。</p>
             </div>
-            <PolicyPlaceholder
-              label="可用后端类型"
-              hint="限制该用户创建专家时可以选择的后端类型；后端类型策略尚未接入。"
-            />
-            <PolicyPlaceholder
-              label="允许的存储根目录"
-              hint="限制该用户创建专家时的本地存储根目录；存储根目录策略尚未接入。"
-            />
+            <p className={styles.hint}>
+              可用后端类型与存储根目录跟随所选角色的资源策略；用户级覆盖尚未接入。
+            </p>
           </section>
         </div>
       </Drawer>

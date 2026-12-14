@@ -11,7 +11,7 @@ from __future__ import annotations
 from sqlite3 import Connection
 
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel, Field
+from pydantic import AliasChoices, BaseModel, Field
 
 from polyopus.api.deps import get_db, require_permission
 from polyopus.domains.identity import rbac
@@ -24,12 +24,48 @@ class RoleCreateBody(BaseModel):
     name: str = Field(min_length=1, max_length=64)
     description: str | None = Field(default=None, max_length=500)
     permissions: list[str] = Field(min_length=1)
+    max_agents: int | None = Field(
+        default=None, ge=0,
+        validation_alias=AliasChoices("maxAgents", "max_agents"),
+    )
+    monthly_token_limit: int | None = Field(
+        default=None, ge=0,
+        validation_alias=AliasChoices("monthlyTokenLimit", "monthly_token_limit"),
+    )
+    allowed_backend_types: list[str] | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "allowedBackendTypes", "allowed_backend_types",
+        ),
+    )
+    storage_roots: list[str] | None = Field(
+        default=None,
+        validation_alias=AliasChoices("storageRoots", "storage_roots"),
+    )
 
 
 class RoleUpdateBody(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=64)
     description: str | None = Field(default=None, max_length=500)
     permissions: list[str] | None = Field(default=None, min_length=1)
+    max_agents: int | None = Field(
+        default=None, ge=0,
+        validation_alias=AliasChoices("maxAgents", "max_agents"),
+    )
+    monthly_token_limit: int | None = Field(
+        default=None, ge=0,
+        validation_alias=AliasChoices("monthlyTokenLimit", "monthly_token_limit"),
+    )
+    allowed_backend_types: list[str] | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "allowedBackendTypes", "allowed_backend_types",
+        ),
+    )
+    storage_roots: list[str] | None = Field(
+        default=None,
+        validation_alias=AliasChoices("storageRoots", "storage_roots"),
+    )
 
 
 @router.get("")
@@ -62,6 +98,10 @@ def create_role(
     return rbac.create_role(
         conn, tenant_id=user.tenant_id, name=body.name,
         description=body.description, permissions=body.permissions,
+        max_agents=body.max_agents,
+        monthly_token_limit=body.monthly_token_limit,
+        allowed_backend_types=body.allowed_backend_types,
+        storage_roots=body.storage_roots,
         by=user.user_id,
     )
 
@@ -73,10 +113,18 @@ def update_role(
     user: User = Depends(require_permission("admin:write")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
+    policy: dict[str, object] = {}
+    for field in (
+        "max_agents", "monthly_token_limit",
+        "allowed_backend_types", "storage_roots",
+    ):
+        if field in body.model_fields_set:
+            policy[field] = getattr(body, field)
     return rbac.update_role(
         conn, tenant_id=user.tenant_id, role_id=role_id,
         name=body.name, description=body.description,
         permissions=body.permissions, by=user.user_id,
+        **policy,
     )
 
 

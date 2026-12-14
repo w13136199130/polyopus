@@ -7,10 +7,14 @@ const roles: RoleRow[] = [
   {
     id: "rl_admin", name: "admin", description: null, builtin: true,
     permissions: ["*"], userCount: 1,
+    maxAgents: null, monthlyTokenLimit: null,
+    allowedBackendTypes: [], storageRoots: [],
   },
   {
     id: "rl_ops", name: "ops", description: "自定义", builtin: false,
     permissions: ["chat:read", "ticket:read"], userCount: 2,
+    maxAgents: null, monthlyTokenLimit: null,
+    allowedBackendTypes: [], storageRoots: [],
   },
 ];
 
