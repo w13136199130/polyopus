@@ -17,11 +17,17 @@ router = APIRouter(tags=["knowledge"])
 class KbCreateBody(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     description: str | None = None
+    visibility: str | None = Field(
+        default=None, pattern="^(private|team|tenant|public)$",
+    )
 
 
 class KbPatchBody(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=120)
     description: str | None = None
+    visibility: str | None = Field(
+        default=None, pattern="^(private|team|tenant|public)$",
+    )
 
 
 class DocCreateBody(BaseModel):
@@ -39,7 +45,9 @@ def list_kbs(
     user: User = Depends(require_permission("knowledge:read")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
-    return {"items": service.list_kbs(conn, tenant_id=user.tenant_id)}
+    return {"items": service.list_kbs(
+        conn, tenant_id=user.tenant_id, viewer_id=user.user_id,
+    )}
 
 
 @router.post("/knowledge-bases", status_code=201)
@@ -51,6 +59,8 @@ def create_kb(
     kb_id = service.create_kb(
         conn, body.name, tenant_id=user.tenant_id,
         description=body.description,
+        created_by=user.user_id,
+        visibility=body.visibility or "private",
     )
     return service.get_kb(conn, kb_id, tenant_id=user.tenant_id)
 
@@ -62,9 +72,12 @@ def update_kb(
     user: User = Depends(require_permission("knowledge:write")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
+    service.ensure_access(
+        conn, kb_id, tenant_id=user.tenant_id, user_id=user.user_id, write=True,
+    )
     return service.update_kb(
         conn, kb_id, tenant_id=user.tenant_id, name=body.name,
-        description=body.description,
+        description=body.description, visibility=body.visibility,
     )
 
 
@@ -74,6 +87,9 @@ def delete_kb(
     user: User = Depends(require_permission("knowledge:write")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
+    service.ensure_access(
+        conn, kb_id, tenant_id=user.tenant_id, user_id=user.user_id, write=True,
+    )
     service.delete_kb(conn, kb_id, tenant_id=user.tenant_id)
     return {"ok": True, "kbId": kb_id}
 
@@ -86,6 +102,9 @@ def list_docs(
     user: User = Depends(require_permission("knowledge:read")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
+    service.ensure_access(
+        conn, kb_id, tenant_id=user.tenant_id, user_id=user.user_id,
+    )
     return {
         "items": service.list_docs(
             conn, kb_id, tenant_id=user.tenant_id, q=q, folder=folder
@@ -100,6 +119,9 @@ def upload_doc(
     user: User = Depends(require_permission("knowledge:write")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
+    service.ensure_access(
+        conn, kb_id, tenant_id=user.tenant_id, user_id=user.user_id, write=True,
+    )
     doc_id = service.ingest_markdown(
         conn, kb_id, body.filename, body.content, tenant_id=user.tenant_id
     )
@@ -112,6 +134,9 @@ def reindex_all(
     user: User = Depends(require_permission("knowledge:write")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
+    service.ensure_access(
+        conn, kb_id, tenant_id=user.tenant_id, user_id=user.user_id, write=True,
+    )
     return service.reindex_all(
         conn, kb_id, tenant_id=user.tenant_id
     )
@@ -124,6 +149,9 @@ def search(
     user: User = Depends(require_permission("knowledge:read")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
+    service.ensure_access(
+        conn, kb_id, tenant_id=user.tenant_id, user_id=user.user_id,
+    )
     return service.search(
         conn, kb_id, body.query, tenant_id=user.tenant_id, top_k=body.topK
     )
@@ -135,6 +163,10 @@ def get_doc(
     user: User = Depends(require_permission("knowledge:read")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
+    kb_id = service.doc_kb_id(conn, doc_id, tenant_id=user.tenant_id)
+    service.ensure_access(
+        conn, kb_id, tenant_id=user.tenant_id, user_id=user.user_id,
+    )
     return service.get_doc(conn, doc_id, tenant_id=user.tenant_id)
 
 
@@ -144,6 +176,10 @@ def preview_doc(
     user: User = Depends(require_permission("knowledge:read")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
+    kb_id = service.doc_kb_id(conn, doc_id, tenant_id=user.tenant_id)
+    service.ensure_access(
+        conn, kb_id, tenant_id=user.tenant_id, user_id=user.user_id,
+    )
     return service.preview_doc(conn, doc_id, tenant_id=user.tenant_id)
 
 
@@ -153,6 +189,10 @@ def reindex_doc(
     user: User = Depends(require_permission("knowledge:write")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
+    kb_id = service.doc_kb_id(conn, doc_id, tenant_id=user.tenant_id)
+    service.ensure_access(
+        conn, kb_id, tenant_id=user.tenant_id, user_id=user.user_id, write=True,
+    )
     return service.reindex_doc(conn, doc_id, tenant_id=user.tenant_id)
 
 
@@ -162,5 +202,9 @@ def delete_doc(
     user: User = Depends(require_permission("knowledge:write")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
+    kb_id = service.doc_kb_id(conn, doc_id, tenant_id=user.tenant_id)
+    service.ensure_access(
+        conn, kb_id, tenant_id=user.tenant_id, user_id=user.user_id, write=True,
+    )
     service.delete_doc(conn, doc_id, tenant_id=user.tenant_id)
     return {"ok": True, "docId": doc_id}

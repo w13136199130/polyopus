@@ -19,6 +19,7 @@ from polyopus.api.app import create_app
 from polyopus.config import Settings
 from polyopus.domains.agents import docs as agent_docs
 from polyopus.domains.memory import api as memory_api
+from polyopus.domains.memory import topics as memory_topics
 from polyopus.platform.db import migrator as m
 from polyopus.platform.db.seed import ensure_admin
 
@@ -35,7 +36,8 @@ def env(tmp_path: Path) -> Iterator[tuple[Path, TestClient, dict[str, str]]]:
     ensure_admin(conn, password=PASSWORD)
     conn.close()
     settings = Settings(db_path=db, secret_key="s", access_ttl_seconds=3600,
-                        session_ttl_seconds=86400, embedded_worker=False)
+                        session_ttl_seconds=86400, embedded_worker=False,
+                        workspace_dir=tmp_path / "ws")
     with TestClient(create_app(settings)) as client:
         assert login(client, "admin", PASSWORD).status_code == 200
         ids: dict[str, str] = {}
@@ -207,4 +209,201 @@ def test_memory_doc_uses_current_user_owner(
     doc = agent_docs._memory_doc(conn, "default", ids["alice"])
     assert "Alice 的私密记忆" in doc["content"]
     assert "Bob 的私密记忆" not in doc["content"]
+    conn.close()
+
+
+def test_knowledge_bases_owner_and_tenant_visibility(
+    env: tuple[Path, TestClient, dict[str, str]],
+) -> None:
+    _db, client, _ids = env
+    as_user(client, "alice")
+    created = client.post("/api/v1/knowledge-bases", json={
+        "name": "Alice 的私有知识库",
+    })
+    assert created.status_code == 201, created.text
+    kb_id = created.json()["kbId"]
+
+    as_user(client, "bob")
+    listed = client.get("/api/v1/knowledge-bases").json()["items"]
+    assert kb_id not in {row["kbId"] for row in listed}
+    assert client.get(
+        f"/api/v1/knowledge-bases/{kb_id}/docs"
+    ).status_code == 404
+    assert client.post(
+        f"/api/v1/knowledge-bases/{kb_id}/search", json={"query": "x"},
+    ).status_code == 404
+
+    as_user(client, "alice")
+    shared = client.patch(f"/api/v1/knowledge-bases/{kb_id}", json={
+        "visibility": "tenant",
+    })
+    assert shared.status_code == 200, shared.text
+
+    as_user(client, "bob")
+    listed = client.get("/api/v1/knowledge-bases").json()["items"]
+    assert kb_id in {row["kbId"] for row in listed}
+    assert client.get(
+        f"/api/v1/knowledge-bases/{kb_id}/docs"
+    ).status_code == 200
+    assert client.patch(f"/api/v1/knowledge-bases/{kb_id}", json={
+        "name": "hijacked",
+    }).status_code == 404
+    assert client.delete(
+        f"/api/v1/knowledge-bases/{kb_id}"
+    ).status_code == 404
+
+
+def test_connectors_owner_and_shared_read_only(
+    env: tuple[Path, TestClient, dict[str, str]],
+) -> None:
+    _db, client, _ids = env
+    as_user(client, "alice")
+    created = client.post("/api/v1/connectors/instances", json={
+        "kind": "webhook", "displayName": "Alice 的 Webhook",
+        "config": {"url": "https://example.test/hook"},
+    })
+    assert created.status_code == 201, created.text
+    instance_id = created.json()["instanceId"]
+
+    as_user(client, "bob")
+    listed = client.get("/api/v1/connectors/instances").json()["items"]
+    assert instance_id not in {row["instanceId"] for row in listed}
+    assert client.get(
+        f"/api/v1/connectors/instances/{instance_id}/tools"
+    ).status_code == 404
+    assert client.patch(
+        f"/api/v1/connectors/instances/{instance_id}",
+        json={"displayName": "hijacked"},
+    ).status_code == 404
+    assert client.delete(
+        f"/api/v1/connectors/instances/{instance_id}"
+    ).status_code == 404
+
+    as_user(client, "alice")
+    shared = client.patch(
+        f"/api/v1/connectors/instances/{instance_id}",
+        json={"shared": True},
+    )
+    assert shared.status_code == 200, shared.text
+
+    as_user(client, "bob")
+    listed = client.get("/api/v1/connectors/instances").json()["items"]
+    assert instance_id in {row["instanceId"] for row in listed}
+    assert client.get(
+        f"/api/v1/connectors/instances/{instance_id}/tools"
+    ).status_code == 200
+    assert client.patch(
+        f"/api/v1/connectors/instances/{instance_id}",
+        json={"displayName": "still not yours"},
+    ).status_code == 404
+
+
+def test_teams_are_owner_only(
+    env: tuple[Path, TestClient, dict[str, str]],
+) -> None:
+    _db, client, _ids = env
+    as_user(client, "alice")
+    created = client.post("/api/v1/teams", json={"name": "Alice 的团队"})
+    assert created.status_code == 201, created.text
+    team_id = created.json()["teamId"]
+
+    as_user(client, "bob")
+    listed = client.get("/api/v1/teams").json()["items"]
+    assert team_id not in {row["teamId"] for row in listed}
+    assert client.get(f"/api/v1/teams/{team_id}").status_code == 404
+    assert client.patch(f"/api/v1/teams/{team_id}", json={
+        "name": "hijacked",
+    }).status_code == 404
+    assert client.delete(f"/api/v1/teams/{team_id}").status_code == 404
+
+
+def test_skill_packs_owner_and_shared_read_only(
+    env: tuple[Path, TestClient, dict[str, str]],
+) -> None:
+    _db, client, _ids = env
+    as_user(client, "alice")
+    created = client.post("/api/v1/skill-packs", json={
+        "name": "Alice 的技能包",
+    })
+    assert created.status_code == 201, created.text
+    pack_id = created.json()["packId"]
+
+    as_user(client, "bob")
+    listed = client.get("/api/v1/skill-packs").json()["items"]
+    assert pack_id not in {row["packId"] for row in listed}
+    assert client.get(f"/api/v1/skill-packs/{pack_id}").status_code == 404
+
+    as_user(client, "alice")
+    shared = client.patch(f"/api/v1/skill-packs/{pack_id}", json={
+        "shared": True,
+    })
+    assert shared.status_code == 200, shared.text
+
+    as_user(client, "bob")
+    listed = client.get("/api/v1/skill-packs").json()["items"]
+    assert pack_id in {row["packId"] for row in listed}
+    assert client.get(f"/api/v1/skill-packs/{pack_id}").status_code == 200
+    assert client.patch(f"/api/v1/skill-packs/{pack_id}", json={
+        "name": "hijacked",
+    }).status_code == 404
+    assert client.delete(f"/api/v1/skill-packs/{pack_id}").status_code == 404
+
+
+def test_usage_members_only_see_their_own_and_admin_settings_are_redacted(
+    env: tuple[Path, TestClient, dict[str, str]],
+) -> None:
+    db, client, ids = env
+    now = int(time.time())
+    conn = m.connect(db)
+    for name, tokens in (("alice", 10), ("bob", 20)):
+        conn.execute(
+            "INSERT INTO usage_ledger (tenant_id, entry_id, user_id,"
+            " input_tokens, output_tokens, cost_micros, created_at)"
+            " VALUES ('default', ?, ?, ?, 0, 0, ?)",
+            (f"u_{name}", ids[name], tokens, now),
+        )
+    conn.commit()
+    conn.close()
+
+    as_user(client, "alice")
+    summary = client.get("/api/v1/usage/summary", params={
+        "range": 7, "groupBy": "model",
+    })
+    assert summary.status_code == 200, summary.text
+    assert summary.json()["totals"]["inputTokens"] == 10
+    assert client.get("/api/v1/usage/summary", params={
+        "asUser": ids["bob"],
+    }).status_code == 403
+
+    settings = client.get("/api/v1/admin/settings")
+    assert settings.status_code == 200
+    assert settings.json()["dataDir"] is None
+    assert settings.json()["workspaceDir"] is None
+
+    assert login(client, "admin", PASSWORD).status_code == 200
+    admin_settings = client.get("/api/v1/admin/settings").json()
+    assert isinstance(admin_settings["dataDir"], str)
+
+
+def test_memory_topics_are_owner_scoped(
+    env: tuple[Path, TestClient, dict[str, str]],
+) -> None:
+    db, _client, ids = env
+    conn = m.connect(db)
+    memory_api.create_atom(
+        conn, "default", kind="fact", text="Alice 的报销流程",
+        agent_id="agent:a", owner_id=ids["alice"], by=ids["alice"],
+    )
+    memory_api.create_atom(
+        conn, "default", kind="fact", text="Bob 的报销流程",
+        agent_id="agent:a", owner_id=ids["bob"], by=ids["bob"],
+    )
+    alice_topics = memory_topics.rebuild_topics(
+        conn, "default", owner_id=ids["alice"], agent_id="agent:a",
+    )
+    bob_topics = memory_topics.list_topics(
+        conn, "default", owner_id=ids["bob"], agent_id="agent:a",
+    )
+    assert alice_topics
+    assert bob_topics == []
     conn.close()

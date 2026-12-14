@@ -120,12 +120,24 @@ def get_team(
     return _view(conn, _team_row(conn, tenant_id, team_id))
 
 
+def ensure_access(
+    conn: sqlite3.Connection, *, tenant_id: str, team_id: str, user_id: str,
+) -> sqlite3.Row:
+    row = _team_row(conn, tenant_id, team_id)
+    if str(row["created_by"] or "") != user_id:
+        raise AppError("NOT_FOUND", details={"teamId": team_id})
+    return row
+
+
 def list_teams(
     conn: sqlite3.Connection, *, tenant_id: str,
-    q: str | None = None, limit: int = 100,
+    q: str | None = None, limit: int = 100, owner_id: str | None = None,
 ) -> list[dict[str, Any]]:
     sql = "SELECT * FROM teams WHERE tenant_id = ? AND deleted_at IS NULL"
     params: list[object] = [tenant_id]
+    if owner_id is not None:
+        sql += " AND created_by = ?"
+        params.append(owner_id)
     if q:
         sql += " AND (name LIKE ? OR COALESCE(description, '') LIKE ?)"
         params.extend([f"%{q}%", f"%{q}%"])

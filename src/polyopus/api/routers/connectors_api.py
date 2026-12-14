@@ -74,7 +74,9 @@ def list_instances(
     user: User = Depends(require_permission("connector:read")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
-    return {"items": service.list_instances(conn, tenant_id=user.tenant_id)}
+    return {"items": service.list_instances(
+        conn, tenant_id=user.tenant_id, viewer_id=user.user_id,
+    )}
 
 
 @router.post("/instances", status_code=201)
@@ -99,6 +101,10 @@ def discover_instance_tools(
     user: User = Depends(require_permission("connector:write")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
+    service.ensure_access(
+        conn, tenant_id=user.tenant_id, instance_id=instance_id,
+        user_id=user.user_id, write=True,
+    )
     return tool_catalog.discover_instance(
         conn, tenant_id=user.tenant_id, instance_id=instance_id,
         secret_key=_secret(request),
@@ -111,6 +117,10 @@ def instance_tools(
     user: User = Depends(require_permission("connector:read")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
+    service.ensure_access(
+        conn, tenant_id=user.tenant_id, instance_id=instance_id,
+        user_id=user.user_id, write=False,
+    )
     return {
         "items": tool_catalog.list_instance_tools(
             conn, tenant_id=user.tenant_id, instance_id=instance_id
@@ -125,6 +135,10 @@ def toggle_instance_tool(
     user: User = Depends(require_permission("connector:write")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
+    service.ensure_access(
+        conn, tenant_id=user.tenant_id, instance_id=instance_id,
+        user_id=user.user_id, write=True,
+    )
     return tool_catalog.set_tool_enabled(
         conn, tenant_id=user.tenant_id, instance_id=instance_id,
         tool_key=body.tool_key, enabled=body.enabled,
@@ -139,6 +153,10 @@ def update_instance(
     user: User = Depends(require_permission("connector:write")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
+    service.ensure_access(
+        conn, tenant_id=user.tenant_id, instance_id=instance_id,
+        user_id=user.user_id, write=True,
+    )
     return service.update_instance(
         conn, tenant_id=user.tenant_id, instance_id=instance_id,
         display_name=body.display_name, config=body.config, shared=body.shared,
@@ -153,6 +171,10 @@ def delete_instance(
     user: User = Depends(require_permission("connector:write")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
+    service.ensure_access(
+        conn, tenant_id=user.tenant_id, instance_id=instance_id,
+        user_id=user.user_id, write=True,
+    )
     service.delete_instance(
         conn, tenant_id=user.tenant_id, instance_id=instance_id
     )
@@ -166,6 +188,10 @@ def probe_instance(
     user: User = Depends(require_permission("connector:write")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
+    service.ensure_access(
+        conn, tenant_id=user.tenant_id, instance_id=instance_id,
+        user_id=user.user_id, write=True,
+    )
     return service.probe(
         conn, tenant_id=user.tenant_id, instance_id=instance_id,
         secret_key=_secret(request),

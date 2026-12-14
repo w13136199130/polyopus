@@ -782,6 +782,8 @@ export interface AgentRow {
   tagline?: string;
   mbti?: string;
   visibility?: "private" | "all";
+  /** Owner user id; shared experts are read-only for everyone else. */
+  createdBy?: string;
   storageBackendId?: string;
   storageBackend?: string;
   storageRoot?: string;
@@ -905,6 +907,9 @@ export interface KnowledgeBaseRow {
   name: string;
   description: string | null;
   status: string;
+  visibility?: "private" | "tenant" | "public";
+  /** Owner user id; tenant/public knowledge bases are read-only when shared. */
+  ownerId?: string;
   docCount: number;
   chunkCount: number;
   createdAt: number;
@@ -1006,11 +1011,11 @@ export interface AdminSettings {
   version: string;
   modelName: string | null;
   modelConfigured: boolean;
-  dataDir: string;
-  workspaceDir: string;
-  publicBaseUrl: string;
-  auditRetentionDays: number;
-  dailyCostBudgetMicros: number;
+  dataDir: string | null;
+  workspaceDir: string | null;
+  publicBaseUrl: string | null;
+  auditRetentionDays: number | null;
+  dailyCostBudgetMicros: number | null;
   readOnly: boolean;
 }
 
@@ -1238,6 +1243,7 @@ export interface SkillPack {
   name: string;
   description: string;
   shared: boolean;
+  ownerId?: string;
   ownerName: string;
   skillCount: number;
   source?: "manual" | "market" | "import" | "expert" | "expert-install";

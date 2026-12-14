@@ -67,6 +67,7 @@ def list_teams(
     return {
         "items": service.list_teams(
             conn, tenant_id=user.tenant_id, q=q, limit=limit,
+            owner_id=user.user_id,
         ),
     }
 
@@ -90,6 +91,9 @@ def get_team(
     user: User = Depends(require_permission("team:read")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
+    service.ensure_access(
+        conn, tenant_id=user.tenant_id, team_id=team_id, user_id=user.user_id,
+    )
     return service.get_team(conn, tenant_id=user.tenant_id, team_id=team_id)
 
 
@@ -100,6 +104,9 @@ def update_team(
     user: User = Depends(require_permission("team:write")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
+    service.ensure_access(
+        conn, tenant_id=user.tenant_id, team_id=team_id, user_id=user.user_id,
+    )
     return service.update_team(
         conn, tenant_id=user.tenant_id, team_id=team_id,
         name=body.name, description=body.description, by=user.user_id,
@@ -112,6 +119,9 @@ def delete_team(
     user: User = Depends(require_permission("team:write")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
+    service.ensure_access(
+        conn, tenant_id=user.tenant_id, team_id=team_id, user_id=user.user_id,
+    )
     service.delete_team(
         conn, tenant_id=user.tenant_id, team_id=team_id, by=user.user_id,
     )
@@ -125,6 +135,9 @@ def add_member(
     user: User = Depends(require_permission("team:write")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
+    service.ensure_access(
+        conn, tenant_id=user.tenant_id, team_id=team_id, user_id=user.user_id,
+    )
     return service.add_member(
         conn, tenant_id=user.tenant_id, team_id=team_id,
         agent_id=body.agent_id, role=body.role, by=user.user_id,
@@ -138,6 +151,9 @@ def remove_member(
     user: User = Depends(require_permission("team:write")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
+    service.ensure_access(
+        conn, tenant_id=user.tenant_id, team_id=team_id, user_id=user.user_id,
+    )
     return service.remove_member(
         conn, tenant_id=user.tenant_id, team_id=team_id,
         agent_id=agent_id, by=user.user_id,
@@ -152,6 +168,9 @@ def start_team_run(
     conn: Connection = Depends(get_db),
     store: EventStore = Depends(get_store),
 ) -> dict[str, object]:
+    service.ensure_access(
+        conn, tenant_id=user.tenant_id, team_id=team_id, user_id=user.user_id,
+    )
     return service.start_team_run(
         conn, store, tenant_id=user.tenant_id, team_id=team_id,
         task=body.task, by=user.user_id, member_ids=body.member_ids,
@@ -167,6 +186,9 @@ def stop_team(
     conn: Connection = Depends(get_db),
     store: EventStore = Depends(get_store),
 ) -> dict[str, object]:
+    service.ensure_access(
+        conn, tenant_id=user.tenant_id, team_id=team_id, user_id=user.user_id,
+    )
     return service.stop_team(
         conn, store, tenant_id=user.tenant_id, team_id=team_id,
         scope=body.scope, by=user.user_id,

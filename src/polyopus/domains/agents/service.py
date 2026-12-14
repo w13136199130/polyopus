@@ -140,6 +140,7 @@ def _view(conn: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]:
         "tagline": str(draft.get("tagline") or config.get("tagline") or ""),
         "mbti": str(draft.get("mbti") or config.get("mbti") or ""),
         "visibility": str(row["visibility"] or "private"),
+        "createdBy": str(row["created_by"] or ""),
         "storageBackendId": str(row["storage_backend_id"] or ""),
         "storageBackend": storage_service.backend_name(
             conn, tenant_id=str(row["tenant_id"]),

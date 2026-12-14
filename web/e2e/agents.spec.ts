@@ -440,3 +440,52 @@ test("agents: MBTI, memory and channels open as module dialogs", async ({ page }
     await expect(dialog).toBeHidden();
   }
 });
+
+test("agents: shared experts are listed and read-only for other members", async ({ page }) => {
+  await login(page);
+  const stamp = Date.now();
+  const alice = `alice_${stamp}`;
+  const bob = `bob_${stamp}`;
+  for (const name of [alice, bob]) {
+    const created = await page.request.post("/api/v1/users", {
+      data: { username: name, password: `${name}-password`, roles: ["member"] },
+    });
+    expect(created.ok()).toBeTruthy();
+  }
+
+  await page.request.post("/api/v1/auth/logout");
+  const aliceLogin = await page.request.post("/api/v1/auth/login", {
+    data: { username: alice, password: `${alice}-password` },
+  });
+  expect(aliceLogin.ok()).toBeTruthy();
+  const expertName = `共享专家 ${stamp}`;
+  const created = await page.request.post("/api/v1/agents", {
+    data: { name: expertName },
+  });
+  expect(created.ok()).toBeTruthy();
+  const agentId = (await created.json()).agentId as string;
+  const shared = await page.request.patch(`/api/v1/agents/${agentId}`, {
+    data: { visibility: "all" },
+  });
+  expect(shared.ok()).toBeTruthy();
+
+  await page.request.post("/api/v1/auth/logout");
+  const bobLogin = await page.request.post("/api/v1/auth/login", {
+    data: { username: bob, password: `${bob}-password` },
+  });
+  expect(bobLogin.ok()).toBeTruthy();
+
+  await page.goto("/agents");
+  const card = page.getByTestId("agent-row").filter({ hasText: expertName });
+  await expect(card).toBeVisible();
+  await expect(card.getByText("共享 · 只读")).toBeVisible();
+  await expect(card.getByTestId("agent-open")).toBeDisabled();
+  await expect(card.getByTestId("agent-delete")).toBeDisabled();
+  await expect(card.getByTestId("agent-publish")).toBeDisabled();
+  await expect(card.getByTestId("agent-try")).toBeEnabled();
+
+  await page.getByRole("button", { name: /^共享/ }).click();
+  await expect(card).toBeVisible();
+  await page.getByTestId("view-table").click();
+  await expect(page.getByText("共享 · 只读")).toBeVisible();
+});

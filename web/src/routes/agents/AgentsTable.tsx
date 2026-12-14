@@ -5,6 +5,7 @@ import styles from "./AgentsPage.module.css";
 export interface AgentsTableProps {
   agents: readonly AgentRow[];
   canWrite: boolean;
+  canManage: (agent: AgentRow) => boolean;
   onOpen: (agent: AgentRow) => void;
   onTest: (agent: AgentRow) => void;
   onPublish: (agent: AgentRow) => void;
@@ -19,6 +20,7 @@ function updatedAt(ts: number): string {
 export function AgentsTable({
   agents,
   canWrite,
+  canManage,
   onOpen,
   onTest,
   onPublish,
@@ -32,6 +34,9 @@ export function AgentsTable({
         <div className={styles.cellName}>
           <b>{agent.name}</b>
           <small>{agent.agentId}</small>
+          {canWrite && !canManage(agent) ? (
+            <small>共享 · 只读</small>
+          ) : null}
         </div>
       ),
     },
@@ -66,20 +71,30 @@ export function AgentsTable({
       key: "actions",
       header: "操作",
       width: "220px",
-      render: (agent) => (
-        <div className={styles.rowActions}>
-          <Button size="sm" variant="ghost" onClick={() => onOpen(agent)}>打开</Button>
-          <Button size="sm" variant="ghost" disabled={!canWrite} onClick={() => onTest(agent)}>
-            试运行
-          </Button>
-          <Button size="sm" variant="ghost" disabled={!canWrite} onClick={() => onPublish(agent)}>
-            发布
-          </Button>
-          <Button size="sm" variant="ghost" disabled={!canWrite} onClick={() => onDelete(agent)}>
-            删除
-          </Button>
-        </div>
-      ),
+      render: (agent) => {
+        const manageable = canWrite && canManage(agent);
+        return (
+          <div className={styles.rowActions}>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={!manageable}
+              onClick={() => onOpen(agent)}
+            >
+              打开
+            </Button>
+            <Button size="sm" variant="ghost" disabled={!manageable} onClick={() => onTest(agent)}>
+              试运行
+            </Button>
+            <Button size="sm" variant="ghost" disabled={!manageable} onClick={() => onPublish(agent)}>
+              发布
+            </Button>
+            <Button size="sm" variant="ghost" disabled={!manageable} onClick={() => onDelete(agent)}>
+              删除
+            </Button>
+          </div>
+        );
+      },
     },
   ];
 

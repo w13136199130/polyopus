@@ -58,6 +58,9 @@ function IconAction({
 export interface AgentCardProps {
   agent: AgentRow;
   canWrite: boolean;
+  /** Owner-only writes; shared experts stay read-only. */
+  canManage?: boolean;
+  shared?: boolean;
   onOpen: () => void;
   onTest: () => void;
   onPublish: () => void;
@@ -72,6 +75,8 @@ export interface AgentCardProps {
 export function AgentCard({
   agent,
   canWrite,
+  canManage = canWrite,
+  shared = false,
   onOpen,
   onTest,
   onPublish,
@@ -135,13 +140,16 @@ export function AgentCard({
             {agent.market?.source === "expert-market" ? (
               <span className={styles.model}>专家市场</span>
             ) : null}
+            {shared ? (
+              <span className={styles.model}>共享 · 只读</span>
+            ) : null}
           </div>
         </div>
         <Switch
           checked={published}
           label={published ? `停用 ${agent.name}` : `启用 ${agent.name}`}
           testId={`agent-toggle-${agent.agentId}`}
-          disabled={!canWrite || !onToggle}
+          disabled={!canManage || !onToggle}
           onChange={(next) => onToggle?.(next)}
         />
       </div>
@@ -163,30 +171,32 @@ export function AgentCard({
           label="编辑专家"
           path={icons.edit}
           testId="agent-open"
+          disabled={!canManage}
           onClick={onOpen}
         />
         <IconAction
           label="删除专家"
           path={icons.trash}
           testId="agent-delete"
-          disabled={!canWrite}
+          disabled={!canManage}
           onClick={onDelete}
         />
         <IconAction
           label={published ? "更新发布" : "发布"}
           path={icons.upload}
           testId="agent-publish"
-          disabled={!canWrite}
+          disabled={!canManage}
           onClick={onPublish}
         />
         <div className={styles.menuWrap} ref={menuRef}>
           <button
             type="button"
             className={styles.iconButton}
-            title="更多"
+            title={canManage ? "更多" : "共享专家只读"}
             aria-label="更多"
             aria-expanded={menuOpen}
             data-testid="agent-more"
+            disabled={!canManage}
             onClick={() => setMenuOpen((open) => !open)}
           >
             <svg viewBox="0 0 24 24" aria-hidden="true">

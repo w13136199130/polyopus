@@ -744,9 +744,9 @@ export function SettingsPage() {
                     {settings.modelName ?? "未配置"}
                     {settings.modelConfigured ? " · provider 已配置" : " · 使用 FakeModel"}
                   </dd>
-                  <dt>数据目录</dt><dd className={styles.mono}>{settings.dataDir}</dd>
-                  <dt>工作区</dt><dd className={styles.mono}>{settings.workspaceDir}</dd>
-                  <dt>审计保留</dt><dd>{settings.auditRetentionDays} 天</dd>
+                  <dt>数据目录</dt><dd className={styles.mono}>{settings.dataDir ?? "仅管理员可见"}</dd>
+                  <dt>工作区</dt><dd className={styles.mono}>{settings.workspaceDir ?? "仅管理员可见"}</dd>
+                  <dt>审计保留</dt><dd>{settings.auditRetentionDays === null ? "仅管理员可见" : `${settings.auditRetentionDays} 天`}</dd>
                 </dl>
               ) : null}
             </section>

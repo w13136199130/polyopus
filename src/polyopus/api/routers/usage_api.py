@@ -10,8 +10,18 @@ from fastapi.responses import PlainTextResponse
 from polyopus.api.deps import get_db, require_permission
 from polyopus.domains.identity.service import User
 from polyopus.domains.usage import service
+from polyopus.platform.errors import AppError
 
 router = APIRouter(prefix="/usage", tags=["usage"])
+
+
+def _scoped_user(user: User, as_user: str | None) -> str | None:
+    """Members only see their own usage; admins may query any user."""
+    if "*" in user.permissions:
+        return as_user
+    if as_user is not None and as_user != user.user_id:
+        raise AppError("FORBIDDEN", details={"asUser": as_user})
+    return user.user_id
 
 
 @router.get("/summary")
@@ -25,7 +35,8 @@ def usage_summary(
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     return service.summary(
-        conn, window=window, as_user=as_user, agent_id=agent_id,
+        conn, window=window, as_user=_scoped_user(user, as_user),
+        agent_id=agent_id,
         tenant_id=user.tenant_id, group_by=group_by, range_days=range_days,
     )
 
@@ -41,7 +52,8 @@ def usage_export(
     conn: Connection = Depends(get_db),
 ) -> PlainTextResponse:
     data = service.summary(
-        conn, window=window, as_user=as_user, agent_id=agent_id,
+        conn, window=window, as_user=_scoped_user(user, as_user),
+        agent_id=agent_id,
         tenant_id=user.tenant_id, group_by=group_by, range_days=range_days,
     )
     csv = service.export_csv(data["items"], group_by)  # type: ignore[arg-type]

@@ -8,6 +8,7 @@ import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router";
 import { Button, Dialog, ErrorState, Loading, Tabs } from "@/components/ui";
 import { useCan } from "@/lib/auth/permissions";
+import { useSession } from "@/lib/auth/session";
 import paths from "@/layouts/icons";
 import {
   useConnectorCatalog,
@@ -179,6 +180,10 @@ export function ConnectorsTab({
   const update = useUpdateConnector();
   const remove = useDeleteConnector();
   const canWrite = useCan("connector:write");
+  const { user } = useSession();
+  const userId = user?.userId ?? "";
+  const canManage = (row: ConnectorInstanceRow) =>
+    canWrite && row.ownerId === userId;
 
   const [params, setParams] = useSearchParams();
   const subParam = params.get("sub");
@@ -311,6 +316,7 @@ export function ConnectorsTab({
   function renderEnabledCard(row: ConnectorInstanceRow) {
     const meta = kindMeta(row.kind);
     const status = instanceStatus(row);
+    const manageable = canManage(row);
     return (
       <article key={row.instanceId} className={styles.card} data-testid="connector-row">
         <div className={styles.cardTop}>
@@ -335,13 +341,16 @@ export function ConnectorsTab({
           <span className={`${styles.tag} ${styles.tagOutline}`}>
             {row.shared ? "共享" : "仅自己"}
           </span>
+          {row.shared && !manageable ? (
+            <span className={`${styles.tag} ${styles.tagNeutral}`}>只读</span>
+          ) : null}
         </div>
         <div className={styles.foot}>
           <Button
             size="sm"
             variant="outline"
             data-testid="connector-open"
-            disabled={!canWrite}
+            disabled={!manageable}
             onClick={() => openInstance(row)}
           >
             配置
@@ -350,7 +359,7 @@ export function ConnectorsTab({
             size="sm"
             variant="ghost"
             data-testid="connector-probe"
-            disabled={!canWrite}
+            disabled={!manageable}
             onClick={() => probeRow(row)}
           >
             测试连接
@@ -360,7 +369,7 @@ export function ConnectorsTab({
             size="sm"
             variant="ghost"
             data-testid="connector-default"
-            disabled={!canWrite || update.isPending}
+            disabled={!manageable || update.isPending}
             onClick={() => toggleDefault(row)}
           >
             {row.defaultOpen ? "取消默认" : "设为默认"}
@@ -370,7 +379,7 @@ export function ConnectorsTab({
             variant="ghost"
             className={styles.dangerText}
             data-testid="connector-delete"
-            disabled={!canWrite}
+            disabled={!manageable}
             onClick={() => setPendingDelete(row)}
           >
             删除
@@ -382,6 +391,7 @@ export function ConnectorsTab({
 
   function renderCustomCard(row: ConnectorInstanceRow) {
     const status = instanceStatus(row);
+    const manageable = canManage(row);
     return (
       <article key={row.instanceId} className={styles.card} data-testid="connector-row">
         <div className={styles.cardTop}>
@@ -404,6 +414,12 @@ export function ConnectorsTab({
         <div className={styles.metaRow}>
           <span className={`${styles.tag} ${styles.tagOutline}`}>MCP</span>
           <span className={`${styles.tag} ${styles.tagOutline}`}>HTTP / Stdio</span>
+          <span className={`${styles.tag} ${styles.tagOutline}`}>
+            {row.shared ? "共享" : "仅自己"}
+          </span>
+          {row.shared && !manageable ? (
+            <span className={`${styles.tag} ${styles.tagNeutral}`}>只读</span>
+          ) : null}
           {row.defaultOpen ? (
             <span className={`${styles.tag} ${styles.tagBlue}`}>默认打开</span>
           ) : null}
@@ -413,7 +429,7 @@ export function ConnectorsTab({
             size="sm"
             variant="outline"
             data-testid="connector-open"
-            disabled={!canWrite}
+            disabled={!manageable}
             onClick={() => openInstance(row)}
           >
             编辑
@@ -422,7 +438,7 @@ export function ConnectorsTab({
             size="sm"
             variant="ghost"
             data-testid="connector-probe"
-            disabled={!canWrite}
+            disabled={!manageable}
             onClick={() => probeRow(row)}
           >
             探测
@@ -433,7 +449,7 @@ export function ConnectorsTab({
             variant="ghost"
             className={styles.dangerText}
             data-testid="connector-delete"
-            disabled={!canWrite}
+            disabled={!manageable}
             onClick={() => setPendingDelete(row)}
           >
             删除

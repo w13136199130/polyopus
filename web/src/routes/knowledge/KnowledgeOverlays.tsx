@@ -33,7 +33,10 @@ export interface KnowledgeOverlaysProps {
   previewLoading: boolean;
   previewChunks: readonly PreviewChunk[];
   onPreviewClose: () => void;
+  /** Global create permission. */
   canWrite: boolean;
+  /** Owner-only edits for the selected knowledge base. */
+  canEditActive: boolean;
 }
 
 /** All knowledge drawers/dialogs in one place (page keeps the state). */
@@ -51,7 +54,7 @@ export function KnowledgeOverlays(props: KnowledgeOverlaysProps) {
       <EditKbDrawer
         kb={props.editTarget}
         onClose={props.onEditClose}
-        canWrite={props.canWrite}
+        canWrite={props.canEditActive}
         pending={props.updatePending}
         onSave={props.onEditSave}
       />
@@ -59,7 +62,7 @@ export function KnowledgeOverlays(props: KnowledgeOverlaysProps) {
       <KbSettingsDrawer
         kb={props.settingsOpen ? props.active : null}
         onClose={props.onSettingsClose}
-        canWrite={props.canWrite}
+        canWrite={props.canEditActive}
         reindexPending={props.reindexPending}
         deletePending={props.deletePending}
         onReindex={props.onReindex}

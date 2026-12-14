@@ -158,6 +158,7 @@ def _pack_view(
         "name": str(data.get("name") or directory.name),
         "description": str(data.get("description") or ""),
         "shared": bool(data.get("shared", False)),
+        "ownerId": str(data.get("ownerId") or ""),
         "ownerName": str(data.get("ownerName") or ""),
         "skillCount": len(skills),
         "source": str(data.get("source") or "manual"),
@@ -167,16 +168,37 @@ def _pack_view(
 
 
 def list_packs(
-    workspace_root: Path, *, tenant_id: str,
+    workspace_root: Path, *, tenant_id: str, viewer_id: str | None = None,
 ) -> list[dict[str, Any]]:
     root = _library_root(workspace_root, tenant_id)
     if not root.is_dir():
         return []
-    return [
+    packs = [
         _pack_view(workspace_root, tenant_id, path)
         for path in sorted(root.iterdir())
         if path.is_dir() and _ID.match(path.name)
     ]
+    if viewer_id is None:
+        return packs
+    return [
+        pack for pack in packs
+        if pack["ownerId"] == viewer_id or pack["shared"]
+    ]
+
+
+def ensure_access(
+    workspace_root: Path, *, tenant_id: str, pack_id: str, user_id: str,
+    write: bool = False,
+) -> dict[str, Any]:
+    pack = get_pack(workspace_root, tenant_id=tenant_id, pack_id=pack_id)
+    owner = str(pack.get("ownerId") or "")
+    if write:
+        allowed = owner == user_id
+    else:
+        allowed = owner == user_id or bool(pack.get("shared"))
+    if not allowed:
+        raise AppError("NOT_FOUND", details={"packId": pack_id})
+    return pack
 
 
 def get_pack(
@@ -362,10 +384,12 @@ def delete_skill(
 
 
 def all_skills(
-    workspace_root: Path, *, tenant_id: str,
+    workspace_root: Path, *, tenant_id: str, viewer_id: str | None = None,
 ) -> dict[str, dict[str, Any]]:
     result: dict[str, dict[str, Any]] = {}
-    for pack in list_packs(workspace_root, tenant_id=tenant_id):
+    for pack in list_packs(
+        workspace_root, tenant_id=tenant_id, viewer_id=viewer_id,
+    ):
         for skill in list_skills(
             workspace_root, tenant_id=tenant_id, pack_id=pack["packId"],
         ):

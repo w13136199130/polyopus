@@ -8,6 +8,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Button, Empty, Tabs } from "@/components/ui";
 import { PageShell } from "@/layouts/PageShell";
 import { useCan } from "@/lib/auth/permissions";
+import { useSession } from "@/lib/auth/session";
 import { knowledge } from "@/lib/api/endpoints";
 import type { KnowledgeBaseRow, KnowledgeSearchResult } from "@/lib/api/wire";
 import {
@@ -51,13 +52,19 @@ function downloadJson(name: string, value: unknown) {
 
 export function KnowledgePage() {
   const canWrite = useCan("knowledge:write");
+  const { user } = useSession();
+  const userId = user?.userId ?? "";
   const kbsQuery = useKnowledgeBases();
   const [activeKb, setActiveKb] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("docs");
 
   const kbs = kbsQuery.data?.items ?? [];
-  const kbId = activeKb ?? kbs[0]?.kbId ?? null;
+  const kbId = activeKb
+    ?? kbs.find((row) => row.ownerId === userId)?.kbId
+    ?? kbs[0]?.kbId
+    ?? null;
   const active = kbs.find((row) => row.kbId === kbId) ?? null;
+  const canEditActive = canWrite && active !== null && active.ownerId === userId;
 
   const [docSearch, setDocSearch] = useState("");
   const deferredDocSearch = useDeferredValue(docSearch.trim());
@@ -216,6 +223,7 @@ export function KnowledgePage() {
           loading={kbsQuery.isLoading}
           activeId={kbId}
           canWrite={canWrite}
+          userId={userId}
           onSelect={selectKb}
           onCreate={() => setCreateOpen(true)}
           onEdit={setEditTarget}
@@ -237,7 +245,7 @@ export function KnowledgePage() {
             <>
               <KnowledgePanelHeader
                 active={active}
-                canWrite={canWrite}
+                canWrite={canEditActive}
                 uploading={uploading}
                 pasteOpen={pasteOpen}
                 onTogglePaste={() => setPasteOpen((open) => !open)}
@@ -260,7 +268,7 @@ export function KnowledgePage() {
                   loading={docsQuery.isLoading}
                   error={docsQuery.isError}
                   onRetry={() => void docsQuery.refetch()}
-                  canWrite={canWrite}
+                  canWrite={canEditActive}
                   uploading={uploading}
                   docSearch={docSearch}
                   onDocSearch={setDocSearch}
@@ -353,6 +361,7 @@ export function KnowledgePage() {
         previewChunks={previewQuery.data?.chunks ?? []}
         onPreviewClose={() => setPreviewId(null)}
         canWrite={canWrite}
+        canEditActive={canEditActive}
       />
 
     </PageShell>

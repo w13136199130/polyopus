@@ -7,6 +7,8 @@ export interface KbLibraryProps {
   loading: boolean;
   activeId: string | null;
   canWrite: boolean;
+  /** Current user id; only the owner can edit or delete a knowledge base. */
+  userId: string;
   onSelect: (kbId: string) => void;
   onCreate: () => void;
   onEdit: (kb: KnowledgeBaseRow) => void;
@@ -20,6 +22,7 @@ export function KbLibrary({
   loading,
   activeId,
   canWrite,
+  userId,
   onSelect,
   onCreate,
   onEdit,
@@ -55,6 +58,9 @@ export function KbLibrary({
                 <span className={styles.desc}>{kb.description || "无描述"}</span>
                 <span className={styles.meta}>
                   {kb.docCount} 个文档 · {kb.chunkCount} 切片
+                  {kb.visibility === "tenant" || kb.visibility === "public"
+                    ? ` · ${kb.ownerId === userId ? "已共享" : "共享只读"}`
+                    : ""}
                 </span>
               </span>
             </button>
@@ -62,12 +68,18 @@ export function KbLibrary({
               <summary aria-label={`${kb.name} 更多操作`} data-testid="kb-menu">⋯</summary>
               <div className={styles.menuPop}>
                 <button type="button" disabled title="添加到会话随 v1.1 接入">添加到会话</button>
-                <button type="button" onClick={() => onEdit(kb)}>编辑知识库</button>
+                <button
+                  type="button"
+                  disabled={!canWrite || kb.ownerId !== userId}
+                  onClick={() => onEdit(kb)}
+                >
+                  编辑知识库
+                </button>
                 <button type="button" onClick={() => onExport(kb)}>导出清单</button>
                 <button
                   type="button"
                   className={styles.danger}
-                  disabled={!canWrite}
+                  disabled={!canWrite || kb.ownerId !== userId}
                   onClick={() => onDelete(kb)}
                 >
                   删除

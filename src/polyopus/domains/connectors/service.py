@@ -96,13 +96,33 @@ def _view(row: sqlite3.Row) -> dict[str, Any]:
 
 
 def list_instances(
-    conn: sqlite3.Connection, *, tenant_id: str,
+    conn: sqlite3.Connection, *, tenant_id: str, viewer_id: str | None = None,
 ) -> list[dict[str, Any]]:
-    rows = conn.execute(
-        "SELECT * FROM connector_instances WHERE tenant_id = ?"
-        " ORDER BY updated_at DESC", (tenant_id,),
-    ).fetchall()
+    sql = "SELECT * FROM connector_instances WHERE tenant_id = ?"
+    params: list[object] = [tenant_id]
+    if viewer_id is not None:
+        sql += " AND (owner_id = ? OR shared = 1)"
+        params.append(viewer_id)
+    sql += " ORDER BY updated_at DESC"
+    rows = conn.execute(sql, params).fetchall()
     return [_view(row) for row in rows]
+
+
+def ensure_access(
+    conn: sqlite3.Connection, *, tenant_id: str, instance_id: str,
+    user_id: str, write: bool = False,
+) -> sqlite3.Row:
+    """Owner or shared for reads; owner only for writes. 404 otherwise."""
+    row = _instance(conn, tenant_id, instance_id)
+    owner = str(row["owner_id"] or "")
+    shared = bool(row["shared"])
+    if write:
+        allowed = owner == user_id
+    else:
+        allowed = owner == user_id or shared
+    if not allowed:
+        raise AppError("NOT_FOUND", details={"instanceId": instance_id})
+    return row
 
 
 def _instance(

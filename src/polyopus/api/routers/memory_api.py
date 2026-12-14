@@ -262,7 +262,7 @@ def list_memory_topics(
 ) -> dict[str, object]:
     return {
         "items": topic_service.list_topics(
-            conn, user.tenant_id, agent_id=agent_id,
+            conn, user.tenant_id, owner_id=user.user_id, agent_id=agent_id,
         ),
     }
 
@@ -275,7 +275,7 @@ def rebuild_memory_topics(
 ) -> dict[str, object]:
     return {
         "items": topic_service.rebuild_topics(
-            conn, user.tenant_id,
+            conn, user.tenant_id, owner_id=user.user_id,
             agent_id=(body.agent_id if body else None),
         ),
     }
@@ -289,7 +289,7 @@ def update_memory_topic(
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     topic = topic_service.update_topic(
-        conn, user.tenant_id, topic_id,
+        conn, user.tenant_id, topic_id, owner_id=user.user_id,
         title=body.title, summary=body.summary,
     )
     if topic is None:
@@ -303,7 +303,9 @@ def delete_memory_topic(
     user: User = Depends(require_permission("memory:write")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
-    if not topic_service.delete_topic(conn, user.tenant_id, topic_id):
+    if not topic_service.delete_topic(
+        conn, user.tenant_id, topic_id, owner_id=user.user_id,
+    ):
         raise AppError("MEMORY_NOT_FOUND", details={"topicId": topic_id})
     return {"ok": True, "topicId": topic_id}
 

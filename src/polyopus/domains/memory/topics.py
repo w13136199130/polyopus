@@ -93,20 +93,23 @@ def _summary_of(texts: list[str]) -> str:
 
 
 def _scope_atoms(
-    conn: sqlite3.Connection, tenant_id: str, agent_id: str,
+    conn: sqlite3.Connection, tenant_id: str, agent_id: str, owner_id: str,
 ) -> list[sqlite3.Row]:
     if agent_id:
         return list(conn.execute(
             "SELECT * FROM memory_atoms WHERE tenant_id = ?"
             " AND (agent_id = ? OR agent_id = '*')"
+            " AND (owner_id = ? OR scope = 'expert')"
             " AND status = 'active'"
             " ORDER BY updated_at DESC, id DESC",
-            (tenant_id, agent_id),
+            (tenant_id, agent_id, owner_id),
         ).fetchall())
     return list(conn.execute(
-        "SELECT * FROM memory_atoms WHERE tenant_id = ? AND status = 'active'"
+        "SELECT * FROM memory_atoms WHERE tenant_id = ?"
+        " AND (owner_id = ? OR scope = 'expert')"
+        " AND status = 'active'"
         " ORDER BY updated_at DESC, id DESC",
-        (tenant_id,),
+        (tenant_id, owner_id),
     ).fetchall())
 
 
@@ -114,11 +117,12 @@ def rebuild_topics(
     conn: sqlite3.Connection,
     tenant_id: str,
     *,
+    owner_id: str,
     agent_id: str | None = None,
 ) -> list[dict[str, Any]]:
-    """Replace this expert's topic projection with a fresh clustering."""
+    """Replace this user's topic projection with a fresh clustering."""
     scope = _scope(agent_id)
-    rows = _scope_atoms(conn, tenant_id, scope)
+    rows = _scope_atoms(conn, tenant_id, scope, owner_id)
     groups: dict[str, list[sqlite3.Row]] = {}
     for row in rows:
         title = topic_title(str(row["kind"]), str(row["text"]))
@@ -127,12 +131,14 @@ def rebuild_topics(
     now = _now()
     conn.execute(
         "DELETE FROM memory_topic_atoms WHERE tenant_id = ? AND topic_id IN"
-        " (SELECT topic_id FROM memory_topics WHERE tenant_id = ? AND agent_id = ?)",
-        (tenant_id, tenant_id, scope),
+        " (SELECT topic_id FROM memory_topics WHERE tenant_id = ?"
+        "  AND owner_id = ? AND agent_id = ?)",
+        (tenant_id, tenant_id, owner_id, scope),
     )
     conn.execute(
-        "DELETE FROM memory_topics WHERE tenant_id = ? AND agent_id = ?",
-        (tenant_id, scope),
+        "DELETE FROM memory_topics WHERE tenant_id = ? AND owner_id = ?"
+        " AND agent_id = ?",
+        (tenant_id, owner_id, scope),
     )
     for title, atoms in sorted(
         groups.items(), key=lambda item: (-len(item[1]), item[0]),
@@ -146,12 +152,12 @@ def rebuild_topics(
         conn.execute(
             """
             INSERT INTO memory_topics
-              (topic_id, tenant_id, agent_id, title, summary, kind, atom_count,
-               confidence, status, built_at, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)
+              (topic_id, tenant_id, owner_id, agent_id, title, summary, kind,
+               atom_count, confidence, status, built_at, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)
             """,
             (
-                topic_id, tenant_id, scope, title,
+                topic_id, tenant_id, owner_id, scope, title,
                 _summary_of([str(atom["text"]) for atom in atoms]),
                 dominant, len(atoms), confidence, now, now, now,
             ),
@@ -162,7 +168,7 @@ def rebuild_topics(
             [(topic_id, atom["atom_id"], tenant_id, now) for atom in atoms],
         )
     conn.commit()
-    return list_topics(conn, tenant_id, agent_id=scope)
+    return list_topics(conn, tenant_id, owner_id=owner_id, agent_id=scope)
 
 
 def _topic_view(
@@ -196,14 +202,15 @@ def list_topics(
     conn: sqlite3.Connection,
     tenant_id: str,
     *,
+    owner_id: str,
     agent_id: str | None = None,
 ) -> list[dict[str, Any]]:
     scope = _scope(agent_id)
     rows = conn.execute(
-        "SELECT * FROM memory_topics WHERE tenant_id = ? AND agent_id = ?"
-        " AND status = 'active'"
+        "SELECT * FROM memory_topics WHERE tenant_id = ? AND owner_id = ?"
+        " AND agent_id = ? AND status = 'active'"
         " ORDER BY atom_count DESC, built_at DESC, title",
-        (tenant_id, scope),
+        (tenant_id, owner_id, scope),
     ).fetchall()
     return [
         view for row in rows
@@ -216,12 +223,14 @@ def update_topic(
     tenant_id: str,
     topic_id: str,
     *,
+    owner_id: str,
     title: str | None = None,
     summary: str | None = None,
 ) -> dict[str, Any] | None:
     row = conn.execute(
-        "SELECT * FROM memory_topics WHERE tenant_id = ? AND topic_id = ?",
-        (tenant_id, topic_id),
+        "SELECT * FROM memory_topics WHERE tenant_id = ? AND owner_id = ?"
+        " AND topic_id = ?",
+        (tenant_id, owner_id, topic_id),
     ).fetchone()
     if row is None:
         return None
@@ -234,9 +243,9 @@ def update_topic(
                 "VALIDATION_FAILED", details={"field": "title", "reason": "required"},
             )
         duplicate = conn.execute(
-            "SELECT 1 FROM memory_topics WHERE tenant_id = ? AND agent_id = ?"
-            " AND title = ? AND topic_id != ?",
-            (tenant_id, str(row["agent_id"]), clean, topic_id),
+            "SELECT 1 FROM memory_topics WHERE tenant_id = ? AND owner_id = ?"
+            " AND agent_id = ? AND title = ? AND topic_id != ?",
+            (tenant_id, owner_id, str(row["agent_id"]), clean, topic_id),
         ).fetchone()
         if duplicate:
             raise AppError(
@@ -249,24 +258,26 @@ def update_topic(
         params.append(summary.strip()[:500])
     conn.execute(
         f"UPDATE memory_topics SET {', '.join(sets)}"
-        " WHERE tenant_id = ? AND topic_id = ?",
-        (*params, tenant_id, topic_id),
+        " WHERE tenant_id = ? AND owner_id = ? AND topic_id = ?",
+        (*params, tenant_id, owner_id, topic_id),
     )
     conn.commit()
     updated = conn.execute(
-        "SELECT * FROM memory_topics WHERE tenant_id = ? AND topic_id = ?",
-        (tenant_id, topic_id),
+        "SELECT * FROM memory_topics WHERE tenant_id = ? AND owner_id = ?"
+        " AND topic_id = ?",
+        (tenant_id, owner_id, topic_id),
     ).fetchone()
     assert updated is not None
     return _topic_view(conn, tenant_id, updated)
 
 
 def delete_topic(
-    conn: sqlite3.Connection, tenant_id: str, topic_id: str,
+    conn: sqlite3.Connection, tenant_id: str, topic_id: str, *, owner_id: str,
 ) -> bool:
     row = conn.execute(
-        "SELECT 1 FROM memory_topics WHERE tenant_id = ? AND topic_id = ?",
-        (tenant_id, topic_id),
+        "SELECT 1 FROM memory_topics WHERE tenant_id = ? AND owner_id = ?"
+        " AND topic_id = ?",
+        (tenant_id, owner_id, topic_id),
     ).fetchone()
     if row is None:
         return False
@@ -275,8 +286,9 @@ def delete_topic(
         (tenant_id, topic_id),
     )
     conn.execute(
-        "DELETE FROM memory_topics WHERE tenant_id = ? AND topic_id = ?",
-        (tenant_id, topic_id),
+        "DELETE FROM memory_topics WHERE tenant_id = ? AND owner_id = ?"
+        " AND topic_id = ?",
+        (tenant_id, owner_id, topic_id),
     )
     conn.commit()
     return True

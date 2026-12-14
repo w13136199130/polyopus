@@ -16,6 +16,7 @@ import {
 } from "@/components/ui";
 import { PageShell } from "@/layouts/PageShell";
 import { useCan } from "@/lib/auth/permissions";
+import { useSession } from "@/lib/auth/session";
 import { MarkdownView } from "@/components/markdown/MarkdownView";
 import { useDebouncedValue } from "@/lib/useDebouncedValue";
 import type { Skill, SkillMarketEntry, SkillPack } from "@/lib/api/wire";
@@ -72,12 +73,19 @@ const SKILL_EMOJIS = [
 
 export function SkillsPage() {
   const canWrite = useCan("agent:write");
+  const { user } = useSession();
+  const userId = user?.userId ?? "";
   const packsQuery = useSkillPacks();
   const packs = (packsQuery.data?.items ?? []).filter(
     (pack) => pack.source !== "market" && pack.source !== "expert-install",
   );
   const [packId, setPackId] = useState<string | null>(null);
-  const selected = packs.find((pack) => pack.packId === packId) ?? packs[0] ?? null;
+  const selected = packs.find((pack) => pack.packId === packId)
+    ?? packs.find((pack) => pack.ownerId === userId)
+    ?? packs[0]
+    ?? null;
+  const selectedOwned = selected !== null && selected.ownerId === userId;
+  const canManageSelected = canWrite && selectedOwned;
   const activePackId = selected?.packId ?? null;
   const skillsQuery = usePackSkills(activePackId);
   const [view, setView] = useState<"card" | "table">("card");
@@ -219,6 +227,7 @@ export function SkillsPage() {
     : viewing;
 
   function openCreateSkill() {
+    if (!canManageSelected) return;
     setEditingSkill(null);
     setForm(EMPTY_SKILL);
     setDisplayLocale("zh");
@@ -321,7 +330,7 @@ export function SkillsPage() {
         variant="ghost"
         className={styles.aiBtn}
         data-testid={`skill-polish-${key}`}
-        disabled={!text.trim() || !activePackId || !canWrite}
+        disabled={!text.trim() || !activePackId || !canManageSelected}
         loading={polishBusy === key}
         onClick={() => void polish(field, locale, text, apply)}
       >
@@ -367,11 +376,16 @@ export function SkillsPage() {
                     {pack.shared ? (
                       <span className={styles.sharedBadge}>已共享</span>
                     ) : null}
+                    {pack.ownerId !== userId ? (
+                      <span className={styles.sharedBadge}>只读</span>
+                    ) : null}
                     <span className={styles.packMenuWrap}>
                       <button
                         type="button"
                         className={styles.packMenuBtn}
                         aria-label="技能包操作"
+                        title={pack.ownerId === userId ? "技能包操作" : "共享技能包只读"}
+                        disabled={pack.ownerId !== userId}
                         onClick={(event) => {
                           event.stopPropagation();
                           setPackMenu(packMenu === pack.packId ? null : pack.packId);
@@ -398,6 +412,7 @@ export function SkillsPage() {
                             type="button"
                             className={styles.danger}
                             data-testid="pack-delete"
+                            disabled={!canWrite || pack.ownerId !== userId}
                             onClick={(event) => {
                               event.stopPropagation();
                               setPackMenu(null);
@@ -548,7 +563,7 @@ export function SkillsPage() {
                 <Button
                   size="sm"
                   data-testid="skill-add"
-                  disabled={!canWrite}
+                  disabled={!canManageSelected}
                   onClick={openCreateSkill}
                 >
                   ＋ 添加技能
@@ -565,7 +580,9 @@ export function SkillsPage() {
                 <Empty
                   title="这个技能包还没有技能"
                   hint="添加一个 SKILL.md 描述的技能，再在专家页装配。"
-                  action={{ label: "添加技能", onClick: openCreateSkill }}
+                  action={canManageSelected
+                    ? { label: "添加技能", onClick: openCreateSkill }
+                    : undefined}
                 />
               ) : view === "card" ? (
                 <div className={styles.grid}>
@@ -600,7 +617,7 @@ export function SkillsPage() {
                           size="sm"
                           variant="ghost"
                           data-testid="skill-delete"
-                          disabled={!canWrite}
+                          disabled={!canManageSelected}
                           onClick={() => setDeleting(skill)}
                         >
                           删除
@@ -639,7 +656,7 @@ export function SkillsPage() {
                           <Button
                             size="sm"
                             variant="ghost"
-                            disabled={!canWrite}
+                            disabled={!canManageSelected}
                             onClick={() => setDeleting(skill)}
                           >
                             删除
@@ -1095,7 +1112,7 @@ export function SkillsPage() {
               <Button variant="secondary" onClick={() => setViewing(null)}>关闭</Button>
               <Button
                 data-testid="skill-edit"
-                disabled={!canWrite}
+                disabled={!canManageSelected}
                 onClick={() => openEditSkill(viewingDetail)}
               >
                 编辑技能

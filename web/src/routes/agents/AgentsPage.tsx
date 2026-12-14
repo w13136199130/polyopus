@@ -22,6 +22,7 @@ import {
 import { PageShell } from "@/layouts/PageShell";
 import { TeamPanel } from "@/features/teams/components/TeamPanel";
 import { useCan } from "@/lib/auth/permissions";
+import { useSession } from "@/lib/auth/session";
 import type { AgentBundle, AgentRow } from "@/lib/api/wire";
 import { useAgents, useDeleteAgent, useImportAgentBundle, usePublishAgent, useUpdateAgent } from "@/features/agents/api";
 import {
@@ -53,6 +54,8 @@ function messageOf(error: unknown): string {
 export function AgentsPage() {
   const query = useAgents();
   const canWrite = useCan("agent:write");
+  const { user } = useSession();
+  const userId = user?.userId ?? "";
   const publishAgent = usePublishAgent();
   const deleteAgent = useDeleteAgent();
   const updateAgent = useUpdateAgent();
@@ -149,15 +152,26 @@ export function AgentsPage() {
     () => agents.find((agent) => agent.agentId === editingId) ?? null,
     [agents, editingId],
   );
+  const ownedBy = (agent: AgentRow) => agent.createdBy === userId;
+  const sharedCount = useMemo(
+    () => agents.filter((agent) => agent.createdBy !== userId).length,
+    [agents, userId],
+  );
+  const scoped = useMemo(
+    () => (scope === "shared"
+      ? agents.filter((agent) => agent.createdBy !== userId)
+      : agents),
+    [agents, scope, userId],
+  );
   const filtered = useMemo(() => {
     const needle = search.trim().toLowerCase();
-    if (!needle) return agents;
-    return agents.filter((agent) =>
+    if (!needle) return scoped;
+    return scoped.filter((agent) =>
       `${agent.name} ${agent.agentId} ${agent.description ?? ""} ${agent.model ?? ""}`
         .toLowerCase()
         .includes(needle),
     );
-  }, [agents, search]);
+  }, [scoped, search]);
 
   function openCreate() {
     setCreateTemplate(null);
@@ -353,7 +367,13 @@ export function AgentsPage() {
                 本地
               </Chip>
               <Chip disabled title="云端专家随 v1.1 接入">云端</Chip>
-              <Chip disabled title="共享专家随 v1.1 接入">共享</Chip>
+              <Chip
+                active={scope === "shared"}
+                onClick={() => setParam("scope", "shared", "all")}
+                count={sharedCount}
+              >
+                共享
+              </Chip>
             </FilterBar>
 
             {query.isLoading ? (
@@ -366,6 +386,11 @@ export function AgentsPage() {
                 hint="从模板创建一个，或直接输入名称新建。"
                 action={canWrite ? { label: "新建专家", onClick: openCreate } : undefined}
               />
+            ) : scoped.length === 0 ? (
+              <Empty
+                title="暂无共享专家"
+                hint="其他成员把专家设为共享后会出现在这里。"
+              />
             ) : filtered.length === 0 ? (
               <Empty
                 title="没有匹配的专家"
@@ -376,6 +401,7 @@ export function AgentsPage() {
               <AgentsTable
                 agents={filtered}
                 canWrite={canWrite}
+                canManage={ownedBy}
                 onOpen={(agent) => openAgent(agent.agentId)}
                 onTest={(agent) => openAgent(agent.agentId, "test")}
                 onPublish={setPendingPublish}
@@ -388,6 +414,8 @@ export function AgentsPage() {
                     key={agent.agentId}
                     agent={agent}
                     canWrite={canWrite}
+                    canManage={canWrite && ownedBy(agent)}
+                    shared={!ownedBy(agent)}
                     onOpen={() => openAgent(agent.agentId)}
                     onTest={() => openAgent(agent.agentId, "test")}
                     onPublish={() => setPendingPublish(agent)}

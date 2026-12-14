@@ -200,7 +200,13 @@ def create_kb(
     tenant_id: str = TENANT,
     description: str | None = None,
     chunker_version: str = "md-headings-v1",
+    created_by: str | None = None,
+    visibility: str = "private",
 ) -> str:
+    if visibility not in ("private", "team", "tenant", "public"):
+        raise AppError(
+            "VALIDATION_FAILED", details={"visibility": visibility},
+        )
     kb_id = "kb_" + secrets.token_hex(8)
     now = int(time.time())
     try:
@@ -208,13 +214,14 @@ def create_kb(
             """
             INSERT INTO knowledge_bases
               (tenant_id, kb_id, name, description, chunk_config_json,
-               chunker_version, visibility, status, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, 'private', 'ready', ?, ?)
+               chunker_version, visibility, created_by, status, created_at,
+               updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ready', ?, ?)
             """,
             (tenant_id, kb_id, name, description,
              json.dumps({"min_tokens": TARGET_MIN_TOKENS, "max_tokens": TARGET_MAX_TOKENS,
                          "overlap": OVERLAP_RATIO}, ensure_ascii=False),
-             chunker_version, now, now),
+             chunker_version, visibility, created_by, now, now),
         )
     except sqlite3.IntegrityError as exc:
         raise AppError("CONFLICT", details={"reason": "kb_name_taken"}) from exc
@@ -240,6 +247,8 @@ def _kb_view(row: sqlite3.Row) -> dict[str, Any]:
         "name": row["name"],
         "description": row["description"],
         "status": row["status"],
+        "visibility": str(row["visibility"] or "private"),
+        "ownerId": row["created_by"],
         "docCount": int(row["doc_count"]),
         "chunkCount": int(row["chunk_count"]),
         "createdAt": row["created_at"],
@@ -247,13 +256,39 @@ def _kb_view(row: sqlite3.Row) -> dict[str, Any]:
     }
 
 
+def ensure_access(
+    conn: sqlite3.Connection, kb_id: str, *,
+    tenant_id: str = TENANT, user_id: str, write: bool = False,
+) -> sqlite3.Row:
+    row = _kb(conn, kb_id, tenant_id)
+    owner = str(row["created_by"] or "")
+    visibility = str(row["visibility"] or "private")
+    if write:
+        allowed = owner == user_id
+    else:
+        allowed = owner == user_id or visibility in ("tenant", "public")
+    if not allowed:
+        raise AppError("NOT_FOUND", details={"kbId": kb_id})
+    return row
+
+
+def doc_kb_id(
+    conn: sqlite3.Connection, doc_id: str, *, tenant_id: str = TENANT,
+) -> str:
+    return str(_doc(conn, doc_id, tenant_id)["kb_id"])
+
+
 def list_kbs(
     conn: sqlite3.Connection, *, tenant_id: str = TENANT,
+    viewer_id: str | None = None,
 ) -> list[dict[str, Any]]:
-    rows = conn.execute(
-        "SELECT * FROM knowledge_bases WHERE tenant_id = ? AND deleted_at IS NULL"
-        " ORDER BY updated_at DESC", (tenant_id,),
-    ).fetchall()
+    sql = "SELECT * FROM knowledge_bases WHERE tenant_id = ? AND deleted_at IS NULL"
+    params: list[object] = [tenant_id]
+    if viewer_id is not None:
+        sql += " AND (created_by = ? OR visibility IN ('tenant', 'public'))"
+        params.append(viewer_id)
+    sql += " ORDER BY updated_at DESC"
+    rows = conn.execute(sql, params).fetchall()
     return [_kb_view(row) for row in rows]
 
 
@@ -268,6 +303,7 @@ def update_kb(
     tenant_id: str = TENANT,
     name: str | None = None,
     description: str | None = None,
+    visibility: str | None = None,
 ) -> dict[str, Any]:
     _kb(conn, kb_id, tenant_id)
     updates: list[str] = []
@@ -278,6 +314,13 @@ def update_kb(
     if description is not None:
         updates.append("description = ?")
         params.append(description)
+    if visibility is not None:
+        if visibility not in ("private", "team", "tenant", "public"):
+            raise AppError(
+                "VALIDATION_FAILED", details={"visibility": visibility},
+            )
+        updates.append("visibility = ?")
+        params.append(visibility)
     if updates:
         updates.append("updated_at = ?")
         params.append(int(time.time()))
