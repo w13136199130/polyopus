@@ -64,6 +64,11 @@ def test_effective_returns_the_resolved_capabilities(client: TestClient) -> None
 
 def test_effective_honours_thread_overrides(client: TestClient) -> None:
     agent_id = _published_agent(client, "会话覆盖专家")
+    created_kb = client.post(
+        "/api/v1/knowledge-bases", json={"name": "会话覆盖知识库"},
+    )
+    assert created_kb.status_code == 201, created_kb.text
+    kb_id = str(created_kb.json()["kbId"])
     thread = client.post(
         "/api/v1/threads", json={"agentId": agent_id},
     )
@@ -72,7 +77,7 @@ def test_effective_honours_thread_overrides(client: TestClient) -> None:
 
     patched = client.patch(
         f"/api/v1/threads/{thread_id}",
-        json={"settings": {"model": "session-model", "kbIds": ["kb_1"]}},
+        json={"settings": {"model": "session-model", "kbIds": [kb_id]}},
     )
     assert patched.status_code == 200, patched.text
 
@@ -83,7 +88,7 @@ def test_effective_honours_thread_overrides(client: TestClient) -> None:
     assert response.status_code == 200, response.text
     body = response.json()
     assert body["model"] == "session-model"
-    assert body["knowledge"] == ["kb_1"]
+    assert body["knowledge"] == [kb_id]
     assert body["provenance"]["model"] == "session"
 
 

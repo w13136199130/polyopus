@@ -122,7 +122,7 @@ def create_thread(
 ) -> dict[str, object]:
     thread = service.create_thread(
         conn, tenant_id=user.tenant_id, owner_id=user.user_id, title=body.title,
-        agent_id=body.agent_id,
+        agent_id=body.agent_id, viewer_id=user.user_id,
     )
     return _thread_payload(thread)
 
@@ -138,7 +138,7 @@ def patch_thread(
     thread = service.update_thread(
         conn, tenant_id=user.tenant_id, owner_id=user.user_id,
         thread_id=thread_id, title=body.title, pinned=body.pinned,
-        settings=body.settings,
+        settings=body.settings, viewer_id=user.user_id,
     )
     return _thread_payload(thread)
 

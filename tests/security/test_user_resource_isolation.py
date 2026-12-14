@@ -590,3 +590,59 @@ def test_global_tools_and_plugins_are_admin_only(
         "enabledGlobal": False,
     }).status_code == 200
     assert client.post("/api/v1/plugins/examples/install").status_code == 200
+
+
+def test_threads_cannot_bind_another_users_resources(
+    env: tuple[Path, TestClient, dict[str, str]],
+) -> None:
+    _db, client, _ids = env
+    as_user(client, "alice")
+    agent = client.post("/api/v1/agents", json={"name": "Alice 的私有专家"})
+    assert agent.status_code == 201, agent.text
+    agent_id = agent.json()["agentId"]
+    subagent = client.post(f"/api/v1/agents/{agent_id}/subagents", json={
+        "slug": "helper",
+        "name": "助手",
+        "description": "helper",
+        "instructions": "help",
+    })
+    assert subagent.status_code == 201, subagent.text
+    subagent_id = subagent.json()["subagentId"]
+    kb = client.post("/api/v1/knowledge-bases", json={"name": "Alice 私有知识库"})
+    assert kb.status_code == 201, kb.text
+    kb_id = kb.json()["kbId"]
+    connector = client.post("/api/v1/connectors/instances", json={
+        "kind": "webhook", "displayName": "Alice 私有连接器",
+        "config": {"url": "https://example.test/hook"},
+    })
+    assert connector.status_code == 201, connector.text
+    connector_id = connector.json()["instanceId"]
+
+    as_user(client, "bob")
+    denied = client.post("/api/v1/threads", json={"agentId": agent_id})
+    assert denied.status_code == 404, denied.text
+    own = client.post("/api/v1/threads", json={"title": "Bob 的会话"})
+    assert own.status_code == 201, own.text
+    thread_id = own.json()["threadId"]
+    assert client.patch(f"/api/v1/threads/{thread_id}", json={
+        "settings": {"kbIds": [kb_id]},
+    }).status_code == 404
+    assert client.patch(f"/api/v1/threads/{thread_id}", json={
+        "settings": {"connectorIds": [connector_id]},
+    }).status_code == 404
+    assert client.patch(f"/api/v1/threads/{thread_id}", json={
+        "settings": {"subagentIds": [subagent_id]},
+    }).status_code == 404
+
+    as_user(client, "alice")
+    shared = client.patch(f"/api/v1/agents/{agent_id}", json={
+        "visibility": "all",
+    })
+    assert shared.status_code == 200, shared.text
+    as_user(client, "bob")
+    shared_thread = client.post("/api/v1/threads", json={"agentId": agent_id})
+    assert shared_thread.status_code == 201, shared_thread.text
+    assert client.patch(
+        f"/api/v1/threads/{shared_thread.json()['threadId']}",
+        json={"settings": {"subagentIds": [subagent_id]}},
+    ).status_code == 200

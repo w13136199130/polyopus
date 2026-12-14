@@ -69,11 +69,16 @@ def test_rename_pin_and_settings_roundtrip(client: TestClient) -> None:
     listed = client.get("/api/v1/threads").json()["items"]
     assert [t["threadId"] for t in listed[:2]] == [first, second]
 
+    created_kb = client.post(
+        "/api/v1/knowledge-bases", json={"name": "会话设置知识库"},
+    )
+    assert created_kb.status_code == 201, created_kb.text
+    kb_id = str(created_kb.json()["kbId"])
     settings = {
         "model": "deepseek-chat",
-        "kbIds": ["kb_1"],
+        "kbIds": [kb_id],
         "connectorIds": [],
-        "subagentIds": ["ag_x"],
+        "subagentIds": [],
         "approvalPolicy": "auto",
     }
     patched = client.patch(
@@ -89,10 +94,15 @@ def test_rename_pin_and_settings_roundtrip(client: TestClient) -> None:
 
 
 def test_branch_copies_history_and_settings(client: TestClient) -> None:
+    created_kb = client.post(
+        "/api/v1/knowledge-bases", json={"name": "分支知识库"},
+    )
+    assert created_kb.status_code == 201, created_kb.text
+    kb_id = str(created_kb.json()["kbId"])
     source = _create(client, "主线")
     client.patch(
         f"/api/v1/threads/{source}",
-        json={"settings": {"model": "m", "kbIds": ["kb_1"]}},
+        json={"settings": {"model": "m", "kbIds": [kb_id]}},
     )
     turn = client.post(
         f"/api/v1/threads/{source}/turns",
@@ -107,7 +117,7 @@ def test_branch_copies_history_and_settings(client: TestClient) -> None:
     assert clone["threadId"] != source
     assert clone["branchOf"] == source
     assert clone["title"].endswith("（分支）")
-    assert clone["settings"]["kbIds"] == ["kb_1"]
+    assert clone["settings"]["kbIds"] == [kb_id]
 
     copied = client.get(
         f"/api/v1/threads/{clone['threadId']}/messages"

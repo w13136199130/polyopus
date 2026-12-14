@@ -385,6 +385,7 @@ def test_agent(
     thread = conversations.create_thread(
         conn, tenant_id=user.tenant_id, owner_id=user.user_id,
         title=f"测试 {agent_id}", agent_id=agent_id,
+        viewer_id=user.user_id,
     )
     turn_id, message_id = conversations.post_turn(
         conn, store, tenant_id=user.tenant_id, owner_id=user.user_id,

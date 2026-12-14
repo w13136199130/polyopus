@@ -111,6 +111,45 @@ def _initial_settings(
     return initial
 
 
+def _ensure_settings_access(
+    conn: sqlite3.Connection,
+    *,
+    tenant_id: str,
+    owner_id: str,
+    agent_id: str | None,
+    settings: dict[str, Any],
+) -> None:
+    """A session may only bind resources its owner can already reach."""
+    from polyopus.domains.connectors import service as connector_service
+    from polyopus.domains.knowledge import service as knowledge_service
+    from polyopus.domains.subagents import service as subagent_service
+
+    kb_ids = settings.get("kbIds")
+    if isinstance(kb_ids, list):
+        for kb_id in kb_ids:
+            knowledge_service.ensure_access(
+                conn, str(kb_id), tenant_id=tenant_id, user_id=owner_id,
+            )
+    connector_ids = settings.get("connectorIds")
+    if isinstance(connector_ids, list):
+        for connector_id in connector_ids:
+            connector_service.ensure_access(
+                conn, tenant_id=tenant_id, instance_id=str(connector_id),
+                user_id=owner_id,
+            )
+    subagent_ids = settings.get("subagentIds")
+    if isinstance(subagent_ids, list) and subagent_ids:
+        if not agent_id:
+            raise AppError(
+                "NOT_FOUND", details={"subagentId": str(subagent_ids[0])},
+            )
+        for subagent_id in subagent_ids:
+            subagent_service.get_subagent(
+                conn, tenant_id=tenant_id, agent_id=agent_id,
+                subagent_id=str(subagent_id),
+            )
+
+
 def create_thread(
     conn: sqlite3.Connection,
     *,
@@ -121,6 +160,7 @@ def create_thread(
     settings: dict[str, Any] | None = None,
     branch_of: str | None = None,
     agent_version_id: str | None = None,
+    viewer_id: str | None = None,
 ) -> Thread:
     """The only thread factory (CAP-06).
 
@@ -137,7 +177,13 @@ def create_thread(
     if agent_id:
         from polyopus.domains.agents import service as agent_svc
 
-        agent_svc.get_agent(conn, tenant_id=tenant_id, agent_id=agent_id)
+        if viewer_id is not None:
+            agent_svc.ensure_access(
+                conn, tenant_id=tenant_id, agent_id=agent_id,
+                user_id=viewer_id, write=False,
+            )
+        else:
+            agent_svc.get_agent(conn, tenant_id=tenant_id, agent_id=agent_id)
         if agent_version_id:
             row = conn.execute(
                 "SELECT id FROM agent_versions WHERE tenant_id = ?"
@@ -157,6 +203,11 @@ def create_thread(
     elif agent_version_id:
         raise AppError(
             "VALIDATION_FAILED", details={"field": "agentVersionId"},
+        )
+    if viewer_id is not None:
+        _ensure_settings_access(
+            conn, tenant_id=tenant_id, owner_id=viewer_id,
+            agent_id=agent_id, settings=initial_settings,
         )
     conn.execute(
         """
@@ -183,6 +234,7 @@ def update_thread(
     title: str | None = None,
     pinned: bool | None = None,
     settings: dict[str, Any] | None = None,
+    viewer_id: str | None = None,
 ) -> Thread:
     """Rename / pin / replace composer settings for one session.
 
@@ -207,6 +259,11 @@ def update_thread(
         params.append(1 if pinned else 0)
     if settings is not None:
         merged = {**current.settings, **settings}
+        if viewer_id is not None:
+            _ensure_settings_access(
+                conn, tenant_id=tenant_id, owner_id=viewer_id,
+                agent_id=current.agent_id, settings=merged,
+            )
         updates.append("settings_json = ?")
         params.append(json.dumps(merged, ensure_ascii=False))
     if updates:
