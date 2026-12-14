@@ -179,6 +179,13 @@ def ensure_access(
     owner = str(row["created_by"] or "")
     visibility = str(row["visibility"] or "private")
     allowed = owner == user_id or (not write and visibility == "all")
+    if not allowed and not write:
+        from polyopus.domains.identity import grants as grant_service
+
+        allowed = grant_service.has_view(
+            conn, tenant_id=tenant_id, resource_type="agent",
+            resource_key=agent_id, user_id=user_id,
+        )
     if not allowed:
         # Hide existence from users who cannot see the expert.
         raise AppError("NOT_FOUND", details={"agentId": agent_id})
@@ -197,8 +204,18 @@ def list_agents(
     sql = "SELECT * FROM agents WHERE tenant_id = ? AND deleted_at IS NULL"
     params: list[object] = [tenant_id]
     if viewer_id is not None and not see_all:
-        sql += " AND (visibility != 'private' OR created_by = ?)"
-        params.append(viewer_id)
+        sql += (
+            " AND (visibility != 'private' OR created_by = ? OR EXISTS ("
+            " SELECT 1 FROM resource_group_grants g"
+            " JOIN group_members gm ON gm.group_id = g.group_id"
+            " WHERE g.tenant_id = agents.tenant_id"
+            "   AND g.resource_type = 'agent'"
+            "   AND g.resource_key = agents.agent_id"
+            "   AND gm.user_id = ? AND g.permission = 'view'"
+            "   AND g.effect = 'allow'"
+            "   AND (g.expires_at IS NULL OR g.expires_at > ?)))"
+        )
+        params.extend([viewer_id, viewer_id, int(time.time())])
     if q:
         sql += " AND (name LIKE ? OR COALESCE(description, '') LIKE ?)"
         params.extend([f"%{q}%", f"%{q}%"])

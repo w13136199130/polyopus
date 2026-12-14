@@ -40,6 +40,7 @@ from polyopus.api.routers import (
     plugins_api,
     proactive_api,
     quota_api,
+    resource_grants_api,
     roles_api,
     settings_api,
     skills_api,
@@ -153,6 +154,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(admin_backup.router, prefix="/api/v1")
     app.include_router(roles_api.router, prefix="/api/v1")
     app.include_router(groups_api.router, prefix="/api/v1")
+    app.include_router(resource_grants_api.router, prefix="/api/v1")
     app.include_router(invites_api.router, prefix="/api/v1")
     app.include_router(quota_api.router, prefix="/api/v1")
     app.include_router(notifications.router, prefix="/api/v1")

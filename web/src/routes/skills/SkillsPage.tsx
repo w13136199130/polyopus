@@ -18,6 +18,7 @@ import { PageShell } from "@/layouts/PageShell";
 import { useCan } from "@/lib/auth/permissions";
 import { useSession } from "@/lib/auth/session";
 import { MarkdownView } from "@/components/markdown/MarkdownView";
+import { GroupGrantPicker } from "@/features/grants/GroupGrantPicker";
 import { useDebouncedValue } from "@/lib/useDebouncedValue";
 import type { Skill, SkillMarketEntry, SkillPack } from "@/lib/api/wire";
 import { skillPackExportUrl } from "@/lib/api/endpoints";
@@ -788,6 +789,13 @@ export function SkillsPage() {
             />
             共享给本租户（其他人可查看并装配）
           </label>
+          <GroupGrantPicker
+            resourceType="skill_pack"
+            resourceKey={selected?.packId ?? null}
+            canEdit={canManageSelected}
+            onNotice={(message) => setNotice({ message, tone: "success" })}
+            onError={(message) => setNotice({ message, tone: "error" })}
+          />
         </div>
       </Drawer>
 

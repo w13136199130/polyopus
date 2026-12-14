@@ -177,8 +177,8 @@ export function AdminGroupsPanel({
       <div className={styles.roleLegend}>
         <b>用户分组</b>
         <span>
-          分组只维护成员，不直接授予权限。后续的资源授权会按分组共享专家、连接器、
-          技能包和知识库；成员编辑权仍由角色控制。
+          分组只维护成员，不直接授予权限。专家、连接器、技能包和知识库可以把资源
+          共享给分组，组内成员只读使用；编辑权仍由角色和资源 owner 控制。
         </span>
       </div>
 

@@ -15,6 +15,7 @@ from pydantic import AliasChoices, BaseModel, Field
 from polyopus.api.deps import get_db, require_permission
 from polyopus.domains.agents import service as agents_service
 from polyopus.domains.agents.models import Registry
+from polyopus.domains.identity import grants as grant_service
 from polyopus.domains.identity.service import User
 from polyopus.domains.skills import hub, market, service
 from polyopus.kernel.models.gateway import (
@@ -31,12 +32,13 @@ market_router = APIRouter(prefix="/skill-market", tags=["skills"])
 
 
 def _pack_access(
-    request: Request, user: User, pack_id: str, *, write: bool,
+    request: Request, conn: Connection, user: User, pack_id: str, *,
+    write: bool,
 ) -> None:
     service.ensure_access(
         request.app.state.settings.workspace_dir,
         tenant_id=user.tenant_id, pack_id=pack_id,
-        user_id=user.user_id, write=write,
+        user_id=user.user_id, write=write, conn=conn,
     )
 
 
@@ -88,10 +90,15 @@ class SkillPolishBody(BaseModel):
 def list_packs(
     request: Request,
     user: User = Depends(require_permission("agent:read")),
+    conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     return {"items": service.list_packs(
         request.app.state.settings.workspace_dir, tenant_id=user.tenant_id,
         viewer_id=user.user_id,
+        granted_ids=grant_service.viewable_keys(
+            conn, tenant_id=user.tenant_id, resource_type="skill_pack",
+            user_id=user.user_id,
+        ),
     )}
 
 
@@ -133,8 +140,9 @@ def export_pack(
     pack_id: str,
     request: Request,
     user: User = Depends(require_permission("agent:read")),
+    conn: Connection = Depends(get_db),
 ) -> Response:
-    _pack_access(request, user, pack_id, write=False)
+    _pack_access(request, conn, user, pack_id, write=False)
     filename, data = service.export_pack(
         request.app.state.settings.workspace_dir, tenant_id=user.tenant_id,
         pack_id=pack_id,
@@ -153,8 +161,9 @@ def get_pack(
     pack_id: str,
     request: Request,
     user: User = Depends(require_permission("agent:read")),
+    conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
-    _pack_access(request, user, pack_id, write=False)
+    _pack_access(request, conn, user, pack_id, write=False)
     return service.get_pack(
         request.app.state.settings.workspace_dir, tenant_id=user.tenant_id,
         pack_id=pack_id,
@@ -167,8 +176,9 @@ def update_pack(
     body: PackPatchBody,
     request: Request,
     user: User = Depends(require_permission("agent:write")),
+    conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
-    _pack_access(request, user, pack_id, write=True)
+    _pack_access(request, conn, user, pack_id, write=True)
     return service.update_pack(
         request.app.state.settings.workspace_dir, tenant_id=user.tenant_id,
         pack_id=pack_id, name=body.name, description=body.description,
@@ -181,8 +191,9 @@ def delete_pack(
     pack_id: str,
     request: Request,
     user: User = Depends(require_permission("agent:write")),
+    conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
-    _pack_access(request, user, pack_id, write=True)
+    _pack_access(request, conn, user, pack_id, write=True)
     service.delete_pack(
         request.app.state.settings.workspace_dir, tenant_id=user.tenant_id,
         pack_id=pack_id,
@@ -195,8 +206,9 @@ def list_skills(
     pack_id: str,
     request: Request,
     user: User = Depends(require_permission("agent:read")),
+    conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
-    _pack_access(request, user, pack_id, write=False)
+    _pack_access(request, conn, user, pack_id, write=False)
     return {"items": service.list_skills(
         request.app.state.settings.workspace_dir, tenant_id=user.tenant_id,
         pack_id=pack_id,
@@ -209,8 +221,9 @@ def create_skill(
     body: SkillCreateBody,
     request: Request,
     user: User = Depends(require_permission("agent:write")),
+    conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
-    _pack_access(request, user, pack_id, write=True)
+    _pack_access(request, conn, user, pack_id, write=True)
     return service.create_skill(
         request.app.state.settings.workspace_dir, tenant_id=user.tenant_id,
         pack_id=pack_id, name=body.name, description=body.description,
@@ -242,7 +255,7 @@ async def polish_skill(
     user: User = Depends(require_permission("agent:write")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
-    _pack_access(request, user, pack_id, write=True)
+    _pack_access(request, conn, user, pack_id, write=True)
     registry = Registry(conn)
     resolved = registry.resolve()
     if resolved.fake:
@@ -291,8 +304,9 @@ def get_skill(
     skill_id: str,
     request: Request,
     user: User = Depends(require_permission("agent:read")),
+    conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
-    _pack_access(request, user, pack_id, write=False)
+    _pack_access(request, conn, user, pack_id, write=False)
     return service.get_skill(
         request.app.state.settings.workspace_dir, tenant_id=user.tenant_id,
         pack_id=pack_id, skill_id=skill_id,
@@ -306,8 +320,9 @@ def update_skill(
     body: SkillPatchBody,
     request: Request,
     user: User = Depends(require_permission("agent:write")),
+    conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
-    _pack_access(request, user, pack_id, write=True)
+    _pack_access(request, conn, user, pack_id, write=True)
     return service.update_skill(
         request.app.state.settings.workspace_dir, tenant_id=user.tenant_id,
         pack_id=pack_id, skill_id=skill_id, name=body.name,
@@ -322,8 +337,9 @@ def delete_skill(
     skill_id: str,
     request: Request,
     user: User = Depends(require_permission("agent:write")),
+    conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
-    _pack_access(request, user, pack_id, write=True)
+    _pack_access(request, conn, user, pack_id, write=True)
     service.delete_skill(
         request.app.state.settings.workspace_dir, tenant_id=user.tenant_id,
         pack_id=pack_id, skill_id=skill_id,
@@ -335,10 +351,15 @@ def delete_skill(
 def list_all_skills(
     request: Request,
     user: User = Depends(require_permission("agent:read")),
+    conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     items = list(service.all_skills(
         request.app.state.settings.workspace_dir, tenant_id=user.tenant_id,
         viewer_id=user.user_id,
+        granted_ids=grant_service.viewable_keys(
+            conn, tenant_id=user.tenant_id, resource_type="skill_pack",
+            user_id=user.user_id,
+        ),
     ).values())
     disabled = service.disabled_skills(
         request.app.state.settings.workspace_dir, user.tenant_id,

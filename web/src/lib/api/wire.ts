@@ -693,6 +693,23 @@ export interface GroupListResponse {
   items: GroupRow[];
 }
 
+export interface GroupOptionRow {
+  groupId: string;
+  name: string;
+}
+
+export interface ResourceGrantRow {
+  grantId: string;
+  groupId: string;
+  groupName: string;
+  permission: "view";
+  createdAt: number;
+}
+
+export interface ResourceGrantListResponse {
+  items: ResourceGrantRow[];
+}
+
 export interface NotificationRow {
   id: string;
   notificationId: string;

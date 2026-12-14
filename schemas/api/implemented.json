@@ -1,5 +1,5 @@
 {
-  "count": 278,
+  "count": 281,
   "ops": [
     {
       "method": "DELETE",
@@ -327,6 +327,10 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/groups/options"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/groups/{group_id}"
     },
     {
@@ -432,6 +436,10 @@
     {
       "method": "GET",
       "path": "/api/v1/proactive/settings"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/resource-grants"
     },
     {
       "method": "GET",
@@ -1100,6 +1108,10 @@
     {
       "method": "PUT",
       "path": "/api/v1/proactive/settings"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/resource-grants"
     },
     {
       "method": "PUT",

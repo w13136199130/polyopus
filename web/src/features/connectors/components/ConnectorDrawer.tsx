@@ -10,6 +10,7 @@ import {
   useUpdateConnectorTool,
 } from "@/features/connectors/api";
 import { MCP_TEMPLATE } from "@/features/connectors/mcpConfig";
+import { GroupGrantPicker } from "@/features/grants/GroupGrantPicker";
 import type { ConnectorCatalogRow, ConnectorInstanceRow } from "@/lib/api/wire";
 import styles from "./ConnectorDrawer.module.css";
 
@@ -612,6 +613,14 @@ export function ConnectorDrawer({
               共享给其他成员（只读使用）
             </label>
           </div>
+
+          <GroupGrantPicker
+            resourceType="connector"
+            resourceKey={instance?.instanceId ?? null}
+            canEdit={instance !== null}
+            onNotice={onNotice}
+            onError={onError}
+          />
 
           {instance?.authKind === "oauth" ? (
             <div className={styles.oauth}>

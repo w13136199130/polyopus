@@ -1,0 +1,167 @@
+"""Group grants widen read visibility for agents/connectors/KBs/skill packs."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from polyopus.api.app import create_app
+from polyopus.config import Settings
+from polyopus.platform.db import migrator as m
+from polyopus.platform.db.seed import ensure_admin
+
+ROOT = Path(__file__).resolve().parents[2]
+MIGRATIONS = ROOT / "migrations"
+PASSWORD = "grant-pw"
+
+
+@pytest.fixture()
+def env(tmp_path: Path) -> Iterator[tuple[TestClient, dict[str, str], str]]:
+    db = tmp_path / "grants.db"
+    conn = m.connect(db)
+    m.apply(conn, m.discover(MIGRATIONS))
+    ensure_admin(conn, password=PASSWORD)
+    conn.close()
+    settings = Settings(
+        db_path=db, secret_key="s", access_ttl_seconds=3600,
+        session_ttl_seconds=86400, embedded_worker=False,
+        workspace_dir=tmp_path / "ws",
+    )
+    with TestClient(create_app(settings)) as client:
+        assert _login(client, "admin", PASSWORD).status_code == 200
+        ids: dict[str, str] = {}
+        for name in ("alice", "bob"):
+            created = client.post("/api/v1/users", json={
+                "username": name, "password": f"{name}-password",
+                "roles": ["member"],
+            })
+            assert created.status_code == 201, created.text
+            ids[name] = str(created.json()["userId"])
+        group = client.post("/api/v1/groups", json={
+            "name": "共享组", "userIds": [ids["bob"]],
+        })
+        assert group.status_code == 201, group.text
+        yield client, ids, str(group.json()["groupId"])
+
+
+def _login(client: TestClient, username: str, password: str):
+    client.post("/api/v1/auth/logout")
+    return client.post("/api/v1/auth/login", json={
+        "username": username, "password": password,
+    })
+
+
+def _as(client: TestClient, name: str) -> None:
+    assert _login(client, name, f"{name}-password").status_code == 200
+
+
+def _grant(
+    client: TestClient, resource_type: str, resource_key: str, group_id: str,
+):
+    return client.put("/api/v1/resource-grants", json={
+        "resourceType": resource_type,
+        "resourceKey": resource_key,
+        "groupIds": [group_id],
+    })
+
+
+def test_group_grants_all_resource_kinds(
+    env: tuple[TestClient, dict[str, str], str],
+) -> None:
+    client, _ids, group_id = env
+    _as(client, "alice")
+
+    agent = client.post("/api/v1/agents", json={"name": "分组专家"})
+    assert agent.status_code == 201, agent.text
+    agent_id = str(agent.json()["agentId"])
+
+    connector = client.post("/api/v1/connectors/instances", json={
+        "kind": "webhook", "displayName": "分组连接器",
+        "config": {"url": "https://example.test/hook"},
+    })
+    assert connector.status_code == 201, connector.text
+    connector_id = str(connector.json()["instanceId"])
+
+    kb = client.post("/api/v1/knowledge-bases", json={"name": "分组知识库"})
+    assert kb.status_code == 201, kb.text
+    kb_id = str(kb.json()["kbId"])
+
+    pack = client.post("/api/v1/skill-packs", json={"name": "分组技能包"})
+    assert pack.status_code == 201, pack.text
+    pack_id = str(pack.json()["packId"])
+
+    for kind, key in (
+        ("agent", agent_id),
+        ("connector", connector_id),
+        ("knowledge_base", kb_id),
+        ("skill_pack", pack_id),
+    ):
+        granted = _grant(client, kind, key, group_id)
+        assert granted.status_code == 200, granted.text
+        assert [item["groupId"] for item in granted.json()["items"]] == [group_id]
+
+    _as(client, "bob")
+    assert client.get("/api/v1/groups/options").status_code == 200
+
+    assert agent_id in {
+        row["agentId"] for row in client.get("/api/v1/agents").json()["items"]
+    }
+    assert client.get(f"/api/v1/agents/{agent_id}").status_code == 200
+    assert client.patch(f"/api/v1/agents/{agent_id}", json={
+        "description": "hijacked",
+    }).status_code == 404
+
+    assert connector_id in {
+        row["instanceId"]
+        for row in client.get("/api/v1/connectors/instances").json()["items"]
+    }
+    assert client.get(
+        f"/api/v1/connectors/instances/{connector_id}/tools"
+    ).status_code == 200
+    assert client.patch(
+        f"/api/v1/connectors/instances/{connector_id}",
+        json={"displayName": "hijacked"},
+    ).status_code == 404
+
+    assert kb_id in {
+        row["kbId"] for row in client.get("/api/v1/knowledge-bases").json()["items"]
+    }
+    assert client.get(f"/api/v1/knowledge-bases/{kb_id}/docs").status_code == 200
+    assert client.patch(f"/api/v1/knowledge-bases/{kb_id}", json={
+        "name": "hijacked",
+    }).status_code == 404
+
+    assert pack_id in {
+        row["packId"] for row in client.get("/api/v1/skill-packs").json()["items"]
+    }
+    assert client.get(f"/api/v1/skill-packs/{pack_id}").status_code == 200
+    assert client.patch(f"/api/v1/skill-packs/{pack_id}", json={
+        "name": "hijacked",
+    }).status_code == 404
+
+    # A granted reader cannot re-grant the resource.
+    assert _grant(client, "agent", agent_id, group_id).status_code == 404
+
+    _as(client, "alice")
+    revoked = _grant(client, "agent", agent_id, "")
+    assert revoked.status_code == 200, revoked.text
+    assert revoked.json()["items"] == []
+
+    _as(client, "bob")
+    assert client.get(f"/api/v1/agents/{agent_id}").status_code == 404
+
+
+def test_group_grants_validate_group_and_resource(
+    env: tuple[TestClient, dict[str, str], str],
+) -> None:
+    client, _ids, group_id = env
+    _as(client, "alice")
+    agent = client.post("/api/v1/agents", json={"name": "校验专家"})
+    agent_id = str(agent.json()["agentId"])
+
+    assert _grant(client, "agent", agent_id, "grp_missing").status_code == 404
+    assert _grant(client, "agent", "ag_missing", group_id).status_code == 404
+    assert _grant(client, "unknown", agent_id, group_id).status_code == 400

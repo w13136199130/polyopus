@@ -17,6 +17,7 @@ import {
   useUpdateAgent,
 } from "@/features/agents/api";
 import { useStorageOptions } from "@/features/admin/api";
+import { GroupGrantPicker } from "@/features/grants/GroupGrantPicker";
 import styles from "./AgentsPage.module.css";
 
 const AVATARS = ["🤖", "🧑‍💻", "🧠", "🛠️", "📣", "🔎", "📚", "🎨", "📊", "🧩"];
@@ -453,6 +454,14 @@ export function AgentEditDrawer({
               「所有人」表示同实例其他用户可以在专家列表中看到并使用。
             </small>
           </div>
+
+          <GroupGrantPicker
+            resourceType="agent"
+            resourceKey={agent?.agentId ?? null}
+            canEdit={canWrite}
+            onNotice={onNotice}
+            onError={onError}
+          />
 
           <div className={`${styles.storageGrid} ${styles.storageFields}`}>
             <label className={styles.field}>

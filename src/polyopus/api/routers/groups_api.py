@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends
 from pydantic import AliasChoices, BaseModel, Field
 
 from polyopus.api.deps import get_db, require_permission
-from polyopus.domains.identity import groups
+from polyopus.domains.identity import grants, groups
 from polyopus.domains.identity.service import User
 
 router = APIRouter(prefix="/groups", tags=["groups"])
@@ -56,6 +56,15 @@ def create_group(
         conn, tenant_id=user.tenant_id, name=body.name,
         description=body.description, user_ids=body.user_ids, by=user.user_id,
     )
+
+
+@router.get("/options")
+def group_options(
+    user: User = Depends(require_permission("settings:read")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    """Group names for resource sharing; members may not list memberships."""
+    return {"items": grants.group_options(conn, user.tenant_id)}
 
 
 @router.get("/{group_id}")

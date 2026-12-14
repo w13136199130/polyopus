@@ -267,6 +267,13 @@ def ensure_access(
         allowed = owner == user_id
     else:
         allowed = owner == user_id or visibility in ("tenant", "public")
+        if not allowed:
+            from polyopus.domains.identity import grants as grant_service
+
+            allowed = grant_service.has_view(
+                conn, tenant_id=tenant_id, resource_type="knowledge_base",
+                resource_key=kb_id, user_id=user_id,
+            )
     if not allowed:
         raise AppError("NOT_FOUND", details={"kbId": kb_id})
     return row
@@ -285,8 +292,18 @@ def list_kbs(
     sql = "SELECT * FROM knowledge_bases WHERE tenant_id = ? AND deleted_at IS NULL"
     params: list[object] = [tenant_id]
     if viewer_id is not None:
-        sql += " AND (created_by = ? OR visibility IN ('tenant', 'public'))"
-        params.append(viewer_id)
+        sql += (
+            " AND (created_by = ? OR visibility IN ('tenant', 'public') OR EXISTS ("
+            " SELECT 1 FROM resource_group_grants g"
+            " JOIN group_members gm ON gm.group_id = g.group_id"
+            " WHERE g.tenant_id = knowledge_bases.tenant_id"
+            "   AND g.resource_type = 'knowledge_base'"
+            "   AND g.resource_key = knowledge_bases.kb_id"
+            "   AND gm.user_id = ? AND g.permission = 'view'"
+            "   AND g.effect = 'allow'"
+            "   AND (g.expires_at IS NULL OR g.expires_at > ?)))"
+        )
+        params.extend([viewer_id, viewer_id, int(time.time())])
     sql += " ORDER BY updated_at DESC"
     rows = conn.execute(sql, params).fetchall()
     return [_kb_view(row) for row in rows]

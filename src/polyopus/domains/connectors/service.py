@@ -101,8 +101,18 @@ def list_instances(
     sql = "SELECT * FROM connector_instances WHERE tenant_id = ?"
     params: list[object] = [tenant_id]
     if viewer_id is not None:
-        sql += " AND (owner_id = ? OR shared = 1)"
-        params.append(viewer_id)
+        sql += (
+            " AND (owner_id = ? OR shared = 1 OR EXISTS ("
+            " SELECT 1 FROM resource_group_grants g"
+            " JOIN group_members gm ON gm.group_id = g.group_id"
+            " WHERE g.tenant_id = connector_instances.tenant_id"
+            "   AND g.resource_type = 'connector'"
+            "   AND g.resource_key = connector_instances.instance_id"
+            "   AND gm.user_id = ? AND g.permission = 'view'"
+            "   AND g.effect = 'allow'"
+            "   AND (g.expires_at IS NULL OR g.expires_at > ?)))"
+        )
+        params.extend([viewer_id, viewer_id, int(time.time())])
     sql += " ORDER BY updated_at DESC"
     rows = conn.execute(sql, params).fetchall()
     return [_view(row) for row in rows]
@@ -120,6 +130,13 @@ def ensure_access(
         allowed = owner == user_id
     else:
         allowed = owner == user_id or shared
+        if not allowed:
+            from polyopus.domains.identity import grants as grant_service
+
+            allowed = grant_service.has_view(
+                conn, tenant_id=tenant_id, resource_type="connector",
+                resource_key=instance_id, user_id=user_id,
+            )
     if not allowed:
         raise AppError("NOT_FOUND", details={"instanceId": instance_id})
     return row

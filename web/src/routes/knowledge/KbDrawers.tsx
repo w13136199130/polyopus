@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Button, Drawer, Switch } from "@/components/ui";
+import { GroupGrantPicker } from "@/features/grants/GroupGrantPicker";
 import type { KnowledgeBaseRow } from "@/lib/api/wire";
 import styles from "./KbDrawers.module.css";
 
@@ -285,13 +286,14 @@ export function KbSettingsDrawer({
                 <option>lexical（FTS5 · BM25）</option>
               </select>
             </label>
-            <label className={styles.field}>
-              <span>共享范围</span>
-              <select disabled>
-                <option>仅自己</option>
-              </select>
-            </label>
-            <p className={styles.hint}>以上设置依赖知识库设置接口，随 v1.1 接入；当前仅名称与描述可改。</p>
+            <GroupGrantPicker
+              resourceType="knowledge_base"
+              resourceKey={kb.kbId}
+              canEdit={canWrite}
+            />
+            <p className={styles.hint}>
+              向量/混合检索随 v1.1 接入；分组共享只授予只读访问。
+            </p>
           </section>
 
           <section className={`${styles.section} ${styles.dangerZone}`}>

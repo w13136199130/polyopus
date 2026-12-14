@@ -76,7 +76,9 @@ import type {
   InviteRow,
   GroupListResponse,
   GroupMemberRow,
+  GroupOptionRow,
   GroupRow,
+  ResourceGrantListResponse,
   KnowledgeBaseRow,
   KnowledgeDocRow,
   KnowledgeSearchResult,
@@ -565,6 +567,8 @@ export const roles = {
 
 export const groups = {
   list: op("GET", "/groups", () => apiFetch<GroupListResponse>("/groups")),
+  options: op("GET", "/groups/options", () =>
+    apiFetch<{ items: GroupOptionRow[] }>("/groups/options")),
   create: op("POST", "/groups", (body: {
     name: string; description?: string; userIds?: string[];
   }) => apiFetch<GroupRow>("/groups", {
@@ -588,6 +592,23 @@ export const groups = {
     groupId: string, userIds: string[],
   ) => apiFetch<GroupRow>(`/groups/${encodeURIComponent(groupId)}/members`, {
     method: "PUT", body: JSON.stringify({ userIds }),
+  })),
+};
+
+export const resourceGrants = {
+  list: op("GET", "/resource-grants", (
+    resourceType: string, resourceKey: string,
+  ) => {
+    const query = new URLSearchParams({ resourceType, resourceKey });
+    return apiFetch<ResourceGrantListResponse>(
+      `/resource-grants?${query.toString()}`,
+    );
+  }),
+  set: op("PUT", "/resource-grants", (
+    resourceType: string, resourceKey: string, groupIds: string[],
+  ) => apiFetch<ResourceGrantListResponse>("/resource-grants", {
+    method: "PUT",
+    body: JSON.stringify({ resourceType, resourceKey, groupIds }),
   })),
 };
 
@@ -1718,7 +1739,8 @@ export const storageApi = {
 
 export const ENDPOINT_GROUPS = [
   auth, threads, attentions, sources, channels, cronJobs, tickets, usage,
-  users, roles, groups, invites, notifications, agents, teams, tools, knowledge,
+  users, roles, groups, resourceGrants, invites, notifications, agents, teams,
+  tools, knowledge,
   connectors, plugins, settings, adminOps, models, workspace, memories, proactive,
   skills,
   skillMarket, expertMarket, subagentCatalog,

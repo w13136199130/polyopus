@@ -354,6 +354,7 @@
 | PATCH | `/roles/{roleId}` | 修改权限 | `role:write` |
 | DELETE | `/roles/{roleId}` | 删除自定义角色 | `role:write` |
 | GET | `/groups` | 分组列表（含 memberIds） | `user:read` |
+| GET | `/groups/options` | 共享选择器用分组下拉 | `settings:read` |
 | POST | `/groups` | 创建分组并设置成员 | `user:write` |
 | GET | `/groups/{groupId}` | 分组详情 | `user:read` |
 | PATCH | `/groups/{groupId}` | 修改名称/描述/成员 | `user:write` |
@@ -695,13 +696,12 @@
 
 | Method | Path | 说明 |
 |---|---|---|
-| GET | `/groups/{groupId}/grants` | 分组授权列表，`resourceType` |
-| POST | `/groups/{groupId}/grants` | 给分组授予资源（view/edit/manage） |
-| DELETE | `/groups/{groupId}/grants/{grantId}` | 撤销授权 |
-| POST | `/groups/{groupId}/grants/batch` | 批量授权，逐项失败 |
-| GET | `/resources/{resourceType}/{resourceKey}/access` | “为什么能/不能访问”诊断 |
+| GET | `/groups/options` | 共享选择器用的分组下拉（不含成员） |
+| GET | `/resource-grants?resourceType=&resourceKey=` | 资源当前的分组只读授权 |
+| PUT | `/resource-grants` | 替换资源的分组授权集合 |
+| — | `/groups/{groupId}/grants` | 分组中心授权/批量接口尚未接入 |
 
-> `visibility=private|team|tenant|public` 决定默认受众；grant 是附加放行，**无 grant 不等于公开**。
+> 当前授权固定 `permission=view`：分组只扩大读可见性，编辑/删除仍仅 owner。`visibility=private|team|tenant|public` 仍是资源的默认受众。
 > `effect` 默认 allow（v1 预留 deny）；`expires_at` 到期自动失效；grant 变更需失效权限缓存并写审计。
 
 ### 3.16 通知
