@@ -1,5 +1,5 @@
 {
-  "count": 271,
+  "count": 278,
   "ops": [
     {
       "method": "DELETE",
@@ -48,6 +48,10 @@
     {
       "method": "DELETE",
       "path": "/api/v1/expert-market/installations/{agent_id}"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/groups/{group_id}"
     },
     {
       "method": "DELETE",
@@ -316,6 +320,18 @@
     {
       "method": "GET",
       "path": "/api/v1/expert-market"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/groups"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/groups/{group_id}"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/groups/{group_id}/members"
     },
     {
       "method": "GET",
@@ -591,6 +607,10 @@
     },
     {
       "method": "PATCH",
+      "path": "/api/v1/groups/{group_id}"
+    },
+    {
+      "method": "PATCH",
       "path": "/api/v1/knowledge-bases/{kb_id}"
     },
     {
@@ -820,6 +840,14 @@
     {
       "method": "POST",
       "path": "/api/v1/expert-market/{slug}/install"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/groups"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/groups/{group_id}/members"
     },
     {
       "method": "POST",

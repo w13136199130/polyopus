@@ -74,6 +74,9 @@ import type {
   AdminUserRow,
   InviteListResponse,
   InviteRow,
+  GroupListResponse,
+  GroupMemberRow,
+  GroupRow,
   KnowledgeBaseRow,
   KnowledgeDocRow,
   KnowledgeSearchResult,
@@ -558,6 +561,34 @@ export const roles = {
     apiFetch<{ roleId: string; deleted: boolean }>(
       `/roles/${encodeURIComponent(roleId)}`, { method: "DELETE" },
     )),
+};
+
+export const groups = {
+  list: op("GET", "/groups", () => apiFetch<GroupListResponse>("/groups")),
+  create: op("POST", "/groups", (body: {
+    name: string; description?: string; userIds?: string[];
+  }) => apiFetch<GroupRow>("/groups", {
+    method: "POST", body: JSON.stringify(body),
+  })),
+  update: op("PATCH", "/groups/{group_id}", (
+    groupId: string,
+    body: { name?: string; description?: string; userIds?: string[] },
+  ) => apiFetch<GroupRow>(`/groups/${encodeURIComponent(groupId)}`, {
+    method: "PATCH", body: JSON.stringify(body),
+  })),
+  remove: op("DELETE", "/groups/{group_id}", (groupId: string) =>
+    apiFetch<{ groupId: string; deleted: boolean }>(
+      `/groups/${encodeURIComponent(groupId)}`, { method: "DELETE" },
+    )),
+  members: op("GET", "/groups/{group_id}/members", (groupId: string) =>
+    apiFetch<{ items: GroupMemberRow[] }>(
+      `/groups/${encodeURIComponent(groupId)}/members`,
+    )),
+  setMembers: op("POST", "/groups/{group_id}/members", (
+    groupId: string, userIds: string[],
+  ) => apiFetch<GroupRow>(`/groups/${encodeURIComponent(groupId)}/members`, {
+    method: "PUT", body: JSON.stringify({ userIds }),
+  })),
 };
 
 export const invites = {
@@ -1687,7 +1718,7 @@ export const storageApi = {
 
 export const ENDPOINT_GROUPS = [
   auth, threads, attentions, sources, channels, cronJobs, tickets, usage,
-  users, roles, invites, notifications, agents, teams, tools, knowledge,
+  users, roles, groups, invites, notifications, agents, teams, tools, knowledge,
   connectors, plugins, settings, adminOps, models, workspace, memories, proactive,
   skills,
   skillMarket, expertMarket, subagentCatalog,

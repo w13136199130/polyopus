@@ -670,6 +670,29 @@ export interface RoleListResponse {
   catalog: string[];
 }
 
+export interface GroupRow {
+  id: string;
+  groupId: string;
+  name: string;
+  description: string | null;
+  memberCount: number;
+  memberIds: string[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface GroupMemberRow {
+  userId: string;
+  username: string;
+  displayName: string;
+  email: string | null;
+  status: string;
+}
+
+export interface GroupListResponse {
+  items: GroupRow[];
+}
+
 export interface NotificationRow {
   id: string;
   notificationId: string;

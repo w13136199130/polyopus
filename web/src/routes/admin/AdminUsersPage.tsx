@@ -5,6 +5,7 @@
  */
 
 import { AdminNotIntegratedPanel } from "./AdminNotIntegratedPanel";
+import { AdminGroupsPanel } from "./AdminGroupsPanel";
 import { AdminQuotasTab } from "./AdminQuotasTab";
 import { AdminRolesPanel } from "./AdminRolesPanel";
 import { AdminUsersList } from "./AdminUsersList";
@@ -83,14 +84,10 @@ export function AdminUsersPage({
 
   if (sub === "groups") {
     return (
-      <AdminNotIntegratedPanel
-        title="用户分组"
-        description="用户分组尚未接入：分组用于限制谁能看到资源，不授予编辑权。停用后本组授权暂时失效，重新启用后恢复。"
-        points={[
-          "创建分组并维护成员",
-          "按分组授权连接器、存储、模型、插件、技能包、知识库与专家",
-          "当前可用角色控制管理权限，用专家可见范围控制使用范围",
-        ]}
+      <AdminGroupsPanel
+        canWrite={canWrite}
+        onNotice={onNotice}
+        onError={onError}
       />
     );
   }

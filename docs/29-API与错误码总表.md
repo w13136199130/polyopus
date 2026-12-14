@@ -353,13 +353,13 @@
 | GET | `/roles/{roleId}` | 角色详情/权限矩阵 | `role:read` |
 | PATCH | `/roles/{roleId}` | 修改权限 | `role:write` |
 | DELETE | `/roles/{roleId}` | 删除自定义角色 | `role:write` |
-| GET | `/groups` | 分组列表 | `group:read` |
-| POST | `/groups` | 创建分组 | `group:write` |
-| GET | `/groups/{groupId}` | 分组详情/成员 | `group:read` |
-| PATCH | `/groups/{groupId}` | 修改分组 | `group:write` |
-| DELETE | `/groups/{groupId}` | 删除分组 | `group:write` |
-| POST | `/groups/{groupId}/members` | 替换成员集合 | `group:write` |
-| DELETE | `/groups/{groupId}/members/{userId}` | 移除成员 | `group:write` |
+| GET | `/groups` | 分组列表（含 memberIds） | `user:read` |
+| POST | `/groups` | 创建分组并设置成员 | `user:write` |
+| GET | `/groups/{groupId}` | 分组详情 | `user:read` |
+| PATCH | `/groups/{groupId}` | 修改名称/描述/成员 | `user:write` |
+| DELETE | `/groups/{groupId}` | 删除分组 | `user:write` |
+| GET | `/groups/{groupId}/members` | 分组成员用户信息 | `user:read` |
+| POST | `/groups/{groupId}/members` | 替换成员集合 | `user:write` |
 
 ### 3.2 对话 / 事件
 

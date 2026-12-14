@@ -5,6 +5,7 @@ import {
   adminModels,
   adminSecurity,
   adminStorage,
+  groups,
   invites,
   roles,
   storageApi,
@@ -15,6 +16,7 @@ import type { SecurityRule, StorageBackendCreate } from "@/lib/api/wire";
 export const adminKeys = {
   users: ["admin-users"] as const,
   roles: ["admin-roles"] as const,
+  groups: ["admin-groups"] as const,
   invites: ["admin-invites"] as const,
 };
 
@@ -28,6 +30,39 @@ export function useAdminUsers() {
 
 export function useRoles(enabled = true) {
   return useQuery({ queryKey: adminKeys.roles, queryFn: roles.list, enabled });
+}
+
+export function useGroups(enabled = true) {
+  return useQuery({ queryKey: adminKeys.groups, queryFn: groups.list, enabled });
+}
+
+export function useCreateGroup() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: groups.create,
+    onSuccess: () => void client.invalidateQueries({ queryKey: adminKeys.groups }),
+  });
+}
+
+export function useUpdateGroup() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ groupId, ...body }: {
+      groupId: string;
+      name?: string;
+      description?: string;
+      userIds?: string[];
+    }) => groups.update(groupId, body),
+    onSuccess: () => void client.invalidateQueries({ queryKey: adminKeys.groups }),
+  });
+}
+
+export function useDeleteGroup() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: groups.remove,
+    onSuccess: () => void client.invalidateQueries({ queryKey: adminKeys.groups }),
+  });
 }
 
 export function useInvites(enabled = true) {
