@@ -110,7 +110,7 @@ export const appRoutes: RouteObject[] = [
       { path: "bridge", element: <ComingSoonPage title="云端协同" milestone="v1.1" note="跨实例共享专家与会话需要控制器和端到端鉴权，随 v1.1 提供。" /> },
       { path: "remote", element: <ComingSoonPage title="远程桌面" milestone="v1.1" note="服务器/手机远程控制需要配对与串流通道，随 v1.1 提供。" /> },
       { path: "acp", element: <ComingSoonPage title="智能体协作" milestone="v1.1" note="外部 ACP Runner 的注册、权限与委派随 v1.1 提供。" /> },
-      { path: "extensions", element: <RequirePermission permission="extension:read">{load(<ExtensionsPage />)}</RequirePermission> },
+      { path: "extensions", element: <RequirePermission permission="admin:write">{load(<ExtensionsPage />)}</RequirePermission> },
       { path: "workbench", element: <ComingSoonPage title="工作台" milestone="v1.1" /> },
       { path: "settings", element: <RequirePermission permission="settings:read">{load(<SettingsPage />)}</RequirePermission> },
       { path: "notifications", element: load(<NotificationsPage />) },

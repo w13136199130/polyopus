@@ -513,3 +513,80 @@ def test_channels_require_channel_permission(
 
     as_user(client, "bob")
     assert client.get("/api/v1/channels").status_code == 403
+
+
+def test_subagents_and_agent_tools_follow_expert_owner(
+    env: tuple[Path, TestClient, dict[str, str]],
+) -> None:
+    _db, client, _ids = env
+    as_user(client, "alice")
+    created = client.post("/api/v1/agents", json={
+        "name": "Alice 的子智能体专家",
+    })
+    assert created.status_code == 201, created.text
+    agent_id = created.json()["agentId"]
+
+    assert client.get(f"/api/v1/agents/{agent_id}/subagents").status_code == 200
+    subagent = client.post(f"/api/v1/agents/{agent_id}/subagents", json={
+        "slug": "reviewer",
+        "name": "审查员",
+        "description": "review",
+        "instructions": "review carefully",
+    })
+    assert subagent.status_code == 201, subagent.text
+    assert client.get(f"/api/v1/agents/{agent_id}/tools").status_code == 200
+    assert client.patch(f"/api/v1/agents/{agent_id}/tools", json={
+        "items": [],
+    }).status_code == 200
+
+    as_user(client, "bob")
+    assert client.get(f"/api/v1/agents/{agent_id}/subagents").status_code == 404
+    assert client.post(f"/api/v1/agents/{agent_id}/subagents", json={
+        "slug": "hacked",
+        "name": "hacked",
+        "description": "",
+        "instructions": "",
+    }).status_code == 404
+    assert client.get(f"/api/v1/agents/{agent_id}/tools").status_code == 404
+    assert client.patch(f"/api/v1/agents/{agent_id}/tools", json={
+        "items": [],
+    }).status_code == 404
+
+    as_user(client, "alice")
+    shared = client.patch(f"/api/v1/agents/{agent_id}", json={
+        "visibility": "all",
+    })
+    assert shared.status_code == 200, shared.text
+
+    as_user(client, "bob")
+    assert client.get(f"/api/v1/agents/{agent_id}/subagents").status_code == 200
+    assert client.get(f"/api/v1/agents/{agent_id}/tools").status_code == 200
+    assert client.post(f"/api/v1/agents/{agent_id}/subagents", json={
+        "slug": "still-hacked",
+        "name": "still-hacked",
+        "description": "",
+        "instructions": "",
+    }).status_code == 404
+    assert client.patch(f"/api/v1/agents/{agent_id}/tools", json={
+        "items": [],
+    }).status_code == 404
+
+
+def test_global_tools_and_plugins_are_admin_only(
+    env: tuple[Path, TestClient, dict[str, str]],
+) -> None:
+    _db, client, _ids = env
+    as_user(client, "bob")
+    assert client.get("/api/v1/tools").status_code == 200
+    assert client.patch("/api/v1/tools/fs.read", json={
+        "enabledGlobal": False,
+    }).status_code == 403
+    assert client.get("/api/v1/plugins").status_code == 200
+    assert client.post("/api/v1/plugins/examples/install").status_code == 403
+    assert client.delete("/api/v1/plugins/example.echo").status_code == 403
+
+    assert login(client, "admin", PASSWORD).status_code == 200
+    assert client.patch("/api/v1/tools/fs.read", json={
+        "enabledGlobal": False,
+    }).status_code == 200
+    assert client.post("/api/v1/plugins/examples/install").status_code == 200

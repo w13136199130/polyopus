@@ -282,7 +282,7 @@ function ToolsPanel({ agent, onClose, onNotice, onError }: PanelProps) {
 }
 
 function PluginsPanel({ onClose, onNotice, onError }: PanelProps) {
-  const canWrite = useCan("extension:write");
+  const canWrite = useCan("admin:write");
   const pluginsQuery = usePlugins();
   const installExamples = useInstallExamples();
   const togglePlugin = useTogglePlugin();
@@ -328,9 +328,11 @@ function PluginsPanel({ onClose, onNotice, onError }: PanelProps) {
           >
             安装示例插件
           </Button>
-          <Link to="/admin?tab=plugins" onClick={onClose}>
-            <Button variant="outline">打开插件管理</Button>
-          </Link>
+          {canWrite ? (
+            <Link to="/admin?tab=plugins" onClick={onClose}>
+              <Button variant="outline">打开插件管理</Button>
+            </Link>
+          ) : null}
         </>
       )}
     >

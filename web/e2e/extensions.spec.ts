@@ -71,3 +71,22 @@ test("extensions: registry and global tool switch", async ({ page }) => {
   await reloaded.click();
   await expect(reloaded).toBeChecked();
 });
+
+test("extensions: members cannot open global extension management", async ({ page }) => {
+  await login(page);
+  const username = `ext_member_${Date.now()}`;
+  const password = `${username}-pw`;
+  const created = await page.request.post("/api/v1/users", {
+    data: { username, password, roles: ["member"] },
+  });
+  expect(created.ok()).toBeTruthy();
+
+  await page.request.post("/api/v1/auth/logout");
+  const loggedIn = await page.request.post("/api/v1/auth/login", {
+    data: { username, password },
+  });
+  expect(loggedIn.ok()).toBeTruthy();
+
+  await page.goto("/extensions");
+  await expect(page.getByTestId("error-page-403")).toBeVisible();
+});

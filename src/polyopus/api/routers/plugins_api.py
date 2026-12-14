@@ -40,7 +40,7 @@ def list_plugins(
 @router.post("/examples/install")
 def install_examples(
     request: Request,
-    user: User = Depends(require_permission("extension:write")),
+    user: User = Depends(require_permission("admin:write")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     return {
@@ -53,7 +53,7 @@ def install_examples(
 @router.post("/examples/install-runtime")
 def install_runtime_example(
     request: Request,
-    user: User = Depends(require_permission("extension:write")),
+    user: User = Depends(require_permission("admin:write")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     return service.install_runtime_example(
@@ -66,7 +66,7 @@ def install_plugin(
     plugin_id: str,
     body: InstallBody,
     request: Request,
-    user: User = Depends(require_permission("extension:write")),
+    user: User = Depends(require_permission("admin:write")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     manifest = dict(body.manifest)
@@ -82,7 +82,7 @@ def install_plugin(
 def update_plugin(
     plugin_id: str,
     body: PluginPatchBody,
-    user: User = Depends(require_permission("extension:write")),
+    user: User = Depends(require_permission("admin:write")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     return service.set_enabled(
@@ -94,7 +94,7 @@ def update_plugin(
 @router.delete("/{plugin_id}")
 def uninstall_plugin(
     plugin_id: str,
-    user: User = Depends(require_permission("extension:write")),
+    user: User = Depends(require_permission("admin:write")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     service.uninstall_plugin(

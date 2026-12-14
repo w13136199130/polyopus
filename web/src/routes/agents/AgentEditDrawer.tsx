@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { Button, Dialog, Drawer } from "@/components/ui";
 import { useCan } from "@/lib/auth/permissions";
+import { useSession } from "@/lib/auth/session";
 import { agents as agentsApi } from "@/lib/api/endpoints";
 import type { AgentRow } from "@/lib/api/wire";
 import {
@@ -33,7 +34,10 @@ interface Props {
 export function AgentEditDrawer({
   agent, open, initialSection, onOpenChange, onNotice, onError,
 }: Props) {
-  const canWrite = useCan("agent:write");
+  const canWriteBase = useCan("agent:write");
+  const { user } = useSession();
+  const canWrite = canWriteBase
+    && (!agent || agent.createdBy === user?.userId);
   const update = useUpdateAgent();
   const test = useTestAgent();
   const filesQuery = useAgentFiles(agent?.agentId ?? null);

@@ -487,5 +487,7 @@ test("agents: shared experts are listed and read-only for other members", async 
   await page.getByRole("button", { name: /^共享/ }).click();
   await expect(card).toBeVisible();
   await page.getByTestId("view-table").click();
-  await expect(page.getByText("共享 · 只读")).toBeVisible();
+  const row = page.getByRole("row").filter({ hasText: expertName });
+  await expect(row).toBeVisible();
+  await expect(row.getByText("共享 · 只读")).toBeVisible();
 });

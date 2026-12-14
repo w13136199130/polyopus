@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends
 from pydantic import AliasChoices, BaseModel, Field
 
 from polyopus.api.deps import get_db, require_permission
+from polyopus.api.routers.agents_api import readable_agent, writable_agent
 from polyopus.domains.identity.service import User
 from polyopus.domains.subagents import catalog as catalog_service
 from polyopus.domains.subagents import service
@@ -48,7 +49,7 @@ class SubagentInstallBody(BaseModel):
 @router.get("/{agent_id}/subagents")
 def list_subagents(
     agent_id: str,
-    user: User = Depends(require_permission("agent:read")),
+    user: User = Depends(readable_agent),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     return {
@@ -62,7 +63,7 @@ def list_subagents(
 def create_subagent(
     agent_id: str,
     body: SubagentCreateBody,
-    user: User = Depends(require_permission("agent:write")),
+    user: User = Depends(writable_agent),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     return service.create_subagent(
@@ -85,7 +86,7 @@ def create_subagent(
 def install_subagent(
     agent_id: str,
     body: SubagentInstallBody,
-    user: User = Depends(require_permission("agent:write")),
+    user: User = Depends(writable_agent),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     return service.install_catalog(
@@ -100,7 +101,7 @@ def install_subagent(
 @router.get("/{agent_id}/subagents/upgrades")
 def list_subagent_upgrades(
     agent_id: str,
-    user: User = Depends(require_permission("agent:read")),
+    user: User = Depends(readable_agent),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     return {
@@ -114,7 +115,7 @@ def list_subagent_upgrades(
 def upgrade_subagent(
     agent_id: str,
     subagent_id: str,
-    user: User = Depends(require_permission("agent:write")),
+    user: User = Depends(writable_agent),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     return service.upgrade_catalog(
@@ -128,7 +129,7 @@ def update_subagent(
     agent_id: str,
     subagent_id: str,
     body: SubagentPatchBody,
-    user: User = Depends(require_permission("agent:write")),
+    user: User = Depends(writable_agent),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     return service.update_subagent(
@@ -151,7 +152,7 @@ def update_subagent(
 def delete_subagent(
     agent_id: str,
     subagent_id: str,
-    user: User = Depends(require_permission("agent:write")),
+    user: User = Depends(writable_agent),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     service.delete_subagent(

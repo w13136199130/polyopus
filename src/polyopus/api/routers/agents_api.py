@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from sqlite3 import Connection, Row
-from typing import Any, cast
+from typing import Any
 
 from fastapi import APIRouter, Depends, Query, Request
 from pydantic import AliasChoices, BaseModel, Field
@@ -29,23 +29,10 @@ router = APIRouter(prefix="/agents", tags=["agents"])
 def _agent_row(
     conn: Connection, user: User, agent_id: str, *, write: bool,
 ) -> Row:
-    row = conn.execute(
-        "SELECT created_by, visibility FROM agents WHERE tenant_id = ? "
-        "AND agent_id = ? AND deleted_at IS NULL",
-        (user.tenant_id, agent_id),
-    ).fetchone()
-    if row is None:
-        raise AppError("NOT_FOUND", details={"agentId": agent_id})
-    owner = str(row["created_by"] or "")
-    visibility = str(row["visibility"] or "private")
-    if write:
-        allowed = owner == user.user_id
-    else:
-        allowed = owner == user.user_id or visibility == "all"
-    if not allowed:
-        # Hide existence from users who cannot see the expert.
-        raise AppError("NOT_FOUND", details={"agentId": agent_id})
-    return cast(Row, row)
+    return service.ensure_access(
+        conn, tenant_id=user.tenant_id, agent_id=agent_id,
+        user_id=user.user_id, write=write,
+    )
 
 
 def readable_agent(

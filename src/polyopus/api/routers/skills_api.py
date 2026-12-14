@@ -376,6 +376,11 @@ def install_market_entry(
     user: User = Depends(require_permission("agent:write")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
+    if agent_id:
+        agents_service.ensure_access(
+            conn, tenant_id=user.tenant_id, agent_id=agent_id,
+            user_id=user.user_id, write=True,
+        )
     settings = request.app.state.settings
     if entry_id.startswith("hub:"):
         if settings.skill_market_mode != "hub":

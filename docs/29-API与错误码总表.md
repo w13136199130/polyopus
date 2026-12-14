@@ -786,7 +786,8 @@ data: {"seq":124,"type":"message.delta","threadId":"th_...","turnId":"tn_...","d
 | `agent:read` / `agent:write` | 专家、版本、发布 |
 | `connector:read/write` | 连接器/实例/OAuth |
 | `knowledge:read/write` | 知识库/文档/检索 |
-| `extension:read/write` | 插件/技能包 |
+| `extension:read/write` | 技能包、工具目录读取、专家级工具绑定 |
+| `admin:write` | 全局工具开关、插件安装/启停/卸载、模型/存储/应用设置 |
 | `memory:read` / `memory:write` / `memory:export` | 记忆原子、纠错、导出、暂停写入 |
 | `channel:read` / `channel:write` | 渠道账号、绑定、探测、消息调试 |
 | `tool:read` / `tool:write` | 工具注册表、逐 Agent 绑定 |

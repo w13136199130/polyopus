@@ -404,7 +404,7 @@ export function ToolsPanel({ agent }: PanelProps) {
 export function PluginsPanel({ agent }: PanelProps) {
   const pluginsQuery = usePlugins();
   const togglePlugin = useTogglePlugin();
-  const canManagePlugins = useCan("extension:write");
+  const canManagePlugins = useCan("admin:write");
   const [search, setSearch] = useState("");
   const [notice, setNotice] = useState<{
     message: string;
@@ -455,9 +455,11 @@ export function PluginsPanel({ agent }: PanelProps) {
         <span className={toolStyles.meta}>
           {pluginsQuery.data?.items.length ?? 0} 个实例插件
         </span>
-        <Link to="/admin?tab=plugins">
-          <Button size="sm" variant="outline">打开插件管理</Button>
-        </Link>
+        {canManagePlugins ? (
+          <Link to="/admin?tab=plugins">
+            <Button size="sm" variant="outline">打开插件管理</Button>
+          </Link>
+        ) : null}
       </div>
       <div className={toolStyles.meta}>
         插件由实例安装；当前没有执行插件工具的运行时，因此这里只展示已登记的插件，
@@ -479,7 +481,7 @@ export function PluginsPanel({ agent }: PanelProps) {
             <Empty
               title={needle ? "没有匹配的插件" : "还没有安装插件"}
               hint={needle ? "换个关键词试试。" : "到管理台「插件管理」安装后即可配置。"}
-              action={needle ? undefined : {
+              action={needle || !canManagePlugins ? undefined : {
                 label: "打开插件管理",
                 onClick: () => { window.location.href = "/admin?tab=plugins"; },
               }}

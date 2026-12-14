@@ -164,6 +164,27 @@ def get_agent(
     return _view(conn, row)
 
 
+def ensure_access(
+    conn: sqlite3.Connection, *, tenant_id: str, agent_id: str,
+    user_id: str, write: bool = False,
+) -> sqlite3.Row:
+    """Owner-only writes; shared experts stay readable but immutable."""
+    row = conn.execute(
+        "SELECT created_by, visibility FROM agents WHERE tenant_id = ?"
+        " AND agent_id = ? AND deleted_at IS NULL",
+        (tenant_id, agent_id),
+    ).fetchone()
+    if row is None:
+        raise AppError("NOT_FOUND", details={"agentId": agent_id})
+    owner = str(row["created_by"] or "")
+    visibility = str(row["visibility"] or "private")
+    allowed = owner == user_id or (not write and visibility == "all")
+    if not allowed:
+        # Hide existence from users who cannot see the expert.
+        raise AppError("NOT_FOUND", details={"agentId": agent_id})
+    return cast(sqlite3.Row, row)
+
+
 def list_agents(
     conn: sqlite3.Connection, *,
     tenant_id: str,

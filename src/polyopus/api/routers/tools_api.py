@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, Query
 from pydantic import AliasChoices, BaseModel, Field
 
 from polyopus.api.deps import get_db, require_permission
+from polyopus.api.routers.agents_api import readable_agent, writable_agent
 from polyopus.domains.identity.service import User
 from polyopus.domains.tools import service
 
@@ -53,7 +54,7 @@ def list_tools(
 def update_tool(
     tool_key: str,
     body: ToolPatchBody,
-    user: User = Depends(require_permission("extension:write")),
+    user: User = Depends(require_permission("admin:write")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     return service.set_global_enabled(
@@ -64,7 +65,8 @@ def update_tool(
 @router.get("/agents/{agent_id}/tools")
 def list_agent_tools(
     agent_id: str,
-    user: User = Depends(require_permission("extension:read")),
+    user: User = Depends(readable_agent),
+    _ext: User = Depends(require_permission("extension:read")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     return service.agent_bindings(
@@ -76,7 +78,8 @@ def list_agent_tools(
 def update_agent_tools(
     agent_id: str,
     body: AgentToolsBody,
-    user: User = Depends(require_permission("extension:write")),
+    user: User = Depends(writable_agent),
+    _ext: User = Depends(require_permission("extension:write")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     return service.set_agent_bindings(

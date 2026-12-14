@@ -7,6 +7,7 @@ import { useAgents } from "@/features/agents/api";
 import { CapabilitySummary } from "@/features/capabilities/CapabilitySummary";
 import { PageShell } from "@/layouts/PageShell";
 import { useCan } from "@/lib/auth/permissions";
+import { useSession } from "@/lib/auth/session";
 import icons, { type IconName } from "@/layouts/icons";
 import { AgentConfigDrawer } from "./AgentConfigDrawer";
 import { MemoryPanel } from "./MemoryPanel";
@@ -53,9 +54,12 @@ export function PersonalizationPage() {
   const [params, setParams] = useSearchParams();
   const [configOpen, setConfigOpen] = useState(false);
   const canChannels = useCan("channel:read");
+  const { user } = useSession();
   const modules = MODULES.filter(([key]) => key !== "channels" || canChannels);
   const agentsQuery = useAgents();
-  const agents = agentsQuery.data?.items ?? [];
+  const agents = (agentsQuery.data?.items ?? []).filter(
+    (agent) => agent.createdBy === user?.userId,
+  );
   const expertParam = params.get("agent");
   const selectedAgent = agents.find((agent) => agent.agentId === expertParam)
     ?? agents[0]
