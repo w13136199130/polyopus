@@ -154,6 +154,54 @@ def test_group_grants_all_resource_kinds(
     assert client.get(f"/api/v1/agents/{agent_id}").status_code == 404
 
 
+def test_group_grants_cover_conversations_and_tasks(
+    env: tuple[TestClient, dict[str, str], str],
+) -> None:
+    client, _ids, group_id = env
+    _as(client, "alice")
+    thread = client.post("/api/v1/threads", json={"title": "分组会话"})
+    assert thread.status_code == 201, thread.text
+    thread_id = str(thread.json()["threadId"])
+    ticket = client.post("/api/v1/tickets", json={"title": "分组任务"})
+    assert ticket.status_code == 201, ticket.text
+    ticket_id = str(ticket.json()["ticketId"])
+
+    for kind, key in (("thread", thread_id), ("ticket", ticket_id)):
+        granted = _grant(client, kind, key, group_id)
+        assert granted.status_code == 200, granted.text
+        assert [item["groupId"] for item in granted.json()["items"]] == [group_id]
+
+    _as(client, "bob")
+    assert thread_id in {
+        row["threadId"] for row in client.get("/api/v1/threads").json()["items"]
+    }
+    assert client.get(f"/api/v1/threads/{thread_id}/messages").status_code == 200
+    assert client.patch(f"/api/v1/threads/{thread_id}", json={
+        "title": "hijacked",
+    }).status_code == 404
+    assert ticket_id in {
+        row["ticketId"] for row in client.get("/api/v1/tickets").json()["items"]
+    }
+    assert client.get(f"/api/v1/tickets/{ticket_id}").status_code == 200
+    assert client.patch(f"/api/v1/tickets/{ticket_id}", json={
+        "title": "hijacked",
+    }).status_code == 404
+    assert _grant(client, "ticket", ticket_id, group_id).status_code == 404
+
+    _as(client, "alice")
+    for kind, key in (("thread", thread_id), ("ticket", ticket_id)):
+        revoked = _grant(client, kind, key, "")
+        assert revoked.status_code == 200, revoked.text
+        assert revoked.json()["items"] == []
+    _as(client, "bob")
+    assert thread_id not in {
+        row["threadId"] for row in client.get("/api/v1/threads").json()["items"]
+    }
+    assert ticket_id not in {
+        row["ticketId"] for row in client.get("/api/v1/tickets").json()["items"]
+    }
+
+
 def test_group_grants_validate_group_and_resource(
     env: tuple[TestClient, dict[str, str], str],
 ) -> None:

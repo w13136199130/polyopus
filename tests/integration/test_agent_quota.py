@@ -345,9 +345,9 @@ def test_unlinked_channel_actor_is_not_treated_as_the_owner(
     now = int(time.time())
     world.conn.execute(
         "INSERT INTO channels (channel_id, tenant_id, kind, display_name,"
-        " config_json, credential_ref, status, created_at, updated_at)"
-        " VALUES ('ch_q', ?, 'feishu', 'q', '{}', NULL, 'active', ?, ?)",
-        (TENANT, now, now),
+        " config_json, credential_ref, status, created_by, created_at, updated_at)"
+        " VALUES ('ch_q', ?, 'feishu', 'q', '{}', NULL, 'active', ?, ?, ?)",
+        (TENANT, world.owner, now, now),
     )
     channels.set_agent_channels(
         world.conn, tenant_id=TENANT, agent_id=world.agent_id,

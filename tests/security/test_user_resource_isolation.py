@@ -193,6 +193,174 @@ def test_attentions_are_scoped_to_the_turn_owner(
     conn.close()
 
 
+def test_conversations_private_then_shared_read_only(
+    env: tuple[Path, TestClient, dict[str, str]],
+) -> None:
+    _db, client, ids = env
+    as_user(client, "alice")
+    created = client.post("/api/v1/threads", json={"title": "Alice 私密会话"})
+    assert created.status_code == 201, created.text
+    thread_id = str(created.json()["threadId"])
+    assert created.json()["ownerId"] == ids["alice"]
+    assert created.json()["readOnly"] is False
+
+    as_user(client, "bob")
+    listed = client.get("/api/v1/threads").json()["items"]
+    assert thread_id not in {row["threadId"] for row in listed}
+    assert client.get(f"/api/v1/threads/{thread_id}/messages").status_code == 404
+    assert client.get(f"/api/v1/threads/{thread_id}/trace").status_code == 404
+    assert client.get(f"/api/v1/threads/{thread_id}/capabilities").status_code == 404
+
+    as_user(client, "alice")
+    shared = client.put("/api/v1/resource-grants", json={
+        "resourceType": "thread",
+        "resourceKey": thread_id,
+        "visibility": "groups",
+        "userIds": [ids["bob"]],
+        "groupIds": [],
+    })
+    assert shared.status_code == 200, shared.text
+
+    as_user(client, "bob")
+    listed = client.get("/api/v1/threads").json()["items"]
+    row = next(item for item in listed if item["threadId"] == thread_id)
+    assert row["ownerId"] == ids["alice"]
+    assert row["readOnly"] is True
+    assert row["visibility"] == "groups"
+    assert client.get(f"/api/v1/threads/{thread_id}/messages").status_code == 200
+    assert client.get(f"/api/v1/threads/{thread_id}/trace").status_code == 200
+    assert client.get(f"/api/v1/threads/{thread_id}/capabilities").status_code == 200
+    assert client.patch(f"/api/v1/threads/{thread_id}", json={
+        "title": "hijacked",
+    }).status_code == 404
+    assert client.delete(f"/api/v1/threads/{thread_id}").status_code == 404
+    assert client.post(f"/api/v1/threads/{thread_id}/branch", json={}).status_code == 404
+    assert client.post(f"/api/v1/threads/{thread_id}/turns", json={
+        "content": "hi",
+    }).status_code == 404
+
+    as_user(client, "alice")
+    owner_only = client.put("/api/v1/resource-grants", json={
+        "resourceType": "thread",
+        "resourceKey": thread_id,
+        "visibility": "owner",
+    })
+    assert owner_only.status_code == 200, owner_only.text
+    as_user(client, "bob")
+    listed = client.get("/api/v1/threads").json()["items"]
+    assert thread_id not in {row["threadId"] for row in listed}
+    assert client.get(f"/api/v1/threads/{thread_id}/messages").status_code == 404
+
+
+def test_tasks_share_read_only_and_inbox_follows_task_access(
+    env: tuple[Path, TestClient, dict[str, str]],
+) -> None:
+    db, client, ids = env
+    as_user(client, "alice")
+    created = client.post("/api/v1/tickets", json={"title": "Alice 的共享任务"})
+    assert created.status_code == 201, created.text
+    ticket_id = str(created.json()["ticketId"])
+
+    conn = m.connect(db)
+    now = int(time.time())
+    conn.execute(
+        "INSERT INTO attentions (tenant_id, attention_id, ticket_id, turn_id,"
+        " kind, source_type, source_id, payload_json, status, expires_at,"
+        " created_at) VALUES ('default', 'at_shared_task', ?, NULL, 'question',"
+        " 'run', 'run_x', ?, 'pending', ?, ?)",
+        (ticket_id, json.dumps({"question": "继续吗？"}), now + 600, now),
+    )
+    conn.commit()
+    conn.close()
+
+    as_user(client, "bob")
+    assert ticket_id not in {
+        row["ticketId"] for row in client.get("/api/v1/tickets").json()["items"]
+    }
+    assert client.get(f"/api/v1/tickets/{ticket_id}").status_code == 404
+    assert "at_shared_task" not in {
+        row["attentionId"] for row in client.get("/api/v1/attentions").json()["items"]
+    }
+
+    as_user(client, "alice")
+    shared = client.put("/api/v1/resource-grants", json={
+        "resourceType": "ticket",
+        "resourceKey": ticket_id,
+        "visibility": "groups",
+        "userIds": [ids["bob"]],
+        "groupIds": [],
+    })
+    assert shared.status_code == 200, shared.text
+
+    as_user(client, "bob")
+    listed = client.get("/api/v1/tickets").json()["items"]
+    row = next(item for item in listed if item["ticketId"] == ticket_id)
+    assert row["ownerId"] == ids["alice"]
+    assert row["visibility"] == "groups"
+    assert client.get(f"/api/v1/tickets/{ticket_id}").status_code == 200
+    assert client.get(f"/api/v1/tickets/{ticket_id}/timeline").status_code == 200
+    counts = client.get("/api/v1/tickets/counts").json()
+    assert counts["queued"] >= 1
+    inbox = client.get("/api/v1/attentions").json()["items"]
+    attention = next(item for item in inbox if item["attentionId"] == "at_shared_task")
+    assert attention["readOnly"] is True
+
+    assert client.patch(f"/api/v1/tickets/{ticket_id}", json={
+        "title": "hijacked",
+    }).status_code == 404
+    assert client.post(f"/api/v1/tickets/{ticket_id}/stop").status_code == 404
+    assert client.delete(f"/api/v1/tickets/{ticket_id}").status_code == 404
+    assert client.post("/api/v1/attentions/at_shared_task/answer", json={
+        "answer": "x",
+    }).status_code == 404
+    assert client.post("/api/v1/attentions/at_shared_task/read").status_code == 404
+    assert client.post("/api/v1/attentions/at_shared_task/snooze", json={
+        "until": now + 3600,
+    }).status_code == 404
+    # Shared viewers cannot re-share either.
+    assert client.put("/api/v1/resource-grants", json={
+        "resourceType": "ticket",
+        "resourceKey": ticket_id,
+        "visibility": "all",
+    }).status_code == 404
+
+    as_user(client, "alice")
+    owner_only = client.put("/api/v1/resource-grants", json={
+        "resourceType": "ticket",
+        "resourceKey": ticket_id,
+        "visibility": "owner",
+    })
+    assert owner_only.status_code == 200, owner_only.text
+    as_user(client, "bob")
+    assert client.get(f"/api/v1/tickets/{ticket_id}").status_code == 404
+    assert "at_shared_task" not in {
+        row["attentionId"] for row in client.get("/api/v1/attentions").json()["items"]
+    }
+
+
+def test_admin_keeps_personal_conversations_and_tasks_isolated(
+    env: tuple[Path, TestClient, dict[str, str]],
+) -> None:
+    _db, client, _ids = env
+    as_user(client, "alice")
+    thread = client.post("/api/v1/threads", json={"title": "Alice 管理隔离"})
+    assert thread.status_code == 201, thread.text
+    thread_id = str(thread.json()["threadId"])
+    ticket = client.post("/api/v1/tickets", json={"title": "Alice 管理隔离任务"})
+    assert ticket.status_code == 201, ticket.text
+    ticket_id = str(ticket.json()["ticketId"])
+
+    assert login(client, "admin", PASSWORD).status_code == 200
+    assert thread_id not in {
+        row["threadId"] for row in client.get("/api/v1/threads").json()["items"]
+    }
+    assert client.get(f"/api/v1/threads/{thread_id}/messages").status_code == 404
+    assert ticket_id not in {
+        row["ticketId"] for row in client.get("/api/v1/tickets").json()["items"]
+    }
+    assert client.get(f"/api/v1/tickets/{ticket_id}").status_code == 404
+
+
 def test_memory_doc_uses_current_user_owner(
     env: tuple[Path, TestClient, dict[str, str]],
 ) -> None:
@@ -486,33 +654,49 @@ def test_cron_jobs_are_owner_scoped(
     }).status_code == 200
 
 
-def test_channels_require_channel_permission(
+def test_channels_are_owned_and_shared_explicitly(
     env: tuple[Path, TestClient, dict[str, str]],
 ) -> None:
-    _db, client, _ids = env
-    as_user(client, "bob")
+    _db, client, ids = env
+    as_user(client, "alice")
     me = client.get("/api/v1/auth/me").json()["user"]
-    assert "channel:read" not in me["permissions"]
-    assert client.get("/api/v1/channels").status_code == 403
-    assert client.post("/api/v1/channels", json={
-        "kind": "feishu",
-        "displayName": "Bob 的通道",
-        "appId": "cli_bob",
-        "appSecret": "secret",
-    }).status_code == 403
-
-    assert login(client, "admin", PASSWORD).status_code == 200
-    assert client.get("/api/v1/channels").status_code == 200
+    assert "channel:read" in me["permissions"]
     created = client.post("/api/v1/channels", json={
         "kind": "feishu",
-        "displayName": "管理员通道",
-        "appId": "cli_admin",
+        "displayName": "Alice 的通道",
+        "appId": "cli_alice",
         "appSecret": "secret",
     })
     assert created.status_code == 201, created.text
+    channel_id = created.json()["channelId"]
 
     as_user(client, "bob")
-    assert client.get("/api/v1/channels").status_code == 403
+    listed = client.get("/api/v1/channels").json()["items"]
+    assert channel_id not in {row["channelId"] for row in listed}
+    assert client.patch(f"/api/v1/channels/{channel_id}", json={
+        "displayName": "hijacked",
+    }).status_code == 404
+    assert client.post(f"/api/v1/channels/{channel_id}/probe").status_code == 404
+    assert client.delete(f"/api/v1/channels/{channel_id}").status_code == 404
+    assert client.get(f"/api/v1/channels/{channel_id}/routes").status_code == 404
+
+    as_user(client, "alice")
+    shared = client.put("/api/v1/resource-grants", json={
+        "resourceType": "channel",
+        "resourceKey": channel_id,
+        "visibility": "groups",
+        "userIds": [ids["bob"]],
+    })
+    assert shared.status_code == 200, shared.text
+
+    as_user(client, "bob")
+    listed = client.get("/api/v1/channels").json()["items"]
+    assert channel_id in {row["channelId"] for row in listed}
+    assert client.get(f"/api/v1/channels/{channel_id}/routes").status_code == 200
+    assert client.patch(f"/api/v1/channels/{channel_id}", json={
+        "displayName": "still not yours",
+    }).status_code == 404
+    assert client.delete(f"/api/v1/channels/{channel_id}").status_code == 404
 
 
 def test_subagents_and_agent_tools_follow_expert_owner(

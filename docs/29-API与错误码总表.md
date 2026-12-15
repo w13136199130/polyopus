@@ -702,7 +702,7 @@
 | PUT | `/resource-grants` | 设置可见性并替换用户/分组授权集合 |
 | — | `/groups/{groupId}/grants` | 分组中心授权/批量接口尚未接入 |
 
-> 当前授权固定 `permission=view`：用户或分组只扩大读可见性，编辑/删除仍仅 owner。`visibility=owner|groups|all` 由资源 owner 显式设置；`groups` 至少需要一个用户或分组主体。`effect` 默认 allow（v1 预留 deny）；`expires_at` 到期自动失效；grant 变更写审计。
+> 当前授权固定 `permission=view`：用户或分组只扩大读可见性，编辑/删除仍仅 owner。`visibility=owner|groups|all` 由资源 owner 显式设置；`groups` 至少需要一个用户或分组主体。支持 `agent`、`connector`、`skill_pack`、`knowledge_base`、`channel`、`thread`、`ticket`。会话与任务默认 `owner`；任务写权限仍归创建者/被指派者（共享只读），未归属系统任务由管理员处理。收件箱 Attention 继承所属任务/会话访问权，并在列表项返回 `readOnly`。`effect` 默认 allow（v1 预留 deny）；`expires_at` 到期自动失效；grant 变更写审计。
 
 ### 3.16 通知
 

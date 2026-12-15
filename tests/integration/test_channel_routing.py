@@ -65,9 +65,9 @@ def world(tmp_path: Path) -> Iterator[World]:
     now = int(time.time())
     conn.execute(
         "INSERT INTO channels (channel_id, tenant_id, kind, display_name,"
-        " config_json, credential_ref, status, created_at, updated_at)"
-        " VALUES (?, ?, 'feishu', '路由通道', '{}', NULL, 'active', ?, ?)",
-        (CHANNEL, TENANT, now, now),
+        " config_json, credential_ref, status, created_by, created_at, updated_at)"
+        " VALUES (?, ?, 'feishu', '路由通道', '{}', NULL, 'active', ?, ?, ?)",
+        (CHANNEL, TENANT, admin, now, now),
     )
     channels.set_agent_channels(
         conn, tenant_id=TENANT, agent_id=review, channel_ids=[CHANNEL],

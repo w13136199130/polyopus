@@ -339,6 +339,7 @@ def list_agent_channels(
     return {
         "items": channel_service.list_agent_channels(
             conn, tenant_id=user.tenant_id, agent_id=agent_id,
+            viewer_id=user.user_id,
         )
     }
 

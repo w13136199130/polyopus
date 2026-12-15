@@ -11,6 +11,7 @@ from pydantic import AliasChoices, BaseModel, Field
 
 from polyopus.api.deps import get_db, get_store, require_permission
 from polyopus.domains.identity.service import User
+from polyopus.domains.tickets import access as ticket_access
 from polyopus.domains.tickets import service
 from polyopus.platform.errors import AppError
 from polyopus.platform.events.store import EventStore
@@ -74,29 +75,21 @@ def _is_admin(user: User) -> bool:
     return "*" in user.permissions
 
 
-def _ticket_access(conn: Connection, user: User, ticket_id: str) -> Row:
-    """Owner/assignee visibility; admins may see unowned system tickets."""
-    row = conn.execute(
-        "SELECT * FROM tickets WHERE tenant_id = ? AND ticket_id = ?",
-        (user.tenant_id, ticket_id),
-    ).fetchone()
-    if row is None:
-        raise AppError("TICKET_NOT_FOUND")
-    owner = str(row["owner_id"] or "")
-    assignee = str(row["assignee_id"] or "")
-    allowed = (
-        user.user_id in (owner, assignee)
-        or (not owner and _is_admin(user))
+def _ticket_access(
+    conn: Connection, user: User, ticket_id: str, *, write: bool = False,
+) -> Row:
+    """Owner/assignee visibility; explicit sharing adds read-only viewers."""
+    return ticket_access.check_access(
+        conn, tenant_id=user.tenant_id, ticket_id=ticket_id,
+        user_id=user.user_id, is_admin=_is_admin(user),
+        mode="write" if write else "read",
     )
-    if not allowed:
-        raise AppError("TICKET_NOT_FOUND")
-    return row  # type: ignore[no-any-return]
 
 
 _LIST_SQL = """
 SELECT t.ticket_id, t.title, t.state, t.bucket, t.strength, t.source_id,
        t.cost_micros, t.created_at, t.actor_json, t.summary, t.policy_version,
-       t.owner_id, t.assignee_id,
+       t.owner_id, t.assignee_id, t.visibility,
        (SELECT COALESCE(u.display_name, u.username) FROM users u
          WHERE u.user_id = json_extract(t.actor_json, '$.id')) AS actor_name,
        s.name AS source_name, s.kind AS source_kind,
@@ -115,6 +108,20 @@ WHERE t.tenant_id = ?
     t.owner_id = ?
     OR t.assignee_id = ?
     OR (t.owner_id IS NULL AND ? = 1)
+    OR t.visibility = 'all'
+    OR EXISTS (
+      SELECT 1 FROM resource_grants g
+       WHERE g.tenant_id = t.tenant_id AND g.resource_type = 'ticket'
+         AND g.resource_key = t.ticket_id AND g.permission = 'view'
+         AND g.effect = 'allow'
+         AND (g.expires_at IS NULL OR g.expires_at > ?)
+         AND (
+           (g.principal_type = 'user' AND g.principal_id = ?)
+           OR (g.principal_type = 'group' AND EXISTS (
+             SELECT 1 FROM group_members gm
+              WHERE gm.group_id = g.principal_id AND gm.user_id = ?))
+         )
+    )
   )
 ORDER BY t.id DESC LIMIT 100
 """
@@ -134,6 +141,7 @@ def _ticket_row(row: Row) -> dict[str, object]:
         "actor": _actor_of(row["actor_json"], row["actor_name"]),
         "ownerId": row["owner_id"],
         "assigneeId": row["assignee_id"],
+        "visibility": row["visibility"],
         "executor": row["executor"],
         "progress": _progress(row["progress"]),
         "summary": row["summary"] or row["report_summary"] or "",
@@ -164,7 +172,10 @@ def list_tickets(
 ) -> dict[str, object]:
     rows = conn.execute(
         _LIST_SQL,
-        (user.tenant_id, user.user_id, user.user_id, int(_is_admin(user))),
+        (
+            user.tenant_id, user.user_id, user.user_id, int(_is_admin(user)),
+            int(datetime.now(UTC).timestamp()), user.user_id, user.user_id,
+        ),
     ).fetchall()
     return {"items": [_ticket_row(row) for row in rows]}
 
@@ -174,10 +185,23 @@ def ticket_counts(
     user: User = Depends(require_permission("ticket:read")), conn: Connection = Depends(get_db)
 ) -> dict[str, int]:
     rows = conn.execute(
-        "SELECT bucket, count(*) AS n FROM tickets WHERE tenant_id = ? "
-        "AND (owner_id = ? OR assignee_id = ? OR (owner_id IS NULL AND ? = 1)) "
-        "GROUP BY bucket",
-        (user.tenant_id, user.user_id, user.user_id, int(_is_admin(user))),
+        "SELECT bucket, count(*) AS n FROM tickets t WHERE t.tenant_id = ? "
+        "AND (t.owner_id = ? OR t.assignee_id = ? "
+        "OR (t.owner_id IS NULL AND ? = 1) OR t.visibility = 'all' "
+        "OR EXISTS (SELECT 1 FROM resource_grants g "
+        "  WHERE g.tenant_id = t.tenant_id AND g.resource_type = 'ticket' "
+        "    AND g.resource_key = t.ticket_id AND g.permission = 'view' "
+        "    AND g.effect = 'allow' "
+        "    AND (g.expires_at IS NULL OR g.expires_at > ?) "
+        "    AND ((g.principal_type = 'user' AND g.principal_id = ?) "
+        "      OR (g.principal_type = 'group' AND EXISTS ("
+        "        SELECT 1 FROM group_members gm WHERE gm.group_id = g.principal_id "
+        "          AND gm.user_id = ?))))) "
+        "GROUP BY t.bucket",
+        (
+            user.tenant_id, user.user_id, user.user_id, int(_is_admin(user)),
+            int(datetime.now(UTC).timestamp()), user.user_id, user.user_id,
+        ),
     ).fetchall()
     counts = {"attention": 0, "running": 0, "queued": 0, "done": 0}
     for row in rows:
@@ -438,7 +462,7 @@ def get_ticket(
         SELECT t.ticket_id, t.title, t.state, t.bucket, t.strength, t.source_id,
                t.cost_micros, t.created_at, t.actor_json, t.summary,
                t.policy_version, t.scope_json, t.budget_json,
-               t.owner_id, t.assignee_id,
+               t.owner_id, t.assignee_id, t.visibility,
                (SELECT COALESCE(u.display_name, u.username) FROM users u
                  WHERE u.user_id = json_extract(t.actor_json, '$.id')) AS actor_name,
                s.name AS source_name, s.kind AS source_kind,
@@ -511,7 +535,7 @@ def stop_ticket(
     conn: Connection = Depends(get_db),
     store: EventStore = Depends(get_store),
 ) -> dict[str, object]:
-    _ticket_access(conn, user, ticket_id)
+    _ticket_access(conn, user, ticket_id, write=True)
     service.stop(conn, store, ticket_id, by=user.user_id,
                  tenant_id=user.tenant_id)
     return {"ticketId": ticket_id, "state": "ended", "reason": "stopped_by_human"}
@@ -524,7 +548,7 @@ def reassign_ticket(
     conn: Connection = Depends(get_db),
     store: EventStore = Depends(get_store),
 ) -> dict[str, object]:
-    _ticket_access(conn, user, ticket_id)
+    _ticket_access(conn, user, ticket_id, write=True)
     service.reassign(
         conn, store, ticket_id, by=user.user_id, tenant_id=user.tenant_id
     )
@@ -538,7 +562,7 @@ def update_ticket(
     user: User = Depends(require_permission("ticket:write")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
-    row = _ticket_access(conn, user, ticket_id)
+    row = _ticket_access(conn, user, ticket_id, write=True)
     if body.assignee_id is not None:
         owner = str(row["owner_id"] or "")
         if user.user_id != owner and not _is_admin(user):
@@ -576,7 +600,7 @@ def rerun_ticket(
     conn: Connection = Depends(get_db),
     store: EventStore = Depends(get_store),
 ) -> dict[str, object]:
-    _ticket_access(conn, user, ticket_id)
+    _ticket_access(conn, user, ticket_id, write=True)
     service.rerun(
         conn, store, ticket_id, by=user.user_id, tenant_id=user.tenant_id
     )
@@ -589,7 +613,7 @@ def delete_ticket(
     user: User = Depends(require_permission("ticket:write")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
-    _ticket_access(conn, user, ticket_id)
+    _ticket_access(conn, user, ticket_id, write=True)
     service.delete_ticket(
         conn, ticket_id=ticket_id, by=user.user_id, tenant_id=user.tenant_id
     )
@@ -604,7 +628,7 @@ def add_ticket_budget(
     conn: Connection = Depends(get_db),
     store: EventStore = Depends(get_store),
 ) -> dict[str, object]:
-    _ticket_access(conn, user, ticket_id)
+    _ticket_access(conn, user, ticket_id, write=True)
     budget = service.add_budget(
         conn, store, ticket_id, by=user.user_id,
         additional_cost_micros=body.additional_cost_micros,
@@ -629,7 +653,7 @@ def post_human_message(
     """V05-11 (S8): a human message on the ticket's execution thread. A
     parked open ticket resumes when this turn completes; an ended ticket
     just records the message (never resurrected)."""
-    _ticket_access(conn, user, ticket_id)
+    _ticket_access(conn, user, ticket_id, write=True)
     out = service.post_human_message(
         conn, store, ticket_id, user_id=user.user_id, content=body.content,
         tenant_id=user.tenant_id,

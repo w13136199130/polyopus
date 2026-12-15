@@ -419,3 +419,5 @@
 
   .tlItem { grid-template-columns: 34px 12px 60px minmax(0, 1fr); column-gap: 8px; }
 }
+
+.shareBox { padding: 6px 16px 14px; }

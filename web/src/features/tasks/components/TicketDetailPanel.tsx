@@ -6,6 +6,8 @@ import { pendingInbox, useAnswerAttention, useAttentions } from "@/lib/api/hooks
 import { ApprovalCard } from "@/components/attention/ApprovalCard";
 import { MarkdownView } from "@/components/markdown/MarkdownView";
 import { useCan } from "@/lib/auth/permissions";
+import { useSession } from "@/lib/auth/session";
+import { GroupGrantPicker } from "@/features/grants/GroupGrantPicker";
 import {
   useAddBudget,
   useDeleteTicket,
@@ -17,7 +19,13 @@ import {
   useUpdateTicket,
 } from "../api";
 import type { TicketArtifact, TicketTimelineItem } from "@/lib/api/wire";
-import { fmtCost, formatFact, formatSummary } from "../format";
+import {
+  canWriteTicket,
+  fmtCost,
+  formatFact,
+  formatSummary,
+  isSharedReadOnlyTicket,
+} from "../format";
 import { timeAgo } from "./TicketList";
 import styles from "./TicketDetailPanel.module.css";
 
@@ -99,9 +107,12 @@ export function TicketDetailPanel({ ticketId, onBack, onDeleted }: Props) {
   const addBudget = useAddBudget();
   const attentions = useAttentions();
   const answer = useAnswerAttention();
+  const { user } = useSession();
   const canTicket = useCan("ticket:write");
   const canAttention = useCan("attention:write");
   const canWrite = canTicket && canAttention;
+  const userId = user?.userId;
+  const isAdmin = Boolean(user?.permissions?.includes("*"));
   const [notice, setNotice] = useState<string | null>(null);
   const [confirmStop, setConfirmStop] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -136,6 +147,9 @@ export function TicketDetailPanel({ ticketId, onBack, onDeleted }: Props) {
   const data = detail.data;
   if (!data) return null;
   const ticket = data;
+  const canOperate = canWrite && canWriteTicket(data, userId, isAdmin);
+  const isOwner = data.ownerId === userId || (!data.ownerId && isAdmin);
+  const sharedReadOnly = isSharedReadOnlyTicket(data, userId);
 
   const [statusLabel, statusTone] = BUCKET_META[data.bucket] ?? BUCKET_META.queued;
   const ended = data.state === "ended";
@@ -222,6 +236,11 @@ export function TicketDetailPanel({ ticketId, onBack, onDeleted }: Props) {
           <h2 className={styles.title} title={data.title}>{data.title}</h2>
           <div className={styles.meta}>
             <span className={`${styles.tag} ${statusTone}`}>{statusLabel}</span>
+            {sharedReadOnly ? (
+              <span className={styles.tag} data-testid="ticket-readonly-tag">
+                共享只读
+              </span>
+            ) : null}
             <span className={styles.tag}>{data.strength}</span>
             <span className={styles.tag}>策略 v{data.policyVersion ?? 1}</span>
             <span className={styles.tag}>{executor}</span>
@@ -243,7 +262,7 @@ export function TicketDetailPanel({ ticketId, onBack, onDeleted }: Props) {
                 variant="outline"
                 data-testid="detail-rerun"
                 loading={rerun.isPending}
-                disabled={!canWrite}
+                disabled={!canOperate}
                 title="重新排队并执行此任务"
                 onClick={() => rerun.mutate(data.ticketId, {
                   onSuccess: () => setNotice("已重新排队，执行器会再次领取该任务。"),
@@ -256,7 +275,7 @@ export function TicketDetailPanel({ ticketId, onBack, onDeleted }: Props) {
                 size="sm"
                 variant="outline"
                 data-testid="detail-edit"
-                disabled={!canWrite}
+                disabled={!canOperate}
                 title="编辑标题与任务说明；再次运行会使用新说明"
                 onClick={() => {
                   setEditTitle(data.title);
@@ -270,7 +289,7 @@ export function TicketDetailPanel({ ticketId, onBack, onDeleted }: Props) {
                 size="sm"
                 variant="outlineDanger"
                 data-testid="detail-delete"
-                disabled={!canWrite}
+                disabled={!canOperate}
                 title="删除此任务记录"
                 onClick={() => setConfirmDelete(true)}
               >
@@ -284,7 +303,7 @@ export function TicketDetailPanel({ ticketId, onBack, onDeleted }: Props) {
                 variant="outline"
                 data-testid="detail-reassign"
                 loading={reassign.isPending}
-                disabled={!canWrite || attentionPending}
+                disabled={!canOperate || attentionPending}
                 title={
                   attentionPending
                     ? "先处理待决审批，再重新派工"
@@ -298,7 +317,7 @@ export function TicketDetailPanel({ ticketId, onBack, onDeleted }: Props) {
                 size="sm"
                 variant="outline"
                 data-testid="detail-budget"
-                disabled={!canWrite}
+                disabled={!canOperate}
                 onClick={() => setBudgetOpen(true)}
               >
                 追加预算
@@ -307,7 +326,7 @@ export function TicketDetailPanel({ ticketId, onBack, onDeleted }: Props) {
                 size="sm"
                 variant="outlineDanger"
                 data-testid="drawer-stop"
-                disabled={!canWrite}
+                disabled={!canOperate}
                 onClick={() => setConfirmStop(true)}
               >
                 取消任务
@@ -323,10 +342,31 @@ export function TicketDetailPanel({ ticketId, onBack, onDeleted }: Props) {
         </button>
       ) : null}
 
+      {isOwner ? (
+        <section className={styles.panelCard} data-testid="ticket-sharing">
+          <div className={styles.panelHead}>
+            <b>共享</b>
+            <span className={styles.panelSub}>
+              指定用户或分组可只读查看；写操作仍归创建者或被指派者
+            </span>
+          </div>
+          <div className={styles.shareBox}>
+            <GroupGrantPicker
+              resourceType="ticket"
+              resourceKey={data.ticketId}
+              canEdit={isOwner}
+              onNotice={setNotice}
+              onError={setNotice}
+            />
+          </div>
+        </section>
+      ) : null}
+
       {pendingAttention?.kind === "approval" ? (
         <ApprovalCard
           attention={pendingAttention}
           busy={answer.isPending}
+          readOnly={!canOperate || Boolean(pendingAttention.readOnly)}
           onAnswer={(attentionId, decision) =>
             answer.mutate(
               { attentionId, decision },

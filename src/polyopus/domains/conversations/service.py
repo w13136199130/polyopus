@@ -61,6 +61,8 @@ class Thread:
     settings: dict[str, Any] = field(default_factory=dict)
     # Session rail preview: the latest visible message, one line (list only).
     preview: str | None = None
+    # ``owner`` is private; ``groups``/``all`` are explicit read-only sharing.
+    visibility: str = "owner"
 
 
 def _thread(row: sqlite3.Row) -> Thread:
@@ -78,6 +80,10 @@ def _thread(row: sqlite3.Row) -> Thread:
         pinned=bool(row["pinned"]),
         branch_of=row["branch_of"],
         settings=parse_settings(row["settings_json"]),
+        visibility=(
+            str(row["visibility"] or "owner")
+            if "visibility" in row.keys() else "owner"
+        ),
     )
 
 
@@ -537,6 +543,57 @@ def get_thread(
     return _thread(row)
 
 
+def ensure_access(
+    conn: sqlite3.Connection,
+    *,
+    tenant_id: str,
+    thread_id: str,
+    user_id: str,
+    write: bool = False,
+) -> sqlite3.Row:
+    """Owner edits; shared conversations (all/user/group grants) are read-only."""
+    row = conn.execute(
+        "SELECT * FROM threads WHERE tenant_id = ? AND thread_id = ? "
+        "AND deleted_at IS NULL",
+        (tenant_id, thread_id),
+    ).fetchone()
+    if row is None:
+        raise AppError("NOT_FOUND", details={"reason": "hidden"})
+    owner = str(row["owner_id"] or "")
+    if write:
+        allowed = owner == user_id
+    else:
+        visibility = (
+            str(row["visibility"] or "owner")
+            if "visibility" in row.keys() else "owner"
+        )
+        allowed = owner == user_id or visibility == "all"
+        if not allowed:
+            from polyopus.domains.identity import grants as grant_service
+
+            allowed = grant_service.has_view(
+                conn, tenant_id=tenant_id, resource_type="thread",
+                resource_key=thread_id, user_id=user_id,
+            )
+    if not allowed:
+        raise AppError("NOT_FOUND", details={"reason": "hidden"})
+    return cast(sqlite3.Row, row)
+
+
+def get_thread_for_viewer(
+    conn: sqlite3.Connection,
+    *,
+    tenant_id: str,
+    thread_id: str,
+    viewer_id: str,
+) -> Thread:
+    row = ensure_access(
+        conn, tenant_id=tenant_id, thread_id=thread_id,
+        user_id=viewer_id, write=False,
+    )
+    return _thread(row)
+
+
 PREVIEW_CHARS = 120
 
 
@@ -553,11 +610,29 @@ def _preview_of(content: str) -> str:
     return " ".join(text.split())[:PREVIEW_CHARS]
 
 
-def list_threads(conn: sqlite3.Connection, *, tenant_id: str, owner_id: str) -> list[Thread]:
+def list_threads(
+    conn: sqlite3.Connection,
+    *,
+    tenant_id: str,
+    owner_id: str,
+    viewer_id: str | None = None,
+) -> list[Thread]:
+    viewer = viewer_id or owner_id
     rows = conn.execute(
-        "SELECT * FROM threads WHERE tenant_id = ? AND owner_id = ? AND deleted_at IS NULL "
-        "ORDER BY pinned DESC, COALESCE(last_message_at, created_at) DESC LIMIT 100",
-        (tenant_id, owner_id),
+        "SELECT * FROM threads t WHERE t.tenant_id = ? AND t.deleted_at IS NULL "
+        "AND (t.owner_id = ? OR t.visibility = 'all' OR EXISTS ("
+        "  SELECT 1 FROM resource_grants g"
+        "  WHERE g.tenant_id = t.tenant_id AND g.resource_type = 'thread'"
+        "    AND g.resource_key = t.thread_id AND g.permission = 'view'"
+        "    AND g.effect = 'allow'"
+        "    AND (g.expires_at IS NULL OR g.expires_at > ?)"
+        "    AND ((g.principal_type = 'user' AND g.principal_id = ?)"
+        "      OR (g.principal_type = 'group' AND EXISTS ("
+        "        SELECT 1 FROM group_members gm"
+        "        WHERE gm.group_id = g.principal_id AND gm.user_id = ?))))) "
+        "ORDER BY t.pinned DESC, COALESCE(t.last_message_at, t.created_at) DESC "
+        "LIMIT 100",
+        (tenant_id, viewer, int(time.time()), viewer, viewer),
     ).fetchall()
     threads = [_thread(r) for r in rows]
     if not threads:

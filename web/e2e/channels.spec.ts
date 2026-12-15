@@ -59,10 +59,22 @@ test("channels: create, toggle and delete a Feishu channel", async ({ page }) =>
   await expect(card).toHaveCount(0);
 });
 
-test("channels: members cannot see or open channel management", async ({ page }) => {
+test("channels: members see only their own channels", async ({ page }) => {
   await login(page);
-  const username = `chan_member_${Date.now()}`;
-  const password = `${username}-pw`;
+  const stamp = Date.now();
+  const adminName = `管理员通道 ${stamp}`;
+  const adminCreated = await page.request.post("/api/v1/channels", {
+    data: {
+      kind: "feishu",
+      displayName: adminName,
+      appId: `cli_admin_${stamp}`,
+      appSecret: "secret",
+    },
+  });
+  expect(adminCreated.ok()).toBeTruthy();
+
+  const username = `chan_member_${stamp}`;
+  const password = `${username}-password`;
   const created = await page.request.post("/api/v1/users", {
     data: { username, password, roles: ["member"] },
   });
@@ -74,9 +86,19 @@ test("channels: members cannot see or open channel management", async ({ page })
   });
   expect(loggedIn.ok()).toBeTruthy();
 
-  await page.goto("/chat");
-  await expect(page.locator('a[href="/channels"]')).toHaveCount(0);
-
   await page.goto("/channels");
-  await expect(page.getByTestId("error-page-403")).toBeVisible();
+  await expect(page.locator('a[href="/channels"]').first()).toBeVisible();
+  await expect(page.getByTestId("channel-row").filter({ hasText: adminName }))
+    .toHaveCount(0);
+
+  const ownName = `成员通道 ${stamp}`;
+  await page.getByTestId("channel-new").click();
+  const dialog = page.getByRole("dialog", { name: "添加飞书通道" });
+  await dialog.getByTestId("channel-name").fill(ownName);
+  await dialog.getByTestId("channel-app-id").fill(`cli_member_${stamp}`);
+  await dialog.getByTestId("channel-app-secret").fill("secret");
+  await dialog.getByTestId("channel-create").click();
+  await expect(page.getByText(`已创建飞书通道「${ownName}」`)).toBeVisible();
+  await expect(page.getByTestId("channel-row").filter({ hasText: ownName }))
+    .toBeVisible();
 });

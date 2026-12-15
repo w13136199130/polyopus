@@ -56,6 +56,7 @@ import { Dock, type DockTab } from "@/features/chat/components/Dock";
 import { TraceExplorer } from "@/features/chat/components/TraceExplorer";
 import { MessageList } from "@/features/chat/components/MessageList";
 import { ThreadRail } from "@/features/chat/components/ThreadRail";
+import { GroupGrantPicker } from "@/features/grants/GroupGrantPicker";
 import { WorkspacePage } from "@/routes/workspace/WorkspacePage";
 import styles from "./ChatPage.module.css";
 
@@ -189,9 +190,11 @@ export function ChatPage() {
   const threadId = params.get("threadId") ?? pathThreadId ?? null;
 
   const threadsQuery = useThreads();
-  const activeMode = threadsQuery.data?.items.find(
+  const activeThread = (threadsQuery.data?.items ?? []).find(
     (thread) => thread.threadId === threadId,
-  )?.settings?.mode;
+  );
+  const threadReadOnly = Boolean(activeThread?.readOnly);
+  const activeMode = activeThread?.settings?.mode;
   const mode: "act" | "ask" | "plan" = activeMode ?? "act";
   const agentsQuery = useAgents();
   const defaultAgentId = useMemo(() => {
@@ -243,6 +246,7 @@ export function ChatPage() {
   const [renameTarget, setRenameTarget] = useState<Thread | null>(null);
   const [renameValue, setRenameValue] = useState("");
   const [deleteTarget, setDeleteTarget] = useState<Thread | null>(null);
+  const [shareTarget, setShareTarget] = useState<Thread | null>(null);
 
   const onRollback = useCallback((content: string) => setRestored(content), []);
   const onSendError = useCallback((error: unknown) => {
@@ -472,13 +476,14 @@ export function ChatPage() {
   // flush the queue one message at a time once the active turn ends
   useEffect(() => {
     if (!threadId || queued.length === 0 || modelUnavailable) return;
+    if (threadReadOnly) return;
     if (snapshot.status !== "finished" && snapshot.status !== "idle") return;
     const [next, ...rest] = queued;
     setQueued(rest);
     void send(next, mode).then((ok) => {
       if (!ok) setRestored(next);
     });
-  }, [threadId, queued, snapshot.status, send, modelUnavailable, mode]);
+  }, [threadId, queued, snapshot.status, send, modelUnavailable, mode, threadReadOnly]);
 
   // autoscroll while streaming (follow when near the bottom)
   useEffect(() => {
@@ -512,9 +517,6 @@ export function ChatPage() {
     });
   }, [threadId, pendingSend, send, pendingMode]);
 
-  const activeThread = (threadsQuery.data?.items ?? []).find(
-    (thread) => thread.threadId === threadId,
-  );
   const activeAgent = (agentsQuery.data?.items ?? []).find(
     (agent) => agent.agentId === activeThread?.agentId,
   );
@@ -591,6 +593,10 @@ export function ChatPage() {
     content: string,
     overrideMode?: "act" | "ask" | "plan",
   ) {
+    if (threadReadOnly) {
+      setNotice("共享会话为只读，不能发送消息。");
+      return;
+    }
     if (modelUnavailable) {
       setNotice("尚未配置可用模型，请先在管理端配置 provider 或环境变量。");
       return;
@@ -627,6 +633,10 @@ export function ChatPage() {
       setNotice("先新建会话，再选择模型、知识库或连接器。");
       return;
     }
+    if (threadReadOnly) {
+      setNotice("共享会话为只读，不能修改会话设置。");
+      return;
+    }
     updateThread.mutate({ threadId, settings: { ...session, ...patch } });
   }
 
@@ -637,6 +647,10 @@ export function ChatPage() {
   }
 
   function handleShare(thread: Thread) {
+    setShareTarget(thread);
+  }
+
+  function copyShareLink(thread: Thread) {
     const url = `${window.location.origin}/chat?threadId=${encodeURIComponent(thread.threadId)}`;
     if (!navigator.clipboard) {
       setNotice(url);
@@ -644,7 +658,7 @@ export function ChatPage() {
     }
     void navigator.clipboard
       .writeText(url)
-      .then(() => setNotice("会话链接已复制（需登录后访问）。"))
+      .then(() => setNotice("会话链接已复制（需登录且已授权后访问）。"))
       .catch(() => setNotice(url));
   }
 
@@ -899,7 +913,15 @@ export function ChatPage() {
             {snapshot.connection === "reconnecting" ? (
               <div className={styles.connecting}><StreamConnectingIndicator /></div>
             ) : null}
-            {!canWrite ? (
+            {threadReadOnly ? (
+              <div
+                role="banner"
+                className={styles.readonly}
+                data-testid="thread-readonly-banner"
+              >
+                共享会话（只读）：可以查看消息，仅创建者可继续发送、修改或删除。
+              </div>
+            ) : !canWrite ? (
               <div role="banner" className={styles.readonly}>
                 只读角色：可以查看会话与数据，不能发送消息或修改配置。
               </div>
@@ -939,14 +961,15 @@ export function ChatPage() {
                 agentName={activeAgent?.name}
                 onFollowUp={handleFollowUp}
                 onNotice={setNotice}
-                onRegenerate={handleRegenerate}
-                onBranch={handleBranchMessage}
-                onEditMessage={handleEditMessage}
+                readOnly={threadReadOnly}
+                onRegenerate={threadReadOnly ? undefined : handleRegenerate}
+                onBranch={threadReadOnly ? undefined : handleBranchMessage}
+                onEditMessage={threadReadOnly ? undefined : handleEditMessage}
                 turnActive={composerBusy || snapshot.status === "waiting_approval"}
                 latestTurnId={latestTurnId}
                 approvals={approvals}
                 approvalBusy={answerMutation.isPending}
-                onModeAction={(action, payload) => {
+                onModeAction={threadReadOnly ? undefined : (action, payload) => {
                   if (action === "execute_plan") {
                     patchSession({ mode: "act" });
                     void handleSend("请执行上面的计划。", "act");
@@ -969,11 +992,11 @@ export function ChatPage() {
                     });
                   }
                 }}
-                onApprovalAnswer={(attentionId, decision) =>
+                onApprovalAnswer={threadReadOnly ? undefined : (attentionId, decision) =>
                   answerMutation.mutate({ attentionId, decision })}
                 taskCards={taskCards}
                 dismissedTaskTurns={session.dismissedTaskTurns ?? []}
-                onDismissTaskCard={(turnId) => {
+                onDismissTaskCard={threadReadOnly ? undefined : (turnId) => {
                   const current = session.dismissedTaskTurns ?? [];
                   if (current.includes(turnId)) return;
                   patchSession({
@@ -981,7 +1004,7 @@ export function ChatPage() {
                     dismissedTaskTurns: [...current, turnId].slice(-100),
                   });
                 }}
-                onCreateTask={createTaskFromTurn}
+                onCreateTask={threadReadOnly ? undefined : createTaskFromTurn}
                 onOpenTicket={(ticketId) => navigate(`/tasks/${encodeURIComponent(ticketId)}`)}
               />
             )}
@@ -1015,7 +1038,7 @@ export function ChatPage() {
             ) : null}
 
             <Composer
-              disabled={!canWrite || modelUnavailable || messagesQuery.isError}
+              disabled={!canWrite || threadReadOnly || modelUnavailable || messagesQuery.isError}
               status={snapshot.status}
               restoredInput={restored}
               onConsumedRestore={() => setRestored(null)}
@@ -1142,6 +1165,35 @@ export function ChatPage() {
           onBranch={handleBranch}
           onDelete={setDeleteTarget}
         />
+      </Drawer>
+
+      <Drawer
+        open={shareTarget !== null}
+        onOpenChange={(open) => { if (!open) setShareTarget(null); }}
+        title="共享会话"
+        description="仅创建者可设置访问范围；共享后其他成员只读查看。"
+        width={420}
+      >
+        {shareTarget ? (
+          <>
+            <GroupGrantPicker
+              resourceType="thread"
+              resourceKey={shareTarget.threadId}
+              canEdit={!shareTarget.readOnly}
+              onNotice={setNotice}
+              onError={setNotice}
+            />
+            <div className={styles.dialogSpacer} />
+            <Button
+              size="sm"
+              variant="outline"
+              data-testid="thread-copy-link"
+              onClick={() => copyShareLink(shareTarget)}
+            >
+              复制会话链接
+            </Button>
+          </>
+        ) : null}
       </Drawer>
 
       <TraceExplorer

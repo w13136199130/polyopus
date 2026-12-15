@@ -392,13 +392,22 @@ export function ThreadRail({
                                 <span className={styles.time}>
                                   {timeLabel(thread.lastMessageAt ?? thread.createdAt)}
                                 </span>
-                                <SessionMenu
-                                  thread={thread}
-                                  onRename={onRename}
-                                  onPin={onPin}
-                                  onBranch={onBranch}
-                                  onDelete={onDelete}
-                                />
+                                {thread.readOnly ? (
+                                  <span
+                                    className={styles.sharedTag}
+                                    data-testid="thread-readonly-tag"
+                                  >
+                                    共享只读
+                                  </span>
+                                ) : (
+                                  <SessionMenu
+                                    thread={thread}
+                                    onRename={onRename}
+                                    onPin={onPin}
+                                    onBranch={onBranch}
+                                    onDelete={onDelete}
+                                  />
+                                )}
                               </div>
                             </div>
                           );

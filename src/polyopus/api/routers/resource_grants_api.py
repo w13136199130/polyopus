@@ -10,11 +10,14 @@ from pydantic import AliasChoices, BaseModel, Field
 
 from polyopus.api.deps import get_db, require_permission
 from polyopus.domains.agents import service as agents_service
+from polyopus.domains.channels import service as channels_service
 from polyopus.domains.connectors import service as connectors_service
+from polyopus.domains.conversations import service as conversations_service
 from polyopus.domains.identity import grants
 from polyopus.domains.identity.service import User
 from polyopus.domains.knowledge import service as knowledge_service
 from polyopus.domains.skills import service as skills_service
+from polyopus.domains.tickets import access as ticket_access
 from polyopus.platform.errors import AppError
 
 router = APIRouter(prefix="/resource-grants", tags=["grants"])
@@ -73,6 +76,22 @@ def _ensure_resource_access(
             conn, resource_key, tenant_id=user.tenant_id,
             user_id=user.user_id, write=write,
         )
+    elif kind == "channel":
+        channels_service.ensure_access(
+            conn, tenant_id=user.tenant_id, channel_id=resource_key,
+            user_id=user.user_id, write=write,
+        )
+    elif kind == "thread":
+        conversations_service.ensure_access(
+            conn, tenant_id=user.tenant_id, thread_id=resource_key,
+            user_id=user.user_id, write=write,
+        )
+    elif kind == "ticket":
+        ticket_access.check_access(
+            conn, tenant_id=user.tenant_id, ticket_id=resource_key,
+            user_id=user.user_id, is_admin="*" in user.permissions,
+            mode="share" if write else "read",
+        )
     else:
         skills_service.ensure_access(
             request.app.state.settings.workspace_dir,
@@ -109,6 +128,21 @@ def _current_visibility(
             (tenant_id, resource_key),
         ).fetchone()
         shared_all = row is not None and str(row["visibility"]) in ("tenant", "public")
+    elif kind in ("channel", "thread", "ticket"):
+        table, key_column = {
+            "channel": ("channels", "channel_id"),
+            "thread": ("threads", "thread_id"),
+            "ticket": ("tickets", "ticket_id"),
+        }[kind]
+        row = conn.execute(
+            f"SELECT visibility FROM {table}"
+            f" WHERE tenant_id = ? AND {key_column} = ?",
+            (tenant_id, resource_key),
+        ).fetchone()
+        mode = str(row["visibility"] or "owner") if row is not None else "owner"
+        if mode in ("owner", "groups", "all"):
+            return mode
+        shared_all = False
     else:
         pack = skills_service.get_pack(
             request.app.state.settings.workspace_dir,
@@ -154,6 +188,18 @@ def _set_visibility(
             " AND kb_id = ?",
             ("tenant" if visibility == "all" else "private",
              tenant_id, resource_key),
+        )
+        conn.commit()
+    elif kind in ("channel", "thread", "ticket"):
+        table, key_column = {
+            "channel": ("channels", "channel_id"),
+            "thread": ("threads", "thread_id"),
+            "ticket": ("tickets", "ticket_id"),
+        }[kind]
+        conn.execute(
+            f"UPDATE {table} SET visibility = ? WHERE tenant_id = ?"
+            f" AND {key_column} = ?",
+            (visibility, tenant_id, resource_key),
         )
         conn.commit()
     else:

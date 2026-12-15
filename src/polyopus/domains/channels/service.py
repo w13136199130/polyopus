@@ -114,6 +114,8 @@ def _view(row: sqlite3.Row) -> dict[str, Any]:
         "credentialsSet": _credential_flags(row),
         "webhookPath": f"/api/v1/channels/{row['kind']}/{row['channel_id']}/events",
         "lastError": row["last_error"],
+        "createdBy": str(row["created_by"] or ""),
+        "visibility": str(row["visibility"] or "owner"),
         "createdAt": row["created_at"],
         "updatedAt": row["updated_at"],
     }
@@ -127,24 +129,62 @@ def _channel(
         (tenant_id, channel_id),
     ).fetchone()
     if row is None:
-        raise AppError("CHANNEL_NOT_FOUND", details={"channelId": channel_id})
+        raise AppError("NOT_FOUND", details={"channelId": channel_id})
     return cast(sqlite3.Row, row)
+
+
+def ensure_access(
+    conn: sqlite3.Connection, *, tenant_id: str, channel_id: str,
+    user_id: str, write: bool = False,
+) -> sqlite3.Row:
+    """Owner edits; shared/all/group-granted channels are read-only."""
+    row = _channel(conn, tenant_id, channel_id)
+    owner = str(row["created_by"] or "")
+    visibility = str(row["visibility"] or "owner")
+    if write:
+        allowed = owner == user_id
+    else:
+        allowed = owner == user_id or visibility == "all"
+        if not allowed:
+            from polyopus.domains.identity import grants as grant_service
+
+            allowed = grant_service.has_view(
+                conn, tenant_id=tenant_id, resource_type="channel",
+                resource_key=channel_id, user_id=user_id,
+            )
+    if not allowed:
+        raise AppError("NOT_FOUND", details={"channelId": channel_id})
+    return row
 
 
 def list_channels(
     conn: sqlite3.Connection, *, tenant_id: str,
+    viewer_id: str | None = None,
 ) -> list[dict[str, Any]]:
     rows = conn.execute(
         "SELECT * FROM channels WHERE tenant_id = ? ORDER BY updated_at DESC, id DESC",
         (tenant_id,),
     ).fetchall()
-    return [_view(row) for row in rows]
+    if viewer_id is None:
+        return [_view(row) for row in rows]
+    from polyopus.domains.identity import grants as grant_service
+
+    granted = grant_service.viewable_keys(
+        conn, tenant_id=tenant_id, resource_type="channel", user_id=viewer_id,
+    )
+    return [
+        _view(row) for row in rows
+        if str(row["created_by"] or "") == viewer_id
+        or str(row["visibility"] or "owner") == "all"
+        or str(row["channel_id"]) in granted
+    ]
 
 
 def list_agent_channels(
     conn: sqlite3.Connection, *, tenant_id: str, agent_id: str,
+    viewer_id: str | None = None,
 ) -> list[dict[str, Any]]:
-    """All channels plus whether each one routes to this expert."""
+    """Channels plus whether each one routes to this expert."""
     rows = conn.execute(
         """
         SELECT c.*, ac.agent_id AS bound_agent_id,
@@ -162,6 +202,9 @@ def list_agent_channels(
     ).fetchall()
     out: list[dict[str, Any]] = []
     for row in rows:
+        if viewer_id is not None and str(row["created_by"] or "") != viewer_id:
+            # Only the channel owner may bind an expert to it.
+            continue
         view = _view(row)
         bound = str(row["bound_agent_id"] or "")
         view["enabled"] = bound == agent_id
@@ -200,7 +243,9 @@ def set_agent_channels(
         if item and item not in wanted:
             wanted.append(item)
     for channel_id in wanted:
-        _channel(conn, tenant_id, channel_id)
+        row = _channel(conn, tenant_id, channel_id)
+        if by != "system" and str(row["created_by"] or "") != by:
+            raise AppError("NOT_FOUND", details={"channelId": channel_id})
     now = _now()
     conn.execute(
         "DELETE FROM agent_channels WHERE tenant_id = ? AND agent_id = ?",
@@ -227,7 +272,10 @@ def set_agent_channels(
             "afterHash": audit.capability_digest(wanted),
         },
     )
-    return list_agent_channels(conn, tenant_id=tenant_id, agent_id=agent_id)
+    return list_agent_channels(
+        conn, tenant_id=tenant_id, agent_id=agent_id,
+        viewer_id=by if by != "system" else None,
+    )
 
 
 def create_channel(
@@ -272,11 +320,12 @@ def create_channel(
         conn.execute(
             "INSERT INTO channels"
             " (channel_id, tenant_id, kind, display_name, config_json,"
-            "  credential_ref, status, created_at, updated_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?)",
+            "  credential_ref, status, created_by, visibility,"
+            "  created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, 'active', ?, 'owner', ?, ?)",
             (channel_id, tenant_id, kind, name,
              json.dumps(config, ensure_ascii=False),
-             _encrypt(credentials), now, now),
+             _encrypt(credentials), by, now, now),
         )
         conn.execute(
             "INSERT INTO sources"

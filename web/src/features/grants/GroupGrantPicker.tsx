@@ -13,7 +13,10 @@ export type GrantResourceType =
   | "agent"
   | "connector"
   | "skill_pack"
-  | "knowledge_base";
+  | "knowledge_base"
+  | "channel"
+  | "thread"
+  | "ticket";
 
 type Visibility = "owner" | "groups" | "all";
 

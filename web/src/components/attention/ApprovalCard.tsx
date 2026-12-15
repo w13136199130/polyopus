@@ -10,6 +10,8 @@ interface Props {
     attentionId: string,
     decision: "approve" | "approve_session" | "deny",
   ) => void;
+  /** Shared conversation/task: show the approval without allowing a vote. */
+  readOnly?: boolean;
 }
 
 interface Action {
@@ -79,7 +81,7 @@ const IMPACT: Record<string, string> = {
  * Policy-gate pause card (prototype 需要你确认): amber left rule, the tool
  * and its argument on one line, the consequence, then the three decisions.
  */
-export function ApprovalCard({ attention, busy, onAnswer }: Props) {
+export function ApprovalCard({ attention, busy, onAnswer, readOnly = false }: Props) {
   const [expanded, setExpanded] = useState(false);
   const { tool, toolKey, source, preview, risk } = summarize(attention);
   const mcp = source === "mcp";
@@ -92,7 +94,9 @@ export function ApprovalCard({ attention, busy, onAnswer }: Props) {
       <div className={styles.card} data-testid="approval-card">
         <div className={styles.top}>
           <span className={styles.icon} aria-hidden="true">⚠</span>
-          <span className={styles.title}>需要你确认</span>
+          <span className={styles.title}>
+            {readOnly ? "审批等待创建者处理" : "需要你确认"}
+          </span>
           <span className={styles.timer}>
             {expiring ? "即将自动拒绝" : `剩 ${countdown(attention.expiresAt)}`}
           </span>
@@ -139,7 +143,7 @@ export function ApprovalCard({ attention, busy, onAnswer }: Props) {
             size="sm"
             variant="outline"
             data-testid="approval-deny"
-            disabled={busy}
+            disabled={busy || readOnly}
             onClick={() => onAnswer(attention.attentionId, "deny")}
           >
             拒绝
@@ -148,7 +152,7 @@ export function ApprovalCard({ attention, busy, onAnswer }: Props) {
             size="sm"
             variant="outline"
             data-testid="approval-approve"
-            disabled={busy}
+            disabled={busy || readOnly}
             onClick={() => onAnswer(attention.attentionId, "approve")}
           >
             仅本次允许
@@ -156,7 +160,7 @@ export function ApprovalCard({ attention, busy, onAnswer }: Props) {
           <Button
             size="sm"
             data-testid="approval-approve-session"
-            disabled={busy}
+            disabled={busy || readOnly}
             onClick={() => onAnswer(attention.attentionId, "approve_session")}
           >
             本会话允许

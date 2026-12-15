@@ -29,6 +29,7 @@ MEMBER_PERMISSIONS = (
     "ticket:read", "ticket:write",
     "attention:read", "attention:write",
     "source:read", "source:write",
+    "channel:read", "channel:write",
     "cron:read", "cron:write",
     "usage:read",
     "agent:read", "agent:write",

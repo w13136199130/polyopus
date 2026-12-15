@@ -72,6 +72,10 @@ export interface Thread {
   /** Latest visible message, one line; shown under the title in the rail. */
   preview?: string | null;
   settings?: ThreadSettings;
+  ownerId?: string;
+  visibility?: "owner" | "groups" | "all" | string;
+  /** Server-computed: true for an explicitly shared conversation. */
+  readOnly?: boolean;
 }
 
 export interface ModelRow {
@@ -198,6 +202,8 @@ export interface AttentionItem {
   readAt?: number | null;
   snoozedUntil?: number | null;
   createdAt: number;
+  /** True when the owning task/conversation is shared read-only. */
+  readOnly?: boolean;
 }
 
 export interface AttentionListResponse {
@@ -256,6 +262,8 @@ export interface ChannelRow {
   };
   webhookPath: string;
   lastError: string | null;
+  createdBy: string;
+  visibility: "owner" | "groups" | "all";
   createdAt: number;
   updatedAt: number;
 }
@@ -350,6 +358,9 @@ export interface TicketRow {
   summary?: string;
   reportState?: string | null;
   costMicros?: number;
+  ownerId?: string | null;
+  assigneeId?: string | null;
+  visibility?: string;
 }
 
 export interface TicketListResponse {

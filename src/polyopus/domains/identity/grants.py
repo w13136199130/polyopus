@@ -15,7 +15,10 @@ from typing import Any
 from polyopus.domains.audit import service as audit
 from polyopus.platform.errors import AppError
 
-RESOURCE_TYPES = ("agent", "connector", "skill_pack", "knowledge_base")
+RESOURCE_TYPES = (
+    "agent", "connector", "skill_pack", "knowledge_base", "channel",
+    "thread", "ticket",
+)
 PRINCIPAL_TYPES = ("user", "group")
 
 

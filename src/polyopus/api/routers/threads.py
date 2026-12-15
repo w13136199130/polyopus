@@ -89,8 +89,10 @@ class EditTurnBody(BaseModel):
     content: str = Field(min_length=1, max_length=20_000)
 
 
-def _thread_payload(thread: service.Thread) -> dict[str, object]:
-    return {
+def _thread_payload(
+    thread: service.Thread, viewer_id: str | None = None,
+) -> dict[str, object]:
+    payload: dict[str, object] = {
         "threadId": thread.thread_id,
         "title": thread.title,
         "status": thread.status,
@@ -103,15 +105,25 @@ def _thread_payload(thread: service.Thread) -> dict[str, object]:
         "branchOf": thread.branch_of,
         "settings": thread.settings,
         "preview": thread.preview,
+        "ownerId": thread.owner_id,
+        "visibility": thread.visibility,
     }
+    if viewer_id is not None:
+        payload["readOnly"] = thread.owner_id != viewer_id
+    return payload
 
 
 @router.get("")
 def list_threads(
     user: User = Depends(require_permission("chat:read")), conn: Connection = Depends(get_db)
 ) -> dict[str, object]:
-    items = service.list_threads(conn, tenant_id=user.tenant_id, owner_id=user.user_id)
-    return {"items": [_thread_payload(t) for t in items]}
+    items = service.list_threads(
+        conn, tenant_id=user.tenant_id, owner_id=user.user_id,
+        viewer_id=user.user_id,
+    )
+    return {
+        "items": [_thread_payload(t, user.user_id) for t in items],
+    }
 
 
 @router.post("", status_code=201)
@@ -124,7 +136,7 @@ def create_thread(
         conn, tenant_id=user.tenant_id, owner_id=user.user_id, title=body.title,
         agent_id=body.agent_id, viewer_id=user.user_id,
     )
-    return _thread_payload(thread)
+    return _thread_payload(thread, user.user_id)
 
 
 @router.patch("/{thread_id}")
@@ -140,7 +152,7 @@ def patch_thread(
         thread_id=thread_id, title=body.title, pinned=body.pinned,
         settings=body.settings, viewer_id=user.user_id,
     )
-    return _thread_payload(thread)
+    return _thread_payload(thread, user.user_id)
 
 
 @router.delete("/{thread_id}")
@@ -163,10 +175,10 @@ def get_thread_capabilities(
     user: User = Depends(require_permission("chat:read")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
-    # Ownership check: get_thread raises 404 for another user's thread.
-    service.get_thread(
-        conn, tenant_id=user.tenant_id, owner_id=user.user_id,
-        thread_id=thread_id,
+    # Read access includes explicitly shared conversations (read-only).
+    service.ensure_access(
+        conn, tenant_id=user.tenant_id, thread_id=thread_id,
+        user_id=user.user_id, write=False,
     )
     return thread_capability_state(
         conn,
@@ -189,7 +201,7 @@ def branch_thread(
         thread_id=thread_id, title=body.title,
         up_to_message_id=body.message_id,
     )
-    return _thread_payload(thread)
+    return _thread_payload(thread, user.user_id)
 
 
 @router.post("/{thread_id}/turns/{turn_id}/stop")
@@ -245,9 +257,10 @@ def thread_trace(
     user: User = Depends(require_permission("chat:read")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
-    """Event tail for the Dock (prototype 轨迹/终端); ownership-checked."""
-    service.get_thread(
-        conn, tenant_id=user.tenant_id, owner_id=user.user_id, thread_id=thread_id
+    """Event tail for the Dock (prototype 轨迹/终端); access-checked."""
+    service.ensure_access(
+        conn, tenant_id=user.tenant_id, thread_id=thread_id,
+        user_id=user.user_id, write=False,
     )
     return {"items": service.list_trace(conn, thread_id=thread_id, limit=limit)}
 
@@ -258,8 +271,9 @@ def list_messages(
     user: User = Depends(require_permission("chat:read")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
-    service.get_thread(
-        conn, tenant_id=user.tenant_id, owner_id=user.user_id, thread_id=thread_id
+    service.ensure_access(
+        conn, tenant_id=user.tenant_id, thread_id=thread_id,
+        user_id=user.user_id, write=False,
     )
     return {"items": service.list_messages(conn, thread_id=thread_id)}
 
@@ -296,8 +310,9 @@ def replay_events(
     user: User = Depends(require_permission("chat:read")),
     conn: Connection = Depends(get_db),
 ) -> StreamingResponse:
-    service.get_thread(
-        conn, tenant_id=user.tenant_id, owner_id=user.user_id, thread_id=thread_id
+    service.ensure_access(
+        conn, tenant_id=user.tenant_id, thread_id=thread_id,
+        user_id=user.user_id, write=False,
     )
     db_path = request.app.state.settings.resolved_db_path()
 

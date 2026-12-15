@@ -3,6 +3,9 @@ import { Link } from "react-router";
 import { Button, Dialog, Drawer, ErrorState, Loading, StatusTag, Switch } from "@/components/ui";
 import { PageShell } from "@/layouts/PageShell";
 import type { ChannelRouteInput, ChannelRow } from "@/lib/api/wire";
+import { useCan } from "@/lib/auth/permissions";
+import { useSession } from "@/lib/auth/session";
+import { GroupGrantPicker } from "@/features/grants/GroupGrantPicker";
 import { useAgents } from "@/features/agents/api";
 import {
   useChannelRoutes,
@@ -52,6 +55,10 @@ const MORE_KINDS = [
 
 /** 通道页：卡片网格 + 飞书配置抽屉 (docs/52 §10). */
 export function ChannelsPage() {
+  const canWrite = useCan("channel:write");
+  const { user } = useSession();
+  const userId = user?.userId ?? "";
+  const canManage = (row: ChannelRow) => canWrite && row.createdBy === userId;
   const channelsQuery = useChannels();
   const createChannel = useCreateChannel();
   const updateChannel = useUpdateChannel();
@@ -113,6 +120,7 @@ export function ChannelsPage() {
           <Button
             size="sm"
             data-testid="channel-new"
+            disabled={!canWrite}
             onClick={() => {
               setNotice(null);
               setError(null);
@@ -151,6 +159,9 @@ export function ChannelsPage() {
                   >
                     {row.status === "active" ? "已启用" : row.status === "error" ? "异常" : "已停用"}
                   </StatusTag>
+                  {row.createdBy !== userId ? (
+                    <StatusTag tone="neutral">共享只读</StatusTag>
+                  ) : null}
                 </header>
                 <p className={styles.desc}>
                   群消息自动建单，审批结果回传飞书。
@@ -163,13 +174,20 @@ export function ChannelsPage() {
                 </div>
                 {row.lastError ? <p className={styles.cardError}>{row.lastError}</p> : null}
                 <div className={styles.actions}>
-                  <Button size="sm" variant="outline" data-testid="channel-edit" onClick={() => setEditing(row)}>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    data-testid="channel-edit"
+                    disabled={!canManage(row)}
+                    onClick={() => setEditing(row)}
+                  >
                     配置
                   </Button>
                   <Button
                     size="sm"
                     variant="ghost"
                     loading={probeChannel.isPending}
+                    disabled={!canManage(row)}
                     onClick={() => probeChannel.mutate(row.channelId, {
                       onSuccess: () => setNotice(`已检测「${row.displayName}」`),
                       onError: (err) => setError(err instanceof Error ? err.message : "检测失败"),
@@ -180,6 +198,7 @@ export function ChannelsPage() {
                   <Button
                     size="sm"
                     variant="ghost"
+                    disabled={!canManage(row)}
                     onClick={() => updateChannel.mutate(
                       { channelId: row.channelId, status: row.status === "active" ? "disabled" : "active" },
                       { onError: (err) => setError(err instanceof Error ? err.message : "状态更新失败") },
@@ -188,14 +207,25 @@ export function ChannelsPage() {
                     {row.status === "active" ? "停用" : "启用"}
                   </Button>
                   <span className={styles.spacer} />
-                  <Button size="sm" variant="ghost" className={styles.danger} onClick={() => setDeleting(row)}>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className={styles.danger}
+                    disabled={!canManage(row)}
+                    onClick={() => setDeleting(row)}
+                  >
                     删除
                   </Button>
                 </div>
               </article>
             ))}
 
-            <button type="button" className={styles.addCard} onClick={() => setCreateOpen(true)}>
+            <button
+              type="button"
+              className={styles.addCard}
+              disabled={!canWrite}
+              onClick={() => setCreateOpen(true)}
+            >
               <span>＋</span>
               添加连接通道
             </button>
@@ -226,6 +256,8 @@ export function ChannelsPage() {
         row={null}
         pending={createChannel.isPending}
         onClose={() => setCreateOpen(false)}
+        onNotice={setNotice}
+        onError={setError}
         onSubmit={(form) => void submitCreate(form)}
       />
       <ChannelDrawer
@@ -233,6 +265,8 @@ export function ChannelsPage() {
         row={editing}
         pending={updateChannel.isPending}
         onClose={() => setEditing(null)}
+        onNotice={setNotice}
+        onError={setError}
         onSubmit={(form) => void submitEdit(form)}
       />
 
@@ -275,12 +309,16 @@ function ChannelDrawer({
   row,
   pending,
   onClose,
+  onNotice,
+  onError,
   onSubmit,
 }: {
   open: boolean;
   row: ChannelRow | null;
   pending: boolean;
   onClose: () => void;
+  onNotice: (message: string) => void;
+  onError: (message: string) => void;
   onSubmit: (form: ChannelForm) => void;
 }) {
   const [form, setForm] = useState<ChannelForm>(EMPTY_FORM);
@@ -524,6 +562,14 @@ function ChannelDrawer({
           </div>
           <p className={styles.hint}>这些设置依赖通道配置字段，随 v1.1 接入；当前只保存凭据与审批人。</p>
         </section>
+
+        <GroupGrantPicker
+          resourceType="channel"
+          resourceKey={row?.channelId ?? null}
+          canEdit={row !== null}
+          onNotice={onNotice}
+          onError={onError}
+        />
       </div>
     </Drawer>
   );

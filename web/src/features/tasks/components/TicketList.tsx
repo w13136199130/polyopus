@@ -1,9 +1,16 @@
 import { useState } from "react";
 import { Button, Empty, ErrorState, Loading } from "@/components/ui";
 import { useCan } from "@/lib/auth/permissions";
+import { useSession } from "@/lib/auth/session";
 import { pendingInbox, useAnswerAttention, useAttentions } from "@/lib/api/hooks";
 import type { AttentionItem, TicketRow } from "@/lib/api/wire";
-import { approvalQuestion, fmtCost, formatSummary } from "../format";
+import {
+  approvalQuestion,
+  canWriteTicket,
+  fmtCost,
+  formatSummary,
+  isSharedReadOnlyTicket,
+} from "../format";
 import styles from "./TicketList.module.css";
 
 interface Props {
@@ -53,7 +60,7 @@ function stateTag(bucket: string): [string, string] {
 }
 
 function TicketCard({
-  row, attention, selected, canWrite, busy, onAnswer, onOpen,
+  row, attention, selected, canWrite, readOnly, busy, onAnswer, onOpen,
   selectable, selectedAttentionIds, onToggleSelect,
   onAnswerQuestion, questionBusy,
 }: {
@@ -61,6 +68,7 @@ function TicketCard({
   attention: AttentionItem | undefined;
   selected: boolean;
   canWrite: boolean;
+  readOnly: boolean;
   busy: boolean;
   onAnswer: (attentionId: string, decision: "approve" | "deny") => void;
   onOpen: (ticketId: string) => void;
@@ -78,7 +86,8 @@ function TicketCard({
       className={[
         styles.card,
         styles[`card_${row.bucket}`] ?? "",
-        selectable && attention?.kind === "approval" ? styles.cardSelectable : "",
+        selectable && attention?.kind === "approval" && canWrite && !attention.readOnly
+          ? styles.cardSelectable : "",
         selected ? styles.selected : "",
       ].filter(Boolean).join(" ")}
       data-testid="ticket-row"
@@ -94,7 +103,7 @@ function TicketCard({
         }
       }}
     >
-      {selectable && attention?.kind === "approval" ? (
+      {selectable && attention?.kind === "approval" && canWrite && !attention.readOnly ? (
         <label
           className={styles.selectBox}
           onClick={(event) => event.stopPropagation()}
@@ -135,6 +144,11 @@ function TicketCard({
         <span className={styles.actor}>{actor}</span>
         <span className={styles.executor}>{row.executor === "builtin" ? "内置" : (row.executor ?? "内置")}</span>
         <span className={`${styles.tag} ${tone}`}>{label}</span>
+        {readOnly ? (
+          <span className={styles.tag} data-testid="ticket-readonly-tag">
+            共享只读
+          </span>
+        ) : null}
       </div>
 
       {attention ? (
@@ -153,7 +167,7 @@ function TicketCard({
                   size="sm"
                   variant="outline"
                   data-testid="card-deny"
-                  disabled={!canWrite || busy}
+                  disabled={!canWrite || busy || Boolean(attention.readOnly)}
                   onClick={() => onAnswer(attention.attentionId, "deny")}
                 >
                   拒绝
@@ -161,7 +175,7 @@ function TicketCard({
                 <Button
                   size="sm"
                   data-testid="card-approve"
-                  disabled={!canWrite || busy}
+                  disabled={!canWrite || busy || Boolean(attention.readOnly)}
                   onClick={() => onAnswer(attention.attentionId, "approve")}
                 >
                   允许
@@ -174,13 +188,14 @@ function TicketCard({
                   aria-label="回答提问"
                   placeholder="输入回答…"
                   value={answerDraft}
+                  disabled={!canWrite || busy || Boolean(attention.readOnly)}
                   onClick={(event) => event.stopPropagation()}
                   onChange={(event) => setAnswerDraft(event.target.value)}
                 />
                 <Button
                   size="sm"
                   data-testid="attention-answer-submit"
-                  disabled={!answerDraft.trim() || questionBusy}
+                  disabled={!canWrite || !answerDraft.trim() || questionBusy || Boolean(attention.readOnly)}
                   onClick={() => onAnswerQuestion?.(attention.attentionId, answerDraft.trim())}
                 >
                   提交
@@ -243,9 +258,12 @@ export function TicketList({
   selectable = false, selectedAttentionIds, onToggleSelect,
   onAnswerQuestion, questionBusy,
 }: Props) {
+  const { user } = useSession();
   const canTicket = useCan("ticket:write");
   const canAttention = useCan("attention:write");
   const canWrite = canTicket && canAttention;
+  const userId = user?.userId;
+  const isAdmin = Boolean(user?.permissions?.includes("*"));
   const attentionsQuery = useAttentions();
   const answer = useAnswerAttention();
   const pending = pendingInbox(attentionsQuery.data?.items);
@@ -272,7 +290,8 @@ export function TicketList({
           row={row}
           attention={attentionOf(row)}
           selected={row.ticketId === selectedId}
-          canWrite={canWrite}
+          canWrite={canWrite && canWriteTicket(row, userId, isAdmin)}
+          readOnly={isSharedReadOnlyTicket(row, userId)}
           busy={answer.isPending}
           onAnswer={(attentionId, decision) =>
             answer.mutate({ attentionId, decision })}

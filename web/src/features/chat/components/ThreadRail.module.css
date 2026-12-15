@@ -533,3 +533,14 @@
     border-right: 0;
   }
 }
+
+.sharedTag {
+  flex: none;
+  padding: 1px 6px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  color: var(--text-4);
+  font-size: 10px;
+  line-height: 16px;
+  white-space: nowrap;
+}

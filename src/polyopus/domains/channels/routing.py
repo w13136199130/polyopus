@@ -95,7 +95,7 @@ def set_routes(
         (tenant_id, channel_id),
     ).fetchone()
     if channel is None:
-        raise AppError("CHANNEL_NOT_FOUND", details={"channelId": channel_id})
+        raise AppError("NOT_FOUND", details={"channelId": channel_id})
     seen: set[int] = set()
     clean: list[tuple[int, str, str, str, bool]] = []
     for item in items:

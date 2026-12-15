@@ -97,3 +97,24 @@ export function approvalQuestion(attention: {
   }
   return payload.question ?? payload.summary ?? "需要你的决定";
 }
+
+/** Task writes belong to creator/assignee; unowned system tasks to admins. */
+export function canWriteTicket(
+  row: { ownerId?: string | null; assigneeId?: string | null },
+  userId: string | undefined,
+  isAdmin: boolean,
+): boolean {
+  if (!userId) return false;
+  const owner = row.ownerId ?? "";
+  const assignee = row.assigneeId ?? "";
+  return owner === userId || assignee === userId || (!owner && isAdmin);
+}
+
+/** A visible task that belongs to someone else and is shared read-only. */
+export function isSharedReadOnlyTicket(
+  row: { ownerId?: string | null; assigneeId?: string | null },
+  userId: string | undefined,
+): boolean {
+  const owner = row.ownerId ?? "";
+  return Boolean(owner && owner !== userId && row.assigneeId !== userId);
+}

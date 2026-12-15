@@ -92,7 +92,11 @@ export function ChatHeader({
         <span className={styles.stateTag}>
           {thread ? "当前会话" : "新会话"}
         </span>
-        {thread ? (
+        {thread?.readOnly ? (
+          <span className={styles.stateTag} data-testid="thread-readonly-tag">
+            共享只读
+          </span>
+        ) : thread ? (
           <SessionMenu
             thread={thread}
             variant="header"
@@ -114,15 +118,16 @@ export function ChatHeader({
       <div className={styles.spacer} />
 
       <NotificationBell />
-      {thread ? (
+      {thread && !thread.readOnly ? (
         <Button
           size="sm"
           variant="secondary"
           className={styles.shareBtn}
+          data-testid="thread-share-open"
           onClick={() => onShare(thread)}
-          title="复制当前会话链接"
+          title="设置会话共享范围"
         >
-          ↗ 分享
+          ↗ 共享
         </Button>
       ) : null}
       <button

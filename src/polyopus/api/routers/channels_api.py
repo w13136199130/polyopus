@@ -103,7 +103,9 @@ def list_channels(
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     return {
-        "items": service.list_channels(conn, tenant_id=user.tenant_id),
+        "items": service.list_channels(
+            conn, tenant_id=user.tenant_id, viewer_id=user.user_id,
+        ),
         "supported": list(service.SUPPORTED_KINDS),
     }
 
@@ -130,6 +132,10 @@ def update_channel(
     user: User = Depends(require_permission("channel:write")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
+    service.ensure_access(
+        conn, tenant_id=user.tenant_id, channel_id=channel_id,
+        user_id=user.user_id, write=True,
+    )
     credentials: dict[str, Any] = {}
     if body.app_secret is not None:
         credentials["app_secret"] = body.app_secret
@@ -152,6 +158,10 @@ def delete_channel(
     user: User = Depends(require_permission("channel:write")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
+    service.ensure_access(
+        conn, tenant_id=user.tenant_id, channel_id=channel_id,
+        user_id=user.user_id, write=True,
+    )
     service.delete_channel(
         conn, tenant_id=user.tenant_id, channel_id=channel_id,
         by=user.user_id,
@@ -165,6 +175,10 @@ def probe_channel(
     user: User = Depends(require_permission("channel:write")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
+    service.ensure_access(
+        conn, tenant_id=user.tenant_id, channel_id=channel_id,
+        user_id=user.user_id, write=True,
+    )
     return service.probe(
         conn, tenant_id=user.tenant_id, channel_id=channel_id,
     )
@@ -176,6 +190,10 @@ def list_channel_routes(
     user: User = Depends(require_permission("channel:read")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
+    service.ensure_access(
+        conn, tenant_id=user.tenant_id, channel_id=channel_id,
+        user_id=user.user_id, write=False,
+    )
     return {
         "items": channel_routing.list_routes(
             conn, tenant_id=user.tenant_id, channel_id=channel_id,
@@ -190,6 +208,10 @@ def set_channel_routes(
     user: User = Depends(require_permission("channel:write")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
+    service.ensure_access(
+        conn, tenant_id=user.tenant_id, channel_id=channel_id,
+        user_id=user.user_id, write=True,
+    )
     return {
         "items": channel_routing.set_routes(
             conn, tenant_id=user.tenant_id, channel_id=channel_id,
@@ -206,6 +228,10 @@ def test_channel_route(
     user: User = Depends(require_permission("channel:read")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
+    service.ensure_access(
+        conn, tenant_id=user.tenant_id, channel_id=channel_id,
+        user_id=user.user_id, write=False,
+    )
     return channel_routing.test_route(
         conn, tenant_id=user.tenant_id, channel_id=channel_id,
         thread_key=body.thread_key or "preview", text=body.text,
@@ -224,13 +250,13 @@ def feishu_events(
 ) -> dict[str, object]:
     """Public callback. Feishu verifies via the channel's verification token."""
     if kind not in service.SUPPORTED_KINDS:
-        raise AppError("CHANNEL_NOT_FOUND", details={"kind": kind})
+        raise AppError("NOT_FOUND", details={"kind": kind})
     row = conn.execute(
         "SELECT tenant_id FROM channels WHERE channel_id = ? AND kind = ?",
         (channel_id, kind),
     ).fetchone()
     if row is None:
-        raise AppError("CHANNEL_NOT_FOUND", details={"channelId": channel_id})
+        raise AppError("NOT_FOUND", details={"channelId": channel_id})
     return service.handle_event(
         conn, store, tenant_id=str(row[0]), channel_id=channel_id, body=body,
         schedule=background.add_task,

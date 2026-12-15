@@ -30,6 +30,8 @@ interface Props {
   turnActive?: boolean;
   /** Editing/regenerating only makes sense for the newest turn. */
   latestTurnId?: string | null;
+  /** Shared conversation: approvals are visible but not answerable here. */
+  readOnly?: boolean;
   /** Pending approvals for this turn live inside the scroll flow. */
   approvals?: AttentionItem[];
   approvalBusy?: boolean;
@@ -710,7 +712,7 @@ const AssistantRow = memo(function AssistantRow({
 export function MessageList({
   messages, snapshot, onScrollRef, onQuickPrompt, trace, agentName,
   onFollowUp, onNotice, onRegenerate, onBranch, onEditMessage, turnActive,
-  latestTurnId, approvals = [], approvalBusy = false, onApprovalAnswer,
+  latestTurnId, readOnly = false, approvals = [], approvalBusy = false, onApprovalAnswer,
   onModeAction, taskCards = {}, dismissedTaskTurns = [], onDismissTaskCard,
   onCreateTask, onOpenTicket, workspaceScope, onPreviewFile,
 }: Props) {
@@ -913,6 +915,7 @@ export function MessageList({
             key={attention.attentionId}
             attention={attention}
             busy={approvalBusy}
+            readOnly={readOnly || Boolean(attention.readOnly)}
             onAnswer={(attentionId, decision) =>
               onApprovalAnswer?.(attentionId, decision)}
           />

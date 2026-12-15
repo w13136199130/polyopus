@@ -116,7 +116,7 @@ export function InboxPage() {
     ? ticketId
     : rows[0]?.ticketId ?? null;
   const selectedAttention = selectedId ? attentionOf.get(selectedId) : undefined;
-  const unread = pending.filter((item) => !item.readAt).length;
+  const unread = pending.filter((item) => !item.readAt && !item.readOnly).length;
 
 
   function setParam(key: string, value: string | null) {
@@ -175,7 +175,7 @@ export function InboxPage() {
                   <option value="newest">最新优先</option>
                   <option value="oldest">最早优先</option>
                 </select>
-                {selectedAttention ? (
+                {selectedAttention && !selectedAttention.readOnly ? (
                   <Button
                     size="sm"
                     variant="ghost"
@@ -260,7 +260,9 @@ export function InboxPage() {
                 selectedId={selectedId}
                 onOpen={(id) => {
                   const attention = attentionOf.get(id);
-                  if (attention && !attention.readAt) markRead.mutate(attention.attentionId);
+                  if (attention && !attention.readAt && !attention.readOnly) {
+                    markRead.mutate(attention.attentionId);
+                  }
                   const next = new URLSearchParams(params);
                   next.set("ticketId", id);
                   setParams(next, { replace: true });
