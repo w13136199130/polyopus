@@ -67,6 +67,15 @@ def group_options(
     return {"items": grants.group_options(conn, user.tenant_id)}
 
 
+@router.get("/access-summary")
+def group_access_summary(
+    user: User = Depends(require_permission("user:read")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    """Per-group resource grant summary for admin governance."""
+    return {"items": grants.group_access_summary(conn, user.tenant_id)}
+
+
 @router.get("/{group_id}")
 def get_group(
     group_id: str,

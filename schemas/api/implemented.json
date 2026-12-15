@@ -1,5 +1,5 @@
 {
-  "count": 282,
+  "count": 285,
   "ops": [
     {
       "method": "DELETE",
@@ -327,6 +327,10 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/groups/access-summary"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/groups/options"
     },
     {
@@ -440,6 +444,10 @@
     {
       "method": "GET",
       "path": "/api/v1/resource-grants"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/resource-grants/access"
     },
     {
       "method": "GET",
@@ -940,6 +948,10 @@
     {
       "method": "POST",
       "path": "/api/v1/proactive/run"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/resource-grants/revoke"
     },
     {
       "method": "POST",

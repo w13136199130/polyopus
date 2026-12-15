@@ -101,14 +101,16 @@ async function makeMemberAndGroup(
   });
   expect(user.ok()).toBeTruthy();
   const userId = (await user.json()).userId as string;
+  const groupName = `共享对象组 ${stamp}`;
   const group = await page.request.post("/api/v1/groups", {
-    data: { name: `共享对象组 ${stamp}`, userIds: [userId] },
+    data: { name: groupName, userIds: [userId] },
   });
   expect(group.ok()).toBeTruthy();
   return {
     username,
     password,
     userId,
+    groupName,
     groupId: (await group.json()).groupId as string,
   };
 }
@@ -179,4 +181,137 @@ test("group grants share a task read-only", async ({ page }) => {
     { data: { title: "hijacked" } },
   );
   expect(denied.status()).toBe(404);
+});
+
+test("group grants share a source and cron job read-only", async ({ page }) => {
+  await login(page);
+  const stamp = Date.now();
+  const member = await makeMemberAndGroup(page, stamp + 2);
+  const sourceName = `共享来源 ${stamp}`;
+  const source = await page.request.post("/api/v1/sources", {
+    data: {
+      name: sourceName,
+      allowActors: ["external-user"],
+      explicitPatterns: ["/polyopus"],
+      generateSecret: false,
+    },
+  });
+  expect(source.ok()).toBeTruthy();
+  const sourceId = (await source.json()).sourceId as string;
+  const cronName = `共享定时 ${stamp}`;
+  const cron = await page.request.post("/api/v1/cron-jobs", {
+    data: {
+      name: cronName,
+      schedule: "interval:3600",
+      timezone: "UTC",
+      text: "/polyopus 共享检查",
+    },
+  });
+  expect(cron.ok()).toBeTruthy();
+  const jobId = (await cron.json()).cronJobId as string;
+
+  await page.goto("/sources");
+  const sourceRow = page.getByTestId("source-row").filter({ hasText: sourceName });
+  await expect(sourceRow).toBeVisible();
+  await sourceRow.getByTestId("source-share").click();
+  const sourceDrawer = page.getByRole("dialog", { name: "共享 Webhook 来源" });
+  await expect(sourceDrawer).toBeVisible();
+  await sourceDrawer.getByTestId("group-grant-mode-groups").click();
+  await sourceDrawer.getByTestId(`group-grant-${member.groupId}`).check();
+  await sourceDrawer.getByTestId("group-grant-save").click();
+  await expect(page.getByText("已保存分组共享（只读）")).toBeVisible();
+  await sourceDrawer.getByRole("button", { name: "关闭" }).click();
+
+  const cronRow = page.getByTestId("cron-row").filter({ hasText: cronName });
+  await expect(cronRow).toBeVisible();
+  await cronRow.getByTestId("source-cron-share").click();
+  const cronDrawer = page.getByRole("dialog", { name: "共享定时任务" });
+  await expect(cronDrawer).toBeVisible();
+  await cronDrawer.getByTestId("group-grant-mode-groups").click();
+  await cronDrawer.getByTestId(`group-grant-${member.groupId}`).check();
+  await cronDrawer.getByTestId("group-grant-save").click();
+  await expect(page.getByText("已保存分组共享（只读）")).toBeVisible();
+  await cronDrawer.getByRole("button", { name: "关闭" }).click();
+
+  await page.request.post("/api/v1/auth/logout");
+  await loginAs(page, member.username, member.password);
+  await page.goto("/sources");
+  const sharedSource = page.getByTestId("source-row").filter({ hasText: sourceName });
+  await expect(sharedSource).toBeVisible();
+  await expect(sharedSource.getByTestId("source-readonly-tag")).toBeVisible();
+  await expect(sharedSource.getByTestId("source-test-webhook")).toBeDisabled();
+  await expect(sharedSource.getByTestId("source-toggle")).toBeDisabled();
+  await expect(sharedSource.getByTestId("source-share")).toHaveCount(0);
+  const sharedCron = page.getByTestId("cron-row").filter({ hasText: cronName });
+  await expect(sharedCron).toBeVisible();
+  await expect(sharedCron.getByTestId("cron-readonly-tag")).toBeVisible();
+  await expect(sharedCron.getByTestId("cron-toggle")).toBeDisabled();
+  await expect(sharedCron.getByTestId("cron-delete")).toBeDisabled();
+  await expect(sharedCron.getByTestId("source-cron-share")).toHaveCount(0);
+
+  expect((await page.request.post(`/api/v1/sources/${sourceId}/pause`)).status()).toBe(404);
+  expect((await page.request.patch(`/api/v1/cron-jobs/${jobId}`, {
+    data: { enabled: false },
+  })).status()).toBe(404);
+  expect((await page.request.post(`/api/v1/cron-jobs/${jobId}/run`)).status()).toBe(404);
+});
+
+test("grant governance: expiry, diagnostics, group summary and batch revoke", async ({ page }) => {
+  await login(page);
+  const stamp = Date.now();
+  const member = await makeMemberAndGroup(page, stamp + 3);
+  const agentName = `治理共享专家 ${stamp}`;
+  const agent = await page.request.post("/api/v1/agents", { data: { name: agentName } });
+  expect(agent.ok()).toBeTruthy();
+  const agentId = (await agent.json()).agentId as string;
+
+  await page.goto("/agents");
+  const card = page.getByTestId("agent-row").filter({ hasText: agentName });
+  await expect(card).toBeVisible();
+  await card.getByTestId("agent-open").click();
+  const drawer = page.getByRole("dialog", { name: /编辑专家/ });
+  await expect(drawer).toBeVisible();
+  await drawer.getByTestId("group-grant-mode-groups").click();
+  await drawer.getByTestId(`group-grant-${member.groupId}`).check();
+  await drawer.getByTestId("group-grant-expires").fill("2030-01-01T00:00");
+  await drawer.getByTestId("group-grant-save").click();
+  await expect(page.getByText("已保存分组共享（只读）")).toBeVisible();
+
+  const grants = await page.request.get("/api/v1/resource-grants", {
+    params: { resourceType: "agent", resourceKey: agentId },
+  });
+  expect(grants.ok()).toBeTruthy();
+  const grantBody = await grants.json();
+  expect(grantBody.items[0].expiresAt).toBeTruthy();
+  expect(grantBody.items[0].expired).toBe(false);
+  const currentGrantId = grantBody.items[0].grantId as string;
+
+  await drawer.getByTestId("group-grant-diagnostics").click();
+  const diagnostics = drawer.getByTestId("grant-diagnostics-list");
+  await expect(diagnostics).toBeVisible();
+  await expect(diagnostics).toContainText(`@${member.username}`);
+  await expect(diagnostics).toContainText(`分组「${member.groupName}」`);
+  await drawer.getByRole("button", { name: "关闭" }).click();
+
+  await page.goto("/admin?tab=users&sub=groups");
+  await page.getByTestId("admin-groups-access").click();
+  const summary = page.getByRole("dialog", { name: "分组访问汇总" });
+  await expect(summary).toBeVisible();
+  const groupCard = summary.getByTestId("group-access-card")
+    .filter({ hasText: member.groupName });
+  await expect(groupCard).toBeVisible();
+  await expect(groupCard).toContainText("agent");
+  await expect(groupCard).toContainText(agentId);
+  const grantRow = groupCard.getByTestId("group-access-grant");
+  await expect(grantRow).toContainText("到期");
+  await summary.getByTestId(`group-access-check-${currentGrantId}`).check();
+  await summary.getByTestId("group-access-revoke").click();
+  await expect(summary.getByTestId("group-access-notice")).toContainText("已撤销 1 项授权");
+
+  const after = await page.request.get("/api/v1/resource-grants", {
+    params: { resourceType: "agent", resourceKey: agentId },
+  });
+  const afterBody = await after.json();
+  expect(afterBody.visibility).toBe("owner");
+  expect(afterBody.items).toEqual([]);
 });

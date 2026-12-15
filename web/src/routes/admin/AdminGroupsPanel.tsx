@@ -17,6 +17,7 @@ import {
   useGroups,
   useUpdateGroup,
 } from "@/features/admin/api";
+import { useGroupAccessSummary, useRevokeGrants } from "@/features/grants/api";
 import type { GroupRow } from "@/lib/api/wire";
 import { UserAvatar } from "./UserAvatar";
 import { formatDateTime, roleLabel } from "./userMeta";
@@ -56,6 +57,7 @@ export function AdminGroupsPanel({
   const createGroup = useCreateGroup();
   const updateGroup = useUpdateGroup();
   const deleteGroup = useDeleteGroup();
+  const revokeGrants = useRevokeGrants();
 
   const [view, setView] = useState<"card" | "table">("card");
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -67,6 +69,11 @@ export function AdminGroupsPanel({
   }>({ name: "", description: "", memberIds: [] });
   const [memberSearch, setMemberSearch] = useState("");
   const [pendingDelete, setPendingDelete] = useState<GroupRow | null>(null);
+  const [accessOpen, setAccessOpen] = useState(false);
+  const [selectedGrants, setSelectedGrants] = useState<Set<string>>(new Set());
+  const [accessNotice, setAccessNotice] = useState<string | null>(null);
+  const [accessError, setAccessError] = useState<string | null>(null);
+  const accessQuery = useGroupAccessSummary(accessOpen);
 
   const groups = groupsQuery.data?.items ?? [];
   const users = useMemo(
@@ -160,6 +167,41 @@ export function AdminGroupsPanel({
     }
   }
 
+  function openAccessSummary() {
+    setSelectedGrants(new Set());
+    setAccessNotice(null);
+    setAccessError(null);
+    setAccessOpen(true);
+  }
+
+  function toggleGrant(grantId: string, checked: boolean) {
+    setSelectedGrants((current) => {
+      const next = new Set(current);
+      if (checked) next.add(grantId);
+      else next.delete(grantId);
+      return next;
+    });
+  }
+
+  function revokeSelected() {
+    const ids = [...selectedGrants];
+    if (ids.length === 0) return;
+    revokeGrants.mutate(ids, {
+      onSuccess: (result) => {
+        setSelectedGrants(new Set());
+        const message = `已撤销 ${result.revoked} 项授权`;
+        setAccessNotice(message);
+        setAccessError(null);
+        onNotice(message);
+      },
+      onError: (err) => {
+        const message = messageOf(err);
+        setAccessError(message);
+        onError(message);
+      },
+    });
+  }
+
   function confirmDelete() {
     if (!pendingDelete) return;
     const group = pendingDelete;
@@ -186,6 +228,14 @@ export function AdminGroupsPanel({
         <span className={styles.count}>共 {groups.length} 个分组</span>
         <span className={styles.spacer} />
         <ViewToggle value={view} onChange={setView} testIdPrefix="admin-groups-view" />
+        <Button
+          size="sm"
+          variant="outline"
+          data-testid="admin-groups-access"
+          onClick={openAccessSummary}
+        >
+          访问汇总
+        </Button>
         <Button
           size="sm"
           variant="outline"
@@ -307,6 +357,131 @@ export function AdminGroupsPanel({
           ))}
         </div>
       )}
+
+      <Drawer
+        open={accessOpen}
+        onOpenChange={setAccessOpen}
+        title="分组访问汇总"
+        description="查看每个分组持有的共享授权；可勾选后批量撤销。授权过期后自动失效。"
+        width={680}
+        footer={(
+          <>
+            <span className={styles.hint}>
+              已选 {selectedGrants.size} 项授权
+            </span>
+            <Button
+              size="sm"
+              variant="ghost"
+              data-testid="group-access-select-all"
+              disabled={!accessQuery.data?.items.length}
+              onClick={() => setSelectedGrants(new Set(
+                (accessQuery.data?.items ?? []).flatMap((group) =>
+                  group.grants
+                    .filter((grant) => !grant.expired)
+                    .map((grant) => grant.grantId)),
+              ))}
+            >
+              全选生效授权
+            </Button>
+            <Button
+              size="sm"
+              variant="danger"
+              data-testid="group-access-revoke"
+              loading={revokeGrants.isPending}
+              disabled={!canWrite || selectedGrants.size === 0}
+              onClick={revokeSelected}
+            >
+              撤销所选
+            </Button>
+          </>
+        )}
+      >
+        {accessNotice ? (
+          <div className={styles.notice} data-testid="group-access-notice">
+            {accessNotice}
+          </div>
+        ) : null}
+        {accessError ? (
+          <div className={styles.accessError} role="alert">
+            {accessError}
+          </div>
+        ) : null}
+        {accessQuery.isLoading ? <Loading label="载入分组授权…" /> : accessQuery.isError ? (
+          <ErrorState
+            message="分组访问汇总加载失败"
+            onRetry={() => void accessQuery.refetch()}
+          />
+        ) : (accessQuery.data?.items ?? []).length === 0 ? (
+          <Empty title="还没有分组" hint="先创建分组，再把资源共享给分组。" />
+        ) : (
+          <div className={styles.accessGroups}>
+            {(accessQuery.data?.items ?? []).map((group) => (
+              <section
+                key={group.groupId}
+                className={styles.accessGroup}
+                data-testid="group-access-card"
+              >
+                <div className={styles.accessGroupHead}>
+                  <GroupAvatar name={group.name} />
+                  <div>
+                    <b>{group.name}</b>
+                    <small>
+                      {group.memberCount} 名成员 · {group.activeGrantCount} 项生效授权
+                      {group.grantCount > group.activeGrantCount
+                        ? ` · ${group.grantCount - group.activeGrantCount} 项已过期`
+                        : ""}
+                    </small>
+                  </div>
+                </div>
+                <p className={styles.accessMembers}>
+                  成员：{group.members.length
+                    ? group.members.map((member) => member.displayName).join("、")
+                    : "—"}
+                </p>
+                {group.grants.length === 0 ? (
+                  <p className={styles.hint}>该分组暂无资源授权。</p>
+                ) : (
+                  <ul className={styles.accessGrantList}>
+                    {group.grants.map((grant) => (
+                      <li
+                        key={grant.grantId}
+                        className={styles.accessGrant}
+                        data-testid="group-access-grant"
+                      >
+                        <label className={styles.accessGrantMain}>
+                          <input
+                            type="checkbox"
+                            data-testid={`group-access-check-${grant.grantId}`}
+                            checked={selectedGrants.has(grant.grantId)}
+                            onChange={(event) =>
+                              toggleGrant(grant.grantId, event.target.checked)}
+                          />
+                          <span>
+                            <b>{grant.resourceType}</b>
+                            <code>{grant.resourceKey}</code>
+                          </span>
+                        </label>
+                        <span
+                          className={
+                            grant.expired ? styles.expiredTag : styles.activeTag
+                          }
+                        >
+                          {grant.expired
+                            ? "已过期"
+                            : grant.expiresAt
+                              ? `到期 ${formatDateTime(grant.expiresAt)}`
+                              : "长期有效"}
+                        </span>
+                        <small>由 {grant.grantedByName || grant.grantedBy} 授权</small>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+            ))}
+          </div>
+        )}
+      </Drawer>
 
       <Drawer
         open={drawerOpen}

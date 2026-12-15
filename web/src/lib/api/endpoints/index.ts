@@ -74,9 +74,11 @@ import type {
   AdminUserRow,
   InviteListResponse,
   InviteRow,
+  GroupAccessSummaryResponse,
   GroupListResponse,
   GroupMemberRow,
   GroupOptionRow,
+  GrantAccessResponse,
   GroupRow,
   PrincipalOptionsResponse,
   ResourceGrantListResponse,
@@ -591,6 +593,8 @@ export const groups = {
     apiFetch<{ groupId: string; deleted: boolean }>(
       `/groups/${encodeURIComponent(groupId)}`, { method: "DELETE" },
     )),
+  accessSummary: op("GET", "/groups/access-summary", () =>
+    apiFetch<GroupAccessSummaryResponse>("/groups/access-summary")),
   members: op("GET", "/groups/{group_id}/members", (groupId: string) =>
     apiFetch<{ items: GroupMemberRow[] }>(
       `/groups/${encodeURIComponent(groupId)}/members`,
@@ -619,13 +623,28 @@ export const resourceGrants = {
     groupIds: string[],
     userIds: string[] = [],
     visibility?: "owner" | "groups" | "all",
+    expiresAt?: number | null,
   ) => apiFetch<ResourceGrantListResponse>("/resource-grants", {
     method: "PUT",
     body: JSON.stringify({
       resourceType, resourceKey, groupIds, userIds,
       ...(visibility ? { visibility } : {}),
+      ...(expiresAt !== undefined ? { expiresAt } : {}),
     }),
   })),
+  access: op("GET", "/resource-grants/access", (
+    resourceType: string, resourceKey: string,
+  ) => {
+    const query = new URLSearchParams({ resourceType, resourceKey });
+    return apiFetch<GrantAccessResponse>(
+      `/resource-grants/access?${query.toString()}`,
+    );
+  }),
+  revoke: op("POST", "/resource-grants/revoke", (grantIds: string[]) =>
+    apiFetch<{ revoked: number; grantIds: string[] }>("/resource-grants/revoke", {
+      method: "POST",
+      body: JSON.stringify({ grantIds }),
+    })),
 };
 
 export const invites = {

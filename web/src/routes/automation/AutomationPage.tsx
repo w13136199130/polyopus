@@ -5,9 +5,11 @@
 
 import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
-import { Button, Dialog, Empty, ErrorState, FilterBar, Loading, Tabs } from "@/components/ui";
+import { Button, Dialog, Drawer, Empty, ErrorState, FilterBar, Loading, Tabs } from "@/components/ui";
 import { PageShell } from "@/layouts/PageShell";
 import { useCan } from "@/lib/auth/permissions";
+import { useSession } from "@/lib/auth/session";
+import { GroupGrantPicker } from "@/features/grants/GroupGrantPicker";
 import type { CronJobView } from "@/lib/api/wire";
 import {
   useCronJobs,
@@ -51,6 +53,8 @@ export function AutomationPage() {
   const deleteJob = useDeleteCron();
   const runJob = useRunCron();
   const canWrite = useCan("cron:write");
+  const { user } = useSession();
+  const userId = user?.userId ?? "";
 
   const [params, setParams] = useSearchParams();
   const filterParam = params.get("filter");
@@ -69,6 +73,7 @@ export function AutomationPage() {
   const [preset, setPreset] = useState<Partial<FormState> | null>(null);
   const [historyJob, setHistoryJob] = useState<CronJobView | null>(null);
   const [deleting, setDeleting] = useState<CronJobView | null>(null);
+  const [shareJob, setShareJob] = useState<CronJobView | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -177,8 +182,10 @@ export function AutomationPage() {
               <CronJobRow
                 key={job.cronJobId}
                 job={job}
-                canWrite={canWrite}
+                canWrite={canWrite && (!job.createdBy || job.createdBy === userId)}
+                readOnly={Boolean(job.createdBy && job.createdBy !== userId)}
                 runPending={runJob.isPending}
+                onShare={() => setShareJob(job)}
                 onRun={() => runNow(job)}
                 onToggle={() =>
                   toggleJob.mutate(
@@ -260,6 +267,24 @@ export function AutomationPage() {
           }
         }}
       />
+
+      <Drawer
+        open={shareJob !== null}
+        onOpenChange={(open) => { if (!open) setShareJob(null); }}
+        title="共享定时任务"
+        description="仅创建者可设置访问范围；共享后其他成员只读查看，不能启停、编辑或立即执行。"
+        width={420}
+      >
+        {shareJob ? (
+          <GroupGrantPicker
+            resourceType="cron_job"
+            resourceKey={shareJob.cronJobId}
+            canEdit
+            onNotice={setNotice}
+            onError={setError}
+          />
+        ) : null}
+      </Drawer>
 
       <Dialog
         open={deleting !== null}

@@ -5,8 +5,10 @@
  */
 
 import { useState } from "react";
-import { Button, Dialog, Empty, ErrorState, Loading } from "@/components/ui";
+import { Button, Dialog, Drawer, Empty, ErrorState, Loading } from "@/components/ui";
 import { useCan } from "@/lib/auth/permissions";
+import { useSession } from "@/lib/auth/session";
+import { GroupGrantPicker } from "@/features/grants/GroupGrantPicker";
 import {
   useChannels,
   useCreateChannel,
@@ -26,7 +28,7 @@ import {
   useToggleCronJob,
   useToggleSource,
 } from "@/features/sources/api";
-import type { ChannelRow, CronJobView, SourceView } from "@/lib/api/wire";
+import type { ChannelRow, SourceView } from "@/lib/api/wire";
 import styles from "./SourcesTab.module.css";
 
 function messageOf(error: unknown): string {
@@ -48,7 +50,11 @@ type PendingDelete =
   | null;
 
 export function SourcesTab({ mode = "all" }: { mode?: "all" | "sources" }) {
+  const { user } = useSession();
+  const userId = user?.userId ?? "";
   const canChannels = useCan("channel:read");
+  const canSourceWrite = useCan("source:write");
+  const canCronWrite = useCan("cron:write");
   const sourcesQuery = useSources();
   const jobsQuery = useCronJobs();
   const createSource = useCreateSource();
@@ -86,6 +92,9 @@ export function SourcesTab({ mode = "all" }: { mode?: "all" | "sources" }) {
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pendingDelete, setPendingDelete] = useState<PendingDelete>(null);
+  const [shareTarget, setShareTarget] = useState<
+    { kind: "source" | "cron_job"; id: string; name: string } | null
+  >(null);
 
   const [jobName, setJobName] = useState("");
   const [jobSchedule, setJobSchedule] = useState("cron:0 9 * * *");
@@ -97,6 +106,16 @@ export function SourcesTab({ mode = "all" }: { mode?: "all" | "sources" }) {
       && !source.kind.startsWith("channel_"),
   );
   const jobs = jobsQuery.data?.items ?? [];
+  const sourceRows = webhookSources.map((source) => ({
+    source,
+    readOnly: Boolean(source.createdBy && source.createdBy !== userId),
+    owner: !source.createdBy || source.createdBy === userId,
+  }));
+  const jobRows = jobs.map((job) => ({
+    job,
+    readOnly: Boolean(job.createdBy && job.createdBy !== userId),
+    owner: !job.createdBy || job.createdBy === userId,
+  }));
 
   function resetError() {
     setError(null);
@@ -483,13 +502,21 @@ export function SourcesTab({ mode = "all" }: { mode?: "all" | "sources" }) {
             <Empty title="还没有 webhook 来源" hint="填上面的表单创建第一个来源。" />
           ) : (
             <ul className={styles.rows}>
-              {webhookSources.map((source) => (
+              {sourceRows.map(({ source, readOnly, owner }) => (
                 <li key={source.sourceId} className={styles.row} data-testid="source-row">
                   <div className={styles.rowMain}>
                     <div className={styles.rowTitle}>
                       <span className={styles.badge}>webhook</span>
                       <strong>{source.name}</strong>
                       <span className={styles.status}>{source.status}</span>
+                      {readOnly ? (
+                        <span
+                          className={styles.readonlyTag}
+                          data-testid="source-readonly-tag"
+                        >
+                          共享只读
+                        </span>
+                      ) : null}
                     </div>
                     <div className={styles.meta}>
                       <code>{source.sourceId}</code>
@@ -502,6 +529,7 @@ export function SourcesTab({ mode = "all" }: { mode?: "all" | "sources" }) {
                       size="sm"
                       variant="secondary"
                       data-testid="source-test-webhook"
+                      disabled={!canSourceWrite || !owner}
                       onClick={() => void fireTest(source)}
                     >
                       发测试事件
@@ -511,6 +539,7 @@ export function SourcesTab({ mode = "all" }: { mode?: "all" | "sources" }) {
                         size="sm"
                         variant="secondary"
                         loading={testReply.isPending}
+                        disabled={!canSourceWrite || !owner}
                         onClick={() => void probeCallback(source)}
                       >
                         测试回调
@@ -521,15 +550,31 @@ export function SourcesTab({ mode = "all" }: { mode?: "all" | "sources" }) {
                       variant="ghost"
                       data-testid="source-toggle"
                       loading={toggleSource.isPending}
+                      disabled={!canSourceWrite || !owner}
                       onClick={() => toggleSource.mutate(source)}
                     >
                       {source.status === "active" ? "暂停" : "恢复"}
                     </Button>
+                    {owner ? (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        data-testid="source-share"
+                        onClick={() => setShareTarget({
+                          kind: "source",
+                          id: source.sourceId,
+                          name: source.name,
+                        })}
+                      >
+                        共享
+                      </Button>
+                    ) : null}
                     <Button
                       size="sm"
                       variant="ghost"
                       className={styles.dangerText}
                       data-testid="source-delete"
+                      disabled={!canSourceWrite || !owner}
                       onClick={() =>
                         setPendingDelete({ kind: "source", id: source.sourceId, name: source.name })
                       }
@@ -605,13 +650,21 @@ export function SourcesTab({ mode = "all" }: { mode?: "all" | "sources" }) {
             <Empty title="还没有定时任务" hint="用 cron/interval/once 创建第一个。" />
           ) : (
             <ul className={styles.rows}>
-              {jobs.map((job: CronJobView) => (
+              {jobRows.map(({ job, readOnly, owner }) => (
                 <li key={job.cronJobId} className={styles.row} data-testid="cron-row">
                   <div className={styles.rowMain}>
                     <div className={styles.rowTitle}>
                       <span className={styles.badge}>schedule</span>
                       <strong>{job.name}</strong>
                       <span className={styles.status}>{job.enabled ? "active" : "paused"}</span>
+                      {readOnly ? (
+                        <span
+                          className={styles.readonlyTag}
+                          data-testid="cron-readonly-tag"
+                        >
+                          共享只读
+                        </span>
+                      ) : null}
                     </div>
                     <div className={styles.meta}>
                       <code>{job.schedule}</code>
@@ -625,15 +678,31 @@ export function SourcesTab({ mode = "all" }: { mode?: "all" | "sources" }) {
                       variant="ghost"
                       data-testid="cron-toggle"
                       loading={toggleJob.isPending}
+                      disabled={!canCronWrite || !owner}
                       onClick={() => toggleJob.mutate(job)}
                     >
                       {job.enabled ? "暂停" : "启用"}
                     </Button>
+                    {owner ? (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        data-testid="source-cron-share"
+                        onClick={() => setShareTarget({
+                          kind: "cron_job",
+                          id: job.cronJobId,
+                          name: job.name,
+                        })}
+                      >
+                        共享
+                      </Button>
+                    ) : null}
                     <Button
                       size="sm"
                       variant="ghost"
                       className={styles.dangerText}
                       data-testid="cron-delete"
+                      disabled={!canCronWrite || !owner}
                       onClick={() =>
                         setPendingDelete({ kind: "cron", id: job.cronJobId, name: job.name })
                       }
@@ -875,6 +944,24 @@ export function SourcesTab({ mode = "all" }: { mode?: "all" | "sources" }) {
       >
         <p>确定删除「{pendingChannelDelete?.displayName}」？</p>
       </Dialog>
+
+      <Drawer
+        open={shareTarget !== null}
+        onOpenChange={(open) => { if (!open) setShareTarget(null); }}
+        title={shareTarget?.kind === "source" ? "共享 Webhook 来源" : "共享定时任务"}
+        description="仅创建者可设置访问范围；共享后其他成员只读查看，不能修改、启停或删除。"
+        width={420}
+      >
+        {shareTarget ? (
+          <GroupGrantPicker
+            resourceType={shareTarget.kind}
+            resourceKey={shareTarget.id}
+            canEdit
+            onNotice={setNotice}
+            onError={setError}
+          />
+        ) : null}
+      </Drawer>
 
       <Dialog
         open={pendingDelete !== null}

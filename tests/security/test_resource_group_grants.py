@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -200,6 +201,153 @@ def test_group_grants_cover_conversations_and_tasks(
     assert ticket_id not in {
         row["ticketId"] for row in client.get("/api/v1/tickets").json()["items"]
     }
+
+
+def test_group_grants_cover_sources_and_cron_jobs(
+    env: tuple[TestClient, dict[str, str], str],
+) -> None:
+    client, _ids, group_id = env
+    _as(client, "alice")
+    source = client.post("/api/v1/sources", json={
+        "name": "分组来源",
+        "allowActors": ["external-user"],
+        "explicitPatterns": ["/polyopus"],
+        "generateSecret": False,
+    })
+    assert source.status_code == 201, source.text
+    source_id = str(source.json()["sourceId"])
+    cron = client.post("/api/v1/cron-jobs", json={
+        "name": "分组定时任务",
+        "schedule": "interval:3600",
+        "timezone": "UTC",
+        "text": "/polyopus 检查",
+    })
+    assert cron.status_code == 201, cron.text
+    job_id = str(cron.json()["cronJobId"])
+
+    for kind, key in (("source", source_id), ("cron_job", job_id)):
+        granted = _grant(client, kind, key, group_id)
+        assert granted.status_code == 200, granted.text
+        assert [item["groupId"] for item in granted.json()["items"]] == [group_id]
+
+    _as(client, "bob")
+    assert source_id in {
+        row["sourceId"] for row in client.get("/api/v1/sources").json()["items"]
+    }
+    assert client.post(f"/api/v1/sources/{source_id}/pause").status_code == 404
+    assert job_id in {
+        row["cronJobId"] for row in client.get("/api/v1/cron-jobs").json()["items"]
+    }
+    assert client.get(f"/api/v1/cron-jobs/{job_id}").status_code == 200
+    assert client.post(f"/api/v1/cron-jobs/{job_id}/run").status_code == 404
+    assert _grant(client, "cron_job", job_id, group_id).status_code == 404
+
+    _as(client, "alice")
+    for kind, key in (("source", source_id), ("cron_job", job_id)):
+        revoked = _grant(client, kind, key, "")
+        assert revoked.status_code == 200, revoked.text
+        assert revoked.json()["items"] == []
+    _as(client, "bob")
+    assert source_id not in {
+        row["sourceId"] for row in client.get("/api/v1/sources").json()["items"]
+    }
+    assert job_id not in {
+        row["cronJobId"] for row in client.get("/api/v1/cron-jobs").json()["items"]
+    }
+
+
+def test_grant_expiry_diagnostics_summary_and_batch_revoke(
+    env: tuple[TestClient, dict[str, str], str],
+) -> None:
+    client, ids, group_id = env
+    _as(client, "alice")
+    agent = client.post("/api/v1/agents", json={"name": "治理测试专家"})
+    assert agent.status_code == 201, agent.text
+    agent_id = str(agent.json()["agentId"])
+
+    past = int(time.time()) - 60
+    rejected = client.put("/api/v1/resource-grants", json={
+        "resourceType": "agent",
+        "resourceKey": agent_id,
+        "visibility": "groups",
+        "userIds": [ids["charlie"]],
+        "groupIds": [group_id],
+        "expiresAt": past,
+    })
+    assert rejected.status_code == 400, rejected.text
+
+    future = int(time.time()) + 3600
+    granted = client.put("/api/v1/resource-grants", json={
+        "resourceType": "agent",
+        "resourceKey": agent_id,
+        "visibility": "groups",
+        "userIds": [ids["charlie"]],
+        "groupIds": [group_id],
+        "expiresAt": future,
+    })
+    assert granted.status_code == 200, granted.text
+    items = granted.json()["items"]
+    assert len(items) == 2
+    assert all(item["expiresAt"] == future and item["expired"] is False for item in items)
+
+    diagnostics = client.get("/api/v1/resource-grants/access", params={
+        "resourceType": "agent", "resourceKey": agent_id,
+    })
+    assert diagnostics.status_code == 200, diagnostics.text
+    body = diagnostics.json()
+    assert body["ownerId"] == ids["alice"]
+    by_user = {item["userId"]: item for item in body["users"]}
+    assert by_user[ids["alice"]]["access"] == "owner"
+    assert by_user[ids["alice"]]["reasons"][0]["kind"] == "owner"
+    assert by_user[ids["bob"]]["access"] == "read"
+    assert any(
+        reason["kind"] == "group_grant" and reason["groupName"] == "共享组"
+        for reason in by_user[ids["bob"]]["reasons"]
+    )
+    assert by_user[ids["charlie"]]["access"] == "read"
+    assert any(
+        reason["kind"] == "user_grant"
+        for reason in by_user[ids["charlie"]]["reasons"]
+    )
+
+    assert _login(client, "admin", PASSWORD).status_code == 200
+    summary = client.get("/api/v1/groups/access-summary")
+    assert summary.status_code == 200, summary.text
+    group_row = next(
+        item for item in summary.json()["items"] if item["groupId"] == group_id
+    )
+    assert group_row["memberCount"] == 1
+    assert group_row["grantCount"] == 1
+    assert group_row["activeGrantCount"] == 1
+    assert group_row["grants"][0]["resourceType"] == "agent"
+    assert group_row["grants"][0]["resourceKey"] == agent_id
+    assert group_row["grants"][0]["expiresAt"] == future
+
+    # A non-owner member cannot revoke someone else's grant.
+    _as(client, "bob")
+    denied = client.post("/api/v1/resource-grants/revoke", json={
+        "grantIds": [items[0]["grantId"]],
+    })
+    assert denied.status_code == 404, denied.text
+
+    # Admin governance can batch revoke; the resource drops back to owner-only.
+    assert _login(client, "admin", PASSWORD).status_code == 200
+    revoked = client.post("/api/v1/resource-grants/revoke", json={
+        "grantIds": [item["grantId"] for item in items],
+    })
+    assert revoked.status_code == 200, revoked.text
+    assert revoked.json()["revoked"] == 2
+
+    _as(client, "alice")
+    after = client.get("/api/v1/resource-grants", params={
+        "resourceType": "agent", "resourceKey": agent_id,
+    })
+    assert after.status_code == 200, after.text
+    assert after.json()["visibility"] == "owner"
+    assert after.json()["items"] == []
+
+    _as(client, "bob")
+    assert client.get(f"/api/v1/agents/{agent_id}").status_code == 404
 
 
 def test_group_grants_validate_group_and_resource(

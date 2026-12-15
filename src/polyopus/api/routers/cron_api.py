@@ -42,7 +42,7 @@ def list_cron_jobs(
     user: User = Depends(require_permission("cron:read")), conn: Connection = Depends(get_db)
 ) -> dict[str, object]:
     return {"items": schedule_svc.list_jobs(
-        conn, user.tenant_id, owner_id=user.user_id,
+        conn, user.tenant_id, viewer_id=user.user_id,
     )}
 
 
@@ -85,8 +85,8 @@ def get_cron_job(
     user: User = Depends(require_permission("cron:read")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
-    view = schedule_svc.job(
-        conn, job_id, user.tenant_id, owner_id=user.user_id,
+    view = schedule_svc.job_for_viewer(
+        conn, job_id, user.tenant_id, viewer_id=user.user_id,
     )
     if view is None:
         raise AppError("NOT_FOUND", details={"cronJobId": job_id})
@@ -158,8 +158,8 @@ def cron_job_runs(
     user: User = Depends(require_permission("cron:read")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
-    if schedule_svc.job(
-        conn, job_id, user.tenant_id, owner_id=user.user_id,
-    ) is None:
-        raise AppError("NOT_FOUND", details={"cronJobId": job_id})
+    schedule_svc.ensure_job_access(
+        conn, job_id, tenant_id=user.tenant_id, user_id=user.user_id,
+        write=False,
+    )
     return {"items": schedule_svc.runs(conn, job_id, user.tenant_id)}

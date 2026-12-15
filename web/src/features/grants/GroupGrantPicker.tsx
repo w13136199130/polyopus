@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Button, Loading } from "@/components/ui";
 import {
+  useGrantAccessDiagnostics,
   usePrincipals,
   useResourceGrants,
   useSetResourceGrants,
@@ -16,9 +17,42 @@ export type GrantResourceType =
   | "knowledge_base"
   | "channel"
   | "thread"
-  | "ticket";
+  | "ticket"
+  | "source"
+  | "cron_job";
 
 type Visibility = "owner" | "groups" | "all";
+
+function toLocalInput(ts: number | null | undefined): string {
+  if (!ts) return "";
+  const date = new Date(ts * 1000);
+  if (Number.isNaN(date.getTime())) return "";
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function fromLocalInput(value: string): number | null {
+  if (!value) return null;
+  const ms = new Date(value).getTime();
+  if (Number.isNaN(ms)) return null;
+  return Math.floor(ms / 1000);
+}
+
+function accessLabel(level: string): string {
+  return level === "owner" ? "所有者" : level === "write" ? "可写" : "只读";
+}
+
+function reasonLabel(reason: {
+  kind: string;
+  groupName?: string;
+}): string {
+  if (reason.kind === "owner") return "资源所有者";
+  if (reason.kind === "all") return "共享给所有人";
+  if (reason.kind === "user_grant") return "直接授权";
+  if (reason.kind === "group_grant") return `分组「${reason.groupName ?? ""}」`;
+  if (reason.kind === "assignee") return "被指派者";
+  return reason.kind;
+}
 
 const MODES: Array<[Visibility, string]> = [
   ["owner", "仅自己"],
@@ -47,6 +81,13 @@ export function GroupGrantPicker({
   const [groupIds, setGroupIds] = useState<string[]>([]);
   const [search, setSearch] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [expiresInput, setExpiresInput] = useState("");
+  const [showDiagnostics, setShowDiagnostics] = useState(false);
+  const diagnosticsQuery = useGrantAccessDiagnostics(
+    resourceType,
+    resourceKey,
+    Boolean(resourceKey) && canEdit && showDiagnostics,
+  );
 
   const users = useMemo(
     () => principalsQuery.data?.users ?? [],
@@ -67,6 +108,8 @@ export function GroupGrantPicker({
     setGroupIds(data.items
       .filter((item) => item.principalType === "group")
       .map((item) => item.principalId));
+    const expiry = data.items.find((item) => item.expiresAt)?.expiresAt ?? null;
+    setExpiresInput(toLocalInput(expiry));
   }, [grantsQuery.data]);
 
   const needle = search.trim().toLowerCase();
@@ -115,6 +158,7 @@ export function GroupGrantPicker({
         visibility,
         userIds: visibility === "groups" ? userIds : [],
         groupIds: visibility === "groups" ? groupIds : [],
+        expiresAt: visibility === "groups" ? fromLocalInput(expiresInput) : null,
       },
       {
         onSuccess: () => {
@@ -132,6 +176,9 @@ export function GroupGrantPicker({
   }
 
   const loading = principalsQuery.isLoading || grantsQuery.isLoading;
+  const expiredCount = (grantsQuery.data?.items ?? []).filter(
+    (item) => item.expired,
+  ).length;
 
   return (
     <section className={styles.panel} data-testid="group-grant-picker">
@@ -188,6 +235,35 @@ export function GroupGrantPicker({
           <p className={styles.hint}>
             只有勾选的用户和分组可以只读使用；未勾选的人即使在同一分组也看不到。
           </p>
+          <div className={styles.expiryRow}>
+            <label htmlFor={`expires-${resourceType}-${resourceKey}`}>
+              共享到期时间（可选）
+              <input
+                id={`expires-${resourceType}-${resourceKey}`}
+                type="datetime-local"
+                data-testid="group-grant-expires"
+                value={expiresInput}
+                disabled={!canEdit || save.isPending}
+                onChange={(event) => setExpiresInput(event.target.value)}
+              />
+            </label>
+            {expiresInput ? (
+              <button
+                type="button"
+                className={styles.clearExpiry}
+                disabled={!canEdit || save.isPending}
+                onClick={() => setExpiresInput("")}
+              >
+                清除
+              </button>
+            ) : null}
+          </div>
+          <p className={styles.hint}>留空表示永不过期；到期后授权自动失效，可重新设置延期。</p>
+          {expiredCount > 0 ? (
+            <p className={styles.warn} data-testid="group-grant-expired-note">
+              有 {expiredCount} 条授权已过期，不再生效。
+            </p>
+          ) : null}
           {(users.length > 0 || groups.length > 0) ? (
             <input
               className={styles.search}
@@ -245,6 +321,48 @@ export function GroupGrantPicker({
           ) : null}
         </>
       )}
+
+      {resourceKey && canEdit ? (
+        <div className={styles.diagnostics}>
+          <button
+            type="button"
+            className={styles.diagnoseBtn}
+            data-testid="group-grant-diagnostics"
+            onClick={() => setShowDiagnostics((value) => !value)}
+          >
+            {showDiagnostics ? "收起访问诊断" : "查看访问诊断"}
+          </button>
+          {showDiagnostics ? (
+            diagnosticsQuery.isLoading ? (
+              <Loading label="分析访问来源…" />
+            ) : diagnosticsQuery.isError ? (
+              <p className={styles.error}>访问诊断加载失败。</p>
+            ) : (
+              <ul className={styles.accessList} data-testid="grant-diagnostics-list">
+                {(diagnosticsQuery.data?.users ?? []).map((item) => (
+                  <li key={item.userId} className={styles.accessItem}>
+                    <span className={styles.accessHead}>
+                      <b>{item.displayName}</b>
+                      <small>@{item.username}</small>
+                      <em>{accessLabel(item.access)}</em>
+                    </span>
+                    <span className={styles.accessReasons}>
+                      {item.reasons.map((reason, index) => (
+                        <span key={`${reason.kind}-${reason.grantId ?? index}`}>
+                          {reasonLabel(reason)}
+                        </span>
+                      ))}
+                    </span>
+                  </li>
+                ))}
+                {(diagnosticsQuery.data?.users ?? []).length === 0 ? (
+                  <li className={styles.empty}>当前没有可访问用户。</li>
+                ) : null}
+              </ul>
+            )
+          ) : null}
+        </div>
+      ) : null}
 
       {resourceKey ? (
         <div className={styles.footer}>

@@ -92,13 +92,18 @@ class CreateSourceBody(BaseModel):
     )
 
 
-def _view(source_id: str, name: str, status: str) -> dict[str, str]:
+def _view(
+    source_id: str, name: str, status: str,
+    *, created_by: str = "", visibility: str = "owner",
+) -> dict[str, str]:
     return {
         "sourceId": source_id,
         "kind": "webhook",
         "name": name,
         "status": status,
         "webhookUrl": f"/api/v1/webhooks/{source_id}",
+        "createdBy": created_by,
+        "visibility": visibility,
     }
 
 
@@ -147,7 +152,12 @@ def create_source(
          json.dumps(config, ensure_ascii=False), user.user_id, now, now),
     )
     conn.commit()
-    out: dict[str, object] = dict(_view(source_id, body.name, "active"))
+    out: dict[str, object] = dict(
+        _view(
+            source_id, body.name, "active",
+            created_by=user.user_id, visibility="owner",
+        )
+    )
     if secret:
         out["secret"] = secret  # shown exactly once, like the admin password
         out["secretNote"] = "store this now; it will not be shown again"
@@ -161,13 +171,28 @@ def list_sources(
     from polyopus.domains.intake import schedule as schedule_svc
     from polyopus.domains.intake import service as intake
 
+    from polyopus.domains.identity import grants
+
+    granted = grants.viewable_keys(
+        conn, tenant_id=user.tenant_id, resource_type="source",
+        user_id=user.user_id,
+    )
     rows = conn.execute(
-        "SELECT * FROM sources WHERE tenant_id = ? AND created_by = ?"
-        " ORDER BY id",
-        (user.tenant_id, user.user_id),
+        "SELECT * FROM sources WHERE tenant_id = ? ORDER BY id",
+        (user.tenant_id,),
     ).fetchall()
     items: list[dict[str, object]] = []
     for row in rows:
+        visibility = (
+            str(row["visibility"] or "owner")
+            if "visibility" in row.keys() else "owner"
+        )
+        if (
+            str(row["created_by"] or "") != user.user_id
+            and visibility != "all"
+            and str(row["source_id"]) not in granted
+        ):
+            continue
         cfg = intake.config_of(row)
         item: dict[str, object] = {
             "sourceId": row["source_id"],
@@ -175,6 +200,7 @@ def list_sources(
             "name": row["name"],
             "status": row["status"],
             "createdBy": row["created_by"],
+            "visibility": visibility,
             "createdAt": row["created_at"],
             "callbackUrl": cfg.callback_url or None,
             "assessment": cfg.assessment,

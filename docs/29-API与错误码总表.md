@@ -698,11 +698,13 @@
 |---|---|---|
 | GET | `/groups/options` | 共享选择器用的分组下拉（不含成员） |
 | GET | `/resource-grants/principals` | 共享选择器用的用户 + 分组下拉 |
-| GET | `/resource-grants?resourceType=&resourceKey=` | 资源当前可见性（owner/groups/all）与授权项 |
-| PUT | `/resource-grants` | 设置可见性并替换用户/分组授权集合 |
-| — | `/groups/{groupId}/grants` | 分组中心授权/批量接口尚未接入 |
+| GET | `/resource-grants?resourceType=&resourceKey=` | 资源当前可见性（owner/groups/all）与授权项（含 `expiresAt` / `expired`） |
+| PUT | `/resource-grants` | 设置可见性并替换用户/分组授权集合；`groups` 可带 `expiresAt` |
+| GET | `/resource-grants/access?resourceType=&resourceKey=` | 资源 owner 的访问诊断：所有者/直接授权/分组授权/被指派者等有效用户及来源 |
+| POST | `/resource-grants/revoke` | 批量撤销授权 ID；资源 owner 可撤销自己资源，管理员可做租户级授权治理 |
+| GET | `/groups/access-summary` | 管理员查看各分组成员与持有的共享授权汇总（含过期状态） |
 
-> 当前授权固定 `permission=view`：用户或分组只扩大读可见性，编辑/删除仍仅 owner。`visibility=owner|groups|all` 由资源 owner 显式设置；`groups` 至少需要一个用户或分组主体。支持 `agent`、`connector`、`skill_pack`、`knowledge_base`、`channel`、`thread`、`ticket`。会话与任务默认 `owner`；任务写权限仍归创建者/被指派者（共享只读），未归属系统任务由管理员处理。收件箱 Attention 继承所属任务/会话访问权，并在列表项返回 `readOnly`。`effect` 默认 allow（v1 预留 deny）；`expires_at` 到期自动失效；grant 变更写审计。
+> 当前授权固定 `permission=view`：用户或分组只扩大读可见性，编辑/删除仍仅 owner。`visibility=owner|groups|all` 由资源 owner 显式设置；`groups` 至少需要一个用户或分组主体。支持 `agent`、`connector`、`skill_pack`、`knowledge_base`、`channel`、`thread`、`ticket`、`source`、`cron_job`。会话、任务、来源与定时任务默认 `owner`；任务写权限仍归创建者/被指派者（共享只读），未归属系统任务由管理员处理；来源与定时任务共享只读，测试、启停、立即执行、编辑和删除仍仅 owner。收件箱 Attention 继承所属任务/会话访问权，并在列表项返回 `readOnly`。`expires_at` 到期自动失效；`PUT` 传入的 `expiresAt` 必须是未来时间，留空永不过期。授权变更、撤销写审计。
 
 ### 3.16 通知
 

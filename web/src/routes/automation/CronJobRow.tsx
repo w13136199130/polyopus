@@ -6,7 +6,9 @@ import styles from "./AutomationPage.module.css";
 export interface CronJobRowProps {
   job: CronJobView;
   canWrite: boolean;
+  readOnly: boolean;
   runPending: boolean;
+  onShare: () => void;
   onRun: () => void;
   onToggle: () => void;
   onHistory: () => void;
@@ -18,7 +20,9 @@ export interface CronJobRowProps {
 export function CronJobRow({
   job,
   canWrite,
+  readOnly,
   runPending,
+  onShare,
   onRun,
   onToggle,
   onHistory,
@@ -38,6 +42,14 @@ export function CronJobRow({
             {job.enabled ? "已启用" : "已暂停"}
           </StatusTag>
           <span className={styles.kind}>{kind}</span>
+          {readOnly ? (
+            <span
+              className={styles.kind}
+              data-testid="cron-readonly-tag"
+            >
+              共享只读
+            </span>
+          ) : null}
         </div>
         <div className={styles.rowMeta}>
           <code className={styles.schedule}>{job.schedule.replace(/^[a-z]+:/, "")}</code>
@@ -79,6 +91,16 @@ export function CronJobRow({
         <Button size="sm" variant="ghost" data-testid="cron-edit" disabled={!canWrite} onClick={onEdit}>
           编辑
         </Button>
+        {!readOnly ? (
+          <Button
+            size="sm"
+            variant="ghost"
+            data-testid="cron-share"
+            onClick={onShare}
+          >
+            共享
+          </Button>
+        ) : null}
         <Button
           size="sm"
           variant="ghost"

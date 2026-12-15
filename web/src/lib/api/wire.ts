@@ -232,6 +232,7 @@ export interface CronJobView {
   text: string;
   enabled: boolean;
   createdBy?: string;
+  visibility?: "owner" | "groups" | "all" | string;
   nextRunAt: number | null;
   lastRunAt: number | null;
   createdAt: number;
@@ -316,6 +317,7 @@ export interface SourceView {
   secret?: string;
   secretNote?: string;
   createdBy?: string;
+  visibility?: "owner" | "groups" | "all" | string;
   createdAt?: number;
   callbackUrl?: string | null;
   assessment?: string;
@@ -730,6 +732,9 @@ export interface ResourceGrantRow {
   principalId: string;
   principalName: string;
   permission: "view";
+  expiresAt?: number | null;
+  expired?: boolean;
+  grantedBy?: string;
   createdAt: number;
   groupId?: string;
   groupName?: string;
@@ -738,6 +743,64 @@ export interface ResourceGrantRow {
 export interface ResourceGrantListResponse {
   visibility: "owner" | "groups" | "all";
   items: ResourceGrantRow[];
+}
+
+export type GrantReasonKind =
+  | "owner" | "all" | "user_grant" | "group_grant" | "assignee";
+
+export interface GrantReason {
+  kind: GrantReasonKind;
+  grantId?: string;
+  principalId?: string;
+  groupId?: string;
+  groupName?: string;
+  expiresAt?: number | null;
+}
+
+export interface GrantAccessUser {
+  userId: string;
+  username: string;
+  displayName: string;
+  access: "owner" | "write" | "read";
+  reasons: GrantReason[];
+}
+
+export interface GrantAccessResponse {
+  resourceType: string;
+  resourceKey: string;
+  ownerId: string | null;
+  ownerName: string | null;
+  visibility: "owner" | "groups" | "all";
+  items: ResourceGrantRow[];
+  users: GrantAccessUser[];
+}
+
+export interface GroupGrantSummaryItem {
+  grantId: string;
+  resourceType: string;
+  resourceKey: string;
+  permission: "view";
+  expiresAt: number | null;
+  expired: boolean;
+  grantedBy: string;
+  grantedByName: string;
+  createdAt: number;
+}
+
+export interface GroupAccessSummaryRow {
+  groupId: string;
+  name: string;
+  description: string | null;
+  memberCount: number;
+  members: Array<{ userId: string; username: string; displayName: string }>;
+  grantCount: number;
+  activeGrantCount: number;
+  resourceTypes: string[];
+  grants: GroupGrantSummaryItem[];
+}
+
+export interface GroupAccessSummaryResponse {
+  items: GroupAccessSummaryRow[];
 }
 
 export interface NotificationRow {

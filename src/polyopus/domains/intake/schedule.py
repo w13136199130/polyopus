@@ -223,6 +223,10 @@ def job_view(row: sqlite3.Row) -> dict[str, Any]:
         "text": row["text"] or "",
         "enabled": bool(row["enabled"]),
         "createdBy": str(row["created_by"] or ""),
+        "visibility": (
+            str(row["visibility"] or "owner")
+            if "visibility" in row.keys() else "owner"
+        ),
         "nextRunAt": row["next_run_at"],
         "lastRunAt": row["last_run_at"],
         "createdAt": row["created_at"],
@@ -232,12 +236,29 @@ def job_view(row: sqlite3.Row) -> dict[str, Any]:
 def list_jobs(
     conn: sqlite3.Connection, tenant_id: str = TENANT,
     owner_id: str | None = None,
+    viewer_id: str | None = None,
 ) -> list[dict[str, Any]]:
     where = "1=1"
     params: list[Any] = [tenant_id]
     if owner_id is not None:
         where += " AND j.created_by = ?"
         params.append(owner_id)
+    if viewer_id is not None:
+        where += (
+            " AND (j.created_by = ? OR j.visibility = 'all' OR EXISTS ("
+            " SELECT 1 FROM resource_grants g"
+            " WHERE g.tenant_id = j.tenant_id"
+            "   AND g.resource_type = 'cron_job'"
+            "   AND g.resource_key = j.cron_job_id"
+            "   AND g.permission = 'view' AND g.effect = 'allow'"
+            "   AND (g.expires_at IS NULL OR g.expires_at > ?)"
+            "   AND ((g.principal_type = 'user' AND g.principal_id = ?)"
+            "     OR (g.principal_type = 'group' AND EXISTS ("
+            "       SELECT 1 FROM group_members gm"
+            "        WHERE gm.group_id = g.principal_id"
+            "          AND gm.user_id = ?)))))"
+        )
+        params.extend([viewer_id, int(time.time()), viewer_id, viewer_id])
     rows = conn.execute(
         _job_sql(where) + " ORDER BY j.id DESC", params
     ).fetchall()
@@ -255,6 +276,57 @@ def job(
         params.append(owner_id)
     row = conn.execute(_job_sql(where), params).fetchone()
     return job_view(row) if row is not None else None
+
+
+def ensure_job_access(
+    conn: sqlite3.Connection,
+    cron_job_id: str,
+    *,
+    tenant_id: str,
+    user_id: str,
+    write: bool = False,
+) -> sqlite3.Row:
+    """Owner edits/runs/deletes; shared cron jobs are read-only."""
+    row = conn.execute(
+        _job_sql("j.cron_job_id = ?"),
+        (tenant_id, cron_job_id),
+    ).fetchone()
+    if row is None:
+        raise AppError("NOT_FOUND", details={"cronJobId": cron_job_id})
+    owner = str(row["created_by"] or "")
+    if write:
+        allowed = owner == user_id
+    else:
+        visibility = (
+            str(row["visibility"] or "owner")
+            if "visibility" in row.keys() else "owner"
+        )
+        allowed = owner == user_id or visibility == "all"
+        if not allowed:
+            from polyopus.domains.identity import grants
+
+            allowed = grants.has_view(
+                conn, tenant_id=tenant_id, resource_type="cron_job",
+                resource_key=cron_job_id, user_id=user_id,
+            )
+    if not allowed:
+        raise AppError("NOT_FOUND", details={"cronJobId": cron_job_id})
+    return row  # type: ignore[no-any-return]
+
+
+def job_for_viewer(
+    conn: sqlite3.Connection,
+    cron_job_id: str,
+    tenant_id: str = TENANT,
+    viewer_id: str | None = None,
+) -> dict[str, Any] | None:
+    if viewer_id is None:
+        return job(conn, cron_job_id, tenant_id)
+    row = ensure_job_access(
+        conn, cron_job_id, tenant_id=tenant_id, user_id=viewer_id,
+        write=False,
+    )
+    return job_view(row)
 
 
 def latest_job_for_source(

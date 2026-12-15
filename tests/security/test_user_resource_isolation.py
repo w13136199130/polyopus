@@ -361,6 +361,52 @@ def test_admin_keeps_personal_conversations_and_tasks_isolated(
     assert client.get(f"/api/v1/tickets/{ticket_id}").status_code == 404
 
 
+def test_expired_grant_stops_access_and_is_marked_expired(
+    env: tuple[Path, TestClient, dict[str, str]],
+) -> None:
+    db, client, ids = env
+    as_user(client, "alice")
+    agent = client.post("/api/v1/agents", json={"name": "到期测试专家"})
+    assert agent.status_code == 201, agent.text
+    agent_id = str(agent.json()["agentId"])
+    future = int(time.time()) + 3600
+    granted = client.put("/api/v1/resource-grants", json={
+        "resourceType": "agent",
+        "resourceKey": agent_id,
+        "visibility": "groups",
+        "userIds": [ids["bob"]],
+        "expiresAt": future,
+    })
+    assert granted.status_code == 200, granted.text
+
+    as_user(client, "bob")
+    assert client.get(f"/api/v1/agents/{agent_id}").status_code == 200
+
+    conn = m.connect(db)
+    conn.execute(
+        "UPDATE resource_grants SET expires_at = 1"
+        " WHERE resource_type = 'agent' AND resource_key = ?",
+        (agent_id,),
+    )
+    conn.commit()
+    conn.close()
+
+    as_user(client, "bob")
+    assert client.get(f"/api/v1/agents/{agent_id}").status_code == 404
+    assert agent_id not in {
+        row["agentId"] for row in client.get("/api/v1/agents").json()["items"]
+    }
+
+    as_user(client, "alice")
+    diagnostics = client.get("/api/v1/resource-grants/access", params={
+        "resourceType": "agent", "resourceKey": agent_id,
+    })
+    assert diagnostics.status_code == 200, diagnostics.text
+    body = diagnostics.json()
+    assert body["items"][0]["expired"] is True
+    assert all(item["userId"] != ids["bob"] for item in body["users"])
+
+
 def test_memory_doc_uses_current_user_owner(
     env: tuple[Path, TestClient, dict[str, str]],
 ) -> None:
@@ -652,6 +698,127 @@ def test_cron_jobs_are_owner_scoped(
     assert client.patch(f"/api/v1/cron-jobs/{job_id}", json={
         "enabled": False,
     }).status_code == 200
+
+
+def test_sources_share_explicitly_read_only(
+    env: tuple[Path, TestClient, dict[str, str]],
+) -> None:
+    _db, client, ids = env
+    as_user(client, "alice")
+    created = client.post("/api/v1/sources", json={
+        "name": "Alice 的共享来源",
+        "allowActors": ["external-user"],
+        "explicitPatterns": ["/polyopus"],
+        "generateSecret": False,
+    })
+    assert created.status_code == 201, created.text
+    source_id = created.json()["sourceId"]
+
+    as_user(client, "bob")
+    assert source_id not in {
+        row["sourceId"] for row in client.get("/api/v1/sources").json()["items"]
+    }
+    assert client.post(f"/api/v1/sources/{source_id}/pause").status_code == 404
+    assert client.post(f"/api/v1/sources/{source_id}/test-reply").status_code == 404
+
+    as_user(client, "alice")
+    shared = client.put("/api/v1/resource-grants", json={
+        "resourceType": "source",
+        "resourceKey": source_id,
+        "visibility": "groups",
+        "userIds": [ids["bob"]],
+        "groupIds": [],
+    })
+    assert shared.status_code == 200, shared.text
+
+    as_user(client, "bob")
+    listed = client.get("/api/v1/sources").json()["items"]
+    row = next(item for item in listed if item["sourceId"] == source_id)
+    assert row["createdBy"] == ids["alice"]
+    assert row["visibility"] == "groups"
+    assert client.post(f"/api/v1/sources/{source_id}/pause").status_code == 404
+    assert client.post(f"/api/v1/sources/{source_id}/resume").status_code == 404
+    assert client.delete(f"/api/v1/sources/{source_id}").status_code == 404
+    assert client.put("/api/v1/resource-grants", json={
+        "resourceType": "source",
+        "resourceKey": source_id,
+        "visibility": "all",
+    }).status_code == 404
+
+    as_user(client, "alice")
+    owner_only = client.put("/api/v1/resource-grants", json={
+        "resourceType": "source",
+        "resourceKey": source_id,
+        "visibility": "owner",
+    })
+    assert owner_only.status_code == 200, owner_only.text
+    as_user(client, "bob")
+    assert source_id not in {
+        row["sourceId"] for row in client.get("/api/v1/sources").json()["items"]
+    }
+
+
+def test_cron_jobs_share_explicitly_read_only(
+    env: tuple[Path, TestClient, dict[str, str]],
+) -> None:
+    _db, client, ids = env
+    as_user(client, "alice")
+    created = client.post("/api/v1/cron-jobs", json={
+        "name": "Alice 的共享定时任务",
+        "schedule": "interval:3600",
+        "timezone": "UTC",
+        "text": "/polyopus 每小时检查",
+    })
+    assert created.status_code == 201, created.text
+    job_id = created.json()["cronJobId"]
+
+    as_user(client, "bob")
+    assert job_id not in {
+        row["cronJobId"] for row in client.get("/api/v1/cron-jobs").json()["items"]
+    }
+    assert client.get(f"/api/v1/cron-jobs/{job_id}").status_code == 404
+    assert client.get(f"/api/v1/cron-jobs/{job_id}/runs").status_code == 404
+
+    as_user(client, "alice")
+    shared = client.put("/api/v1/resource-grants", json={
+        "resourceType": "cron_job",
+        "resourceKey": job_id,
+        "visibility": "groups",
+        "userIds": [ids["bob"]],
+        "groupIds": [],
+    })
+    assert shared.status_code == 200, shared.text
+
+    as_user(client, "bob")
+    listed = client.get("/api/v1/cron-jobs").json()["items"]
+    row = next(item for item in listed if item["cronJobId"] == job_id)
+    assert row["createdBy"] == ids["alice"]
+    assert row["visibility"] == "groups"
+    assert client.get(f"/api/v1/cron-jobs/{job_id}").status_code == 200
+    assert client.get(f"/api/v1/cron-jobs/{job_id}/runs").status_code == 200
+    assert client.patch(f"/api/v1/cron-jobs/{job_id}", json={
+        "enabled": False,
+    }).status_code == 404
+    assert client.post(f"/api/v1/cron-jobs/{job_id}/run").status_code == 404
+    assert client.delete(f"/api/v1/cron-jobs/{job_id}").status_code == 404
+    assert client.put("/api/v1/resource-grants", json={
+        "resourceType": "cron_job",
+        "resourceKey": job_id,
+        "visibility": "all",
+    }).status_code == 404
+
+    as_user(client, "alice")
+    owner_only = client.put("/api/v1/resource-grants", json={
+        "resourceType": "cron_job",
+        "resourceKey": job_id,
+        "visibility": "owner",
+    })
+    assert owner_only.status_code == 200, owner_only.text
+    as_user(client, "bob")
+    assert job_id not in {
+        row["cronJobId"] for row in client.get("/api/v1/cron-jobs").json()["items"]
+    }
+    assert client.get(f"/api/v1/cron-jobs/{job_id}").status_code == 404
 
 
 def test_channels_are_owned_and_shared_explicitly(
