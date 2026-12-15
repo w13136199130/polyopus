@@ -486,11 +486,23 @@ export interface AdminOverview {
   }>;
 }
 
+export interface ProviderModelCaps {
+  max_input_tokens?: number;
+  max_output_tokens?: number;
+  supports_tools?: boolean;
+  supports_vision?: boolean;
+  supports_json?: boolean;
+  supports_reasoning?: boolean;
+  reasoning_effort?: "auto" | "off" | "low" | "medium" | "high";
+  cache_style?: "none" | "openai" | "anthropic";
+}
+
 export interface ProviderModelRow {
   modelId: string;
+  providerId: string;
   name: string;
   enabled: boolean;
-  caps: Record<string, unknown>;
+  caps: ProviderModelCaps;
 }
 
 export interface ProviderRow {
@@ -499,9 +511,29 @@ export interface ProviderRow {
   kind: string;
   baseUrl: string;
   status: string;
+  enabled: boolean;
   configured: boolean;
+  note: string;
+  defaultModel: string | null;
   models: ProviderModelRow[];
   updatedAt: number;
+}
+
+export interface ModelProbeResult extends ProviderModelRow {
+  ok: boolean;
+  detail: string;
+}
+
+export interface ProviderProbeResult {
+  ok: boolean;
+  detail: string;
+  model: string | null;
+}
+
+export interface ProviderFetchModelsResult {
+  ok: boolean;
+  items: string[];
+  detail: string;
 }
 
 export interface ProviderListResponse {
@@ -512,6 +544,46 @@ export interface ProviderListResponse {
     note: string;
   };
   items: ProviderRow[];
+}
+
+export type ModelServiceFamily =
+  | "embedding" | "generation" | "voice_stt" | "voice_tts"
+  | "decision" | "search";
+
+export interface ModelServiceRow {
+  serviceId: string;
+  family: ModelServiceFamily;
+  providerKey: string;
+  name: string;
+  kind: string;
+  description: string;
+  baseUrl: string;
+  configured: boolean;
+  hasKey: boolean;
+  status: "available" | "configured" | "unconfigured" | string;
+  enabled: boolean;
+  builtin: boolean;
+  requiresKey: boolean;
+  isCustom: boolean;
+  capabilities: string[];
+  models: string[];
+  note: string;
+  config: Record<string, unknown>;
+  isDefault: boolean;
+  updatedAt: number | null;
+}
+
+export interface ModelFamilySettings {
+  family: ModelServiceFamily;
+  enabled: boolean;
+  defaultServiceId: string | null;
+  config: Record<string, unknown>;
+}
+
+export interface ModelServicesResponse {
+  family: ModelServiceFamily;
+  items: ModelServiceRow[];
+  settings: ModelFamilySettings;
 }
 
 export interface StorageSnapshot {

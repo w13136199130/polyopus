@@ -6,7 +6,7 @@ import {
 } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router";
-import { Button, Dialog, Empty, ErrorState, Loading } from "@/components/ui";
+import { Button, Dialog, Empty, ErrorState, Loading, useToast } from "@/components/ui";
 import { PageShell } from "@/layouts/PageShell";
 import { useCan } from "@/lib/auth/permissions";
 import { workspace } from "@/lib/api/endpoints";
@@ -148,7 +148,7 @@ export function WorkspacePage({
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [search, setSearch] = useState("");
   const [uploading, setUploading] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
+  const toast = useToast();
   const [tidyOpen, setTidyOpen] = useState(false);
   const [tidyBusy, setTidyBusy] = useState(false);
   const [folderOpen, setFolderOpen] = useState(false);
@@ -287,9 +287,11 @@ export function WorkspacePage({
     }
     await treeQuery.refetch();
     setSelected(new Set());
-    setNotice(failed.length
-      ? `已移动 ${clean.length - failed.length} 项，${failed.length} 项失败：${failed.join("、")}`
-      : `已移动 ${clean.length} 项到 ${dest || "工作区根目录"}`);
+    if (failed.length) {
+      toast.warning(`已移动 ${clean.length - failed.length} 项，${failed.length} 项失败：${failed.join("、")}`);
+    } else {
+      toast.success(`已移动 ${clean.length} 项到 ${dest || "工作区根目录"}`);
+    }
   }
 
   function dropOn(event: ReactDragEvent, dest: string) {
@@ -311,23 +313,25 @@ export function WorkspacePage({
     setSelected(new Set());
     setBatchDeleteOpen(false);
     setBatchBusy(false);
-    setNotice(failed
-      ? `已删除 ${paths.length - failed} 项，${failed} 项失败`
-      : `已删除 ${paths.length} 项`);
+    if (failed) {
+      toast.warning(`已删除 ${paths.length - failed} 项，${failed} 项失败`);
+    } else {
+      toast.success(`已删除 ${paths.length} 项`);
+    }
   }
 
   async function upload(file: File) {
     setUploading(true);
-    setNotice(null);
+    toast.clear();
     try {
       await workspace.upload(
         scope, file.name, await readBase64(file), file.type, dirPath,
       );
       await treeQuery.refetch();
       setExpanded((prev) => new Set(prev).add(dirPath));
-      setNotice(`已上传 ${file.name} 到 ${dirPath || "工作区根目录"}`);
+      toast.success(`已上传 ${file.name} 到 ${dirPath || "工作区根目录"}`);
     } catch (cause) {
-      setNotice(cause instanceof Error ? `上传失败：${cause.message}` : "上传失败");
+      toast.error(cause instanceof Error ? `上传失败：${cause.message}` : "上传失败");
     } finally {
       setUploading(false);
       if (fileInput.current) fileInput.current.value = "";
@@ -338,7 +342,7 @@ export function WorkspacePage({
     const name = folderName.trim();
     if (!name) return;
     setFolderBusy(true);
-    setNotice(null);
+    toast.clear();
     try {
       const path = joinPath(dirPath, name);
       await workspace.createFolder(scope, path);
@@ -346,9 +350,9 @@ export function WorkspacePage({
       setFolderOpen(false);
       setFolderName("");
       selectDir(path);
-      setNotice(`已创建文件夹 ${name}`);
+      toast.success(`已创建文件夹 ${name}`);
     } catch (cause) {
-      setNotice(cause instanceof Error ? `新建失败：${cause.message}` : "新建失败");
+      toast.error(cause instanceof Error ? `新建失败：${cause.message}` : "新建失败");
     } finally {
       setFolderBusy(false);
     }
@@ -362,15 +366,15 @@ export function WorkspacePage({
       return;
     }
     setRenameBusy(true);
-    setNotice(null);
+    toast.clear();
     try {
       const next = joinPath(parentPath(renameTarget.path), name);
       await workspace.rename(scope, renameTarget.path, next);
       await treeQuery.refetch();
       setRenameTarget(null);
-      setNotice(`已重命名为 ${name}`);
+      toast.success(`已重命名为 ${name}`);
     } catch (cause) {
-      setNotice(cause instanceof Error ? `重命名失败：${cause.message}` : "重命名失败");
+      toast.error(cause instanceof Error ? `重命名失败：${cause.message}` : "重命名失败");
     } finally {
       setRenameBusy(false);
     }
@@ -379,7 +383,7 @@ export function WorkspacePage({
   async function deleteEntry() {
     if (!deleteTarget) return;
     setDeleteBusy(true);
-    setNotice(null);
+    toast.clear();
     try {
       await workspace.deleteFile(scope, deleteTarget.path);
       await treeQuery.refetch();
@@ -389,9 +393,9 @@ export function WorkspacePage({
       }
       if (dirPath === deleteTarget.path) setDirPath(parentPath(deleteTarget.path));
       setDeleteTarget(null);
-      setNotice(`已删除 ${deleteTarget.name}`);
+      toast.success(`已删除 ${deleteTarget.name}`);
     } catch (cause) {
-      setNotice(cause instanceof Error ? `删除失败：${cause.message}` : "删除失败");
+      toast.error(cause instanceof Error ? `删除失败：${cause.message}` : "删除失败");
     } finally {
       setDeleteBusy(false);
     }
@@ -404,12 +408,14 @@ export function WorkspacePage({
       await treeQuery.refetch();
       setDirPath("");
       setPreview(null);
-      setNotice(result.moved.length
-        ? `已整理 ${result.moved.length} 个文件到 outputs/`
-        : "根目录没有需要整理的文件");
+      if (result.moved.length) {
+        toast.success(`已整理 ${result.moved.length} 个文件到 outputs/`);
+      } else {
+        toast.info("根目录没有需要整理的文件");
+      }
       setTidyOpen(false);
     } catch (cause) {
-      setNotice(cause instanceof Error ? `整理失败：${cause.message}` : "整理失败");
+      toast.error(cause instanceof Error ? `整理失败：${cause.message}` : "整理失败");
     } finally {
       setTidyBusy(false);
     }
@@ -711,7 +717,6 @@ export function WorkspacePage({
                   </>
                 ) : null}
               </div>
-              {notice ? <p className={styles.notice}>{notice}</p> : null}
               {selected.size ? (
                 <div className={styles.selectionBar} data-testid="workspace-selection">
                   <span>已选 {selected.size} 项 · 可拖到文件夹批量移动</span>

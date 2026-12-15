@@ -5,7 +5,7 @@
 
 import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
-import { Button, Chip, Dialog, Empty, ErrorState, FilterBar, Loading } from "@/components/ui";
+import { Button, Chip, Dialog, Empty, ErrorState, FilterBar, Loading, useToast } from "@/components/ui";
 import {
   pendingInbox,
   useAnswerAttention,
@@ -49,8 +49,7 @@ export function InboxPage() {
   const snooze = useSnoozeAttention();
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [pendingDecision, setPendingDecision] = useState<"approve" | "deny" | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [batchError, setBatchError] = useState<string | null>(null);
+  const toast = useToast();
   const [snoozeOpen, setSnoozeOpen] = useState(false);
 
   const kindParam = params.get("kind");
@@ -141,8 +140,8 @@ export function InboxPage() {
           disabled={unread === 0 || markAllRead.isPending}
           loading={markAllRead.isPending}
           onClick={() => markAllRead.mutate(undefined, {
-            onSuccess: (result) => setNotice(`已标记 ${result.updated} 条为已读`),
-            onError: (err) => setBatchError(err instanceof Error ? err.message : "操作失败"),
+            onSuccess: (result) => toast.success(`已标记 ${result.updated} 条为已读`),
+            onError: (err) => toast.error(err instanceof Error ? err.message : "操作失败"),
           })}
         >
           全部已读
@@ -150,8 +149,6 @@ export function InboxPage() {
       }
     >
       <div className={styles.page}>
-        {notice ? <div className={styles.banner}>{notice}</div> : null}
-        {batchError ? <div className={`${styles.banner} ${styles.bannerError}`}>{batchError}</div> : null}
         <div className={styles.toolbar}>
           <FilterBar
             count={`${counts.all} 条待决定`}
@@ -275,8 +272,8 @@ export function InboxPage() {
                 onAnswerQuestion={(attentionId, text) => answer.mutate(
                   { attentionId, decision: "answer", answer: text },
                   {
-                    onSuccess: () => setNotice("已回答提问"),
-                    onError: (err) => setBatchError(err instanceof Error ? err.message : "回答失败"),
+                    onSuccess: () => toast.success("已回答提问"),
+                    onError: (err) => toast.error(err instanceof Error ? err.message : "回答失败"),
                   },
                 )}
                 questionBusy={answer.isPending}
@@ -330,12 +327,11 @@ export function InboxPage() {
                   { attentionIds: ids, decision: pendingDecision },
                   {
                     onSuccess: (result) => {
-                      setNotice(`已${pendingDecision === "deny" ? "拒绝" : "批准"} ${result.count} 项审批`);
-                      setBatchError(null);
+                      toast.success(`已${pendingDecision === "deny" ? "拒绝" : "批准"} ${result.count} 项审批`);
                       setSelected(new Set());
                     },
                     onError: (err) => {
-                      setBatchError(err instanceof Error ? err.message : "批量处理失败");
+                      toast.error(err instanceof Error ? err.message : "批量处理失败");
                     },
                     onSettled: () => setPendingDecision(null),
                   },
@@ -383,9 +379,9 @@ export function InboxPage() {
                   {
                     onSuccess: () => {
                       setSnoozeOpen(false);
-                      setNotice(`已稍后提醒（${label}）`);
+                      toast.success(`已稍后提醒（${label}）`);
                     },
-                    onError: (err) => setBatchError(err instanceof Error ? err.message : "操作失败"),
+                    onError: (err) => toast.error(err instanceof Error ? err.message : "操作失败"),
                   },
                 );
               }}

@@ -1,38 +1,48 @@
-/* CAP-05: capability source badges (expert / session / catalog). */
+/* CAP-05: effective capability summary strip. */
 
 .wrap {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  min-width: 0;
 }
 
-.head {
+.meta {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   flex: none;
+  padding-right: 10px;
+  border-right: 1px solid var(--line);
+}
+
+.caption {
+  color: var(--text-3);
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
 }
 
 .version {
-  padding: 2px 7px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--surface-3);
   color: var(--text-3);
   font-size: 10.5px;
   font-weight: 650;
-  letter-spacing: 0.03em;
-}
-
-.inherit {
-  color: var(--text-4);
-  font-size: 11px;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
 }
 
 .override {
   color: #b45309;
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 600;
+  white-space: nowrap;
 }
 
 .chips {
@@ -40,24 +50,27 @@
   flex-wrap: wrap;
   gap: 6px;
   min-width: 0;
+  flex: 1;
 }
 
 .chip {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   max-width: 220px;
-  padding: 4px 9px;
+  padding: 4px 8px;
   border: 1px solid var(--line);
-  border-radius: 999px;
-  background: var(--surface);
+  border-radius: 7px;
+  background: var(--surface-2);
   color: var(--text-2);
   font-size: 11.5px;
+  line-height: 1.35;
   cursor: pointer;
 }
 
 .chip:hover {
-  border-color: var(--primary);
+  border-color: var(--primary-border);
+  background: var(--surface);
 }
 
 .chip span {
@@ -66,7 +79,7 @@
 
 .chip b {
   color: var(--text);
-  font-weight: 650;
+  font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -78,30 +91,32 @@
   font-weight: 650;
   padding: 1px 5px;
   border-radius: 999px;
-  background: var(--surface-2);
+  background: var(--surface);
   color: var(--text-3);
 }
 
 .expert {
-  border-color: color-mix(in srgb, var(--primary) 35%, var(--line));
-}
-
-.expert em {
-  color: var(--primary);
+  border-color: var(--line);
 }
 
 .session {
-  border-color: #fcd34d;
-  background: color-mix(in srgb, #fef3c7 45%, var(--surface));
+  border-color: var(--amber-border);
+  background: var(--amber-soft);
 }
 
 .session em {
   color: #b45309;
-  background: #fef3c7;
+  background: color-mix(in srgb, var(--surface) 60%, var(--amber-soft));
+}
+
+.catalog {
+  border-color: var(--primary-border);
+  background: var(--primary-soft);
 }
 
 .catalog em {
-  color: var(--text-4);
+  color: var(--primary);
+  background: color-mix(in srgb, var(--surface) 60%, var(--primary-soft));
 }
 
 .loading {
@@ -216,4 +231,16 @@
   color: var(--text-2);
   font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace);
   font-size: 11px;
+}
+
+@media (max-width: 720px) {
+  .wrap {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .meta {
+    padding-right: 0;
+    border-right: 0;
+  }
 }

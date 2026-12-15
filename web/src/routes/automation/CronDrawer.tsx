@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Button, Drawer, Switch } from "@/components/ui";
+import { Button, Drawer, Switch, useToast } from "@/components/ui";
 import type { CronJobView } from "@/lib/api/wire";
 import {
   TIMEZONES,
@@ -21,13 +21,12 @@ export interface CronDrawerProps {
 
 /** 三段式抽屉：基础信息 / 执行计划 / 任务内容 (docs/52 §5). */
 export function CronDrawer({ open, job, seed, busy, onClose, onSave }: CronDrawerProps) {
+  const toast = useToast();
   const [form, setForm] = useState<FormState>(() => formOf(job, seed));
-  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) return;
     setForm(formOf(job, seed));
-    setError(null);
   }, [open, job, seed]);
 
   const set = <K extends keyof FormState>(key: K, value: FormState[K]) =>
@@ -36,10 +35,9 @@ export function CronDrawer({ open, job, seed, busy, onClose, onSave }: CronDrawe
   function submit() {
     const problem = validateForm(form);
     if (problem) {
-      setError(problem);
+      toast.warning(problem);
       return;
     }
-    setError(null);
     onSave(form);
   }
 
@@ -60,8 +58,6 @@ export function CronDrawer({ open, job, seed, busy, onClose, onSave }: CronDrawe
       }
     >
       <div className={styles.form}>
-        {error ? <div className={styles.formError}>{error}</div> : null}
-
         <section className={styles.formSection}>
           <h3>基础信息</h3>
           <label className={styles.field}>

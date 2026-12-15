@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   adminModels,
   adminSecurity,
+  modelServices,
   adminStorage,
   groups,
   invites,
@@ -278,6 +279,7 @@ export const adminConfigKeys = {
   storageOptions: ["storage-options"] as const,
   backupAuto: ["admin-backup-auto"] as const,
   security: ["admin-security"] as const,
+  modelServices: (family: string) => ["admin-model-services", family] as const,
 };
 
 export function useProviders() {
@@ -306,6 +308,10 @@ export function useUpdateProvider() {
       baseUrl?: string;
       apiKey?: string;
       models?: string[];
+      enabled?: boolean;
+      note?: string;
+      defaultModel?: string | null;
+      clearApiKey?: boolean;
     }) => adminModels.update(providerId, body),
     onSuccess: () => void client.invalidateQueries({
       queryKey: adminConfigKeys.providers,
@@ -329,6 +335,123 @@ export function useProbeProvider() {
     mutationFn: adminModels.probe,
     onSuccess: () => void client.invalidateQueries({
       queryKey: adminConfigKeys.providers,
+    }),
+  });
+}
+
+export function useUpdateProviderModel() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: {
+      providerId: string;
+      modelId: string;
+      enabled?: boolean;
+      caps?: Record<string, unknown>;
+    }) => adminModels.updateModel(input.providerId, input.modelId, {
+      enabled: input.enabled,
+      caps: input.caps,
+    }),
+    onSuccess: () => void client.invalidateQueries({
+      queryKey: adminConfigKeys.providers,
+    }),
+  });
+}
+
+export function useProbeProviderModel() {
+  return useMutation({
+    mutationFn: (input: { providerId: string; modelId: string }) =>
+      adminModels.probeModel(input.providerId, input.modelId),
+  });
+}
+
+export function useProbeProviderConfig() {
+  return useMutation({
+    mutationFn: (body: {
+      providerId?: string; baseUrl?: string; apiKey?: string; model?: string;
+    }) => adminModels.probeConfig(body),
+  });
+}
+
+export function useFetchProviderModels() {
+  return useMutation({
+    mutationFn: (body: {
+      providerId?: string; baseUrl?: string; apiKey?: string;
+    }) => adminModels.fetchModels(body),
+  });
+}
+
+export function useModelServices(family: string) {
+  return useQuery({
+    queryKey: adminConfigKeys.modelServices(family),
+    queryFn: () => modelServices.list(family),
+  });
+}
+
+export function useCreateModelService() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ family, ...body }: {
+      family: string;
+      name: string;
+      kind?: string;
+      baseUrl?: string;
+      apiKey?: string;
+      config?: Record<string, unknown>;
+    }) => modelServices.create(family, body),
+    onSuccess: (_data, input) => void client.invalidateQueries({
+      queryKey: adminConfigKeys.modelServices(input.family),
+    }),
+  });
+}
+
+export function useUpdateModelService() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: {
+      serviceId: string;
+      family: string;
+      name?: string;
+      baseUrl?: string;
+      apiKey?: string;
+      config?: Record<string, unknown>;
+      enabled?: boolean;
+    }) => modelServices.update(input.serviceId, {
+      name: input.name,
+      baseUrl: input.baseUrl,
+      apiKey: input.apiKey,
+      config: input.config,
+      enabled: input.enabled,
+    }),
+    onSuccess: (_data, input) => void client.invalidateQueries({
+      queryKey: adminConfigKeys.modelServices(input.family),
+    }),
+  });
+}
+
+export function useDeleteModelService() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ serviceId }: {
+      serviceId: string;
+      family: string;
+    }) => modelServices.remove(serviceId),
+    onSuccess: (_data, input) => void client.invalidateQueries({
+      queryKey: adminConfigKeys.modelServices(input.family),
+    }),
+  });
+}
+
+export function useSaveModelFamilySettings() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ family, ...body }: {
+      family: string;
+      enabled?: boolean;
+      defaultServiceId?: string | null;
+      config?: Record<string, unknown>;
+    }) => modelServices.settings(family, body),
+    onSuccess: (_data, input) => void client.invalidateQueries({
+      queryKey: adminConfigKeys.modelServices(input.family),
     }),
   });
 }

@@ -5,7 +5,7 @@
 
 import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
-import { Button, Dialog, Drawer, Empty, ErrorState, FilterBar, Loading, Tabs } from "@/components/ui";
+import { Button, Dialog, Drawer, Empty, ErrorState, FilterBar, Loading, Tabs, useToastFeedback } from "@/components/ui";
 import { PageShell } from "@/layouts/PageShell";
 import { useCan } from "@/lib/auth/permissions";
 import { useSession } from "@/lib/auth/session";
@@ -74,8 +74,7 @@ export function AutomationPage() {
   const [historyJob, setHistoryJob] = useState<CronJobView | null>(null);
   const [deleting, setDeleting] = useState<CronJobView | null>(null);
   const [shareJob, setShareJob] = useState<CronJobView | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const { setNotice, setError } = useToastFeedback();
 
   const jobs = useMemo(() => jobsQuery.data?.items ?? [], [jobsQuery.data]);
   const enabled = jobs.filter((job) => job.enabled).length;
@@ -95,12 +94,15 @@ export function AutomationPage() {
   function runNow(job: CronJobView) {
     setError(null);
     runJob.mutate(job.cronJobId, {
-      onSuccess: (result) =>
-        setNotice(
-          result.status === "succeeded"
-            ? `已立即执行「${job.name}」${result.ticketId ? ` · 任务 ${result.ticketId}` : ""}`
-            : `执行失败：${result.error ?? "未知错误"}`,
-        ),
+      onSuccess: (result) => {
+        if (result.status === "succeeded") {
+          setNotice(
+            `已立即执行「${job.name}」${result.ticketId ? ` · 任务 ${result.ticketId}` : ""}`,
+          );
+        } else {
+          setError(`执行失败：${result.error ?? "未知错误"}`);
+        }
+      },
       onError: reportError,
     });
   }
@@ -151,17 +153,6 @@ export function AutomationPage() {
       }
     >
       <div className={styles.page}>
-        {notice ? (
-          <button type="button" className={styles.notice} onClick={() => setNotice(null)}>
-            {notice}
-          </button>
-        ) : null}
-        {error ? (
-          <button type="button" className={styles.error} onClick={() => setError(null)}>
-            {error}
-          </button>
-        ) : null}
-
         {jobsQuery.isLoading && !jobsQuery.data ? (
           <Loading label="载入定时任务…" />
         ) : jobsQuery.isError ? (

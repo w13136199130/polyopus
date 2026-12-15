@@ -71,8 +71,6 @@ export function AdminGroupsPanel({
   const [pendingDelete, setPendingDelete] = useState<GroupRow | null>(null);
   const [accessOpen, setAccessOpen] = useState(false);
   const [selectedGrants, setSelectedGrants] = useState<Set<string>>(new Set());
-  const [accessNotice, setAccessNotice] = useState<string | null>(null);
-  const [accessError, setAccessError] = useState<string | null>(null);
   const accessQuery = useGroupAccessSummary(accessOpen);
 
   const groups = groupsQuery.data?.items ?? [];
@@ -169,8 +167,6 @@ export function AdminGroupsPanel({
 
   function openAccessSummary() {
     setSelectedGrants(new Set());
-    setAccessNotice(null);
-    setAccessError(null);
     setAccessOpen(true);
   }
 
@@ -189,16 +185,9 @@ export function AdminGroupsPanel({
     revokeGrants.mutate(ids, {
       onSuccess: (result) => {
         setSelectedGrants(new Set());
-        const message = `已撤销 ${result.revoked} 项授权`;
-        setAccessNotice(message);
-        setAccessError(null);
-        onNotice(message);
+        onNotice(`已撤销 ${result.revoked} 项授权`);
       },
-      onError: (err) => {
-        const message = messageOf(err);
-        setAccessError(message);
-        onError(message);
-      },
+      onError: (err) => onError(messageOf(err)),
     });
   }
 
@@ -396,16 +385,6 @@ export function AdminGroupsPanel({
           </>
         )}
       >
-        {accessNotice ? (
-          <div className={styles.notice} data-testid="group-access-notice">
-            {accessNotice}
-          </div>
-        ) : null}
-        {accessError ? (
-          <div className={styles.accessError} role="alert">
-            {accessError}
-          </div>
-        ) : null}
         {accessQuery.isLoading ? <Loading label="载入分组授权…" /> : accessQuery.isError ? (
           <ErrorState
             message="分组访问汇总加载失败"

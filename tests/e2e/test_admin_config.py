@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import json
+import threading
 from collections.abc import Iterator
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
@@ -44,13 +47,64 @@ def test_provider_crud_encrypts_key_and_probes(env: tuple[Path, TestClient]) -> 
         "baseUrl": "http://127.0.0.1:9/v1",
         "apiKey": "sk-secret",
         "models": ["deepseek-flash", "deepseek-chat"],
+        "note": "本地测试",
+        "defaultModel": "deepseek-flash",
     })
     assert created.status_code == 201, created.text
     provider = created.json()
     assert provider["configured"] is True
+    assert provider["enabled"] is True
+    assert provider["note"] == "本地测试"
+    assert provider["defaultModel"] == "deepseek-flash"
     assert "apiKey" not in provider and "sk-secret" not in str(provider)
     provider_id = provider["providerId"]
     assert [m["name"] for m in provider["models"]] == ["deepseek-flash", "deepseek-chat"]
+
+    # Capability defaults feed the pool tags and remain editable per model.
+    flash = provider["models"][0]
+    assert flash["caps"]["supports_reasoning"] is False
+    assert flash["caps"]["reasoning_effort"] == "auto"
+    assert flash["caps"]["max_input_tokens"] == 128_000
+    assert client.get("/api/v1/models").json()["items"]
+    configured_model = client.patch(
+        f"/api/v1/admin/providers/{provider_id}/models/{flash['modelId']}",
+        json={
+            "enabled": False,
+            "caps": {
+                "supports_reasoning": True,
+                "supports_vision": True,
+                "max_input_tokens": 1_000_000,
+                "reasoning_effort": "high",
+            },
+        },
+    )
+    assert configured_model.status_code == 200, configured_model.text
+    caps = configured_model.json()["caps"]
+    assert caps["supports_reasoning"] is True and caps["supports_vision"] is True
+    assert caps["max_input_tokens"] == 1_000_000
+    assert caps["reasoning_effort"] == "high"
+    assert configured_model.json()["enabled"] is False
+    assert all(
+        item["modelId"] != flash["modelId"]
+        for item in client.get("/api/v1/models").json()["items"]
+    )
+    probed_model = client.post(
+        f"/api/v1/admin/providers/{provider_id}/models/{flash['modelId']}/probe"
+    )
+    assert probed_model.status_code == 200, probed_model.text
+    assert probed_model.json()["ok"] is False
+    assert probed_model.json()["modelId"] == flash["modelId"]
+
+    disabled = client.patch(f"/api/v1/admin/providers/{provider_id}", json={"enabled": False})
+    assert disabled.status_code == 200, disabled.text
+    assert disabled.json()["enabled"] is False
+    assert all(
+        item["providerId"] != provider_id
+        for item in client.get("/api/v1/models").json()["items"]
+    )
+    assert client.patch(
+        f"/api/v1/admin/providers/{provider_id}", json={"enabled": True}
+    ).json()["enabled"] is True
 
     conn = m.connect(db)
     try:
@@ -72,11 +126,29 @@ def test_provider_crud_encrypts_key_and_probes(env: tuple[Path, TestClient]) -> 
     assert updated.status_code == 200, updated.text
     assert updated.json()["name"] == "本地兼容 v2"
     assert [m["name"] for m in updated.json()["models"]] == ["deepseek-flash"]
+    assert updated.json()["defaultModel"] == "deepseek-flash"
+    assert client.post("/api/v1/admin/providers/probe", json={
+        "providerId": provider_id,
+        "model": "deepseek-chat",
+    }).json()["ok"] is False
+    fetched = client.post("/api/v1/admin/providers/fetch-models", json={
+        "providerId": provider_id,
+    })
+    assert fetched.status_code == 200, fetched.text
+    assert fetched.json()["ok"] is False
+    assert fetched.json()["items"] == []
 
     probed = client.post(f"/api/v1/admin/providers/{provider_id}/probe")
     assert probed.status_code == 200, probed.text
     assert probed.json()["ok"] is False
     assert probed.json()["status"] == "error"
+
+    revoked = client.patch(f"/api/v1/admin/providers/{provider_id}", json={
+        "clearApiKey": True,
+    })
+    assert revoked.status_code == 200, revoked.text
+    assert revoked.json()["configured"] is False
+    assert revoked.json()["status"] == "unconfigured"
 
     assert client.delete(
         f"/api/v1/admin/providers/{provider_id}"
@@ -161,3 +233,61 @@ def test_overview_aggregates_queue_and_usage(env: tuple[Path, TestClient]) -> No
     assert data["usage"]["todayTokens"] >= 0
     assert isinstance(data["recentAudit"], list)
     assert any(item["title"] == "总览测试任务" for item in data["recentTickets"])
+
+
+def test_provider_drawer_fetches_models_and_tests_unsaved_config(
+    env: tuple[Path, TestClient],
+) -> None:
+    _db, client = env
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+            return
+
+        def do_GET(self) -> None:  # noqa: N802
+            payload = json.dumps({
+                "data": [{"id": "model-a"}, {"id": "model-b"}, {"id": "model-a"}],
+            }).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def do_POST(self) -> None:  # noqa: N802
+            length = int(self.headers.get("Content-Length", "0"))
+            if length:
+                self.rfile.read(length)
+            payload = (
+                b'data: {"choices":[{"delta":{"content":"pong"}}]}\n\n'
+                b"data: [DONE]\n\n"
+            )
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        base_url = f"http://127.0.0.1:{server.server_address[1]}/v1"
+        fetched = client.post("/api/v1/admin/providers/fetch-models", json={
+            "baseUrl": base_url,
+            "apiKey": "sk-test",
+        })
+        assert fetched.status_code == 200, fetched.text
+        assert fetched.json()["ok"] is True
+        assert fetched.json()["items"] == ["model-a", "model-b"]
+        tested = client.post("/api/v1/admin/providers/probe", json={
+            "baseUrl": base_url,
+            "apiKey": "sk-test",
+            "model": "model-a",
+        })
+        assert tested.status_code == 200, tested.text
+        assert tested.json()["ok"] is True
+        assert tested.json()["model"] == "model-a"
+    finally:
+        server.shutdown()
+        server.server_close()

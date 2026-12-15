@@ -328,7 +328,7 @@ test("personalization: copy, preview and reset expert config", async ({ page }) 
     if (await box.isChecked()) await box.uncheck();
   }
   await drawer.getByTestId("config-copy").click();
-  await expect(drawer.getByText(/已复制：MBTI 1 项/)).toBeVisible();
+  await expect(page.getByTestId("toast")).toContainText("已复制：MBTI 1 项");
 
   await drawer.getByRole("tab", { name: "生效预览" }).click();
   await expect(drawer.getByText("INTJ", { exact: true })).toBeVisible();
@@ -337,7 +337,7 @@ test("personalization: copy, preview and reset expert config", async ({ page }) 
   await drawer.getByTestId("config-reset-mbti").click();
   const confirm = page.getByRole("dialog", { name: "重置MBTI？" });
   await confirm.getByTestId("config-reset-confirm").click();
-  await expect(drawer.getByText(/已重置 MBTI（清理 1 项）/)).toBeVisible();
+  await expect(page.getByTestId("toast")).toContainText("已重置 MBTI（清理 1 项）");
 
   await page.keyboard.press("Escape");
   await expect(drawer).toBeHidden();
@@ -347,6 +347,35 @@ test("personalization: copy, preview and reset expert config", async ({ page }) 
 
   for (const agent of created) {
     await page.request.delete(`/api/v1/agents/${agent.agentId}`);
+  }
+});
+
+test("personalization: expert selector uses horizontal scroll for many experts", async ({ page }) => {
+  await login(page);
+  const stamp = Date.now();
+  const created: string[] = [];
+  try {
+    for (let index = 0; index < 10; index += 1) {
+      const response = await page.request.post("/api/v1/agents", {
+        data: { name: `滚动专家 ${stamp}-${index}` },
+      });
+      expect(response.ok()).toBe(true);
+      created.push((await response.json()).agentId as string);
+    }
+    await page.goto(`/personalization?tab=skills&agent=${created[0]}`);
+    const rail = page.getByTestId("personalization-expert-rail");
+    await expect(rail).toBeVisible();
+    await expect.poll(async () => (
+      rail.evaluate((node) => node.scrollWidth > node.clientWidth)
+    )).toBe(true);
+    const right = page.getByTestId("expert-scroll-right");
+    await expect(right).toBeVisible();
+    await right.click();
+    await expect(page.getByTestId("expert-scroll-left")).toBeVisible();
+  } finally {
+    for (const agentId of created) {
+      await page.request.delete(`/api/v1/agents/${agentId}`);
+    }
   }
 });
 

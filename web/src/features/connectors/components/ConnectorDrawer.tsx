@@ -116,7 +116,6 @@ export function ConnectorDrawer({
     { name: "my-mcp", type: "http", url: "", command: "" },
   ]);
   const [configText, setConfigText] = useState(MCP_TEMPLATE);
-  const [error, setError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   useEffect(() => {
@@ -141,7 +140,6 @@ export function ConnectorDrawer({
         }],
     );
     setConfigText(editing ? "" : kind === "mcp" ? MCP_TEMPLATE : "");
-    setError(null);
     setConfirmDelete(false);
   }, [open, instance, initialKind, initialTransport]);
 
@@ -166,7 +164,7 @@ export function ConnectorDrawer({
       const next = asServers(parsed);
       if (next.length) setServers(next);
     } catch {
-      setError("JSON 无法解析，保留当前可视化配置");
+      onError("JSON 无法解析，保留当前可视化配置");
     }
     setMcpMode("visual");
   }
@@ -210,16 +208,15 @@ export function ConnectorDrawer({
   }
 
   function save() {
-    setError(null);
     if (!displayName.trim()) {
-      setError("显示名称不能为空");
+      onError("显示名称不能为空");
       return;
     }
     let config: Record<string, unknown> | undefined;
     try {
       config = buildConfig();
     } catch (err) {
-      setError(messageOf(err));
+      onError(messageOf(err));
       return;
     }
     if (instance) {
@@ -235,7 +232,7 @@ export function ConnectorDrawer({
             onNotice(`已保存连接 ${displayName.trim()}`);
             onClose();
           },
-          onError: (err) => setError(messageOf(err)),
+          onError: (err) => onError(messageOf(err)),
         },
       );
       return;
@@ -253,7 +250,7 @@ export function ConnectorDrawer({
           onNotice(`已创建连接 ${created.displayName}`);
           onClose();
         },
-        onError: (err) => setError(messageOf(err)),
+        onError: (err) => onError(messageOf(err)),
       },
     );
   }
@@ -265,13 +262,12 @@ export function ConnectorDrawer({
         result.ok
           ? onNotice(`${instance.displayName} 连接正常`)
           : onError(`${instance.displayName}: ${result.error ?? "配置不完整"}`),
-      onError: (err) => setError(messageOf(err)),
+      onError: (err) => onError(messageOf(err)),
     });
   }
 
   function discoverTools() {
     if (!instance) return;
-    setError(null);
     discover.mutate(instance.instanceId, {
       onSuccess: (result) => {
         if (result.errors.length) {
@@ -280,16 +276,18 @@ export function ConnectorDrawer({
           onNotice(`发现 ${result.items.length} 个工具`);
         }
       },
-      onError: (err) => setError(messageOf(err)),
+      onError: (err) => onError(messageOf(err)),
     });
   }
 
   function setToolEnabled(toolKey: string, enabled: boolean) {
     if (!instance) return;
-    setError(null);
     toggleTool.mutate(
       { instanceId: instance.instanceId, toolKey, enabled },
-      { onError: (err) => setError(messageOf(err)) },
+      {
+        onSuccess: () => onNotice(`${enabled ? "已启用" : "已停用"}工具 ${toolKey}`),
+        onError: (err) => onError(messageOf(err)),
+      },
     );
   }
 
@@ -335,8 +333,6 @@ export function ConnectorDrawer({
         }
       >
         <div className={styles.form}>
-          {error ? <div role="alert" className={styles.error}>{error}</div> : null}
-
           {!instance ? (
             <label className={styles.field}>
               连接器类型
@@ -642,7 +638,7 @@ export function ConnectorDrawer({
                     setConfirmDelete(false);
                     onClose();
                   },
-                  onError: (err) => setError(messageOf(err)),
+                  onError: (err) => onError(messageOf(err)),
                 });
               }}
             >

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Button, Drawer } from "@/components/ui";
+import { Button, Drawer, useToast } from "@/components/ui";
 import { useCreateAgent } from "@/features/agents/api";
 import type { AgentRow, AgentTemplate } from "@/lib/api/wire";
 import styles from "./AgentsPage.module.css";
@@ -23,16 +23,15 @@ export function AgentCreateDrawer({
   onCreated,
 }: AgentCreateDrawerProps) {
   const createAgent = useCreateAgent();
+  const toast = useToast();
   const [template, setTemplate] = useState("");
   const [name, setName] = useState("");
-  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) return;
     const initial = templates.find((item) => item.id === initialTemplateId);
     setTemplate(initial?.id ?? "");
     setName(initial?.name ?? "");
-    setError(null);
   }, [open, initialTemplateId, templates]);
 
   function applyTemplate(id: string) {
@@ -43,7 +42,6 @@ export function AgentCreateDrawer({
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
-    setError(null);
     try {
       const selected = templates.find((item) => item.id === template);
       const created = await createAgent.mutateAsync({
@@ -55,7 +53,7 @@ export function AgentCreateDrawer({
       onCreated(created);
       onOpenChange(false);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "创建失败");
+      toast.error(err instanceof Error ? err.message : "创建失败");
     }
   }
 
@@ -81,7 +79,6 @@ export function AgentCreateDrawer({
       }
     >
       <form id="agent-create-form" className={styles.form} onSubmit={(event) => void submit(event)}>
-        {error ? <div className={styles.error}>{error}</div> : null}
         <label className={styles.field}>
           <span>模板</span>
           <select

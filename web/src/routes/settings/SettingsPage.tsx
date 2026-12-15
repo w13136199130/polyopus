@@ -7,7 +7,7 @@
 
 import { useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
-import { Button, Empty, ErrorState, Loading, Tabs } from "@/components/ui";
+import { Button, Empty, ErrorState, Loading, Tabs, useToastFeedback } from "@/components/ui";
 import { PageShell } from "@/layouts/PageShell";
 import { useSession } from "@/lib/auth/session";
 import {
@@ -118,8 +118,7 @@ export function SettingsPage() {
   const [keyName, setKeyName] = useState("ci");
   const [keyScopes, setKeyScopes] = useState("chat:read");
   const [newSecret, setNewSecret] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const { setNotice, setError } = useToastFeedback();
 
   useEffect(() => {
     if (user) setDisplayName(user.displayName ?? user.username);
@@ -280,17 +279,6 @@ export function SettingsPage() {
       }
     >
       <div className={styles.page}>
-        {notice ? (
-          <button type="button" className={styles.notice} onClick={() => setNotice(null)}>
-            {notice}
-          </button>
-        ) : null}
-        {error ? (
-          <button type="button" className={styles.error} onClick={() => setError(null)}>
-            {error}
-          </button>
-        ) : null}
-
         <section className={styles.profile}>
           <span className={styles.profileAvatar}>{initial}</span>
           <div className={styles.profileText}>

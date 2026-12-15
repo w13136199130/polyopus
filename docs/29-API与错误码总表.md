@@ -528,8 +528,17 @@
 | GET | `/usage/export` | CSV/XLSX |
 | GET | `/admin/providers` | 提供商 |
 | POST | `/admin/providers` | 新增 |
-| PATCH | `/admin/providers/{id}` | 修改 |
-| POST | `/admin/providers/{id}/test` | 测试 |
+| PATCH | `/admin/providers/{id}` | 修改供应商配置、启停（`enabled`）、默认模型、备注与撤销授权（`clearApiKey`） |
+| PATCH | `/admin/providers/{id}/models/{modelId}` | 配置模型启停、能力标签、上下文与思考维度（`caps`） |
+| POST | `/admin/providers/{id}/probe` | 测试供应商连通性（优先使用默认模型） |
+| POST | `/admin/providers/{id}/models/{modelId}/probe` | 测试单个模型连通性 |
+| POST | `/admin/providers/probe` | 测试抽屉当前填写的配置（未保存也可测试） |
+| POST | `/admin/providers/fetch-models` | 通过 `/models` 获取远端模型列表 |
+| GET | `/admin/model-services/{family}` | 模型族服务目录与设置（embedding/generation/voice_stt/voice_tts/decision/search） |
+| POST | `/admin/model-services/{family}` | 新增自定义模型服务 |
+| PUT | `/admin/model-services/{family}/settings` | 保存模型族开关、默认服务与配置 |
+| PATCH | `/admin/model-services/{serviceId}` | 更新服务配置（密钥只写不读） |
+| DELETE | `/admin/model-services/{serviceId}` | 删除自定义服务或清除预置服务配置 |
 | GET | `/admin/storage` | 存储数据地图（实例本地快照） |
 | GET | `/admin/storage/backends` | 存储后端列表 |
 | POST | `/admin/storage/backends` | 新增存储后端（保存前探测） |

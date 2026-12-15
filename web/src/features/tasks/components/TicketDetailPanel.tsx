@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Button, Dialog, Empty, ErrorState, Loading } from "@/components/ui";
+import { Button, Dialog, Empty, ErrorState, Loading, useToast } from "@/components/ui";
 import { workspace } from "@/lib/api/endpoints";
 import { pendingInbox, useAnswerAttention, useAttentions } from "@/lib/api/hooks";
 import { ApprovalCard } from "@/components/attention/ApprovalCard";
@@ -113,7 +113,7 @@ export function TicketDetailPanel({ ticketId, onBack, onDeleted }: Props) {
   const canWrite = canTicket && canAttention;
   const userId = user?.userId;
   const isAdmin = Boolean(user?.permissions?.includes("*"));
-  const [notice, setNotice] = useState<string | null>(null);
+  const toast = useToast();
   const [confirmStop, setConfirmStop] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
@@ -190,13 +190,13 @@ export function TicketDetailPanel({ ticketId, onBack, onDeleted }: Props) {
     anchor.download = `${ticket.ticketId}.json`;
     anchor.click();
     URL.revokeObjectURL(url);
-    setNotice("已导出任务报告（JSON）。");
+    toast.success("已导出任务报告（JSON）。");
   }
 
   function submitBudget() {
     const amount = Number(yuan);
     if (!Number.isFinite(amount) || amount <= 0) {
-      setNotice("请输入大于 0 的金额。");
+      toast.warning("请输入大于 0 的金额。");
       return;
     }
     addBudget.mutate(
@@ -204,17 +204,17 @@ export function TicketDetailPanel({ ticketId, onBack, onDeleted }: Props) {
       {
         onSuccess: () => {
           setBudgetOpen(false);
-          setNotice(`已追加预算 ¥${amount.toFixed(2)}。`);
+          toast.success(`已追加预算 ¥${amount.toFixed(2)}。`);
         },
-        onError: (error) => setNotice(`追加预算失败：${errorText(error)}`),
+        onError: (error) => toast.error(`追加预算失败：${errorText(error)}`),
       },
     );
   }
 
   function doReassign() {
     reassign.mutate(ticket.ticketId, {
-      onSuccess: () => setNotice("已重新排队，执行器会重新领取该任务。"),
-      onError: (error) => setNotice(`重新派工失败：${errorText(error)}`),
+      onSuccess: () => toast.success("已重新排队，执行器会重新领取该任务。"),
+      onError: (error) => toast.error(`重新派工失败：${errorText(error)}`),
     });
   }
 
@@ -265,8 +265,8 @@ export function TicketDetailPanel({ ticketId, onBack, onDeleted }: Props) {
                 disabled={!canOperate}
                 title="重新排队并执行此任务"
                 onClick={() => rerun.mutate(data.ticketId, {
-                  onSuccess: () => setNotice("已重新排队，执行器会再次领取该任务。"),
-                  onError: (error) => setNotice(`再次运行失败：${errorText(error)}`),
+                  onSuccess: () => toast.success("已重新排队，执行器会再次领取该任务。"),
+                  onError: (error) => toast.error(`再次运行失败：${errorText(error)}`),
                 })}
               >
                 再次运行
@@ -336,12 +336,6 @@ export function TicketDetailPanel({ ticketId, onBack, onDeleted }: Props) {
         </div>
       </div>
 
-      {notice ? (
-        <button type="button" className={styles.notice} onClick={() => setNotice(null)}>
-          {notice}
-        </button>
-      ) : null}
-
       {isOwner ? (
         <section className={styles.panelCard} data-testid="ticket-sharing">
           <div className={styles.panelHead}>
@@ -355,8 +349,8 @@ export function TicketDetailPanel({ ticketId, onBack, onDeleted }: Props) {
               resourceType="ticket"
               resourceKey={data.ticketId}
               canEdit={isOwner}
-              onNotice={setNotice}
-              onError={setNotice}
+              onNotice={(message) => toast.success(message)}
+              onError={(message) => toast.error(message)}
             />
           </div>
         </section>
@@ -578,9 +572,9 @@ export function TicketDetailPanel({ ticketId, onBack, onDeleted }: Props) {
               }, {
                 onSuccess: () => {
                   setEditOpen(false);
-                  setNotice("任务已更新；再次运行会使用新说明。");
+                  toast.success("任务已更新；再次运行会使用新说明。");
                 },
-                onError: (error) => setNotice(`保存失败：${errorText(error)}`),
+                onError: (error) => toast.error(`保存失败：${errorText(error)}`),
               })}
             >
               保存
@@ -624,9 +618,10 @@ export function TicketDetailPanel({ ticketId, onBack, onDeleted }: Props) {
               onClick={() => remove.mutate(data.ticketId, {
                 onSuccess: () => {
                   setConfirmDelete(false);
+                  toast.success("任务已删除");
                   onDeleted?.();
                 },
-                onError: (error) => setNotice(`删除失败：${errorText(error)}`),
+                onError: (error) => toast.error(`删除失败：${errorText(error)}`),
               })}
             >
               确认删除
@@ -669,9 +664,9 @@ export function TicketDetailPanel({ ticketId, onBack, onDeleted }: Props) {
                 stop.mutate(data.ticketId, {
                   onSuccess: () => {
                     setConfirmStop(false);
-                    setNotice("任务已取消并进入已完成。");
+                    toast.success("任务已取消并进入已完成。");
                   },
-                  onError: (error) => setNotice(`取消失败：${errorText(error)}`),
+                  onError: (error) => toast.error(`取消失败：${errorText(error)}`),
                 })
               }
             >

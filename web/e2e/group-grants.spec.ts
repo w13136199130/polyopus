@@ -306,7 +306,7 @@ test("grant governance: expiry, diagnostics, group summary and batch revoke", as
   await expect(grantRow).toContainText("到期");
   await summary.getByTestId(`group-access-check-${currentGrantId}`).check();
   await summary.getByTestId("group-access-revoke").click();
-  await expect(summary.getByTestId("group-access-notice")).toContainText("已撤销 1 项授权");
+  await expect(page.getByTestId("toast")).toContainText("已撤销 1 项授权");
 
   const after = await page.request.get("/api/v1/resource-grants", {
     params: { resourceType: "agent", resourceKey: agentId },

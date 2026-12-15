@@ -2,9 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import {
-  Button, Dialog, Drawer, Empty, Tabs,
-} from "@/components/ui";
+import { Button, Dialog, Drawer, Empty, Tabs, useToast } from "@/components/ui";
 import type { AgentRow } from "@/lib/api/wire";
 import { agents as agentsApi } from "@/lib/api/endpoints";
 import { useAgentSkills } from "@/features/skills/api";
@@ -50,12 +48,11 @@ export function AgentConfigDrawer({
     () => MODULES.filter(([key]) => key !== "channels" || canChannels),
     [canChannels],
   );
+  const toast = useToast();
   const [section, setSection] = useState<Section>("copy");
   const [sourceId, setSourceId] = useState("");
   const [modules, setModules] = useState<string[]>(DEFAULT_MODULES);
   const [resetTarget, setResetTarget] = useState<string | null>(null);
-  const [result, setResult] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
 
   const others = useMemo(
     () => agents.filter((item) => item.agentId !== agent?.agentId),
@@ -65,8 +62,6 @@ export function AgentConfigDrawer({
   useEffect(() => {
     if (!open) return;
     setSection("copy");
-    setResult(null);
-    setError(null);
     setModules(DEFAULT_MODULES);
     setSourceId("");
   }, [open]);
@@ -100,15 +95,13 @@ export function AgentConfigDrawer({
         .map(([key, count]) => `${MODULE_LABELS[key] ?? key} ${count} 项`);
       const warnings = data.warnings.length
         ? `。${data.warnings.join(" ")}` : "";
-      setResult(
+      toast.success(
         `已复制${parts.length ? `：${parts.join("、")}` : "（没有新增项）"}${warnings}`,
       );
-      setError(null);
       void client.invalidateQueries();
     },
     onError: (cause) => {
-      setResult(null);
-      setError(cause instanceof Error ? cause.message : "复制失败");
+      toast.error(cause instanceof Error ? cause.message : "复制失败");
     },
   });
 
@@ -118,13 +111,12 @@ export function AgentConfigDrawer({
     ),
     onSuccess: (data) => {
       setResetTarget(null);
-      setResult(`已重置 ${MODULE_LABELS[data.module] ?? data.module}（清理 ${data.cleared} 项）`);
-      setError(null);
+      toast.success(`已重置 ${MODULE_LABELS[data.module] ?? data.module}（清理 ${data.cleared} 项）`);
       void client.invalidateQueries();
     },
     onError: (cause) => {
       setResetTarget(null);
-      setError(cause instanceof Error ? cause.message : "重置失败");
+      toast.error(cause instanceof Error ? cause.message : "重置失败");
     },
   });
 
@@ -198,16 +190,13 @@ export function AgentConfigDrawer({
         <Tabs
           ariaLabel="配置操作"
           value={section}
-          onChange={(next) => { setSection(next as Section); setResult(null); setError(null); }}
+          onChange={(next) => { setSection(next as Section); }}
           items={[
             { key: "copy", label: "复制配置" },
             { key: "reset", label: "重置模块" },
             { key: "effective", label: "生效预览" },
           ]}
         />
-
-        {result ? <div className={styles.result}>{result}</div> : null}
-        {error ? <div className={styles.error}>{error}</div> : null}
 
         {section === "copy" ? (
           <>

@@ -5,9 +5,10 @@
  * The 用户管理 page owns the 8 sub-tabs rendered under its header.
  */
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearchParams } from "react-router";
-import { Button } from "@/components/ui";
+import { Button, useToast } from "@/components/ui";
 import { PageShell } from "@/layouts/PageShell";
 import { useCan } from "@/lib/auth/permissions";
 import { AdminAppTab } from "./AdminAppTab";
@@ -30,7 +31,7 @@ const META: Record<Tab, { title: string; subtitle: string }> = {
   },
   models: {
     title: "模型配置",
-    subtitle: "配置对话模型；所有提供商对本实例可用。",
+    subtitle: "配置对话、向量、生成、语音、决策和搜索所用的模型。",
   },
   storage: {
     title: "存储管理",
@@ -52,6 +53,7 @@ const META: Record<Tab, { title: string; subtitle: string }> = {
 
 export function AdminPage() {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const canAdmin = useCan("admin:write");
   const canUsers = useCan("user:read");
   const canAudit = useCan("audit:read");
@@ -93,11 +95,17 @@ export function AdminPage() {
     setParams(value, { replace: true });
   };
 
-  const [notice, setNotice] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const toast = useToast();
+  const setNotice = useCallback(
+    (message: string) => toast.success(message),
+    [toast],
+  );
+  const setError = useCallback(
+    (message: string) => toast.error(message),
+    [toast],
+  );
 
   // Header actions open dialogs owned by the active page.
-  const [providerSignal, setProviderSignal] = useState(0);
   const [storageSignal, setStorageSignal] = useState(0);
   const [securityEditorSignal, setSecurityEditorSignal] = useState(0);
 
@@ -110,10 +118,13 @@ export function AdminPage() {
     actions = (
       <Button
         size="sm"
-        data-testid="provider-new"
-        onClick={() => setProviderSignal((value) => value + 1)}
+        variant="outline"
+        data-testid="provider-refresh"
+        onClick={() => {
+          void queryClient.invalidateQueries({ queryKey: ["admin-providers"] });
+        }}
       >
-        ＋ 添加供应商
+        刷新
       </Button>
     );
   } else if (tab === "storage") {
@@ -152,9 +163,6 @@ export function AdminPage() {
       ) : undefined}
     >
       <div className={styles.page}>
-        {notice ? <div className={styles.notice}>{notice}</div> : null}
-        {error ? <div className={styles.error}>{error}</div> : null}
-
         {tab === "users" ? (
           <AdminUsersPage
             sub={userSub}
@@ -168,7 +176,6 @@ export function AdminPage() {
           <AdminModelsTab
             onNotice={setNotice}
             onError={setError}
-            createSignal={providerSignal}
           />
         ) : null}
         {tab === "storage" ? (

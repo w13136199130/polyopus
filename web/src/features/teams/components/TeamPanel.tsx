@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
-import { Button, Dialog, Drawer, Empty, ErrorState, Loading } from "@/components/ui";
+import { Button, Dialog, Drawer, Empty, ErrorState, Loading, useToastFeedback } from "@/components/ui";
 import { useCan } from "@/lib/auth/permissions";
 import type { AgentRow, TeamRow } from "@/lib/api/wire";
 import { useCreateTeam, useRunTeam, useStopTeam, useTeams } from "@/features/teams/api";
@@ -78,17 +78,13 @@ export function TeamPanel({ agents }: { agents: readonly AgentRow[] }) {
   const [createOpen, setCreateOpen] = useState(false);
   const [runTarget, setRunTarget] = useState<TeamRow | null>(null);
   const [stopTarget, setStopTarget] = useState<TeamRow | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const { setNotice, setError } = useToastFeedback();
 
   const published = agents.filter((agent) => agent.status === "published");
   const items = query.data?.items ?? [];
 
   return (
     <div data-testid="teams-page" className={styles.wrap}>
-      {notice ? <div className={styles.notice} onClick={() => setNotice(null)}>{notice}</div> : null}
-      {error ? <div className={styles.error} onClick={() => setError(null)}>{error}</div> : null}
-
       <div className={styles.toolbar}>
         <span className={styles.toolbarCount}>共 {items.length} 个团队</span>
         <Button size="sm" variant="ghost" onClick={() => void query.refetch()} loading={query.isFetching}>

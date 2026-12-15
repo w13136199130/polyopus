@@ -6,7 +6,7 @@
 
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router";
-import { Button, Dialog, Drawer, Empty, ErrorState, Loading, Switch, Tabs } from "@/components/ui";
+import { Button, Dialog, Drawer, Empty, ErrorState, Loading, Switch, Tabs, useToastFeedback } from "@/components/ui";
 import { PageShell } from "@/layouts/PageShell";
 import { useCan } from "@/lib/auth/permissions";
 import type { AgentToolBinding, PluginRow } from "@/lib/api/wire";
@@ -143,8 +143,7 @@ export function ExtensionsPage() {
     setParams(query, { replace: true });
   };
   const [detailPlugin, setDetailPlugin] = useState<PluginRow | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const { setNotice, setError } = useToastFeedback();
   const [installOpen, setInstallOpen] = useState(false);
   const [manifestText, setManifestText] = useState(
     JSON.stringify(
@@ -214,9 +213,6 @@ export function ExtensionsPage() {
       }
     >
       <div className={styles.page}>
-        {notice ? <div className={styles.notice}>{notice}</div> : null}
-        {error ? <div className={styles.error}>{error}</div> : null}
-
         {tab === "plugins" ? (
           <section className={styles.panel}>
             <div className={styles.head}>

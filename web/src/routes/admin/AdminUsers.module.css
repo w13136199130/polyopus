@@ -541,6 +541,16 @@
   font-size: 13px;
 }
 
+.field input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  min-height: 0;
+  flex: none;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--brand, #d94f70);
+}
+
 .field textarea {
   min-height: 72px;
   resize: vertical;
@@ -1234,4 +1244,54 @@
   background: var(--red-soft);
   color: var(--red);
   font-size: 12px;
+}
+
+.backendOptions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.backendOption {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 50px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-subtle, #dfe1e6);
+  border-radius: 8px;
+  background: var(--bg-primary, #fff);
+  cursor: pointer;
+  transition: border-color 0.12s ease, background 0.12s ease;
+}
+
+.backendOption:hover {
+  border-color: var(--brand, #d94f70);
+}
+
+.backendOption > span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.backendOption b {
+  color: var(--text, #1f2329);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.backendOption small {
+  color: var(--text-tertiary, #8a8f98);
+  font-size: 10.5px;
+}
+
+.backendOptionOn {
+  border-color: color-mix(in srgb, var(--brand, #d94f70) 45%, transparent);
+  background: color-mix(in srgb, var(--brand, #d94f70) 7%, var(--bg-primary, #fff));
+}
+
+@media (max-width: 480px) {
+  .backendOptions { grid-template-columns: 1fr; }
 }

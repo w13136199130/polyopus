@@ -185,15 +185,14 @@ export function CapabilitySummary({
 
   return (
     <div className={styles.wrap} data-testid="capability-summary">
-      <div className={styles.head}>
+      <div className={styles.meta}>
+        <span className={styles.caption}>当前能力</span>
         <span className={styles.version}>
           {agent.status === "published" ? `v${agent.version}` : "草稿"}
         </span>
         {overrides > 0 ? (
-          <span className={styles.override}>{overrides} 项本会话覆盖</span>
-        ) : (
-          <span className={styles.inherit}>继承自专家</span>
-        )}
+          <span className={styles.override}>{overrides} 项会话覆盖</span>
+        ) : null}
       </div>
       <div className={styles.chips}>
         {ROWS.map(([key, label]) => {
@@ -204,12 +203,13 @@ export function CapabilitySummary({
               type="button"
               className={`${styles.chip} ${sourceClass(source)}`}
               data-testid={`capability-${key}`}
+              aria-label={`${label}：${summaryOf(effective, key)}，来源：${SOURCE_LABEL[source]}`}
               title={`${label}：${SOURCE_LABEL[source]}`}
               onClick={() => setOpenKey(key)}
             >
               <span>{label}</span>
               <b>{summaryOf(effective, key)}</b>
-              <em>{SOURCE_LABEL[source]}</em>
+              {source !== "expert" ? <em>{SOURCE_LABEL[source]}</em> : null}
             </button>
           );
         })}

@@ -70,7 +70,7 @@ class Registry:
                 SELECT p.provider_id, p.base_url, p.api_key_enc, p.kind, m.name AS model,
                        m.caps_json
                 FROM models m JOIN providers p ON p.provider_id = m.provider_id
-                WHERE m.enabled = 1 AND p.status != 'error'
+                WHERE m.enabled = 1 AND p.enabled = 1 AND p.status != 'error'
                   AND (? IS NULL OR m.name = ? OR m.model_id = ?)
                 ORDER BY m.id LIMIT 1
                 """,
@@ -117,7 +117,11 @@ class Registry:
     def probe(self, model_hint: str | None = None) -> tuple[str, str]:
         """Lightweight liveness check for doctor: (status, detail)."""
         if self._env_provider is None and self._conn is not None:
-            row = self._conn.execute("SELECT count(*) FROM models WHERE enabled=1").fetchone()
+            row = self._conn.execute(
+                "SELECT count(*) FROM models m JOIN providers p"
+                " ON p.provider_id = m.provider_id"
+                " WHERE m.enabled = 1 AND p.enabled = 1 AND p.status != 'error'"
+            ).fetchone()
             if not int(row[0]):
                 return "WARN", "no models configured; FakeModel will be used"
         resolved = self.resolve(model_hint)

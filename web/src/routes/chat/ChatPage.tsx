@@ -17,7 +17,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
-import { Button, Dialog, Drawer, ErrorState, PageLoading, StreamConnectingIndicator } from "@/components/ui";
+import { Button, Dialog, Drawer, ErrorState, PageLoading, StreamConnectingIndicator, useToast } from "@/components/ui";
 import { useCan } from "@/lib/auth/permissions";
 import { useSession } from "@/lib/auth/session";
 import { useAgents } from "@/features/agents/api";
@@ -224,7 +224,11 @@ export function ChatPage() {
   const [restored, setRestored] = useState<string | null>(null);
   const [pendingSend, setPendingSend] = useState<string | null>(null);
   const [pendingMode, setPendingMode] = useState<"act" | "ask" | "plan">("act");
-  const [notice, setNotice] = useState<string | null>(null);
+  const toast = useToast();
+  function notify(message: string) {
+    if (/失败|不支持|未配置|不能|无法|请先/.test(message)) toast.warning(message);
+    else toast.success(message);
+  }
   const [showScroll, setShowScroll] = useState(false);
   const [queued, setQueued] = useState<string[]>([]);
   const [dockOpen, setDockOpen] = useState(() => readBool(DOCK_KEY, false));
@@ -251,8 +255,8 @@ export function ChatPage() {
   const onRollback = useCallback((content: string) => setRestored(content), []);
   const onSendError = useCallback((error: unknown) => {
     const text = quotaMessage(error);
-    if (text) setNotice(text);
-  }, []);
+    if (text) toast.error(text);
+  }, [toast]);
   const { store, send, trackTurn } = useChatStream(threadId, onRollback, onSendError);
   const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -467,12 +471,6 @@ export function ChatPage() {
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", stop);
   }
-  useEffect(() => {
-    if (!notice) return;
-    const timer = window.setTimeout(() => setNotice(null), 4_000);
-    return () => window.clearTimeout(timer);
-  }, [notice]);
-
   // flush the queue one message at a time once the active turn ends
   useEffect(() => {
     if (!threadId || queued.length === 0 || modelUnavailable) return;
@@ -553,7 +551,7 @@ export function ChatPage() {
     patchSession({
       ticketCards: { ...(session.ticketCards ?? {}), [turnId]: ticket.ticketId },
     });
-    setNotice(`已创建任务 ${ticket.ticketId}`);
+    toast.success(`已创建任务 ${ticket.ticketId}`);
   }
 
   function handleCreate(agentId: string | null) {
@@ -575,7 +573,7 @@ export function ChatPage() {
         ? (active.agentId ?? null) === target
         : draft?.threadId === threadId && draft.agentId === target);
     if (alreadyDraft) {
-      setNotice("当前对话还没有发送消息，已沿用这个会话。");
+      toast.info("当前对话还没有发送消息，已沿用这个会话。");
       return;
     }
     createThread.mutate(
@@ -594,11 +592,11 @@ export function ChatPage() {
     overrideMode?: "act" | "ask" | "plan",
   ) {
     if (threadReadOnly) {
-      setNotice("共享会话为只读，不能发送消息。");
+      toast.warning("共享会话为只读，不能发送消息。");
       return;
     }
     if (modelUnavailable) {
-      setNotice("尚未配置可用模型，请先在管理端配置 provider 或环境变量。");
+      toast.warning("尚未配置可用模型，请先在管理端配置 provider 或环境变量。");
       return;
     }
     if (threadId && composerBusy) {
@@ -617,7 +615,7 @@ export function ChatPage() {
           onError: () => {
             setPendingSend(null);
             setRestored(content);
-            setNotice("会话创建失败，草稿已保留。");
+            toast.error("会话创建失败，草稿已保留。");
           },
         },
       );
@@ -630,11 +628,11 @@ export function ChatPage() {
   /** Patch the session object; requires an open thread. */
   function patchSession(patch: Partial<ThreadSettings>) {
     if (!threadId) {
-      setNotice("先新建会话，再选择模型、知识库或连接器。");
+      toast.warning("先新建会话，再选择模型、知识库或连接器。");
       return;
     }
     if (threadReadOnly) {
-      setNotice("共享会话为只读，不能修改会话设置。");
+      toast.warning("共享会话为只读，不能修改会话设置。");
       return;
     }
     updateThread.mutate({ threadId, settings: { ...session, ...patch } });
@@ -653,13 +651,13 @@ export function ChatPage() {
   function copyShareLink(thread: Thread) {
     const url = `${window.location.origin}/chat?threadId=${encodeURIComponent(thread.threadId)}`;
     if (!navigator.clipboard) {
-      setNotice(url);
+      toast.info(url);
       return;
     }
     void navigator.clipboard
       .writeText(url)
-      .then(() => setNotice("会话链接已复制（需登录且已授权后访问）。"))
-      .catch(() => setNotice(url));
+      .then(() => toast.success("会话链接已复制（需登录且已授权后访问）。"))
+      .catch(() => toast.error(url));
   }
 
   function openRename(thread: Thread) {
@@ -676,9 +674,9 @@ export function ChatPage() {
       {
         onSuccess: () => {
           setRenameTarget(null);
-          setNotice("会话已重命名。");
+          toast.success("会话已重命名。");
         },
-        onError: () => setNotice("重命名失败，请重试。"),
+        onError: () => toast.error("重命名失败，请重试。"),
       },
     );
   }
@@ -688,8 +686,8 @@ export function ChatPage() {
       { threadId: thread.threadId, pinned: !thread.pinned },
       {
         onSuccess: () =>
-          setNotice(thread.pinned ? "已取消置顶。" : "已置顶该会话。"),
-        onError: () => setNotice("操作失败，请重试。"),
+          toast.success(thread.pinned ? "已取消置顶。" : "已置顶该会话。"),
+        onError: () => toast.error("操作失败，请重试。"),
       },
     );
   }
@@ -698,9 +696,9 @@ export function ChatPage() {
     branchThread.mutate(thread.threadId, {
       onSuccess: (clone) => {
         setParams({ threadId: clone.threadId });
-        setNotice("已从当前会话创建分支。");
+        toast.success("已从当前会话创建分支。");
       },
-      onError: () => setNotice("创建分支失败，请重试。"),
+      onError: () => toast.error("创建分支失败，请重试。"),
     });
   }
 
@@ -711,16 +709,16 @@ export function ChatPage() {
       onSuccess: () => {
         setDeleteTarget(null);
         if (threadId === target.threadId) setParams({});
-        setNotice(compact ? "会话已删除并整理。" : "会话已删除。");
+        toast.success(compact ? "会话已删除并整理。" : "会话已删除。");
       },
-      onError: () => setNotice("删除失败，请重试。"),
+      onError: () => toast.error("删除失败，请重试。"),
     });
   }
 
   function exportTranscript() {
     const items = messagesQuery.data?.items ?? [];
     if (!items.length) {
-      setNotice("当前会话还没有消息可导出。");
+      toast.info("当前会话还没有消息可导出。");
       return;
     }
     const title = activeThread?.title || "对话";
@@ -770,7 +768,7 @@ export function ChatPage() {
       { threadId, turnId },
       {
         onSuccess: (result) => trackServerTurn(result.turnId),
-        onError: (error) => setNotice(`重新生成失败：${error instanceof Error ? error.message : "请稍后重试"}`),
+        onError: (error) => toast.error(`重新生成失败：${error instanceof Error ? error.message : "请稍后重试"}`),
       },
     );
   }
@@ -781,7 +779,7 @@ export function ChatPage() {
       { threadId, turnId: message.turnId, content },
       {
         onSuccess: (result) => trackServerTurn(result.turnId),
-        onError: (error) => setNotice(`编辑失败：${error instanceof Error ? error.message : "请稍后重试"}`),
+        onError: (error) => toast.error(`编辑失败：${error instanceof Error ? error.message : "请稍后重试"}`),
       },
     );
   }
@@ -793,7 +791,7 @@ export function ChatPage() {
       {
         onSuccess: (clone) => {
           setParams({ threadId: clone.threadId });
-          setNotice("已从该回答创建分支。");
+          toast.success("已从该回答创建分支。");
         },
       },
     );
@@ -809,13 +807,13 @@ export function ChatPage() {
       .find((message) => message.role === "assistant");
     if (!last) return;
     if (!navigator.clipboard) {
-      setNotice("当前环境不支持剪贴板。");
+      toast.warning("当前环境不支持剪贴板。");
       return;
     }
     void navigator.clipboard
       .writeText(last.content)
-      .then(() => setNotice("结论已复制到剪贴板。"))
-      .catch(() => setNotice("复制失败，请手动选择文本。"));
+      .then(() => toast.success("结论已复制到剪贴板。"))
+      .catch(() => toast.error("复制失败，请手动选择文本。"));
   }
 
   const approvals = pendingApprovalsForTurn(
@@ -960,7 +958,7 @@ export function ChatPage() {
                 }}
                 agentName={activeAgent?.name}
                 onFollowUp={handleFollowUp}
-                onNotice={setNotice}
+                onNotice={notify}
                 readOnly={threadReadOnly}
                 onRegenerate={threadReadOnly ? undefined : handleRegenerate}
                 onBranch={threadReadOnly ? undefined : handleBranchMessage}
@@ -985,10 +983,10 @@ export function ChatPage() {
                       || "执行计划";
                     createTicket.mutate({ title, content: plan }, {
                       onSuccess: (ticket) => {
-                        setNotice(`已创建任务 ${ticket.ticketId}`);
+                        toast.success(`已创建任务 ${ticket.ticketId}`);
                         navigate(`/tasks?ticketId=${encodeURIComponent(ticket.ticketId)}`);
                       },
-                      onError: () => setNotice("创建任务失败，请重试。"),
+                      onError: () => toast.error("创建任务失败，请重试。"),
                     });
                   }
                 }}
@@ -1067,7 +1065,7 @@ export function ChatPage() {
               mentionFiles={workspaceQuery.data?.items ?? []}
               onNewThread={newThreadFromComposer}
               onExport={exportTranscript}
-              onNotice={setNotice}
+              onNotice={notify}
               streaming={composerBusy}
               onStop={handleStop}
               usage={chatUsage}
@@ -1180,8 +1178,8 @@ export function ChatPage() {
               resourceType="thread"
               resourceKey={shareTarget.threadId}
               canEdit={!shareTarget.readOnly}
-              onNotice={setNotice}
-              onError={setNotice}
+              onNotice={(message) => toast.success(message)}
+              onError={(message) => toast.error(message)}
             />
             <div className={styles.dialogSpacer} />
             <Button
@@ -1203,16 +1201,6 @@ export function ChatPage() {
         trace={traceQuery.data?.items}
         loading={traceQuery.isLoading}
       />
-
-      {notice ? (
-        <button
-          type="button"
-          className={styles.toast}
-          onClick={() => setNotice(null)}
-        >
-          {notice}
-        </button>
-      ) : null}
 
       <Dialog
         open={renameTarget !== null}

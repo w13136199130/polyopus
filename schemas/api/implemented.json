@@ -1,9 +1,13 @@
 {
-  "count": 285,
+  "count": 294,
   "ops": [
     {
       "method": "DELETE",
       "path": "/api/v1/admin/backup/{backup_id}"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/admin/model-services/{service_id}"
     },
     {
       "method": "DELETE",
@@ -156,6 +160,10 @@
     {
       "method": "GET",
       "path": "/api/v1/admin/data-jobs/{job_id}"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/admin/model-services/{family}"
     },
     {
       "method": "GET",
@@ -583,7 +591,15 @@
     },
     {
       "method": "PATCH",
+      "path": "/api/v1/admin/model-services/{service_id}"
+    },
+    {
+      "method": "PATCH",
       "path": "/api/v1/admin/providers/{provider_id}"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/admin/providers/{provider_id}/models/{model_id}"
     },
     {
       "method": "PATCH",
@@ -691,7 +707,23 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/admin/model-services/{family}"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/admin/providers"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/admin/providers/fetch-models"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/admin/providers/probe"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/admin/providers/{provider_id}/models/{model_id}/probe"
     },
     {
       "method": "POST",
@@ -1092,6 +1124,10 @@
     {
       "method": "PUT",
       "path": "/api/v1/admin/backup/auto"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/admin/model-services/{family}/settings"
     },
     {
       "method": "PUT",

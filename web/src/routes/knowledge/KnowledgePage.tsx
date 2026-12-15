@@ -5,7 +5,7 @@
 
 import { useDeferredValue, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Button, Empty, Tabs } from "@/components/ui";
+import { Button, Empty, Tabs, useToastFeedback } from "@/components/ui";
 import { PageShell } from "@/layouts/PageShell";
 import { useCan } from "@/lib/auth/permissions";
 import { useSession } from "@/lib/auth/session";
@@ -92,8 +92,7 @@ export function KnowledgePage() {
   const [result, setResult] = useState<KnowledgeSearchResult | null>(null);
   const [previewId, setPreviewId] = useState<string | null>(null);
   const [pendingKbDelete, setPendingKbDelete] = useState<KnowledgeBaseRow | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const { setNotice, setError } = useToastFeedback();
 
   const previewQuery = useQuery({
     queryKey: ["knowledge-preview", previewId],
@@ -232,9 +231,6 @@ export function KnowledgePage() {
         />
 
         <section className={styles.panel}>
-          {notice ? <div className={styles.notice}>{notice}</div> : null}
-          {error ? <div className={styles.error}>{error}</div> : null}
-
           {!active ? (
             <Empty
               title="选择或创建一个知识库"

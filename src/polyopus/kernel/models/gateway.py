@@ -45,6 +45,8 @@ class ModelCaps:
     supports_tools: bool = False
     supports_vision: bool = False
     supports_json: bool = False
+    supports_reasoning: bool = False
+    reasoning_effort: Literal["auto", "off", "low", "medium", "high"] = "auto"
     cache_style: Literal["anthropic", "openai", "none"] = "none"
 
 

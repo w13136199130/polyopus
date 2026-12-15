@@ -883,3 +883,1144 @@ pre.detail {
   font-size: 9px;
   font-style: normal;
 }
+
+/* ---- Model configuration (Octop-aligned) ---- */
+.modelTabLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.modelTabLabel svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.modelsPage {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.poolSection {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--shadow-1);
+}
+
+.poolHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.poolTitleRow {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.poolTitleRow h3 {
+  margin: 0;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.poolInfo {
+  width: 17px;
+  height: 17px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--line-2);
+  border-radius: 50%;
+  color: var(--text-3);
+  font-size: 10px;
+  font-weight: 700;
+  cursor: help;
+}
+
+.poolDesc {
+  margin: 0;
+  color: var(--text-3);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+
+.poolEmpty {
+  padding: 22px 12px;
+  border: 1px dashed var(--line);
+  border-radius: 9px;
+  background: var(--surface-2);
+  color: var(--text-3);
+  font-size: 12px;
+  text-align: center;
+}
+
+.poolList {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.poolGroup {
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  overflow: hidden;
+  background: var(--surface);
+}
+
+.poolGroupHead {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--line);
+}
+
+.poolGroupHead b {
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.kindPill {
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--text-3);
+  font-size: 10px;
+  line-height: 17px;
+  white-space: nowrap;
+}
+
+.poolWarn {
+  color: var(--amber);
+  font-size: 10.5px;
+}
+
+.poolGroupCount {
+  color: var(--text-4);
+  font-size: 10.5px;
+}
+
+.poolModels {
+  display: flex;
+  flex-direction: column;
+  padding: 2px 12px;
+}
+
+.poolModelRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+}
+
+.poolModelRow:last-child { border-bottom: 0; }
+
+.poolModelStar {
+  width: 16px;
+  flex: none;
+  color: var(--text-4);
+  font-size: 14px;
+  line-height: 1;
+}
+
+.poolModelRow b {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+  font-weight: 500;
+}
+
+.poolTags {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+}
+
+.tagText,
+.tagDefault {
+  padding: 0 6px;
+  border-radius: 4px;
+  font-size: 10px;
+  line-height: 17px;
+  white-space: nowrap;
+}
+
+.tagText {
+  border: 1px solid var(--line);
+  color: var(--text-3);
+}
+
+.tagDefault {
+  background: var(--green-soft);
+  color: var(--green);
+  font-weight: 600;
+}
+
+.envNote {
+  margin: 0;
+  color: var(--text-4);
+  font-size: 11px;
+}
+
+.providerSection {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.sectionHeader {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.sectionHeader h2 {
+  margin: 0;
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.sectionHeader p {
+  margin: 4px 0 0;
+  color: var(--text-3);
+  font-size: 11.5px;
+}
+
+.sectionActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.sectionActions .search {
+  width: 220px;
+  flex: 0 1 220px;
+}
+
+.providerGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 12px;
+}
+
+.providerCard {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--shadow-1);
+  cursor: pointer;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease, transform 0.14s ease;
+}
+
+.providerCard:hover {
+  border-color: var(--primary-border);
+  box-shadow: var(--shadow-2);
+  transform: translateY(-1px);
+}
+
+.providerCardReady {
+  border-color: color-mix(in srgb, var(--primary) 30%, var(--line));
+  background: color-mix(in srgb, var(--primary-soft) 30%, var(--surface));
+}
+
+.providerCardHead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.providerLogo {
+  width: 34px;
+  height: 34px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9px;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.providerTitle {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.providerTitle b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+  font-size: 13.5px;
+  font-weight: 650;
+}
+
+.providerTitle span {
+  color: var(--text-3);
+  font-size: 10.5px;
+}
+
+.providerInfoList {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin: 0;
+}
+
+.providerInfoList > div {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 8px;
+  font-size: 11.5px;
+}
+
+.providerInfoList dt {
+  color: var(--text-4);
+  font-size: 10.5px;
+}
+
+.providerInfoList dd {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-2);
+}
+
+.providerInfoList .infoEmpty { color: var(--text-4); }
+
+.providerCardFoot {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: auto;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.iconActions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.iconBtn {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+}
+
+.iconBtn:hover:not(:disabled) {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.iconBtn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.iconDanger:hover:not(:disabled) {
+  background: var(--red-soft);
+  color: var(--red);
+}
+
+.envReadonly {
+  color: var(--text-4);
+  font-size: 10.5px;
+}
+
+.providerEmpty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 42px 20px;
+  border: 1px dashed var(--line-2);
+  border-radius: 12px;
+  background: var(--surface-2);
+  color: var(--text-3);
+  text-align: center;
+}
+
+.providerEmptyIcon {
+  width: 48px;
+  height: 48px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 14px;
+  background: var(--surface-3);
+  color: var(--text-4);
+}
+
+.providerEmpty b {
+  color: var(--text-2);
+  font-size: 13px;
+}
+
+.providerEmpty p {
+  margin: 0;
+  font-size: 11.5px;
+}
+
+.drawerFooter {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.providerDrawerForm {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.requiredMark {
+  color: var(--red);
+  font-style: normal;
+}
+
+.secretInput {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.secretInput input {
+  width: 100%;
+  padding-right: 36px;
+}
+
+.secretToggle {
+  position: absolute;
+  right: 4px;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+}
+
+.secretToggle:hover {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.providerTestRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.drawerDivider {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-3);
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.drawerDivider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--line);
+}
+
+/* ---- Model family panels ---- */
+.familyPage {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.serviceSection {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.serviceCard {
+  cursor: default;
+}
+
+.serviceCardSelected {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px var(--primary-soft), var(--shadow-2);
+  background: color-mix(in srgb, var(--primary-soft) 32%, var(--surface));
+}
+
+.serviceDesc {
+  margin: 0;
+  color: var(--text-3);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+
+.currentTag {
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--green-soft);
+  color: var(--green);
+  font-size: 10px;
+  font-weight: 650;
+  line-height: 17px;
+  white-space: nowrap;
+}
+
+.addServiceCard {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 170px;
+  padding: 16px;
+  border: 1px dashed var(--line-2);
+  border-radius: 12px;
+  background: var(--surface-2);
+  color: var(--text-3);
+  cursor: pointer;
+  text-align: center;
+}
+
+.addServiceCard:hover {
+  border-color: var(--primary-border);
+  background: color-mix(in srgb, var(--primary-soft) 35%, var(--surface));
+  color: var(--primary);
+}
+
+.addServiceCard span {
+  font-size: 20px;
+  line-height: 1;
+}
+
+.addServiceCard b {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.addServiceCard small {
+  color: var(--text-4);
+  font-size: 11px;
+}
+
+.routeCard,
+.panelCard {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--shadow-1);
+}
+
+.routeHead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.routeHead h2 {
+  margin: 0;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.routeHead p {
+  margin: 4px 0 0;
+  color: var(--text-3);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+
+.routeGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.routeActions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.decisionOptions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.decisionOption {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface-2);
+  cursor: pointer;
+}
+
+.decisionOption:hover {
+  border-color: var(--primary-border);
+}
+
+.decisionOption input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  margin: 2px 0 0;
+  padding: 0;
+  min-height: 0;
+  accent-color: var(--primary);
+}
+
+.decisionOption > span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.decisionOption b {
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.decisionOption small {
+  color: var(--text-3);
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+
+.searchCurrent {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-2);
+}
+
+.searchCurrentIcon {
+  width: 28px;
+  height: 28px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.searchCurrent > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.searchCurrent b {
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.searchCurrent p {
+  margin: 0;
+  color: var(--text-3);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+@media (max-width: 900px) {
+  .routeGrid,
+  .decisionOptions {
+    grid-template-columns: 1fr;
+  }
+}
+
+.providerToolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.providerToolbar .search {
+  width: 280px;
+  flex: 0 1 280px;
+}
+
+.presetCard {
+  border-style: dashed;
+  background: var(--surface-2);
+  box-shadow: none;
+}
+
+.presetCard:hover {
+  border-style: solid;
+  background: var(--surface);
+}
+
+.presetConfigureBtn {
+  padding: 4px 9px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--primary);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.presetConfigureBtn:hover {
+  background: var(--primary-soft);
+}
+
+/* Model pool capabilities, model config drawer and provider enable switch */
+.poolModelRow {
+  gap: 10px;
+}
+
+.poolModelRow b {
+  flex: 0 1 auto;
+}
+
+.poolTags {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.tag {
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 17px;
+  white-space: nowrap;
+}
+
+.tag_reasoning {
+  background: color-mix(in srgb, #8b5cf6 13%, var(--surface));
+  border-color: color-mix(in srgb, #8b5cf6 28%, var(--line));
+  color: #7c3aed;
+}
+
+.tag_text {
+  background: var(--green-soft);
+  border-color: var(--green-border);
+  color: var(--green);
+}
+
+.tag_vision {
+  background: var(--primary-soft);
+  border-color: var(--primary-border);
+  color: var(--primary);
+}
+
+.tag_context {
+  background: var(--surface-3);
+  color: var(--text-2);
+}
+
+.tag_effort {
+  background: color-mix(in srgb, var(--primary) 9%, var(--surface));
+  border-color: var(--primary-border);
+  color: var(--primary);
+}
+
+.poolModelActions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+  margin-left: 2px;
+}
+
+.providerCardOff {
+  background: var(--surface-2);
+  border-style: dashed;
+  box-shadow: none;
+}
+
+.providerCardOff .providerLogo,
+.providerCardOff .providerTitle,
+.providerCardOff .providerInfoList {
+  opacity: 0.62;
+}
+
+.modelTagPreview {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface-2);
+}
+
+.previewLabel {
+  flex: none;
+  color: var(--text-3);
+  font-size: 11px;
+}
+
+.modelTagPreview .poolTags {
+  margin-left: 0;
+  justify-content: flex-start;
+}
+
+.modelSwitchRow {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface-2);
+}
+
+.modelSwitchRow b {
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.modelSwitchRow .hint {
+  margin: 2px 0 0;
+}
+
+.capOptions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.capOption {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-2);
+  cursor: pointer;
+}
+
+.capOption:hover {
+  border-color: var(--primary-border);
+}
+
+.capOptionOn {
+  border-color: var(--primary-border);
+  background: color-mix(in srgb, var(--primary-soft) 40%, var(--surface));
+}
+
+.capOptionLocked {
+  cursor: default;
+}
+
+.capOption input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  margin: 1px 0 0;
+  padding: 0;
+  min-height: 0;
+  accent-color: var(--primary);
+}
+
+.capOption > span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.capOption b {
+  color: var(--text);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.capOption small {
+  color: var(--text-3);
+  font-size: 10px;
+  line-height: 1.45;
+}
+
+/* Provider drawer: compatibility actions and managed model list */
+.apiKeyLink {
+  color: var(--primary);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.apiKeyLink:hover {
+  text-decoration: underline;
+}
+
+.providerCompatSection {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-2);
+}
+
+.providerCompatHead {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--primary);
+  font-size: 12.5px;
+  font-weight: 650;
+}
+
+.compatChevron {
+  display: inline-flex;
+  align-items: center;
+  font-size: 14px;
+  line-height: 1;
+}
+
+.providerCompatSection .hint {
+  margin: 0;
+}
+
+.providerModelsBlock {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.providerModelsBlock .search {
+  flex: 1 1 auto;
+  width: 100%;
+  max-width: none;
+}
+
+.providerModelsEmpty {
+  padding: 20px 12px;
+  border: 1px dashed var(--line);
+  border-radius: 9px;
+  background: var(--surface-2);
+  color: var(--text-3);
+  font-size: 11.5px;
+  text-align: center;
+}
+
+.providerModelList {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.providerModelRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.providerModelRow:last-child {
+  border-bottom: 0;
+}
+
+.providerModelMain {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+.providerModelInfo {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.providerModelInfo b {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.providerModelInfo .poolTags {
+  margin-left: 0;
+  justify-content: flex-start;
+}
+
+.providerModelActions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+  margin-left: auto;
+}
+
+.inlineModelEditor {
+  flex: 1 0 100%;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 4px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+
+.inlineModelGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.inlineModelActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.addModelBtn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  padding: 9px 12px;
+  border: 1px dashed var(--line-2);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.addModelBtn:hover {
+  border-color: var(--primary-border);
+  background: color-mix(in srgb, var(--primary-soft) 35%, var(--surface));
+  color: var(--primary);
+}
+
+.addModelRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.addModelRow input {
+  flex: 1 1 200px;
+  min-width: 0;
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface);
+  font-size: 12px;
+}
+
+.revokeBtn {
+  color: var(--red);
+  border-color: var(--red-border);
+}
+
+.revokeBtn:hover:not(:disabled) {
+  background: var(--red-soft);
+}
+
+@media (max-width: 600px) {
+  .inlineModelGrid {
+    grid-template-columns: 1fr;
+  }
+}

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
-import { Button, Dialog, Drawer, ErrorState, Loading, StatusTag, Switch } from "@/components/ui";
+import { Button, Dialog, Drawer, ErrorState, Loading, StatusTag, Switch, useToastFeedback } from "@/components/ui";
 import { PageShell } from "@/layouts/PageShell";
 import type { ChannelRouteInput, ChannelRow } from "@/lib/api/wire";
 import { useCan } from "@/lib/auth/permissions";
@@ -68,8 +68,7 @@ export function ChannelsPage() {
   const [createOpen, setCreateOpen] = useState(false);
   const [editing, setEditing] = useState<ChannelRow | null>(null);
   const [deleting, setDeleting] = useState<ChannelRow | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const { setNotice, setError } = useToastFeedback();
 
   const items = channelsQuery.data?.items ?? [];
 
@@ -133,9 +132,6 @@ export function ChannelsPage() {
       }
     >
       <div className={styles.page}>
-        {notice ? <button type="button" className={styles.notice} onClick={() => setNotice(null)}>{notice}</button> : null}
-        {error ? <button type="button" className={styles.error} onClick={() => setError(null)}>{error}</button> : null}
-
         <div className={styles.count}>
           当前支持 <b>4</b> 个通道，已配置 <b>{items.length}</b> 个
         </div>
@@ -201,7 +197,14 @@ export function ChannelsPage() {
                     disabled={!canManage(row)}
                     onClick={() => updateChannel.mutate(
                       { channelId: row.channelId, status: row.status === "active" ? "disabled" : "active" },
-                      { onError: (err) => setError(err instanceof Error ? err.message : "状态更新失败") },
+                      {
+                        onSuccess: () => setNotice(
+                          row.status === "active"
+                            ? `已停用「${row.displayName}」`
+                            : `已启用「${row.displayName}」`,
+                        ),
+                        onError: (err) => setError(err instanceof Error ? err.message : "状态更新失败"),
+                      },
                     )}
                   >
                     {row.status === "active" ? "停用" : "启用"}
@@ -534,7 +537,10 @@ function ChannelDrawer({
                       !item.agentId
                       || (item.matchType !== "default" && !(item.pattern ?? "").trim())
                     ))}
-                    onClick={() => saveRoutes.mutate(routesDraft)}
+                    onClick={() => saveRoutes.mutate(routesDraft, {
+                      onSuccess: () => onNotice("路由规则已保存"),
+                      onError: (err) => onError(err instanceof Error ? err.message : "保存路由失败"),
+                    })}
                   >
                     保存路由
                   </Button>

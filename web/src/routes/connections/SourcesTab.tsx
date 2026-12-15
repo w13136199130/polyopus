@@ -5,7 +5,7 @@
  */
 
 import { useState } from "react";
-import { Button, Dialog, Drawer, Empty, ErrorState, Loading } from "@/components/ui";
+import { Button, Dialog, Drawer, Empty, ErrorState, Loading, useToastFeedback } from "@/components/ui";
 import { useCan } from "@/lib/auth/permissions";
 import { useSession } from "@/lib/auth/session";
 import { GroupGrantPicker } from "@/features/grants/GroupGrantPicker";
@@ -89,8 +89,7 @@ export function SourcesTab({ mode = "all" }: { mode?: "all" | "sources" }) {
   const [generateSecret, setGenerateSecret] = useState(false);
   const [replyStyle, setReplyStyle] = useState<"structured" | "full">("structured");
   const [secretNotice, setSecretNotice] = useState<{ name: string; secret: string } | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const { setNotice, setError } = useToastFeedback();
   const [pendingDelete, setPendingDelete] = useState<PendingDelete>(null);
   const [shareTarget, setShareTarget] = useState<
     { kind: "source" | "cron_job"; id: string; name: string } | null
@@ -179,11 +178,11 @@ export function SourcesTab({ mode = "all" }: { mode?: "all" | "sources" }) {
     resetError();
     try {
       const result = await testReply.mutateAsync(source.sourceId);
-      setNotice(
-        result.delivered
-          ? `回调成功（HTTP ${result.statusCode ?? 200}）`
-          : `回调失败：${result.error ?? `HTTP ${result.statusCode ?? "?"}`}`,
-      );
+      if (result.delivered) {
+        setNotice(`回调成功（HTTP ${result.statusCode ?? 200}）`);
+      } else {
+        setError(`回调失败：${result.error ?? `HTTP ${result.statusCode ?? "?"}`}`);
+      }
     } catch (err) {
       setError(messageOf(err));
     }
@@ -294,10 +293,12 @@ export function SourcesTab({ mode = "all" }: { mode?: "all" | "sources" }) {
     setPendingDelete(null);
     if (action.kind === "source") {
       deleteSource.mutate(action.id, {
+        onSuccess: () => setNotice(`已删除来源「${action.name}」`),
         onError: (err) => setError(messageOf(err)),
       });
     } else {
       deleteJob.mutate(action.id, {
+        onSuccess: () => setNotice(`已删除定时任务「${action.name}」`),
         onError: (err) => setError(messageOf(err)),
       });
     }
@@ -315,9 +316,6 @@ export function SourcesTab({ mode = "all" }: { mode?: "all" | "sources" }) {
             </Button>
           </div>
         ) : null}
-        {notice ? <div className={styles.notice}>{notice}</div> : null}
-        {error ? <div className={styles.error}>{error}</div> : null}
-
         {mode !== "sources" && canChannels ? (
         <section className={styles.panel} data-testid="channel-panel">
           <div className={styles.panelHead}>
@@ -551,7 +549,12 @@ export function SourcesTab({ mode = "all" }: { mode?: "all" | "sources" }) {
                       data-testid="source-toggle"
                       loading={toggleSource.isPending}
                       disabled={!canSourceWrite || !owner}
-                      onClick={() => toggleSource.mutate(source)}
+                      onClick={() => toggleSource.mutate(source, {
+                        onSuccess: () => setNotice(
+                          source.status === "active" ? "来源已暂停" : "来源已恢复",
+                        ),
+                        onError: (err) => setError(messageOf(err)),
+                      })}
                     >
                       {source.status === "active" ? "暂停" : "恢复"}
                     </Button>
@@ -679,7 +682,12 @@ export function SourcesTab({ mode = "all" }: { mode?: "all" | "sources" }) {
                       data-testid="cron-toggle"
                       loading={toggleJob.isPending}
                       disabled={!canCronWrite || !owner}
-                      onClick={() => toggleJob.mutate(job)}
+                      onClick={() => toggleJob.mutate(job, {
+                        onSuccess: () => setNotice(
+                          job.enabled ? "定时任务已暂停" : "定时任务已启用",
+                        ),
+                        onError: (err) => setError(messageOf(err)),
+                      })}
                     >
                       {job.enabled ? "暂停" : "启用"}
                     </Button>

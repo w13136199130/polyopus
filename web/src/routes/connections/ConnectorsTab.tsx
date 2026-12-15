@@ -6,7 +6,7 @@
 
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router";
-import { Button, Dialog, ErrorState, Loading, Tabs } from "@/components/ui";
+import { Button, Dialog, ErrorState, Loading, Tabs, useToastFeedback } from "@/components/ui";
 import { useCan } from "@/lib/auth/permissions";
 import { useSession } from "@/lib/auth/session";
 import paths from "@/layouts/icons";
@@ -206,8 +206,7 @@ export function ConnectorsTab({
     kind: string;
     transport?: "http" | "stdio";
   } | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const { setNotice, setError } = useToastFeedback();
 
   // Header "添加自定义 MCP" lives on the page shell; a pending request opens
   // the drawer even when this tab just mounted, then clears itself.
@@ -217,7 +216,7 @@ export function ConnectorsTab({
     setError(null);
     setDrawer({ instance: null, kind: "mcp", transport: "http" });
     onMcpOpened();
-  }, [openMcpRequest, onMcpOpened]);
+  }, [openMcpRequest, onMcpOpened, setNotice, setError]);
 
   const catalog = catalogQuery.data?.items ?? [];
   const instances = instancesQuery.data?.items ?? [];
@@ -461,17 +460,6 @@ export function ConnectorsTab({
 
   return (
     <div className={styles.page}>
-      {notice ? (
-        <button type="button" className={styles.notice} onClick={() => setNotice(null)}>
-          {notice}
-        </button>
-      ) : null}
-      {error ? (
-        <button type="button" className={styles.error} onClick={() => setError(null)}>
-          {error}
-        </button>
-      ) : null}
-
       <Tabs
         ariaLabel="连接器视图"
         variant="segmented"

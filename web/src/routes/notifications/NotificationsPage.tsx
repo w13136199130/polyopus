@@ -7,7 +7,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
-import { Button, Empty, ErrorState, Loading, Tabs } from "@/components/ui";
+import { Button, Empty, ErrorState, Loading, Tabs, useToast } from "@/components/ui";
 import { PageShell } from "@/layouts/PageShell";
 import type { NotificationRow } from "@/lib/api/wire";
 import { pendingInbox, useAttentions } from "@/lib/api/hooks";
@@ -64,7 +64,7 @@ export function NotificationsPage() {
     setParams(query, { replace: true });
   };
   const [permission, setPermission] = useState<Permission>(permissionNow);
-  const [notice, setNotice] = useState<string | null>(null);
+  const toast = useToast();
 
   useEffect(() => setPermission(permissionNow()), []);
 
@@ -86,10 +86,13 @@ export function NotificationsPage() {
       const result = await Notification.requestPermission();
       setPermission(result as Permission);
       if (result === "granted") {
-        setNotice("已授权；系统推送通道随 v1.1 接入，站内通知不受影响。");
+        toast.info("已授权；系统推送通道随 v1.1 接入，站内通知不受影响。");
+      } else if (result === "denied") {
+        toast.warning("系统通知权限未开启，已降级为站内通知");
       }
     } catch {
       setPermission("denied");
+      toast.error("开启系统通知失败");
     }
   }
 
@@ -136,7 +139,10 @@ export function NotificationsPage() {
           data-testid="notifications-read-all"
           disabled={unreadCount === 0 || markAll.isPending}
           loading={markAll.isPending}
-          onClick={() => markAll.mutate()}
+          onClick={() => markAll.mutate(undefined, {
+            onSuccess: () => toast.success("已全部标为已读"),
+            onError: (err) => toast.error(err instanceof Error ? err.message : "操作失败"),
+          })}
         >
           全部已读
         </Button>
@@ -154,11 +160,6 @@ export function NotificationsPage() {
       }
     >
       <div className={styles.page}>
-        {notice ? (
-          <button type="button" className={styles.notice} onClick={() => setNotice(null)}>
-            {notice}
-          </button>
-        ) : null}
         {banner()}
 
         <div className={styles.inboxBar} data-testid="notifications-inbox">
@@ -220,7 +221,11 @@ export function NotificationsPage() {
                       size="sm"
                       variant="ghost"
                       data-testid="notification-mark-read"
-                      onClick={() => markRead.mutate(row.notificationId)}
+                      onClick={() => markRead.mutate(row.notificationId, {
+                        onSuccess: () => toast.success("已标为已读"),
+                        onError: (err) =>
+                          toast.error(err instanceof Error ? err.message : "操作失败"),
+                      })}
                     >
                       标为已读
                     </Button>

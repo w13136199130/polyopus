@@ -82,6 +82,8 @@ class OpenAICompatProvider:
         }
         if req.response_format == "json_object":
             payload["response_format"] = {"type": "json_object"}
+        if req.reasoning is not None:
+            payload["reasoning_effort"] = req.reasoning.effort
         if req.tools:
             # OpenAI wire names only allow [a-zA-Z0-9_-]; internal names use dots
             payload["tools"] = [

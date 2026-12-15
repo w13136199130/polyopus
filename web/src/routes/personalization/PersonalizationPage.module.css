@@ -566,6 +566,87 @@
 
 .personalizationExpertBar {
   margin-bottom: 12px;
+  flex-wrap: nowrap;
+  min-width: 0;
+  padding: 7px 10px;
+}
+
+.personalizationExpertBar > .skillsExpertLabel,
+.personalizationExpertBar > .skillsExpertChip,
+.personalizationExpertBar > button {
+  flex: none;
+}
+
+.expertRail {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.expertRailScroller {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  white-space: nowrap;
+  scrollbar-width: none;
+  padding: 2px 1px;
+  scroll-behavior: smooth;
+}
+
+.expertRailScroller::-webkit-scrollbar { display: none; }
+
+.expertRailScroller .skillsExpertChip {
+  flex: none;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.expertRailArrow {
+  width: 26px;
+  height: 26px;
+  flex: none;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-3);
+  cursor: pointer;
+}
+
+.expertRailArrow:hover {
+  border-color: var(--primary-border);
+  color: var(--primary);
+}
+
+.expertRailArrow svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.expertAddChip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  text-decoration: none;
+  font-size: 15px;
 }
 
 .skillsExpertLabel {

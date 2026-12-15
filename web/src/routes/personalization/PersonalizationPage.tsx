@@ -1,6 +1,6 @@
 /** 个性化：页头右上角模块切换 + 对应面板（对齐 Octop 交互）。 */
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { Button } from "@/components/ui";
 import { useAgents } from "@/features/agents/api";
@@ -53,6 +53,8 @@ const TITLES: Record<Tab, string> = {
 export function PersonalizationPage() {
   const [params, setParams] = useSearchParams();
   const [configOpen, setConfigOpen] = useState(false);
+  const expertRailRef = useRef<HTMLDivElement | null>(null);
+  const [railOverflow, setRailOverflow] = useState({ left: false, right: false });
   const canChannels = useCan("channel:read");
   const { user } = useSession();
   const modules = MODULES.filter(([key]) => key !== "channels" || canChannels);
@@ -67,6 +69,52 @@ export function PersonalizationPage() {
   const tabParam = params.get("tab");
   const valid = modules.some(([key]) => key === tabParam) || tabParam === "files";
   const tab: Tab = valid ? (tabParam as Tab) : "skills";
+  const agentIds = agents.map((agent) => agent.agentId).join("|");
+
+  function syncRailEdges() {
+    const rail = expertRailRef.current;
+    if (!rail) {
+      setRailOverflow({ left: false, right: false });
+      return;
+    }
+    const left = rail.scrollLeft > 1;
+    const right = rail.scrollLeft + rail.clientWidth < rail.scrollWidth - 1;
+    setRailOverflow((current) => (
+      current.left === left && current.right === right
+        ? current
+        : { left, right }
+    ));
+  }
+
+  function scrollRail(direction: -1 | 1) {
+    const rail = expertRailRef.current;
+    if (!rail) return;
+    const amount = Math.max(220, Math.round(rail.clientWidth * 0.7));
+    if (typeof rail.scrollBy === "function") {
+      rail.scrollBy({ left: direction * amount, behavior: "smooth" });
+    } else {
+      rail.scrollLeft += direction * amount;
+      syncRailEdges();
+    }
+  }
+
+  useEffect(() => {
+    syncRailEdges();
+    const rail = expertRailRef.current;
+    if (!rail || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(syncRailEdges);
+    observer.observe(rail);
+    return () => observer.disconnect();
+  }, [agentIds]);
+
+  useEffect(() => {
+    const rail = expertRailRef.current;
+    const active = rail?.querySelector<HTMLElement>("[data-active='true']");
+    if (active && typeof active.scrollIntoView === "function") {
+      active.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+    syncRailEdges();
+  }, [selectedAgent?.agentId, tab, agentIds]);
 
   function go(next: Tab) {
     const query = new URLSearchParams(params);
@@ -119,26 +167,63 @@ export function PersonalizationPage() {
             ) : agents.length === 0 ? (
               <span className={styles.miniMeta}>暂无专家，先创建并发布一个专家</span>
             ) : (
-              agents.map((agent) => (
-                <button
-                  key={agent.agentId}
-                  type="button"
-                  className={`${styles.skillsExpertChip} ${
-                    agent.agentId === selectedAgent?.agentId
-                      ? styles.skillsExpertChipOn
-                      : ""
-                  }`}
-                  data-testid={`personalization-expert-${agent.agentId}`}
-                  onClick={() => selectExpert(agent.agentId)}
+              <div className={styles.expertRail}>
+                {railOverflow.left ? (
+                  <button
+                    type="button"
+                    className={styles.expertRailArrow}
+                    aria-label="向左滚动专家"
+                    data-testid="expert-scroll-left"
+                    onClick={() => scrollRail(-1)}
+                  >
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="m15 6-6 6 6 6" />
+                    </svg>
+                  </button>
+                ) : null}
+                <div
+                  ref={expertRailRef}
+                  className={styles.expertRailScroller}
+                  data-testid="personalization-expert-rail"
+                  onScroll={syncRailEdges}
                 >
-                  {agent.name}
-                  {agent.status !== "published" ? " · 草稿" : ""}
-                </button>
-              ))
+                  {agents.map((agent) => (
+                    <button
+                      key={agent.agentId}
+                      type="button"
+                      className={`${styles.skillsExpertChip} ${
+                        agent.agentId === selectedAgent?.agentId
+                          ? styles.skillsExpertChipOn
+                          : ""
+                      }`}
+                      data-testid={`personalization-expert-${agent.agentId}`}
+                      data-active={agent.agentId === selectedAgent?.agentId}
+                      title={agent.name}
+                      onClick={() => selectExpert(agent.agentId)}
+                    >
+                      {agent.name}
+                      {agent.status !== "published" ? " · 草稿" : ""}
+                    </button>
+                  ))}
+                </div>
+                {railOverflow.right ? (
+                  <button
+                    type="button"
+                    className={styles.expertRailArrow}
+                    aria-label="向右滚动专家"
+                    data-testid="expert-scroll-right"
+                    onClick={() => scrollRail(1)}
+                  >
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="m9 6 6 6-6 6" />
+                    </svg>
+                  </button>
+                ) : null}
+              </div>
             )}
             <Link
               to="/agents?new=1"
-              className={styles.skillsExpertChip}
+              className={`${styles.skillsExpertChip} ${styles.expertAddChip}`}
               title="新建专家"
               aria-label="新建专家"
             >

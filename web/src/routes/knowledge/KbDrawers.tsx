@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Button, Drawer, Switch } from "@/components/ui";
+import { Button, Drawer, Switch, useToast } from "@/components/ui";
 import { GroupGrantPicker } from "@/features/grants/GroupGrantPicker";
 import type { KnowledgeBaseRow } from "@/lib/api/wire";
 import styles from "./KbDrawers.module.css";
@@ -21,25 +21,23 @@ export function CreateKbDrawer({
   pending: boolean;
   onCreate: (body: { name: string; description?: string }) => Promise<void>;
 }) {
+  const toast = useToast();
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
-  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) return;
     setName("");
     setDescription("");
-    setError(null);
   }, [open]);
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
-    setError(null);
     try {
       await onCreate({ name: name.trim(), description: description.trim() || undefined });
       onOpenChange(false);
     } catch (err) {
-      setError(messageOf(err));
+      toast.error(messageOf(err));
     }
   }
 
@@ -65,7 +63,6 @@ export function CreateKbDrawer({
       }
     >
       <form id="kb-create-form" className={styles.form} onSubmit={(event) => void submit(event)}>
-        {error ? <div className={styles.error}>{error}</div> : null}
         <label className={styles.field}>
           <span>名称 *</span>
           <input
@@ -105,21 +102,19 @@ export function EditKbDrawer({
   pending: boolean;
   onSave: (input: { kbId: string; name: string; description?: string }) => Promise<void>;
 }) {
+  const toast = useToast();
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
-  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!kb) return;
     setName(kb.name);
     setDescription(kb.description ?? "");
-    setError(null);
   }, [kb]);
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     if (!kb) return;
-    setError(null);
     try {
       await onSave({
         kbId: kb.kbId,
@@ -128,7 +123,7 @@ export function EditKbDrawer({
       });
       onClose();
     } catch (err) {
-      setError(messageOf(err));
+      toast.error(messageOf(err));
     }
   }
 
@@ -154,7 +149,6 @@ export function EditKbDrawer({
       }
     >
       <form id="kb-edit-form" className={styles.form} onSubmit={(event) => void submit(event)}>
-        {error ? <div className={styles.error}>{error}</div> : null}
         <div className={styles.iconRow} aria-hidden="true">
           <span className={`${styles.iconOption} ${styles.iconOn}`}>▤</span>
           <span className={styles.iconOption}>◫</span>

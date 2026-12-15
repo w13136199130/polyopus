@@ -309,7 +309,6 @@ export function AdminRolesPanel({
                           {roleLabel(role.name)}
                           {role.builtin ? <span className={styles.badge}>内置</span> : null}
                         </span>
-                        <small>{role.name}</small>
                       </span>
                     </div>
                   </td>
@@ -366,7 +365,6 @@ export function AdminRolesPanel({
                 <RoleAvatar name={roleLabel(role.name)} />
                 <span className={styles.roleCardName}>
                   <b>{roleLabel(role.name)}</b>
-                  <small>{role.name}</small>
                 </span>
                 {role.builtin ? <span className={styles.badge}>内置</span> : null}
               </div>
@@ -431,14 +429,6 @@ export function AdminRolesPanel({
         }
       >
         <div className={styles.drawerForm}>
-          <label className={styles.field}>
-            <span>角色 ID</span>
-            <input
-              data-testid="admin-role-id"
-              value={editing ? editing.id : "保存后自动生成"}
-              readOnly
-            />
-          </label>
           <label className={styles.field}>
             <span>角色名称</span>
             <input
@@ -583,19 +573,35 @@ export function AdminRolesPanel({
             </label>
             <div className={styles.field}>
               <span>可用后端类型</span>
-              <div className={styles.tokenField}>
-                {(["local", "s3"] as const).map((kind) => (
-                  <label key={kind}>
-                    <input
-                      type="checkbox"
-                      data-testid={`admin-role-backend-${kind}`}
-                      checked={form.allowedBackendTypes.includes(kind)}
-                      disabled={policyLocked}
-                      onChange={(event) => toggleBackend(kind, event.target.checked)}
-                    />
-                    {kind === "local" ? "本地目录" : "S3 兼容存储"}
-                  </label>
-                ))}
+              <div className={styles.backendOptions} data-testid="admin-role-backends">
+                {([
+                  ["local", "本地目录", "专家工作区保存在服务器本机目录"],
+                  ["s3", "S3 兼容存储", "专家工作区保存在对象存储"],
+                ] as const).map(([kind, label, description]) => {
+                  const checked = form.allowedBackendTypes.includes(kind);
+                  return (
+                    <label
+                      key={kind}
+                      className={`${styles.backendOption} ${
+                        checked ? styles.backendOptionOn : ""
+                      }`}
+                      data-testid={`admin-role-backend-option-${kind}`}
+                    >
+                      <input
+                        type="checkbox"
+                        data-testid={`admin-role-backend-${kind}`}
+                        checked={checked}
+                        disabled={policyLocked}
+                        onChange={(event) =>
+                          toggleBackend(kind, event.target.checked)}
+                      />
+                      <span>
+                        <b>{label}</b>
+                        <small>{description}</small>
+                      </span>
+                    </label>
+                  );
+                })}
               </div>
               <p className={styles.hint}>全部不勾选表示不限制；限制后创建专家必须选择允许的后端。</p>
             </div>

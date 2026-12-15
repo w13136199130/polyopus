@@ -257,7 +257,7 @@ export function SkillsPanel({
     }));
   }
 
-  function toggleSkill(skillId: string, enabled: boolean, builtin: boolean) {
+  function toggleSkill(skillId: string, enabled: boolean, builtin: boolean, name?: string) {
     setNotice(null);
     if (manageBindings) {
       if (draftBindingsMode) {
@@ -289,7 +289,7 @@ export function SkillsPanel({
         )),
         {
           onSuccess: () => setNotice({
-            message: `${enabled ? "已启用" : "已停用"}${builtin ? "内置技能" : "技能"}`,
+            message: `${enabled ? "已启用" : "已停用"}${builtin ? "内置技能" : "技能"}${name ? `「${name}」` : ""}`,
             tone: enabled ? "success" : "warning",
           }),
           onError: (cause) => setNotice({
@@ -302,7 +302,7 @@ export function SkillsPanel({
     }
     setEnabled.mutate({ skillId, enabled }, {
       onSuccess: () => setNotice({
-        message: `${enabled ? "已启用" : "已停用"}${builtin ? "内置技能" : "技能"}`,
+        message: `${enabled ? "已启用" : "已停用"}${builtin ? "内置技能" : "技能"}${name ? `「${name}」` : ""}`,
         tone: enabled ? "success" : "warning",
       }),
       onError: (cause) => setNotice({
@@ -543,7 +543,7 @@ export function SkillsPanel({
             size="sm"
             variant={skill.enabled === false ? "primary" : "outline"}
             data-testid={`${builtin ? "builtin" : "installed"}-table-toggle-${skill.skillId}`}
-            onClick={() => toggleSkill(skill.skillId, skill.enabled === false, builtin)}
+            onClick={() => toggleSkill(skill.skillId, skill.enabled === false, builtin, skill.name)}
           >
             {skill.enabled === false ? "启用" : "停用"}
           </Button>
@@ -780,7 +780,7 @@ export function SkillsPanel({
                     setViewingId(skill.skillId);
                     setViewTab("preview");
                   }}
-                  onToggle={(enabled) => toggleSkill(skill.skillId, enabled, false)}
+                  onToggle={(enabled) => toggleSkill(skill.skillId, enabled, false, skill.name)}
                   onDelete={() => setUninstallTarget(skill)}
                 />
               ))}
@@ -837,7 +837,7 @@ export function SkillsPanel({
                     setViewingId(skill.skillId);
                     setViewTab("preview");
                   }}
-                  onToggle={(enabled) => toggleSkill(skill.skillId, enabled, true)}
+                  onToggle={(enabled) => toggleSkill(skill.skillId, enabled, true, skill.name)}
                 />
               ))}
             </div>
@@ -1016,6 +1016,7 @@ export function SkillsPanel({
                         toggleSkill(
                           detailQuery.data!.skillId, next,
                           Boolean(detailQuery.data!.builtin),
+                          detailQuery.data!.name,
                         )}
                     />
                   </span>

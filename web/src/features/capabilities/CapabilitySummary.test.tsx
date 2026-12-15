@@ -68,9 +68,9 @@ describe("CapabilitySummary", () => {
     render(<CapabilitySummary agent={agent} />);
     expect(screen.getByTestId("capability-summary")).toBeInTheDocument();
     expect(screen.getByTestId("capability-model")).toHaveTextContent("本会话");
-    expect(screen.getByTestId("capability-tools")).toHaveTextContent("专家");
+    expect(screen.getByTestId("capability-tools")).toHaveAttribute("title", "工具：专家");
     expect(screen.getByTestId("capability-connectors")).toHaveTextContent("目录");
-    expect(screen.getByText("2 项本会话覆盖")).toBeInTheDocument();
+    expect(screen.getByText("2 项会话覆盖")).toBeInTheDocument();
   });
 
   it("opens the explain dialog for one capability", async () => {

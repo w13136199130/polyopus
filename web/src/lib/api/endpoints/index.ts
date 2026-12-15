@@ -58,14 +58,21 @@ import type {
   MemoryTopic,
   MemoryTopicListResponse,
   EmotionEntry,
+  ModelFamilySettings,
   ModelListResponse,
+  ModelProbeResult,
+  ModelServiceRow,
+  ModelServicesResponse,
   NotificationListResponse,
   ProactiveEvent,
   ProactiveSettings,
   NotificationRow,
   PluginRow,
   PostTurnResponse,
+  ProviderFetchModelsResult,
   ProviderListResponse,
+  ProviderModelRow,
+  ProviderProbeResult,
   ProviderRow,
   SecurityRule,
   SecuritySnapshot,
@@ -1275,6 +1282,55 @@ export const models = {
   list: op("GET", "/models", () => apiFetch<ModelListResponse>("/models")),
 };
 
+export const modelServices = {
+  list: op("GET", "/admin/model-services/{family}", (family: string) =>
+    apiFetch<ModelServicesResponse>(
+      `/admin/model-services/${encodeURIComponent(family)}`,
+    )),
+  create: op("POST", "/admin/model-services/{family}", (
+    family: string,
+    body: {
+      name: string;
+      kind?: string;
+      baseUrl?: string;
+      apiKey?: string;
+      config?: Record<string, unknown>;
+    },
+  ) => apiFetch<{ family: string; item: ModelServiceRow }>(
+    `/admin/model-services/${encodeURIComponent(family)}`,
+    { method: "POST", body: JSON.stringify(body) },
+  )),
+  update: op("PATCH", "/admin/model-services/{service_id}", (
+    serviceId: string,
+    body: {
+      name?: string;
+      baseUrl?: string;
+      apiKey?: string;
+      config?: Record<string, unknown>;
+      enabled?: boolean;
+    },
+  ) => apiFetch<{ family: string; item: ModelServiceRow }>(
+    `/admin/model-services/${encodeURIComponent(serviceId)}`,
+    { method: "PATCH", body: JSON.stringify(body) },
+  )),
+  settings: op("PUT", "/admin/model-services/{family}/settings", (
+    family: string,
+    body: {
+      enabled?: boolean;
+      defaultServiceId?: string | null;
+      config?: Record<string, unknown>;
+    },
+  ) => apiFetch<{ family: string; settings: ModelFamilySettings }>(
+    `/admin/model-services/${encodeURIComponent(family)}/settings`,
+    { method: "PUT", body: JSON.stringify(body) },
+  )),
+  remove: op("DELETE", "/admin/model-services/{service_id}", (serviceId: string) =>
+    apiFetch<{ serviceId: string; deleted: boolean }>(
+      `/admin/model-services/${encodeURIComponent(serviceId)}`,
+      { method: "DELETE" },
+    )),
+};
+
 /** Read-only workspace viewer behind the chat Dock (文件/工作区 tabs). */
 export const skills = {
   list: op("GET", "/skills", () => apiFetch<SkillList>("/skills")),
@@ -1477,15 +1533,34 @@ export const adminModels = {
     apiFetch<ProviderListResponse>("/admin/providers")),
   create: op("POST", "/admin/providers", (body: {
     name: string; baseUrl: string; apiKey: string; models: string[];
+    note?: string; defaultModel?: string | null;
   }) => apiFetch<ProviderRow>("/admin/providers", {
     method: "POST", body: JSON.stringify(body),
   })),
   update: op("PATCH", "/admin/providers/{provider_id}", (
     providerId: string,
-    body: { name?: string; baseUrl?: string; apiKey?: string; models?: string[] },
+    body: {
+      name?: string; baseUrl?: string; apiKey?: string; models?: string[];
+      enabled?: boolean;
+    },
   ) => apiFetch<ProviderRow>(`/admin/providers/${encodeURIComponent(providerId)}`, {
     method: "PATCH", body: JSON.stringify(body),
   })),
+  updateModel: op("PATCH", "/admin/providers/{provider_id}/models/{model_id}", (
+    providerId: string,
+    modelId: string,
+    body: { enabled?: boolean; caps?: Record<string, unknown> },
+  ) => apiFetch<ProviderModelRow>(
+    `/admin/providers/${encodeURIComponent(providerId)}/models/${encodeURIComponent(modelId)}`,
+    { method: "PATCH", body: JSON.stringify(body) },
+  )),
+  probeModel: op("POST", "/admin/providers/{provider_id}/models/{model_id}/probe", (
+    providerId: string,
+    modelId: string,
+  ) => apiFetch<ModelProbeResult>(
+    `/admin/providers/${encodeURIComponent(providerId)}/models/${encodeURIComponent(modelId)}/probe`,
+    { method: "POST" },
+  )),
   remove: op("DELETE", "/admin/providers/{provider_id}", (providerId: string) =>
     apiFetch<{ ok: boolean; providerId: string }>(
       `/admin/providers/${encodeURIComponent(providerId)}`, { method: "DELETE" },
@@ -1494,6 +1569,16 @@ export const adminModels = {
     apiFetch<ProviderRow & { ok: boolean; detail: string }>(
       `/admin/providers/${encodeURIComponent(providerId)}/probe`, { method: "POST" },
     )),
+  probeConfig: op("POST", "/admin/providers/probe", (body: {
+    providerId?: string; baseUrl?: string; apiKey?: string; model?: string;
+  }) => apiFetch<ProviderProbeResult>("/admin/providers/probe", {
+    method: "POST", body: JSON.stringify(body),
+  })),
+  fetchModels: op("POST", "/admin/providers/fetch-models", (body: {
+    providerId?: string; baseUrl?: string; apiKey?: string;
+  }) => apiFetch<ProviderFetchModelsResult>("/admin/providers/fetch-models", {
+    method: "POST", body: JSON.stringify(body),
+  })),
 };
 
 export const adminStorage = {
@@ -1775,7 +1860,7 @@ export const storageApi = {
 export const ENDPOINT_GROUPS = [
   auth, threads, attentions, sources, channels, cronJobs, tickets, usage,
   users, roles, groups, resourceGrants, invites, notifications, agents, teams,
-  tools, knowledge,
+  tools, knowledge, modelServices,
   connectors, plugins, settings, adminOps, models, workspace, memories, proactive,
   skills,
   skillMarket, expertMarket, subagentCatalog,

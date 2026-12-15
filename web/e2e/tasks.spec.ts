@@ -273,7 +273,7 @@ test("tasks: add budget from inline detail", async ({ page }) => {
   const dialog = page.getByRole("dialog", { name: "追加预算" });
   await dialog.getByTestId("budget-amount").fill("2");
   await dialog.getByTestId("budget-submit").click();
-  await expect(detail).toContainText("已追加预算 ¥2.00", { timeout: 15_000 });
+  await expect(page.getByTestId("toast")).toContainText("已追加预算 ¥2.00", { timeout: 15_000 });
   await expect(detail).toContainText("¥2.00", { timeout: 15_000 });
   await expect(detail).toContainText("追加预算");
   await expect(detail.getByTestId("budget-bar")).toBeVisible();

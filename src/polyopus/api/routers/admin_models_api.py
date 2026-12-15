@@ -25,6 +25,11 @@ class ProviderBody(BaseModel):
         validation_alias=AliasChoices("apiKey", "api_key"),
     )
     models: list[str] = Field(default_factory=list)
+    note: str = Field(default="", max_length=500)
+    default_model: str | None = Field(
+        default=None, max_length=200,
+        validation_alias=AliasChoices("defaultModel", "default_model"),
+    )
 
 
 class ProviderPatchBody(BaseModel):
@@ -39,6 +44,50 @@ class ProviderPatchBody(BaseModel):
     )
     models: list[str] | None = None
     status: str | None = None
+    enabled: bool | None = None
+    note: str | None = Field(default=None, max_length=500)
+    default_model: str | None = Field(
+        default=None, max_length=200,
+        validation_alias=AliasChoices("defaultModel", "default_model"),
+    )
+    clear_api_key: bool = Field(
+        default=False,
+        validation_alias=AliasChoices("clearApiKey", "clear_api_key"),
+    )
+
+
+class ProviderProbeBody(BaseModel):
+    provider_id: str | None = Field(
+        default=None, validation_alias=AliasChoices("providerId", "provider_id"),
+    )
+    base_url: str | None = Field(
+        default=None, max_length=500,
+        validation_alias=AliasChoices("baseUrl", "base_url"),
+    )
+    api_key: str | None = Field(
+        default=None, max_length=500,
+        validation_alias=AliasChoices("apiKey", "api_key"),
+    )
+    model: str | None = Field(default=None, max_length=200)
+
+
+class ProviderFetchModelsBody(BaseModel):
+    provider_id: str | None = Field(
+        default=None, validation_alias=AliasChoices("providerId", "provider_id"),
+    )
+    base_url: str | None = Field(
+        default=None, max_length=500,
+        validation_alias=AliasChoices("baseUrl", "base_url"),
+    )
+    api_key: str | None = Field(
+        default=None, max_length=500,
+        validation_alias=AliasChoices("apiKey", "api_key"),
+    )
+
+
+class ModelPatchBody(BaseModel):
+    enabled: bool | None = None
+    caps: dict[str, object] | None = None
 
 
 def _secret(request: Request) -> str:
@@ -78,6 +127,7 @@ def create_provider(
     return service.create_provider(
         conn, tenant_id=user.tenant_id, name=body.name,
         base_url=body.base_url, api_key=body.api_key, models=body.models,
+        note=body.note, default_model=body.default_model,
         secret_key=_secret(request),
     )
 
@@ -93,7 +143,49 @@ def update_provider(
     return service.update_provider(
         conn, tenant_id=user.tenant_id, provider_id=provider_id,
         name=body.name, base_url=body.base_url, api_key=body.api_key,
-        models=body.models, status=body.status, secret_key=_secret(request),
+        models=body.models, status=body.status, enabled=body.enabled,
+        note=body.note, default_model=body.default_model,
+        update_default_model="default_model" in body.model_fields_set,
+        clear_api_key=body.clear_api_key,
+        secret_key=_secret(request),
+    )
+
+
+@router.patch("/{provider_id}/models/{model_id}")
+def update_model(
+    provider_id: str,
+    model_id: str,
+    body: ModelPatchBody,
+    user: User = Depends(require_permission("admin:write")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    return service.update_model(
+        conn, tenant_id=user.tenant_id, provider_id=provider_id,
+        model_id=model_id, enabled=body.enabled, caps=body.caps,
+    )
+
+
+@router.post("/probe")
+def probe_config(
+    body: ProviderProbeBody,
+    user: User = Depends(require_permission("admin:write")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    return service.probe_config(
+        conn, tenant_id=user.tenant_id, provider_id=body.provider_id,
+        base_url=body.base_url, api_key=body.api_key, model=body.model,
+    )
+
+
+@router.post("/fetch-models")
+def fetch_models(
+    body: ProviderFetchModelsBody,
+    user: User = Depends(require_permission("admin:write")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    return service.fetch_models_config(
+        conn, tenant_id=user.tenant_id, provider_id=body.provider_id,
+        base_url=body.base_url, api_key=body.api_key,
     )
 
 
@@ -117,4 +209,16 @@ def probe_provider(
 ) -> dict[str, object]:
     return service.probe_provider(
         conn, tenant_id=user.tenant_id, provider_id=provider_id
+    )
+
+
+@router.post("/{provider_id}/models/{model_id}/probe")
+def probe_model(
+    provider_id: str,
+    model_id: str,
+    user: User = Depends(require_permission("admin:write")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    return service.probe_model(
+        conn, tenant_id=user.tenant_id, provider_id=provider_id, model_id=model_id
     )

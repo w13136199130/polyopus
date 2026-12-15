@@ -1856,11 +1856,19 @@ async def run_turn(
     tool_round = 0
     delegations = 0
     while True:
+        reasoning_cfg = None
+        if resolved.caps.supports_reasoning and resolved.caps.reasoning_effort in (
+            "low", "medium", "high",
+        ):
+            reasoning_cfg = gateway_types.ReasoningConfig(
+                effort=resolved.caps.reasoning_effort,
+            )
         request = gateway_types.ModelRequest(
             model=resolved.model,
             messages=tuple(messages),
             max_output_tokens=2048,
             tools=toolspecs,
+            reasoning=reasoning_cfg,
             tenant_id=tenant_id,
             trace_id=trace_id,
         )
