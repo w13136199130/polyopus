@@ -39,8 +39,8 @@ def test_recall_never_crosses_users(capability_world) -> None:
     assert b not in admin_ids
     assert b in member_ids
     assert a not in member_ids
-    assert shared in admin_ids
-    assert shared in member_ids
+    assert shared not in admin_ids
+    assert shared not in member_ids
 
 
 def test_duplicate_detection_is_owner_scoped(capability_world) -> None:

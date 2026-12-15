@@ -702,15 +702,30 @@ export interface GroupOptionRow {
   name: string;
 }
 
+export interface PrincipalUserRow {
+  userId: string;
+  username: string;
+  displayName: string;
+}
+
+export interface PrincipalOptionsResponse {
+  users: PrincipalUserRow[];
+  groups: GroupOptionRow[];
+}
+
 export interface ResourceGrantRow {
   grantId: string;
-  groupId: string;
-  groupName: string;
+  principalType: "user" | "group";
+  principalId: string;
+  principalName: string;
   permission: "view";
   createdAt: number;
+  groupId?: string;
+  groupName?: string;
 }
 
 export interface ResourceGrantListResponse {
+  visibility: "owner" | "groups" | "all";
   items: ResourceGrantRow[];
 }
 

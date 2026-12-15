@@ -324,7 +324,6 @@ test("agents: avatar, color and tagline save to the card", async ({ page }) => {
   await drawer.locator('[data-testid="agent-avatar-option"][data-avatar="🧠"]').click();
   await drawer.locator('[data-testid="agent-color-option"][data-color="#7c3aed"]').click();
   await drawer.getByTestId("agent-drawer-tagline").fill("一句话标签");
-  await drawer.getByTestId("agent-visibility-all").check();
   await drawer.getByTestId("agent-avatar-upload").setInputFiles({
     name: "avatar.png",
     mimeType: "image/png",

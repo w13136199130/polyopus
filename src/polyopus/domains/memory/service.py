@@ -461,7 +461,7 @@ def recall(
     )
     params: list[object] = [tenant_id, agent_id, _now()]
     if owner_id:
-        sql += " AND (owner_id = ? OR scope = 'expert')"
+        sql += " AND owner_id = ?"
         params.append(owner_id)
     scored: list[tuple[float, int, sqlite3.Row]] = []
     for row in conn.execute(sql, tuple(params)).fetchall():

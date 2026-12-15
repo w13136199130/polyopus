@@ -78,6 +78,7 @@ import type {
   GroupMemberRow,
   GroupOptionRow,
   GroupRow,
+  PrincipalOptionsResponse,
   ResourceGrantListResponse,
   KnowledgeBaseRow,
   KnowledgeDocRow,
@@ -602,6 +603,8 @@ export const groups = {
 };
 
 export const resourceGrants = {
+  principals: op("GET", "/resource-grants/principals", () =>
+    apiFetch<PrincipalOptionsResponse>("/resource-grants/principals")),
   list: op("GET", "/resource-grants", (
     resourceType: string, resourceKey: string,
   ) => {
@@ -611,10 +614,17 @@ export const resourceGrants = {
     );
   }),
   set: op("PUT", "/resource-grants", (
-    resourceType: string, resourceKey: string, groupIds: string[],
+    resourceType: string,
+    resourceKey: string,
+    groupIds: string[],
+    userIds: string[] = [],
+    visibility?: "owner" | "groups" | "all",
   ) => apiFetch<ResourceGrantListResponse>("/resource-grants", {
     method: "PUT",
-    body: JSON.stringify({ resourceType, resourceKey, groupIds }),
+    body: JSON.stringify({
+      resourceType, resourceKey, groupIds, userIds,
+      ...(visibility ? { visibility } : {}),
+    }),
   })),
 };
 

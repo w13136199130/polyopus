@@ -358,6 +358,36 @@ def resolve_capabilities(
         knowledge = expert_knowledge
         provenance["knowledge"] = "expert"
 
+    if user_id:
+        # Sharing an expert must not expose the owner's private data
+        # resources: each bound connector/KB is visible only if the viewer
+        # can already read it (owner, explicit share or grant).
+        from polyopus.domains.connectors import service as connector_service
+        from polyopus.domains.knowledge import service as knowledge_service
+
+        accessible_knowledge: list[str] = []
+        for kb_id in knowledge:
+            try:
+                knowledge_service.ensure_access(
+                    conn, kb_id, tenant_id=tenant_id, user_id=user_id,
+                )
+            except AppError:
+                continue
+            accessible_knowledge.append(kb_id)
+        knowledge = tuple(accessible_knowledge)
+
+        accessible_connectors: list[str] = []
+        for connector_id in connectors:
+            try:
+                connector_service.ensure_access(
+                    conn, tenant_id=tenant_id, instance_id=connector_id,
+                    user_id=user_id,
+                )
+            except AppError:
+                continue
+            accessible_connectors.append(connector_id)
+        connectors = tuple(accessible_connectors)
+
     if "subagentIds" in session:
         session_subagents: tuple[str, ...] | None = _strings(session.get("subagentIds"))
         provenance["subagents"] = "session"

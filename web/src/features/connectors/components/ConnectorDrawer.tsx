@@ -110,7 +110,6 @@ export function ConnectorDrawer({
   const [kind, setKind] = useState(initialKind);
   const [displayName, setDisplayName] = useState("");
   const [defaultOpen, setDefaultOpen] = useState(false);
-  const [shared, setShared] = useState(false);
   const [creds, setCreds] = useState<Record<string, string>>({});
   const [mcpMode, setMcpMode] = useState<"visual" | "json">("visual");
   const [servers, setServers] = useState<McpServer[]>([
@@ -127,7 +126,6 @@ export function ConnectorDrawer({
     setKind(kind);
     setDisplayName(instance?.displayName ?? "");
     setDefaultOpen(instance?.defaultOpen ?? false);
-    setShared(instance?.shared ?? false);
     setCreds({});
     setMcpMode("visual");
     // Existing credentials never come back from the API; start blank so an
@@ -230,7 +228,6 @@ export function ConnectorDrawer({
           instanceId: instance.instanceId,
           displayName: displayName.trim(),
           defaultOpen,
-          shared,
           ...(config ? { config } : {}),
         },
         {
@@ -249,7 +246,7 @@ export function ConnectorDrawer({
         displayName: displayName.trim(),
         config: config ?? {},
         defaultOpen,
-        shared,
+        shared: false,
       },
       {
         onSuccess: (created) => {
@@ -603,14 +600,6 @@ export function ConnectorDrawer({
                 onChange={(event) => setDefaultOpen(event.target.checked)}
               />
               对话默认选中
-            </label>
-            <label className={styles.check}>
-              <input
-                type="checkbox"
-                checked={shared}
-                onChange={(event) => setShared(event.target.checked)}
-              />
-              共享给其他成员（只读使用）
             </label>
           </div>
 

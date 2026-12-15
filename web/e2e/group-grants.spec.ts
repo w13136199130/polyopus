@@ -46,9 +46,11 @@ test("group grants share an expert read-only", async ({ page }) => {
   await card.getByTestId("agent-open").click();
   const drawer = page.getByRole("dialog", { name: /编辑专家/ });
   await expect(drawer).toBeVisible();
+  await drawer.getByTestId("group-grant-mode-groups").click();
   const grant = drawer.getByTestId(`group-grant-${groupId}`);
   await grant.check();
-  await expect(page.getByText("已共享给分组（只读）")).toBeVisible();
+  await drawer.getByTestId("group-grant-save").click();
+  await expect(page.getByText("已保存分组共享（只读）")).toBeVisible();
   await drawer.getByRole("button", { name: "关闭" }).click();
 
   await page.request.post("/api/v1/auth/logout");

@@ -1,5 +1,5 @@
 {
-  "count": 281,
+  "count": 282,
   "ops": [
     {
       "method": "DELETE",
@@ -440,6 +440,10 @@
     {
       "method": "GET",
       "path": "/api/v1/resource-grants"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/resource-grants/principals"
     },
     {
       "method": "GET",

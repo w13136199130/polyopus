@@ -2477,6 +2477,40 @@ def _thread_snapshot(
             logger, 30, "capability.snapshot.missing",
             thread_id=thread_id, version_id=snapshot.version_id,
         )
+    owner_row = conn.execute(
+        "SELECT owner_id FROM threads WHERE tenant_id = ? AND thread_id = ?",
+        (tenant_id, thread_id),
+    ).fetchone()
+    owner = str(owner_row["owner_id"] or "") if owner_row is not None else ""
+    if owner and owner != "system":
+        from polyopus.domains.connectors import service as connector_service
+        from polyopus.domains.knowledge import service as knowledge_service
+
+        if snapshot.knowledge is not None:
+            allowed_kb: set[str] = set()
+            for kb_id in snapshot.knowledge:
+                try:
+                    knowledge_service.ensure_access(
+                        conn, kb_id, tenant_id=tenant_id, user_id=owner,
+                    )
+                except AppError:
+                    continue
+                allowed_kb.add(kb_id)
+            snapshot = replace(snapshot, knowledge=frozenset(allowed_kb))
+        if snapshot.connectors is not None:
+            allowed_connectors: set[str] = set()
+            for connector_id in snapshot.connectors:
+                try:
+                    connector_service.ensure_access(
+                        conn, tenant_id=tenant_id, instance_id=connector_id,
+                        user_id=owner,
+                    )
+                except AppError:
+                    continue
+                allowed_connectors.add(connector_id)
+            snapshot = replace(
+                snapshot, connectors=frozenset(allowed_connectors),
+            )
     return snapshot
 
 

@@ -95,7 +95,6 @@ export function SkillsPage() {
   const [deletePackOpen, setDeletePackOpen] = useState(false);
   const [packName, setPackName] = useState("");
   const [packDescription, setPackDescription] = useState("");
-  const [packShared, setPackShared] = useState(false);
   const [formOpen, setFormOpen] = useState(false);
   const [editingSkill, setEditingSkill] = useState<Skill | null>(null);
   const [form, setForm] = useState<SkillForm>(EMPTY_SKILL);
@@ -214,7 +213,6 @@ export function SkillsPage() {
     if (!selected) return;
     setPackName(selected.name);
     setPackDescription(selected.description);
-    setPackShared(selected.shared);
   }, [selected]);
 
   const items = useMemo(() => skillsQuery.data?.items ?? [], [skillsQuery.data]);
@@ -353,7 +351,6 @@ export function SkillsPage() {
             onClick={() => {
               setPackName("");
               setPackDescription("");
-              setPackShared(false);
               setCreatePackOpen(true);
             }}
           >
@@ -403,7 +400,6 @@ export function SkillsPage() {
                               setPackMenu(null);
                               setPackName(pack.name);
                               setPackDescription(pack.description);
-                              setPackShared(pack.shared);
                               setEditPackOpen(true);
                             }}
                           >
@@ -687,7 +683,7 @@ export function SkillsPage() {
               loading={createPack.isPending}
               disabled={!packName.trim()}
               onClick={() => createPack.mutate({
-                name: packName.trim(), description: packDescription, shared: packShared,
+                name: packName.trim(), description: packDescription, shared: false,
               }, {
                 onSuccess: (pack) => {
                   setCreatePackOpen(false);
@@ -725,14 +721,6 @@ export function SkillsPage() {
               onChange={(event) => setPackDescription(event.target.value)}
             />
           </label>
-          <label className={styles.check}>
-            <input
-              type="checkbox"
-              checked={packShared}
-              onChange={(event) => setPackShared(event.target.checked)}
-            />
-            共享给本租户（其他人可查看并装配）
-          </label>
         </div>
       </Drawer>
 
@@ -753,7 +741,7 @@ export function SkillsPage() {
                 if (!selected) return;
                 updatePack.mutate({
                   packId: selected.packId, name: packName.trim(),
-                  description: packDescription, shared: packShared,
+                  description: packDescription,
                 }, { onSuccess: () => setEditPackOpen(false) });
               }}
             >
@@ -780,14 +768,6 @@ export function SkillsPage() {
               value={packDescription}
               onChange={(event) => setPackDescription(event.target.value)}
             />
-          </label>
-          <label className={styles.check}>
-            <input
-              type="checkbox"
-              checked={packShared}
-              onChange={(event) => setPackShared(event.target.checked)}
-            />
-            共享给本租户（其他人可查看并装配）
           </label>
           <GroupGrantPicker
             resourceType="skill_pack"

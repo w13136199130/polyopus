@@ -33,7 +33,7 @@ def env(tmp_path: Path) -> Iterator[tuple[TestClient, dict[str, str], str]]:
     with TestClient(create_app(settings)) as client:
         assert _login(client, "admin", PASSWORD).status_code == 200
         ids: dict[str, str] = {}
-        for name in ("alice", "bob"):
+        for name in ("alice", "bob", "charlie"):
             created = client.post("/api/v1/users", json={
                 "username": name, "password": f"{name}-password",
                 "roles": ["member"],
@@ -165,3 +165,117 @@ def test_group_grants_validate_group_and_resource(
     assert _grant(client, "agent", agent_id, "grp_missing").status_code == 404
     assert _grant(client, "agent", "ag_missing", group_id).status_code == 404
     assert _grant(client, "unknown", agent_id, group_id).status_code == 400
+
+
+def test_user_principal_and_visibility_modes(
+    env: tuple[TestClient, dict[str, str], str],
+) -> None:
+    client, ids, group_id = env
+    _as(client, "alice")
+    agent = client.post("/api/v1/agents", json={"name": "可见性模式专家"})
+    assert agent.status_code == 201, agent.text
+    agent_id = str(agent.json()["agentId"])
+
+    initial = client.get("/api/v1/resource-grants", params={
+        "resourceType": "agent", "resourceKey": agent_id,
+    })
+    assert initial.status_code == 200, initial.text
+    assert initial.json()["visibility"] == "owner"
+    assert initial.json()["items"] == []
+
+    granted = client.put("/api/v1/resource-grants", json={
+        "resourceType": "agent",
+        "resourceKey": agent_id,
+        "visibility": "groups",
+        "userIds": [ids["charlie"]],
+        "groupIds": [],
+    })
+    assert granted.status_code == 200, granted.text
+    assert granted.json()["visibility"] == "groups"
+    assert granted.json()["items"][0]["principalType"] == "user"
+    assert granted.json()["items"][0]["principalId"] == ids["charlie"]
+
+    _as(client, "charlie")
+    assert client.get(f"/api/v1/agents/{agent_id}").status_code == 200
+    # Bob is in the group, but the group was not granted: membership alone
+    # must not expose the resource.
+    _as(client, "bob")
+    assert client.get(f"/api/v1/agents/{agent_id}").status_code == 404
+
+    _as(client, "alice")
+    all_users = client.put("/api/v1/resource-grants", json={
+        "resourceType": "agent",
+        "resourceKey": agent_id,
+        "visibility": "all",
+        "userIds": [],
+        "groupIds": [],
+    })
+    assert all_users.status_code == 200, all_users.text
+    assert all_users.json()["visibility"] == "all"
+    assert all_users.json()["items"] == []
+    _as(client, "bob")
+    assert client.get(f"/api/v1/agents/{agent_id}").status_code == 200
+    _as(client, "charlie")
+    assert client.get(f"/api/v1/agents/{agent_id}").status_code == 200
+
+    _as(client, "alice")
+    owner_only = client.put("/api/v1/resource-grants", json={
+        "resourceType": "agent",
+        "resourceKey": agent_id,
+        "visibility": "owner",
+    })
+    assert owner_only.status_code == 200, owner_only.text
+    assert owner_only.json()["visibility"] == "owner"
+    _as(client, "bob")
+    assert client.get(f"/api/v1/agents/{agent_id}").status_code == 404
+
+    _as(client, "alice")
+    missing = client.put("/api/v1/resource-grants", json={
+        "resourceType": "agent",
+        "resourceKey": agent_id,
+        "visibility": "groups",
+        "userIds": [],
+        "groupIds": [],
+    })
+    assert missing.status_code == 400, missing.text
+
+    principals = client.get("/api/v1/resource-grants/principals")
+    assert principals.status_code == 200
+    assert ids["charlie"] in {
+        row["userId"] for row in principals.json()["users"]
+    }
+    assert group_id in {
+        row["groupId"] for row in principals.json()["groups"]
+    }
+
+
+def test_shared_expert_does_not_expose_owner_private_kb(
+    env: tuple[TestClient, dict[str, str], str],
+) -> None:
+    client, _ids, _group_id = env
+    _as(client, "alice")
+    kb = client.post("/api/v1/knowledge-bases", json={"name": "Alice 私有绑定"})
+    assert kb.status_code == 201, kb.text
+    kb_id = str(kb.json()["kbId"])
+    agent = client.post("/api/v1/agents", json={"name": "共享能力专家"})
+    assert agent.status_code == 201, agent.text
+    agent_id = str(agent.json()["agentId"])
+    updated = client.patch(f"/api/v1/agents/{agent_id}", json={
+        "knowledge": [kb_id],
+    })
+    assert updated.status_code == 200, updated.text
+    shared = client.put("/api/v1/resource-grants", json={
+        "resourceType": "agent",
+        "resourceKey": agent_id,
+        "visibility": "all",
+    })
+    assert shared.status_code == 200, shared.text
+
+    owner_effective = client.get(f"/api/v1/agents/{agent_id}/effective")
+    assert owner_effective.status_code == 200, owner_effective.text
+    assert kb_id in owner_effective.json()["knowledge"]
+
+    _as(client, "bob")
+    member_effective = client.get(f"/api/v1/agents/{agent_id}/effective")
+    assert member_effective.status_code == 200, member_effective.text
+    assert kb_id not in member_effective.json()["knowledge"]

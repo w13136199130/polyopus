@@ -99,14 +99,14 @@ def _scope_atoms(
         return list(conn.execute(
             "SELECT * FROM memory_atoms WHERE tenant_id = ?"
             " AND (agent_id = ? OR agent_id = '*')"
-            " AND (owner_id = ? OR scope = 'expert')"
+            " AND owner_id = ?"
             " AND status = 'active'"
             " ORDER BY updated_at DESC, id DESC",
             (tenant_id, agent_id, owner_id),
         ).fetchall())
     return list(conn.execute(
         "SELECT * FROM memory_atoms WHERE tenant_id = ?"
-        " AND (owner_id = ? OR scope = 'expert')"
+        " AND owner_id = ?"
         " AND status = 'active'"
         " ORDER BY updated_at DESC, id DESC",
         (tenant_id, owner_id),

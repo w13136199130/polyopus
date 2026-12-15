@@ -53,7 +53,6 @@ export function AgentEditDrawer({
   const [avatar, setAvatar] = useState("");
   const [color, setColor] = useState("");
   const [tagline, setTagline] = useState("");
-  const [visibility, setVisibility] = useState<"private" | "all">("private");
   const [storageBackendId, setStorageBackendId] = useState("");
   const [description, setDescription] = useState("");
   const [model, setModel] = useState("");
@@ -78,7 +77,6 @@ export function AgentEditDrawer({
       avatar: agent.avatar ?? "",
       color: agent.color ?? "",
       tagline: agent.tagline ?? "",
-      visibility: agent.visibility ?? "private",
       storageBackendId: agent.storageBackendId ?? "",
       description: agent.description ?? "",
       model: agent.draftModel || agent.model || "",
@@ -88,7 +86,6 @@ export function AgentEditDrawer({
     setAvatar(next.avatar);
     setColor(next.color);
     setTagline(next.tagline);
-    setVisibility(next.visibility);
     setStorageBackendId(next.storageBackendId);
     setDescription(next.description);
     setModel(next.model);
@@ -124,7 +121,7 @@ export function AgentEditDrawer({
   }, [filesQuery.data, activeFile, fileDraft, fileBaseline]);
 
   const draft = JSON.stringify({
-    name, avatar, color, tagline, visibility, storageBackendId,
+    name, avatar, color, tagline, storageBackendId,
     description, model, prompt,
   });
   const fileDirty = activeFile !== null && fileDraft !== fileBaseline;
@@ -161,7 +158,7 @@ export function AgentEditDrawer({
       await update.mutateAsync({
         agentId: agent.agentId,
         body: {
-          name, avatar, color, tagline, visibility, storageBackendId,
+          name, avatar, color, tagline, storageBackendId,
           description, model, systemPrompt: prompt,
         },
       });
@@ -426,35 +423,6 @@ export function AgentEditDrawer({
               onChange={(event) => setPrompt(event.target.value)}
             />
           </label>
-          <div className={styles.field}>
-            <span>可见范围</span>
-            <div className={styles.visibilityRow}>
-              <label>
-                <input
-                  type="radio"
-                  name="agent-visibility"
-                  data-testid="agent-visibility-private"
-                  checked={visibility === "private"}
-                  onChange={() => setVisibility("private")}
-                />
-                仅自己
-              </label>
-              <label>
-                <input
-                  type="radio"
-                  name="agent-visibility"
-                  data-testid="agent-visibility-all"
-                  checked={visibility === "all"}
-                  onChange={() => setVisibility("all")}
-                />
-                所有人
-              </label>
-            </div>
-            <small className={styles.fieldHint}>
-              「所有人」表示同实例其他用户可以在专家列表中看到并使用。
-            </small>
-          </div>
-
           <GroupGrantPicker
             resourceType="agent"
             resourceKey={agent?.agentId ?? null}

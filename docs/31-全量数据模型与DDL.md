@@ -1024,29 +1024,29 @@ CREATE INDEX idx_cloud_ops ON cloud_ops(tenant_id, instance_id, created_at DESC)
 ### 3.10 资源 ACL（v1.0）
 
 ```sql
-CREATE TABLE resource_group_grants (
-  id            INTEGER PRIMARY KEY AUTOINCREMENT,
-  grant_id      TEXT NOT NULL UNIQUE,
-  tenant_id     TEXT NOT NULL,
-  resource_type TEXT NOT NULL,             -- skill_package|knowledge_base|connector|model|storage_backend|plugin|expert|agent
-  resource_key  TEXT NOT NULL,             -- 资源 ID 或 provider/model
-  group_id      TEXT NOT NULL,             -- groups.group_id；groups DDL 补齐后加 FK
-  permission    TEXT NOT NULL,             -- view|edit|manage
-  effect        TEXT NOT NULL DEFAULT 'allow', -- allow|deny（v1 只用 allow，deny 预留）
-  expires_at    INTEGER,                   -- 临时授权自动失效
-  granted_by    TEXT NOT NULL,
-  created_at    INTEGER NOT NULL,
-  updated_at    INTEGER NOT NULL,
-  UNIQUE (tenant_id, resource_type, resource_key, group_id, permission)
+CREATE TABLE resource_grants (
+  id             INTEGER PRIMARY KEY AUTOINCREMENT,
+  grant_id       TEXT NOT NULL UNIQUE,
+  tenant_id      TEXT NOT NULL,
+  resource_type  TEXT NOT NULL,            -- agent|connector|skill_pack|knowledge_base
+  resource_key   TEXT NOT NULL,            -- 资源 ID
+  principal_type TEXT NOT NULL,            -- user|group
+  principal_id   TEXT NOT NULL,            -- users.user_id / groups.group_id
+  permission     TEXT NOT NULL DEFAULT 'view',
+  effect         TEXT NOT NULL DEFAULT 'allow',
+  expires_at     INTEGER,
+  granted_by     TEXT NOT NULL,
+  created_at     INTEGER NOT NULL,
+  updated_at     INTEGER NOT NULL,
+  UNIQUE (tenant_id, resource_type, resource_key, principal_type,
+          principal_id, permission)
 );
-CREATE INDEX idx_rgg_resource ON resource_group_grants(tenant_id, resource_type, resource_key);
-CREATE INDEX idx_rgg_group ON resource_group_grants(tenant_id, group_id);
-CREATE INDEX idx_rgg_expiry ON resource_group_grants(expires_at);
+CREATE INDEX idx_rg_resource ON resource_grants(tenant_id, resource_type, resource_key);
+CREATE INDEX idx_rg_principal ON resource_grants(tenant_id, principal_type, principal_id);
+CREATE INDEX idx_rg_expiry ON resource_grants(expires_at);
 ```
 
-> 语义：`visibility=private|team|tenant|public` 决定默认受众；grant 是**附加放行**，不是唯一依据。
-> **无 grant 不等于公开**：默认 private；`tenant` 只对同租户可见；跨租户共享 v1 不开放。
-> 写操作仍要求 owner/admin，grant 只影响读/用。
+> 语义：资源默认 `owner`；`visibility=owner|groups|all` 由 owner 显式设置。`groups` 至少需要一个用户/分组主体；grant 是显式放行，不是分组自动授权。写操作仍要求 owner；grant 只影响读/用。
 
 ### 3.11 M1 补齐表（6 + 通知）
 

@@ -93,7 +93,7 @@ def list_atoms(
         where.append("(agent_id = ? OR agent_id = '*')")
         params.append(agent_id)
     if owner_id:
-        where.append("(owner_id = ? OR scope = 'expert')")
+        where.append("owner_id = ?")
         params.append(owner_id)
     rows = conn.execute(
         "SELECT * FROM memory_atoms WHERE " + " AND ".join(where)
@@ -112,7 +112,7 @@ def get_atom(
     sql = "SELECT * FROM memory_atoms WHERE tenant_id = ? AND atom_id = ?"
     params: list[object] = [tenant_id, atom_id]
     if owner_id:
-        sql += " AND (owner_id = ? OR scope = 'expert')"
+        sql += " AND owner_id = ?"
         params.append(owner_id)
     row = conn.execute(sql, tuple(params)).fetchone()
     return _row_to_atom(row) if row else None
@@ -173,7 +173,7 @@ def update_atom(
     sql = "SELECT * FROM memory_atoms WHERE tenant_id = ? AND atom_id = ?"
     params0: list[object] = [tenant_id, atom_id]
     if owner_id:
-        sql += " AND (owner_id = ? OR scope = 'expert')"
+        sql += " AND owner_id = ?"
         params0.append(owner_id)
     row = conn.execute(sql, tuple(params0)).fetchone()
     if row is None:
@@ -193,7 +193,7 @@ def update_atom(
     where = "tenant_id = ? AND atom_id = ?"
     tail: list[object] = [tenant_id, atom_id]
     if owner_id:
-        where += " AND (owner_id = ? OR scope = 'expert')"
+        where += " AND owner_id = ?"
         tail.append(owner_id)
     conn.execute(
         f"UPDATE memory_atoms SET {', '.join(sets)} WHERE {where}",
@@ -221,7 +221,7 @@ def delete_atom(
     sql = "SELECT atom_id FROM memory_atoms WHERE tenant_id = ? AND atom_id = ?"
     params0: list[object] = [tenant_id, atom_id]
     if owner_id:
-        sql += " AND (owner_id = ? OR scope = 'expert')"
+        sql += " AND owner_id = ?"
         params0.append(owner_id)
     row = conn.execute(sql, tuple(params0)).fetchone()
     if row is None:
@@ -230,7 +230,7 @@ def delete_atom(
     where = "tenant_id = ? AND atom_id = ?"
     tail: list[object] = [now, now, tenant_id, atom_id]
     if owner_id:
-        where += " AND (owner_id = ? OR scope = 'expert')"
+        where += " AND owner_id = ?"
         tail.append(owner_id)
     conn.execute(
         "UPDATE memory_atoms SET status = 'retired', valid_to = ?, updated_at = ? "
@@ -261,7 +261,7 @@ def search_atoms(
         clause += "AND (agent_id = ? OR agent_id = '*') "
         params.append(agent_id)
     if owner_id:
-        clause += "AND (owner_id = ? OR scope = 'expert') "
+        clause += "AND owner_id = ? "
         params.append(owner_id)
     params.append(limit)
     rows = conn.execute(
@@ -284,7 +284,7 @@ def export_atoms(
     )
     params: list[object] = [tenant_id]
     if owner_id:
-        sql += " AND (owner_id = ? OR scope = 'expert')"
+        sql += " AND owner_id = ?"
         params.append(owner_id)
     rows = conn.execute(sql + " ORDER BY created_at", tuple(params)).fetchall()
     return [_row_to_atom(row) for row in rows]
@@ -305,7 +305,7 @@ def summary(
         where.append("(agent_id = ? OR agent_id = '*')")
         params.append(agent_id)
     if owner_id:
-        where.append("(owner_id = ? OR scope = 'expert')")
+        where.append("owner_id = ?")
         params.append(owner_id)
     clause = " AND ".join(where)
     rows = conn.execute(
@@ -365,7 +365,7 @@ def list_events(
         where.append("(a.agent_id = ? OR a.agent_id = '*')")
         params.append(agent_id)
     if owner_id:
-        where.append("(a.owner_id = ? OR a.scope = 'expert')")
+        where.append("a.owner_id = ?")
         params.append(owner_id)
     params.append(limit)
     rows = conn.execute(
@@ -626,7 +626,7 @@ def resolve_conflict(
     sql = "SELECT * FROM memory_atoms WHERE tenant_id = ? AND atom_id = ?"
     params: list[object] = [tenant_id, atom_id]
     if owner_id:
-        sql += " AND (owner_id = ? OR scope = 'expert')"
+        sql += " AND owner_id = ?"
         params.append(owner_id)
     row = conn.execute(sql, tuple(params)).fetchone()
     if row is None:

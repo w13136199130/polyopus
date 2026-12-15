@@ -294,16 +294,21 @@ def list_kbs(
     if viewer_id is not None:
         sql += (
             " AND (created_by = ? OR visibility IN ('tenant', 'public') OR EXISTS ("
-            " SELECT 1 FROM resource_group_grants g"
-            " JOIN group_members gm ON gm.group_id = g.group_id"
+            " SELECT 1 FROM resource_grants g"
             " WHERE g.tenant_id = knowledge_bases.tenant_id"
             "   AND g.resource_type = 'knowledge_base'"
             "   AND g.resource_key = knowledge_bases.kb_id"
-            "   AND gm.user_id = ? AND g.permission = 'view'"
-            "   AND g.effect = 'allow'"
-            "   AND (g.expires_at IS NULL OR g.expires_at > ?)))"
+            "   AND g.permission = 'view' AND g.effect = 'allow'"
+            "   AND (g.expires_at IS NULL OR g.expires_at > ?)"
+            "   AND ((g.principal_type = 'user' AND g.principal_id = ?)"
+            "     OR (g.principal_type = 'group' AND EXISTS ("
+            "       SELECT 1 FROM group_members gm"
+            "        WHERE gm.group_id = g.principal_id"
+            "          AND gm.user_id = ?)))))"
         )
-        params.extend([viewer_id, viewer_id, int(time.time())])
+        params.extend([
+            viewer_id, int(time.time()), viewer_id, viewer_id,
+        ])
     sql += " ORDER BY updated_at DESC"
     rows = conn.execute(sql, params).fetchall()
     return [_kb_view(row) for row in rows]
