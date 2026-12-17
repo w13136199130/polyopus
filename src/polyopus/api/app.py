@@ -106,6 +106,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 recover_expired(
                     startup_conn, EventStore(startup_conn), owner="startup"
                 )
+                if effective.embedded_worker:
+                    from polyopus.platform.db.worker_lease import is_active
+
+                    if is_active(startup_conn, "standalone_worker"):
+                        tlog.log(
+                            logger, 30, "worker.mode_conflict",
+                            mode="embedded", existing="standalone",
+                        )
             finally:
                 startup_conn.close()
         except Exception as exc:  # noqa: BLE001 - startup keeps serving
@@ -119,11 +127,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             from polyopus.workers.intake_loop import start_embedded as start_intake
             from polyopus.workers.memory_loop import start_embedded as start_memory
             from polyopus.workers.outbox_loop import start_embedded as start_outbox
+            from polyopus.workers.presence import start_presence
             from polyopus.workers.proactive_loop import start_embedded as start_proactive
             from polyopus.workers.scheduler_loop import start_embedded as start_scheduler
             from polyopus.workers.ticket_loop import start_embedded as start_tickets
             from polyopus.workers.worker_loop import start_embedded as start_turns
 
+            stops.append(start_presence(
+                effective.resolved_db_path, "serve_embedded",
+            ))
             stops.append(start_turns(effective.resolved_db_path))
             stops.append(start_intake(effective.resolved_db_path))
             stops.append(start_tickets(effective.resolved_db_path))

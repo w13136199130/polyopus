@@ -89,6 +89,24 @@ def release(conn: sqlite3.Connection, name: str, owner: str) -> None:
     conn.commit()
 
 
+def is_active(
+    conn: sqlite3.Connection,
+    name: str,
+    *,
+    owner: str | None = None,
+    now: int | None = None,
+) -> bool:
+    """True when another owner currently holds an unexpired lease."""
+    ts = _now(conn, now)
+    row = conn.execute(
+        "SELECT owner, lease_until FROM worker_leases WHERE name = ?",
+        (name,),
+    ).fetchone()
+    if row is None or int(row["lease_until"]) < ts:
+        return False
+    return owner is None or str(row["owner"]) != owner
+
+
 @contextmanager
 def hold(
     conn: sqlite3.Connection,
@@ -109,4 +127,6 @@ def hold(
                 pass
 
 
-__all__ = ["hold", "owner_id", "release", "renew", "try_acquire"]
+__all__ = [
+    "hold", "is_active", "owner_id", "release", "renew", "try_acquire",
+]

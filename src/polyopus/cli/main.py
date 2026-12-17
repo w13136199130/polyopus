@@ -344,6 +344,20 @@ def cmd_worker(args: argparse.Namespace) -> int:
     settings = load_settings()
     stop = threading.Event()
     db_path = settings.resolved_db_path
+    from polyopus.platform.db.migrator import connect
+    from polyopus.platform.db.worker_lease import is_active
+    from polyopus.workers.presence import run_presence_loop
+
+    check_conn = connect(db_path())
+    try:
+        if is_active(check_conn, "serve_embedded"):
+            print(
+                "warning: embedded workers (poly serve) are already running on "
+                "this database; duplicate loops rely on leases/CAS claims",
+                file=sys.stderr,
+            )
+    finally:
+        check_conn.close()
     print(
         "worker: polling queued turns + tickets + outbox + data jobs +"
         f" delegations on {db_path()}"
@@ -386,9 +400,14 @@ def cmd_worker(args: argparse.Namespace) -> int:
         kwargs={"stop": stop, "max_batches": args.once or None},
         name="intake-worker", daemon=True,
     )
+    presence_thread = threading.Thread(
+        target=run_presence_loop, args=(db_path,),
+        kwargs={"stop": stop, "name": "standalone_worker"},
+        name="presence-standalone", daemon=True,
+    )
     crew = (
         turn_thread, ticket_thread, outbox_thread, scheduler_thread,
-        data_jobs_thread, delegations_thread, intake_thread,
+        data_jobs_thread, delegations_thread, intake_thread, presence_thread,
     )
     for thread in crew:
         thread.start()
