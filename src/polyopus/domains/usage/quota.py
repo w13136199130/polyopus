@@ -410,51 +410,106 @@ def _matrix_rows(
     return rows, int(count[0]) if count is not None else 0
 
 
-def _limits_of(
-    conn: sqlite3.Connection, *,
-    tenant_id: str, user_id: str, agent_id: str, now: int,
-) -> dict[str, dict[str, Any]]:
+def _matrix_limit_rows(
+    conn: sqlite3.Connection, tenant_id: str,
+) -> dict[tuple[str, str], dict[str, tuple[int, str]]]:
+    """Configured user_agent limits keyed by (user, agent), one per metric."""
     rows = conn.execute(
-        "SELECT metric, limit_value, window FROM quota_limits"
-        " WHERE tenant_id = ? AND scope = 'user_agent'"
-        " AND subject_id = ? AND scope_id = ? ORDER BY id",
-        (tenant_id, user_id, agent_id),
+        "SELECT subject_id, scope_id, metric, limit_value, window"
+        " FROM quota_limits WHERE tenant_id = ? AND scope = 'user_agent'"
+        " ORDER BY id",
+        (tenant_id,),
     ).fetchall()
-    out: dict[str, dict[str, Any]] = {}
+    out: dict[tuple[str, str], dict[str, tuple[int, str]]] = {}
     for row in rows:
+        pair = (str(row["subject_id"]), str(row["scope_id"]))
+        metrics = out.setdefault(pair, {})
         metric = str(row["metric"])
-        if metric in out:
+        if metric in metrics:
             continue  # one window per metric in the matrix (first configured)
-        limit = int(row["limit_value"])
-        window = str(row["window"])
-        out[metric] = {
-            "limit": limit,
-            "window": window,
-            "used": used(
-                conn, tenant_id=tenant_id, scope="user_agent",
-                scope_id=agent_id, subject_id=user_id, metric=metric,
-                window=window, now=now,
-            ),
-        }
+        metrics[metric] = (int(row["limit_value"]), str(row["window"]))
     return out
 
 
+class _MatrixUsage:
+    """Aggregated user×agent usage per (metric, window), not per row."""
+
+    def __init__(self, conn: sqlite3.Connection, tenant_id: str, now: int) -> None:
+        self._conn = conn
+        self._tenant = tenant_id
+        self._now = now
+        self._tables: dict[tuple[str, str], dict[tuple[str, str], int]] = {}
+
+    def get(self, user_id: str, agent_id: str, metric: str, window: str) -> int:
+        key = (metric, window)
+        table = self._tables.get(key)
+        if table is None:
+            table = self._compute(metric, window)
+            self._tables[key] = table
+        return table.get((user_id, agent_id), 0)
+
+    def _compute(self, metric: str, window: str) -> dict[tuple[str, str], int]:
+        start, end = _bounds(window, self._now)
+        if metric == "requests":
+            rows = self._conn.execute(
+                "SELECT user_id, agent_id, COUNT(*) FROM ("
+                "  SELECT t.turn_id, th.owner_id AS user_id,"
+                "         th.agent_id AS agent_id"
+                "  FROM turns t JOIN threads th ON th.thread_id = t.thread_id"
+                "  WHERE t.tenant_id = ? AND th.agent_id IS NOT NULL"
+                "    AND th.agent_id != '' AND th.owner_id != ''"
+                "    AND t.created_at >= ? AND t.created_at < ?"
+                "  UNION"
+                "  SELECT l.turn_id, l.user_id, l.agent_id FROM usage_ledger l"
+                "  WHERE l.tenant_id = ? AND l.turn_id IS NOT NULL"
+                "    AND l.user_id IS NOT NULL AND l.user_id != ''"
+                "    AND l.agent_id IS NOT NULL AND l.agent_id != ''"
+                "    AND l.created_at >= ? AND l.created_at < ?"
+                ") GROUP BY user_id, agent_id",
+                (self._tenant, start, end, self._tenant, start, end),
+            ).fetchall()
+            return {
+                (str(row[0]), str(row[1])): int(row[2]) for row in rows
+            }
+        column = (
+            "COALESCE(SUM(cost_micros), 0)" if metric == "cost"
+            else "COALESCE(SUM(input_tokens + output_tokens), 0)"
+        )
+        rows = self._conn.execute(
+            f"SELECT user_id, agent_id, {column} FROM usage_ledger"
+            " WHERE tenant_id = ? AND user_id IS NOT NULL AND user_id != ''"
+            " AND agent_id IS NOT NULL AND agent_id != ''"
+            " AND created_at >= ? AND created_at < ?"
+            " GROUP BY user_id, agent_id",
+            (self._tenant, start, end),
+        ).fetchall()
+        return {(str(row[0]), str(row[1])): int(row[2]) for row in rows}
+
+
 def _matrix_item(
-    conn: sqlite3.Connection, tenant_id: str, row: sqlite3.Row, now: int,
+    row: sqlite3.Row,
+    limits_map: dict[tuple[str, str], dict[str, tuple[int, str]]],
+    usage: _MatrixUsage,
 ) -> dict[str, Any]:
+    user_id = str(row["user_id"])
+    agent_id = str(row["agent_id"])
+    limits: dict[str, dict[str, Any]] = {}
+    for metric, (limit, window) in limits_map.get((user_id, agent_id), {}).items():
+        limits[metric] = {
+            "limit": limit,
+            "window": window,
+            "used": usage.get(user_id, agent_id, metric, window),
+        }
     return {
-        "userId": str(row["user_id"]),
+        "userId": user_id,
         "username": row["username"],
         "displayName": row["display_name"],
-        "agentId": str(row["agent_id"]),
+        "agentId": agent_id,
         "agentName": row["agent_name"],
         "lastUsedAt": (
             int(row["last_used"]) if row["last_used"] is not None else None
         ),
-        "limits": _limits_of(
-            conn, tenant_id=tenant_id, user_id=str(row["user_id"]),
-            agent_id=str(row["agent_id"]), now=now,
-        ),
+        "limits": limits,
     }
 
 
@@ -475,8 +530,10 @@ def matrix(
         conn, tenant_id, q.strip(), ts - 30 * 86400,
         page_limit, page_offset,
     )
+    limits_map = _matrix_limit_rows(conn, tenant_id)
+    usage = _MatrixUsage(conn, tenant_id, ts)
     return {
-        "items": [_matrix_item(conn, tenant_id, row, ts) for row in rows],
+        "items": [_matrix_item(row, limits_map, usage) for row in rows],
         "total": total,
     }
 
@@ -571,7 +628,9 @@ def matrix_csv(
     rows, _ = _matrix_rows(
         conn, tenant_id, q.strip(), ts - 30 * 86400, 10_000, 0,
     )
-    items = [_matrix_item(conn, tenant_id, row, ts) for row in rows]
+    limits_map = _matrix_limit_rows(conn, tenant_id)
+    usage = _MatrixUsage(conn, tenant_id, ts)
+    items = [_matrix_item(row, limits_map, usage) for row in rows]
     buffer = io.StringIO()
     writer = csv.writer(buffer)
     writer.writerow(MATRIX_CSV_HEADER)

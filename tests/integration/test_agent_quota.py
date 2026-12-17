@@ -240,6 +240,47 @@ def test_matrix_lists_and_filters_user_expert_pairs(world: World) -> None:
     assert len(page["items"]) == 1 and page["total"] == 2
 
 
+def test_matrix_usage_is_batched_across_rows(world: World) -> None:
+    quota.set_limit(
+        world.conn, tenant_id=TENANT, scope="user_agent",
+        scope_id=world.agent_id, subject_id=world.owner,
+        metric="requests", limit_value=10, window="day",
+    )
+    quota.set_limit(
+        world.conn, tenant_id=TENANT, scope="user_agent",
+        scope_id=world.agent_id, subject_id=world.owner,
+        metric="tokens", limit_value=10, window="month",
+    )
+    quota.set_limit(
+        world.conn, tenant_id=TENANT, scope="user_agent",
+        scope_id=world.agent_id, subject_id=world.owner,
+        metric="cost", limit_value=10, window="day",
+    )
+    for index in range(6):
+        quota.set_limit(
+            world.conn, tenant_id=TENANT, scope="user_agent",
+            scope_id=world.agent_id, subject_id=f"us_bulk_{index}",
+            metric="requests", limit_value=5, window="day",
+        )
+
+    class CountingConn:
+        def __init__(self, conn: sqlite3.Connection) -> None:
+            self.conn = conn
+            self.queries: list[str] = []
+
+        def execute(self, sql: str, params: object = ()) -> sqlite3.Cursor:
+            self.queries.append(sql)
+            return self.conn.execute(sql, params)
+
+    proxy = CountingConn(world.conn)
+    data = quota.matrix(proxy, TENANT)  # type: ignore[arg-type]
+    assert data["total"] == 7
+    owner_row = next(row for row in data["items"] if row["userId"] == world.owner)
+    assert owner_row["limits"]["requests"]["used"] == 0
+    assert owner_row["limits"]["tokens"]["used"] == 0
+    assert len(proxy.queries) <= 8
+
+
 def test_explain_reports_the_hit_layer_and_retry_at(world: World) -> None:
     quota.set_limit(
         world.conn, tenant_id=TENANT, scope="user_agent",
