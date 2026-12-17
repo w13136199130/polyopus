@@ -300,7 +300,7 @@ def list_skills(
     get_pack(workspace_root, tenant_id=tenant_id, pack_id=pack_id)
     return [
         _skill_view(path, with_content=False)
-        for path in _skill_dirs(workspace_root, tenant_id, pack_id)
+        for path in _skill_dirs(workspace_root, tenant_id, pack_id)[:500]
         if (path / "skill.json").is_file()
     ]
 

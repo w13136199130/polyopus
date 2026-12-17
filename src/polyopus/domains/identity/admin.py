@@ -132,7 +132,7 @@ def list_users(conn: sqlite3.Connection, tenant_id: str) -> list[dict[str, Any]]
         LEFT JOIN user_roles ur ON ur.user_id = u.user_id
         LEFT JOIN roles r ON r.role_id = ur.role_id
         WHERE u.tenant_id = ? AND u.deleted_at IS NULL
-        GROUP BY u.id ORDER BY u.id
+        GROUP BY u.id ORDER BY u.id LIMIT 500
         """,
         (tenant_id,),
     ).fetchall()

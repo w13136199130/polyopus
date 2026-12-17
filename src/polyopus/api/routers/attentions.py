@@ -353,6 +353,7 @@ def list_attentions(
     include_snoozed: int = 0,
     include_resolved: int = Query(default=0, alias="includeResolved"),
     limit: int = Query(default=100, ge=1, le=300),
+    offset: int = Query(default=0, ge=0),
     user: User = Depends(require_permission("attention:read")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
@@ -364,7 +365,7 @@ def list_attentions(
     return {
         "items": [
             _payload(conn, row, read_only=read_only)
-            for row, read_only in visible[:limit]
+            for row, read_only in visible[offset:offset + limit]
         ],
     }
 

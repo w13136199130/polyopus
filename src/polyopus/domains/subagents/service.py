@@ -188,7 +188,7 @@ def list_subagents(
     get_agent(conn, tenant_id=tenant_id, agent_id=agent_id)
     rows = conn.execute(
         "SELECT * FROM subagents WHERE tenant_id = ? AND agent_id = ?"
-        " ORDER BY name COLLATE NOCASE, id",
+        " ORDER BY name COLLATE NOCASE, id LIMIT 500",
         (tenant_id, agent_id),
     ).fetchall()
     return [_view(row) for row in rows]
