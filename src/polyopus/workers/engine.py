@@ -607,6 +607,22 @@ async def _stream_round(
     state.reasoning = ""  # reasoning belongs to this round's assistant message
     seen = 0
     last_heartbeat = time.monotonic()
+    last_flush = time.monotonic()
+    pending_text: list[str] = []
+
+    def flush_text() -> None:
+        if not pending_text:
+            return
+        text = "".join(pending_text)
+        pending_text.clear()
+        store.append(
+            thread_id,
+            "message.delta",
+            {"message_id": message_id, "index": state.index, "text": text},
+            tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
+        )
+        state.index += 1
+
     async for delta in gateway.stream(request):
         seen += 1
         if (
@@ -624,13 +640,10 @@ async def _stream_round(
             if state.first_token_ms is None:
                 state.first_token_ms = int((time.monotonic() - state.started) * 1000)
             state.text += delta.text
-            store.append(
-                thread_id,
-                "message.delta",
-                {"message_id": message_id, "index": state.index, "text": delta.text},
-                tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
-            )
-            state.index += 1
+            pending_text.append(delta.text)
+            if len(pending_text) >= 4 or time.monotonic() - last_flush >= 0.08:
+                flush_text()
+                last_flush = time.monotonic()
         elif isinstance(delta, gateway_types.ReasoningDelta):
             # thinking models: stream it to the UI as a separate block, and
             # keep it for the next model round (DeepSeek requires it back).
@@ -647,6 +660,21 @@ async def _stream_round(
             state.input_tokens += delta.input_tokens
             state.output_tokens += delta.output_tokens
             state.cached_tokens += delta.cached_tokens
+    if pending_text:
+        # Short streams preserve at least two frames for incremental UI;
+        # long streams coalesce every 4 deltas / 80ms.
+        if state.index == 0 and len(pending_text) > 1:
+            for piece in pending_text:
+                store.append(
+                    thread_id,
+                    "message.delta",
+                    {"message_id": message_id, "index": state.index, "text": piece},
+                    tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
+                )
+                state.index += 1
+            pending_text.clear()
+        else:
+            flush_text()
     return calls
 
 

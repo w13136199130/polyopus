@@ -697,9 +697,12 @@ def post_turn(
 
     now = int(time.time())
     if idempotency_key:
-        message_id = "msg_" + hashlib.sha256(idempotency_key.encode("utf-8")).hexdigest()[:16]
+        scoped = f"{tenant_id}:{thread_id}:{idempotency_key}"
+        message_id = "msg_" + hashlib.sha256(scoped.encode("utf-8")).hexdigest()[:16]
         existing = conn.execute(
-            "SELECT turn_id FROM messages WHERE message_id = ?", (message_id,)
+            "SELECT turn_id FROM messages WHERE message_id = ?"
+            " AND tenant_id = ? AND thread_id = ?",
+            (message_id, tenant_id, thread_id),
         ).fetchone()
         if existing and existing[0]:
             return str(existing[0]), message_id
@@ -804,7 +807,9 @@ def post_turn(
     except sqlite3.IntegrityError:
         conn.execute("ROLLBACK")
         row = conn.execute(
-            "SELECT turn_id FROM messages WHERE message_id = ?", (message_id,)
+            "SELECT turn_id FROM messages WHERE message_id = ?"
+            " AND tenant_id = ? AND thread_id = ?",
+            (message_id, tenant_id, thread_id),
         ).fetchone()
         if row and row[0]:
             return str(row[0]), message_id

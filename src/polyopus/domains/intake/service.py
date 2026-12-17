@@ -22,6 +22,7 @@ from polyopus.platform.errors import AppError
 from polyopus.platform.events.store import EventStore
 
 TENANT = "default"
+MAX_WEBHOOK_PAYLOAD_BYTES = 1_000_000
 
 FILTER_REASONS = ("actor_not_allowed", "bot_not_allowed", "not_explicit",
                   "rate_limited", "rule_denied", "self_message")
@@ -237,6 +238,12 @@ def receive(
     trigger_id = "tr_" + secrets.token_hex(8)
     now = int(time.time())
 
+    stored_payload = json.dumps({**event, "raw": body}, ensure_ascii=False)
+    if len(stored_payload.encode("utf-8")) > MAX_WEBHOOK_PAYLOAD_BYTES:
+        raise AppError(
+            "PAYLOAD_TOO_LARGE",
+            details={"limit": MAX_WEBHOOK_PAYLOAD_BYTES},
+        )
     cur = conn.execute(
         """
         INSERT INTO triggers
@@ -246,8 +253,7 @@ def receive(
         ON CONFLICT(source_id, dedupe_key) DO NOTHING
         """,
         (tenant, trigger_id, cfg.source_id, key, event["thread_key"],
-         event["actor_id"], event["actor_kind"],
-         json.dumps({**event, "raw": body}, ensure_ascii=False)[:4000], now),
+         event["actor_id"], event["actor_kind"], stored_payload, now),
     )
     if cur.rowcount == 0:
         existing = conn.execute(

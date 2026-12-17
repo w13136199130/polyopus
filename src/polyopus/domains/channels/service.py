@@ -897,6 +897,18 @@ def deliver_queued(conn: sqlite3.Connection, *, limit: int = 10) -> int:
     ).fetchall()
     delivered = 0
     for queued in rows:
+        # P0-08: claim with a visibility timeout before sending so two
+        # workers/processes never deliver the same outbound row twice.
+        lease_until = now + 30
+        claimed = conn.execute(
+            "UPDATE channel_messages SET next_retry_at = ?"
+            " WHERE id = ? AND status = 'queued'"
+            " AND (next_retry_at IS NULL OR next_retry_at <= ?)",
+            (lease_until, queued["id"], now),
+        )
+        conn.commit()
+        if claimed.rowcount != 1:
+            continue
         channel = conn.execute(
             "SELECT * FROM channels WHERE tenant_id = ? AND channel_id = ?",
             (queued["tenant_id"], queued["channel_id"]),
