@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import hmac
 import json
 import os
 import re
@@ -302,6 +303,15 @@ def create_channel(
             "VALIDATION_FAILED",
             details={"field": "appId/appSecret", "reason": "required"},
         )
+    verification_clean = (verification_token or "").strip()
+    if not verification_clean:
+        from polyopus.config import is_dev_env, load_settings
+
+        if not is_dev_env(load_settings().env):
+            raise AppError(
+                "VALIDATION_FAILED",
+                details={"field": "verificationToken", "reason": "required"},
+            )
     channel_id = "ch_" + secrets.token_hex(8)
     source_id = "src_" + secrets.token_hex(8)
     now = _now()
@@ -1652,10 +1662,19 @@ def handle_event(
                      channel_id=channel_id, reason="bad_ciphertext")
             raise
     expected = str(creds.get("verification_token") or "")
-    if expected and _event_token(body) != expected:
-        tlog.log(logger, 30, "channel.token_mismatch",
-                 channel_id=channel_id, has_token=bool(_event_token(body)))
-        raise AppError("UNAUTHORIZED")
+    token = _event_token(body)
+    if expected:
+        if not hmac.compare_digest(token, expected):
+            tlog.log(logger, 30, "channel.token_mismatch",
+                     channel_id=channel_id, has_token=bool(token))
+            raise AppError("UNAUTHORIZED")
+    else:
+        from polyopus.config import is_dev_env, load_settings
+
+        if not is_dev_env(load_settings().env):
+            tlog.log(logger, 30, "channel.token_missing",
+                     channel_id=channel_id)
+            raise AppError("UNAUTHORIZED", details={"reason": "token_required"})
     if body.get("type") == "url_verification":
         tlog.log(logger, 20, "channel.challenge_ok", channel_id=channel_id)
         return {"challenge": str(body.get("challenge") or "")}

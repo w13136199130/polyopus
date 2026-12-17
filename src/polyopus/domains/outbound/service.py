@@ -255,15 +255,17 @@ def send(
     *,
     timeout: float = SEND_TIMEOUT_SECONDS,
 ) -> DeliveryResult:
+    timestamp = str(int(time.time()))
     headers: dict[str, str] = {
         "Content-Type": "application/json",
-        "X-Timestamp": str(int(time.time())),
+        "X-Timestamp": timestamp,
         "Idempotency-Key": str(payload.get("idemKey", "")),
         "X-Polyopus-Kind": str(payload.get("kind", TOPIC)),
     }
     body = canonical(payload)
     if secret:
-        headers["X-Signature"] = sign(secret, body)  # mirrors inbound X-Signature
+        headers["X-Signature"] = sign(secret, body)  # legacy canonical
+        headers["X-Signature-V2"] = intake.sign_v2(secret, timestamp, body)
     return (transport or UrllibTransport()).post(url, body, headers, timeout=timeout)
 
 

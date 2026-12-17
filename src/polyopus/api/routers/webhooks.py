@@ -12,6 +12,7 @@ from fastapi import APIRouter, Body, Depends, Header, Request
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 from polyopus.api.deps import get_db, get_store, require_permission
+from polyopus.config import is_dev_env
 from polyopus.domains.identity.service import User
 from polyopus.domains.intake import service
 from polyopus.platform.errors import AppError
@@ -116,6 +117,11 @@ def create_source(
 ) -> dict[str, object]:
     source_id = "src_" + secrets.token_hex(8)
     secret = secrets.token_urlsafe(24) if body.generate_secret else ""
+    if not secret and not is_dev_env(request.app.state.settings.env):
+        raise AppError(
+            "VALIDATION_FAILED",
+            details={"field": "generateSecret", "reason": "required in production"},
+        )
     config: dict[str, object] = {
         "secret": secret,
         "allow_actors": body.allow_actors,
@@ -292,21 +298,28 @@ def _set_source_status(
 
 
 @router.post("/webhooks/{source_id}", status_code=202)
-def receive_webhook(
+async def receive_webhook(
     source_id: str,
     request: Request,
     payload: dict[str, object] = Body(...),
     conn: Connection = Depends(get_db),
     store: EventStore = Depends(get_store),
     signature: str | None = Header(default=None, alias="X-Signature"),
+    signature_v2: str | None = Header(default=None, alias="X-Signature-V2"),
+    timestamp: str | None = Header(default=None, alias="X-Timestamp"),
     actor_hint: str | None = Header(default=None, alias="X-Actor"),
 ) -> dict[str, object]:
-    raw = b""  # signature verified over the parsed canonical form
+    raw = await request.body()
     source = service.get_source(conn, source_id)
     cfg = service.config_of(source)
     if cfg.secret:
-        canonical = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
-        service.verify_signature(cfg.secret, canonical, signature)
+        service.verify_request_signature(
+            cfg.secret, raw, payload,
+            signature=signature, signature_v2=signature_v2,
+            timestamp=timestamp,
+        )
+    elif not is_dev_env(request.app.state.settings.env):
+        raise AppError("UNAUTHORIZED", details={"reason": "source_secret_required"})
 
     trigger_id, dedupe, duplicate = service.receive(
         conn, store, source, payload, actor_hint
@@ -321,7 +334,6 @@ def receive_webhook(
     ).fetchone()
     if row is not None:
         disposition = str(row[0])
-    _ = raw
     return {
         "triggerId": trigger_id,
         "dedupeKey": dedupe,

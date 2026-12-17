@@ -125,14 +125,67 @@ def get_source(
     return row  # type: ignore[no-any-return]
 
 
+SIGNATURE_TOLERANCE_SECONDS = 300
+
+
+def sign_v2(secret: str, timestamp: str, body: bytes) -> str:
+    """P0-06 v2 signature: HMAC-SHA256(secret, "{timestamp}." + raw_body)."""
+    payload = f"{timestamp}.".encode() + body
+    return hmac.new(secret.encode(), payload, hashlib.sha256).hexdigest()
+
+
 def verify_signature(secret: str, body: bytes, signature: str | None) -> None:
     if not secret:
-        return  # dev sources without a secret accept unsigned posts
+        return  # legacy dev sources without a secret accept unsigned posts
     if not signature:
         raise AppError("UNAUTHORIZED")
     expected = hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
     if not hmac.compare_digest(expected, signature.strip().lower()):
         raise AppError("UNAUTHORIZED")
+
+
+def verify_signature_v2(
+    secret: str,
+    raw_body: bytes,
+    signature: str | None,
+    timestamp: str | None,
+    *,
+    now: int | None = None,
+) -> None:
+    if not signature or not timestamp:
+        raise AppError("UNAUTHORIZED")
+    try:
+        ts = int(str(timestamp).strip())
+    except ValueError as exc:
+        raise AppError("UNAUTHORIZED") from exc
+    current = int(time.time() if now is None else now)
+    if abs(current - ts) > SIGNATURE_TOLERANCE_SECONDS:
+        raise AppError("UNAUTHORIZED", details={"reason": "stale_timestamp"})
+    expected = sign_v2(secret, str(ts), raw_body)
+    if not hmac.compare_digest(expected, signature.strip().lower()):
+        raise AppError("UNAUTHORIZED")
+
+
+def verify_request_signature(
+    secret: str,
+    raw_body: bytes,
+    payload: Any,
+    *,
+    signature: str | None,
+    signature_v2: str | None,
+    timestamp: str | None,
+    now: int | None = None,
+) -> None:
+    """Accept X-Signature-V2 (preferred) or legacy canonical X-Signature."""
+    if signature_v2:
+        verify_signature_v2(
+            secret, raw_body, signature_v2, timestamp, now=now
+        )
+        return
+    canonical = json.dumps(
+        payload, sort_keys=True, separators=(",", ":"),
+    ).encode("utf-8")
+    verify_signature(secret, canonical, signature)
 
 
 # ---- receive: normalize + dedupe (docs/09 §2) -------------------------------
