@@ -72,6 +72,7 @@ jobs:
           uv run python tools/generate_pg_migrations.py --check
           uv run python tools/extract_errors.py --check
           uv run python tools/export_implemented.py --check
+          uv run python tools/generate_openapi_ts.py --check
           uv run python -m contracts.check
           uv run python -m contracts.coverage_check
 

@@ -18,8 +18,12 @@ imports:
 schema:
 	$(PY) tools/extract_ddl.py --check
 	$(PY) tools/generate_pg_migrations.py --check
-	errors:
+
+errors:
 	$(PY) tools/extract_errors.py --check
+
+openapi-ts:
+	$(PY) tools/generate_openapi_ts.py --check
 
 test:
 	$(PY) -m pytest

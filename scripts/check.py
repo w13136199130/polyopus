@@ -43,6 +43,7 @@ def build_steps() -> list[tuple[str, list[str] | None, str | None]]:
         ("pg-migrations", [PY, "tools/generate_pg_migrations.py", "--check"], None),
         ("errors", [PY, "tools/extract_errors.py", "--check"], None),
         ("implemented", [PY, "tools/export_implemented.py", "--check"], None),
+        ("openapi-ts", [PY, "tools/generate_openapi_ts.py", "--check"], None),
         ("contracts", [PY, "-m", "contracts.check"], None),
         ("coverage", [PY, "contracts/coverage_check.py"], None),
         # frontend: build to src/polyopus/web, then require the committed

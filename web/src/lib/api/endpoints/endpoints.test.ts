@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { OPENAPI_ROUTES } from "../openapi.gen";
 import { ENDPOINT_GROUPS, groups } from "./index";
 
 // cwd is web/ under `pnpm --dir web test`
@@ -9,6 +10,14 @@ const IMPLEMENTED = JSON.parse(
 ) as { count: number; ops: Array<{ method: string; path: string }> };
 
 describe("endpoint whitelist (P0-2: contract types != implementation)", () => {
+  it("generated OpenAPI route metadata matches implemented.json", () => {
+    const generated = Object.keys(OPENAPI_ROUTES).sort();
+    const implemented = IMPLEMENTED.ops
+      .map((op) => `${op.method} ${op.path}`)
+      .sort();
+    expect(generated).toEqual(implemented);
+  });
+
   it("every wrapper route is implemented by the backend", () => {
     const implemented = new Set(
       IMPLEMENTED.ops.map((op) => `${op.method} ${op.path}`),
