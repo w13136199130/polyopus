@@ -260,6 +260,9 @@ export function KbSettingsDrawer({
               <span>OCR</span>
               <Switch checked={false} disabled label="OCR（v1.1）" onChange={() => undefined} />
             </div>
+            <p className={styles.hint}>
+              PDF 仅抽取文本层；扫描件/图片 OCR 随 v1.1 接入。
+            </p>
           </section>
 
           <section className={styles.section}>
@@ -268,7 +271,7 @@ export function KbSettingsDrawer({
               <label className={styles.field}><span>切片大小</span><input value={512} disabled /></label>
               <label className={styles.field}><span>重叠</span><input value={64} disabled /></label>
               <label className={styles.field}><span>文档上限</span><input value={1000} disabled /></label>
-              <label className={styles.field}><span>单文件上限</span><input value="20 MB" disabled /></label>
+              <label className={styles.field}><span>单文件上限</span><input value="10 MB" disabled /></label>
             </div>
           </section>
 

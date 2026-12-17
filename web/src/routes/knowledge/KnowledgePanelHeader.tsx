@@ -27,7 +27,7 @@ export function KnowledgePanelHeader({
       <div className={styles.titleBlock}>
         <h2>{active.name}</h2>
         <p>
-          {active.docCount} / 1000 个文档 · {active.chunkCount} 切片 · 支持 .md / .txt
+          {active.docCount} / 1000 个文档 · {active.chunkCount} 切片 · 支持 .md / .txt / .pdf / .docx（OCR 尚未接入）
         </p>
       </div>
       <div className={styles.panelActions}>
@@ -54,7 +54,7 @@ export function KnowledgePanelHeader({
         <input
           ref={fileRef}
           type="file"
-          accept=".md,.markdown,.txt"
+          accept=".md,.markdown,.txt,.pdf,.docx"
           multiple
           data-testid="kb-file-input"
           className={styles.fileInput}

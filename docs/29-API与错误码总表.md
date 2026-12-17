@@ -520,7 +520,7 @@
 | PATCH | `/knowledge-bases/{id}` | 设置 |
 | DELETE | `/knowledge-bases/{id}` | 删除 |
 | GET | `/knowledge-bases/{id}/docs` | 文档列表，`q/folder/cursor` |
-| POST | `/knowledge-bases/{id}/docs` | 上传（multipart） |
+| POST | `/knowledge-bases/{id}/docs` | 上传文本或文档：JSON `content`（.md/.markdown/.txt）或 `contentBase64`（.pdf 文本层 / .docx），解析后切片入库；扫描件 PDF 需 OCR（返回 503 `KB_PREREQUISITES_FAILED` / `ocr_required`） |
 | GET | `/knowledge-docs/{id}` | 文档详情 |
 | GET | `/knowledge-docs/{id}/preview` | 预览 URL |
 | POST | `/knowledge-docs/{id}/reindex` | 重建 |

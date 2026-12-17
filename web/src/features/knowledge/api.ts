@@ -51,8 +51,9 @@ export function useUpdateKb() {
 export function useUploadDoc(kbId: string) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (body: { filename: string; content: string }) =>
-      knowledge.upload(kbId, body),
+    mutationFn: (body: {
+      filename: string; content?: string; contentBase64?: string;
+    }) => knowledge.upload(kbId, body),
     onSuccess: () => {
       void client.invalidateQueries({
         predicate: (query) => query.queryKey[0] === "knowledge-docs"

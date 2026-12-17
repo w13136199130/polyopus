@@ -31,8 +31,18 @@ import { KnowledgeOverlays } from "./KnowledgeOverlays";
 import { RetrievalPanel } from "./RetrievalPanel";
 import styles from "./KnowledgePage.module.css";
 
-const TEXT_EXT = /\.(md|markdown|txt)$/i;
+const SUPPORTED_EXT = /\.(md|markdown|txt|pdf|docx)$/i;
+const BINARY_EXT = /\.(pdf|docx)$/i;
 type Tab = "docs" | "retrieval";
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = "";
+  const chunk = 0x8000;
+  for (let index = 0; index < bytes.length; index += chunk) {
+    binary += String.fromCharCode(...Array.from(bytes.subarray(index, index + chunk)));
+  }
+  return btoa(binary);
+}
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : "操作失败";
@@ -115,12 +125,23 @@ export function KnowledgePage() {
     setError(null);
     let done = 0;
     for (const file of Array.from(files)) {
-      if (!TEXT_EXT.test(file.name)) {
-        setError(`暂不支持 ${file.name}（仅 .md/.markdown/.txt）`);
+      if (!SUPPORTED_EXT.test(file.name)) {
+        setError(`暂不支持 ${file.name}（仅 .md/.markdown/.txt/.pdf/.docx）`);
         continue;
       }
       try {
-        await upload.mutateAsync({ filename: file.name, content: await file.text() });
+        if (BINARY_EXT.test(file.name)) {
+          const bytes = new Uint8Array(await file.arrayBuffer());
+          await upload.mutateAsync({
+            filename: file.name,
+            contentBase64: bytesToBase64(bytes),
+          });
+        } else {
+          await upload.mutateAsync({
+            filename: file.name,
+            content: await file.text(),
+          });
+        }
         done += 1;
       } catch (err) {
         setError(messageOf(err));

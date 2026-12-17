@@ -6,7 +6,7 @@ from sqlite3 import Connection
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Query
-from pydantic import BaseModel, Field
+from pydantic import AliasChoices, BaseModel, Field
 
 from polyopus.api.deps import get_db, require_permission
 from polyopus.domains.identity.service import User
@@ -33,7 +33,11 @@ class KbPatchBody(BaseModel):
 
 class DocCreateBody(BaseModel):
     filename: str = Field(min_length=1, max_length=255)
-    content: str = Field(min_length=1)
+    content: str | None = None
+    content_base64: str | None = Field(
+        default=None, max_length=16_000_000,
+        validation_alias=AliasChoices("contentBase64", "content_base64"),
+    )
 
 
 class SearchBody(BaseModel):
@@ -129,8 +133,9 @@ def upload_doc(
     service.ensure_access(
         conn, kb_id, tenant_id=user.tenant_id, user_id=user.user_id, write=True,
     )
-    doc_id = service.ingest_markdown(
-        conn, kb_id, body.filename, body.content, tenant_id=user.tenant_id
+    doc_id = service.ingest_document(
+        conn, kb_id, body.filename, content=body.content,
+        content_base64=body.content_base64, tenant_id=user.tenant_id,
     )
     return service.get_doc(conn, doc_id, tenant_id=user.tenant_id)
 

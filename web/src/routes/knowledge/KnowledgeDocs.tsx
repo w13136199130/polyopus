@@ -99,7 +99,7 @@ export function KnowledgeDocs(props: KnowledgeDocsProps) {
           </>
         }
       >
-        <span className={styles.dragHint}>拖拽 Markdown 到面板即可上传</span>
+        <span className={styles.dragHint}>拖拽 Markdown / PDF / DOCX 到面板即可上传</span>
       </FilterBar>
 
       {selected.size > 0 ? (
@@ -126,7 +126,7 @@ export function KnowledgeDocs(props: KnowledgeDocsProps) {
           title={docSearch ? "没有匹配的文档" : "暂无文档"}
           hint={docSearch
             ? "换个关键词，或清除搜索查看全部。"
-            : "上传一个 Markdown 文件开始。"}
+            : "上传 Markdown、PDF 或 DOCX 文件开始。"}
           action={docSearch
             ? { label: "清除搜索", onClick: () => onDocSearch("") }
             : canWrite ? { label: "新建文件", onClick: onTogglePaste } : undefined}

@@ -4,7 +4,10 @@
 
 from __future__ import annotations
 
+import base64
+import io
 import sqlite3
+import zipfile
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -182,6 +185,147 @@ def test_golden_set_recall_at_5(conn: sqlite3.Connection) -> None:
             misses.append(f"{query} -> expected {expected}")
     recall = hits / len(GOLDEN)
     assert recall >= 0.8, f"recall@5 {recall:.2f} < 0.80; misses: {misses}"
+
+
+def _minimal_pdf(content: bytes) -> bytes:
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        (
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792]"
+            b" /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>"
+        ),
+        (
+            f"<< /Length {len(content)} >>\nstream\n".encode("ascii")
+            + content + b"\nendstream"
+        ),
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ]
+    out = bytearray(b"%PDF-1.4\n")
+    offsets: list[int] = []
+    for index, obj in enumerate(objects, start=1):
+        offsets.append(len(out))
+        out.extend(f"{index} 0 obj\n".encode("ascii"))
+        out.extend(obj)
+        out.extend(b"\nendobj\n")
+    xref = len(out)
+    out.extend(f"xref\n0 {len(objects) + 1}\n".encode("ascii"))
+    out.extend(b"0000000000 65535 f \n")
+    for offset in offsets:
+        out.extend(f"{offset:010d} 00000 n \n".encode("ascii"))
+    out.extend(
+        f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\n".encode("ascii")
+    )
+    out.extend(f"startxref\n{xref}\n%%EOF\n".encode("ascii"))
+    return bytes(out)
+
+
+def _text_pdf(text: str) -> bytes:
+    hex_text = ("feff" + text.encode("utf-16-be").hex()).upper()
+    stream = (
+        f"BT /F1 12 Tf 72 720 Td <{hex_text}> Tj ET".encode("ascii")
+    )
+    return _minimal_pdf(stream)
+
+
+def _minimal_docx(paragraphs: list[tuple[str, str]]) -> bytes:
+    ns = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+    body = "".join(
+        f'<w:p><w:pPr><w:pStyle w:val="{style}"/></w:pPr>'
+        f"<w:r><w:t>{text}</w:t></w:r></w:p>"
+        for style, text in paragraphs
+    )
+    xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        f'<w:document xmlns:w="{ns}"><w:body>{body}</w:body></w:document>'
+    )
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("word/document.xml", xml)
+    return buffer.getvalue()
+
+
+def test_knowledge_api_pdf_and_docx_extraction(tmp_path: Path) -> None:
+    db = tmp_path / "kb-files.db"
+    conn = m.connect(db)
+    m.apply(conn, m.discover(MIGRATIONS))
+    ensure_admin(conn, password="p")
+    conn.close()
+    settings = Settings(
+        db_path=db, secret_key="s", access_ttl_seconds=3600,
+        session_ttl_seconds=86400, embedded_worker=False,
+    )
+    with TestClient(create_app(settings)) as client:
+        assert client.post("/api/v1/auth/login", json={
+            "username": "admin", "password": "p",
+        }).status_code == 200
+        kb_id = client.post("/api/v1/knowledge-bases", json={
+            "name": "文件解析库",
+        }).json()["kbId"]
+
+        pdf = _text_pdf("备份策略：每天凌晨执行全量备份，保留最近七份。")
+        uploaded_pdf = client.post(
+            f"/api/v1/knowledge-bases/{kb_id}/docs",
+            json={
+                "filename": "manual.pdf",
+                "contentBase64": base64.b64encode(pdf).decode("ascii"),
+            },
+        )
+        assert uploaded_pdf.status_code == 201, uploaded_pdf.text
+        assert uploaded_pdf.json()["mime"] == "application/pdf"
+        pdf_preview = client.get(
+            f"/api/v1/knowledge-docs/{uploaded_pdf.json()['docId']}/preview"
+        )
+        assert pdf_preview.status_code == 200, pdf_preview.text
+        assert any(
+            "备份策略" in str(chunk["content"])
+            for chunk in pdf_preview.json()["chunks"]
+        )
+
+        docx = _minimal_docx([
+            ("Heading1", "运维手册"),
+            ("Normal", "升级前执行 poly migrate 检查迁移。"),
+        ])
+        uploaded_docx = client.post(
+            f"/api/v1/knowledge-bases/{kb_id}/docs",
+            json={
+                "filename": "runbook.docx",
+                "contentBase64": base64.b64encode(docx).decode("ascii"),
+            },
+        )
+        assert uploaded_docx.status_code == 201, uploaded_docx.text
+        assert uploaded_docx.json()["mime"].endswith("wordprocessingml.document")
+        docx_preview = client.get(
+            f"/api/v1/knowledge-docs/{uploaded_docx.json()['docId']}/preview"
+        )
+        assert any(
+            "poly migrate" in str(chunk["content"])
+            for chunk in docx_preview.json()["chunks"]
+        )
+        assert any(
+            "运维手册" in str(chunk["heading"])
+            for chunk in docx_preview.json()["chunks"]
+        )
+
+        scanned = client.post(
+            f"/api/v1/knowledge-bases/{kb_id}/docs",
+            json={
+                "filename": "scan.pdf",
+                "contentBase64": base64.b64encode(
+                    _minimal_pdf(b"BT /F1 12 Tf 72 720 Td ET")
+                ).decode("ascii"),
+            },
+        )
+        assert scanned.status_code == 503, scanned.text
+        assert scanned.json()["error"]["code"] == "KB_PREREQUISITES_FAILED"
+        assert scanned.json()["error"]["details"]["reason"] == "ocr_required"
+
+        unsupported = client.post(
+            f"/api/v1/knowledge-bases/{kb_id}/docs",
+            json={"filename": "data.json", "content": "{}"},
+        )
+        assert unsupported.status_code == 415, unsupported.text
+        assert unsupported.json()["error"]["code"] == "KB_UNSUPPORTED_TYPE"
 
 
 def test_knowledge_api_crud_upload_preview_search(tmp_path: Path) -> None:

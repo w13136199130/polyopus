@@ -1122,7 +1122,9 @@ export const knowledge = {
     );
   }),
   upload: op("POST", "/knowledge-bases/{kb_id}/docs", (
-    kbId: string, body: { filename: string; content: string },
+    kbId: string, body: {
+      filename: string; content?: string; contentBase64?: string;
+    },
   ) => apiFetch<KnowledgeDocRow>(
     `/knowledge-bases/${encodeURIComponent(kbId)}/docs`,
     { method: "POST", body: JSON.stringify(body) },

@@ -87,6 +87,33 @@ test("knowledge: file upload, preview, retrieval and batch delete", async ({ pag
   await expect(page.getByText(`已删除 ${name}`)).toBeVisible();
 });
 
+test("knowledge: PDF text extraction upload", async ({ page }) => {
+  await login(page);
+  await page.goto("/knowledge");
+
+  const name = `E2E PDF ${Date.now()}`;
+  await page.getByTestId("kb-new").click();
+  await page.getByTestId("kb-name").fill(name);
+  await page.getByTestId("kb-create").click();
+  await expect(page.getByText(`已创建知识库 ${name}`)).toBeVisible();
+
+  const text = "Deployment requires poly migrate and seven backups.";
+  const stream = `BT /F1 12 Tf 72 720 Td (${text}) Tj ET`;
+  const pdf = `%PDF-1.4\n1 0 obj\n<< /Length ${stream.length} >>\nstream\n${stream}\nendstream\nendobj\ntrailer\n<<>>\n%%EOF\n`;
+  await page.getByTestId("kb-pick-files").click();
+  await page.setInputFiles("input[data-testid=kb-file-input]", {
+    name: "guide.pdf",
+    mimeType: "application/pdf",
+    buffer: Buffer.from(pdf, "ascii"),
+  });
+  const row = page.getByTestId("doc-card").filter({ hasText: "guide.pdf" });
+  await expect(row).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText("已上传 1 个文档")).toBeVisible();
+  await row.getByTestId("doc-preview").click();
+  const drawer = page.getByRole("dialog", { name: "文档预览" });
+  await expect(drawer).toContainText("poly migrate");
+});
+
 /** 交互还原 (knowledge-debug): pipeline chips + per-doc 重建 on the doc row. */
 test("knowledge: pipeline chips and per-doc reindex", async ({ page }) => {
   await login(page);

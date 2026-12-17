@@ -18,6 +18,7 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
+from polyopus.domains.knowledge import extract
 from polyopus.platform.errors import AppError
 
 TENANT = "default"
@@ -411,14 +412,12 @@ def delete_kb(
     conn.commit()
 
 
-def ingest_markdown(
-    conn: sqlite3.Connection, kb_id: str, filename: str, markdown: str,
-    *, tenant_id: str = TENANT,
+def _ingest_text(
+    conn: sqlite3.Connection, kb_id: str, filename: str, text: str, *,
+    mime: str, raw_size: int, sha: str, tenant_id: str = TENANT,
 ) -> str:
-    """Deterministic md pipeline: chunk -> rows -> reindex per KB."""
     _kb(conn, kb_id, tenant_id)
     doc_id = "kd_" + secrets.token_hex(8)
-    sha = hashlib.sha256(markdown.encode("utf-8")).hexdigest()
     now = int(time.time())
     try:
         conn.execute(
@@ -426,9 +425,9 @@ def ingest_markdown(
             INSERT INTO knowledge_docs
               (tenant_id, doc_id, kb_id, filename, mime, size, sha256, status,
                storage_key, created_at, updated_at)
-            VALUES (?, ?, ?, ?, 'text/markdown', ?, ?, 'ready', ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 'ready', ?, ?, ?)
             """,
-            (tenant_id, doc_id, kb_id, filename, len(markdown.encode()), sha,
+            (tenant_id, doc_id, kb_id, filename, mime, raw_size, sha,
              f"kb/{kb_id}/{doc_id}", now, now),
         )
     except sqlite3.IntegrityError as exc:
@@ -441,7 +440,7 @@ def ingest_markdown(
             details={"reason": "duplicate document", "sha256": sha[:12],
                      "existingDocId": existing[0] if existing else None},
         ) from exc
-    chunks = chunk_markdown(markdown)
+    chunks = chunk_markdown(text)
     for chunk in chunks:
         conn.execute(
             """
@@ -466,6 +465,35 @@ def ingest_markdown(
     conn.commit()
     _reindex_kb(conn, kb_id)
     return doc_id
+
+
+def ingest_markdown(
+    conn: sqlite3.Connection, kb_id: str, filename: str, markdown: str,
+    *, tenant_id: str = TENANT,
+) -> str:
+    """Deterministic md pipeline: chunk -> rows -> reindex per KB."""
+    raw = markdown.encode("utf-8")
+    return _ingest_text(
+        conn, kb_id, filename, markdown, mime="text/markdown",
+        raw_size=len(raw), sha=hashlib.sha256(raw).hexdigest(),
+        tenant_id=tenant_id,
+    )
+
+
+def ingest_document(
+    conn: sqlite3.Connection, kb_id: str, filename: str, *,
+    content: str | None = None,
+    content_base64: str | None = None,
+    tenant_id: str = TENANT,
+) -> str:
+    """Extract text from md/txt/pdf/docx and ingest it as knowledge chunks."""
+    parsed = extract.parse_document(
+        filename, content=content, content_base64=content_base64,
+    )
+    return _ingest_text(
+        conn, kb_id, filename, parsed.text, mime=parsed.mime,
+        raw_size=parsed.size, sha=parsed.sha256, tenant_id=tenant_id,
+    )
 
 
 # ---- documents ---------------------------------------------------------------
