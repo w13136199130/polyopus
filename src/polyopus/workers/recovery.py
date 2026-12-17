@@ -76,6 +76,7 @@ def recover_expired(
     now: int | None = None,
 ) -> list[Recovered]:
     """Requeue checkpointed turns; fail turns that cannot be resumed safely."""
+    from polyopus.platform.db.tx import transaction
     from polyopus.workers.turn_checkpoint import fail_turn
 
     ts = lease._now(conn, now)
@@ -84,16 +85,22 @@ def recover_expired(
     for run in lease.expired(conn, now):
         turn_id = str(run["turn_id"])
         old_run_id = str(run["run_id"])
+        # CAS the expiry claim: concurrent recoveries (multiple workers or
+        # startups) must only process an expired run once.
+        with transaction(conn):
+            claimed = conn.execute(
+                "UPDATE runs SET status = 'failed', finished_at = ?,"
+                " lease_owner = NULL, lease_until = NULL"
+                " WHERE run_id = ? AND status IN ('leased', 'running')"
+                " AND lease_until IS NOT NULL AND lease_until < ?",
+                (ts, old_run_id, ts),
+            ).rowcount
+        if claimed != 1:
+            continue
         turn = conn.execute(
             "SELECT tenant_id, thread_id, status FROM turns WHERE turn_id = ?",
             (turn_id,),
         ).fetchone()
-        conn.execute(
-            "UPDATE runs SET status = 'failed', finished_at = ?, lease_owner = NULL,"
-            " lease_until = NULL WHERE run_id = ?",
-            (ts, old_run_id),
-        )
-        conn.commit()
         if turn is None:
             continue
         tenant_id = str(turn["tenant_id"])

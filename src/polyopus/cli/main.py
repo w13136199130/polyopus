@@ -196,6 +196,7 @@ def cmd_migrate(args: argparse.Namespace) -> int:
 
         conn = connect(db_path)
         try:
+            pending(conn, migrations)  # validate gaps / unknown applied versions
             applied = apply(conn, migrations)
             if not has_owner(conn):
                 created_admin, one_time_password = ensure_admin(
@@ -277,6 +278,7 @@ def _migrate_and_seed() -> int:
         migrations = discover(MIGRATIONS_DIR)
         conn = connect(settings.resolved_db_path())
         try:
+            pending(conn, migrations)  # validate gaps / unknown applied versions
             applied = apply(conn, migrations)
             if not has_owner(conn):
                 created, password = ensure_admin(

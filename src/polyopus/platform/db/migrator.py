@@ -74,6 +74,12 @@ def discover(migrations_dir: Path, *, dialect: str = "sqlite") -> list[Migration
     versions = [m.version for m in found]
     if len(set(versions)) != len(versions):
         raise MigratorError("MIGRATION_VERSION_DUPLICATE", f"versions: {versions}")
+    if versions and versions != list(range(1, len(versions) + 1)):
+        missing = sorted(set(range(1, max(versions) + 1)) - set(versions))
+        raise MigratorError(
+            "MIGRATION_VERSION_GAP",
+            f"migration versions must be contiguous from 1; missing: {missing}",
+        )
     return found
 
 
@@ -137,10 +143,17 @@ def applied(conn: sqlite3.Connection) -> dict[int, str]:
 
 def pending(conn: sqlite3.Connection, migrations: list[Migration]) -> list[Migration]:
     done = applied(conn)
-    if done and migrations and max(done) > max(m.version for m in migrations):
+    known = {m.version for m in migrations}
+    if done and migrations and max(done) > max(known):
         raise MigratorError(
             "SCHEMA_TOO_NEW",
-            f"database has version {max(done)}, code only has {max(m.version for m in migrations)}",
+            f"database has version {max(done)}, code only has {max(known)}",
+        )
+    missing = sorted(set(done) - known)
+    if missing:
+        raise MigratorError(
+            "MIGRATION_MISSING",
+            f"database has applied versions not present in code: {missing}",
         )
     return [m for m in migrations if m.version not in done]
 
@@ -167,37 +180,45 @@ def apply(
     now: int | None = None,
 ) -> list[Migration]:
     """Apply pending migrations in order. Returns the ones applied."""
-    ensure_bootstrap(conn)
-    done = applied(conn)
+    from polyopus.platform.db.tx import transaction
+
+    with transaction(conn, immediate=True):
+        ensure_bootstrap(conn)
     applied_now: list[Migration] = []
 
     for migration in migrations:
-        if migration.version in done:
-            if done[migration.version] != migration.checksum:
-                raise MigratorError(
-                    "MIGRATION_CHECKSUM_MISMATCH",
-                    f"{migration.path.name} changed after being applied; "
-                    "restore it or add a new migration",
-                )
-            continue
-
+        applied_flag = False
         try:
-            from polyopus.platform.db.tx import transaction
-
-            with transaction(conn, immediate=False):
-                for stmt in _statements(migration.sql):
-                    conn.execute(stmt)
-                conn.execute(
-                    "INSERT INTO schema_migrations(version, applied_at, checksum)"
-                    " VALUES (?,?,?)",
-                    (migration.version, now or int(time.time()), migration.checksum),
-                )
+            with transaction(conn, immediate=True):
+                # Re-check inside the write lock: two processes starting at
+                # the same time must serialize instead of both running DDL.
+                row = conn.execute(
+                    "SELECT checksum FROM schema_migrations WHERE version = ?",
+                    (migration.version,),
+                ).fetchone()
+                if row is not None:
+                    if str(row[0]) != migration.checksum:
+                        raise MigratorError(
+                            "MIGRATION_CHECKSUM_MISMATCH",
+                            f"{migration.path.name} changed after being applied; "
+                            "restore it or add a new migration",
+                        )
+                else:
+                    for stmt in _statements(migration.sql):
+                        conn.execute(stmt)
+                    conn.execute(
+                        "INSERT INTO schema_migrations(version, applied_at, checksum)"
+                        " VALUES (?,?,?)",
+                        (migration.version, now or int(time.time()), migration.checksum),
+                    )
+                    applied_flag = True
         except sqlite3.Error as exc:
             raise MigratorError(
                 "MIGRATION_FAILED", f"{migration.path.name}: {exc}"
             ) from exc
 
-        applied_now.append(migration)
+        if applied_flag:
+            applied_now.append(migration)
 
     if migrations:
         conn.execute(f"PRAGMA user_version = {max(m.version for m in migrations)}")

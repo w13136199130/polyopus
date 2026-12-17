@@ -161,3 +161,39 @@ def test_recover_and_resume_drives_checkpointed_turn(
     assert conn.execute(
         "SELECT status FROM turns WHERE turn_id = ?", (turn_id,)
     ).fetchone()[0] == "completed"
+
+
+def test_concurrent_recovery_claims_expired_run_once(tmp_path: Path) -> None:
+    import concurrent.futures
+    import threading
+
+    db = tmp_path / "concurrent-recovery.db"
+    setup = m.connect(db)
+    m.apply(setup, m.discover(MIGRATIONS))
+    _thread_id, turn_id, old_run = _checkpointed_expired_run(setup)
+    setup.close()
+    barrier = threading.Barrier(2)
+
+    def recover(owner: str) -> int:
+        local = m.connect(db)
+        try:
+            barrier.wait(timeout=5)
+            return len(recover_expired(local, EventStore(local), owner=owner))
+        finally:
+            local.close()
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        counts = sorted(pool.map(recover, ["w1", "w2"]))
+    assert counts == [0, 1]
+    check = m.connect(db)
+    try:
+        assert int(check.execute(
+            "SELECT count(*) FROM runs WHERE turn_id = ? AND run_id = ?"
+            " AND status = 'failed'",
+            (turn_id, old_run),
+        ).fetchone()[0]) == 1
+        assert check.execute(
+            "SELECT status FROM turns WHERE turn_id = ?", (turn_id,)
+        ).fetchone()[0] == "queued"
+    finally:
+        check.close()
