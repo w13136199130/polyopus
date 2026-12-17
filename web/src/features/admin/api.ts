@@ -2,6 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  adminApp,
   adminModels,
   adminSecurity,
   modelServices,
@@ -12,7 +13,14 @@ import {
   storageApi,
   users,
 } from "@/lib/api/endpoints";
-import type { SecurityRule, StorageBackendCreate } from "@/lib/api/wire";
+import type {
+  AppConfigFile,
+  ModelServicesResponse,
+  ProviderListResponse,
+  SecurityRule,
+  StorageBackendCreate,
+  StorageBackendUpdate,
+} from "@/lib/api/wire";
 
 export const adminKeys = {
   users: ["admin-users"] as const,
@@ -225,7 +233,10 @@ export function useImportQuotaMatrix() {
   });
 }
 
-export function useAudit(filter: { action?: string; actorId?: string; result?: string }) {
+export function useAudit(filter: {
+  action?: string; actorId?: string; result?: string;
+  since?: number; until?: number; limit?: number;
+}) {
   const key = JSON.stringify(filter);
   return useQuery({
     queryKey: adminOpsKeys.audit(key),
@@ -243,7 +254,16 @@ export function useBackups() {
 export function useCreateBackup() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: adminOps.createBackup,
+    mutationFn: (body?: { includes?: Record<string, boolean> }) =>
+      adminOps.createBackup(body),
+    onSuccess: () => void client.invalidateQueries({ queryKey: adminOpsKeys.backups }),
+  });
+}
+
+export function useImportBackup() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (contentBase64: string) => adminOps.importBackup(contentBase64),
     onSuccess: () => void client.invalidateQueries({ queryKey: adminOpsKeys.backups }),
   });
 }
@@ -279,6 +299,7 @@ export const adminConfigKeys = {
   storageOptions: ["storage-options"] as const,
   backupAuto: ["admin-backup-auto"] as const,
   security: ["admin-security"] as const,
+  app: ["admin-app"] as const,
   modelServices: (family: string) => ["admin-model-services", family] as const,
 };
 
@@ -299,6 +320,16 @@ export function useCreateProvider() {
   });
 }
 
+function setProvidersCache(
+  client: ReturnType<typeof useQueryClient>,
+  updater: (rows: ProviderListResponse["items"]) => ProviderListResponse["items"],
+) {
+  client.setQueryData<ProviderListResponse>(
+    adminConfigKeys.providers,
+    (current) => current ? { ...current, items: updater(current.items) } : current,
+  );
+}
+
 export function useUpdateProvider() {
   const client = useQueryClient();
   return useMutation({
@@ -308,12 +339,43 @@ export function useUpdateProvider() {
       baseUrl?: string;
       apiKey?: string;
       models?: string[];
+      disabledModels?: string[];
       enabled?: boolean;
       note?: string;
       defaultModel?: string | null;
       clearApiKey?: boolean;
     }) => adminModels.update(providerId, body),
-    onSuccess: () => void client.invalidateQueries({
+    onMutate: async (input) => {
+      await client.cancelQueries({ queryKey: adminConfigKeys.providers });
+      const previous = client.getQueryData<ProviderListResponse>(
+        adminConfigKeys.providers,
+      );
+      if (previous) {
+        setProvidersCache(client, (rows) => rows.map((row) => {
+          if (row.providerId !== input.providerId) return row;
+          return {
+            ...row,
+            ...(input.name !== undefined ? { name: input.name } : {}),
+            ...(input.baseUrl !== undefined ? { baseUrl: input.baseUrl } : {}),
+            ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
+            ...(input.note !== undefined ? { note: input.note } : {}),
+            ...(input.defaultModel !== undefined
+              ? { defaultModel: input.defaultModel }
+              : {}),
+            ...(input.clearApiKey
+              ? { configured: false, status: "unconfigured" }
+              : {}),
+          };
+        }));
+      }
+      return { previous };
+    },
+    onError: (_error, _input, context) => {
+      if (context?.previous) {
+        client.setQueryData(adminConfigKeys.providers, context.previous);
+      }
+    },
+    onSettled: () => void client.invalidateQueries({
       queryKey: adminConfigKeys.providers,
     }),
   });
@@ -339,6 +401,12 @@ export function useProbeProvider() {
   });
 }
 
+export function useRevealProviderKey() {
+  return useMutation({
+    mutationFn: (providerId: string) => adminModels.revealKey(providerId),
+  });
+}
+
 export function useUpdateProviderModel() {
   const client = useQueryClient();
   return useMutation({
@@ -346,12 +414,57 @@ export function useUpdateProviderModel() {
       providerId: string;
       modelId: string;
       enabled?: boolean;
+      isDefault?: boolean;
+      displayName?: string | null;
       caps?: Record<string, unknown>;
     }) => adminModels.updateModel(input.providerId, input.modelId, {
       enabled: input.enabled,
+      isDefault: input.isDefault,
+      displayName: input.displayName,
       caps: input.caps,
     }),
-    onSuccess: () => void client.invalidateQueries({
+    onMutate: async (input) => {
+      await client.cancelQueries({ queryKey: adminConfigKeys.providers });
+      const previous = client.getQueryData<ProviderListResponse>(
+        adminConfigKeys.providers,
+      );
+      if (previous) {
+        setProvidersCache(client, (rows) => rows.map((row) => ({
+          ...row,
+          models: row.models.map((model) => {
+            const isTarget = row.providerId === input.providerId
+              && model.modelId === input.modelId;
+            if (isTarget) {
+              const nextEnabled = input.enabled ?? model.enabled;
+              return {
+                ...model,
+                enabled: nextEnabled,
+                isDefault: input.isDefault === true
+                  ? true
+                  : (input.isDefault === false ? false : model.isDefault),
+                ...(input.displayName !== undefined
+                  ? { displayName: input.displayName }
+                  : {}),
+                caps: input.caps
+                  ? { ...model.caps, ...input.caps }
+                  : model.caps,
+              };
+            }
+            if (input.isDefault === true) {
+              return { ...model, isDefault: false };
+            }
+            return model;
+          }),
+        })));
+      }
+      return { previous };
+    },
+    onError: (_error, _input, context) => {
+      if (context?.previous) {
+        client.setQueryData(adminConfigKeys.providers, context.previous);
+      }
+    },
+    onSettled: () => void client.invalidateQueries({
       queryKey: adminConfigKeys.providers,
     }),
   });
@@ -361,6 +474,43 @@ export function useProbeProviderModel() {
   return useMutation({
     mutationFn: (input: { providerId: string; modelId: string }) =>
       adminModels.probeModel(input.providerId, input.modelId),
+  });
+}
+
+export function useUpdateProviderModels() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { providerId: string; enabled: boolean }) =>
+      adminModels.updateModels(input.providerId, input.enabled),
+    onMutate: async (input) => {
+      await client.cancelQueries({ queryKey: adminConfigKeys.providers });
+      const previous = client.getQueryData<ProviderListResponse>(
+        adminConfigKeys.providers,
+      );
+      if (previous) {
+        setProvidersCache(client, (rows) => rows.map((row) => (
+          row.providerId === input.providerId
+            ? {
+              ...row,
+              models: row.models.map((model) => ({
+                ...model,
+                enabled: input.enabled,
+                isDefault: model.isDefault,
+              })),
+            }
+            : row
+        )));
+      }
+      return { previous };
+    },
+    onError: (_error, _input, context) => {
+      if (context?.previous) {
+        client.setQueryData(adminConfigKeys.providers, context.previous);
+      }
+    },
+    onSettled: () => void client.invalidateQueries({
+      queryKey: adminConfigKeys.providers,
+    }),
   });
 }
 
@@ -377,6 +527,32 @@ export function useFetchProviderModels() {
     mutationFn: (body: {
       providerId?: string; baseUrl?: string; apiKey?: string;
     }) => adminModels.fetchModels(body),
+  });
+}
+
+export function useRevealModelServiceKey() {
+  return useMutation({
+    mutationFn: (serviceId: string) => modelServices.revealKey(serviceId),
+  });
+}
+
+export function useTestModelService() {
+  return useMutation({
+    mutationFn: (input: {
+      serviceId: string; model?: string; capability?: string; input?: string;
+    }) => modelServices.test(input.serviceId, {
+      model: input.model,
+      capability: input.capability,
+      input: input.input,
+    }),
+  });
+}
+
+export function useFetchModelServiceModels() {
+  return useMutation({
+    mutationFn: (body: {
+      serviceId?: string; baseUrl?: string; apiKey?: string;
+    }) => modelServices.fetchModels(body),
   });
 }
 
@@ -415,14 +591,46 @@ export function useUpdateModelService() {
       apiKey?: string;
       config?: Record<string, unknown>;
       enabled?: boolean;
+      clearApiKey?: boolean;
     }) => modelServices.update(input.serviceId, {
       name: input.name,
       baseUrl: input.baseUrl,
       apiKey: input.apiKey,
       config: input.config,
       enabled: input.enabled,
+      clearApiKey: input.clearApiKey,
     }),
-    onSuccess: (_data, input) => void client.invalidateQueries({
+    onMutate: async (input) => {
+      const key = adminConfigKeys.modelServices(input.family);
+      await client.cancelQueries({ queryKey: key });
+      const previous = client.getQueryData<ModelServicesResponse>(key);
+      if (previous) {
+        client.setQueryData<ModelServicesResponse>(key, {
+          ...previous,
+          items: previous.items.map((item) => (
+            item.serviceId === input.serviceId
+              ? {
+                ...item,
+                ...(input.name !== undefined ? { name: input.name } : {}),
+                ...(input.baseUrl !== undefined ? { baseUrl: input.baseUrl } : {}),
+                ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
+                ...(input.config !== undefined
+                  ? { config: { ...item.config, ...input.config } }
+                  : {}),
+                ...(input.clearApiKey ? { hasKey: false, configured: false } : {}),
+              }
+              : item
+          )),
+        });
+      }
+      return { previous, key };
+    },
+    onError: (_error, _input, context) => {
+      if (context?.previous) {
+        client.setQueryData(context.key, context.previous);
+      }
+    },
+    onSettled: (_data, _error, input) => void client.invalidateQueries({
       queryKey: adminConfigKeys.modelServices(input.family),
     }),
   });
@@ -460,7 +668,7 @@ export function useStorageSnapshot() {
   return useQuery({
     queryKey: adminConfigKeys.storage,
     queryFn: adminStorage.get,
-    refetchInterval: 30_000,
+    staleTime: 60_000,
   });
 }
 
@@ -493,7 +701,7 @@ export function useUpdateStorageBackend() {
   return useMutation({
     mutationFn: ({ backendId, ...body }: {
       backendId: string;
-    } & Partial<StorageBackendCreate>) =>
+    } & StorageBackendUpdate) =>
       adminStorage.updateBackend(backendId, body),
     onSuccess: invalidate,
   });
@@ -550,10 +758,128 @@ export function useRunBackupAuto() {
   });
 }
 
+export function useAdminApp() {
+  return useQuery({
+    queryKey: adminConfigKeys.app,
+    queryFn: adminApp.get,
+  });
+}
+
+function useInvalidateApp() {
+  const client = useQueryClient();
+  return () => void client.invalidateQueries({ queryKey: adminConfigKeys.app });
+}
+
+export function useSaveEnvVar() {
+  const invalidate = useInvalidateApp();
+  return useMutation({
+    mutationFn: (input: { name: string; value: string; secret?: boolean }) =>
+      adminApp.createEnvVar(input),
+    onSuccess: invalidate,
+  });
+}
+
+export function useUpdateEnvVar() {
+  const invalidate = useInvalidateApp();
+  return useMutation({
+    mutationFn: (input: {
+      name: string; value?: string; secret?: boolean;
+    }) => adminApp.updateEnvVar(input.name, {
+      ...(input.value !== undefined ? { value: input.value } : {}),
+      ...(input.secret !== undefined ? { secret: input.secret } : {}),
+    }),
+    onSuccess: invalidate,
+  });
+}
+
+export function useDeleteEnvVar() {
+  const invalidate = useInvalidateApp();
+  return useMutation({
+    mutationFn: (name: string) => adminApp.deleteEnvVar(name),
+    onSuccess: invalidate,
+  });
+}
+
+export function useSaveObservability() {
+  const invalidate = useInvalidateApp();
+  return useMutation({
+    mutationFn: (input: {
+      enabled: boolean; baseUrl: string; publicKey: string;
+      secretKey?: string; clearSecret?: boolean;
+    }) => adminApp.saveObservability(input),
+    onSuccess: invalidate,
+  });
+}
+
+export function useTestObservability() {
+  return useMutation({
+    mutationFn: (input: {
+      baseUrl: string; publicKey: string; secretKey?: string;
+    }) => adminApp.testObservability(input),
+  });
+}
+
+export function useRevealObservabilityKey() {
+  return useMutation({ mutationFn: adminApp.revealObservabilityKey });
+}
+
+export function useRevealEnvVar() {
+  return useMutation({
+    mutationFn: (name: string) => adminApp.revealEnvVar(name),
+  });
+}
+
+export function useSaveCaptcha() {
+  const invalidate = useInvalidateApp();
+  return useMutation({
+    mutationFn: (provider: string) => adminApp.saveCaptcha(provider),
+    onSuccess: invalidate,
+  });
+}
+
+export function useSavePasskeys() {
+  const invalidate = useInvalidateApp();
+  return useMutation({
+    mutationFn: (input: {
+      loginEnabled: boolean; rpId: string; rpName: string; origins: string[];
+    }) => adminApp.savePasskeys(input),
+    onSuccess: invalidate,
+  });
+}
+
+export function useCheckHttps() {
+  return useMutation({
+    mutationFn: (input: { domain: string; staging: boolean }) =>
+      adminApp.checkHttps(input),
+  });
+}
+
+export function useCheckUpdate() {
+  return useMutation({ mutationFn: adminApp.checkUpdate });
+}
+
+export function useSaveAppConfig() {
+  const invalidate = useInvalidateApp();
+  return useMutation({
+    mutationFn: (config: AppConfigFile) => adminApp.saveConfig(config),
+    onSuccess: invalidate,
+  });
+}
+
 export function useSecuritySnapshot() {
   return useQuery({
     queryKey: adminConfigKeys.security,
     queryFn: adminSecurity.get,
+  });
+}
+
+export function useSaveSecuritySettings() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: adminSecurity.saveSettings,
+    onSuccess: () => void client.invalidateQueries({
+      queryKey: adminConfigKeys.security,
+    }),
   });
 }
 

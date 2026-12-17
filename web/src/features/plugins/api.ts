@@ -4,15 +4,55 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { plugins } from "@/lib/api/endpoints";
 import type { PluginRow } from "@/lib/api/wire";
 
-export const pluginKeys = { list: ["plugins"] as const };
+export const pluginKeys = {
+  list: ["plugins"] as const,
+  market: ["plugin-market"] as const,
+};
 
 export function usePlugins() {
   return useQuery({ queryKey: pluginKeys.list, queryFn: plugins.list });
 }
 
+export function usePluginMarket() {
+  return useQuery({ queryKey: pluginKeys.market, queryFn: plugins.market });
+}
+
 function useInvalidate() {
   const client = useQueryClient();
-  return () => void client.invalidateQueries({ queryKey: pluginKeys.list });
+  return () => {
+    void client.invalidateQueries({ queryKey: pluginKeys.list });
+    void client.invalidateQueries({ queryKey: pluginKeys.market });
+    void client.invalidateQueries({ queryKey: ["tools"] });
+  };
+}
+
+export function useInstallMarketPlugin() {
+  const invalidate = useInvalidate();
+  return useMutation({
+    mutationFn: (input: { pluginId: string; overwrite?: boolean }) =>
+      plugins.installMarket(input.pluginId, Boolean(input.overwrite)),
+    onSuccess: invalidate,
+  });
+}
+
+export function useInstallZipPlugin() {
+  const invalidate = useInvalidate();
+  return useMutation({
+    mutationFn: (input: {
+      filename: string;
+      contentBase64: string;
+      overwrite?: boolean;
+    }) => plugins.installZip(input),
+    onSuccess: invalidate,
+  });
+}
+
+export function useReloadPlugins() {
+  const invalidate = useInvalidate();
+  return useMutation({
+    mutationFn: plugins.reload,
+    onSuccess: invalidate,
+  });
 }
 
 export function useInstallExamples() {
@@ -63,9 +103,11 @@ export function useTogglePlugin() {
                 plugin.pluginId === input.pluginId
                   ? {
                       ...plugin,
-                      status: input.enabled ? "enabled" : "disabled",
+                      status: input.enabled
+                        ? (plugin.runtimeReady ? "ready" : "enabled")
+                        : "disabled",
                     }
-                  : plugin,
+                    : plugin,
               ),
             }
           : current,

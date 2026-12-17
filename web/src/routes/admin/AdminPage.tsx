@@ -5,9 +5,9 @@
  * The 用户管理 page owns the 8 sub-tabs rendered under its header.
  */
 
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { useNavigate, useSearchParams } from "react-router";
+import { useSearchParams } from "react-router";
 import { Button, useToast } from "@/components/ui";
 import { PageShell } from "@/layouts/PageShell";
 import { useCan } from "@/lib/auth/permissions";
@@ -39,20 +39,19 @@ const META: Record<Tab, { title: string; subtitle: string }> = {
   },
   plugins: {
     title: "插件管理",
-    subtitle: "服务器插件的安装、启停与权限。",
+    subtitle: "安装并管理服务端插件，各专家可在个性化中单独启用。",
   },
   security: {
     title: "安全防护",
-    subtitle: "配置工具审批、文件访问、敏感信息、命令防护与技能扫描。",
+    subtitle: "配置工具审批、命令防护、文件访问与敏感信息防护。",
   },
   app: {
     title: "应用设置",
-    subtitle: "管理环境变量、备份、HTTPS、系统更新与通行密钥。",
+    subtitle: "管理环境变量、备份、HTTPS 与系统更新。",
   },
 };
 
 export function AdminPage() {
-  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const canAdmin = useCan("admin:write");
   const canUsers = useCan("user:read");
@@ -105,10 +104,6 @@ export function AdminPage() {
     [toast],
   );
 
-  // Header actions open dialogs owned by the active page.
-  const [storageSignal, setStorageSignal] = useState(0);
-  const [securityEditorSignal, setSecurityEditorSignal] = useState(0);
-
   const meta = tab === "security" && !canAdmin
     ? { title: "安全防护", subtitle: "审计日志只读；策略配置需要管理员权限。" }
     : META[tab];
@@ -125,26 +120,6 @@ export function AdminPage() {
         }}
       >
         刷新
-      </Button>
-    );
-  } else if (tab === "storage") {
-    actions = (
-      <Button
-        size="sm"
-        data-testid="storage-backend-new"
-        onClick={() => setStorageSignal((value) => value + 1)}
-      >
-        ＋ 添加存储后端
-      </Button>
-    );
-  } else if (tab === "security" && canAdmin) {
-    actions = (
-      <Button
-        size="sm"
-        data-testid="admin-policy-edit"
-        onClick={() => setSecurityEditorSignal((value) => value + 1)}
-      >
-        编辑策略
       </Button>
     );
   }
@@ -182,14 +157,12 @@ export function AdminPage() {
           <AdminStorageTab
             onNotice={setNotice}
             onError={setError}
-            createSignal={storageSignal}
           />
         ) : null}
         {tab === "plugins" ? (
           <AdminPluginsTab
             onNotice={setNotice}
             onError={setError}
-            onOpenExtensions={() => navigate("/extensions")}
           />
         ) : null}
         {tab === "security" ? (
@@ -197,7 +170,6 @@ export function AdminPage() {
             <AdminSecurityTab
               onNotice={setNotice}
               onError={setError}
-              editorSignal={securityEditorSignal}
             />
           ) : (
             <AdminAuditTab onNotice={setNotice} onError={setError} />

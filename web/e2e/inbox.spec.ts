@@ -94,6 +94,10 @@ test("inbox: batch approve two same-class approvals", async ({ page }) => {
   await expect(page.getByText(/已批准 [0-9]+ 项审批/)).toBeVisible({ timeout: 20_000 });
   await expect(rowA.getByTestId("inbox-select")).toHaveCount(0, { timeout: 20_000 });
   await expect(rowB.getByTestId("inbox-select")).toHaveCount(0, { timeout: 20_000 });
+  // Resolved approvals remain in the inbox as history instead of vanishing.
+  await expect(rowA).toBeVisible();
+  await expect(rowA).toContainText("已批准", { timeout: 20_000 });
+  await expect(rowB).toContainText("已批准", { timeout: 20_000 });
 });
 
 test("inbox: mark read and snooze an approval", async ({ page }) => {

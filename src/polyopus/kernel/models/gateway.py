@@ -35,7 +35,7 @@ class ChatMessage:
 
 @dataclass(frozen=True)
 class ReasoningConfig:
-    effort: Literal["low", "medium", "high"] = "medium"
+    effort: Literal["low", "medium", "high", "max"] = "medium"
 
 
 @dataclass(frozen=True)
@@ -45,8 +45,13 @@ class ModelCaps:
     supports_tools: bool = False
     supports_vision: bool = False
     supports_json: bool = False
+    supports_audio: bool = False
     supports_reasoning: bool = False
-    reasoning_effort: Literal["auto", "off", "low", "medium", "high"] = "auto"
+    allow_disable_reasoning: bool = True
+    reasoning_effort: Literal["auto", "off", "low", "medium", "high", "max"] = "auto"
+    reasoning_levels: tuple[str, ...] = ()
+    reasoning_protocol: str = "auto"
+    reasoning_strength_type: str = "effort"
     cache_style: Literal["anthropic", "openai", "none"] = "none"
 
 

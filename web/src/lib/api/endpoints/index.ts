@@ -7,7 +7,9 @@
 
 import { apiFetch } from "../client";
 import type {
+  AdminAppSnapshot,
   AdminOverview,
+  AppConfigFile,
   AdminSettings,
   AgentFile,
   AgentFileListResponse,
@@ -32,6 +34,8 @@ import type {
   QuotaRow,
   BackupRow,
   DataJobRow,
+  HttpsCheckResult,
+  ObservabilityTestResult,
   AttentionListResponse,
   ChannelListResponse,
   ChannelRoute,
@@ -67,6 +71,7 @@ import type {
   ProactiveEvent,
   ProactiveSettings,
   NotificationRow,
+  PluginMarketResponse,
   PluginRow,
   PostTurnResponse,
   ProviderFetchModelsResult,
@@ -75,6 +80,7 @@ import type {
   ProviderProbeResult,
   ProviderRow,
   SecurityRule,
+  SecuritySettingsPayload,
   SecuritySnapshot,
   SessionUser,
   AdminUserListResponse,
@@ -97,6 +103,7 @@ import type {
   SourceView,
   StorageBackendCreate,
   StorageBackendRow,
+  StorageBackendUpdate,
   StorageOptionRow,
   StorageProbeResult,
   StorageSnapshot,
@@ -263,8 +270,17 @@ export const threads = {
 };
 
 export const attentions = {
-  list: op("GET", "/attentions", () =>
-    apiFetch<AttentionListResponse>("/attentions")),
+  list: op("GET", "/attentions", (params?: {
+    includeResolved?: boolean; limit?: number;
+  }) => {
+    const query = new URLSearchParams();
+    if (params?.includeResolved) query.set("includeResolved", "1");
+    if (params?.limit) query.set("limit", String(params.limit));
+    const suffix = query.toString();
+    return apiFetch<AttentionListResponse>(
+      `/attentions${suffix ? `?${suffix}` : ""}`,
+    );
+  }),
   answer: op(
     "POST",
     "/attentions/{attention_id}/answer",
@@ -867,11 +883,15 @@ export const adminOps = {
   })),
   audit: op("GET", "/admin/audit", (params?: {
     action?: string; actorId?: string; result?: string;
+    since?: number; until?: number; limit?: number;
   }) => {
     const query = new URLSearchParams();
     if (params?.action) query.set("action", params.action);
     if (params?.actorId) query.set("actorId", params.actorId);
     if (params?.result) query.set("result", params.result);
+    if (params?.since !== undefined) query.set("since", String(params.since));
+    if (params?.until !== undefined) query.set("until", String(params.until));
+    if (params?.limit !== undefined) query.set("limit", String(params.limit));
     const suffix = query.toString();
     return apiFetch<{ items: AuditRow[] }>(
       `/admin/audit${suffix ? `?${suffix}` : ""}`,
@@ -879,10 +899,16 @@ export const adminOps = {
   }),
   backups: op("GET", "/admin/backup", () =>
     apiFetch<{ items: BackupRow[] }>("/admin/backup")),
-  createBackup: op("POST", "/admin/backup", () =>
-    apiFetch<BackupRow>("/admin/backup", {
-      method: "POST", body: JSON.stringify({}),
-    })),
+  createBackup: op("POST", "/admin/backup", (body?: {
+    includes?: Record<string, boolean>;
+  }) => apiFetch<BackupRow>("/admin/backup", {
+    method: "POST", body: JSON.stringify(body ?? {}),
+  })),
+  importBackup: op("POST", "/admin/backup/import", (
+    contentBase64: string,
+  ) => apiFetch<BackupRow>("/admin/backup/import", {
+    method: "POST", body: JSON.stringify({ contentBase64 }),
+  })),
   restoreBackup: op("POST", "/admin/backup/{backup_id}/restore", (backupId: string) =>
     apiFetch<BackupRow>(
       `/admin/backup/${encodeURIComponent(backupId)}/restore`, { method: "POST" },
@@ -895,6 +921,67 @@ export const adminOps = {
     apiFetch<{ items: DataJobRow[] }>("/admin/data-jobs")),
 };
 
+
+export const adminApp = {
+  get: op("GET", "/admin/app", () =>
+    apiFetch<AdminAppSnapshot>("/admin/app")),
+  createEnvVar: op("POST", "/admin/app/env-vars", (body: {
+    name: string; value: string; secret?: boolean;
+  }) => apiFetch<AdminAppSnapshot["envVars"][number]>("/admin/app/env-vars", {
+    method: "POST", body: JSON.stringify(body),
+  })),
+  updateEnvVar: op("PATCH", "/admin/app/env-vars/{name}", (
+    name: string, body: { value?: string; secret?: boolean },
+  ) => apiFetch<AdminAppSnapshot["envVars"][number]>(
+    `/admin/app/env-vars/${encodeURIComponent(name)}`,
+    { method: "PATCH", body: JSON.stringify(body) },
+  )),
+  deleteEnvVar: op("DELETE", "/admin/app/env-vars/{name}", (name: string) =>
+    apiFetch<{ ok: boolean; name: string }>(
+      `/admin/app/env-vars/${encodeURIComponent(name)}`, { method: "DELETE" },
+    )),
+  revealEnvVar: op("POST", "/admin/app/env-vars/{name}/reveal", (name: string) =>
+    apiFetch<{ name: string; value: string }>(
+      `/admin/app/env-vars/${encodeURIComponent(name)}/reveal`,
+      { method: "POST" },
+    )),
+  saveObservability: op("PUT", "/admin/app/observability", (body: {
+    enabled: boolean; baseUrl: string; publicKey: string;
+    secretKey?: string; clearSecret?: boolean;
+  }) => apiFetch<AdminAppSnapshot>("/admin/app/observability", {
+    method: "PUT", body: JSON.stringify(body),
+  })),
+  testObservability: op("POST", "/admin/app/observability/test", (body: {
+    baseUrl: string; publicKey: string; secretKey?: string;
+  }) => apiFetch<ObservabilityTestResult>("/admin/app/observability/test", {
+    method: "POST", body: JSON.stringify(body),
+  })),
+  revealObservabilityKey: op("POST", "/admin/app/observability/reveal-key", () =>
+    apiFetch<{ secretKey: string }>("/admin/app/observability/reveal-key", {
+      method: "POST",
+    })),
+  saveCaptcha: op("PUT", "/admin/app/captcha", (provider: string) =>
+    apiFetch<AdminAppSnapshot>("/admin/app/captcha", {
+      method: "PUT", body: JSON.stringify({ provider }),
+    })),
+  savePasskeys: op("PUT", "/admin/app/passkeys", (body: {
+    loginEnabled: boolean; rpId: string; rpName: string; origins: string[];
+  }) => apiFetch<AdminAppSnapshot>("/admin/app/passkeys", {
+    method: "PUT", body: JSON.stringify(body),
+  })),
+  checkHttps: op("POST", "/admin/app/https/check", (body: {
+    domain: string; staging: boolean;
+  }) => apiFetch<HttpsCheckResult>("/admin/app/https/check", {
+    method: "POST", body: JSON.stringify(body),
+  })),
+  checkUpdate: op("GET", "/admin/app/update", () =>
+    apiFetch<AdminAppSnapshot["update"]>("/admin/app/update")),
+  saveConfig: op("PUT", "/admin/app/config", (config: AppConfigFile) =>
+    apiFetch<AdminAppSnapshot & { saved: boolean; restartRequired: boolean }>(
+      "/admin/app/config",
+      { method: "PUT", body: JSON.stringify({ config }) },
+    )),
+};
 
 export const settings = {
   exportData: op("POST", "/me/export", (body?: {
@@ -940,6 +1027,25 @@ export const settings = {
 export const plugins = {
   list: op("GET", "/plugins", () =>
     apiFetch<{ items: PluginRow[] }>("/plugins")),
+  market: op("GET", "/plugins/market", () =>
+    apiFetch<PluginMarketResponse>("/plugins/market")),
+  installMarket: op("POST", "/plugins/market/{plugin_id}/install", (
+    pluginId: string, overwrite = false,
+  ) => apiFetch<PluginRow>(
+    `/plugins/market/${encodeURIComponent(pluginId)}/install${
+      overwrite ? "?overwrite=true" : ""
+    }`,
+    { method: "POST" },
+  )),
+  reload: op("POST", "/plugins/reload", () =>
+    apiFetch<{ items: PluginRow[] }>("/plugins/reload", { method: "POST" })),
+  installZip: op("POST", "/plugins/install-zip", (body: {
+    filename: string;
+    contentBase64: string;
+    overwrite?: boolean;
+  }) => apiFetch<PluginRow>("/plugins/install-zip", {
+    method: "POST", body: JSON.stringify(body),
+  })),
   install: op("POST", "/plugins/{plugin_id}/install", (
     pluginId: string,
     body: { manifest: Record<string, unknown>; signature: string; signer?: string },
@@ -1300,6 +1406,31 @@ export const modelServices = {
     `/admin/model-services/${encodeURIComponent(family)}`,
     { method: "POST", body: JSON.stringify(body) },
   )),
+  revealKey: op("POST", "/admin/model-services/{service_id}/reveal-key", (
+    serviceId: string,
+  ) => apiFetch<{ serviceId: string; apiKey: string }>(
+    `/admin/model-services/${encodeURIComponent(serviceId)}/reveal-key`,
+    { method: "POST" },
+  )),
+  test: op("POST", "/admin/model-services/{service_id}/test", (
+    serviceId: string,
+    body: { model?: string; capability?: string; input?: string },
+  ) => apiFetch<{
+    ok: boolean;
+    detail: string;
+    family?: string;
+    model?: string;
+    dimension?: number;
+    provider?: string;
+  }>(
+    `/admin/model-services/${encodeURIComponent(serviceId)}/test`,
+    { method: "POST", body: JSON.stringify(body) },
+  )),
+  fetchModels: op("POST", "/admin/model-services/fetch-models", (body: {
+    serviceId?: string; baseUrl?: string; apiKey?: string;
+  }) => apiFetch<ProviderFetchModelsResult>("/admin/model-services/fetch-models", {
+    method: "POST", body: JSON.stringify(body),
+  })),
   update: op("PATCH", "/admin/model-services/{service_id}", (
     serviceId: string,
     body: {
@@ -1308,6 +1439,7 @@ export const modelServices = {
       apiKey?: string;
       config?: Record<string, unknown>;
       enabled?: boolean;
+      clearApiKey?: boolean;
     },
   ) => apiFetch<{ family: string; item: ModelServiceRow }>(
     `/admin/model-services/${encodeURIComponent(serviceId)}`,
@@ -1533,6 +1665,7 @@ export const adminModels = {
     apiFetch<ProviderListResponse>("/admin/providers")),
   create: op("POST", "/admin/providers", (body: {
     name: string; baseUrl: string; apiKey: string; models: string[];
+    disabledModels?: string[];
     note?: string; defaultModel?: string | null;
   }) => apiFetch<ProviderRow>("/admin/providers", {
     method: "POST", body: JSON.stringify(body),
@@ -1549,7 +1682,11 @@ export const adminModels = {
   updateModel: op("PATCH", "/admin/providers/{provider_id}/models/{model_id}", (
     providerId: string,
     modelId: string,
-    body: { enabled?: boolean; caps?: Record<string, unknown> },
+    body: {
+      enabled?: boolean; isDefault?: boolean;
+      displayName?: string | null;
+      caps?: Record<string, unknown>;
+    },
   ) => apiFetch<ProviderModelRow>(
     `/admin/providers/${encodeURIComponent(providerId)}/models/${encodeURIComponent(modelId)}`,
     { method: "PATCH", body: JSON.stringify(body) },
@@ -1561,6 +1698,13 @@ export const adminModels = {
     `/admin/providers/${encodeURIComponent(providerId)}/models/${encodeURIComponent(modelId)}/probe`,
     { method: "POST" },
   )),
+  updateModels: op("PATCH", "/admin/providers/{provider_id}/models", (
+    providerId: string,
+    enabled: boolean,
+  ) => apiFetch<{ providerId: string; enabled: boolean; items: ProviderModelRow[] }>(
+    `/admin/providers/${encodeURIComponent(providerId)}/models`,
+    { method: "PATCH", body: JSON.stringify({ enabled }) },
+  )),
   remove: op("DELETE", "/admin/providers/{provider_id}", (providerId: string) =>
     apiFetch<{ ok: boolean; providerId: string }>(
       `/admin/providers/${encodeURIComponent(providerId)}`, { method: "DELETE" },
@@ -1569,6 +1713,12 @@ export const adminModels = {
     apiFetch<ProviderRow & { ok: boolean; detail: string }>(
       `/admin/providers/${encodeURIComponent(providerId)}/probe`, { method: "POST" },
     )),
+  revealKey: op("POST", "/admin/providers/{provider_id}/reveal-key", (
+    providerId: string,
+  ) => apiFetch<{ providerId: string; apiKey: string }>(
+    `/admin/providers/${encodeURIComponent(providerId)}/reveal-key`,
+    { method: "POST" },
+  )),
   probeConfig: op("POST", "/admin/providers/probe", (body: {
     providerId?: string; baseUrl?: string; apiKey?: string; model?: string;
   }) => apiFetch<ProviderProbeResult>("/admin/providers/probe", {
@@ -1592,7 +1742,7 @@ export const adminStorage = {
     })),
   updateBackend: op("PATCH", "/admin/storage/backends/{backend_id}", (
     backendId: string,
-    body: Partial<StorageBackendCreate>,
+    body: StorageBackendUpdate,
   ) => apiFetch<StorageBackendRow>(
     `/admin/storage/backends/${encodeURIComponent(backendId)}`,
     { method: "PATCH", body: JSON.stringify(body) },
@@ -1628,6 +1778,12 @@ export const adminStorage = {
 export const adminSecurity = {
   get: op("GET", "/admin/security", () =>
     apiFetch<SecuritySnapshot>("/admin/security")),
+  saveSettings: op("PUT", "/admin/security/settings", (
+    body: SecuritySettingsPayload,
+  ) => apiFetch<SecuritySnapshot & { saved: boolean }>(
+    "/admin/security/settings",
+    { method: "PUT", body: JSON.stringify(body) },
+  )),
   publish: op("PUT", "/admin/security/policy", (rules: SecurityRule[]) =>
     apiFetch<SecuritySnapshot & { published: { version: number } }>(
       "/admin/security/policy",
@@ -1864,5 +2020,5 @@ export const ENDPOINT_GROUPS = [
   connectors, plugins, settings, adminOps, models, workspace, memories, proactive,
   skills,
   skillMarket, expertMarket, subagentCatalog,
-  adminModels, adminStorage, adminSecurity, adminOverview, storageApi,
+  adminModels, adminStorage, adminSecurity, adminApp, adminOverview, storageApi,
 ];

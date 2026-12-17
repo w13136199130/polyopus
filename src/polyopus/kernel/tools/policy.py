@@ -81,6 +81,7 @@ class PolicyEngine:
         *,
         auto_approve: Iterable[str] = (),
         auto_approve_max_risk: str = "high",
+        approval_override: Iterable[str] | None = None,
     ) -> None:
         self.rules = sorted(rules, key=lambda r: -r.priority)
         self.deadline_ms = deadline_ms
@@ -89,6 +90,13 @@ class PolicyEngine:
         # listed by name AND its risk must not exceed the source's ceiling.
         self.auto_approve = frozenset(auto_approve)
         self.auto_approve_max_risk = auto_approve_max_risk
+        # Security settings page override: when saved, this list is the
+        # authoritative set of tools pausing for human approval. None keeps
+        # the legacy rule-driven behaviour.
+        self.approval_override = (
+            None if approval_override is None
+            else frozenset(str(item) for item in approval_override)
+        )
         self.decisions: list[Decision] = []
 
     def evaluate(self, tool: ToolPolicySpec, args: dict[str, Any]) -> Decision:
@@ -102,13 +110,34 @@ class PolicyEngine:
         self.decisions.append(decision)
         return decision
 
+    def _apply_approval_override(
+        self, tool: ToolPolicySpec, decision: Decision,
+    ) -> Decision:
+        if self.approval_override is None or decision.effect == "deny":
+            return decision
+        if tool.tool_key in self.approval_override:
+            if decision.effect == "ask":
+                return decision
+            return Decision(
+                "ask",
+                decision.matched or ("security:tool_approval",),
+                f"approval required: {tool.tool_key}",
+            )
+        if decision.effect == "ask":
+            return Decision(
+                "allow", decision.matched, "not in approval list",
+            )
+        return decision
+
     def _evaluate(self, tool: ToolPolicySpec, args: dict[str, Any]) -> Decision:
         for rule in self.rules:
             if rule.matches(tool, args):
-                return self._maybe_auto_approve(
-                    tool, Decision(rule.effect, (rule.rid,), f"rule {rule.rid}")
+                decision = self._apply_approval_override(
+                    tool, Decision(rule.effect, (rule.rid,), f"rule {rule.rid}"),
                 )
-        return self._maybe_auto_approve(tool, self._default(tool))
+                return self._maybe_auto_approve(tool, decision)
+        decision = self._apply_approval_override(tool, self._default(tool))
+        return self._maybe_auto_approve(tool, decision)
 
     def _maybe_auto_approve(
         self, tool: ToolPolicySpec, decision: Decision

@@ -1,7 +1,12 @@
-"""V1-15: signed plugin installs, example set, enable/disable and uninstall."""
+"""Plugin marketplace, runtime installs, enable/disable, reload and ZIP packages."""
 
 from __future__ import annotations
 
+import base64
+import io
+import json
+import sys
+import zipfile
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -10,6 +15,7 @@ from fastapi.testclient import TestClient
 
 from polyopus.api.app import create_app
 from polyopus.config import Settings
+from polyopus.domains.plugins import runtime
 from polyopus.domains.plugins import service as plugins
 from polyopus.platform.db import migrator as m
 from polyopus.platform.db.seed import ensure_admin
@@ -27,7 +33,9 @@ def env(tmp_path: Path) -> Iterator[tuple[TestClient, str]]:
     ensure_admin(conn, password=PASSWORD)
     conn.close()
     settings = Settings(
-        db_path=db, secret_key="plugin-secret", access_ttl_seconds=3600,
+        db_path=db, data_dir=tmp_path / "data",
+        workspace_dir=tmp_path / "workspace",
+        secret_key="plugin-secret", access_ttl_seconds=3600,
         session_ttl_seconds=86400, embedded_worker=False,
     )
     with TestClient(create_app(settings)) as client:
@@ -38,30 +46,103 @@ def env(tmp_path: Path) -> Iterator[tuple[TestClient, str]]:
         yield client, settings.secret_key
 
 
-def test_examples_install_toggle_and_uninstall(env: tuple[TestClient, str]) -> None:
+def _db_conn(client: TestClient):
+    settings = client.app.state.settings
+    return m.connect(settings.resolved_db_path())
+
+
+def test_market_lists_and_installs_real_plugin(env: tuple[TestClient, str]) -> None:
+    client, _secret = env
+    market = client.get("/api/v1/plugins/market")
+    assert market.status_code == 200, market.text
+    body = market.json()
+    assert len(body["items"]) >= 20
+    assert "生活" in body["categories"] and "工具" in body["categories"]
+    unit = next(item for item in body["items"] if item["id"] == "unit-convert")
+    assert unit["installed"] is False and unit["toolCount"] == 1
+
+    installed = client.post("/api/v1/plugins/market/unit-convert/install")
+    assert installed.status_code == 200, installed.text
+    view = installed.json()
+    assert view["pluginId"] == "unit-convert"
+    assert view["status"] == "ready"
+    assert view["runtimeReady"] is True
+    assert view["source"] == "market"
+    assert view["tools"] == ["plugin.unit-convert.convert"]
+    assert view["runtimeTransport"] == "stdio"
+    assert view["toolDetails"][0]["name"] == "convert"
+    assert view["toolDetails"][0]["description"]
+    package = Path(view["packagePath"])
+    assert package.is_dir() and (package / "manifest.json").is_file()
+
+    market_after = client.get("/api/v1/plugins/market").json()["items"]
+    unit_after = next(item for item in market_after if item["id"] == "unit-convert")
+    assert unit_after["installed"] is True
+    assert unit_after["installedStatus"] == "ready"
+
+    duplicate = client.post("/api/v1/plugins/market/unit-convert/install")
+    assert duplicate.status_code == 409
+    assert duplicate.json()["error"]["code"] == "PLUGIN_ALREADY_EXISTS"
+
+    overwritten = client.post(
+        "/api/v1/plugins/market/unit-convert/install?overwrite=true"
+    )
+    assert overwritten.status_code == 200, overwritten.text
+
+    tools = {
+        row["toolKey"]: row
+        for row in client.get("/api/v1/tools").json()["items"]
+    }
+    assert tools["plugin.unit-convert.convert"]["enabledGlobal"] is True
+    assert tools["plugin.unit-convert.convert"]["source"] == "plugin"
+
+    conn = _db_conn(client)
+    try:
+        result = runtime.call_tool(
+            conn, tenant_id="default", plugin_id="unit-convert",
+            tool_name="convert",
+            arguments={"value": 2, "from": "km", "to": "m"},
+        )
+    finally:
+        conn.close()
+    assert "2000 m" in result["content"][0]["text"]
+
+    disabled = client.patch("/api/v1/plugins/unit-convert", json={"enabled": False})
+    assert disabled.status_code == 200, disabled.text
+    assert disabled.json()["status"] == "disabled"
+    tools = {
+        row["toolKey"]: row
+        for row in client.get("/api/v1/tools").json()["items"]
+    }
+    assert tools["plugin.unit-convert.convert"]["enabledGlobal"] is False
+
+    enabled = client.patch("/api/v1/plugins/unit-convert", json={"enabled": True})
+    assert enabled.json()["status"] == "ready"
+
+    reloaded = client.post("/api/v1/plugins/reload")
+    assert reloaded.status_code == 200, reloaded.text
+    assert any(
+        item["pluginId"] == "unit-convert" and item["status"] == "ready"
+        for item in reloaded.json()["items"]
+    )
+
+    removed = client.delete("/api/v1/plugins/unit-convert")
+    assert removed.status_code == 200, removed.text
+    assert not package.exists()
+    assert client.get("/api/v1/plugins").json()["items"] == []
+
+
+def test_examples_install_real_starters(env: tuple[TestClient, str]) -> None:
     client, _secret = env
     installed = client.post("/api/v1/plugins/examples/install")
     assert installed.status_code == 200, installed.text
-    assert len(installed.json()["items"]) == 3
-
-    listed = client.get("/api/v1/plugins").json()["items"]
-    assert len(listed) == 3
-    echo = next(row for row in listed if row["pluginId"] == "example.echo")
-    assert echo["status"] == "enabled" and "plugin.echo" in echo["tools"]
-
-    tools = {row["toolKey"]: row for row in client.get("/api/v1/tools").json()["items"]}
-    assert tools["plugin.echo"]["enabledGlobal"] is True
-
-    disabled = client.patch("/api/v1/plugins/example.echo", json={"enabled": False})
-    assert disabled.status_code == 200, disabled.text
-    assert disabled.json()["status"] == "disabled"
-    tools = {row["toolKey"]: row for row in client.get("/api/v1/tools").json()["items"]}
-    assert tools["plugin.echo"]["enabledGlobal"] is False
-
-    enabled = client.patch("/api/v1/plugins/example.echo", json={"enabled": True})
-    assert enabled.json()["status"] == "enabled"
-    assert client.delete("/api/v1/plugins/example.echo").status_code == 200
-    assert len(client.get("/api/v1/plugins").json()["items"]) == 2
+    items = installed.json()["items"]
+    assert len(items) == 3
+    assert {item["pluginId"] for item in items} >= {
+        "wiki-summary", "what-to-eat", "weather",
+    }
+    assert all(item["runtimeReady"] for item in items)
+    assert len(client.get("/api/v1/plugins").json()["items"]) == 3
 
 
 def test_invalid_signature_and_api_version_rejected(
@@ -102,3 +183,114 @@ def test_invalid_signature_and_api_version_rejected(
         "manifest": unknown_signer, "signature": sig, "signer": "remote",
     })
     assert untrusted.status_code == 403
+
+
+_ZIP_SERVER = '''import json
+import sys
+from typing import Any
+
+def emit(request_id: Any, result: dict) -> None:
+    sys.stdout.write(json.dumps({
+        "jsonrpc": "2.0", "id": request_id, "result": result,
+    }) + "\\n")
+    sys.stdout.flush()
+
+for line in sys.stdin:
+    try:
+        msg = json.loads(line)
+    except ValueError:
+        continue
+    if not isinstance(msg, dict):
+        continue
+    method = msg.get("method")
+    rid = msg.get("id")
+    if method == "initialize":
+        emit(rid, {
+            "protocolVersion": "2024-11-05",
+            "capabilities": {"tools": {}},
+            "serverInfo": {"name": "zip-test", "version": "1.0.0"},
+        })
+    elif method == "tools/list":
+        emit(rid, {"tools": [{
+            "name": "echo",
+            "description": "echo text",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"text": {"type": "string"}},
+            },
+        }]})
+    elif method == "tools/call":
+        params = msg.get("params") or {}
+        args = params.get("arguments") or {}
+        emit(rid, {"content": [{
+            "type": "text", "text": str(args.get("text") or ""),
+        }]})
+    elif rid is not None:
+        sys.stdout.write(json.dumps({
+            "jsonrpc": "2.0", "id": rid,
+            "error": {"code": -32601, "message": "method not found"},
+        }) + "\\n")
+        sys.stdout.flush()
+'''
+
+
+def test_install_zip_package_with_runtime(env: tuple[TestClient, str]) -> None:
+    client, _secret = env
+    manifest = {
+        "id": "zip-test",
+        "name": "ZIP 测试插件",
+        "version": "1.0.0",
+        "apiVersion": "2.0",
+        "description": "ZIP 安装测试",
+        "category": "工具",
+        "permissions": ["tools:call"],
+        "runtime": {
+            "transport": "stdio",
+            "command": sys.executable,
+            "args": ["server.py"],
+            "cwd": ".",
+            "timeoutSeconds": 15,
+        },
+        "tools": ["echo"],
+    }
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("package/manifest.json", json.dumps(manifest))
+        archive.writestr("package/server.py", _ZIP_SERVER)
+        archive.writestr("package/readme.txt", "hello")
+    payload = base64.b64encode(buffer.getvalue()).decode("ascii")
+
+    installed = client.post("/api/v1/plugins/install-zip", json={
+        "filename": "zip-test.zip",
+        "contentBase64": payload,
+    })
+    assert installed.status_code == 200, installed.text
+    view = installed.json()
+    assert view["pluginId"] == "zip-test"
+    assert view["source"] == "zip"
+    assert view["status"] == "ready"
+    assert view["tools"] == ["plugin.zip-test.echo"]
+    package = Path(view["packagePath"])
+    assert (package / "server.py").is_file()
+    assert (package / "readme.txt").read_text(encoding="utf-8") == "hello"
+
+    conn = _db_conn(client)
+    try:
+        result = runtime.call_tool(
+            conn, tenant_id="default", plugin_id="zip-test",
+            tool_name="echo", arguments={"text": "zip-ok"},
+        )
+    finally:
+        conn.close()
+    assert result["content"][0]["text"] == "zip-ok"
+
+    bad = client.post("/api/v1/plugins/install-zip", json={
+        "filename": "bad.zip",
+        "contentBase64": base64.b64encode(b"not a zip").decode("ascii"),
+    })
+    assert bad.status_code == 400
+    assert bad.json()["error"]["code"] == "PLUGIN_INVALID_ARCHIVE"
+
+    removed = client.delete("/api/v1/plugins/zip-test")
+    assert removed.status_code == 200, removed.text
+    assert not package.exists()

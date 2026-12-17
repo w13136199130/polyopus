@@ -25,14 +25,22 @@ KIND = "openai_compat"
 _BOOL_CAPS = (
     "supports_tools",
     "supports_vision",
+    "supports_audio",
     "supports_json",
     "supports_reasoning",
+    "allow_disable_reasoning",
 )
 _INT_CAPS = {
     "max_input_tokens": (256, 10_000_000),
     "max_output_tokens": (1, 1_000_000),
 }
-_EFFORTS = {"auto", "off", "low", "medium", "high"}
+_EFFORTS = {"auto", "off", "low", "medium", "mid", "high", "max"}
+_REASONING_LEVELS = ("low", "medium", "high", "max")
+_PROTOCOLS = {
+    "auto", "mark_only", "openai", "anthropic_adaptive", "anthropic_token",
+    "deepseek", "tokenhub", "dashscope", "openrouter", "glm", "kimi",
+}
+_STRENGTH_TYPES = {"effort", "token"}
 _CACHE_STYLES = {"none", "openai", "anthropic"}
 
 
@@ -41,42 +49,14 @@ def _now() -> int:
 
 
 def default_model_caps(name: str) -> dict[str, Any]:
-    lower = name.lower()
-    reasoning = any(
-        token in lower
-        for token in (
-            "reasoner", "thinking", "deepseek-r1", "qwen3", "glm-z1",
-            "o1", "o3", "o4",
-        )
-    )
-    vision = any(
-        token in lower
-        for token in (
-            "vl", "vision", "gpt-4o", "gpt-4.1", "gemini", "claude-3",
-            "claude-4", "pixtral", "llava",
-        )
-    )
-    max_input = 128_000
-    for token, value in (
-        ("1m", 1_000_000),
-        ("200k", 200_000),
-        ("128k", 128_000),
-        ("64k", 64_000),
-        ("32k", 32_768),
-    ):
-        if token in lower:
-            max_input = value
-            break
-    return {
-        "max_input_tokens": max_input,
-        "max_output_tokens": 4_096,
-        "supports_tools": True,
-        "supports_vision": vision,
-        "supports_json": False,
-        "supports_reasoning": reasoning,
-        "reasoning_effort": "auto",
-        "cache_style": "none",
-    }
+    """Capabilities/tags/context are configured explicitly per model.
+
+    The model name returned by a provider is not a reliable source for
+    reasoning/vision/context metadata, so new models start with no guessed
+    tags and the admin configures them in the model drawer.
+    """
+    _ = name
+    return {}
 
 
 def _clean_caps(
@@ -98,16 +78,56 @@ def _clean_caps(
         value = raw[key]
         if isinstance(value, bool) or not isinstance(value, int):
             fields[key] = "must be integer"
+        elif value == 0:
+            merged.pop(key, None)
         elif value < low or value > high:
             fields[key] = f"must be between {low} and {high}"
         else:
             merged[key] = value
     if "reasoning_effort" in raw:
         effort = raw["reasoning_effort"]
+        if isinstance(effort, str):
+            effort = effort.strip().lower()
+            if effort == "mid":
+                effort = "medium"
         if not isinstance(effort, str) or effort not in _EFFORTS:
-            fields["reasoning_effort"] = "must be auto|off|low|medium|high"
+            fields["reasoning_effort"] = "must be auto|off|low|mid|high|max"
         else:
             merged["reasoning_effort"] = effort
+    if "reasoning_levels" in raw:
+        levels = raw["reasoning_levels"]
+        if not isinstance(levels, list) or not all(
+            isinstance(item, str) for item in levels
+        ):
+            fields["reasoning_levels"] = "must be an array of levels"
+        else:
+            clean_levels: list[str] = []
+            for item in levels:
+                value = item.strip().lower()
+                if value == "mid":
+                    value = "medium"
+                if value not in _REASONING_LEVELS:
+                    fields["reasoning_levels"] = "must be low|medium|high|max"
+                    break
+                if value not in clean_levels:
+                    clean_levels.append(value)
+            if "reasoning_levels" not in fields:
+                merged["reasoning_levels"] = clean_levels
+    if "reasoning_protocol" in raw:
+        protocol = raw["reasoning_protocol"]
+        if not isinstance(protocol, str) or protocol.strip().lower() not in _PROTOCOLS:
+            fields["reasoning_protocol"] = "unsupported reasoning protocol"
+        else:
+            merged["reasoning_protocol"] = protocol.strip().lower()
+    if "reasoning_strength_type" in raw:
+        strength_type = raw["reasoning_strength_type"]
+        if (
+            not isinstance(strength_type, str)
+            or strength_type.strip().lower() not in _STRENGTH_TYPES
+        ):
+            fields["reasoning_strength_type"] = "must be effort|token"
+        else:
+            merged["reasoning_strength_type"] = strength_type.strip().lower()
     if "cache_style" in raw:
         style = raw["cache_style"]
         if not isinstance(style, str) or style not in _CACHE_STYLES:
@@ -129,14 +149,20 @@ def _model_view(row: sqlite3.Row | dict[str, Any]) -> dict[str, Any]:
         "modelId": row["model_id"],
         "providerId": row["provider_id"],
         "name": row["name"],
+        "displayName": (
+            str(row["display_name"]) if "display_name" in row.keys()
+            and row["display_name"] else None
+        ),
         "enabled": bool(row["enabled"]),
+        "isDefault": bool(row["is_default"]) if "is_default" in row.keys() else False,
         "caps": caps if isinstance(caps, dict) else {},
     }
 
 
 def _models(conn: sqlite3.Connection, provider_id: str) -> list[dict[str, Any]]:
     rows = conn.execute(
-        "SELECT model_id, provider_id, name, enabled, caps_json FROM models "
+        "SELECT model_id, provider_id, name, enabled, is_default, display_name, caps_json"
+        " FROM models "
         "WHERE provider_id = ? ORDER BY id", (provider_id,),
     ).fetchall()
     return [_model_view(row) for row in rows]
@@ -212,9 +238,14 @@ def _clean_default_model(
 
 
 def _replace_models(
-    conn: sqlite3.Connection, provider_id: str, names: list[str],
+    conn: sqlite3.Connection,
+    provider_id: str,
+    names: list[str],
+    *,
+    disabled_names: set[str] | None = None,
 ) -> None:
     clean = _clean_model_names(names)
+    disabled = disabled_names or set()
     existing_rows = conn.execute(
         "SELECT model_id, name, caps_json FROM models WHERE provider_id = ?",
         (provider_id,),
@@ -229,12 +260,13 @@ def _replace_models(
         caps = default_model_caps(name)
         conn.execute(
             "INSERT INTO models (model_id, provider_id, name, caps_json, enabled)"
-            " VALUES (?, ?, ?, ?, 1)",
+            " VALUES (?, ?, ?, ?, ?)",
             (
                 "md_" + secrets.token_hex(8),
                 provider_id,
                 name,
                 json.dumps(caps, ensure_ascii=False),
+                0 if name in disabled else 1,
             ),
         )
     conn.execute(
@@ -254,6 +286,7 @@ def create_provider(
     secret_key: str,
     note: str = "",
     default_model: str | None = None,
+    disabled_models: list[str] | None = None,
 ) -> dict[str, Any]:
     clean, url = _validate(name, base_url)
     clean_models = _clean_model_names(models)
@@ -274,7 +307,10 @@ def create_provider(
         )
     except sqlite3.IntegrityError as exc:
         raise AppError("CONFLICT", details={"reason": "provider_name_taken"}) from exc
-    _replace_models(conn, provider_id, clean_models)
+    _replace_models(
+        conn, provider_id, clean_models,
+        disabled_names=set(disabled_models or []),
+    )
     conn.commit()
     return _view(conn, _row(conn, provider_id, tenant_id))
 
@@ -288,6 +324,7 @@ def update_provider(
     base_url: str | None = None,
     api_key: str | None = None,
     models: list[str] | None = None,
+    disabled_models: list[str] | None = None,
     status: str | None = None,
     enabled: bool | None = None,
     note: str | None = None,
@@ -342,7 +379,10 @@ def update_provider(
     except sqlite3.IntegrityError as exc:
         raise AppError("CONFLICT", details={"reason": "provider_name_taken"}) from exc
     if models is not None:
-        _replace_models(conn, provider_id, final_names)
+        _replace_models(
+            conn, provider_id, final_names,
+            disabled_names=set(disabled_models or []),
+        )
     conn.commit()
     return _view(conn, _row(conn, provider_id, tenant_id))
 
@@ -366,6 +406,9 @@ def update_model(
     provider_id: str,
     model_id: str,
     enabled: bool | None = None,
+    is_default: bool | None = None,
+    display_name: str | None = None,
+    update_display_name: bool = False,
     caps: dict[str, object] | None = None,
 ) -> dict[str, Any]:
     _row(conn, provider_id, tenant_id)
@@ -382,6 +425,23 @@ def update_model(
             raise AppError("VALIDATION_FAILED", details={"fields": {"enabled": "must be boolean"}})
         updates.append("enabled = ?")
         params.append(1 if enabled else 0)
+    if is_default is not None and not isinstance(is_default, bool):
+        raise AppError(
+            "VALIDATION_FAILED",
+            details={"fields": {"isDefault": "must be boolean"}},
+        )
+    effective_enabled = bool(row["enabled"]) if enabled is None else enabled
+    if is_default is True and not effective_enabled:
+        raise AppError(
+            "VALIDATION_FAILED",
+            details={"fields": {"isDefault": "default model must be active"}},
+        )
+    if is_default is False:
+        updates.append("is_default = 0")
+    if update_display_name:
+        clean_display = (display_name or "").strip() or None
+        updates.append("display_name = ?")
+        params.append(clean_display)
     if caps is not None:
         base = json.loads(str(row["caps_json"] or "{}"))
         merged = _clean_caps(caps, base if isinstance(base, dict) else {})
@@ -392,6 +452,17 @@ def update_model(
         conn.execute(
             f"UPDATE models SET {', '.join(updates)} "
             "WHERE provider_id = ? AND model_id = ?", params,
+        )
+    if is_default is True:
+        conn.execute(
+            "UPDATE models SET is_default = 0 WHERE provider_id IN ("
+            " SELECT provider_id FROM providers WHERE tenant_id = ?"
+            ")",
+            (tenant_id,),
+        )
+        conn.execute(
+            "UPDATE models SET is_default = 1 WHERE provider_id = ? AND model_id = ?",
+            (provider_id, model_id),
         )
     conn.execute(
         "UPDATE providers SET updated_at = ?, version = version + 1 WHERE provider_id = ?",
@@ -405,14 +476,59 @@ def update_model(
     return _model_view(updated)
 
 
-def _api_key(row: sqlite3.Row) -> str:
+def set_models_enabled(
+    conn: sqlite3.Connection,
+    *,
+    tenant_id: str,
+    provider_id: str,
+    enabled: bool,
+) -> dict[str, Any]:
+    """Activate/deactivate every model under one provider in one action."""
+    _row(conn, provider_id, tenant_id)
+    if not isinstance(enabled, bool):
+        raise AppError(
+            "VALIDATION_FAILED",
+            details={"fields": {"enabled": "must be boolean"}},
+        )
+    conn.execute(
+        "UPDATE models SET enabled = ? WHERE provider_id = ?",
+        (1 if enabled else 0, provider_id),
+    )
+    conn.execute(
+        "UPDATE providers SET updated_at = ?, version = version + 1"
+        " WHERE tenant_id = ? AND provider_id = ?",
+        (_now(), tenant_id, provider_id),
+    )
+    conn.commit()
+    return {
+        "providerId": provider_id,
+        "enabled": enabled,
+        "items": _models(conn, provider_id),
+    }
+
+
+def reveal_api_key(
+    conn: sqlite3.Connection,
+    *,
+    tenant_id: str,
+    provider_id: str,
+    secret_key: str | None = None,
+) -> dict[str, Any]:
+    row = _row(conn, provider_id, tenant_id)
+    return {"providerId": provider_id, "apiKey": _api_key(row, secret_key)}
+
+
+def _api_key(row: sqlite3.Row, secret_key: str | None = None) -> str:
     raw = str(row["api_key_enc"] or "")
     if not raw:
         return ""
     try:
-        from polyopus.config import load_settings
+        key = secret_key
+        if not key:
+            from polyopus.config import load_settings
 
-        return secretbox.decrypt(raw, load_settings().secret_key)
+            key = load_settings().secret_key
+        return secretbox.decrypt(raw, key)
     except (ValueError, TypeError):
         return raw  # legacy plaintext row
 
@@ -563,19 +679,14 @@ def probe_config(
     }
 
 
-def fetch_models_config(
-    conn: sqlite3.Connection,
-    *,
-    tenant_id: str,
-    provider_id: str | None,
-    base_url: str | None,
-    api_key: str | None,
+def fetch_models_from_url(
+    base_url: str, api_key: str,
 ) -> dict[str, Any]:
-    """Call the provider's OpenAI-compatible GET /models endpoint."""
-    url, key, _row_value, _ = _resolve_credentials(
-        conn, tenant_id=tenant_id, provider_id=provider_id,
-        base_url=base_url, api_key=api_key,
-    )
+    """Call an OpenAI-compatible provider's GET /models endpoint."""
+    url = base_url.strip().rstrip("/")
+    key = api_key.strip()
+    if not url.startswith(("http://", "https://")):
+        return {"ok": False, "items": [], "detail": "base_url 需以 http(s):// 开头"}
     if not key:
         return {"ok": False, "items": [], "detail": "api_key 未配置"}
     request = Request(
@@ -624,15 +735,34 @@ def fetch_models_config(
     }
 
 
+def fetch_models_config(
+    conn: sqlite3.Connection,
+    *,
+    tenant_id: str,
+    provider_id: str | None,
+    base_url: str | None,
+    api_key: str | None,
+) -> dict[str, Any]:
+    """Call the provider's OpenAI-compatible GET /models endpoint."""
+    url, key, _row_value, _ = _resolve_credentials(
+        conn, tenant_id=tenant_id, provider_id=provider_id,
+        base_url=base_url, api_key=api_key,
+    )
+    return fetch_models_from_url(url, key)
+
+
 __all__ = [
     "create_provider",
     "fetch_models_config",
+    "fetch_models_from_url",
     "probe_config",
     "default_model_caps",
     "delete_provider",
     "list_providers",
     "probe_model",
     "probe_provider",
+    "reveal_api_key",
+    "set_models_enabled",
     "update_model",
     "update_provider",
 ]

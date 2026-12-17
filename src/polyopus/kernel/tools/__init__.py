@@ -29,6 +29,7 @@ from polyopus.kernel.tools.subagent import (
     SUBAGENT_WIRE,
 )
 from polyopus.kernel.tools.time_now import TIME_NOW_SPEC, execute_time_now, time_now
+from polyopus.kernel.tools.web_search import WEB_SEARCH_SPEC, execute_web_search
 
 WIRE_NAMES = {
     "fs_read": FS_READ_SPEC.name,
@@ -39,6 +40,7 @@ WIRE_NAMES = {
     "fs_grep": FS_GREP_SPEC.name,
     "time_now": TIME_NOW_SPEC.name,
     "demo_sleep": DEMO_SLEEP_SPEC.name,
+    "web_search": WEB_SEARCH_SPEC.name,
     SUBAGENT_WIRE: SUBAGENT_TOOL,
 }
 
@@ -52,6 +54,7 @@ GATEWAY_SPECS = {
     FS_GREP_SPEC.name: FS_GREP_SPEC,
     TIME_NOW_SPEC.name: TIME_NOW_SPEC,
     DEMO_SLEEP_SPEC.name: DEMO_SLEEP_SPEC,
+    WEB_SEARCH_SPEC.name: WEB_SEARCH_SPEC,
 }
 
 # policy specs keyed by internal name (docs/09 §8.2 capability matrix).
@@ -70,6 +73,7 @@ POLICY_SPECS = {
     FS_GREP_SPEC.name: ToolPolicySpec(FS_GREP_SPEC.name, "low", False),
     TIME_NOW_SPEC.name: ToolPolicySpec(TIME_NOW_SPEC.name, "low", False),
     DEMO_SLEEP_SPEC.name: ToolPolicySpec(DEMO_SLEEP_SPEC.name, "low", False),
+    WEB_SEARCH_SPEC.name: ToolPolicySpec(WEB_SEARCH_SPEC.name, "low", False),
     # Delegation itself is read-only: the child only gets fs.read. It is only
     # advertised when the thread selected at least one published subagent.
     SUBAGENT_TOOL: ToolPolicySpec(SUBAGENT_TOOL, "low", False),
@@ -81,7 +85,14 @@ def internal_name(wire_name: str) -> str:
     return WIRE_NAMES.get(wire_name, wire_name)
 
 
-def dispatch(internal: str, root: Path, arguments_json: str) -> ToolResult:
+def dispatch(
+    internal: str,
+    root: Path,
+    arguments_json: str,
+    *,
+    conn: object | None = None,
+    tenant_id: str = "default",
+) -> ToolResult:
     """Execute one builtin tool by internal name (policy is checked by callers)."""
     if internal == FS_LIST_SPEC.name:
         return execute_fs_list(root, arguments_json)
@@ -99,6 +110,10 @@ def dispatch(internal: str, root: Path, arguments_json: str) -> ToolResult:
         return execute_time_now(root, arguments_json)
     if internal == DEMO_SLEEP_SPEC.name:
         return execute_demo_sleep(root, arguments_json)
+    if internal == WEB_SEARCH_SPEC.name:
+        return execute_web_search(
+            root, arguments_json, conn=conn, tenant_id=tenant_id,  # type: ignore[arg-type]
+        )
     raise ToolError("TOOL_NOT_FOUND", f"unknown builtin tool: {internal}")
 
 
@@ -111,6 +126,7 @@ __all__ = [
     "FS_READ_SPEC",
     "FS_WRITE_SPEC",
     "TIME_NOW_SPEC",
+    "WEB_SEARCH_SPEC",
     "Decision",
     "GATEWAY_SPECS",
     "POLICY_SPECS",
@@ -133,6 +149,7 @@ __all__ = [
     "execute_fs_read",
     "execute_fs_write",
     "execute_time_now",
+    "execute_web_search",
     "fs_edit",
     "fs_glob",
     "fs_grep",

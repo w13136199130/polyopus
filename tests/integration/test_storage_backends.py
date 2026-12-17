@@ -322,3 +322,125 @@ def test_s3_backend_round_trip_uses_real_workspace_paths(
             f"/api/v1/admin/storage/backends/{backend_id}"
         )
         assert deleted.status_code == 200, deleted.text
+
+
+def test_local_path_change_migrates_data_and_blocks_conflicts(
+    client: TestClient, tmp_path: Path,
+) -> None:
+    root_a = tmp_path / "path-a"
+    backend = client.post("/api/v1/admin/storage/backends", json={
+        "name": "路径迁移", "kind": "local", "config": {"rootDir": str(root_a)},
+    }).json()
+    agent = client.post("/api/v1/agents", json={
+        "name": "迁移专家", "storageBackendId": backend["backendId"],
+    }).json()
+    agent_id = agent["agentId"]
+    owner = _user_id(client)
+
+    written = client.put("/api/v1/workspace/file", json={
+        "scope": f"agent:{agent_id}",
+        "path": "notes/keep.md",
+        "content": "keep-me",
+    })
+    assert written.status_code == 200, written.text
+    rel = (
+        Path("tenants") / "default" / "users" / owner / "workspaces"
+        / "agents" / agent_id / "notes" / "keep.md"
+    )
+    old_file = root_a.resolve() / rel
+    assert old_file.read_text(encoding="utf-8") == "keep-me"
+
+    root_b = tmp_path / "path-b"
+    moved = client.patch(
+        f"/api/v1/admin/storage/backends/{backend['backendId']}",
+        json={"config": {"rootDir": str(root_b)}, "migrateData": True},
+    )
+    assert moved.status_code == 200, moved.text
+    body = moved.json()
+    assert body["config"]["rootDir"] == str(root_b.resolve())
+    assert body["migration"]["copiedFiles"] == 1
+    assert (root_b.resolve() / rel).read_text(encoding="utf-8") == "keep-me"
+    assert old_file.is_file()  # old data is kept as a backup
+
+    root_c = tmp_path / "path-c"
+    conflict_file = root_c.resolve() / rel
+    conflict_file.parent.mkdir(parents=True, exist_ok=True)
+    conflict_file.write_text("existing", encoding="utf-8")
+    conflict = client.patch(
+        f"/api/v1/admin/storage/backends/{backend['backendId']}",
+        json={"config": {"rootDir": str(root_c)}, "migrateData": True},
+    )
+    assert conflict.status_code == 409, conflict.text
+    assert conflict.json()["error"]["code"] == "CONFLICT"
+    assert conflict_file.read_text(encoding="utf-8") == "existing"
+    still_b = client.get("/api/v1/admin/storage/backends").json()["items"]
+    current = next(
+        item for item in still_b if item["backendId"] == backend["backendId"]
+    )
+    assert current["config"]["rootDir"] == str(root_b.resolve())
+
+    root_d = tmp_path / "path-d"
+    switched = client.patch(
+        f"/api/v1/admin/storage/backends/{backend['backendId']}",
+        json={"config": {"rootDir": str(root_d)}, "migrateData": False},
+    )
+    assert switched.status_code == 200, switched.text
+    assert not (root_d.resolve() / rel).exists()
+    assert (root_b.resolve() / rel).is_file()
+
+    client.delete(f"/api/v1/agents/{agent_id}")
+    client.delete(f"/api/v1/admin/storage/backends/{backend['backendId']}")
+
+
+def test_s3_prefix_change_copies_objects_when_requested(
+    client: TestClient,
+) -> None:
+    fake = FakeS3()
+    with patch(
+        "polyopus.domains.storage.objects.build_client",
+        return_value=fake,
+    ):
+        backend = client.post("/api/v1/admin/storage/backends", json={
+            "name": "S3 迁移",
+            "kind": "s3",
+            "config": {
+                "endpoint": "https://s3.example.com",
+                "bucket": "bucket",
+                "prefix": "old",
+                "accessKeyId": "AKIA_TEST",
+                "forcePathStyle": True,
+            },
+            "secretAccessKey": "secret",
+        })
+        assert backend.status_code == 201, backend.text
+        backend_id = backend.json()["backendId"]
+        agent = client.post("/api/v1/agents", json={
+            "name": "S3 迁移专家", "storageBackendId": backend_id,
+        }).json()
+        agent_id = agent["agentId"]
+        owner = _user_id(client)
+        suffix = (
+            f"tenants/default/users/{owner}/workspaces/agents/{agent_id}"
+            "/notes/s3.md"
+        )
+        written = client.put("/api/v1/workspace/file", json={
+            "scope": f"agent:{agent_id}",
+            "path": "notes/s3.md",
+            "content": "s3-migrate",
+        })
+        assert written.status_code == 200, written.text
+        assert fake.objects[f"old/{suffix}"] == b"s3-migrate"
+
+        moved = client.patch(
+            f"/api/v1/admin/storage/backends/{backend_id}",
+            json={"config": {"prefix": "new"}, "migrateData": True},
+        )
+        assert moved.status_code == 200, moved.text
+        body = moved.json()
+        assert body["config"]["prefix"] == "new"
+        assert body["migration"]["copiedFiles"] == 1
+        assert fake.objects[f"new/{suffix}"] == b"s3-migrate"
+        assert fake.objects[f"old/{suffix}"] == b"s3-migrate"
+
+        client.delete(f"/api/v1/agents/{agent_id}")
+        client.delete(f"/api/v1/admin/storage/backends/{backend_id}")

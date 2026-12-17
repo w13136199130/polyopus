@@ -1,8 +1,8 @@
 """Provider registry: resolves models to configured gateways (settings-first).
 
 Resolution order:
-1. env-provided default (`POLY_MODEL_BASE_URL`) -> one OpenAI-compat gateway;
-2. the `providers`/`models` tables (kind=openai_compat, enabled);
+1. the enabled `providers`/`models` rows configured in the admin console;
+2. env-provided default (`POLY_MODEL_BASE_URL`) as fallback;
 3. FakeModel fallback when nothing is configured (dev/demo).
 """
 
@@ -55,27 +55,27 @@ class Registry:
         )
 
     def resolve(self, model_hint: str | None = None) -> Resolved:
-        if self._env_provider is not None:
-            model = model_hint or self._env_model or "default"
-            return Resolved(
-                gateway=self._env_provider,
-                model=model,
-                caps=self._env_provider.capabilities(model),
-                provider_id="env",
-                fake=False,
-            )
+        # Configured database providers win; env vars are the fallback when
+        # no database provider/model is available.
         if self._conn is not None:
-            row = self._conn.execute(
-                """
+            query = """
                 SELECT p.provider_id, p.base_url, p.api_key_enc, p.kind, m.name AS model,
                        m.caps_json
                 FROM models m JOIN providers p ON p.provider_id = m.provider_id
                 WHERE m.enabled = 1 AND p.enabled = 1 AND p.status != 'error'
-                  AND (? IS NULL OR m.name = ? OR m.model_id = ?)
-                ORDER BY m.id LIMIT 1
-                """,
-                (model_hint, model_hint, model_hint),
-            ).fetchone()
+                  {hint}
+                ORDER BY m.is_default DESC, m.id LIMIT 1
+            """
+            row = None
+            if model_hint:
+                row = self._conn.execute(
+                    query.format(hint="AND (m.name = ? OR m.model_id = ?)"),
+                    (model_hint, model_hint),
+                ).fetchone()
+            if row is None:
+                row = self._conn.execute(
+                    query.format(hint=""),
+                ).fetchone()
             if row is not None:
                 api_key = str(row["api_key_enc"] or "")
                 if api_key:
@@ -106,6 +106,15 @@ class Registry:
                     provider_id=str(row["provider_id"]),
                     fake=False,
                 )
+        if self._env_provider is not None:
+            model = model_hint or self._env_model or "default"
+            return Resolved(
+                gateway=self._env_provider,
+                model=model,
+                caps=self._env_provider.capabilities(model),
+                provider_id="env",
+                fake=False,
+            )
         return Resolved(
             gateway=FakeModel(),
             model=model_hint or "fake",

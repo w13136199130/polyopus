@@ -83,6 +83,7 @@ CATALOG: dict[str, tuple[dict[str, Any], ...]] = {
             "key": "openai", "name": "OpenAI", "kind": "openai_compat",
             "description": "Whisper STT 语音识别。", "requiresKey": True,
             "baseUrl": "https://api.openai.com/v1", "capabilities": ["stt"],
+            "models": ["whisper-1"],
         },
         {
             "key": "xiaomi_mimo", "name": "Xiaomi MiMo STT",
@@ -101,6 +102,7 @@ CATALOG: dict[str, tuple[dict[str, Any], ...]] = {
             "key": "edge", "name": "Edge TTS", "kind": "edge",
             "description": "Microsoft Edge 神经语音。", "requiresKey": False,
             "builtin": True, "capabilities": ["tts"],
+            "models": ["zh-CN-XiaoxiaoNeural"],
         },
         {
             "key": "tencent_cloud", "name": "Tencent Cloud", "kind": "tencent",
@@ -111,6 +113,7 @@ CATALOG: dict[str, tuple[dict[str, Any], ...]] = {
             "key": "openai", "name": "OpenAI", "kind": "openai_compat",
             "description": "OpenAI TTS 语音合成。", "requiresKey": True,
             "baseUrl": "https://api.openai.com/v1", "capabilities": ["tts"],
+            "models": ["tts-1"],
         },
         {
             "key": "xiaomi_mimo", "name": "Xiaomi MiMo TTS",
@@ -124,16 +127,22 @@ CATALOG: dict[str, tuple[dict[str, Any], ...]] = {
             "key": "jev", "name": "Jev", "kind": "http",
             "description": "不写正文，只给每一项 0 到 1 的适用概率。",
             "requiresKey": True,
+            "baseUrl": "https://openrouter.ai/api/alpha/decisions",
+            "models": ["typesafe/jev-1.13"],
         },
         {
             "key": "microsoft", "name": "Microsoft Decision", "kind": "http",
             "description": "基于 Qwen 微调，只返回概率，不写正文。",
             "requiresKey": True,
+            "baseUrl": "https://openrouter.ai/api/alpha/decisions",
+            "models": ["microsoft/microsoft-decision-1"],
         },
         {
             "key": "laya", "name": "Laya", "kind": "local",
             "description": "开源模型，适合本地部署。", "requiresKey": False,
             "builtin": True,
+            "baseUrl": "http://127.0.0.1:8000/v1/systemone",
+            "models": ["auto", "multilingual", "english", "typed-decisions"],
         },
         {
             "key": "custom", "name": "自定义", "kind": "openai_compat",
@@ -187,6 +196,8 @@ DEFAULT_SETTINGS_CONFIG: dict[str, dict[str, Any]] = {
         "filterSkills": True,
         "filterTools": False,
         "filterMembers": True,
+        "threshold": 0.5,
+        "toolThreshold": 8,
     },
     "search": {},
 }
@@ -306,7 +317,13 @@ def _service_view(
     configured = builtin or (
         row is not None and (has_key or not requires_key)
     )
-    if builtin:
+    enabled = bool(row["enabled"]) if row is not None else (
+        builtin and family in ("voice_stt", "voice_tts")
+        and provider_key == "browser"
+    )
+    if builtin and not enabled:
+        status = "disabled"
+    elif builtin:
         status = "available"
     elif configured:
         status = "configured"
@@ -315,6 +332,23 @@ def _service_view(
     models = _normalize_models(config.get("models")) or _normalize_models(
         meta.get("models")
     )
+    raw_model_settings = config.get("modelSettings")
+    model_settings = raw_model_settings if isinstance(raw_model_settings, dict) else {}
+    model_items: list[dict[str, Any]] = []
+    for name in models:
+        setting = model_settings.get(name)
+        setting = setting if isinstance(setting, dict) else {}
+        capabilities = setting.get("capabilities")
+        if not isinstance(capabilities, list):
+            capabilities = ["embedding"] if family == "embedding" else []
+        model_items.append({
+            "modelId": name,
+            "name": name,
+            "displayName": str(setting.get("displayName") or name),
+            "enabled": setting.get("enabled", True) is not False,
+            "capabilities": [str(item) for item in capabilities],
+            "note": str(setting.get("note") or ""),
+        })
     return {
         "serviceId": service_id,
         "family": family,
@@ -329,12 +363,13 @@ def _service_view(
         "configured": configured,
         "hasKey": has_key,
         "status": status,
-        "enabled": bool(row["enabled"]) if row is not None else builtin,
+        "enabled": enabled,
         "builtin": builtin,
         "requiresKey": requires_key,
         "isCustom": bool(meta.get("isCustom")),
         "capabilities": list(meta.get("capabilities") or []),
         "models": models,
+        "modelItems": model_items,
         "note": str(config.get("note") or ""),
         "config": {
             key: value for key, value in config.items()
@@ -529,6 +564,7 @@ def update_service(
     api_key: str | None = None,
     config: dict[str, Any] | None = None,
     enabled: bool | None = None,
+    clear_api_key: bool = False,
     secret_key: str,
 ) -> dict[str, Any]:
     family, provider_key, meta, row = _resolve_service(
@@ -561,6 +597,21 @@ def update_service(
         enabled=True if enabled is None else enabled,
         secret_key=secret_key, is_new=row is None,
     )
+    if enabled is False:
+        conn.execute(
+            "UPDATE model_family_settings SET default_service_id = NULL,"
+            " updated_at = ? WHERE tenant_id = ? AND family = ?"
+            " AND default_service_id = ?",
+            (_now(), tenant_id, family, service_id),
+        )
+        conn.commit()
+    if clear_api_key:
+        conn.execute(
+            "UPDATE model_services SET api_key_enc = NULL, updated_at = ?"
+            " WHERE tenant_id = ? AND service_id = ?",
+            (_now(), tenant_id, service_id),
+        )
+        conn.commit()
     return {
         "family": family,
         "item": _service_view(
@@ -615,6 +666,38 @@ def save_settings(
     next_config = dict(current["config"])
     if config is not None:
         next_config.update(config)
+    if fam == "decision" and next_enabled:
+        if not next_default:
+            raise AppError(
+                "VALIDATION_FAILED",
+                details={"field": "defaultServiceId", "reason": "decision_service_required"},
+            )
+        prefetched = _preset_index().get(next_default)
+        row = _row(conn, tenant_id, next_default)
+        if prefetched is None and row is None:
+            raise AppError(
+                "VALIDATION_FAILED",
+                details={"field": "defaultServiceId", "reason": "service_not_found"},
+            )
+        meta = prefetched[1] if prefetched is not None else {
+            "builtin": False, "requiresKey": False, "name": str(row["name"]),
+            "kind": str(row["kind"]), "description": "",
+        }
+        builtin = bool(meta.get("builtin"))
+        has_key = bool(row is not None and str(row["api_key_enc"] or ""))
+        configured = builtin or (
+            row is not None and (has_key or not bool(meta.get("requiresKey")))
+        )
+        enabled_service = (
+            bool(row["enabled"]) if row is not None
+            else builtin and fam in ("voice_stt", "voice_tts")
+            and next_default == _preset_id(fam, "browser")
+        )
+        if not configured or not enabled_service:
+            raise AppError(
+                "VALIDATION_FAILED",
+                details={"field": "defaultServiceId", "reason": "decision_service_not_configured"},
+            )
     now = _now()
     conn.execute(
         "INSERT INTO model_family_settings"
@@ -640,12 +723,73 @@ def save_settings(
     return _settings_view(conn, tenant_id, fam)
 
 
+def service_family(
+    conn: sqlite3.Connection, tenant_id: str, service_id: str,
+) -> str:
+    family, _, _, _ = _resolve_service(conn, tenant_id, service_id)
+    return family
+
+
+def reveal_api_key(
+    conn: sqlite3.Connection,
+    *,
+    tenant_id: str,
+    service_id: str,
+    secret_key: str,
+) -> dict[str, Any]:
+    row = _row(conn, tenant_id, service_id)
+    raw = str(row["api_key_enc"] or "") if row is not None else ""
+    if not raw:
+        return {"serviceId": service_id, "apiKey": ""}
+    try:
+        key = secretbox.decrypt(raw, secret_key)
+    except (ValueError, TypeError):
+        key = raw
+    return {"serviceId": service_id, "apiKey": key}
+
+
+def fetch_models(
+    conn: sqlite3.Connection,
+    *,
+    tenant_id: str,
+    service_id: str | None = None,
+    base_url: str | None = None,
+    api_key: str | None = None,
+    secret_key: str = "",
+) -> dict[str, Any]:
+    """Fetch the remote model list using a saved or draft service config."""
+    url = (base_url or "").strip().rstrip("/")
+    key = (api_key or "").strip()
+    if service_id:
+        prefetched = _preset_index().get(service_id)
+        row = _row(conn, tenant_id, service_id)
+        if prefetched is None and row is None:
+            raise AppError("NOT_FOUND", details={"serviceId": service_id})
+        meta = prefetched[1] if prefetched is not None else {}
+        if not url:
+            url = str(
+                (row["base_url"] if row is not None and row["base_url"] else None)
+                or meta.get("baseUrl") or ""
+            ).rstrip("/")
+        if not key and row is not None and row["api_key_enc"]:
+            try:
+                key = secretbox.decrypt(str(row["api_key_enc"]), secret_key)
+            except (ValueError, TypeError):
+                key = str(row["api_key_enc"])
+    from polyopus.domains.models.service import fetch_models_from_url
+
+    return fetch_models_from_url(url, key)
+
+
 __all__ = [
     "CATALOG",
     "FAMILIES",
     "create_service",
     "delete_service",
+    "fetch_models",
     "list_services",
+    "reveal_api_key",
     "save_settings",
+    "service_family",
     "update_service",
 ]

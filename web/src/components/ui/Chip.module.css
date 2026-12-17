@@ -39,3 +39,23 @@
 .active .count {
   color: var(--primary);
 }
+
+.countAlert {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--primary);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.active .countAlert {
+  background: var(--primary);
+  color: #fff;
+}

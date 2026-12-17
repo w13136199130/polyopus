@@ -211,7 +211,7 @@
 | `CONNECTOR_MCP_URL_INVALID` | 400 | MCP URL 非法 |
 | `CONNECTOR_MCP_LOAD_FAILED` | 502 | MCP 加载失败 |
 | `CONNECTOR_REFERENCED` | 409 | 被专家引用，不能删 |
-| `PLUGIN_INVALID_ARCHIVE` | 400 | 插件包损坏 |
+| `PLUGIN_INVALID_ARCHIVE` | 400 | 插件包/manifest 损坏或缺少 runtime |
 | `PLUGIN_ALREADY_EXISTS` | 409 | 已安装 |
 | `PLUGIN_INSTALL_FAILED` | 500 | 安装失败 |
 | `PLUGIN_RUNTIME_UNAVAILABLE` | 503 | 插件运行时未就绪 |
@@ -401,7 +401,7 @@
 | POST | `/tickets/{id}/merge` | 合并 |
 | GET | `/tickets/{id}/reports` | 报告 |
 | GET | `/tickets/{id}/timeline` | 时间线 |
-| GET | `/attentions` | 待决列表（`includeSnoozed` 可选） |
+| GET | `/attentions` | 待决列表（`includeSnoozed` 可选）；`includeResolved=1` 返回待决 + 已处理历史（含 `resolvedAt`、`decision`、`threadId`），`limit` 默认 100、最大 300 |
 | POST | `/attentions/{id}/read` | 单条已读 |
 | POST | `/attentions/read-all` | 全部已读 |
 | POST | `/attentions/{id}/snooze` | 稍后提醒，`{until}` |
@@ -492,12 +492,16 @@
 | POST | `/connectors/oauth/start` | 发起 OAuth |
 | GET | `/connectors/oauth/pending/{state}` | 轮询 |
 | GET | `/connectors/oauth/callback` | 回调 |
-| GET | `/plugins` | 插件列表（含 runtimeReady/toolCount） |
-| POST | `/plugins/examples/install` | 安装仅登记的示例插件（v1） |
-| POST | `/plugins/examples/install-runtime` | 安装可执行 MCP 示例插件（v2） |
+| GET | `/plugins` | 已安装插件列表（含来源/路径/工具/运行时状态） |
+| GET | `/plugins/market` | 插件市场目录（22 个可执行 MCP 插件 + 分类） |
+| POST | `/plugins/market/{id}/install` | 从市场安装真实插件（`overwrite=true` 覆盖重装） |
+| POST | `/plugins/reload` | 重新发现所有运行时插件工具 |
+| POST | `/plugins/install-zip` | 从 base64 ZIP 包安装（`manifest.json` + runtime） |
+| POST | `/plugins/examples/install` | 兼容入口：安装 3 个市场起步插件 |
+| POST | `/plugins/examples/install-runtime` | 兼容入口：安装最小 MCP 运行时示例 |
 | POST | `/plugins/{id}/install` | 安装签名 manifest（v1/v2） |
-| PATCH | `/plugins/{id}` | 启停/更新 |
-| DELETE | `/plugins/{id}` | 卸载 |
+| PATCH | `/plugins/{id}` | 启停 |
+| DELETE | `/plugins/{id}` | 卸载并清理 `data/plugins/<id>` |
 | GET | `/skill-packages` | 技能包 |
 | POST | `/skill-packages/{id}/install` | 安装 |
 | PATCH | `/skill-packages/{id}` | 更新/启停 |
@@ -529,16 +533,27 @@
 | GET | `/admin/providers` | 提供商 |
 | POST | `/admin/providers` | 新增 |
 | PATCH | `/admin/providers/{id}` | 修改供应商配置、启停（`enabled`）、默认模型、备注与撤销授权（`clearApiKey`） |
-| PATCH | `/admin/providers/{id}/models/{modelId}` | 配置模型启停、能力标签、上下文与思考维度（`caps`） |
+| PATCH | `/admin/providers/{id}/models/{modelId}` | 配置模型激活、默认模型（`isDefault`）、能力标签、上下文与思考维度（`caps`） |
+| PATCH | `/admin/providers/{id}/models` | 批量激活/停用该供应商下全部模型（`enabled`） |
 | POST | `/admin/providers/{id}/probe` | 测试供应商连通性（优先使用默认模型） |
 | POST | `/admin/providers/{id}/models/{modelId}/probe` | 测试单个模型连通性 |
 | POST | `/admin/providers/probe` | 测试抽屉当前填写的配置（未保存也可测试） |
 | POST | `/admin/providers/fetch-models` | 通过 `/models` 获取远端模型列表 |
+| POST | `/admin/providers/{id}/reveal-key` | 查看已保存供应商 API Key（仅管理员） |
+| POST | `/search/web` | 使用模型配置中的当前搜索源联网搜索；未配置时返回内置降级说明 |
+| POST | `/voice/transcribe` | 使用当前 STT 服务转写 base64 音频 |
+| POST | `/voice/speech` | 使用当前 TTS 服务合成语音（返回 base64 音频） |
+| POST | `/generation/image` | 按默认生图路由调用生成服务 |
+| POST | `/generation/video` | 按默认生视频路由调用生成服务 |
+| POST | `/decision/score` | 用决策模型对候选技能/工具/成员打分 |
 | GET | `/admin/model-services/{family}` | 模型族服务目录与设置（embedding/generation/voice_stt/voice_tts/decision/search） |
 | POST | `/admin/model-services/{family}` | 新增自定义模型服务 |
 | PUT | `/admin/model-services/{family}/settings` | 保存模型族开关、默认服务与配置 |
 | PATCH | `/admin/model-services/{serviceId}` | 更新服务配置（密钥只写不读） |
 | DELETE | `/admin/model-services/{serviceId}` | 删除自定义服务或清除预置服务配置 |
+| POST | `/admin/model-services/fetch-models` | 通过 Base URL 的 `/models` 拉取模型列表（支持使用已保存密钥） |
+| POST | `/admin/model-services/{serviceId}/test` | 测试模型服务（当前支持 Embedding 向量化探测） |
+| POST | `/admin/model-services/{serviceId}/reveal-key` | 查看已保存模型服务 API Key（仅管理员） |
 | GET | `/admin/storage` | 存储数据地图（实例本地快照） |
 | GET | `/admin/storage/backends` | 存储后端列表 |
 | POST | `/admin/storage/backends` | 新增存储后端（保存前探测） |
@@ -546,10 +561,26 @@
 | DELETE | `/admin/storage/backends/{backendId}` | 删除后端绑定（不删底层数据） |
 | POST | `/admin/storage/backends/{backendId}/probe` | 探测存储后端 |
 | GET | `/storage/backends` | 专家可绑定的存储后端选项 |
-| GET/PATCH | `/admin/security` | 安全设置/规则 |
+| GET | `/admin/security` | 安全姿态、工具列表、策略版本与安全设置快照 |
+| PUT | `/admin/security/settings` | 保存全部安全设置（工具审批/文件路径/敏感信息/命令防护/技能扫描） |
+| PUT | `/admin/security/policy` | 发布策略规则新版本 |
+| POST | `/admin/security/policy/rollback` | 回滚到历史策略版本 |
+| GET | `/admin/audit` | 审计日志筛选（操作者/操作/结果/时间范围/条数） |
+| GET | `/admin/audit/export` | 审计导出 CSV/JSONL/JSON |
 | GET/POST | `/admin/sso-providers` | SSO provider 列表/创建（含 allowlist/首登角色） |
 | PATCH | `/admin/sso-providers/{providerId}` | 修改 SSO provider |
-| GET/PUT | `/admin/settings` | 应用设置 |
+| GET/PUT | `/admin/settings` | 个人设置页读取的实例设置摘要 |
+| GET | `/admin/app` | 应用设置快照（环境变量、可观测、验证码、通行密钥、只读配置、更新信息） |
+| POST/PATCH/DELETE | `/admin/app/env-vars`、`/env-vars/{name}` | 环境变量新增/修改/删除（值加密保存） |
+| POST | `/admin/app/env-vars/{name}/reveal` | 查看环境变量明文（仅管理员） |
+| PUT | `/admin/app/config` | 保存 config.json（校验字段并提示重启生效） |
+| PUT | `/admin/app/observability` | 保存 Langfuse 配置（Secret Key 加密） |
+| POST | `/admin/app/observability/test` | 测试 Langfuse 连通性 |
+| POST | `/admin/app/observability/reveal-key` | 查看 Langfuse Secret Key |
+| PUT | `/admin/app/captcha` | 保存登录验证码提供商配置 |
+| PUT | `/admin/app/passkeys` | 保存 WebAuthn Relying Party 配置 |
+| POST | `/admin/app/https/check` | HTTPS 域名与配置检查 |
+| GET | `/admin/app/update` | 检查应用版本与升级说明 |
 | GET | `/admin/backup` | 备份列表 |
 | GET | `/admin/backup/status` | 是否有备份/恢复进行中 |
 | GET | `/admin/backup/auto` | 自动备份设置 |

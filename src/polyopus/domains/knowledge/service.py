@@ -167,6 +167,35 @@ def ensure_index(conn: sqlite3.Connection, kb_id: str) -> str:
     return table
 
 
+def _embedding_rows(
+    conn: sqlite3.Connection, kb_id: str, tenant_id: str,
+) -> int:
+    """Refresh chunk vectors when an embedding service is configured."""
+    from polyopus.domains.models import runtime
+
+    rows = conn.execute(
+        "SELECT id, content FROM knowledge_chunks WHERE kb_id = ?", (kb_id,)
+    ).fetchall()
+    if not rows:
+        return 0
+    try:
+        embedded = runtime.embed_texts(
+            conn, tenant_id, [str(row["content"]) for row in rows],
+        )
+    except Exception:  # noqa: BLE001 - lexical path remains available
+        return 0
+    if embedded is None:
+        return 0
+    vectors, _service = embedded
+    for row, vector in zip(rows, vectors):
+        conn.execute(
+            "UPDATE knowledge_chunks SET embedding_json = ? WHERE id = ?",
+            (json.dumps(vector), int(row["id"])),
+        )
+    conn.commit()
+    return len(rows)
+
+
 def _reindex_kb(conn: sqlite3.Connection, kb_id: str) -> None:
     table = ensure_index(conn, kb_id)
     conn.execute(f'DELETE FROM "{table}" WHERE kb_id = ?', (kb_id,))
@@ -180,6 +209,11 @@ def _reindex_kb(conn: sqlite3.Connection, kb_id: str) -> None:
             (int(row["id"]), _bigram_tokens(str(row["content"])), kb_id),
         )
     conn.commit()
+    kb_row = conn.execute(
+        "SELECT tenant_id FROM knowledge_bases WHERE kb_id = ?", (kb_id,),
+    ).fetchone()
+    tenant_id = str(kb_row["tenant_id"]) if kb_row is not None else TENANT
+    _embedding_rows(conn, kb_id, tenant_id)
 
 
 def resume_pending_jobs(conn: sqlite3.Connection) -> int:
@@ -555,12 +589,107 @@ def reindex_all(
 # ---- retrieval ----------------------------------------------------------------
 
 
+def _cosine(left: list[float], right: list[float]) -> float:
+    if not left or not right or len(left) != len(right):
+        return 0.0
+    dot = sum(a * b for a, b in zip(left, right))
+    left_norm = sum(a * a for a in left) ** 0.5
+    right_norm = sum(b * b for b in right) ** 0.5
+    if left_norm == 0 or right_norm == 0:
+        return 0.0
+    return dot / (left_norm * right_norm)
+
+
+def _vector_search(
+    conn: sqlite3.Connection, kb_id: str, query: str, *,
+    tenant_id: str, top_k: int,
+) -> dict[str, Any] | None:
+    """Embedding ranking when an embedding service is selected; None = fallback."""
+    from polyopus.domains.models import runtime
+
+    try:
+        result = runtime.embed_texts(conn, tenant_id, [query])
+    except AppError:
+        return None
+    if result is None:
+        return None
+    vectors, service = result
+    query_vector = vectors[0]
+    rows = conn.execute(
+        """
+        SELECT c.id, c.chunk_id, c.doc_id, c.idx, c.content, c.heading_path,
+               c.char_start, c.char_end, c.embedding_json, d.filename
+        FROM knowledge_chunks c
+        JOIN knowledge_docs d ON d.doc_id = c.doc_id AND d.deleted_at IS NULL
+        WHERE c.kb_id = ? AND c.tenant_id = ? AND d.status = 'ready'
+        ORDER BY c.id
+        """,
+        (kb_id, tenant_id),
+    ).fetchall()
+    if not rows:
+        return None
+    missing = [
+        row for row in rows
+        if not row["embedding_json"]
+    ]
+    if missing:
+        try:
+            embedded = runtime.embed_texts(
+                conn, tenant_id, [str(row["content"]) for row in missing],
+            )
+        except AppError:
+            return None
+        if embedded is not None:
+            for row, vector in zip(missing, embedded[0]):
+                conn.execute(
+                    "UPDATE knowledge_chunks SET embedding_json = ? WHERE id = ?",
+                    (json.dumps(vector), int(row["id"])),
+                )
+            conn.commit()
+    scored: list[tuple[float, Any]] = []
+    for row in rows:
+        if not row["embedding_json"]:
+            continue
+        try:
+            chunk_vector = json.loads(str(row["embedding_json"]))
+        except ValueError:
+            continue
+        if not isinstance(chunk_vector, list):
+            continue
+        score = _cosine(query_vector, [float(value) for value in chunk_vector])
+        if score >= 0.15:
+            scored.append((score, row))
+    scored.sort(key=lambda item: item[0], reverse=True)
+    if not scored:
+        return None
+    return {
+        "status": "ok",
+        "mode": "embedding",
+        "embedding": {
+            "provider": service.name,
+            "serviceId": service.service_id,
+            "model": service.model,
+        },
+        "hits": [
+            {
+                "chunkId": row["chunk_id"],
+                "doc": row["filename"],
+                "heading": row["heading_path"],
+                "span": [row["char_start"], row["char_end"]],
+                "score": round(score, 3),
+                "content": str(row["content"])[:500],
+            }
+            for score, row in scored[:top_k]
+        ],
+    }
+
+
 def search(
     conn: sqlite3.Connection, kb_id: str, query: str, *,
     tenant_id: str = TENANT,
     top_k: int = TOP_K,
 ) -> dict[str, Any]:
-    """BM25 + citations; abstains below the confidence floor."""
+    """Embedding/BM25 + citations; abstains below the confidence floor."""
     kb = _kb(conn, kb_id, tenant_id)
     ready = conn.execute(
         "SELECT count(*) FROM knowledge_docs WHERE kb_id = ? AND status = 'ready' "
@@ -571,6 +700,13 @@ def search(
         raise AppError(
             "KB_NOT_READY", details={"kbId": kb_id, "reason": "no processed documents"}
         )
+
+    vector_result = _vector_search(
+        conn, kb_id, query, tenant_id=tenant_id, top_k=top_k,
+    )
+    if vector_result is not None:
+        vector_result["kb"] = {"kbId": kb_id, "name": str(kb["name"])}
+        return vector_result
 
     table = ensure_index(conn, kb_id)
     rows = conn.execute(
@@ -592,6 +728,7 @@ def search(
 
     return {
         "status": "ok",
+        "mode": "lexical",
         "kb": {"kbId": kb_id, "name": str(kb["name"])},
         "hits": [
             {

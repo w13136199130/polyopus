@@ -169,7 +169,10 @@ def _run_job(
 
         def invoke() -> None:
             try:
-                box["result"] = dispatch(internal, workspace, arguments_json)
+                box["result"] = dispatch(
+                    internal, workspace, arguments_json,
+                    conn=conn, tenant_id=tenant_id,
+                )
             except BaseException as exc:  # noqa: BLE001 - relayed to the row
                 box["error"] = exc
 

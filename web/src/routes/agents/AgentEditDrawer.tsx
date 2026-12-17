@@ -483,7 +483,7 @@ export function AgentEditDrawer({
             </div>
           </div>
           <small className={styles.fieldHint}>
-            切换存储后端只影响此后新写入的文件；已有文件仍留在原后端，不会自动迁移。
+            切换存储后端后，专家工作区会从新后端读取；原后端里的文件不会自动迁移，也不会出现在新后端。
             专家配置与发布快照始终保存在实例工作区。
           </small>
 

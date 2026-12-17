@@ -10,7 +10,7 @@ import type {
   AgentRow, AgentToolBinding, PluginRow,
 } from "@/lib/api/wire";
 import {
-  useInstallExamples, usePlugins, useTogglePlugin,
+  usePlugins, useTogglePlugin,
 } from "@/features/plugins/api";
 import {
   useAgentChannels, useSetAgentChannels,
@@ -284,16 +284,8 @@ function ToolsPanel({ agent, onClose, onNotice, onError }: PanelProps) {
 function PluginsPanel({ onClose, onNotice, onError }: PanelProps) {
   const canWrite = useCan("admin:write");
   const pluginsQuery = usePlugins();
-  const installExamples = useInstallExamples();
   const togglePlugin = useTogglePlugin();
   const items = pluginsQuery.data?.items ?? [];
-
-  function installSamples() {
-    installExamples.mutate(undefined, {
-      onSuccess: (data) => onNotice(`已安装 ${data.items.length} 个示例插件`),
-      onError: (err) => onError(err instanceof Error ? err.message : "安装失败"),
-    });
-  }
 
   function toggle(plugin: PluginRow, next: boolean) {
     togglePlugin.mutate(
@@ -318,16 +310,6 @@ function PluginsPanel({ onClose, onNotice, onError }: PanelProps) {
         <>
           <span className={styles.muted}>插件由实例统一安装和授权</span>
           <span className={styles.spacer} />
-          <Button
-            variant="outline"
-            size="sm"
-            data-testid="agent-plugins-install-examples"
-            disabled={!canWrite}
-            loading={installExamples.isPending}
-            onClick={installSamples}
-          >
-            安装示例插件
-          </Button>
           {canWrite ? (
             <Link to="/admin?tab=plugins" onClick={onClose}>
               <Button variant="outline">打开插件管理</Button>
@@ -337,8 +319,7 @@ function PluginsPanel({ onClose, onNotice, onError }: PanelProps) {
       )}
     >
       <p className={styles.moduleNote}>
-        专家可用哪些插件取决于实例插件配置；启停会影响整个实例。
-        子智能体和工具会随插件注册出现在对应抽屉。
+        插件由实例统一安装；这里控制实例级启停，启用后可在个性化或工具抽屉中按专家装配工具。
       </p>
       <div className={styles.moduleToolbar}>
         <span className={styles.muted}>已安装 {items.length} 个插件</span>
@@ -362,12 +343,12 @@ function PluginsPanel({ onClose, onNotice, onError }: PanelProps) {
       ) : items.length === 0 ? (
         <Empty
           title="还没有安装插件"
-          hint="安装示例插件，或到插件管理导入签名插件。"
+          hint="到插件管理从插件市场安装真实可执行插件。"
         />
       ) : (
         <div className={styles.moduleGrid}>
           {items.map((plugin: PluginRow) => {
-            const enabled = plugin.status === "enabled";
+            const enabled = plugin.status === "ready" || plugin.status === "enabled";
             return (
               <article key={plugin.pluginId} className={styles.moduleCard}>
                 <div className={styles.moduleCardHead}>

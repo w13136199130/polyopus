@@ -1,19 +1,26 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { describe, expect, it, vi } from "vitest";
 import type { AgentRow } from "@/lib/api/wire";
 import { PluginsPanel } from "./PersonalizationPanels";
 
+const saveMutate = vi.fn();
+
 vi.mock("@/features/plugins/api", () => ({
   usePlugins: () => ({
     data: {
       items: [{
-        pluginId: "example.echo",
-        name: "Echo",
-        version: "1.0.0",
-        status: "enabled",
-        permissions: ["tools:read"],
-        tools: ["plugin.echo"],
+        pluginId: "unit-convert",
+        name: "单位换算",
+        description: "换算数值单位",
+        category: "工具",
+        icon: "⇄",
+        color: "#7c3aed",
+        version: "0.1.0",
+        status: "ready",
+        permissions: ["tools:call"],
+        tools: ["plugin.unit-convert.convert"],
+        runtimeReady: true,
         signed: true,
       }],
     },
@@ -21,6 +28,19 @@ vi.mock("@/features/plugins/api", () => ({
     isError: false,
   }),
   useTogglePlugin: () => ({ mutate: vi.fn(), isPending: false }),
+}));
+
+vi.mock("@/features/tools/api", () => ({
+  useAgentTools: () => ({
+    data: {
+      items: [
+        { toolKey: "fs.read", enabled: true },
+        { toolKey: "plugin.unit-convert.convert", enabled: false },
+      ],
+    },
+    isLoading: false,
+  }),
+  useSetAgentTools: () => ({ mutate: saveMutate, isPending: false }),
 }));
 
 vi.mock("@/lib/auth/permissions", () => ({ useCan: () => true }));
@@ -39,16 +59,26 @@ const agent: AgentRow = {
   updatedAt: 0,
 };
 
-describe("PluginsPanel (registered-only plugin)", () => {
-  it("does not offer a per-expert switch while the runtime is missing", () => {
+describe("PluginsPanel (runtime plugin)", () => {
+  it("offers a per-expert switch that updates the expert's tool bindings", () => {
     render(
       <MemoryRouter>
         <PluginsPanel agent={agent} />
       </MemoryRouter>,
     );
-    expect(screen.getByTestId("plugin-runtime-notice")).toBeInTheDocument();
-    expect(screen.queryByTestId("personalization-plugin-toggle")).toBeNull();
-    expect(screen.getAllByText("运行时未开放").length).toBeGreaterThan(0);
-    expect(screen.getByText("已登记")).toBeInTheDocument();
+    expect(screen.queryByTestId("plugin-runtime-notice")).toBeNull();
+    const toggle = screen.getByTestId("personalization-plugin-toggle");
+    expect(toggle).not.toBeChecked();
+    fireEvent.click(toggle);
+    expect(saveMutate).toHaveBeenCalledTimes(1);
+    const items = saveMutate.mock.calls[0][0] as Array<{
+      toolKey: string;
+      enabled: boolean;
+    }>;
+    expect(items).toContainEqual({
+      toolKey: "plugin.unit-convert.convert",
+      enabled: true,
+    });
+    expect(items).toContainEqual({ toolKey: "fs.read", enabled: true });
   });
 });

@@ -40,40 +40,65 @@ test("admin: provider create, probe failure, edit and delete", async ({ page }) 
   const poolRow = page.locator('[data-testid^="pool-model-"]')
     .filter({ hasText: "e2e-model-a" });
   await expect(poolRow).toContainText("文本");
-  await expect(poolRow).toContainText("自动");
+  await expect(poolRow).not.toContainText("上下文");
+  const poolRowB = page.locator('[data-testid^="pool-model-"]')
+    .filter({ hasText: "e2e-model-b" });
+  await poolRowB.getByRole("button", { name: "设为默认模型 e2e-model-b" }).click();
+  await expect(page.getByTestId("toast")).toContainText("已设为默认模型「e2e-model-b」");
+  await expect(poolRowB.getByRole("button", { name: "当前默认模型 e2e-model-b" })).toBeVisible();
+  const poolSwitch = poolRow.getByRole("switch", { name: "激活模型 e2e-model-a" });
+  await poolSwitch.click();
+  await expect(page.getByTestId("toast")).toContainText("已停用模型「e2e-model-a」");
+  await expect(poolRow).toContainText("未激活");
+  await poolSwitch.click();
+  await expect(page.getByTestId("toast")).toContainText("已激活模型「e2e-model-a」");
+  await expect(poolRow).not.toContainText("未激活");
   await poolRow.getByRole("button", { name: "配置模型 e2e-model-a" }).click();
-  const modelDrawer = page.getByRole("dialog", { name: "模型配置" });
-  await modelDrawer.getByTestId("model-cap-reasoning").check();
-  await modelDrawer.getByTestId("model-cap-vision").check();
+  const modelDrawer = page.getByRole("dialog", { name: "配置模型" });
+  await modelDrawer.getByTestId("model-config-reasoning").check();
+  await modelDrawer.getByTestId("model-config-vision").click();
   await modelDrawer.getByTestId("model-config-context").fill("1000000");
+  await modelDrawer.getByTestId("model-config-max-output").fill("16384");
   await modelDrawer.getByTestId("model-config-effort").selectOption("high");
+  await modelDrawer.getByTestId("model-config-level-high").click();
+  await modelDrawer.getByTestId("model-config-level-max").click();
+  await modelDrawer.getByTestId("model-config-protocol").selectOption("deepseek");
   await modelDrawer.getByTestId("model-config-save").click();
   await expect(page.getByTestId("toast")).toContainText("已保存模型「e2e-model-a」");
   await expect(poolRow).toContainText("推理");
   await expect(poolRow).toContainText("图像");
   await expect(poolRow).toContainText("上下文 1M");
-  await expect(poolRow).toContainText("思考 高");
+  await expect(poolRow).toContainText("思考 high");
   await poolRow.getByRole("button", { name: "测试模型 e2e-model-a" }).click();
   await expect(page.getByTestId("toast")).toContainText("测试失败", { timeout: 20_000 });
 
   await page.getByTestId("provider-search").fill(name);
   const row = page.getByTestId("provider-row").filter({ hasText: name });
   await expect(row).toContainText("2 个模型");
-  await row.getByRole("switch", { name: `启用 ${name}` }).click();
+  await row.getByRole("switch", { name: `激活 ${name}` }).click();
   await expect(page.getByTestId("toast")).toContainText(`已停用供应商「${name}」`);
-  await expect(row).toContainText("已停用");
+  await expect(row).toContainText("未激活");
   await expect(poolRow).toHaveCount(0);
-  await row.getByRole("switch", { name: `启用 ${name}` }).click();
-  await expect(page.getByTestId("toast")).toContainText(`已启用供应商「${name}」`);
+  await row.getByRole("switch", { name: `激活 ${name}` }).click();
+  await expect(page.getByTestId("toast")).toContainText(`已激活供应商「${name}」`);
   await row.getByTestId("provider-probe").click();
   await expect(row).toContainText("连接失败", { timeout: 20_000 });
 
   await row.getByRole("button", { name: "配置" }).click();
   const edit = page.getByRole("dialog", { name: "编辑供应商" });
   await expect(edit.getByTestId("provider-note")).toHaveValue("E2E 备注");
+  await edit.getByRole("button", { name: "显示 API Key" }).click();
+  await expect(edit.getByTestId("provider-key")).toHaveValue("sk-e2e-secret");
+  await edit.getByRole("button", { name: "隐藏 API Key" }).click();
   await expect(edit.getByTestId("provider-default-model")).toHaveValue("e2e-model-a");
   const editModelRow = edit.getByTestId("provider-model-row-e2e-model-a");
   await expect(editModelRow).toContainText("文本");
+  await edit.getByTestId("provider-models-deactivate-all").click();
+  await expect(page.getByTestId("toast")).toContainText(`已停用「${name}」的全部模型`);
+  await expect(editModelRow.getByRole("switch")).not.toBeChecked();
+  await edit.getByTestId("provider-models-activate-all").click();
+  await expect(page.getByTestId("toast")).toContainText(`已激活「${name}」的全部模型`);
+  await expect(editModelRow.getByRole("switch")).toBeChecked();
   await editModelRow.getByTestId("provider-model-edit-e2e-model-a").click();
   const inlineEditor = edit.getByTestId("provider-model-inline-editor");
   await inlineEditor.getByTestId("provider-inline-reasoning").check();
@@ -83,7 +108,7 @@ test("admin: provider create, probe failure, edit and delete", async ({ page }) 
   await expect(page.getByTestId("toast")).toContainText("已保存模型「e2e-model-a」");
   await expect(editModelRow).toContainText("推理");
   await expect(editModelRow).toContainText("上下文 500K");
-  await expect(editModelRow).toContainText("思考 中");
+  await expect(editModelRow).toContainText("思考 medium");
   await edit.getByTestId("provider-name").fill(`${name} v2`);
   await edit.getByTestId("provider-save").click();
   await expect(page.getByTestId("toast")).toContainText(`已保存供应商「${name} v2」`);
@@ -152,10 +177,15 @@ test("admin: model family services persist configuration from cards", async ({ p
   await page.goto("/admin?tab=models&sub=embedding");
   await page.getByTestId("model-service-add").click();
   const drawer = page.getByRole("dialog", { name: "添加自定义服务" });
+  await expect(drawer.getByTestId("model-service-fetch-models")).toBeVisible();
   await drawer.getByTestId("model-service-name").fill(name);
   await drawer.getByTestId("model-service-base").fill("http://127.0.0.1:9/v1");
   await drawer.getByTestId("model-service-key").fill("sk-family-secret");
-  await drawer.getByTestId("model-service-models").fill("embed-a, embed-b");
+  for (const model of ["embed-a", "embed-b"]) {
+    await drawer.getByTestId("model-service-model-new").fill(model);
+    await drawer.getByTestId("model-service-model-add").click();
+  }
+  await expect(drawer.getByTestId("model-service-model-row-embed-b")).toBeVisible();
   await drawer.getByTestId("model-service-save").click();
   await expect(page.getByTestId("toast")).toContainText(`已创建服务「${name}」`);
   const card = page.getByTestId("model-service-card").filter({ hasText: name });
@@ -174,6 +204,12 @@ test("admin: model family services persist configuration from cards", async ({ p
   }
 
   await page.getByTestId("admin-model-sub-decision").click();
+  await page.getByTestId("decision-enabled").check();
+  const layaCard = page.locator('[data-testid="model-service-card"][data-service-key="laya"]');
+  await layaCard.click();
+  const layaToggle = layaCard.getByRole("switch", { name: "启用 Laya" });
+  if (!(await layaToggle.isChecked())) await layaToggle.click();
+  await expect(layaToggle).toBeChecked();
   await page.getByTestId("decision-filter-tools").check();
   await page.getByTestId("decision-save").click();
   await expect(page.getByTestId("toast")).toContainText("已保存决策模型设置");
@@ -184,6 +220,16 @@ test("admin: storage backends and auto-backup settings", async ({ page }) => {
   await page.goto("/admin?tab=storage");
   await expect(page.getByText("系统默认")).toBeVisible();
   await expect(page.getByText("实例默认工作区", { exact: true })).toBeVisible();
+  await page.getByTestId("admin-storage-tab-types").click();
+  await expect(page.getByTestId("storage-type-card-cos")).toBeVisible();
+  await expect(page.getByTestId("storage-type-card-local")).toBeVisible();
+  await expect(page.getByTestId("storage-type-card-docker")).toBeDisabled();
+  await page.getByTestId("storage-type-card-local").click();
+  const presetDialog = page.getByRole("dialog", { name: "添加存储后端" });
+  await expect(presetDialog.getByTestId("storage-backend-kind")).toHaveValue("local");
+  await expect(presetDialog.getByTestId("storage-backend-name")).toHaveValue("本地文件系统");
+  await presetDialog.getByRole("button", { name: "取消" }).click();
+  await page.getByTestId("admin-storage-tab-mine").click();
 
   const name = `E2E 本地 ${Date.now()}`;
   const root = join(tmpdir(), "polyopus-e2e-storage", String(Date.now()));
@@ -198,6 +244,16 @@ test("admin: storage backends and auto-backup settings", async ({ page }) => {
   await card.getByTestId("storage-backend-probe").click();
   await expect(page.getByText(new RegExp(`${name} 探测通过`))).toBeVisible();
 
+  const movedRoot = `${root}-moved`;
+  await card.getByTestId("storage-backend-edit").click();
+  const editDialog = page.getByRole("dialog", { name: "编辑存储后端" });
+  await editDialog.getByTestId("storage-backend-root").fill(movedRoot);
+  await expect(editDialog.getByTestId("storage-path-change")).toBeVisible();
+  await expect(editDialog.getByTestId("storage-backend-migrate")).toBeChecked();
+  await editDialog.getByTestId("storage-backend-save").click();
+  await expect(page.getByTestId("toast")).toContainText(`已更新存储后端 ${name}`);
+  await expect(card).toContainText(movedRoot);
+
   await card.getByTestId("storage-backend-delete").click();
   await page.getByTestId("confirm-storage-backend-delete").click();
   await expect(page.getByText(new RegExp(`已删除存储后端 ${name}`))).toBeVisible();
@@ -208,16 +264,33 @@ test("admin: storage backends and auto-backup settings", async ({ page }) => {
   await expect(page.getByText("已保存自动备份设置")).toBeVisible();
 });
 
-test("admin: security posture and policy editor are visible", async ({ page }) => {
+test("admin: security settings tabs save and advanced policy editor opens", async ({ page }) => {
   await login(page);
   await page.goto("/admin?tab=security");
-  await expect(page.getByText("fs.write").first()).toBeVisible();
-  await expect(page.getByText(/当前策略/)).toBeVisible();
+  await expect(page.getByTestId("security-settings")).toBeVisible();
+  await expect(page.getByTestId("security-approval-enabled")).toBeVisible();
+  await expect(page.getByTestId("security-tool-fs.write").locator("input")).toBeChecked();
+  await expect(page.getByTestId("security-tool-fs.read")).toBeVisible();
 
   await page.getByTestId("admin-subtab-files").click();
   await expect(page.getByText("工作区 jail 强制")).toBeVisible();
+  await expect(page.getByTestId("security-sensitive-paths")).toHaveValue(/\/etc\/\*\*/);
 
-  await page.getByTestId("admin-policy-edit").click();
+  await page.getByTestId("admin-subtab-pii").click();
+  await page.getByTestId("security-pii-mode").selectOption("remove");
+
+  await page.getByTestId("admin-subtab-command").click();
+  await expect(page.getByText(/防护规则（10 条）/)).toBeVisible();
+  await page.getByTestId("security-command-mode").selectOption("ask");
+  await page.getByTestId("security-command-reset-rules").click();
+  await expect(page.getByTestId("security-command-rules")).toHaveValue(/TOOL_CMD_DANGEROUS_RM/);
+
+  await page.getByTestId("security-save-all").click();
+  await expect(page.getByTestId("toast")).toContainText("已保存全部安全设置");
+
+  await page.getByTestId("admin-subtab-approval").click();
+  await page.getByTestId("security-advanced-policy").locator("summary").click();
+  await page.getByTestId("security-policy-edit").click();
   const dialog = page.getByRole("dialog", { name: "编辑策略规则" });
   await expect(dialog).toBeVisible();
   await expect(dialog.locator("textarea")).toHaveValue(/r-deny-rm|r-ask-write/);
@@ -235,12 +308,101 @@ test("admin: defaults to user management with no overview page", async ({ page }
   await expect(page.getByTestId("admin-user-search")).toBeVisible();
 });
 
-test("admin: plugins tab installs and toggles instance plugins", async ({ page }) => {
+test("admin: plugin marketplace installs a real plugin and opens details", async ({ page }) => {
   await login(page);
+  await page.request.delete("/api/v1/plugins/unit-convert");
   await page.goto("/admin?tab=plugins");
-  await page.getByTestId("admin-plugin-examples").click();
-  const row = page.getByTestId("admin-plugin-row").first();
-  await expect(row).toBeVisible({ timeout: 15_000 });
-  await row.getByTestId("admin-plugin-toggle").click();
-  await expect(row).toContainText(/已启用|disabled|installed/);
+  await expect(page.getByTestId("admin-plugin-tab-installed")).toHaveAttribute(
+    "aria-selected", "true",
+  );
+  await page.getByTestId("admin-plugin-help-toggle").click();
+  await expect(page.getByTestId("admin-plugin-help")).toContainText("manifest.json");
+
+  await page.getByTestId("admin-plugin-tab-market").click();
+  await expect(page.getByTestId("admin-plugin-market-card").first()).toBeVisible();
+  const categories = page.getByTestId("admin-plugin-category-工具");
+  await categories.click();
+  await page.getByTestId("admin-plugin-market-search").fill("单位换算");
+  const marketCard = page.getByTestId("admin-plugin-market-card")
+    .filter({ hasText: "单位换算" });
+  await expect(marketCard).toBeVisible();
+  await marketCard.getByTestId("admin-plugin-install-unit-convert").click();
+  await expect(page.getByTestId("toast")).toContainText("已安装插件「单位换算」");
+
+  await page.getByTestId("admin-plugin-tab-installed").click();
+  const installedCard = page.getByTestId("admin-plugin-card")
+    .filter({ hasText: "单位换算" });
+  await expect(installedCard).toBeVisible();
+  await expect(installedCard).toContainText("已加载");
+  await installedCard.getByTestId("admin-plugin-detail").click();
+  const drawer = page.getByRole("dialog", { name: "单位换算" });
+  await expect(drawer).toBeVisible();
+  await expect(drawer).toContainText("plugin.unit-convert.convert");
+  await expect(drawer).toContainText("MCP");
+  await page.keyboard.press("Escape");
+
+  const toggle = installedCard.getByRole("switch", { name: "停用 单位换算" });
+  await toggle.click();
+  await expect(installedCard).toContainText("已停用");
+  await installedCard.getByTestId("admin-plugin-detail").click();
+  const detailDrawer = page.getByRole("dialog", { name: "单位换算" });
+  await expect(detailDrawer).toContainText("本地可信签名");
+  await detailDrawer.getByTestId("admin-plugin-detail-remove").click();
+  const confirm = page.getByRole("dialog", { name: "卸载插件" });
+  await expect(confirm).toBeVisible();
+  await confirm.getByTestId("confirm-admin-plugin-remove").click();
+  await expect(page.getByTestId("toast")).toContainText("已卸载插件「单位换算」");
+  await expect(page.getByTestId("admin-plugin-card").filter({ hasText: "单位换算" })).toHaveCount(0);
+});
+
+test("admin: app settings tabs, env vars and update info", async ({ page }) => {
+  await login(page);
+  await page.goto("/admin?tab=app");
+  await expect(page.getByTestId("admin-app-settings")).toBeVisible();
+  await expect(page.getByTestId("admin-subtab-env")).toHaveAttribute(
+    "aria-selected", "true",
+  );
+
+  const varName = `E2E_APP_KEY_${Date.now()}`;
+  await page.getByTestId("app-env-add").click();
+  const envDialog = page.getByRole("dialog", { name: "添加环境变量" });
+  await envDialog.getByTestId("app-env-name").fill(varName);
+  await envDialog.getByTestId("app-env-value").fill("sk-test-value");
+  await envDialog.getByTestId("app-env-secret").check();
+  await envDialog.getByTestId("app-env-save").click();
+  await expect(page.getByTestId("toast")).toContainText(`已添加环境变量 ${varName}`);
+  const envRow = page.getByTestId("app-env-row").filter({ hasText: varName });
+  await expect(envRow).toContainText("加密");
+  await expect(envRow).not.toContainText("sk-test-value");
+  await page.getByRole("button", { name: `查看 ${varName}` }).click();
+  await expect(envRow).toContainText("sk-test-value");
+  await page.getByTestId(`app-env-delete-${varName}`).click();
+  await page.getByTestId("app-env-delete-confirm").click();
+  await expect(page.getByTestId("toast")).toContainText(`已删除环境变量 ${varName}`);
+
+  await page.getByTestId("admin-subtab-observability").click();
+  await page.getByTestId("app-observability-enabled").check();
+  await expect(page.getByTestId("app-langfuse-url")).toBeVisible();
+  await expect(page.getByTestId("app-observability-test")).toBeVisible();
+
+  await page.getByTestId("admin-subtab-https").click();
+  await page.getByTestId("app-https-check").click();
+  await expect(page.getByTestId("toast")).toContainText("HTTPS 检查");
+
+  await page.getByTestId("admin-subtab-captcha").click();
+  await expect(page.getByTestId("app-captcha-provider")).toBeVisible();
+
+  await page.getByTestId("admin-subtab-passkeys").click();
+  await expect(page.getByTestId("app-passkey-fill-site")).toBeVisible();
+
+  await page.getByTestId("admin-subtab-appconfig").click();
+  await expect(page.getByTestId("app-config-editor")).toBeVisible();
+  await expect(page.getByTestId("app-config-bind-host")).toBeVisible();
+  await page.getByTestId("app-config-port").fill("8123");
+  await expect(page.getByTestId("app-config-save")).toBeEnabled();
+  await expect(page.getByText("修改写入文件后，需要重启服务才会生效。")).toBeVisible();
+
+  await page.getByTestId("admin-subtab-updates").click();
+  await page.getByTestId("app-update-check").click();
+  await expect(page.getByTestId("toast")).toContainText("当前版本");
 });

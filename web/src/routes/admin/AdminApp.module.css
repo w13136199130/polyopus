@@ -1,0 +1,996 @@
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.shell {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: var(--shadow-1);
+  overflow: hidden;
+  min-width: 0;
+}
+
+.tabsBar {
+  padding: 0 22px;
+  border-bottom: 1px solid var(--line);
+}
+
+.tabLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.content {
+  padding: 20px 22px 26px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+}
+
+.tabIntro {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.tabIntroIcon {
+  width: 30px;
+  height: 30px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--text-2);
+}
+
+.tabIntro > div {
+  min-width: 0;
+}
+
+.tabIntro h2 {
+  margin: 0;
+  color: var(--text);
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.tabIntro p {
+  margin: 4px 0 0;
+  color: var(--text-3);
+  font-size: 11.5px;
+  line-height: 1.65;
+}
+
+.tabIntro code,
+.hint code {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-2);
+}
+
+.linkButton {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--primary);
+  font-size: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.linkButton:hover {
+  text-decoration: underline;
+}
+
+.envCard {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--surface);
+}
+
+.envHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: 11.5px;
+}
+
+.envEmpty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 120px;
+  color: var(--text-4);
+  font-size: 11.5px;
+}
+
+.envEmptyIcon {
+  color: var(--text-4);
+  opacity: .75;
+}
+
+.envFoot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--line);
+  background: var(--surface-2);
+}
+
+.envTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.envTable th,
+.envTable td {
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: middle;
+}
+
+.envTable th {
+  color: var(--text-3);
+  font-size: 10.5px;
+  font-weight: 600;
+  background: var(--surface-2);
+}
+
+.envTable tr:last-child td {
+  border-bottom: 0;
+}
+
+.envName {
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.envValue {
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.envActions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.iconBtn {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+}
+
+.iconBtn:hover {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.iconBtnDanger:hover {
+  background: var(--red-soft);
+  color: var(--red);
+}
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+  max-width: 620px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.field > span,
+.field > label {
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.required {
+  color: var(--red);
+  font-style: normal;
+}
+
+.field input,
+.field select,
+.field textarea {
+  width: 100%;
+  min-height: 34px;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+  outline: none;
+}
+
+.field textarea {
+  resize: vertical;
+  line-height: 1.55;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+
+.field input:focus,
+.field select:focus,
+.field textarea:focus {
+  border-color: var(--primary-border);
+  box-shadow: 0 0 0 2px var(--primary-soft);
+}
+
+.field input:disabled,
+.field select:disabled,
+.field textarea:disabled {
+  background: var(--surface-2);
+  color: var(--text-3);
+}
+
+.hint {
+  margin: 0;
+  color: var(--text-3);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+
+.secretInput {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.secretInput input {
+  padding-right: 38px;
+}
+
+.secretToggle {
+  position: absolute;
+  right: 4px;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+}
+
+.secretToggle:hover {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.infoBanner {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 10px 12px;
+  border: 1px solid var(--primary-border);
+  border-radius: 9px;
+  background: var(--primary-soft);
+  color: var(--text-2);
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+
+.infoBannerIcon {
+  flex: none;
+  margin-top: 2px;
+  color: var(--primary);
+}
+
+.warnBanner {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 10px 12px;
+  border: 1px solid var(--amber-border);
+  border-radius: 9px;
+  background: var(--amber-soft);
+  color: var(--text-2);
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+
+.actionRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.toggleBlock {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.toggleLine {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.toggleLine > span {
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.toggleBlock p {
+  margin: 0;
+  color: var(--text-3);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+
+/* backup */
+.sectionHead {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+}
+
+.sectionHeadIcon {
+  width: 28px;
+  height: 28px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--text-2);
+}
+
+.sectionHead > div {
+  min-width: 0;
+}
+
+.sectionHead h3 {
+  margin: 0;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.sectionHead p {
+  margin: 3px 0 0;
+  color: var(--text-3);
+  font-size: 11.5px;
+  line-height: 1.55;
+  word-break: break-all;
+}
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.tableWrap {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: auto;
+  background: var(--surface);
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11.5px;
+}
+
+.table th,
+.table td {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: middle;
+}
+
+.table th {
+  background: var(--surface-2);
+  color: var(--text-3);
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.table tr:last-child td {
+  border-bottom: 0;
+}
+
+.tableEmpty {
+  padding: 26px 12px;
+  text-align: center;
+  color: var(--text-4);
+  font-size: 11.5px;
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-2);
+  word-break: break-all;
+}
+
+.muted {
+  color: var(--text-3);
+  font-size: 11px;
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 17px;
+  background: var(--surface-3);
+  color: var(--text-3);
+  white-space: nowrap;
+}
+
+.badgeGreen {
+  background: var(--green-soft);
+  color: var(--green);
+}
+
+.badgeRed {
+  background: var(--red-soft);
+  color: var(--red);
+}
+
+.badgeAmber {
+  background: var(--amber-soft);
+  color: var(--amber);
+}
+
+.autoGrid {
+  display: grid;
+  grid-template-columns: 110px minmax(0, 360px);
+  gap: 10px 14px;
+  align-items: center;
+  max-width: 600px;
+}
+
+.autoGrid > label {
+  color: var(--text-2);
+  font-size: 11.5px;
+}
+
+.autoGrid input[type="number"],
+.autoGrid select {
+  height: 32px;
+  padding: 0 9px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+}
+
+.checkList {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.checkItem {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  color: var(--text-2);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.checkItem input {
+  margin-top: 2px;
+  accent-color: var(--primary);
+}
+
+.checkItem small {
+  margin-left: 4px;
+  color: var(--text-4);
+  font-size: 10.5px;
+}
+
+/* https */
+.steps {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-2);
+}
+
+.step {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-3);
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.step + .step::before {
+  content: "";
+  width: 34px;
+  height: 1px;
+  margin: 0 8px;
+  background: var(--line);
+  display: inline-block;
+}
+
+.stepNum {
+  width: 18px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--text-3);
+  font-size: 9.5px;
+  font-family: var(--font-mono);
+}
+
+.stepOk .stepNum {
+  border-color: var(--green);
+  color: var(--green);
+  background: var(--green-soft);
+}
+
+.stepWarn .stepNum {
+  border-color: var(--amber);
+  color: var(--amber);
+  background: var(--amber-soft);
+}
+
+.stepOk,
+.stepWarn {
+  color: var(--text-2);
+}
+
+/* passkeys */
+.subCard {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-2);
+  padding: 12px 14px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  max-width: 760px;
+}
+
+.subCard > div {
+  min-width: 0;
+}
+
+.subCard b {
+  color: var(--text);
+  font-size: 12px;
+}
+
+.subCard p {
+  margin: 4px 0 0;
+  color: var(--text-3);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+
+.currentOrigin {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+
+.currentOrigin span {
+  color: var(--text-3);
+  font-size: 10.5px;
+}
+
+.currentOrigin code {
+  display: block;
+  margin-top: 2px;
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+/* app config */
+.configPathRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.configPathRow code {
+  padding: 1px 7px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 18px;
+  word-break: break-all;
+}
+
+.configLayout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.12fr) minmax(0, .88fr);
+  gap: 18px;
+  align-items: start;
+}
+
+.configLeft {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.configSection {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.configSectionHead b {
+  display: block;
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+.configSectionHead p {
+  margin: 3px 0 0;
+  color: var(--text-3);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.configGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.configGrid .field input,
+.configGrid .field select,
+.configSection .field input,
+.configSection .field select {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+
+.configToggleList {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.configToggleRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-width: 0;
+}
+
+.configToggleRow > div {
+  min-width: 0;
+}
+
+.configToggleRow b {
+  display: block;
+  color: var(--text);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.configToggleRow p {
+  margin: 2px 0 0;
+  color: var(--text-3);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.configRight {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--surface-2);
+  min-width: 0;
+  position: sticky;
+  top: 12px;
+}
+
+.configRightHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--line);
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.configRightHead span {
+  flex: 1;
+}
+
+.configHintBar {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+  color: var(--text-3);
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+
+.editorWrap {
+  display: flex;
+  height: 560px;
+  min-height: 0;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+
+.configLines {
+  margin: 0;
+  padding: 12px 8px 12px 12px;
+  min-width: 38px;
+  overflow: hidden;
+  text-align: right;
+  color: var(--text-4);
+  background: var(--surface-2);
+  border-right: 1px solid var(--line);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 1.65;
+  user-select: none;
+}
+
+.configEditor {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding: 12px 12px 12px 10px;
+  border: 0;
+  outline: none;
+  resize: none;
+  background: transparent;
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 1.65;
+  white-space: pre;
+  overflow: auto;
+  tab-size: 2;
+}
+
+.configSaveBar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-top: 4px;
+}
+
+/* updates */
+.updateLayout {
+  display: grid;
+  grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr);
+  gap: 18px;
+  align-items: start;
+}
+
+.updateCard {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.updateCardHead {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+}
+
+.updateCardHead h3 {
+  margin: 0;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.updateCardHead p {
+  margin: 4px 0 0;
+  color: var(--text-3);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+
+.versionGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.versionBox {
+  padding: 11px 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface-2);
+}
+
+.versionBox span {
+  display: block;
+  color: var(--text-3);
+  font-size: 10.5px;
+}
+
+.versionBox b {
+  display: block;
+  margin-top: 4px;
+  color: var(--text);
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.updateBlock {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 13px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  background: var(--surface);
+  margin-bottom: 10px;
+}
+
+.updateBlock:last-child {
+  margin-bottom: 0;
+}
+
+.updateBlock b {
+  color: var(--text);
+  font-size: 12px;
+}
+
+.updateBlock p {
+  margin: 0;
+  color: var(--text-3);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+
+.codeBlock {
+  margin: 3px 0 0;
+  padding: 10px 11px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 1.6;
+  overflow-x: auto;
+  white-space: pre;
+}
+
+/* env dialog */
+.dialogForm {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.dialogCheck {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.dialogCheck input {
+  accent-color: var(--primary);
+}
+
+@media (max-width: 980px) {
+  .configLayout,
+  .updateLayout {
+    grid-template-columns: 1fr;
+  }
+  .configRight {
+    position: static;
+  }
+  .configGrid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 640px) {
+  .content {
+    padding: 14px;
+  }
+  .tabsBar {
+    padding: 0 12px;
+  }
+  .autoGrid {
+    grid-template-columns: 1fr;
+  }
+}

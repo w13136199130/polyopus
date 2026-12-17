@@ -301,14 +301,29 @@ def _migrate_and_seed() -> int:
 def cmd_serve(args: argparse.Namespace) -> int:
     import uvicorn
 
+    from polyopus.platform.telemetry import log as tlog
+
     if _migrate_and_seed() != 0:
         return 1
+    settings = load_settings()
+    tlog.configure(level=settings.log_level)
     if args.no_worker:
         # queue is drained by a standalone `poly worker` process instead
         import os
 
         os.environ["POLY_EMBEDDED_WORKER"] = "false"
-    uvicorn.run("polyopus.api.app:app", host=args.host, port=args.port, reload=args.reload)
+    host = args.host or settings.bind_host
+    port = args.port if args.port is not None else settings.port
+    ssl_kwargs: dict[str, object] = {}
+    if settings.tls_enabled:
+        if settings.tls_cert_file:
+            ssl_kwargs["ssl_certfile"] = settings.tls_cert_file
+        if settings.tls_key_file:
+            ssl_kwargs["ssl_keyfile"] = settings.tls_key_file
+    uvicorn.run(
+        "polyopus.api.app:app", host=host, port=port, reload=args.reload,
+        **ssl_kwargs,
+    )
     return 0
 
 
@@ -551,8 +566,8 @@ def build_parser() -> argparse.ArgumentParser:
     recover.set_defaults(func=cmd_recover)
 
     serve = sub.add_parser("serve", help="run the HTTP API")
-    serve.add_argument("--host", default="127.0.0.1")
-    serve.add_argument("--port", type=int, default=8000)
+    serve.add_argument("--host", default=None)
+    serve.add_argument("--port", type=int, default=None)
     serve.add_argument("--reload", action="store_true")
     serve.add_argument("--no-worker", action="store_true",
                        help="do not embed the turn worker (run `poly worker` separately)")

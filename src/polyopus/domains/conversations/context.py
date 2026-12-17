@@ -92,7 +92,10 @@ def _personality_block(
     return _mbti_block(str(value), subject="用户偏好")
 
 
-def _compose_prompt(base: str, files: dict[str, str]) -> str:
+def _compose_prompt(
+    base: str, files: dict[str, str],
+    allowed_skills: set[str] | None = None,
+) -> str:
     """Legacy systemPrompt, expert config files, then enabled skills.
 
     USER.md / MEMORY.md stay user-scoped and are handled by the memory
@@ -111,6 +114,8 @@ def _compose_prompt(base: str, files: dict[str, str]) -> str:
     }
     skills: list[tuple[str, str]] = []
     for slug in sorted(slugs):
+        if allowed_skills is not None and slug not in allowed_skills:
+            continue
         manifest: dict[str, object] = {}
         raw = files.get(f"skills/{slug}/manifest.json")
         if raw:
@@ -153,6 +158,7 @@ def _draft_files(
 def agent_context(
     conn: sqlite3.Connection, *, tenant_id: str, thread_id: str,
     workspace_root: Path | None = None,
+    allowed_skills: set[str] | None = None,
 ) -> AgentContext:
     """The expert config pinned at thread creation (never the live draft)."""
     row = conn.execute(
@@ -217,7 +223,7 @@ def agent_context(
             files = on_disk
 
     base_prompt = str(config.get("systemPrompt") or "")
-    prompt = _compose_prompt(base_prompt, files)
+    prompt = _compose_prompt(base_prompt, files, allowed_skills)
     personality = _personality_block(
         conn, tenant_id=tenant_id, owner_id=str(row["owner_id"] or "") or None,
         agent_mbti=str(config.get("mbti") or ""),
@@ -228,6 +234,7 @@ def agent_context(
         parts[1]
         for key in files
         if (parts := key.split("/")) and len(parts) >= 3 and parts[0] == "skills"
+        and (allowed_skills is None or parts[1] in allowed_skills)
     }))
     return AgentContext(
         system_prompt=prompt,

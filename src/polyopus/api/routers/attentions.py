@@ -8,7 +8,7 @@ from pathlib import Path
 from sqlite3 import Connection
 from typing import cast
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 from polyopus.api.deps import get_db, get_store, require_permission
@@ -248,21 +248,33 @@ def _visible_rows(
     user: User,
     *,
     include_snoozed: int,
+    include_resolved: bool = False,
     read_only: bool = False,
     writable_only: bool = False,
 ) -> list[tuple[sqlite3.Row, bool]]:
     now = int(__import__("time").time())
     sql = (
         "SELECT a.* FROM attentions a"
-        " WHERE a.tenant_id = ? AND a.status = 'pending'"
+        " WHERE a.tenant_id = ?"
     )
     params: list[object] = [user.tenant_id]
+    if include_resolved:
+        sql += (
+            " AND (a.status != 'pending' OR a.snoozed_until IS NULL"
+            " OR a.snoozed_until <= ?)"
+        )
+        params.append(now)
+    else:
+        sql += " AND a.status = 'pending'"
+        if not include_snoozed:
+            sql += " AND (a.snoozed_until IS NULL OR a.snoozed_until <= ?)"
+            params.append(now)
     if read_only:
         sql += " AND a.read_at IS NULL"
-    if not include_snoozed:
-        sql += " AND (a.snoozed_until IS NULL OR a.snoozed_until <= ?)"
-        params.append(now)
-    sql += " ORDER BY a.created_at"
+    if include_resolved:
+        sql += " ORDER BY COALESCE(a.resolved_at, a.created_at) DESC, a.id DESC"
+    else:
+        sql += " ORDER BY a.created_at"
     rows = conn.execute(sql, params).fetchall()
     out: list[tuple[sqlite3.Row, bool]] = []
     for raw in rows:
@@ -276,7 +288,46 @@ def _visible_rows(
     return out
 
 
-def _payload(row: sqlite3.Row, *, read_only: bool = False) -> dict[str, object]:
+def _attention_decision(conn: Connection, row: sqlite3.Row) -> str | None:
+    """Human-readable outcome for history rows (approved/denied/expired)."""
+    if str(row["source_type"]) == "approval":
+        approval = conn.execute(
+            "SELECT status, decisions_json FROM approvals"
+            " WHERE tenant_id = ? AND approval_id = ?",
+            (row["tenant_id"], row["source_id"]),
+        ).fetchone()
+        if approval is not None:
+            raw = approval["decisions_json"]
+            if raw:
+                try:
+                    value = json.loads(str(raw)).get("decision")
+                    if value:
+                        return str(value)
+                except (TypeError, ValueError):
+                    pass
+            if approval["status"] != "pending":
+                return str(approval["status"])
+    if str(row["kind"]) == "question":
+        try:
+            payload = json.loads(str(row["payload_json"] or "{}"))
+        except ValueError:
+            payload = {}
+        if payload.get("answer"):
+            return "answered"
+    return None
+
+
+def _payload(
+    conn: Connection, row: sqlite3.Row, *, read_only: bool = False,
+) -> dict[str, object]:
+    thread_id = None
+    if row["turn_id"]:
+        turn = conn.execute(
+            "SELECT thread_id FROM turns WHERE turn_id = ?",
+            (row["turn_id"],),
+        ).fetchone()
+        if turn is not None:
+            thread_id = str(turn["thread_id"])
     return {
         "attentionId": row["attention_id"],
         "kind": row["kind"],
@@ -284,12 +335,15 @@ def _payload(row: sqlite3.Row, *, read_only: bool = False) -> dict[str, object]:
         "sourceId": row["source_id"],
         "payload": json.loads(row["payload_json"]),
         "status": row["status"],
+        "decision": _attention_decision(conn, row),
         "turnId": row["turn_id"],
+        "threadId": thread_id,
         "ticketId": row["ticket_id"],
         "expiresAt": row["expires_at"],
         "readAt": row["read_at"],
         "snoozedUntil": row["snoozed_until"],
         "createdAt": row["created_at"],
+        "resolvedAt": row["resolved_at"],
         "readOnly": read_only,
     }
 
@@ -297,14 +351,20 @@ def _payload(row: sqlite3.Row, *, read_only: bool = False) -> dict[str, object]:
 @router.get("")
 def list_attentions(
     include_snoozed: int = 0,
+    include_resolved: int = Query(default=0, alias="includeResolved"),
+    limit: int = Query(default=100, ge=1, le=300),
     user: User = Depends(require_permission("attention:read")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
-    visible = _visible_rows(conn, user, include_snoozed=include_snoozed)
+    visible = _visible_rows(
+        conn, user,
+        include_snoozed=include_snoozed,
+        include_resolved=bool(include_resolved),
+    )
     return {
         "items": [
-            _payload(row, read_only=read_only)
-            for row, read_only in visible[:100]
+            _payload(conn, row, read_only=read_only)
+            for row, read_only in visible[:limit]
         ],
     }
 
@@ -402,7 +462,7 @@ def mark_read(
         "SELECT * FROM attentions WHERE tenant_id = ? AND attention_id = ?",
         (user.tenant_id, attention_id),
     ).fetchone()
-    return _payload(row)
+    return _payload(conn, row)
 
 
 @router.post("/read-all")
@@ -435,4 +495,4 @@ def snooze(
         "SELECT * FROM attentions WHERE tenant_id = ? AND attention_id = ?",
         (user.tenant_id, attention_id),
     ).fetchone()
-    return _payload(row)
+    return _payload(conn, row)

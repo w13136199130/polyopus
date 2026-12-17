@@ -127,7 +127,18 @@ ORDER BY t.id DESC LIMIT 100
 """
 
 
+_TRANSIENT_SUMMARY = {"等待重新执行", "执行中"}
+
+
 def _ticket_row(row: Row) -> dict[str, object]:
+    summary = str(row["summary"] or "")
+    report_summary = str(row["report_summary"] or "")
+    # Older rows written by rerun kept the "等待重新执行" placeholder after the
+    # ticket finished; an ended ticket must show its latest report instead.
+    if row["state"] == "ended" and summary in _TRANSIENT_SUMMARY:
+        summary = report_summary or "已完成"
+    elif not summary:
+        summary = report_summary
     return {
         "ticketId": row["ticket_id"],
         "title": row["title"],
@@ -144,7 +155,7 @@ def _ticket_row(row: Row) -> dict[str, object]:
         "visibility": row["visibility"],
         "executor": row["executor"],
         "progress": _progress(row["progress"]),
-        "summary": row["summary"] or row["report_summary"] or "",
+        "summary": summary,
         "reportState": row["report_state"],
         "costMicros": int(row["cost_micros"] or 0),
         "createdAt": row["created_at"],

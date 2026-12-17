@@ -1,0 +1,783 @@
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.shell {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: var(--shadow-1);
+  overflow: hidden;
+  min-width: 0;
+}
+
+.tabsBar {
+  padding: 0 22px;
+  border-bottom: 1px solid var(--line);
+}
+
+.tabLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.content {
+  padding: 20px 22px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+}
+
+.tabIntro {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.tabIntroIcon {
+  width: 30px;
+  height: 30px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--text-2);
+}
+
+.tabIntro > div {
+  min-width: 0;
+}
+
+.tabIntro h2 {
+  margin: 0;
+  color: var(--text);
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.tabIntro p {
+  margin: 3px 0 0;
+  color: var(--text-3);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+
+.toggleBlock {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.toggleLine {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.toggleLine > span:first-child {
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.toggleBlock > p {
+  margin: 0;
+  color: var(--text-3);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+
+.sectionHead {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.sectionHead > div {
+  min-width: 0;
+}
+
+.sectionHead h3 {
+  margin: 0;
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 650;
+}
+
+.sectionHead p {
+  margin: 3px 0 0;
+  color: var(--text-3);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+
+.sectionActions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.textAction {
+  padding: 2px 4px;
+  border: 0;
+  background: transparent;
+  color: var(--primary);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.textAction:hover {
+  text-decoration: underline;
+}
+
+.toolGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(172px, 1fr));
+  gap: 10px;
+}
+
+.toolCard {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 10px 11px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-2);
+  cursor: pointer;
+  min-width: 0;
+  transition: border-color .15s ease, background .15s ease;
+}
+
+.toolCard:hover {
+  border-color: var(--primary-border);
+}
+
+.toolCardOn {
+  background: var(--surface);
+  border-color: var(--primary-border);
+}
+
+.toolCard input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.toolCheck {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  margin-top: 1px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--line-2, var(--line));
+  border-radius: 50%;
+  background: var(--surface);
+  color: transparent;
+  font-size: 10px;
+}
+
+.toolCardOn .toolCheck {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: #fff;
+}
+
+.toolCardText {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.toolCardText b {
+  color: var(--text);
+  font-size: 11.5px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.toolCardText span {
+  color: var(--text-4);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fieldBlock {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 760px;
+}
+
+.fieldBlock label,
+.fieldLabel {
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.fieldBlock select,
+.select {
+  width: 320px;
+  max-width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+}
+
+.fieldBlock textarea {
+  width: 100%;
+  padding: 10px 11px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.6;
+  resize: vertical;
+  outline: none;
+}
+
+.fieldBlock textarea:focus,
+.fieldBlock select:focus,
+.select:focus {
+  border-color: var(--primary-border);
+  box-shadow: 0 0 0 2px var(--primary-soft);
+}
+
+.hint {
+  margin: 0;
+  color: var(--text-3);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+
+.infoBanner {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 14px;
+  border: 1px solid var(--primary-border);
+  border-radius: 10px;
+  background: var(--primary-soft);
+  color: var(--text-2);
+}
+
+.infoBanner b {
+  color: var(--text);
+  font-size: 12.5px;
+}
+
+.infoBanner p {
+  margin: 0;
+  color: var(--text-3);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+
+.ruleCard {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--surface-2);
+}
+
+.ruleCardHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+}
+
+.ruleCardHead b {
+  color: var(--text);
+  font-size: 12px;
+}
+
+.ruleCardHead .spacer {
+  flex: 1;
+}
+
+.ruleCard textarea {
+  width: 100%;
+  min-height: 300px;
+  padding: 12px 14px;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 1.55;
+  resize: vertical;
+  outline: none;
+  white-space: pre;
+}
+
+.ruleTableWrap {
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.ruleTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11.5px;
+}
+
+.ruleTable th,
+.ruleTable td {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+
+.ruleTable th {
+  color: var(--text-3);
+  background: var(--surface-2);
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.ruleTable tr:last-child td {
+  border-bottom: 0;
+}
+
+.ruleSeverity {
+  display: inline-flex;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: .2px;
+}
+
+.severityHigh {
+  background: var(--amber-soft);
+  color: var(--amber);
+}
+
+.severityCritical {
+  background: var(--red-soft);
+  color: var(--red);
+}
+
+.severityMedium {
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.severityLow {
+  background: var(--surface-3);
+  color: var(--text-3);
+}
+
+.ruleDescButton {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-3);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.ruleDescButton:hover {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.ruleDescMain {
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.ruleDescId {
+  margin-top: 2px;
+  color: var(--text-4);
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+
+.ruleExpanded {
+  margin-top: 7px;
+  padding: 8px 9px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface-2);
+  color: var(--text-3);
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+.ruleExpanded code {
+  display: block;
+  margin-top: 4px;
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.chipRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 18px;
+}
+
+.examplePattern {
+  display: inline-block;
+  max-width: 260px;
+  padding: 1px 7px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 18px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+.saveBar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+
+.saveNotice {
+  color: var(--text-3);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+
+.advanced {
+  border-top: 1px dashed var(--line);
+  padding-top: 12px;
+}
+
+.advanced summary {
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  user-select: none;
+}
+
+.advancedBody {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.advancedHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.advancedHead select {
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 11.5px;
+}
+
+.policyTableWrap {
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  overflow: auto;
+}
+
+.policyTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11.5px;
+}
+
+.policyTable th,
+.policyTable td {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.policyTable th {
+  background: var(--surface-2);
+  color: var(--text-3);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.policyTable tr:last-child td {
+  border-bottom: 0;
+}
+
+.effectBadge {
+  display: inline-flex;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 9.5px;
+  font-weight: 700;
+}
+
+.effectAllow {
+  background: var(--green-soft);
+  color: var(--green);
+}
+
+.effectAsk {
+  background: var(--amber-soft);
+  color: var(--amber);
+}
+
+.effectDeny {
+  background: var(--red-soft);
+  color: var(--red);
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.muted {
+  color: var(--text-3);
+  font-size: 11.5px;
+}
+
+.policyEditor {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.55;
+  resize: vertical;
+}
+
+/* ---- audit --------------------------------------------------------------- */
+
+.auditContent {
+  padding: 20px 22px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.auditFilters {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-2);
+}
+
+.filterField {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-2);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.filterField select,
+.filterField input {
+  height: 30px;
+  padding: 0 9px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 11.5px;
+}
+
+.filterField input[type="date"] {
+  width: 130px;
+}
+
+.auditTableWrap {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: auto;
+  background: var(--surface);
+}
+
+.auditTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11.5px;
+}
+
+.auditTable th,
+.auditTable td {
+  padding: 11px 12px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+
+.auditTable th {
+  background: var(--surface-2);
+  color: var(--text-3);
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.auditTable tr:last-child td {
+  border-bottom: 0;
+}
+
+.auditTime {
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.auditActor {
+  color: var(--text);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.auditAction {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: 10.5px;
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+.auditTarget {
+  color: var(--text-2);
+  font-size: 11.5px;
+  word-break: break-word;
+}
+
+.auditDetail {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  word-break: break-all;
+}
+
+.auditDetail button {
+  align-self: flex-start;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--primary);
+  font-family: inherit;
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.auditDetail pre {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-all;
+  font-family: inherit;
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.emptyAudit {
+  padding: 60px 20px;
+  text-align: center;
+  color: var(--text-3);
+  font-size: 12px;
+}
+
+@media (max-width: 640px) {
+  .content,
+  .auditContent {
+    padding: 14px;
+  }
+  .tabsBar {
+    padding: 0 12px;
+  }
+  .toolGrid {
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  }
+  .fieldBlock select,
+  .select {
+    width: 100%;
+  }
+}

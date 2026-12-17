@@ -168,6 +168,49 @@ def test_rerun_reopens_ended_ticket_and_delete_hides_it(
     assert client.get(f"/api/v1/tickets/{ticket_id}").status_code == 404
 
 
+def test_attention_history_exposes_resolved_outcome_and_hides_snoozed_pending(
+    client: TestClient, tmp_path: Path,
+) -> None:
+    ticket_id = _ticket(client)
+    conn = m.connect(tmp_path / "tasks.db")
+    conn.execute(
+        "INSERT INTO approvals (tenant_id, approval_id, turn_id, run_id,"
+        " step_idx, request_json, decisions_json, status, created_at, resolved_at)"
+        " VALUES ('default', 'ap_hist', 'tu_hist', 'ru_hist', 0, '{}',"
+        " '{\"decision\":\"approved\",\"by\":\"admin\"}', 'approved', 100, 200)"
+    )
+    conn.execute(
+        "INSERT INTO attentions (tenant_id, attention_id, ticket_id, turn_id,"
+        " kind, source_type, source_id, payload_json, status, created_at,"
+        " resolved_at, read_at)"
+        " VALUES ('default', 'at_hist', ?, 'tu_hist', 'approval', 'approval',"
+        " 'ap_hist', '{\"summary\":\"是否允许写入 a.txt？\"}', 'answered', 100,"
+        " 200, 200)",
+        (ticket_id,),
+    )
+    conn.execute(
+        "INSERT INTO attentions (tenant_id, attention_id, ticket_id, turn_id,"
+        " kind, source_type, source_id, payload_json, status, created_at,"
+        " snoozed_until)"
+        " VALUES ('default', 'at_snoozed', ?, 'tu_hist', 'approval', 'approval',"
+        " 'ap_snoozed', '{}', 'pending', 110, ?)",
+        (ticket_id, 4_000_000_000),
+    )
+    conn.commit()
+    conn.close()
+
+    pending = client.get("/api/v1/attentions").json()["items"]
+    assert all(item["attentionId"] != "at_hist" for item in pending)
+    assert all(item["attentionId"] != "at_snoozed" for item in pending)
+
+    history = client.get("/api/v1/attentions?includeResolved=1").json()["items"]
+    resolved = next(item for item in history if item["attentionId"] == "at_hist")
+    assert resolved["status"] == "answered"
+    assert resolved["decision"] == "approved"
+    assert resolved["resolvedAt"] == 200
+    assert all(item["attentionId"] != "at_snoozed" for item in history)
+
+
 def test_ticket_instruction_and_edit_only_after_stop(client: TestClient) -> None:
     ticket_id = _ticket(client, "初始标题")
     detail = client.get(f"/api/v1/tickets/{ticket_id}").json()

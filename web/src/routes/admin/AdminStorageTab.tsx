@@ -1,7 +1,8 @@
-/** Admin storage: real local/S3-compatible backends with CRUD and probes. */
+/** Admin storage: Octop-style storage management with backend gallery and backend CRUD. */
 
 import { useEffect, useRef, useState } from "react";
-import { Button, Dialog, ErrorState, Loading } from "@/components/ui";
+import { Button, Dialog, ErrorState, Loading, Tabs } from "@/components/ui";
+import icons from "@/layouts/icons";
 import {
   useCreateStorageBackend,
   useProbeStorageBackend,
@@ -40,6 +41,96 @@ function statusLabel(status: StorageBackendStatus): string {
   if (status === "error") return "异常";
   return "已停用";
 }
+
+function StorageIcon({ path, size = 16 }: { path: string; size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none"
+      stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"
+      strokeLinejoin="round" aria-hidden="true">
+      <path d={path} />
+    </svg>
+  );
+}
+
+type StorageSubTab = "mine" | "types";
+
+interface StorageTypePreset {
+  key: string;
+  name: string;
+  badge: string;
+  badgeTone: string;
+  description: string;
+  kind: StorageBackendKind | null;
+  initial: string;
+  tone: string;
+  endpointHint?: string;
+  regionHint?: string;
+  rootHint?: string;
+}
+
+const STORAGE_TYPES: StorageTypePreset[] = [
+  {
+    key: "cos", name: "腾讯云 COS", badge: "对象存储", badgeTone: "badgeBlue",
+    description: "腾讯云对象存储，国内访问延迟低，支持 CDN 加速与大文件分片上传，适合国内部署。",
+    kind: "s3", initial: "云", tone: "icon0",
+    endpointHint: "https://cos.ap-guangzhou.myqcloud.com", regionHint: "ap-guangzhou",
+  },
+  {
+    key: "s3", name: "Amazon S3", badge: "对象存储", badgeTone: "badgeBlue",
+    description: "Amazon S3，业界标准对象存储；协议兼容大多数云厂商，适合跨区域部署。",
+    kind: "s3", initial: "S", tone: "icon1", regionHint: "us-east-1",
+  },
+  {
+    key: "oss", name: "阿里云 OSS", badge: "对象存储", badgeTone: "badgeBlue",
+    description: "阿里云对象存储 OSS，适合同阿里云生态；内网访问免流量费，支持生命周期与冷热分层。",
+    kind: "s3", initial: "O", tone: "icon3",
+    endpointHint: "https://oss-cn-hangzhou.aliyuncs.com", regionHint: "cn-hangzhou",
+  },
+  {
+    key: "obs", name: "华为云 OBS", badge: "对象存储", badgeTone: "badgeBlue",
+    description: "华为云对象存储 OBS，适合华为云生态；兼容 S3 接口，支持多级存储与并行文件语义。",
+    kind: "s3", initial: "华", tone: "icon0",
+    endpointHint: "https://obs.cn-north-4.myhuaweicloud.com", regionHint: "cn-north-4",
+  },
+  {
+    key: "tos", name: "火山引擎 TOS", badge: "对象存储", badgeTone: "badgeBlue",
+    description: "火山引擎 TOS，使用官方 SDK，需要填写 Bucket、Region 和 Endpoint。",
+    kind: "s3", initial: "火", tone: "icon2",
+    endpointHint: "https://tos-cn-beijing.volces.com", regionHint: "cn-beijing",
+  },
+  {
+    key: "local", name: "本地文件系统", badge: "本地", badgeTone: "badgeGreen",
+    description: "挂载宿主机本地目录作为工作区，读写最快、无网络依赖，适合开发调试与单机部署。",
+    kind: "local", initial: "本", tone: "icon3",
+    rootHint: "例如 E:\\polyopus-workspaces",
+  },
+  {
+    key: "local-env", name: "本地完整环境", badge: "本地", badgeTone: "badgeGreen",
+    description: "在宿主机本地 Shell 中执行命令，支持超时与环境变量隔离；专家可直接使用宿主工具链。",
+    kind: null, initial: "终", tone: "icon0",
+  },
+  {
+    key: "docker", name: "Docker 沙箱", badge: "沙箱", badgeTone: "badgeAmber",
+    description: "在本机 Docker 容器内执行代码，不挂载宿主工作区；容器按 sandbox_scope 复用与命名。",
+    kind: null, initial: "D", tone: "icon1",
+  },
+  {
+    key: "opensandbox", name: "OpenSandbox", badge: "沙箱", badgeTone: "badgeAmber",
+    description: "远程 OpenSandbox 沙箱，专家启动时创建、停止时销毁；启用该后端会自动安装官方 SDK。",
+    kind: null, initial: "O", tone: "icon3",
+  },
+  {
+    key: "postgres", name: "PostgreSQL", badge: "数据库", badgeTone: "badgeNeutral",
+    description: "将 PostgreSQL 表用作结构化存储后端，支持 Schema 隔离；多个专家可共享同一实例。",
+    kind: null, initial: "P", tone: "icon1",
+  },
+  {
+    key: "s3-custom", name: "自定义（S3 兼容）", badge: "对象存储", badgeTone: "badgeBlue",
+    description: "任意 S3 兼容服务，如 MinIO、Ceph、Cloudflare R2；需自行填写 Endpoint 与访问密钥。",
+    kind: "s3", initial: "S", tone: "icon2",
+    endpointHint: "https://minio.example.com", regionHint: "us-east-1",
+  },
+];
 
 interface FormState {
   name: string;
@@ -86,12 +177,31 @@ function configOf(form: FormState): StorageBackendConfig {
   };
 }
 
+function normalizeLocalPath(value: string): string {
+  return value.trim().replace(/[\\/]+$/, "").replace(/\\/g, "/").toLowerCase();
+}
+
+function normalizePrefix(value: string): string {
+  return value.trim().replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+}
+
+function locationChanged(
+  editing: StorageBackendRow | null, form: FormState,
+): boolean {
+  if (!editing) return false;
+  if (editing.kind === "local") {
+    return normalizeLocalPath(editing.config.rootDir ?? "")
+      !== normalizeLocalPath(form.rootDir);
+  }
+  return (editing.config.bucket ?? "").trim() !== form.bucket.trim()
+    || normalizePrefix(editing.config.prefix ?? "") !== normalizePrefix(form.prefix);
+}
+
 export function AdminStorageTab({
-  onNotice, onError, createSignal,
+  onNotice, onError,
 }: {
   onNotice: (message: string) => void;
   onError: (message: string) => void;
-  createSignal: number;
 }) {
   const snapshot = useStorageSnapshot();
   const query = useStorageBackends();
@@ -99,24 +209,25 @@ export function AdminStorageTab({
   const update = useUpdateStorageBackend();
   const remove = useRemoveStorageBackend();
   const probe = useProbeStorageBackend();
+  const [sub, setSub] = useState<StorageSubTab>("mine");
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<StorageBackendRow | null>(null);
   const [deleting, setDeleting] = useState<StorageBackendRow | null>(null);
   const [detailOpen, setDetailOpen] = useState(false);
   const [form, setForm] = useState<FormState>(formOf(null));
-  const seenCreate = useRef(createSignal);
-
-  useEffect(() => {
-    if (createSignal === seenCreate.current) return;
-    seenCreate.current = createSignal;
-    setForm(formOf(null));
-    setEditing(null);
-    setCreating(true);
-  }, [createSignal]);
+  const [preset, setPreset] = useState<StorageTypePreset | null>(null);
+  const [showSecret, setShowSecret] = useState(false);
+  const [migrateData, setMigrateData] = useState(true);
+  const editorRef = useRef<HTMLDivElement | null>(null);
 
   const rows = query.data?.items ?? [];
   const data = snapshot.data;
   const saving = create.isPending || update.isPending;
+  const pathChanged = locationChanged(editing, form);
+
+  useEffect(() => {
+    setShowSecret(false);
+  }, [creating, editing]);
 
   function set<K extends keyof FormState>(key: K, value: FormState[K]) {
     setForm((current) => ({ ...current, [key]: value }));
@@ -124,19 +235,41 @@ export function AdminStorageTab({
 
   function openCreate() {
     setForm(formOf(null));
+    setPreset(null);
     setEditing(null);
+    setMigrateData(true);
     setCreating(true);
   }
 
   function openEdit(row: StorageBackendRow) {
     setForm(formOf(row));
+    setPreset(null);
     setEditing(row);
+    setMigrateData(true);
     setCreating(false);
+  }
+
+  function openType(presetItem: StorageTypePreset) {
+    if (!presetItem.kind) {
+      onError(`「${presetItem.name}」存储类型尚未接入`);
+      return;
+    }
+    const base = formOf(null);
+    setForm({
+      ...base,
+      name: presetItem.key === "s3-custom" ? "" : presetItem.name,
+      kind: presetItem.kind,
+      region: presetItem.regionHint ?? "",
+    });
+    setPreset(presetItem);
+    setEditing(null);
+    setCreating(true);
   }
 
   function closeEditor() {
     setCreating(false);
     setEditing(null);
+    setPreset(null);
   }
 
   async function save() {
@@ -149,11 +282,24 @@ export function AdminStorageTab({
     };
     try {
       if (editing) {
-        await update.mutateAsync({ backendId: editing.backendId, ...body });
-        onNotice(`已更新存储后端 ${body.name}`);
+        const result = await update.mutateAsync({
+          backendId: editing.backendId,
+          ...body,
+          ...(pathChanged ? { migrateData } : {}),
+        });
+        let note = `已更新存储后端 ${body.name}`;
+        if (result.migration) {
+          note += result.migration.copiedFiles > 0
+            ? `，已复制 ${result.migration.copiedFiles} 个文件到新路径（旧数据保留）`
+            : "，旧路径没有需要迁移的文件";
+        } else if (pathChanged && !migrateData) {
+          note += "；旧路径数据未迁移";
+        }
+        onNotice(note);
       } else {
         await create.mutateAsync(body);
         onNotice(`已添加存储后端 ${body.name}`);
+        setSub("mine");
       }
       closeEditor();
     } catch (error) {
@@ -185,131 +331,237 @@ export function AdminStorageTab({
     }
   }
 
+  const endpointPlaceholder = preset?.endpointHint || "https://oss-cn-hangzhou.aliyuncs.com";
+  const regionPlaceholder = preset?.regionHint || "us-east-1";
+  const rootPlaceholder = preset?.rootHint || "E:\\polyopus-workspaces";
+
   return (
     <div className={styles.page}>
-      <section className={styles.panel}>
-        <div className={styles.head}>
-          <h2>存储后端</h2>
-          <span>专家工作区的本地目录或 S3 兼容对象存储</span>
-          <span className={styles.spacer} />
-          <Button size="sm" onClick={openCreate}>
-            ＋ 添加存储后端
-          </Button>
-        </div>
+      <div className={styles.storageTabsCard}>
+        <Tabs
+          ariaLabel="存储管理"
+          value={sub}
+          onChange={(next) => setSub(next)}
+          size="lg"
+          items={[
+            {
+              key: "mine",
+              testId: "admin-storage-tab-mine",
+              label: (
+                <span className={styles.storageTabLabel}>
+                  <StorageIcon path={icons.database} size={14} />
+                  我的存储
+                </span>
+              ),
+            },
+            {
+              key: "types",
+              testId: "admin-storage-tab-types",
+              label: (
+                <span className={styles.storageTabLabel}>
+                  <StorageIcon path={icons.grid} size={14} />
+                  支持存储类型
+                </span>
+              ),
+            },
+          ]}
+        />
+      </div>
 
-        {query.isLoading ? (
-          <Loading label="加载存储后端…" />
-        ) : query.isError ? (
-          <ErrorState message="存储后端加载失败" onRetry={() => void query.refetch()} />
-        ) : (
-          <div className={styles.backendGrid}>
-            {rows.map((row) => (
-              <article
-                key={row.backendId}
-                className={styles.backendCard}
-                data-testid="storage-backend-card"
+      {sub === "mine" ? (
+        <>
+          <div className={styles.storageToolbar}>
+            <div>
+              <h2>我的存储</h2>
+              <p>为专家工作区添加本地目录或对象存储后端；默认工作区始终可用。</p>
+            </div>
+            <div className={styles.storageToolbarActions}>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => void query.refetch()}
               >
-                <div className={styles.backendTop}>
-                  <span className={styles.backendIcon}>
-                    {row.kind === "s3" ? "云" : "本"}
-                  </span>
-                  <div className={styles.backendBody}>
-                    <b>{row.name}</b>
-                    <span title={row.rootHint}>
-                      {row.kind === "s3" ? "S3 兼容 · 远端" : "本地目录 · 读写"}
-                      {" · "}
-                      {row.rootHint || "—"}
+                刷新
+              </Button>
+              <Button
+                size="sm"
+                data-testid="storage-backend-new"
+                onClick={openCreate}
+              >
+                ＋ 添加存储后端
+              </Button>
+            </div>
+          </div>
+
+          {query.isLoading ? (
+            <Loading label="加载存储后端…" />
+          ) : query.isError ? (
+            <ErrorState message="存储后端加载失败" onRetry={() => void query.refetch()} />
+          ) : rows.length === 0 ? (
+            <section className={styles.storageEmptyWrap}>
+              <div className={styles.storageEmptyCard}>
+                <span className={styles.storageEmptyIcon}>
+                  <StorageIcon path={icons.package} size={38} />
+                </span>
+                <h2>还没有存储后端</h2>
+                <p className={styles.storageEmptyDesc}>
+                  存储后端是给专家用的工作区：本地目录、对象存储、沙箱或数据库。
+                  配好后按名称挂到专家上即可。
+                </p>
+                <Button
+                  data-testid="storage-browse-types"
+                  onClick={() => setSub("types")}
+                >
+                  <StorageIcon path={icons.grid} size={14} />
+                  浏览支持存储类型
+                </Button>
+              </div>
+            </section>
+          ) : (
+            <div className={styles.backendGrid}>
+              {rows.map((row) => (
+                <article
+                  key={row.backendId}
+                  className={styles.backendCard}
+                  data-testid="storage-backend-card"
+                >
+                  <div className={styles.backendTop}>
+                    <span className={styles.backendIcon}>
+                      {row.kind === "s3" ? "云" : "本"}
+                    </span>
+                    <div className={styles.backendBody}>
+                      <b>{row.isDefault ? "实例默认工作区" : row.name}</b>
+                      <span title={row.rootHint}>
+                        {row.kind === "s3" ? "S3 兼容 · 远端" : "本地目录 · 读写"}
+                        {" · "}
+                        {row.rootHint || "—"}
+                      </span>
+                    </div>
+                    {row.isDefault ? (
+                      <span className={`${styles.badge} ${styles.badgeBlue}`}>系统默认</span>
+                    ) : null}
+                    <span className={`${styles.badge} ${statusTone(row.status)}`}>
+                      {statusLabel(row.status)}
                     </span>
                   </div>
-                  <span className={`${styles.badge} ${statusTone(row.status)}`}>
-                    {statusLabel(row.status)}
+                  {row.isDefault && data ? (
+                    <div className={styles.backendFoot}>
+                      <span className={styles.backendMuted}>
+                        {data.workspace.files} 个文件 · {bytes(data.workspace.bytes)}
+                      </span>
+                      <span className={styles.spacer} />
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        data-testid="storage-default-detail"
+                        onClick={() => setDetailOpen(true)}
+                      >
+                        查看路径
+                      </Button>
+                    </div>
+                  ) : (
+                    <>
+                      {row.config.lastError ? (
+                        <p className={styles.backendMuted} title={row.config.lastError}>
+                          最近错误：{row.config.lastError}
+                        </p>
+                      ) : null}
+                      <div className={styles.backendFoot}>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          data-testid="storage-backend-edit"
+                          onClick={() => openEdit(row)}
+                        >
+                          编辑
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          data-testid="storage-backend-probe"
+                          loading={probe.isPending}
+                          onClick={() => void runProbe(row)}
+                        >
+                          探测
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className={styles.danger}
+                          data-testid="storage-backend-delete"
+                          onClick={() => setDeleting(row)}
+                        >
+                          删除
+                        </Button>
+                      </div>
+                    </>
+                  )}
+                </article>
+              ))}
+            </div>
+          )}
+
+          <div className={`${styles.alert} ${styles.alertInfo}`}>
+            {data?.note}
+            {" "}删除后端只会移除绑定，不会删除本地目录或对象桶；被专家引用时禁止删除。
+            S3/OSS 通过 S3 兼容 endpoint 接入，凭证加密保存且只写不读。
+          </div>
+        </>
+      ) : (
+        <section className={styles.storageTypesSection}>
+          <div className={styles.storageTypesHead}>
+            <h2>支持存储类型</h2>
+            <p>选择一种存储类型添加后端；标有「尚未接入」的类型会在后续版本提供。</p>
+            <span className={styles.spacer} />
+            <Button
+              size="sm"
+              variant="outline"
+              data-testid="storage-backend-new"
+              onClick={openCreate}
+            >
+              ＋ 添加存储后端
+            </Button>
+          </div>
+          <div className={styles.storageTypeGrid}>
+            {STORAGE_TYPES.map((item) => {
+              const supported = item.kind !== null;
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  className={`${styles.storageTypeCard} ${
+                    supported ? "" : styles.storageTypeCardDisabled
+                  }`}
+                  data-testid={`storage-type-card-${item.key}`}
+                  disabled={!supported}
+                  onClick={() => openType(item)}
+                >
+                  <div className={styles.storageTypeCardHead}>
+                    <span className={`${styles.providerLogo} ${styles[item.tone]}`}>
+                      {item.initial}
+                    </span>
+                    <div className={styles.storageTypeTitle}>
+                      <b>{item.name}</b>
+                      <span className={`${styles.badge} ${styles[item.badgeTone]}`}>
+                        {item.badge}
+                      </span>
+                    </div>
+                    {!supported ? (
+                      <span className={`${styles.badge} ${styles.badgeNeutral}`}>
+                        尚未接入
+                      </span>
+                    ) : null}
+                  </div>
+                  <p>{item.description}</p>
+                  <span className={styles.storageTypeAction}>
+                    {supported ? "点击配置此存储" : "当前版本暂未支持"}
                   </span>
-                  {row.isDefault ? (
-                    <span className={`${styles.badge} ${styles.badgeBlue}`}>系统默认</span>
-                  ) : null}
-                </div>
-                {row.config.lastError ? (
-                  <p className={styles.backendMuted} title={row.config.lastError}>
-                    最近错误：{row.config.lastError}
-                  </p>
-                ) : null}
-                <div className={styles.backendFoot}>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    data-testid="storage-backend-edit"
-                    disabled={row.isDefault}
-                    title={row.isDefault ? "系统默认后端不可修改" : undefined}
-                    onClick={() => openEdit(row)}
-                  >
-                    编辑
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    data-testid="storage-backend-probe"
-                    loading={probe.isPending}
-                    onClick={() => void runProbe(row)}
-                  >
-                    探测
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className={styles.danger}
-                    data-testid="storage-backend-delete"
-                    disabled={row.isDefault}
-                    title={row.isDefault ? "系统默认后端不可删除" : undefined}
-                    onClick={() => setDeleting(row)}
-                  >
-                    删除
-                  </Button>
-                </div>
-              </article>
-            ))}
+                </button>
+              );
+            })}
           </div>
-        )}
-
-        <div className={`${styles.alert} ${styles.alertInfo}`}>
-          删除后端只会移除绑定，不会删除本地目录或对象桶；被专家引用时禁止删除。
-          S3/OSS 通过 S3 兼容 endpoint 接入，凭证加密保存且只写不读。
-        </div>
-      </section>
-
-      <section className={styles.panel}>
-        <div className={styles.head}>
-          <h2>实例本地数据</h2>
-          <span>默认工作区、数据库与备份</span>
-          <span className={styles.spacer} />
-          <Button size="sm" variant="ghost" onClick={() => setDetailOpen(true)}>
-            查看路径
-          </Button>
-        </div>
-        {snapshot.isLoading ? (
-          <Loading label="统计存储…" />
-        ) : snapshot.isError ? (
-          <ErrorState message="存储信息加载失败" onRetry={() => void snapshot.refetch()} />
-        ) : data ? (
-          <div className={styles.backendGrid}>
-            <article className={styles.backendCard}>
-              <div className={styles.backendTop}>
-                <span className={styles.backendIcon}>本</span>
-                <div className={styles.backendBody}>
-                  <b>实例默认工作区</b>
-                  <span title={data.workspace.path}>{data.workspace.path}</span>
-                </div>
-                <span className={`${styles.badge} ${styles.badgeGreen}`}>已配置</span>
-              </div>
-              <div className={styles.backendFoot}>
-                <span className={styles.backendMuted}>
-                  {data.workspace.files} 个文件 · {bytes(data.workspace.bytes)}
-                </span>
-              </div>
-            </article>
-          </div>
-        ) : null}
-        <div className={`${styles.alert} ${styles.alertInfo}`}>{data?.note}</div>
-      </section>
+        </section>
+      )}
 
       <Dialog
         open={creating || editing !== null}
@@ -317,7 +569,8 @@ export function AdminStorageTab({
           if (!open) closeEditor();
         }}
         title={editing ? "编辑存储后端" : "添加存储后端"}
-        description="保存前会真实探测；探测失败不会保存。切换专家后端只影响之后新写入的文件。"
+        description={preset?.description
+          || "保存前会真实探测；探测失败不会保存。修改存储路径时可选择先复制旧数据。"}
         width={620}
         footer={(
           <>
@@ -332,13 +585,14 @@ export function AdminStorageTab({
           </>
         )}
       >
-        <div className={styles.form}>
+        <div className={styles.form} ref={editorRef}>
           <label className={styles.field}>
             <span>名称</span>
             <input
               data-testid="storage-backend-name"
               value={form.name}
               maxLength={60}
+              placeholder="例如：生产环境对象存储"
               onChange={(event) => set("name", event.target.value)}
             />
           </label>
@@ -361,18 +615,23 @@ export function AdminStorageTab({
               <input
                 data-testid="storage-backend-root"
                 value={form.rootDir}
-                placeholder="E:\\polyopus-workspaces"
+                placeholder={rootPlaceholder}
                 onChange={(event) => set("rootDir", event.target.value)}
               />
+              <p className={styles.hint}>
+                目录不存在会自动创建；实例进程需要有读写权限。
+              </p>
             </label>
           ) : (
             <>
+              <div className={styles.drawerDivider}><span>对象存储配置</span></div>
               <label className={styles.field}>
                 <span>Endpoint（可选，OSS/COS 填写）</span>
                 <input
                   data-testid="storage-backend-endpoint"
+                  className={styles.mono}
                   value={form.endpoint}
-                  placeholder="https://oss-cn-hangzhou.aliyuncs.com"
+                  placeholder={endpointPlaceholder}
                   onChange={(event) => set("endpoint", event.target.value)}
                 />
               </label>
@@ -382,7 +641,7 @@ export function AdminStorageTab({
                   <input
                     data-testid="storage-backend-region"
                     value={form.region}
-                    placeholder="us-east-1"
+                    placeholder={regionPlaceholder}
                     onChange={(event) => set("region", event.target.value)}
                   />
                 </label>
@@ -391,6 +650,7 @@ export function AdminStorageTab({
                   <input
                     data-testid="storage-backend-bucket"
                     value={form.bucket}
+                    placeholder="bucket 名称"
                     onChange={(event) => set("bucket", event.target.value)}
                   />
                 </label>
@@ -415,13 +675,23 @@ export function AdminStorageTab({
                 </label>
                 <label className={styles.field}>
                   <span>Secret Access Key</span>
-                  <input
-                    data-testid="storage-backend-secret"
-                    type="password"
-                    value={form.secretAccessKey}
-                    placeholder={editing?.hasSecret ? "留空表示不修改" : ""}
-                    onChange={(event) => set("secretAccessKey", event.target.value)}
-                  />
+                  <div className={styles.secretInput}>
+                    <input
+                      data-testid="storage-backend-secret"
+                      type={showSecret ? "text" : "password"}
+                      value={form.secretAccessKey}
+                      placeholder={editing?.hasSecret ? "留空表示不修改" : ""}
+                      onChange={(event) => set("secretAccessKey", event.target.value)}
+                    />
+                    <button
+                      type="button"
+                      className={styles.secretToggle}
+                      aria-label={showSecret ? "隐藏密钥" : "显示密钥"}
+                      onClick={() => setShowSecret((visible) => !visible)}
+                    >
+                      <StorageIcon path={showSecret ? icons.eyeOff : icons.eye} size={15} />
+                    </button>
+                  </div>
                 </label>
               </div>
               <label className={styles.field}>
@@ -437,6 +707,37 @@ export function AdminStorageTab({
               </label>
             </>
           )}
+
+          {pathChanged ? (
+            <div
+              className={`${styles.alert} ${styles.alertWarn} ${styles.storageMigrate}`}
+              data-testid="storage-path-change"
+            >
+              <div>
+                <b>存储位置已变更</b>
+                <p>
+                  保存后，绑定该后端的专家会改用新路径。
+                  {migrateData
+                    ? "系统会先把旧数据复制到新路径；新路径已有同名文件时会取消保存，不会覆盖。"
+                    : "当前未开启迁移，新路径初始为空，旧数据仍留在原路径。"}
+                </p>
+                <label className={styles.storageMigrateToggle}>
+                  <input
+                    type="checkbox"
+                    data-testid="storage-backend-migrate"
+                    checked={migrateData}
+                    onChange={(event) => setMigrateData(event.target.checked)}
+                  />
+                  将旧路径数据复制到新路径（推荐）
+                </label>
+                <p className={styles.storageMigrateNote}>
+                  {migrateData
+                    ? "迁移完成后旧路径不会被删除，确认新工作区正常后可手动清理。"
+                    : "保存后工作区中看不到旧文件，需要手动迁移或改回原路径。"}
+                </p>
+              </div>
+            </div>
+          ) : null}
 
           <label className={styles.field}>
             <span>状态</span>

@@ -25,6 +25,10 @@ class ProviderBody(BaseModel):
         validation_alias=AliasChoices("apiKey", "api_key"),
     )
     models: list[str] = Field(default_factory=list)
+    disabled_models: list[str] = Field(
+        default_factory=list,
+        validation_alias=AliasChoices("disabledModels", "disabled_models"),
+    )
     note: str = Field(default="", max_length=500)
     default_model: str | None = Field(
         default=None, max_length=200,
@@ -43,6 +47,10 @@ class ProviderPatchBody(BaseModel):
         validation_alias=AliasChoices("apiKey", "api_key"),
     )
     models: list[str] | None = None
+    disabled_models: list[str] | None = Field(
+        default=None,
+        validation_alias=AliasChoices("disabledModels", "disabled_models"),
+    )
     status: str | None = None
     enabled: bool | None = None
     note: str | None = Field(default=None, max_length=500)
@@ -87,7 +95,19 @@ class ProviderFetchModelsBody(BaseModel):
 
 class ModelPatchBody(BaseModel):
     enabled: bool | None = None
+    is_default: bool | None = Field(
+        default=None,
+        validation_alias=AliasChoices("isDefault", "is_default"),
+    )
+    display_name: str | None = Field(
+        default=None, max_length=200,
+        validation_alias=AliasChoices("displayName", "display_name"),
+    )
     caps: dict[str, object] | None = None
+
+
+class ModelsEnabledBody(BaseModel):
+    enabled: bool
 
 
 def _secret(request: Request) -> str:
@@ -102,18 +122,27 @@ def list_providers(
 ) -> dict[str, object]:
     settings = request.app.state.settings
     env_configured = bool(settings.model_base_url)
+    items = service.list_providers(conn, user.tenant_id)
+    db_usable = any(
+        row["enabled"] and row["status"] != "error"
+        and any(model["enabled"] for model in row["models"])
+        for row in items
+    )
+    if db_usable and env_configured:
+        note = "已配置数据库供应商，优先于环境变量 provider 生效"
+    elif env_configured:
+        note = "环境变量 provider 作为兜底生效；配置并启用数据库供应商后将优先使用"
+    else:
+        note = "未设置环境变量 provider，数据库 provider 生效"
     return {
         "env": {
             "configured": env_configured,
+            "active": env_configured and not db_usable,
             "modelName": settings.model_name or None,
             "baseUrl": settings.model_base_url or None,
-            "note": (
-                "环境变量 provider 优先于数据库配置；接入 env 后这里的模型会被忽略"
-                if env_configured
-                else "未设置环境变量 provider，数据库 provider 生效"
-            ),
+            "note": note,
         },
-        "items": service.list_providers(conn, user.tenant_id),
+        "items": items,
     }
 
 
@@ -127,6 +156,7 @@ def create_provider(
     return service.create_provider(
         conn, tenant_id=user.tenant_id, name=body.name,
         base_url=body.base_url, api_key=body.api_key, models=body.models,
+        disabled_models=body.disabled_models,
         note=body.note, default_model=body.default_model,
         secret_key=_secret(request),
     )
@@ -143,11 +173,25 @@ def update_provider(
     return service.update_provider(
         conn, tenant_id=user.tenant_id, provider_id=provider_id,
         name=body.name, base_url=body.base_url, api_key=body.api_key,
-        models=body.models, status=body.status, enabled=body.enabled,
+        models=body.models, disabled_models=body.disabled_models,
+        status=body.status, enabled=body.enabled,
         note=body.note, default_model=body.default_model,
         update_default_model="default_model" in body.model_fields_set,
         clear_api_key=body.clear_api_key,
         secret_key=_secret(request),
+    )
+
+
+@router.patch("/{provider_id}/models")
+def set_models_enabled(
+    provider_id: str,
+    body: ModelsEnabledBody,
+    user: User = Depends(require_permission("admin:write")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    return service.set_models_enabled(
+        conn, tenant_id=user.tenant_id, provider_id=provider_id,
+        enabled=body.enabled,
     )
 
 
@@ -161,7 +205,11 @@ def update_model(
 ) -> dict[str, object]:
     return service.update_model(
         conn, tenant_id=user.tenant_id, provider_id=provider_id,
-        model_id=model_id, enabled=body.enabled, caps=body.caps,
+        model_id=model_id, enabled=body.enabled,
+        is_default=body.is_default,
+        display_name=body.display_name,
+        update_display_name="display_name" in body.model_fields_set,
+        caps=body.caps,
     )
 
 
@@ -199,6 +247,19 @@ def delete_provider(
         conn, tenant_id=user.tenant_id, provider_id=provider_id
     )
     return {"ok": True, "providerId": provider_id}
+
+
+@router.post("/{provider_id}/reveal-key")
+def reveal_api_key(
+    provider_id: str,
+    request: Request,
+    user: User = Depends(require_permission("admin:write")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    return service.reveal_api_key(
+        conn, tenant_id=user.tenant_id, provider_id=provider_id,
+        secret_key=_secret(request),
+    )
 
 
 @router.post("/{provider_id}/probe")

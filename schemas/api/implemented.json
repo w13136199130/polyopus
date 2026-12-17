@@ -1,6 +1,10 @@
 {
-  "count": 294,
+  "count": 323,
   "ops": [
+    {
+      "method": "DELETE",
+      "path": "/api/v1/admin/app/env-vars/{name}"
+    },
     {
       "method": "DELETE",
       "path": "/api/v1/admin/backup/{backup_id}"
@@ -132,6 +136,14 @@
     {
       "method": "DELETE",
       "path": "/api/v1/workspace/uploads"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/admin/app"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/admin/app/update"
     },
     {
       "method": "GET",
@@ -443,6 +455,10 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/plugins/market"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/proactive/events"
     },
     {
@@ -591,11 +607,19 @@
     },
     {
       "method": "PATCH",
+      "path": "/api/v1/admin/app/env-vars/{name}"
+    },
+    {
+      "method": "PATCH",
       "path": "/api/v1/admin/model-services/{service_id}"
     },
     {
       "method": "PATCH",
       "path": "/api/v1/admin/providers/{provider_id}"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/admin/providers/{provider_id}/models"
     },
     {
       "method": "PATCH",
@@ -691,6 +715,26 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/admin/app/env-vars"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/admin/app/env-vars/{name}/reveal"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/admin/app/https/check"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/admin/app/observability/reveal-key"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/admin/app/observability/test"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/admin/backup"
     },
     {
@@ -707,7 +751,19 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/admin/model-services/fetch-models"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/admin/model-services/{family}"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/admin/model-services/{service_id}/reveal-key"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/admin/model-services/{service_id}/test"
     },
     {
       "method": "POST",
@@ -728,6 +784,10 @@
     {
       "method": "POST",
       "path": "/api/v1/admin/providers/{provider_id}/probe"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/admin/providers/{provider_id}/reveal-key"
     },
     {
       "method": "POST",
@@ -883,6 +943,10 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/decision/score"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/delegations/{delegation_id}/retry"
     },
     {
@@ -892,6 +956,14 @@
     {
       "method": "POST",
       "path": "/api/v1/expert-market/{slug}/install"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/generation/image"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/generation/video"
     },
     {
       "method": "POST",
@@ -975,6 +1047,18 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/plugins/install-zip"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/plugins/market/{plugin_id}/install"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/plugins/reload"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/plugins/{plugin_id}/install"
     },
     {
@@ -988,6 +1072,10 @@
     {
       "method": "POST",
       "path": "/api/v1/roles"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/search/web"
     },
     {
       "method": "POST",
@@ -1103,6 +1191,14 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/voice/speech"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/voice/transcribe"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/webhooks/{source_id}"
     },
     {
@@ -1123,6 +1219,22 @@
     },
     {
       "method": "PUT",
+      "path": "/api/v1/admin/app/captcha"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/admin/app/config"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/admin/app/observability"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/admin/app/passkeys"
+    },
+    {
+      "method": "PUT",
       "path": "/api/v1/admin/backup/auto"
     },
     {
@@ -1132,6 +1244,10 @@
     {
       "method": "PUT",
       "path": "/api/v1/admin/security/policy"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/admin/security/settings"
     },
     {
       "method": "PUT",

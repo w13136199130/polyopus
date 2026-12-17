@@ -379,9 +379,12 @@ test("personalization: expert selector uses horizontal scroll for many experts",
   }
 });
 
-test("personalization: plugin instances are registered but not switchable", async ({ page }) => {
+test("personalization: runtime plugin can be enabled per expert", async ({ page }) => {
   await login(page);
-  const installed = await page.request.post("/api/v1/plugins/examples/install");
+  await page.request.delete("/api/v1/plugins/unit-convert");
+  const installed = await page.request.post(
+    "/api/v1/plugins/market/unit-convert/install",
+  );
   expect(installed.ok()).toBe(true);
   const created = await page.request.post("/api/v1/agents", {
     data: { name: `插件开关 ${Date.now()}` },
@@ -390,13 +393,16 @@ test("personalization: plugin instances are registered but not switchable", asyn
 
   await page.goto(`/personalization?tab=plugins&agent=${agentId}`);
   const card = page.getByTestId("personalization-plugin-card")
-    .filter({ hasText: "Echo" });
+    .filter({ hasText: "单位换算" });
   await expect(card).toBeVisible();
-  // CAP-07: no per-expert fake switch; the runtime is not available yet.
-  await expect(card.getByTestId("personalization-plugin-toggle")).toHaveCount(0);
-  await expect(card).toContainText("运行时未开放");
+  await expect(card).toContainText("plugin.unit-convert.convert");
+  const toggle = card.getByTestId("personalization-plugin-toggle");
+  await expect(toggle).not.toBeChecked();
+  await toggle.click();
+  await expect(toggle).toBeChecked();
 
   await page.request.delete(`/api/v1/agents/${agentId}`);
+  await page.request.delete("/api/v1/plugins/unit-convert");
 });
 
 test("personalization: memory tree rebuild, rename and delete", async ({ page }) => {

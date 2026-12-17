@@ -414,10 +414,11 @@ def _safe_upload_name(name: str) -> str:
 
 def save_upload(
     scope: Path, *, name: str, data: bytes, directory: Path | None = None,
+    max_bytes: int = MAX_UPLOAD_BYTES,
 ) -> dict[str, object]:
-    if len(data) > MAX_UPLOAD_BYTES:
+    if len(data) > max_bytes:
         raise AppError(
-            "PAYLOAD_TOO_LARGE", details={"limit": MAX_UPLOAD_BYTES},
+            "PAYLOAD_TOO_LARGE", details={"limit": max_bytes},
         )
     safe = _safe_upload_name(name)
     ensure_scope_layout(Path(scope))

@@ -535,6 +535,20 @@
 }
 .alertInfo { background: var(--primary-soft); border: 1px solid var(--primary-border); color: var(--text-2); }
 .alertWarn { background: var(--amber-soft); border: 1px solid var(--amber-border); color: var(--text-2); }
+.storageMigrate > div { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.storageMigrate b { font-size: 12px; color: var(--text); }
+.storageMigrate p { margin: 0; font-size: 11.5px; line-height: 1.55; }
+.storageMigrateToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+  cursor: pointer;
+}
+.storageMigrateToggle input { accent-color: var(--primary); }
+.storageMigrateNote { color: var(--text-3) !important; }
 
 .filterForm { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; }
 .filterForm label { display: flex; flex-direction: column; gap: 4px; font-size: 11.5px; color: var(--text-2); }
@@ -2023,4 +2037,1765 @@ pre.detail {
   .inlineModelGrid {
     grid-template-columns: 1fr;
   }
+}
+
+/* Model pool activation states and bulk actions */
+.poolModelRowOff {
+  background: color-mix(in srgb, var(--surface-2) 60%, transparent);
+}
+
+.poolModelRowOff b,
+.poolModelRowOff .poolTags {
+  opacity: 0.62;
+}
+
+.tag_off {
+  background: var(--surface-3);
+  color: var(--text-3);
+}
+
+.poolBulkBtn {
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.poolBulkBtn:hover {
+  border-color: var(--primary-border);
+  color: var(--primary);
+  background: var(--primary-soft);
+}
+
+.providerModelBulk {
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.providerModelRow .switch,
+.poolModelRow .switch {
+  flex: none;
+}
+
+/* Octop-style model pool polish */
+.poolSection {
+  gap: 10px;
+  padding: 18px;
+  border-radius: 14px;
+}
+
+.poolHeader {
+  align-items: center;
+}
+
+.poolTitleRow h3 {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.poolDesc {
+  margin-top: -2px;
+  color: var(--text-3);
+  font-size: 11.5px;
+}
+
+.poolList {
+  gap: 12px;
+  margin-top: 6px;
+}
+
+.poolGroup {
+  border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
+  border-radius: 11px;
+  background: var(--surface);
+  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.03);
+}
+
+.poolGroupHead {
+  gap: 8px;
+  padding: 10px 16px;
+  background: color-mix(in srgb, var(--surface-2) 75%, var(--surface));
+  border-bottom: 1px solid var(--line);
+}
+
+.poolGroupHead b {
+  font-size: 12.5px;
+  font-weight: 650;
+}
+
+.poolModels {
+  padding: 2px 16px;
+}
+
+.poolModelRow {
+  gap: 12px;
+  min-height: 50px;
+  padding: 8px 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
+  font-size: 12.5px;
+  transition: background 0.12s ease;
+}
+
+.poolModelRow:hover {
+  background: color-mix(in srgb, var(--surface-2) 45%, transparent);
+}
+
+.poolModelRowDefault {
+  background: color-mix(in srgb, var(--primary-soft) 18%, transparent);
+}
+
+.poolModelRowOff {
+  background: color-mix(in srgb, var(--surface-2) 55%, transparent);
+}
+
+.poolStarBtn {
+  width: 26px;
+  height: 26px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-4);
+  font-size: 17px;
+  line-height: 1;
+  cursor: pointer;
+  transition: color 0.12s ease, background 0.12s ease;
+}
+
+.poolStarBtn:hover:not(:disabled) {
+  background: var(--amber-soft);
+  color: var(--amber);
+}
+
+.poolStarBtn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.poolStarOn {
+  color: var(--amber);
+}
+
+.poolModelName {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.poolModelRowOff .poolModelName {
+  color: var(--text-3);
+  font-weight: 500;
+}
+
+.poolModelRow .poolTags {
+  margin-left: auto;
+  gap: 6px;
+  flex: 0 1 auto;
+  justify-content: flex-end;
+}
+
+.poolModelRow .tag {
+  padding: 0 7px;
+  border-radius: 5px;
+  font-size: 10px;
+  line-height: 19px;
+}
+
+.poolModelActions {
+  gap: 4px;
+  margin-left: 2px;
+}
+
+.poolModelActions .iconBtn {
+  width: 26px;
+  height: 26px;
+  color: var(--text-3);
+}
+
+.poolModelActions .iconBtn:hover:not(:disabled) {
+  background: var(--surface-3);
+  color: var(--primary);
+}
+
+.poolBulkBtn {
+  padding: 3px 9px;
+  border-radius: 7px;
+  font-size: 10.5px;
+}
+
+.poolGroupCount {
+  font-size: 10.5px;
+}
+
+@media (max-width: 900px) {
+  .poolModelRow {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .poolModelName {
+    flex-basis: calc(100% - 120px);
+  }
+
+  .poolModelRow .poolTags {
+    order: 5;
+    flex-basis: 100%;
+    justify-content: flex-start;
+    margin-left: 0;
+    padding-left: 68px;
+  }
+
+  .poolModelActions {
+    margin-left: auto;
+  }
+}
+
+/* Model pool two-column row: left tree, right tags/actions */
+.poolModelRow {
+  align-items: center;
+  gap: 16px;
+  flex-wrap: nowrap;
+}
+
+.poolModelTree {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  flex: 1 1 240px;
+}
+
+.poolModelMeta {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  min-width: 0;
+  flex: 0 1 auto;
+  margin-left: auto;
+}
+
+.poolModelMeta .poolTags {
+  margin-left: 0;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+
+.poolModelMeta .switch {
+  margin-left: 2px;
+}
+
+.poolModelActions {
+  margin-left: 0;
+}
+
+@media (max-width: 760px) {
+  .poolModelRow {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px 0;
+  }
+
+  .poolModelTree {
+    width: 100%;
+    flex: none;
+  }
+
+  .poolModelMeta {
+    width: 100%;
+    margin-left: 0;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+  }
+
+  .poolModelMeta .poolTags {
+    justify-content: flex-start;
+    flex: 1 1 auto;
+  }
+}
+
+/* Model capability editor: context presets, reasoning levels and protocol */
+.modelFieldGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.quickChips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 2px;
+}
+
+.quickChip {
+  padding: 2px 7px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--text-3);
+  font-size: 10px;
+  line-height: 17px;
+  cursor: pointer;
+}
+
+.quickChip:hover {
+  border-color: var(--primary-border);
+  color: var(--primary);
+}
+
+.quickChipOn {
+  border-color: var(--primary-border);
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-weight: 600;
+}
+
+.reasoningPanel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-2);
+}
+
+.reasoningPanelOff {
+  opacity: 0.68;
+}
+
+.reasoningPanel .modelSwitchRow {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.levelChips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.levelChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.levelChip:hover:not(.levelChipDisabled) {
+  border-color: var(--primary-border);
+}
+
+.levelChip input[type="checkbox"] {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  margin: 0;
+  padding: 0;
+  min-height: 0;
+  accent-color: var(--primary);
+}
+
+.levelChipOn {
+  border-color: var(--primary-border);
+  background: color-mix(in srgb, var(--primary-soft) 55%, var(--surface));
+  color: var(--primary);
+}
+
+.levelChipDisabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.poolModelTree .switch {
+  margin-right: 1px;
+}
+
+.modelTagPreview {
+  flex-wrap: wrap;
+}
+
+@media (max-width: 600px) {
+  .modelFieldGrid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Octop model pool: left model tree, right tags & controls (two-column row) */
+.poolModelRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(360px, auto);
+  align-items: center;
+  gap: 20px;
+  width: 100%;
+  padding: 11px 0;
+}
+
+.poolModelTree {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  width: auto;
+  flex: none;
+}
+
+.poolModelMeta {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  min-width: 0;
+  margin-left: 0;
+  padding-left: 20px;
+  border-left: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+}
+
+.poolModelMeta .poolTags {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  flex: 1 1 auto;
+  margin-left: 0;
+}
+
+.poolModelActions {
+  margin-left: 0;
+  flex: none;
+}
+
+.poolModelMeta .switch {
+  flex: none;
+  margin-left: 0;
+}
+
+@media (max-width: 900px) {
+  .poolModelRow {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    padding: 12px 0;
+  }
+
+  .poolModelTree {
+    width: 100%;
+    flex: none;
+  }
+
+  .poolModelMeta {
+    width: 100%;
+    padding-left: 0;
+    border-left: 0;
+    justify-content: flex-start;
+    flex-wrap: wrap;
+  }
+
+  .poolModelMeta .poolTags {
+    justify-content: flex-start;
+    flex: 1 1 100%;
+  }
+
+  .poolModelActions {
+    margin-left: auto;
+  }
+}
+
+.poolGroupHead {
+  width: 100%;
+}
+
+.poolGroupHead > .spacer {
+  flex: 1 1 auto;
+}
+
+/* Fix pool group stacking: header spans full width, rows stretch edge-to-edge */
+.poolGroup {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  flex-wrap: nowrap;
+  gap: 0;
+  width: 100%;
+}
+
+.poolModels {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.poolModelState {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 5px;
+  background: var(--surface-3);
+  color: var(--text-3);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 19px;
+}
+
+.poolModelMeta {
+  min-width: 300px;
+}
+
+.poolModelMeta .poolTags {
+  flex-wrap: nowrap;
+  overflow: hidden;
+}
+
+/* Octop-style compact model edit form */
+.typeSelector {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-height: 36px;
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.typeChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 19px;
+  cursor: pointer;
+}
+
+.typeChip:hover {
+  border-color: var(--primary-border);
+}
+
+.typeChipOn {
+  border-color: var(--primary-border);
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.typeChipLocked {
+  border-color: transparent;
+  background: var(--surface-3);
+  color: var(--text-3);
+  cursor: default;
+}
+
+.typeChip input[type="checkbox"] {
+  width: 13px;
+  height: 13px;
+  flex: none;
+  margin: 0;
+  padding: 0;
+  min-height: 0;
+  accent-color: var(--primary);
+}
+
+.collapseLink {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 5px;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--primary);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.collapseLink:hover {
+  text-decoration: underline;
+}
+
+.collapseLink span {
+  font-size: 12px;
+  line-height: 1;
+}
+
+.modelCapPanel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 2px;
+}
+
+.modelCapPanel .modelSwitchRow {
+  padding: 8px 10px;
+  border-radius: 8px;
+}
+
+.modelCapPanel .reasoningPanel {
+  padding: 10px;
+  gap: 10px;
+}
+
+.modelFieldGrid {
+  gap: 10px;
+}
+
+.quickChips {
+  gap: 4px;
+}
+
+.quickChip {
+  padding: 1px 6px;
+  font-size: 10px;
+  line-height: 17px;
+}
+
+.field > .hint,
+.field .hint {
+  margin: 0;
+}
+
+.activationRow {
+  padding: 8px 10px;
+  border-radius: 8px;
+}
+
+.providerDrawerForm > .field > input:disabled,
+.providerDrawerForm > .field > select:disabled {
+  background: var(--surface-2);
+  color: var(--text-3);
+}
+
+.modelTagPreview {
+  display: none;
+}
+
+@media (max-width: 600px) {
+  .modelFieldGrid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Octop-aligned model form panel */
+.modelConfigPanel {
+  gap: 14px;
+  padding: 16px;
+  border: 1px dashed var(--line-2);
+  border-radius: 12px;
+  background: var(--surface-2);
+}
+
+.modelConfigPanel .field > input,
+.modelConfigPanel .field > select,
+.modelConfigPanel .field > textarea,
+.modelConfigPanel .multiSelectBox {
+  background: var(--surface);
+}
+
+.modelConfigPanel .field > input:disabled {
+  background: var(--surface-3);
+  color: var(--text-3);
+}
+
+.modelConfigPanel .field > span {
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.modelConfigPanel .field .hint {
+  color: var(--text-3);
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+
+.modelConfigPanel .requiredMark {
+  margin-left: 2px;
+}
+
+.multiSelectBox {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-height: 38px;
+  padding: 5px 34px 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  position: relative;
+}
+
+.multiChip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 5px;
+  background: var(--surface-3);
+  color: var(--text-2);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 18px;
+}
+
+.multiChipToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-4);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 18px;
+  cursor: pointer;
+}
+
+.multiChipToggle:hover {
+  background: var(--surface-3);
+  color: var(--text-2);
+}
+
+.multiChipOn {
+  background: var(--primary-soft);
+  border-color: var(--primary-border);
+  color: var(--primary);
+  font-weight: 600;
+}
+
+.multiChipOn span,
+.multiChipToggle span {
+  font-size: 12px;
+  line-height: 1;
+  opacity: 0.7;
+}
+
+.multiArrow {
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  transform: translateY(-55%);
+  color: var(--text-4);
+  font-size: 13px;
+  pointer-events: none;
+}
+
+.quickChips {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 4px;
+  overflow: hidden;
+}
+
+.quickLabel {
+  flex: none;
+  color: var(--text-4);
+  font-size: 10px;
+  margin-right: 1px;
+}
+
+.quickChip {
+  flex: none;
+  padding: 1px 5px;
+  line-height: 16px;
+  font-size: 9.5px;
+}
+
+.collapseLink {
+  color: var(--primary);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.modelCapPanel {
+  gap: 12px;
+  padding: 12px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--surface-3) 55%, var(--surface));
+}
+
+.capSwitchBlock {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 7px;
+}
+
+.capFieldLabel {
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.capSwitchBlock .switch {
+  margin-left: 0;
+}
+
+.modelCapPanel .field > span {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.modelCapPanel .field > input,
+.modelCapPanel .field > select {
+  background: var(--surface);
+}
+
+.reasoningPanel {
+  gap: 11px;
+  padding: 12px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--surface-2) 65%, var(--surface));
+}
+
+.modelFormActions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.modelFormActions .button {
+  height: 30px;
+  font-size: 12px;
+}
+
+.modelFormActions svg {
+  width: 13px;
+  height: 13px;
+  margin-right: 2px;
+}
+
+.providerDrawerForm .field > .hint,
+.providerDrawerForm .field .hint {
+  margin: 0;
+}
+
+.serviceToggle {
+  display: inline-flex;
+  align-items: center;
+  margin-right: 4px;
+}
+
+.modelServiceFetchRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.modelServiceFetchRow .hint {
+  margin: 0;
+}
+
+/* Embedding service model manager (Octop-style) */
+.embeddingModelManager {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.embeddingModelList {
+  display: flex;
+  flex-direction: column;
+  max-height: 320px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.embeddingModelRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+  min-width: 0;
+}
+
+.embeddingModelRow:last-child {
+  border-bottom: 0;
+}
+
+.embeddingModelInfo {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.embeddingModelInfo b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.embeddingModelInfo span {
+  color: var(--text-4);
+  font-size: 10.5px;
+}
+
+.embeddingModelRow .iconBtn {
+  width: 28px;
+  height: 28px;
+}
+
+.embeddingModelManager .addModelRow input {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface);
+  font-size: 12px;
+}
+
+.embeddingModelManager .modelConfigPanel {
+  padding: 14px;
+}
+
+/* Search box in a column flex container must not inherit a 260px flex-basis */
+.embeddingModelManager .search {
+  flex: none;
+  width: 100%;
+  max-width: none;
+}
+
+/* Generation service config */
+.generationCapField {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface-2);
+}
+
+.generationSwitchHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.generationCapField .field > input {
+  background: var(--surface);
+}
+
+.serviceEnabledLabel {
+  color: var(--text-3);
+  font-size: 10.5px;
+  margin-right: 2px;
+}
+
+.serviceToggle {
+  gap: 5px;
+}
+
+/* Suggestion combo for generation image/video model fields */
+.modelCombo {
+  position: relative;
+  width: 100%;
+}
+
+.modelComboControl {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.modelComboControl input {
+  width: 100%;
+  padding-right: 32px;
+}
+
+.modelComboToggle {
+  position: absolute;
+  right: 2px;
+  top: 2px;
+  bottom: 2px;
+  width: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-3);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.modelComboToggle:hover {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.modelComboMenu {
+  position: absolute;
+  z-index: 40;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 220px;
+  overflow-y: auto;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: var(--shadow-2);
+}
+
+.modelComboOption {
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 11.5px;
+  text-align: left;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.modelComboOption:hover,
+.modelComboOptionOn {
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.modelComboEmpty {
+  padding: 8px;
+  color: var(--text-3);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+/* Voice model cards (Octop-compact style) */
+.voiceSectionHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.voiceSectionHead h2 {
+  margin: 0;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.voiceGrid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.voiceCard {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 170px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04);
+}
+
+.voiceCardCurrent {
+  border-color: color-mix(in srgb, var(--primary) 35%, var(--line));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--primary) 18%, transparent);
+}
+
+.voiceCardHead {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.voiceCardTitle {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.voiceCardTitle b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.voiceCardTitle span {
+  color: var(--text-4);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.voiceBadges {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+  max-width: 55%;
+}
+
+.voiceCardDesc {
+  margin: 0;
+  color: var(--text-3);
+  font-size: 11px;
+  line-height: 1.5;
+  flex: 1;
+}
+
+.voiceCardFoot {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: auto;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+@media (max-width: 1200px) {
+  .voiceGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .voiceGrid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Voice provider drawer fields */
+.voiceInfoBanner {
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--text-3);
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+/* Compact voice cards: avoid stretching across full width */
+.voiceGrid {
+  grid-template-columns: repeat(auto-fill, minmax(210px, 250px));
+  justify-content: flex-start;
+  gap: 10px;
+}
+
+.voiceCard {
+  min-height: 0;
+  padding: 11px 12px;
+  gap: 7px;
+  border-radius: 10px;
+}
+
+.voiceCard .providerLogo {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  font-size: 11px;
+}
+
+.voiceCardTitle b {
+  font-size: 12.5px;
+}
+
+.voiceCardTitle span {
+  font-size: 9px;
+}
+
+.voiceCardDesc {
+  font-size: 10.5px;
+  line-height: 1.45;
+  min-height: 30px;
+}
+
+.voiceCardFoot {
+  padding-top: 6px;
+  gap: 5px;
+}
+
+.voiceBadges {
+  gap: 3px;
+  max-width: 60%;
+}
+
+.voiceBadges .badge {
+  padding: 0 5px;
+  font-size: 9px;
+  line-height: 16px;
+}
+
+@media (max-width: 640px) {
+  .voiceGrid {
+    grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  }
+}
+
+/* Match Octop voice card footprint: ~235px wide, ~130px tall */
+.voiceGrid {
+  grid-template-columns: repeat(auto-fill, 235px);
+  gap: 10px;
+}
+
+.voiceCard {
+  width: 235px;
+  min-height: 130px;
+  padding: 10px 12px;
+}
+
+@media (max-width: 640px) {
+  .voiceGrid {
+    grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  }
+
+  .voiceCard {
+    width: auto;
+  }
+}
+
+/* Decision model page (Octop-style) */
+.decisionIntro {
+  margin: 0;
+  color: var(--text-3);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+
+.decisionSwitchRow {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 7px;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.decisionGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, 235px);
+  gap: 10px;
+  justify-content: flex-start;
+}
+
+.decisionCard {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  width: 235px;
+  min-height: 130px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04);
+  cursor: pointer;
+}
+
+.decisionCard:hover {
+  border-color: var(--primary-border);
+}
+
+.decisionCardSelected {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--primary) 25%, transparent);
+}
+
+.decisionCardDesc {
+  margin: 0;
+  flex: 1;
+  color: var(--text-3);
+  font-size: 10.5px;
+  line-height: 1.45;
+}
+
+.decisionCardFoot {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-top: 6px;
+}
+
+.decisionUseGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, 235px);
+  gap: 10px;
+  justify-content: flex-start;
+}
+
+.decisionUseOption {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-height: 64px;
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface);
+  cursor: pointer;
+}
+
+.decisionUseOptionOn {
+  border-color: var(--primary-border);
+  background: color-mix(in srgb, var(--primary-soft) 22%, var(--surface));
+}
+
+.decisionUseHead {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.decisionUseHead input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  margin: 0;
+  padding: 0;
+  min-height: 0;
+  accent-color: var(--primary);
+}
+
+.decisionUseOption small {
+  color: var(--text-3);
+  font-size: 10px;
+  line-height: 1.45;
+}
+
+.decisionAdvanced {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.decisionAdvancedBody {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.decisionSliderBlock {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.decisionFieldLabel,
+.decisionNumberField > span {
+  color: var(--text);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.decisionSliderBlock input[type="range"] {
+  width: 100%;
+  margin: 6px 0 0;
+  accent-color: var(--primary);
+}
+
+.decisionSliderLabels {
+  display: flex;
+  justify-content: space-around;
+  color: var(--text-3);
+  font-size: 10px;
+  padding: 0 4%;
+}
+
+.decisionNumberField {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.decisionNumberField input {
+  width: 90px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface);
+  font-size: 12px;
+}
+
+.decisionSaveRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+@media (max-width: 640px) {
+  .decisionGrid,
+  .decisionUseGrid {
+    grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  }
+
+  .decisionCard {
+    width: auto;
+  }
+}
+
+/* Decision service drawer */
+.decisionLayaPanel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface-2);
+}
+
+.decisionLayaHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.decisionLayaHead b {
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.decisionRadioList {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.decisionRadioOption {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.decisionRadioOption:hover {
+  border-color: var(--primary-border);
+}
+
+.decisionRadioOptionOn {
+  border-color: var(--primary-border);
+  background: color-mix(in srgb, var(--primary-soft) 45%, var(--surface));
+  color: var(--text);
+  font-weight: 600;
+}
+
+.decisionRadioOption input[type="radio"] {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  margin: 0;
+  padding: 0;
+  min-height: 0;
+  accent-color: var(--primary);
+}
+
+/* Storage management (Octop-style tabs, empty state and type gallery) */
+.storageTabsCard {
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.storageTabLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.storageTabLabel svg {
+  flex: none;
+}
+
+.storageToolbar {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.storageToolbar h2 {
+  margin: 0;
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.storageToolbar p {
+  margin: 4px 0 0;
+  color: var(--text-3);
+  font-size: 11.5px;
+}
+
+.storageToolbarActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.storageEmptyWrap {
+  display: flex;
+  justify-content: center;
+  padding: 28px 12px 12px;
+}
+
+.storageEmptyCard {
+  width: min(460px, 100%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 26px 24px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: 0 8px 24px rgba(16, 24, 40, 0.06);
+  text-align: center;
+}
+
+.storageEmptyIcon {
+  width: 64px;
+  height: 64px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 18px;
+  background: var(--surface-2);
+  color: var(--text-3);
+}
+
+.storageEmptyCard h2 {
+  margin: 2px 0 0;
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.storageEmptyDesc {
+  margin: 0;
+  color: var(--text-3);
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+
+.storageSteps {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 6px 0 4px;
+  text-align: left;
+}
+
+.storageStep {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+}
+
+.storageStep > span {
+  width: 19px;
+  height: 19px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: var(--surface-3);
+  color: var(--text-3);
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.storageStep b {
+  display: block;
+  color: var(--text);
+  font-size: 11.5px;
+  font-weight: 650;
+}
+
+.storageStep p {
+  margin: 2px 0 0;
+  color: var(--text-3);
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+
+.storageTypesSection {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--shadow-1);
+}
+
+.storageTypesHead {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.storageTypesHead h2 {
+  margin: 0;
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.storageTypesHead p {
+  margin: 0 0 1px;
+  color: var(--text-3);
+  font-size: 11px;
+}
+
+.storageTypeGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 12px;
+}
+
+.storageTypeCard {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  min-height: 128px;
+  padding: 13px 14px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--surface);
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease, transform 0.14s ease;
+}
+
+.storageTypeCard:hover:not(:disabled) {
+  border-color: var(--primary-border);
+  box-shadow: var(--shadow-2);
+  transform: translateY(-1px);
+}
+
+.storageTypeCardDisabled {
+  opacity: 0.62;
+  background: var(--surface-2);
+  cursor: not-allowed;
+}
+
+.storageTypeCardHead {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+}
+
+.storageTypeTitle {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  align-items: flex-start;
+}
+
+.storageTypeTitle b {
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 650;
+}
+
+.storageTypeCard p {
+  margin: 0;
+  flex: 1;
+  color: var(--text-3);
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+
+.storageTypeAction {
+  color: var(--text-4);
+  font-size: 10px;
+}
+
+.storageTypeCard:hover:not(:disabled) .storageTypeAction {
+  color: var(--primary);
 }

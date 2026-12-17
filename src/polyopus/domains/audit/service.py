@@ -147,6 +147,8 @@ def _where(
     ticket_id: str | None,
     resource_type: str | None,
     resource_id: str | None,
+    since: int | None = None,
+    until: int | None = None,
 ) -> tuple[str, list[object]]:
     clauses = ["tenant_id = ?"]
     params: list[object] = [tenant_id]
@@ -165,6 +167,12 @@ def _where(
     if resource_id:
         clauses.append("resource_id = ?")
         params.append(resource_id)
+    if since is not None:
+        clauses.append("created_at >= ?")
+        params.append(int(since))
+    if until is not None:
+        clauses.append("created_at <= ?")
+        params.append(int(until))
     if ticket_id:
         clauses.append(
             "((resource_type = 'ticket' AND resource_id = ?) "
@@ -206,12 +214,14 @@ def query(
     limit: int = 100,
     offset: int = 0,
     order: str = "desc",
+    since: int | None = None,
+    until: int | None = None,
 ) -> list[dict[str, Any]]:
     """Read-only filter. `order=asc` replays a ticket chronologically."""
     where, params = _where(
         tenant_id=tenant_id, actor_id=actor_id, action=action, result=result,
         ticket_id=ticket_id, resource_type=resource_type,
-        resource_id=resource_id,
+        resource_id=resource_id, since=since, until=until,
     )
     direction = "ASC" if order == "asc" else "DESC"
     rows = conn.execute(
@@ -219,7 +229,30 @@ def query(
         f"ORDER BY created_at {direction}, id {direction} LIMIT ? OFFSET ?",
         [*params, max(1, min(limit, 500)), max(0, offset)],
     ).fetchall()
-    return [_item(row) for row in rows]
+    items = [_item(row) for row in rows]
+    actor_ids = sorted({
+        str(item["actorId"]) for item in items if item.get("actorId")
+    })
+    if actor_ids:
+        placeholders = ",".join("?" for _ in actor_ids)
+        try:
+            user_rows = conn.execute(
+                f"SELECT user_id, username, display_name FROM users"
+                f" WHERE tenant_id = ? AND user_id IN ({placeholders})",
+                [tenant_id, *actor_ids],
+            ).fetchall()
+        except sqlite3.Error:
+            user_rows = []
+        names = {
+            str(row["user_id"]): str(
+                row["display_name"] or row["username"] or row["user_id"]
+            )
+            for row in user_rows
+        }
+        for item in items:
+            if item.get("actorId"):
+                item["actorName"] = names.get(str(item["actorId"]))
+    return items
 
 
 def export_csv(items: list[dict[str, Any]]) -> str:

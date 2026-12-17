@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 from polyopus.api.deps import get_db, require_permission
 from polyopus.domains.identity.service import User
 from polyopus.domains.policy import service as policy
+from polyopus.domains.security import service as security_service
 from polyopus.domains.tools import service as tools
 from polyopus.kernel.tools import POLICY_SPECS
 from polyopus.kernel.tools.policy import Rule
@@ -27,6 +28,14 @@ class PolicyBody(BaseModel):
 
 class RollbackBody(BaseModel):
     version: int = Field(ge=1)
+
+
+class SecuritySettingsBody(BaseModel):
+    toolApproval: dict[str, Any]
+    fileAccess: dict[str, Any]
+    sensitiveInfo: dict[str, Any]
+    commandGuard: dict[str, Any]
+    skillScan: dict[str, Any]
 
 
 def _rules_payload(rules: list[Rule]) -> list[dict[str, Any]]:
@@ -55,6 +64,8 @@ def _snapshot(conn: Connection, request: Request, user: User) -> dict[str, Any]:
     rules, version, source = policy.resolve_rules(conn, user.tenant_id)
     settings = request.app.state.settings
     tool_rows = tools.list_tools(conn, limit=200)
+    security_cfg = security_service.effective_config(conn, user.tenant_id)
+    security = security_service.snapshot_config(conn, user.tenant_id, tool_rows)
     return {
         "policy": {
             "version": version,
@@ -65,6 +76,7 @@ def _snapshot(conn: Connection, request: Request, user: User) -> dict[str, Any]:
         "tools": [
             {
                 "toolKey": row["toolKey"],
+                "description": row["description"],
                 "risk": row["risk"],
                 "sideEffects": row["sideEffects"],
                 "scopes": row["scopes"],
@@ -74,16 +86,25 @@ def _snapshot(conn: Connection, request: Request, user: User) -> dict[str, Any]:
             }
             for row in tool_rows
         ],
+        "security": security,
         "posture": {
             "workspaceDir": str(settings.workspace_dir),
             "workspaceJail": True,
-            "fileWriteApproval": "ask",
+            "fileWriteApproval": (
+                "ask" if security_cfg["toolApproval"]["enabled"] else "allow"
+            ),
             "auditRetentionDays": settings.audit_retention_days,
             "pluginSignature": "required",
             "mfa": "optional",
-            "commandGuard": "no shell tool",
-            "sensitiveInfoScan": "v1.1",
-            "skillScan": "v1.1",
+            "commandGuard": (
+                security_cfg["commandGuard"]["mode"]
+                if security_cfg["commandGuard"]["enabled"] else "disabled"
+            ),
+            "sensitiveInfoScan": (
+                security_cfg["sensitiveInfo"]["mode"]
+                if security_cfg["sensitiveInfo"]["enabled"] else "disabled"
+            ),
+            "skillScan": security_cfg["skillScan"]["mode"],
         },
     }
 
@@ -95,6 +116,35 @@ def security_snapshot(
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     return _snapshot(conn, request, user)
+
+
+@router.put("/settings")
+def save_security_settings(
+    body: SecuritySettingsBody,
+    request: Request,
+    user: User = Depends(require_permission("admin:write")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    saved = security_service.save_config(
+        conn, tenant_id=user.tenant_id, payload=body.model_dump(), by=user.user_id,
+    )
+    from polyopus.domains.audit import service as audit
+
+    audit.record(
+        conn, tenant_id=user.tenant_id, action="security.settings.update",
+        result="ok", actor_id=user.user_id, resource_type="security",
+        resource_id="settings",
+        detail={
+            "approvalEnabled": saved["toolApproval"]["enabled"],
+            "approvalTools": len(saved["toolApproval"]["tools"]),
+            "fileRulesEnabled": saved["fileAccess"]["enabled"],
+            "sensitiveInfoMode": saved["sensitiveInfo"]["mode"],
+            "commandGuardMode": saved["commandGuard"]["mode"],
+            "skillScanMode": saved["skillScan"]["mode"],
+        },
+    )
+    conn.commit()
+    return {**_snapshot(conn, request, user), "saved": True}
 
 
 @router.put("/policy")

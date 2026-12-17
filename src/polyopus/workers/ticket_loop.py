@@ -97,10 +97,11 @@ def process_next(
                 # stopped while we were claiming it: nothing to park
                 return None
             conn.execute(
-                "UPDATE tickets SET bucket = 'attention', updated_at = ? "
+                "UPDATE tickets SET bucket = 'attention', summary = ?,"
+                " updated_at = ? "
                 "WHERE ticket_id = ? AND state = 'open' "
                 "AND bucket IN ('queued', 'running')",
-                (int(time.time()), ticket_id),
+                ("执行异常，等待处理", int(time.time()), ticket_id),
             )
             conn.commit()
             return None
@@ -141,9 +142,9 @@ def recover_stale_running(
         # CAS: only requeue if the ticket is STILL open+running — the SELECT
         # above races with a sibling worker finishing the same ticket
         cur = conn.execute(
-            "UPDATE tickets SET bucket = 'queued', updated_at = ? "
+            "UPDATE tickets SET bucket = 'queued', summary = ?, updated_at = ? "
             "WHERE ticket_id = ? AND state = 'open' AND bucket = 'running'",
-            (now, row["ticket_id"]),
+            ("等待重新执行", now, row["ticket_id"]),
         )
         requeued += cur.rowcount
     if requeued:

@@ -33,6 +33,7 @@ test("sources: create webhook -> test event -> task -> stop", async ({ page }) =
   await expect(page.getByText(/已触发任务|已发送 webhook/)).toBeVisible();
 
   await page.goto("/tasks");
+  await page.getByTestId("task-filter-toggle").click();
   await page.getByTestId("task-source").filter({ hasText: name }).click();
 
   const ticket = page.getByTestId("ticket-row").first();

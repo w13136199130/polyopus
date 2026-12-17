@@ -194,9 +194,8 @@ def test_models_endpoint_is_honest_without_providers(client: TestClient) -> None
     assert body["items"] == []
 
 
-def test_models_endpoint_prefers_env_provider(tmp_path: Path) -> None:
-    """Registry.resolve() ignores DB rows when POLY_MODEL_* is set, so the
-    picker must offer exactly that model instead of dead choices."""
+def test_models_endpoint_uses_env_fallback_without_db_provider(tmp_path: Path) -> None:
+    """Env provider is used when the database has no usable provider."""
     db = tmp_path / "env.db"
     conn = m.connect(db)
     m.apply(conn, m.discover(MIGRATIONS))
@@ -217,6 +216,52 @@ def test_models_endpoint_prefers_env_provider(tmp_path: Path) -> None:
         assert body["source"] == "env"
         assert body["defaultModel"] == "deepseek-flash"
         assert [item["name"] for item in body["items"]] == ["deepseek-flash"]
+
+
+def test_models_endpoint_prefers_enabled_db_provider_over_env(tmp_path: Path) -> None:
+    db = tmp_path / "db-priority.db"
+    conn = m.connect(db)
+    m.apply(conn, m.discover(MIGRATIONS))
+    ensure_admin(conn, password="p")
+    conn.close()
+    settings = Settings(
+        db_path=db,
+        secret_key="s",
+        access_ttl_seconds=3600,
+        session_ttl_seconds=86400,
+        model_base_url="http://127.0.0.1:9/v1",
+        model_api_key="k",
+        model_name="deepseek-flash",
+    )
+    with TestClient(create_app(settings)) as client:
+        assert client.post("/api/v1/auth/login", json={
+            "username": "admin", "password": "p",
+        }).status_code == 200
+        created = client.post("/api/v1/admin/providers", json={
+            "name": "DeepSeek",
+            "baseUrl": "https://api.deepseek.com/v1",
+            "apiKey": "sk-db",
+            "models": ["deepseek-chat", "deepseek-reasoner"],
+        })
+        assert created.status_code == 201, created.text
+        provider_id = created.json()["providerId"]
+
+        body = client.get("/api/v1/models").json()
+        assert body["source"] == "registry"
+        assert body["defaultModel"] == "deepseek-chat"
+        assert [item["name"] for item in body["items"]] == [
+            "deepseek-chat", "deepseek-reasoner",
+        ]
+        assert {item["provider"] for item in body["items"]} == {"DeepSeek"}
+
+        disabled = client.patch(
+            f"/api/v1/admin/providers/{provider_id}",
+            json={"enabled": False},
+        )
+        assert disabled.status_code == 200, disabled.text
+        fallback = client.get("/api/v1/models").json()
+        assert fallback["source"] == "env"
+        assert fallback["defaultModel"] == "deepseek-flash"
 
 
 def test_patch_rejects_bad_settings_shape(client: TestClient) -> None:

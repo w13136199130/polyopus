@@ -1,4 +1,5 @@
-import { Button, Chip, FilterBar } from "@/components/ui";
+import { useEffect, useRef, useState } from "react";
+import { Button, Chip } from "@/components/ui";
 import type { SourceView, TicketRow } from "@/lib/api/wire";
 import styles from "./TaskToolbar.module.css";
 
@@ -24,7 +25,45 @@ export interface TaskToolbarProps {
   onClear: () => void;
 }
 
-/** 任务工具条：来源/执行器两排胶囊 + 搜索/排序 (docs/52 §8). */
+function SearchIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <circle cx="7" cy="7" r="4.5" stroke="currentColor" strokeWidth="1.4" />
+      <path d="m10.5 10.5 3 3" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function FilterIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path
+        d="M2.5 4h11M4.5 8h7M6.5 12h3"
+        stroke="currentColor"
+        strokeWidth="1.4"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+function CloseIcon() {
+  return (
+    <svg width="11" height="11" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+      <path
+        d="m3 3 6 6M9 3 3 9"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+/**
+ * 任务工具条 (docs/52 §8): 主行负责结果统计、搜索、排序与筛选入口；
+ * 来源/执行器收进可展开的筛选面板，避免长来源名撑成多排胶囊墙。
+ */
 export function TaskToolbar({
   rows,
   filteredCount,
@@ -38,6 +77,14 @@ export function TaskToolbar({
   onParam,
   onClear,
 }: TaskToolbarProps) {
+  const [filtersOpen, setFiltersOpen] = useState(hasFilters);
+  const [searchValue, setSearchValue] = useState(query);
+  const composingRef = useRef(false);
+
+  useEffect(() => {
+    if (!composingRef.current) setSearchValue(query);
+  }, [query]);
+
   const executors = Array.from(
     new Set(rows.map((row) => row.executor || "builtin")),
   );
@@ -46,90 +93,213 @@ export function TaskToolbar({
   const executorCount = (value: string) =>
     rows.filter((row) => (row.executor || "builtin") === value).length;
 
+  const sourceLabel =
+    sourceId === "__manual"
+      ? "手动"
+      : (sources.find((source) => source.sourceId === sourceId)?.name ?? sourceId);
+  const executorLabel = executor === "builtin" ? "内置" : executor;
+  const activeFilterCount = (sourceId ? 1 : 0) + (executor ? 1 : 0) + (scheduleOnly ? 1 : 0);
+
+  function clearAll() {
+    onClear();
+    setFiltersOpen(false);
+  }
+
   return (
-    <div className={styles.toolbar}>
-      <FilterBar
-        count={`共 ${filteredCount} 条`}
-        testId="task-filters"
-        right={
-          <>
+    <div className={styles.toolbar} data-testid="task-filters">
+      <div className={styles.topRow}>
+        <div className={styles.summary}>
+          <span className={styles.count}>共 {filteredCount} 条</span>
+          {activeFilterCount > 0 ? (
+            <div className={styles.activeFilters} aria-label="当前筛选">
+              {sourceId ? (
+                <button
+                  type="button"
+                  className={styles.token}
+                  data-testid="task-filter-source-token"
+                  title={`移除来源筛选：${sourceLabel}`}
+                  onClick={() => onParam("source", null)}
+                >
+                  <span className={styles.tokenLabel}>来源</span>
+                  <span className={styles.tokenValue}>{sourceLabel}</span>
+                  <CloseIcon />
+                </button>
+              ) : null}
+              {executor ? (
+                <button
+                  type="button"
+                  className={styles.token}
+                  data-testid="task-filter-executor-token"
+                  title={`移除执行器筛选：${executorLabel}`}
+                  onClick={() => onParam("executor", null)}
+                >
+                  <span className={styles.tokenLabel}>执行器</span>
+                  <span className={styles.tokenValue}>{executorLabel}</span>
+                  <CloseIcon />
+                </button>
+              ) : null}
+              {scheduleOnly ? (
+                <button
+                  type="button"
+                  className={styles.token}
+                  data-testid="task-filter-schedule-token"
+                  title="移除定时任务筛选"
+                  onClick={() => onParam("kind", null)}
+                >
+                  <span className={styles.tokenValue}>仅定时任务</span>
+                  <CloseIcon />
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+
+        <div className={styles.controls}>
+          <label className={styles.searchBox}>
+            <SearchIcon />
             <input
               className={styles.search}
-              type="search"
+              type="text"
+              inputMode="search"
               aria-label="搜索任务"
               data-testid="task-search"
               placeholder="搜索任务、发起人或来源"
-              value={query}
-              onChange={(event) => onParam("q", event.target.value || null)}
+              value={searchValue}
+              onChange={(event) => {
+                const value = event.target.value;
+                setSearchValue(value);
+                if (!composingRef.current) onParam("q", value || null);
+              }}
+              onCompositionStart={() => {
+                composingRef.current = true;
+              }}
+              onCompositionEnd={(event) => {
+                composingRef.current = false;
+                const value = event.currentTarget.value;
+                setSearchValue(value);
+                onParam("q", value || null);
+              }}
             />
-            <select
-              className={styles.sort}
-              aria-label="排序"
-              data-testid="task-sort"
-              value={sort}
-              onChange={(event) =>
-                onParam("sort", event.target.value === "newest" ? null : event.target.value)}
-            >
-              {(Object.keys(SORT_LABEL) as TaskSort[]).map((key) => (
-                <option key={key} value={key}>{SORT_LABEL[key]}</option>
-              ))}
-            </select>
-            {hasFilters ? (
-              <Button size="sm" variant="ghost" onClick={onClear}>清除筛选</Button>
+            {searchValue ? (
+              <button
+                type="button"
+                className={styles.clearSearch}
+                aria-label="清除搜索"
+                onClick={() => {
+                  setSearchValue("");
+                  onParam("q", null);
+                }}
+              >
+                ×
+              </button>
             ) : null}
-          </>
-        }
-      >
-        <span className={styles.filterLabel}>来源</span>
-        <Chip active={!sourceId} onClick={() => onParam("source", null)} count={rows.length}>
-          全部
-        </Chip>
-        {manualCount > 0 ? (
-          <Chip active={sourceId === "__manual"} onClick={() => onParam("source", "__manual")} count={manualCount}>
-            手动
-          </Chip>
-        ) : null}
-        {sources.map((source) => (
-          <Chip
-            key={source.sourceId}
-            active={sourceId === source.sourceId}
-            onClick={() => onParam("source", source.sourceId)}
-            count={sourceCount(source.sourceId)}
-            testId="task-source"
-          >
-            {source.name}
-          </Chip>
-        ))}
-      </FilterBar>
-
-      <FilterBar
-        right={
-          <label className={styles.scheduleOnly}>
-            <input
-              type="checkbox"
-              checked={scheduleOnly}
-              onChange={(event) =>
-                onParam("kind", event.target.checked ? "schedule" : null)}
-            />
-            仅定时任务
           </label>
-        }
-      >
-        <span className={styles.filterLabel}>执行器</span>
-        <Chip active={!executor} onClick={() => onParam("executor", null)} count={rows.length}>
-          全部
-        </Chip>
-        {executors.map((value) => (
-          <Chip
-            key={value}
-            active={executor === value}
-            onClick={() => onParam("executor", value)}
-            count={executorCount(value)}
+          <select
+            className={styles.sort}
+            aria-label="排序"
+            data-testid="task-sort"
+            value={sort}
+            onChange={(event) =>
+              onParam("sort", event.target.value === "newest" ? null : event.target.value)}
           >
-            {value === "builtin" ? "内置" : value}
-          </Chip>
-        ))}
-      </FilterBar>
+            {(Object.keys(SORT_LABEL) as TaskSort[]).map((key) => (
+              <option key={key} value={key}>{SORT_LABEL[key]}</option>
+            ))}
+          </select>
+          <Button
+            size="sm"
+            variant="outline"
+            aria-expanded={filtersOpen}
+            aria-controls="task-filter-panel"
+            data-testid="task-filter-toggle"
+            onClick={() => setFiltersOpen((open) => !open)}
+          >
+            <FilterIcon />
+            筛选
+            {activeFilterCount > 0 ? (
+              <span className={styles.filterBadge}>{activeFilterCount}</span>
+            ) : null}
+          </Button>
+          {hasFilters ? (
+            <Button
+              size="sm"
+              variant="ghost"
+              data-testid="task-clear-filters"
+              onClick={clearAll}
+            >
+              清除筛选
+            </Button>
+          ) : null}
+        </div>
+      </div>
+
+      {filtersOpen ? (
+        <div id="task-filter-panel" className={styles.filterPanel}>
+          <section className={styles.filterGroup}>
+            <div className={styles.groupHeader}>
+              <span className={styles.groupTitle}>来源</span>
+              <span className={styles.groupHint}>按触发来源筛选任务</span>
+            </div>
+            <div className={styles.chipRow}>
+              <Chip active={!sourceId} onClick={() => onParam("source", null)} count={rows.length}>
+                全部
+              </Chip>
+              {manualCount > 0 ? (
+                <Chip
+                  active={sourceId === "__manual"}
+                  onClick={() => onParam("source", "__manual")}
+                  count={manualCount}
+                >
+                  手动
+                </Chip>
+              ) : null}
+              {sources.map((source) => (
+                <Chip
+                  key={source.sourceId}
+                  className={styles.sourceChip}
+                  active={sourceId === source.sourceId}
+                  onClick={() => onParam("source", source.sourceId)}
+                  count={sourceCount(source.sourceId)}
+                  testId="task-source"
+                  title={source.name}
+                >
+                  {source.name}
+                </Chip>
+              ))}
+            </div>
+          </section>
+
+          <section className={styles.filterGroup}>
+            <div className={styles.groupHeader}>
+              <span className={styles.groupTitle}>执行器</span>
+              <label className={styles.scheduleOnly}>
+                <input
+                  type="checkbox"
+                  checked={scheduleOnly}
+                  onChange={(event) =>
+                    onParam("kind", event.target.checked ? "schedule" : null)}
+                />
+                仅定时任务
+              </label>
+            </div>
+            <div className={styles.chipRow}>
+              <Chip active={!executor} onClick={() => onParam("executor", null)} count={rows.length}>
+                全部
+              </Chip>
+              {executors.map((value) => (
+                <Chip
+                  key={value}
+                  active={executor === value}
+                  onClick={() => onParam("executor", value)}
+                  count={executorCount(value)}
+                >
+                  {value === "builtin" ? "内置" : value}
+                </Chip>
+              ))}
+            </div>
+          </section>
+        </div>
+      ) : null}
     </div>
   );
 }

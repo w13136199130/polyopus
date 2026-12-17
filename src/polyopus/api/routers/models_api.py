@@ -25,23 +25,10 @@ def list_models(
 ) -> dict[str, object]:
     settings = request.app.state.settings
     env_model = (settings.model_name or "").strip()
-    if settings.model_base_url:
-        # Registry.resolve() always uses the env provider when it exists;
-        # showing DB models here would offer choices that silently fall back.
-        return {
-            "source": "env",
-            "defaultModel": env_model or "default",
-            "items": [{
-                "modelId": env_model or "default",
-                "name": env_model or "环境默认模型",
-                "provider": "env",
-                "configured": bool(settings.model_api_key),
-            }],
-        }
 
     rows = conn.execute(
         """
-        SELECT m.model_id, m.name, p.name AS provider, p.status
+        SELECT m.model_id, m.name, m.is_default, p.name AS provider, p.status
         FROM models m JOIN providers p ON p.provider_id = m.provider_id
         WHERE m.enabled = 1 AND p.enabled = 1 AND p.status != 'error'
         ORDER BY p.name, m.name
@@ -52,14 +39,38 @@ def list_models(
             "modelId": str(row["model_id"]),
             "name": str(row["name"]),
             "provider": str(row["provider"]),
+            "isDefault": bool(row["is_default"]),
             # `status != error` is what Registry accepts; unconfigured
             # providers still resolve, so mark them rather than hiding them.
             "configured": str(row["status"]) != "error",
         }
         for row in rows
     ]
+    if items:
+        preferred = next(
+            (item for item in items if item.get("isDefault")),
+            items[0],
+        )
+        return {
+            "source": "registry",
+            "defaultModel": preferred["name"],
+            "items": items,
+        }
+
+    if settings.model_base_url:
+        # Env vars are the fallback when the database has no usable provider.
+        return {
+            "source": "env",
+            "defaultModel": env_model or "default",
+            "items": [{
+                "modelId": env_model or "default",
+                "name": env_model or "环境默认模型",
+                "provider": "env",
+                "configured": bool(settings.model_api_key),
+            }],
+        }
     return {
-        "source": "registry" if items else "fake",
-        "defaultModel": items[0]["name"] if items else "fake",
-        "items": items,
+        "source": "fake",
+        "defaultModel": "fake",
+        "items": [],
     }

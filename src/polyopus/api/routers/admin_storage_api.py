@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+import threading
+import time
 from pathlib import Path
 from sqlite3 import Connection
 from typing import Any
@@ -17,22 +19,38 @@ from polyopus.domains.storage import service as storage_service
 router = APIRouter(prefix="/admin/storage", tags=["admin"])
 
 MAX_FILES = 50_000
+_SNAPSHOT_TTL_SECONDS = 20.0
+_SNAPSHOT_CACHE: dict[
+    str, tuple[float, tuple[int, int, int, int, int, int]]
+] = {}
+_SNAPSHOT_LOCK = threading.Lock()
 
 
-def _tree_size(path: Path) -> tuple[int, int]:
+def _tree_size(
+    path: Path, *, exclude: tuple[Path, ...] = (),
+) -> tuple[int, int]:
     """(bytes, files) with a hard file-count cap; symlinks are not followed."""
     total = 0
     files = 0
     if not path.exists():
         return 0, 0
+    excluded = {
+        os.path.normcase(str(item.resolve())) for item in exclude
+    }
     for root, dirs, names in os.walk(path, followlinks=False):
         if files >= MAX_FILES:
             break
-        dirs[:] = [name for name in dirs if not name.startswith(".")]
+        root_path = Path(root)
+        dirs[:] = [
+            name for name in dirs
+            if not name.startswith(".")
+            and os.path.normcase(str((root_path / name).resolve()))
+            not in excluded
+        ]
         for name in names:
             if files >= MAX_FILES:
                 break
-            target = Path(root) / name
+            target = root_path / name
             try:
                 if target.is_symlink():
                     continue
@@ -41,6 +59,47 @@ def _tree_size(path: Path) -> tuple[int, int]:
             except OSError:
                 continue
     return total, files
+
+
+def _storage_sizes(
+    *, db_path: Path, data_dir: Path, workspace: Path, backup_dir: Path,
+) -> tuple[int, int, int, int, int, int, int]:
+    key = "|".join(
+        os.path.normcase(str(path.expanduser().resolve()))
+        for path in (db_path, data_dir, workspace, backup_dir)
+    )
+    now = time.monotonic()
+    with _SNAPSHOT_LOCK:
+        cached = _SNAPSHOT_CACHE.get(key)
+        if cached is not None and now - cached[0] < _SNAPSHOT_TTL_SECONDS:
+            return cached[1]
+    db_bytes = 0
+    try:
+        db_bytes = db_path.stat().st_size
+        for suffix in ("-wal", "-shm"):
+            sidecar = Path(str(db_path) + suffix)
+            if sidecar.exists():
+                db_bytes += sidecar.stat().st_size
+    except OSError:
+        pass
+    data_abs = data_dir.expanduser().resolve()
+    workspace_abs = workspace.expanduser().resolve()
+    backup_abs = backup_dir.expanduser().resolve()
+    excludes = tuple(
+        item for item in (workspace_abs, backup_abs)
+        if item != data_abs and item.is_relative_to(data_abs)
+    )
+    data_bytes, data_files = _tree_size(data_dir, exclude=excludes)
+    workspace_bytes, workspace_files = _tree_size(workspace)
+    backup_bytes, backup_files = _tree_size(backup_dir)
+    sizes = (
+        db_bytes, data_bytes, data_files,
+        workspace_bytes, workspace_files,
+        backup_bytes, backup_files,
+    )
+    with _SNAPSHOT_LOCK:
+        _SNAPSHOT_CACHE[key] = (now, sizes)
+    return sizes
 
 
 class StorageBackendCreateBody(BaseModel):
@@ -63,6 +122,10 @@ class StorageBackendPatchBody(BaseModel):
         validation_alias=AliasChoices("secretAccessKey", "secret_access_key"),
     )
     status: str | None = None
+    migrate_data: bool | None = Field(
+        default=None,
+        validation_alias=AliasChoices("migrateData", "migrate_data"),
+    )
 
 
 @router.get("")
@@ -74,19 +137,15 @@ def storage_snapshot(
     db_path = settings.resolved_db_path()
     data_dir = Path(settings.data_dir)
     workspace = Path(settings.workspace_dir)
-    db_bytes = 0
-    try:
-        db_bytes = db_path.stat().st_size
-        for suffix in ("-wal", "-shm"):
-            sidecar = Path(str(db_path) + suffix)
-            if sidecar.exists():
-                db_bytes += sidecar.stat().st_size
-    except OSError:
-        pass
-    data_bytes, data_files = _tree_size(data_dir)
-    workspace_bytes, workspace_files = _tree_size(workspace)
     backup_dir = data_dir / "backups"
-    backup_bytes, backup_files = _tree_size(backup_dir)
+    (
+        db_bytes, data_bytes, data_files,
+        workspace_bytes, workspace_files,
+        backup_bytes, backup_files,
+    ) = _storage_sizes(
+        db_path=db_path, data_dir=data_dir,
+        workspace=workspace, backup_dir=backup_dir,
+    )
     return {
         "db": {"path": str(db_path), "bytes": db_bytes},
         "data": {"path": str(data_dir), "bytes": data_bytes, "files": data_files},
@@ -158,6 +217,7 @@ def update_backend(
         secret_access_key=body.secret_access_key,
         status=body.status,
         secret_key=settings.secret_key,
+        migrate_data=bool(body.migrate_data),
     )
 
 

@@ -9,13 +9,23 @@ import type { AttentionItem } from "./wire";
 
 export const attentionKeys = {
   all: ["attentions"] as const,
+  inbox: ["attentions", "inbox"] as const,
 };
 
 export function useAttentions() {
   return useQuery({
     queryKey: attentionKeys.all,
-    queryFn: attentions.list,
+    queryFn: () => attentions.list(),
     refetchInterval: 2_000,
+  });
+}
+
+/** 收件箱 feed: pending + resolved history, including ticketless questions. */
+export function useInboxAttentions() {
+  return useQuery({
+    queryKey: attentionKeys.inbox,
+    queryFn: () => attentions.list({ includeResolved: true, limit: 200 }),
+    refetchInterval: 3_000,
   });
 }
 

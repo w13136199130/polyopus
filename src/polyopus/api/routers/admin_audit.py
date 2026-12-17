@@ -28,11 +28,14 @@ def _items(
     limit: int,
     offset: int,
     order: str,
+    since: int | None = None,
+    until: int | None = None,
 ) -> list[dict[str, Any]]:
     return service.query(
         conn, tenant_id=user.tenant_id, actor_id=actor_id, action=action,
         result=result, ticket_id=ticket_id, resource_type=resource_type,
         resource_id=resource_id, limit=limit, offset=offset, order=order,
+        since=since, until=until,
     )
 
 
@@ -47,6 +50,8 @@ def list_audit(
     limit: int = Query(default=100, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
     order: Literal["asc", "desc"] = Query(default="desc"),
+    since: int | None = Query(default=None),
+    until: int | None = Query(default=None),
     user: User = Depends(require_permission("audit:read")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
@@ -54,6 +59,7 @@ def list_audit(
         conn, user, actor_id=actor_id, action=action, result=result,
         ticket_id=ticket_id, resource_type=resource_type,
         resource_id=resource_id, limit=limit, offset=offset, order=order,
+        since=since, until=until,
     )
     return {"items": items, "count": len(items)}
 
@@ -68,6 +74,8 @@ def export_audit(
     resource_type: str | None = Query(default=None, alias="resourceType"),
     resource_id: str | None = Query(default=None, alias="resourceId"),
     order: Literal["asc", "desc"] = Query(default="desc"),
+    since: int | None = Query(default=None),
+    until: int | None = Query(default=None),
     user: User = Depends(require_permission("audit:read")),
     conn: Connection = Depends(get_db),
 ) -> Response:
@@ -75,6 +83,7 @@ def export_audit(
         conn, user, actor_id=actor_id, action=action, result=result,
         ticket_id=ticket_id, resource_type=resource_type,
         resource_id=resource_id, limit=500, offset=0, order=order,
+        since=since, until=until,
     )
     if fmt == "json":
         return JSONResponse({"items": items, "count": len(items)})

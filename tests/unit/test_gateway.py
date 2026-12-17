@@ -196,6 +196,42 @@ def test_registry_uses_env_provider_first(tmp_path: Path) -> None:
     conn.close()
 
 
+def test_registry_prefers_db_provider_over_env(tmp_path: Path) -> None:
+    conn = m.connect(tmp_path / "t.db")
+    m.apply(conn, m.discover(MIGRATIONS))
+    now = 1
+    conn.execute(
+        "INSERT INTO providers (tenant_id, provider_id, name, kind, base_url, status,"
+        " models_json, created_at, updated_at) VALUES ('default','pv_1','local',"
+        "'openai_compat','http://local/v1','authorized','[]',?,?)", (now, now))
+    conn.execute(
+        "INSERT INTO models (model_id, provider_id, name, caps_json) VALUES "
+        "('m_1','pv_1','deepseek-chat',?)", ("{}",),
+    )
+    conn.execute(
+        "INSERT INTO models (model_id, provider_id, name, caps_json) VALUES "
+        "('m_2','pv_1','deepseek-reasoner',?)", ("{}",),
+    )
+    conn.execute("UPDATE models SET is_default = 1 WHERE model_id = 'm_2'")
+    conn.commit()
+    registry = Registry(
+        conn, env_base_url="http://env/v1", env_api_key="k",
+        env_model="deepseek-flash",
+    )
+    resolved = registry.resolve(None)
+    assert resolved.provider_id == "pv_1"
+    assert resolved.model == "deepseek-reasoner"
+    stale = registry.resolve("inactive-unknown-model")
+    assert stale.provider_id == "pv_1"
+    assert stale.model == "deepseek-reasoner"
+    conn.execute("UPDATE providers SET enabled = 0 WHERE provider_id = 'pv_1'")
+    conn.commit()
+    fallback = registry.resolve(None)
+    assert fallback.provider_id == "env"
+    assert fallback.model == "deepseek-flash"
+    conn.close()
+
+
 def test_registry_reads_models_table(tmp_path: Path) -> None:
     conn: sqlite3.Connection = m.connect(tmp_path / "t.db")
     m.apply(conn, m.discover(MIGRATIONS))

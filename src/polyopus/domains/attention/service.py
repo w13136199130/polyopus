@@ -265,7 +265,8 @@ def resolve(
             # The task is no longer waiting for a human decision; resume runs
             # behind the scenes, so flip the task card immediately.
             conn.execute(
-                "UPDATE tickets SET bucket = 'running', updated_at = ?"
+                "UPDATE tickets SET bucket = 'running', summary = '执行中',"
+                " updated_at = ?"
                 " WHERE tenant_id = ? AND ticket_id = ? AND state = 'open'"
                 " AND bucket = 'attention'",
                 (ts, tenant_id, str(attention["ticket_id"])),

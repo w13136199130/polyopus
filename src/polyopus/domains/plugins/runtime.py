@@ -45,7 +45,10 @@ def runtime_of(manifest: dict[str, Any]) -> dict[str, Any] | None:
     return runtime if isinstance(runtime, dict) else None
 
 
-def server_of(plugin_id: str, manifest: dict[str, Any]) -> mcp.McpServer:
+def server_of(
+    plugin_id: str, manifest: dict[str, Any], *,
+    extra_env: dict[str, str] | None = None,
+) -> mcp.McpServer:
     runtime = runtime_of(manifest)
     if runtime is None:
         raise AppError(
@@ -66,14 +69,18 @@ def server_of(plugin_id: str, manifest: dict[str, Any]) -> mcp.McpServer:
     env = runtime.get("env")
     headers = runtime.get("headers")
     args = runtime.get("args")
+    merged_env = {
+        str(k): str(v) for k, v in (extra_env or {}).items()
+    }
+    if isinstance(env, dict):
+        merged_env.update({str(k): str(v) for k, v in env.items()})
     return mcp.McpServer(
         name=f"plugin:{plugin_id}",
         transport=transport,
         url=str(runtime.get("url") or ""),
         command=str(runtime.get("command") or ""),
         args=tuple(str(item) for item in args) if isinstance(args, list) else (),
-        env={str(k): str(v) for k, v in env.items()}
-        if isinstance(env, dict) else {},
+        env=merged_env,
         headers={str(k): str(v) for k, v in headers.items()}
         if isinstance(headers, dict) else {},
         cwd=str(runtime.get("cwd") or ""),
@@ -83,10 +90,11 @@ def server_of(plugin_id: str, manifest: dict[str, Any]) -> mcp.McpServer:
 
 
 def discover_tools(
-    plugin_id: str, manifest: dict[str, Any],
+    plugin_id: str, manifest: dict[str, Any], *,
+    extra_env: dict[str, str] | None = None,
 ) -> list[mcp.McpTool]:
     try:
-        return mcp.discover(server_of(plugin_id, manifest))
+        return mcp.discover(server_of(plugin_id, manifest, extra_env=extra_env))
     except (mcp.McpError, OSError) as exc:
         raise AppError(
             "PLUGIN_INSTALL_FAILED",
@@ -127,7 +135,17 @@ def call_tool(
             "PLUGIN_CALL_FAILED",
             details={"pluginId": plugin_id, "reason": "manifest"},
         ) from exc
-    server = server_of(plugin_id, manifest)
+    extra_env: dict[str, str] = {}
+    try:
+        from polyopus.config import load_settings
+        from polyopus.domains.app_settings import service as app_settings
+
+        extra_env = app_settings.runtime_env(
+            conn, tenant_id, str(load_settings().secret_key),
+        )
+    except Exception:  # noqa: BLE001 - env injection is best-effort
+        extra_env = {}
+    server = server_of(plugin_id, manifest, extra_env=extra_env)
     try:
         return mcp.call(server, tool_name, arguments)
     except (mcp.McpError, OSError) as exc:

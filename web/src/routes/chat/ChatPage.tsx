@@ -288,9 +288,12 @@ export function ChatPage() {
       { onSuccess: (thread) => setParams({ threadId: thread.threadId }) },
     );
   }, [newRequested, canWrite, params, setParams, createThread]);
-  const modelLabel = canReadSettings && settingsQuery.data
-    ? (settingsQuery.data.modelName ?? "FakeModel")
-    : "";
+  const activeModels = modelsQuery.data?.items ?? [];
+  const modelLabel = modelsQuery.data && modelsQuery.data.source !== "fake"
+    ? modelsQuery.data.defaultModel
+    : canReadSettings && settingsQuery.data
+      ? (settingsQuery.data.modelName ?? "FakeModel")
+      : "";
   // FakeModel is intentional for demos/e2e. Only an env provider with a
   // missing key is genuinely unusable; registry models are already filtered.
   const modelUnavailable =
@@ -533,6 +536,10 @@ export function ChatPage() {
   }, [dockOpen, dockTab, workspaceScope]);
 
   const session: ThreadSettings = activeThread?.settings ?? {};
+  const selectedModel = session.model
+    && activeModels.some((model) => model.name === session.model)
+    ? session.model
+    : "";
   const kbIds = session.kbIds ?? [];
   const connectorIds = session.connectorIds ?? [];
   const subagentIds = session.subagentIds ?? [];
@@ -888,7 +895,7 @@ export function ChatPage() {
         <ChatHeader
           thread={activeThread}
           agent={activeAgent}
-          modelLabel={session.model || modelLabel}
+          modelLabel={selectedModel || modelLabel}
           mode={mode === "ask" ? "Ask" : mode === "plan" ? "Plan" : "Act"}
           dockOpen={dockOpen}
           onToggleDock={() => {
@@ -1042,8 +1049,8 @@ export function ChatPage() {
               onConsumedRestore={() => setRestored(null)}
               onSend={(content) => void handleSend(content)}
               modelLabel={modelLabel}
-              models={modelsQuery.data?.items ?? []}
-              modelValue={session.model ?? ""}
+              models={activeModels}
+              modelValue={selectedModel}
               onModelChange={(model) => patchSession({ model })}
               kbs={kbsQuery.data?.items ?? []}
               kbIds={kbIds}

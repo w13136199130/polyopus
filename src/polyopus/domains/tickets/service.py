@@ -201,9 +201,9 @@ def finish_after_attention(
         "WHERE ticket_id = ? AND state IN ('pending', 'running')", (now, ticket_id),
     )
     conn.execute(
-        "UPDATE tickets SET state = 'ended', bucket = 'done', ended_at = ?, "
-        "updated_at = ? WHERE ticket_id = ? AND state = 'open'",
-        (now, now, ticket_id),
+        "UPDATE tickets SET state = 'ended', bucket = 'done', summary = ?,"
+        " ended_at = ?, updated_at = ? WHERE ticket_id = ? AND state = 'open'",
+        (summary, now, now, ticket_id),
     )
     conn.commit()
     _release_subscriptions(conn, ticket_id)
@@ -240,7 +240,8 @@ def wake_thread_ticket(
         if str(payload.get("turn_id", "")) != turn_id:
             return False
         cur = conn.execute(
-            "UPDATE tickets SET bucket = 'queued', updated_at = ? "
+            "UPDATE tickets SET bucket = 'queued', summary = '等待重新执行',"
+            " updated_at = ? "
             "WHERE tenant_id = ? AND ticket_id = ? AND state = 'open' "
             "AND bucket = 'attention'",
             (_now(), tenant, ticket_id),
@@ -375,8 +376,8 @@ def assign(conn: sqlite3.Connection, store: EventStore, ticket_id: str) -> str:
     conn.execute("BEGIN IMMEDIATE")
     try:
         claimed = conn.execute(
-            "UPDATE tickets SET bucket = 'running', updated_at = ? "
-            "WHERE ticket_id = ? AND state = 'open'",
+            "UPDATE tickets SET bucket = 'running', summary = '执行中',"
+            " updated_at = ? WHERE ticket_id = ? AND state = 'open'",
             (now, ticket_id),
         )
         if claimed.rowcount != 1:
@@ -585,9 +586,10 @@ def run_assignment(
         )
     elif state == "ready":
         ended = conn.execute(
-            "UPDATE tickets SET state = 'ended', bucket = 'done', ended_at = ?, "
-            "updated_at = ? WHERE ticket_id = ? AND state = 'open'",
-            (now, now, ticket_id),
+            "UPDATE tickets SET state = 'ended', bucket = 'done', summary = ?,"
+            " ended_at = ?, updated_at = ? "
+            "WHERE ticket_id = ? AND state = 'open'",
+            (summary, now, now, ticket_id),
         ).rowcount
         if ended:
             conn.commit()
@@ -608,9 +610,9 @@ def run_assignment(
         )
     else:  # waiting: the approval attention already owns the inbox (P0-1)
         conn.execute(
-            "UPDATE tickets SET bucket = 'attention', updated_at = ? "
+            "UPDATE tickets SET bucket = 'attention', summary = ?, updated_at = ? "
             "WHERE ticket_id = ? AND state = 'open'",
-            (_now(), ticket_id),
+            (summary, _now(), ticket_id),
         )
         conn.commit()
         try:
@@ -737,9 +739,9 @@ def _open_attention(
          expires, now),
     )
     conn.execute(
-        "UPDATE tickets SET bucket = 'attention', updated_at = ? "
+        "UPDATE tickets SET bucket = 'attention', summary = ?, updated_at = ? "
         "WHERE ticket_id = ? AND state = 'open'",
-        (now, ticket_id),
+        (summary, now, ticket_id),
     )
     conn.commit()
     store.append(
@@ -795,9 +797,9 @@ def stop(
         (now, ticket_id),
     )
     conn.execute(
-        "UPDATE tickets SET state = 'ended', bucket = 'done', ended_at = ?, "
-        "updated_at = ? WHERE ticket_id = ?",
-        (now, now, ticket_id),
+        "UPDATE tickets SET state = 'ended', bucket = 'done', summary = ?,"
+        " ended_at = ?, updated_at = ? WHERE ticket_id = ?",
+        ("任务已停止", now, now, ticket_id),
     )
     conn.commit()
     # A stopped ticket has nothing left to decide: dismiss its pending
@@ -1013,8 +1015,9 @@ def reassign(
             (now, row["assignment_id"]),
         )
     conn.execute(
-        "UPDATE tickets SET bucket = 'queued', updated_at = ? WHERE ticket_id = ?",
-        (now, ticket_id),
+        "UPDATE tickets SET bucket = 'queued', summary = ?, updated_at = ? "
+        "WHERE ticket_id = ?",
+        ("等待重新执行", now, ticket_id),
     )
     conn.execute(
         """
@@ -1283,9 +1286,9 @@ def watchdog_scan(
                 (assignment_id,),
             )
             conn.execute(
-                "UPDATE tickets SET bucket = 'queued', updated_at = ? "
+                "UPDATE tickets SET bucket = 'queued', summary = ?, updated_at = ? "
                 "WHERE ticket_id = ?",
-                (now, ticket_id),
+                ("等待重新执行", now, ticket_id),
             )
         else:
             conn.execute(

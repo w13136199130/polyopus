@@ -1,7 +1,9 @@
-/** Admin → 应用设置 / 备份与恢复: auto snapshot, backup list, data jobs. */
+/** Admin → 应用设置 / 备份与恢复: snapshots, upload, auto-backup and jobs. */
 
-import { useEffect, useState } from "react";
-import { Button, Dialog, Empty, ErrorState, Loading } from "@/components/ui";
+import { useEffect, useRef, useState } from "react";
+import {
+  Button, Dialog, ErrorState, Loading, Switch,
+} from "@/components/ui";
 import { useCan } from "@/lib/auth/permissions";
 import type { BackupRow } from "@/lib/api/wire";
 import {
@@ -9,33 +11,76 @@ import {
   useBackups,
   useCreateBackup,
   useDataJobs,
+  useImportBackup,
   useRemoveBackup,
   useRestoreBackup,
   useRunBackupAuto,
   useUpdateBackupAuto,
 } from "@/features/admin/api";
-import styles from "./AdminConfig.module.css";
+import styles from "./AdminApp.module.css";
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : "操作失败";
 }
 
 function statusBadge(status: string): string {
-  if (status === "ready" || status === "done" || status === "restored") return styles.badgeOk;
-  if (status === "failed") return styles.badgeErr;
+  if (status === "ready" || status === "done" || status === "restored") return styles.badgeGreen;
+  if (status === "failed") return styles.badgeRed;
   if (status === "creating" || status === "running" || status === "restoring") {
-    return styles.badgeWarn;
+    return styles.badgeAmber;
   }
-  return styles.badgeIdle;
+  return styles.badge;
 }
 
 function fmtTime(ts: number | null): string {
-  return ts ? new Date(ts * 1000).toLocaleString("zh-CN") : "—";
+  if (!ts) return "—";
+  const date = new Date(ts * 1000);
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}/${pad(date.getMonth() + 1)}/${pad(date.getDate())} `
+    + `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function sizeLabel(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 ** 2) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
+}
+
+function includesLabel(row: BackupRow): string {
+  const includes = row.manifest?.includes;
+  if (!includes || typeof includes !== "object") return "—";
+  const labels: Record<string, string> = {
+    db: "数据库",
+    workspace: "工作区",
+    artifacts: "产物",
+  };
+  const names = Object.entries(includes as Record<string, unknown>)
+    .filter(([, enabled]) => Boolean(enabled))
+    .map(([key]) => labels[key] ?? key);
+  return names.length ? names.join(" · ") : "—";
+}
+
+const ICON_FILES = "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z";
+const ICON_AUTO = "M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM12 6v6l4 2";
+const ICON_WARN = "M12 9v4M12 17h.01M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z";
+const ICON_INFO = "M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM12 16v-4M12 8h.01";
+const ICON_REFRESH = "M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8M21 3v5h-5";
+const ICON_UPLOAD = "M12 16V4m0 0L7 9m5-5 5 5M4 20h16";
+
+function SvgIcon({ path, size = 15 }: { path: string; size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none"
+      stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"
+      strokeLinejoin="round" aria-hidden="true">
+      <path d={path} />
+    </svg>
+  );
 }
 
 export function AdminBackupTab({
-  onNotice, onError,
+  backupDir, onNotice, onError,
 }: {
+  backupDir?: string;
   onNotice: (message: string) => void;
   onError: (message: string) => void;
 }) {
@@ -45,6 +90,7 @@ export function AdminBackupTab({
   const updateAuto = useUpdateBackupAuto();
   const runAuto = useRunBackupAuto();
   const createBackup = useCreateBackup();
+  const importBackup = useImportBackup();
   const restoreBackup = useRestoreBackup();
   const removeBackup = useRemoveBackup();
   const jobs = useDataJobs();
@@ -55,6 +101,7 @@ export function AdminBackupTab({
     autoEnabled: false, intervalHours: "24", retentionCount: "7",
     db: true, workspace: true, artifacts: true,
   });
+  const uploadRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!auto.data) return;
@@ -93,6 +140,45 @@ export function AdminBackupTab({
     );
   }
 
+  function createNow() {
+    createBackup.mutate(
+      {
+        includes: {
+          db: form.db,
+          workspace: form.workspace,
+          artifacts: form.artifacts,
+        },
+      },
+      {
+        onSuccess: (made) => onNotice(`备份已创建：${made.backupId.slice(0, 14)}…`),
+        onError: (err) => onError(messageOf(err)),
+      },
+    );
+  }
+
+  function onUploadFile(file: File) {
+    if (!file.name.toLowerCase().endsWith(".sqlite") && !file.name.toLowerCase().endsWith(".db")) {
+      onError("请选择 SQLite 备份文件（.sqlite / .db）");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const raw = String(reader.result || "");
+      const encoded = raw.includes(",") ? raw.slice(raw.indexOf(",") + 1) : "";
+      if (!encoded) {
+        onError("读取备份文件失败");
+        return;
+      }
+      importBackup.mutate(encoded, {
+        onSuccess: (row) => onNotice(`已上传备份 ${row.backupId.slice(0, 14)}…`),
+        onError: (err) => onError(messageOf(err)),
+      });
+    };
+    reader.onerror = () => onError("读取备份文件失败");
+    reader.readAsDataURL(file);
+    if (uploadRef.current) uploadRef.current.value = "";
+  }
+
   async function confirmRestore() {
     if (!pendingRestore) return;
     try {
@@ -118,214 +204,322 @@ export function AdminBackupTab({
   }
 
   return (
-    <div className={styles.page}>
-      <section className={styles.panel}>
-        <div className={styles.head}>
-          <h2>自动备份</h2>
-          <span>服务端定时快照；保留数量超出后轮转删除</span>
-          <span className={styles.spacer} />
-          <Button
-            size="sm"
-            variant="secondary"
-            data-testid="backup-auto-run"
-            loading={runAuto.isPending}
-            onClick={() => runAuto.mutate(undefined, {
-              onSuccess: (result) => onNotice(`已创建备份 ${result.backupId}`),
-              onError: (error) => onError(messageOf(error)),
-            })}
-          >
-            立即备份
-          </Button>
-          <Button size="sm" loading={updateAuto.isPending} onClick={saveAuto}>
-            保存设置
-          </Button>
+    <div className={styles.content} data-testid="admin-backup-panel">
+      <div className={styles.tabIntro}>
+        <span className={styles.tabIntroIcon}><SvgIcon path={ICON_FILES} size={17} /></span>
+        <div>
+          <h2>备份文件</h2>
+          <p>系统备份保存在以下目录，可下载或一键恢复。</p>
+          {backupDir ? <p className={styles.mono}>{backupDir}</p> : null}
         </div>
-        {auto.isLoading ? <Loading label="载入备份设置…" /> : auto.isError ? (
-          <ErrorState message="备份设置加载失败" onRetry={() => void auto.refetch()} />
-        ) : (
-          <div className={styles.filterForm}>
-            <label className={styles.check}>
-              <input
-                type="checkbox"
-                data-testid="backup-auto-enabled"
-                checked={form.autoEnabled}
-                onChange={(event) => setForm({ ...form, autoEnabled: event.target.checked })}
-              />
-              启用自动备份
-            </label>
-            <label>间隔（小时）
-              <input
-                type="number"
-                min="1"
-                value={form.intervalHours}
-                onChange={(event) => setForm({ ...form, intervalHours: event.target.value })}
-              />
-            </label>
-            <label>保留数量
-              <input
-                type="number"
-                min="1"
-                value={form.retentionCount}
-                onChange={(event) => setForm({ ...form, retentionCount: event.target.value })}
-              />
-            </label>
-            <label className={styles.check}>
-              <input type="checkbox" checked={form.db}
-                onChange={(event) => setForm({ ...form, db: event.target.checked })} />
-              数据库
-            </label>
-            <label className={styles.check}>
-              <input type="checkbox" checked={form.workspace}
-                onChange={(event) => setForm({ ...form, workspace: event.target.checked })} />
-              工作区
-            </label>
-            <label className={styles.check}>
-              <input type="checkbox" checked={form.artifacts}
-                onChange={(event) => setForm({ ...form, artifacts: event.target.checked })} />
-              产物
-            </label>
-          </div>
-        )}
-      </section>
+      </div>
 
-      <section className={styles.panel}>
-        <div className={styles.head}>
-          <h2>备份快照</h2>
-          <span>SQLite 一致性快照；恢复前校验 checksum 与 schema 版本</span>
-          <span className={styles.spacer} />
-          <Button size="sm" data-testid="backup-create"
-            disabled={!canWrite} loading={createBackup.isPending}
-            onClick={() => createBackup.mutate(undefined, {
-              onSuccess: (made) => onNotice(`备份已创建：${made.backupId.slice(0, 14)}…`),
-              onError: (err) => onError(messageOf(err)),
-            })}>
-            创建备份
-          </Button>
-        </div>
-        {query.isLoading ? <Loading label="载入备份…" /> : query.isError ? (
-          <ErrorState message="备份加载失败" onRetry={() => void query.refetch()} />
-        ) : rows.length === 0 ? (
-          <Empty title="暂无备份" hint="创建第一个快照。" />
-        ) : (
-          <div className={styles.tableWrap}>
-            <table className={styles.table}>
-              <thead>
+      <div className={styles.toolbar}>
+        <Button
+          size="sm"
+          data-testid="backup-create"
+          disabled={!canWrite}
+          loading={createBackup.isPending}
+          onClick={createNow}
+        >
+          ＋ 新建备份
+        </Button>
+        <Button
+          size="sm"
+          variant="outline"
+          data-testid="backup-upload"
+          disabled={!canWrite || importBackup.isPending}
+          loading={importBackup.isPending}
+          onClick={() => uploadRef.current?.click()}
+        >
+          <SvgIcon path={ICON_UPLOAD} size={13} />
+          上传备份
+        </Button>
+        <input
+          ref={uploadRef}
+          type="file"
+          accept=".sqlite,.db,application/octet-stream"
+          data-testid="backup-upload-input"
+          style={{ display: "none" }}
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            if (file) onUploadFile(file);
+          }}
+        />
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => void query.refetch()}
+        >
+          <SvgIcon path={ICON_REFRESH} size={13} />
+          刷新
+        </Button>
+      </div>
+
+      {query.isLoading ? <Loading label="载入备份…" /> : query.isError ? (
+        <ErrorState message="备份加载失败" onRetry={() => void query.refetch()} />
+      ) : (
+        <div className={styles.tableWrap}>
+          <table className={styles.table}>
+            <thead>
+              <tr>
+                <th>文件名</th>
+                <th style={{ width: 100 }}>大小</th>
+                <th style={{ width: 140 }}>创建时间</th>
+                <th style={{ width: 140 }}>修改时间</th>
+                <th style={{ width: 160 }}>内容</th>
+                <th style={{ width: 140 }}>操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.length === 0 ? (
                 <tr>
-                  <th>备份</th><th>大小</th><th>状态</th><th>创建时间</th><th style={{ width: 150 }} />
+                  <td colSpan={6} className={styles.tableEmpty}>暂无备份文件</td>
                 </tr>
-              </thead>
-              <tbody>
-                {rows.map((row) => (
-                  <tr key={row.backupId} data-testid="backup-row">
-                    <td className={styles.mono}>
-                      {row.backupId.slice(0, 18)}…
-                      <div className={styles.muted}>{row.checksum.slice(0, 12)}</div>
-                    </td>
-                    <td>{(row.sizeBytes / 1024).toFixed(0)} KB</td>
-                    <td>
+              ) : rows.map((row) => (
+                <tr key={row.backupId} data-testid="backup-row">
+                  <td>
+                    <div className={styles.mono}>{row.backupId}</div>
+                    <div className={styles.muted}>
                       <span className={`${styles.badge} ${statusBadge(row.status)}`}>
                         {row.status}
                       </span>
-                    </td>
-                    <td className={styles.muted}>{fmtTime(row.createdAt)}</td>
-                    <td>
-                      <div className={styles.rowActions}>
-                        <Button size="sm" variant="ghost" disabled={!canWrite}
-                          data-testid="backup-restore"
-                          onClick={() => setPendingRestore(row)}>
-                          恢复
-                        </Button>
-                        <Button size="sm" variant="ghost" className={styles.danger}
-                          disabled={!canWrite}
-                          onClick={() => setPendingDelete(row)}>
-                          删除
-                        </Button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
+                      {row.auto ? (
+                        <span className={`${styles.badge} ${styles.badge}`}>自动</span>
+                      ) : null}
+                    </div>
+                  </td>
+                  <td>{sizeLabel(row.sizeBytes)}</td>
+                  <td className={styles.muted}>{fmtTime(row.createdAt)}</td>
+                  <td className={styles.muted}>{fmtTime(row.restoredAt ?? row.createdAt)}</td>
+                  <td className={styles.muted}>{includesLabel(row)}</td>
+                  <td>
+                    <div className={styles.envActions}>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={!canWrite || row.status === "creating"}
+                        data-testid="backup-restore"
+                        onClick={() => setPendingRestore(row)}
+                      >
+                        恢复
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={!canWrite}
+                        data-testid="backup-delete"
+                        onClick={() => setPendingDelete(row)}
+                      >
+                        删除
+                      </Button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      <div className={styles.warnBanner}>
+        <span className={styles.infoBannerIcon}><SvgIcon path={ICON_WARN} size={14} /></span>
+        <span>
+          恢复只覆盖备份中包含的内容；未包含的内容会保留当前状态。恢复期间依赖数据库的接口可能短暂不可用，
+          建议在维护窗口操作。若同时修改了反向代理或环境配置，生效仍可能需重启服务。此操作不可撤销。
+        </span>
+      </div>
+
+      <section className={styles.sectionHead}>
+        <span className={styles.sectionHeadIcon}><SvgIcon path={ICON_AUTO} size={16} /></span>
+        <div>
+          <h3>自动备份</h3>
+          <p>按计划将系统备份写入备份目录；保留策略只清理自动备份，不影响手动备份。</p>
+        </div>
       </section>
 
-      <section className={styles.panel}>
-        <div className={styles.head}>
-          <h2>数据任务</h2>
-          <span>导出 / 租户清理；进度与产物路径</span>
-        </div>
-        {jobs.isLoading ? <Loading label="载入任务…" /> : jobs.isError ? (
-          <ErrorState message="任务加载失败" onRetry={() => void jobs.refetch()} />
-        ) : jobRows.length === 0 ? (
-          <Empty title="暂无任务" hint="在「设置 → 账户安全」发起数据导出，或由管理员清理租户。" />
-        ) : (
-          <div className={styles.tableWrap}>
-            <table className={styles.table}>
-              <thead>
-                <tr>
-                  <th>任务</th><th>类型</th><th>状态</th><th>进度</th><th>产物</th><th>创建时间</th>
-                </tr>
-              </thead>
-              <tbody>
-                {jobRows.map((row) => (
-                  <tr key={row.jobId} data-testid="job-row">
-                    <td className={styles.mono}>{row.jobId}</td>
-                    <td>{row.kind === "export" ? "导出" : "清理"}</td>
-                    <td>
-                      <span className={`${styles.badge} ${statusBadge(row.status)}`}>
-                        {row.status}
-                      </span>
-                      {row.error ? <div className={styles.muted}>{row.error.slice(0, 60)}</div> : null}
-                    </td>
-                    <td>{Math.round(row.progress * 100)}%</td>
-                    <td className={styles.muted}>
-                      {row.storageRef ? row.storageRef.split(/[\\/]/).pop() : "—"}
-                    </td>
-                    <td className={styles.muted}>{fmtTime(row.createdAt)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+      {auto.isLoading ? <Loading label="载入备份设置…" /> : auto.isError ? (
+        <ErrorState message="备份设置加载失败" onRetry={() => void auto.refetch()} />
+      ) : (
+        <>
+          <div className={styles.autoGrid}>
+            <label>启用自动备份</label>
+            <Switch
+              label="启用自动备份"
+              testId="backup-auto-enabled"
+              checked={form.autoEnabled}
+              disabled={!canWrite}
+              onChange={(next) => setForm({ ...form, autoEnabled: next })}
+            />
+            <label htmlFor="backup-interval">备份周期</label>
+            <select
+              id="backup-interval"
+              value={form.intervalHours}
+              disabled={!canWrite}
+              onChange={(event) => setForm({ ...form, intervalHours: event.target.value })}
+            >
+              <option value="6">每 6 小时</option>
+              <option value="12">每 12 小时</option>
+              <option value="24">每天</option>
+              <option value="48">每 2 天</option>
+              <option value="168">每周</option>
+              {!["6", "12", "24", "48", "168"].includes(form.intervalHours) ? (
+                <option value={form.intervalHours}>每 {form.intervalHours} 小时</option>
+              ) : null}
+            </select>
+            <label htmlFor="backup-retention">保留最近 N 份</label>
+            <input
+              id="backup-retention"
+              type="number"
+              min="1"
+              value={form.retentionCount}
+              disabled={!canWrite}
+              onChange={(event) => setForm({ ...form, retentionCount: event.target.value })}
+            />
+            <label>备份内容</label>
+            <div className={styles.checkList}>
+              <label className={styles.checkItem}>
+                <input type="checkbox" checked disabled />
+                <span>数据库基础数据 <small>必选</small></span>
+              </label>
+              <label className={styles.checkItem}>
+                <input
+                  type="checkbox"
+                  checked={form.workspace}
+                  disabled={!canWrite}
+                  onChange={(event) => setForm({ ...form, workspace: event.target.checked })}
+                />
+                <span>专家工作区</span>
+              </label>
+              <label className={styles.checkItem}>
+                <input
+                  type="checkbox"
+                  checked={form.artifacts}
+                  disabled={!canWrite}
+                  onChange={(event) => setForm({ ...form, artifacts: event.target.checked })}
+                />
+                <span>产物清单</span>
+              </label>
+            </div>
+            <label>调度</label>
+            <span className={styles.muted}>
+              {form.autoEnabled
+                ? `已生效 · 每 ${form.intervalHours} 小时自动备份，保留 ${form.retentionCount} 份`
+                : "未生效"}
+            </span>
           </div>
-        )}
+          <div className={styles.actionRow}>
+            <Button
+              size="sm"
+              data-testid="backup-auto-save"
+              disabled={!canWrite}
+              loading={updateAuto.isPending}
+              onClick={saveAuto}
+            >
+              保存设置
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              data-testid="backup-auto-run"
+              disabled={!canWrite}
+              loading={runAuto.isPending}
+              onClick={() => runAuto.mutate(undefined, {
+                onSuccess: (result) => onNotice(`已创建备份 ${result.backupId}`),
+                onError: (error) => onError(messageOf(error)),
+              })}
+            >
+              立即备份
+            </Button>
+          </div>
+        </>
+      )}
+
+      <section className={styles.sectionHead}>
+        <span className={styles.sectionHeadIcon}>
+          <SvgIcon path={ICON_INFO} size={15} />
+        </span>
+        <div>
+          <h3>数据任务</h3>
+          <p>用户数据导出与租户清理任务的进度与产物路径。</p>
+        </div>
       </section>
+      {jobs.isLoading ? <Loading label="载入任务…" /> : jobs.isError ? (
+        <ErrorState message="任务加载失败" onRetry={() => void jobs.refetch()} />
+      ) : jobRows.length === 0 ? (
+        <div className={styles.tableEmpty}>暂无数据任务</div>
+      ) : (
+        <div className={styles.tableWrap}>
+          <table className={styles.table}>
+            <thead>
+              <tr>
+                <th>任务</th><th>类型</th><th>状态</th><th>进度</th>
+                <th>产物</th><th>创建时间</th>
+              </tr>
+            </thead>
+            <tbody>
+              {jobRows.map((row) => (
+                <tr key={row.jobId} data-testid="job-row">
+                  <td className={styles.mono}>{row.jobId}</td>
+                  <td>{row.kind === "export" ? "导出" : "清理"}</td>
+                  <td>
+                    <span className={`${styles.badge} ${statusBadge(row.status)}`}>
+                      {row.status}
+                    </span>
+                    {row.error ? <div className={styles.muted}>{row.error.slice(0, 60)}</div> : null}
+                  </td>
+                  <td>{Math.round(row.progress * 100)}%</td>
+                  <td className={styles.muted}>
+                    {row.storageRef ? row.storageRef.split(/[\\/]/).pop() : "—"}
+                  </td>
+                  <td className={styles.muted}>{fmtTime(row.createdAt)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
 
       <Dialog
         open={pendingRestore !== null}
         onOpenChange={(open) => { if (!open) setPendingRestore(null); }}
         title="确认恢复备份"
         description="当前数据库将被快照内容整体替换（校验通过后执行）。"
-        footer={
+        footer={(
           <>
             <Button variant="ghost" onClick={() => setPendingRestore(null)}>取消</Button>
-            <Button data-testid="confirm-backup-restore"
+            <Button
+              data-testid="confirm-backup-restore"
               loading={restoreBackup.isPending}
-              onClick={() => void confirmRestore()}>
+              onClick={() => void confirmRestore()}
+            >
               确认恢复
             </Button>
           </>
-        }
+        )}
       >
-        <p className={styles.muted}>恢复后建议重启服务，使缓存与连接状态一致。</p>
+        <p className={styles.hint}>恢复后建议重启服务，使缓存与连接状态一致。</p>
       </Dialog>
 
       <Dialog
         open={pendingDelete !== null}
         onOpenChange={(open) => { if (!open) setPendingDelete(null); }}
         title="确认删除备份"
-        description={pendingDelete ? `${pendingDelete.backupId.slice(0, 18)}… 将被移除。` : undefined}
-        footer={
+        description={pendingDelete ? `${pendingDelete.backupId} 将被移除。` : undefined}
+        footer={(
           <>
             <Button variant="ghost" onClick={() => setPendingDelete(null)}>取消</Button>
-            <Button variant="danger" loading={removeBackup.isPending}
-              onClick={() => void confirmDelete()}>
+            <Button
+              variant="danger"
+              loading={removeBackup.isPending}
+              onClick={() => void confirmDelete()}
+            >
               确认删除
             </Button>
           </>
-        }
+        )}
       >
-        <p className={styles.muted}>删除后不可恢复；请确认存在其他可用备份。</p>
+        <p className={styles.hint}>删除后不可恢复；请确认存在其他可用备份。</p>
       </Dialog>
     </div>
   );

@@ -96,6 +96,48 @@ def test_assignment_runs_ticket_to_ready_report(
         assert expected in types, types
 
 
+def test_rerun_completion_replaces_queued_summary(
+    env: tuple[Path, TestClient]
+) -> None:
+    db, client = env
+    ticket_id = _open_ticket(client)
+
+    conn = m.connect(db)
+    assert tickets.run_assignment(conn, EventStore(conn), ticket_id) == "ready"
+    conn.close()
+
+    response = client.post(f"/api/v1/tickets/{ticket_id}/rerun")
+    assert response.status_code == 200, response.text
+    queued = client.get(f"/api/v1/tickets/{ticket_id}").json()
+    assert queued["bucket"] == "queued"
+    assert queued["summary"] == "等待重新执行"
+
+    conn = m.connect(db)
+    assert tickets.run_assignment(conn, EventStore(conn), ticket_id) == "ready"
+    conn.close()
+
+    detail = client.get(f"/api/v1/tickets/{ticket_id}").json()
+    assert detail["bucket"] == "done"
+    assert detail["summary"] != "等待重新执行"
+    assert detail["summary"] == detail["report"]["summary"]
+    listed = client.get("/api/v1/tickets").json()["items"]
+    row = next(item for item in listed if item["ticketId"] == ticket_id)
+    assert row["summary"] == detail["summary"]
+
+    # Legacy rows may still carry the old placeholder; list/detail reads must
+    # fall back to the completed report rather than showing "等待重新执行".
+    conn = sqlite3.connect(str(db))
+    conn.execute(
+        "UPDATE tickets SET summary = '等待重新执行' WHERE ticket_id = ?",
+        (ticket_id,),
+    )
+    conn.commit()
+    conn.close()
+    listed = client.get("/api/v1/tickets").json()["items"]
+    row = next(item for item in listed if item["ticketId"] == ticket_id)
+    assert row["summary"] == detail["report"]["summary"]
+
+
 def test_budget_overrun_blocks_and_raises_attention(
     env: tuple[Path, TestClient]
 ) -> None:

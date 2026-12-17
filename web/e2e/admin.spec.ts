@@ -152,15 +152,20 @@ test("admin: quota create/edit, audit filter, backup create", async ({ page }) =
   await expect(page.getByText("已更新限额")).toBeVisible();
   await expect(quotaRow).toContainText("不限");
 
-  // audit: filter by user.create from earlier admin actions
+  // audit: create one explicit user event so the filter is independent of order
+  const auditUser = `audit_${Date.now()}`;
+  const createdUser = await page.request.post("/api/v1/users", {
+    data: { username: auditUser, password: "audit-pw-12", roles: ["member"] },
+  });
+  expect(createdUser.ok()).toBeTruthy();
   await page.goto("/admin?tab=security");
   await page.getByTestId("admin-subtab-audit").click();
-  await page.getByTestId("audit-action").fill("user.create");
-  await page.keyboard.press("Enter");
+  await page.getByTestId("audit-action").selectOption("user.create");
+  await page.getByTestId("audit-filter").click();
   await expect(page.getByTestId("audit-row").first()).toBeVisible({
     timeout: 10_000,
   });
-  await expect(page.getByTestId("audit-row").first()).toContainText("user.create");
+  await expect(page.getByTestId("audit-row").first()).toContainText("创建用户");
 
   // backup: create -> ready in 应用设置 / 备份与恢复
   await page.goto("/admin?tab=app");

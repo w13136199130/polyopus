@@ -16,8 +16,10 @@ import {
   useProbeProviderConfig,
   useProbeProviderModel,
   useProviders,
+  useRevealProviderKey,
   useUpdateProvider,
   useUpdateProviderModel,
+  useUpdateProviderModels,
 } from "@/features/admin/api";
 import styles from "./AdminConfig.module.css";
 
@@ -31,7 +33,7 @@ function kindLabel(kind: string): string {
 }
 
 function providerStatus(row: ProviderRow): { label: string; tone: string } {
-  if (!row.enabled) return { label: "已停用", tone: styles.badgeNeutral };
+  if (!row.enabled) return { label: "未激活", tone: styles.badgeNeutral };
   if (row.status === "authorized") return { label: "可用", tone: styles.badgeGreen };
   if (row.status === "error") return { label: "连接失败", tone: styles.badgeRed };
   if (!row.configured) return { label: "未配置", tone: styles.badgeNeutral };
@@ -39,13 +41,46 @@ function providerStatus(row: ProviderRow): { label: string; tone: string } {
 }
 
 type EffortValue = NonNullable<ProviderModelCaps["reasoning_effort"]>;
+type ReasoningLevel = "low" | "medium" | "high" | "max";
+
+const REASONING_LEVELS: ReasoningLevel[] = ["low", "medium", "high", "max"];
 
 const EFFORT_OPTIONS: Array<{ value: EffortValue; label: string }> = [
   { value: "auto", label: "自动" },
   { value: "off", label: "关闭" },
-  { value: "low", label: "低" },
-  { value: "medium", label: "中" },
-  { value: "high", label: "高" },
+  { value: "low", label: "low" },
+  { value: "medium", label: "medium" },
+  { value: "high", label: "high" },
+  { value: "max", label: "max" },
+];
+
+const CONTEXT_PRESETS = [
+  { label: "8K", value: 8192 },
+  { label: "32K", value: 32768 },
+  { label: "64K", value: 65536 },
+  { label: "128K", value: 131072 },
+  { label: "200K", value: 200000 },
+  { label: "1M", value: 1000000 },
+];
+
+const OUTPUT_PRESETS = [
+  { label: "4K", value: 4096 },
+  { label: "8K", value: 8192 },
+  { label: "16K", value: 16384 },
+  { label: "32K", value: 32768 },
+  { label: "64K", value: 65536 },
+];
+
+const PROTOCOL_OPTIONS = [
+  { value: "auto", label: "自动" },
+  { value: "mark_only", label: "仅标记（始终推理）" },
+  { value: "openai", label: "OpenAI / Gemini / Groq" },
+  { value: "anthropic_adaptive", label: "Anthropic Adaptive" },
+  { value: "anthropic_token", label: "Anthropic Token 预算" },
+  { value: "deepseek", label: "DeepSeek / GLM / Kimi" },
+  { value: "tokenhub", label: "TokenHub 嵌套强度" },
+  { value: "dashscope", label: "DashScope / 阿里云" },
+  { value: "openrouter", label: "OpenRouter" },
 ];
 
 function formatContextTokens(tokens: number | undefined): string {
@@ -73,6 +108,9 @@ function modelTags(caps: ProviderModelCaps): ModelTag[] {
   if (caps.supports_vision) {
     tags.push({ key: "vision", label: "图像", tone: "vision" });
   }
+  if (caps.supports_audio) {
+    tags.push({ key: "audio", label: "音频", tone: "text" });
+  }
   if (caps.max_input_tokens) {
     tags.push({
       key: "context",
@@ -80,10 +118,10 @@ function modelTags(caps: ProviderModelCaps): ModelTag[] {
       tone: "context",
     });
   }
-  const effort = caps.reasoning_effort ?? "auto";
+  const effort = caps.reasoning_effort;
   if (effort === "auto") {
     tags.push({ key: "effort", label: "自动", tone: "effort" });
-  } else if (effort !== "off") {
+  } else if (effort && effort !== "off") {
     const label = EFFORT_OPTIONS.find((item) => item.value === effort)?.label ?? effort;
     tags.push({ key: "effort", label: `思考 ${label}`, tone: "effort" });
   }
@@ -93,8 +131,11 @@ function modelTags(caps: ProviderModelCaps): ModelTag[] {
 interface PoolModel {
   modelId: string;
   name: string;
+  displayName: string | null;
   providerId: string;
   caps: ProviderModelCaps;
+  enabled: boolean;
+  isDefault: boolean;
 }
 
 interface PoolGroup {
@@ -108,10 +149,78 @@ interface PoolGroup {
 
 interface ModelFormState {
   enabled: boolean;
+  displayName: string;
   supports_reasoning: boolean;
   supports_vision: boolean;
+  supports_audio: boolean;
+  allow_disable_reasoning: boolean;
   max_input_tokens: number;
+  max_output_tokens: number;
   reasoning_effort: EffortValue;
+  reasoning_levels: ReasoningLevel[];
+  reasoning_protocol: string;
+  reasoning_strength_type: "effort" | "token";
+}
+
+function isReasoningLevel(value: string): value is ReasoningLevel {
+  return (REASONING_LEVELS as string[]).includes(value);
+}
+
+function emptyModelForm(): ModelFormState {
+  return {
+    enabled: true,
+    displayName: "",
+    supports_reasoning: false,
+    supports_vision: false,
+    supports_audio: false,
+    allow_disable_reasoning: true,
+    max_input_tokens: 0,
+    max_output_tokens: 0,
+    reasoning_effort: "off",
+    reasoning_levels: [],
+    reasoning_protocol: "auto",
+    reasoning_strength_type: "effort",
+  };
+}
+
+function modelFormOf(row: ProviderModelRow): ModelFormState {
+  const caps = row.caps ?? {};
+  const levels = Array.isArray(caps.reasoning_levels)
+    ? caps.reasoning_levels.filter(isReasoningLevel)
+    : [];
+  const supportsReasoning = Boolean(caps.supports_reasoning);
+  return {
+    enabled: row.enabled,
+    displayName: row.displayName ?? "",
+    supports_reasoning: supportsReasoning,
+    supports_vision: Boolean(caps.supports_vision),
+    supports_audio: Boolean(caps.supports_audio),
+    allow_disable_reasoning: caps.allow_disable_reasoning ?? true,
+    max_input_tokens: caps.max_input_tokens ?? 0,
+    max_output_tokens: caps.max_output_tokens ?? 0,
+    reasoning_effort: caps.reasoning_effort
+      ?? (supportsReasoning ? "auto" : "off"),
+    reasoning_levels: levels,
+    reasoning_protocol: caps.reasoning_protocol ?? "auto",
+    reasoning_strength_type: caps.reasoning_strength_type ?? "effort",
+  };
+}
+
+function modelCapsPayload(form: ModelFormState): Record<string, unknown> {
+  return {
+    supports_reasoning: form.supports_reasoning,
+    supports_vision: form.supports_vision,
+    supports_audio: form.supports_audio,
+    allow_disable_reasoning: form.allow_disable_reasoning,
+    max_input_tokens: Math.max(0, Math.round(form.max_input_tokens)),
+    max_output_tokens: Math.max(0, Math.round(form.max_output_tokens)),
+    reasoning_effort: form.supports_reasoning
+      ? form.reasoning_effort
+      : "off",
+    reasoning_levels: form.reasoning_levels,
+    reasoning_protocol: form.reasoning_protocol,
+    reasoning_strength_type: form.reasoning_strength_type,
+  };
 }
 
 interface ProviderPreset {
@@ -261,6 +370,308 @@ function SearchIcon() {
   return <Icon path={icons.search} size={14} />;
 }
 
+function ModelCapabilityFields({
+  value,
+  onChange,
+  prefix,
+}: {
+  value: ModelFormState;
+  onChange: (next: ModelFormState) => void;
+  prefix: string;
+}) {
+  const [capOpen, setCapOpen] = useState(true);
+  const [protocolOpen, setProtocolOpen] = useState(true);
+  const set = (patch: Partial<ModelFormState>) => onChange({ ...value, ...patch });
+  const toggleLevel = (level: ReasoningLevel) => {
+    set({
+      reasoning_levels: value.reasoning_levels.includes(level)
+        ? value.reasoning_levels.filter((item) => item !== level)
+        : REASONING_LEVELS.filter(
+          (item) => item === level || value.reasoning_levels.includes(item),
+        ),
+    });
+  };
+  const specificStrength = value.reasoning_effort !== "auto"
+    && value.reasoning_effort !== "off";
+  return (
+    <>
+      <div className={styles.field}>
+        <span>支持的输入类型</span>
+        <div className={styles.multiSelectBox}>
+          <span className={styles.multiChip}>文本</span>
+          <button
+            type="button"
+            className={`${styles.multiChipToggle} ${
+              value.supports_vision ? styles.multiChipOn : ""
+            }`}
+            data-testid={`${prefix}-vision`}
+            aria-pressed={value.supports_vision}
+            onClick={() => set({ supports_vision: !value.supports_vision })}
+          >
+            图像{value.supports_vision ? <span>×</span> : null}
+          </button>
+          <button
+            type="button"
+            className={`${styles.multiChipToggle} ${
+              value.supports_audio ? styles.multiChipOn : ""
+            }`}
+            data-testid={`${prefix}-audio`}
+            aria-pressed={value.supports_audio}
+            onClick={() => set({ supports_audio: !value.supports_audio })}
+          >
+            音频{value.supports_audio ? <span>×</span> : null}
+          </button>
+          <span className={styles.multiArrow}>⌄</span>
+        </div>
+      </div>
+
+      <div className={styles.modelFieldGrid}>
+        <div className={styles.field}>
+          <span>上下文窗口（Token 数）</span>
+          <input
+            type="number"
+            min={0}
+            max={10000000}
+            step={1024}
+            placeholder="如 16000（16K）"
+            data-testid={`${prefix}-context`}
+            value={value.max_input_tokens || ""}
+            onChange={(event) => set({
+              max_input_tokens: Number(event.target.value) || 0,
+            })}
+          />
+          <div className={styles.quickChips}>
+            <span className={styles.quickLabel}>快速填写</span>
+            {CONTEXT_PRESETS.map((preset) => (
+              <button
+                key={preset.label}
+                type="button"
+                className={`${styles.quickChip} ${
+                  value.max_input_tokens === preset.value ? styles.quickChipOn : ""
+                }`}
+                onClick={() => set({ max_input_tokens: preset.value })}
+              >
+                {preset.label}
+              </button>
+            ))}
+            {value.max_input_tokens ? (
+              <button
+                type="button"
+                className={styles.quickChip}
+                onClick={() => set({ max_input_tokens: 0 })}
+              >
+                清除
+              </button>
+            ) : null}
+          </div>
+          <p className={styles.hint}>
+            {value.max_input_tokens
+              ? `约 ${formatContextTokens(value.max_input_tokens)} tokens（${
+                value.max_input_tokens.toLocaleString()
+              }），用于上下文占用提示，不影响能不能聊。`
+              : "留空时不会推断上下文，也不显示上下文标签。"}
+          </p>
+        </div>
+        <div className={styles.field}>
+          <span>最大输出 Token</span>
+          <input
+            type="number"
+            min={0}
+            max={1000000}
+            step={1024}
+            placeholder="如 16000（16K）"
+            data-testid={`${prefix}-max-output`}
+            value={value.max_output_tokens || ""}
+            onChange={(event) => set({
+              max_output_tokens: Number(event.target.value) || 0,
+            })}
+          />
+          <div className={styles.quickChips}>
+            <span className={styles.quickLabel}>快速填写</span>
+            {OUTPUT_PRESETS.map((preset) => (
+              <button
+                key={preset.label}
+                type="button"
+                className={`${styles.quickChip} ${
+                  value.max_output_tokens === preset.value ? styles.quickChipOn : ""
+                }`}
+                onClick={() => set({ max_output_tokens: preset.value })}
+              >
+                {preset.label}
+              </button>
+            ))}
+            {value.max_output_tokens ? (
+              <button
+                type="button"
+                className={styles.quickChip}
+                onClick={() => set({ max_output_tokens: 0 })}
+              >
+                清除
+              </button>
+            ) : null}
+          </div>
+          <p className={styles.hint}>
+            {value.max_output_tokens
+              ? `约 ${formatContextTokens(value.max_output_tokens)} tokens。`
+              : "留空使用默认输出上限。"}
+          </p>
+        </div>
+      </div>
+
+      <button
+        type="button"
+        className={styles.collapseLink}
+        onClick={() => setCapOpen((open) => !open)}
+      >
+        <span aria-hidden="true">{capOpen ? "⌃" : "⌄"}</span>
+        {capOpen ? "收起模型能力" : "展开模型能力"}
+      </button>
+      {capOpen ? (
+        <div className={styles.modelCapPanel}>
+          <div className={styles.capSwitchBlock}>
+            <span className={styles.capFieldLabel}>支持推理</span>
+            <Switch
+              checked={value.supports_reasoning}
+              label="支持推理"
+              testId={`${prefix}-reasoning`}
+              onChange={(next) => set({
+                supports_reasoning: next,
+                reasoning_effort: next
+                  ? (value.reasoning_effort === "off" ? "auto" : value.reasoning_effort)
+                  : "off",
+              })}
+            />
+          </div>
+          {value.supports_reasoning ? (
+            <>
+              <div className={styles.modelFieldGrid}>
+                <div className={styles.field}>
+                  <span>允许在对话里关闭思考</span>
+                  <Switch
+                    checked={value.allow_disable_reasoning}
+                    label="允许在对话里关闭思考"
+                    testId={`${prefix}-allow-disable`}
+                    onChange={(next) => set({ allow_disable_reasoning: next })}
+                  />
+                  <p className={styles.hint}>
+                    关闭后不能在对话里关掉推理，只走「默认思考」。
+                  </p>
+                </div>
+                <label className={styles.field}>
+                  <span>默认思考</span>
+                  <select
+                    data-testid={`${prefix}-effort`}
+                    value={value.reasoning_effort}
+                    onChange={(event) => set({
+                      reasoning_effort: event.target.value as EffortValue,
+                    })}
+                  >
+                    {EFFORT_OPTIONS.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+              <button
+                type="button"
+                className={styles.collapseLink}
+                onClick={() => setProtocolOpen((open) => !open)}
+              >
+                <span aria-hidden="true">{protocolOpen ? "⌃" : "⌄"}</span>
+                {protocolOpen ? "收起推理协议" : "展开推理协议"}
+              </button>
+              {protocolOpen ? (
+                <div className={styles.reasoningPanel}>
+                  <div className={styles.field}>
+                    <span>支持的思考强度</span>
+                    <div className={styles.multiSelectBox}>
+                      {REASONING_LEVELS.map((level) => {
+                        const on = value.reasoning_levels.includes(level);
+                        return (
+                          <button
+                            key={level}
+                            type="button"
+                            className={`${styles.multiChipToggle} ${
+                              on ? styles.multiChipOn : ""
+                            }`}
+                            data-testid={`${prefix}-level-${level}`}
+                            aria-pressed={on}
+                            onClick={() => toggleLevel(level)}
+                          >
+                            {level}{on ? <span>×</span> : null}
+                          </button>
+                        );
+                      })}
+                      <span className={styles.multiArrow}>⌄</span>
+                    </div>
+                    <p className={styles.hint}>
+                      可选 low / medium / high / max；未勾选时使用默认思考。
+                    </p>
+                  </div>
+                  <div className={styles.modelFieldGrid}>
+                    <label className={styles.field}>
+                      <span>默认强度</span>
+                      <select
+                        data-testid={`${prefix}-default-strength`}
+                        value={specificStrength ? value.reasoning_effort : ""}
+                        onChange={(event) => {
+                          const valueOrEmpty = event.target.value;
+                          set({
+                            reasoning_effort: valueOrEmpty
+                              ? valueOrEmpty as EffortValue
+                              : "auto",
+                          });
+                        }}
+                      >
+                        <option value="">跟随默认思考</option>
+                        {REASONING_LEVELS.map((level) => (
+                          <option key={level} value={level}>{level}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className={styles.field}>
+                      <span>强度类型</span>
+                      <select
+                        data-testid={`${prefix}-strength-type`}
+                        value={value.reasoning_strength_type}
+                        onChange={(event) => set({
+                          reasoning_strength_type: event.target.value as
+                            "effort" | "token",
+                        })}
+                      >
+                        <option value="effort">强度档位</option>
+                        <option value="token">Token 预算</option>
+                      </select>
+                    </label>
+                  </div>
+                  <label className={styles.field}>
+                    <span>推理协议</span>
+                    <select
+                      data-testid={`${prefix}-protocol`}
+                      value={value.reasoning_protocol}
+                      onChange={(event) => set({
+                        reasoning_protocol: event.target.value,
+                      })}
+                    >
+                      {PROTOCOL_OPTIONS.map((option) => (
+                        <option key={option.value} value={option.value}>
+                          {option.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+              ) : null}
+            </>
+          ) : null}
+        </div>
+      ) : null}
+    </>
+  );
+}
+
 function PresetProviderCard({
   preset, provider, probePending, onProbe, onConfigure, onDelete, onToggle,
   onCreatePreset,
@@ -339,7 +750,7 @@ function PresetProviderCard({
           >
             <Switch
               checked={provider.enabled}
-              label={`启用 ${provider.name}`}
+              label={`激活 ${provider.name}`}
               testId="provider-toggle"
               onChange={(next) => onToggle(provider, next)}
             />
@@ -405,7 +816,9 @@ export function AdminChatModelsPanel({
   const probe = useProbeProvider();
   const probeConfig = useProbeProviderConfig();
   const fetchModels = useFetchProviderModels();
+  const revealKey = useRevealProviderKey();
   const updateModel = useUpdateProviderModel();
+  const updateModels = useUpdateProviderModels();
   const probeModel = useProbeProviderModel();
   const [search, setSearch] = useState("");
   const [editing, setEditing] = useState<ProviderRow | null>(null);
@@ -418,25 +831,16 @@ export function AdminChatModelsPanel({
     provider: ProviderRow;
     model: ProviderModelRow;
   } | null>(null);
-  const [modelForm, setModelForm] = useState<ModelFormState>({
-    enabled: true,
-    supports_reasoning: false,
-    supports_vision: false,
-    max_input_tokens: 128000,
-    reasoning_effort: "auto",
-  });
+  const [modelForm, setModelForm] = useState<ModelFormState>(emptyModelForm);
   const [modelSearch, setModelSearch] = useState("");
   const [addingModel, setAddingModel] = useState(false);
   const [newModelName, setNewModelName] = useState("");
   const [inlineModelName, setInlineModelName] = useState<string | null>(null);
-  const [inlineModelForm, setInlineModelForm] = useState<ModelFormState>({
-    enabled: true,
-    supports_reasoning: false,
-    supports_vision: false,
-    max_input_tokens: 128000,
-    reasoning_effort: "auto",
-  });
+  const [inlineModelForm, setInlineModelForm] = useState<ModelFormState>(emptyModelForm);
   const [revoking, setRevoking] = useState(false);
+  const [disabledDraftModels, setDisabledDraftModels] = useState<Set<string>>(
+    () => new Set(),
+  );
 
   useEffect(() => {
     setShowKey(false);
@@ -466,51 +870,66 @@ export function AdminChatModelsPanel({
       .some((value) => value.toLowerCase().includes(needle));
   });
 
-  // Mirrors /models + Registry: env first, then the first enabled model of
-  // the first usable provider (disabled/error providers are skipped).
-  const usable = providers.find(
+  // Mirrors /models + Registry: configured database providers win; env is
+  // the fallback when no usable database provider/model is enabled.
+  const dbPoolProviders = providers.filter(
     (row) =>
       row.enabled
       && row.status !== "error"
-      && row.models.some((model) => model.enabled),
+      && row.models.length > 0,
   );
-  const defaultModel = env?.configured
-    ? (env.modelName ?? "环境默认模型")
-    : usable?.models.find((model) => model.enabled)?.name;
+  const dbPool: PoolGroup[] = dbPoolProviders.map((row) => ({
+    provider: row.name,
+    providerId: row.providerId,
+    kind: row.kind,
+    configured: row.configured,
+    env: false,
+    models: row.models.map((model) => ({
+      modelId: model.modelId,
+      name: model.name,
+      displayName: model.displayName,
+      providerId: row.providerId,
+      caps: model.caps ?? {},
+      enabled: model.enabled,
+      isDefault: Boolean(model.isDefault),
+    })),
+  })).filter((group) => group.models.length > 0);
+  const dbActive = dbPool.some((group) =>
+    group.models.some((model) => model.enabled));
+  const envFallbackActive = Boolean(env?.configured) && !dbActive;
+  const activeDbModels = dbPool
+    .flatMap((group) => group.models)
+    .filter((model) => model.enabled);
+  const defaultModelId = dbActive
+    ? (activeDbModels.find((model) => model.isDefault) ?? activeDbModels[0])?.modelId
+    : env?.configured
+      ? "env"
+      : undefined;
 
-  const pool: PoolGroup[] = env?.configured
-    ? [{
-      provider: "环境变量",
-      providerId: "env",
-      kind: "openai_compat",
-      configured: true,
-      env: true,
-      models: [{
-        modelId: "env",
-        name: env.modelName ?? "环境默认模型",
+  const pool: PoolGroup[] = dbPool.length > 0
+    ? dbPool
+    : env?.configured
+      ? [{
+        provider: "环境变量",
         providerId: "env",
-        caps: {},
-      }],
-    }]
-    : providers
-      .filter((row) => row.enabled && row.status !== "error")
-      .map((row) => ({
-        provider: row.name,
-        providerId: row.providerId,
-        kind: row.kind,
-        configured: row.configured,
-        env: false,
-        models: row.models
-          .filter((model) => model.enabled)
-          .map((model) => ({
-            modelId: model.modelId,
-            name: model.name,
-            providerId: row.providerId,
-            caps: model.caps ?? {},
-          })),
-      }))
-      .filter((group) => group.models.length > 0);
-  const poolCount = pool.reduce((sum, group) => sum + group.models.length, 0);
+        kind: "openai_compat",
+        configured: true,
+        env: true,
+        models: [{
+          modelId: "env",
+          name: env.modelName ?? "环境默认模型",
+          displayName: null,
+          providerId: "env",
+          caps: {},
+          enabled: true,
+          isDefault: true,
+        }],
+      }]
+      : [];
+  const poolCount = pool.reduce(
+    (sum, group) => sum + group.models.filter((model) => model.enabled).length,
+    0,
+  );
   const probingModel = probeModel.isPending
     ? `${probeModel.variables?.providerId}:${probeModel.variables?.modelId}`
     : null;
@@ -521,6 +940,7 @@ export function AdminChatModelsPanel({
     setNewModelName("");
     setInlineModelName(null);
     setRevoking(false);
+    setDisabledDraftModels(new Set());
   }
 
   function openCreate() {
@@ -550,6 +970,17 @@ export function AdminChatModelsPanel({
     setPresetName(null);
     resetDrawerLocals();
     setEditing(row);
+    if (row.configured) {
+      revealKey.mutate(row.providerId, {
+        onSuccess: (result) => {
+          setForm((prev) => (
+            prev.providerId === row.providerId && !prev.apiKey
+              ? { ...prev, apiKey: result.apiKey ?? "" }
+              : prev
+          ));
+        },
+      });
+    }
   }
 
   function closeDrawer() {
@@ -568,6 +999,8 @@ export function AdminChatModelsPanel({
     const models = form.models
       .map((item) => item.trim())
       .filter(Boolean);
+    const disabledModels = Array.from(disabledDraftModels)
+      .filter((name) => models.includes(name));
     const defaultModel = form.defaultModel.trim() || null;
     if (defaultModel && !models.includes(defaultModel)) {
       onError("默认模型必须在模型列表中");
@@ -580,6 +1013,7 @@ export function AdminChatModelsPanel({
           name: form.name.trim(),
           baseUrl: form.baseUrl.trim(),
           models,
+          disabledModels,
           note: form.note,
           defaultModel,
           ...(form.apiKey ? { apiKey: form.apiKey } : {}),
@@ -599,6 +1033,7 @@ export function AdminChatModelsPanel({
           baseUrl: form.baseUrl.trim(),
           apiKey: form.apiKey,
           models,
+          disabledModels,
           note: form.note,
           defaultModel,
         },
@@ -625,12 +1060,29 @@ export function AdminChatModelsPanel({
     });
   }
 
+  async function toggleProviderKeyVisibility() {
+    if (showKey) {
+      setShowKey(false);
+      return;
+    }
+    if (!form.apiKey && currentEditing?.configured) {
+      try {
+        const result = await revealKey.mutateAsync(currentEditing.providerId);
+        setForm((prev) => ({ ...prev, apiKey: result.apiKey ?? "" }));
+      } catch (error) {
+        onError(messageOf(error));
+        return;
+      }
+    }
+    setShowKey(true);
+  }
+
   function toggleProvider(row: ProviderRow, next: boolean) {
     update.mutate(
       { providerId: row.providerId, enabled: next },
       {
         onSuccess: () =>
-          onNotice(`${next ? "已启用" : "已停用"}供应商「${row.name}」`),
+          onNotice(`${next ? "已激活" : "已停用"}供应商「${row.name}」`),
         onError: (error) => onError(messageOf(error)),
       },
     );
@@ -641,13 +1093,7 @@ export function AdminChatModelsPanel({
     const provider = providers.find((row) => row.providerId === model.providerId);
     const row = provider?.models.find((item) => item.modelId === model.modelId);
     if (!provider || !row) return;
-    setModelForm({
-      enabled: row.enabled,
-      supports_reasoning: Boolean(row.caps.supports_reasoning),
-      supports_vision: Boolean(row.caps.supports_vision),
-      max_input_tokens: row.caps.max_input_tokens ?? 128000,
-      reasoning_effort: row.caps.reasoning_effort ?? "auto",
-    });
+    setModelForm(modelFormOf(row));
     setModelEditing({ provider, model: row });
   }
 
@@ -655,23 +1101,22 @@ export function AdminChatModelsPanel({
     if (!modelEditing) return;
     onError("");
     if (!Number.isFinite(modelForm.max_input_tokens)
-      || modelForm.max_input_tokens < 256) {
-      onError("上下文窗口需为不小于 256 的整数");
+      || (modelForm.max_input_tokens !== 0 && modelForm.max_input_tokens < 256)) {
+      onError("上下文窗口留空，或填写不小于 256 的整数");
       return;
     }
-    const reasoning = modelForm.reasoning_effort !== "off"
-      && modelForm.reasoning_effort !== "auto";
+    if (!Number.isFinite(modelForm.max_output_tokens)
+      || (modelForm.max_output_tokens !== 0 && modelForm.max_output_tokens < 1)) {
+      onError("最大输出 Token 留空，或填写大于 0 的整数");
+      return;
+    }
     updateModel.mutate(
       {
         providerId: modelEditing.provider.providerId,
         modelId: modelEditing.model.modelId,
         enabled: modelForm.enabled,
-        caps: {
-          supports_reasoning: modelForm.supports_reasoning || reasoning,
-          supports_vision: modelForm.supports_vision,
-          max_input_tokens: Math.round(modelForm.max_input_tokens),
-          reasoning_effort: modelForm.reasoning_effort,
-        },
+        displayName: modelForm.displayName.trim() || null,
+        caps: modelCapsPayload(modelForm),
       },
       {
         onSuccess: () => {
@@ -744,6 +1189,9 @@ export function AdminChatModelsPanel({
             onError("未获取到模型");
             return;
           }
+          const additions = result.items.filter(
+            (item) => !form.models.includes(item),
+          );
           setForm((prev) => {
             const models = [...prev.models];
             for (const item of result.items) {
@@ -751,7 +1199,14 @@ export function AdminChatModelsPanel({
             }
             return { ...prev, models };
           });
-          onNotice(`获取到 ${result.items.length} 个模型，已加入模型列表`);
+          if (additions.length > 0) {
+            setDisabledDraftModels((prev) => new Set([...prev, ...additions]));
+          }
+          onNotice(
+            `获取到 ${result.items.length} 个模型${
+              additions.length > 0 ? "（新模型默认关闭，保存后可按需激活）" : ""
+            }`,
+          );
         },
         onError: (error) => onError(messageOf(error)),
       },
@@ -779,6 +1234,12 @@ export function AdminChatModelsPanel({
       models: form.models.filter((item) => item !== name),
       defaultModel: form.defaultModel === name ? "" : form.defaultModel,
     });
+    setDisabledDraftModels((prev) => {
+      if (!prev.has(name)) return prev;
+      const next = new Set(prev);
+      next.delete(name);
+      return next;
+    });
     if (inlineModelName === name) setInlineModelName(null);
     onNotice(`已从列表移除模型「${name}」，保存供应商后生效`);
   }
@@ -793,43 +1254,87 @@ export function AdminChatModelsPanel({
       },
       {
         onSuccess: () =>
-          onNotice(`${next ? "已启用" : "已停用"}模型「${row.name}」`),
+          onNotice(`${next ? "已激活" : "已停用"}模型「${row.name}」`),
         onError: (error) => onError(messageOf(error)),
       },
     );
   }
 
+  function togglePoolModel(model: PoolModel, next: boolean) {
+    if (model.providerId === "env") return;
+    updateModel.mutate(
+      {
+        providerId: model.providerId,
+        modelId: model.modelId,
+        enabled: next,
+      },
+      {
+        onSuccess: () =>
+          onNotice(`${next ? "已激活" : "已停用"}模型「${model.name}」`),
+        onError: (error) => onError(messageOf(error)),
+      },
+    );
+  }
+
+  function setPoolDefaultModel(model: PoolModel) {
+    if (model.providerId === "env" || !model.enabled) return;
+    updateModel.mutate(
+      {
+        providerId: model.providerId,
+        modelId: model.modelId,
+        isDefault: true,
+      },
+      {
+        onSuccess: () => onNotice(`已设为默认模型「${model.name}」`),
+        onError: (error) => onError(messageOf(error)),
+      },
+    );
+  }
+
+  function setProviderModelsEnabled(
+    providerId: string, providerName: string, enabled: boolean,
+  ) {
+    updateModels.mutate(
+      { providerId, enabled },
+      {
+        onSuccess: () =>
+          onNotice(`${enabled ? "已激活" : "已停用"}「${providerName}」的全部模型`),
+        onError: (error) => onError(messageOf(error)),
+      },
+    );
+  }
+
+  function setDrawerModelsEnabled(enabled: boolean) {
+    if (!currentEditing) return;
+    setProviderModelsEnabled(currentEditing.providerId, currentEditing.name, enabled);
+  }
+
   function openInlineModel(row: ProviderModelRow) {
     setInlineModelName(row.name);
-    setInlineModelForm({
-      enabled: row.enabled,
-      supports_reasoning: Boolean(row.caps.supports_reasoning),
-      supports_vision: Boolean(row.caps.supports_vision),
-      max_input_tokens: row.caps.max_input_tokens ?? 128000,
-      reasoning_effort: row.caps.reasoning_effort ?? "auto",
-    });
+    setInlineModelForm(modelFormOf(row));
   }
 
   function saveInlineModel(row: ProviderModelRow) {
     if (!currentEditing) return;
     if (!Number.isFinite(inlineModelForm.max_input_tokens)
-      || inlineModelForm.max_input_tokens < 256) {
-      onError("上下文窗口需为不小于 256 的整数");
+      || (inlineModelForm.max_input_tokens !== 0
+        && inlineModelForm.max_input_tokens < 256)) {
+      onError("上下文窗口留空，或填写不小于 256 的整数");
       return;
     }
-    const reasoning = inlineModelForm.reasoning_effort !== "off"
-      && inlineModelForm.reasoning_effort !== "auto";
+    if (!Number.isFinite(inlineModelForm.max_output_tokens)
+      || (inlineModelForm.max_output_tokens !== 0
+        && inlineModelForm.max_output_tokens < 1)) {
+      onError("最大输出 Token 留空，或填写大于 0 的整数");
+      return;
+    }
     updateModel.mutate(
       {
         providerId: currentEditing.providerId,
         modelId: row.modelId,
         enabled: inlineModelForm.enabled,
-        caps: {
-          supports_reasoning: inlineModelForm.supports_reasoning || reasoning,
-          supports_vision: inlineModelForm.supports_vision,
-          max_input_tokens: Math.round(inlineModelForm.max_input_tokens),
-          reasoning_effort: inlineModelForm.reasoning_effort,
-        },
+        displayName: inlineModelForm.displayName.trim() || null,
+        caps: modelCapsPayload(inlineModelForm),
       },
       {
         onSuccess: () => {
@@ -872,7 +1377,7 @@ export function AdminChatModelsPanel({
             <h3>可用模型池</h3>
             <span
               className={styles.poolInfo}
-              title="默认模型取环境变量模型或首个可用提供商的启用模型"
+              title="默认模型优先取数据库供应商的启用模型；无可用数据库供应商时使用环境变量模型"
             >
               i
             </span>
@@ -882,7 +1387,7 @@ export function AdminChatModelsPanel({
           </span>
         </div>
         <p className={styles.poolDesc}>
-          以下为当前可用模型。自动模式会优先使用环境变量模型；否则使用首个可用提供商的启用模型。
+          模型标签与上下文由下方模型配置决定；只有已激活的模型会被对话使用。数据库供应商优先，未配置可用模型时使用环境变量兜底。
         </p>
         {pool.length === 0 ? (
           <div className={styles.poolEmpty}>
@@ -890,77 +1395,139 @@ export function AdminChatModelsPanel({
           </div>
         ) : (
           <div className={styles.poolList}>
-            {pool.map((group) => (
-              <div key={group.provider} className={styles.poolGroup}>
-                <div className={styles.poolGroupHead}>
-                  <b>{group.provider}</b>
-                  <span className={styles.kindPill}>{kindLabel(group.kind)}</span>
-                  {!group.configured ? (
-                    <span className={styles.poolWarn}>未配置凭证</span>
-                  ) : null}
-                  <span className={styles.spacer} />
-                  <span className={styles.poolGroupCount}>{group.models.length} 个模型</span>
-                </div>
-                <div className={styles.poolModels}>
-                  {group.models.map((model) => (
-                    <div
-                      key={model.modelId}
-                      className={styles.poolModelRow}
-                      data-testid={`pool-model-${model.modelId}`}
-                    >
-                      <span className={styles.poolModelStar} aria-hidden="true">☆</span>
-                      <b title={model.name}>{model.name}</b>
-                      <div className={styles.poolTags}>
-                        {modelTags(model.caps).map((tag) => (
-                          <span
-                            key={tag.key}
-                            className={`${styles.tag} ${styles[`tag_${tag.tone}`]}`}
-                          >
-                            {tag.label}
-                          </span>
-                        ))}
-                        {model.name === defaultModel ? (
-                          <span className={styles.tagDefault}>默认</span>
-                        ) : null}
-                      </div>
-                      <div className={styles.poolModelActions}>
-                        <button
-                          type="button"
-                          className={styles.iconBtn}
-                          data-testid={`model-probe-${model.modelId}`}
-                          aria-label={`测试模型 ${model.name}`}
-                          title="测试模型"
-                          disabled={probingModel === `${model.providerId}:${model.modelId}`}
-                          onClick={() => probePoolModel(model)}
-                        >
-                          <Icon path={icons.spark} size={14} />
-                        </button>
-                        {group.env ? null : (
-                          <button
-                            type="button"
-                            className={styles.iconBtn}
-                            data-testid={`model-config-${model.modelId}`}
-                            aria-label={`配置模型 ${model.name}`}
-                            title="配置模型"
-                            onClick={() => openModelConfig(model)}
-                          >
-                            <Icon path={icons.edit} size={14} />
-                          </button>
+            {pool.map((group) => {
+              const activeCount = group.models.filter((model) => model.enabled).length;
+              const allActive = activeCount === group.models.length;
+              return (
+                <div key={group.provider} className={styles.poolGroup}>
+                  <div className={styles.poolGroupHead}>
+                    <b>{group.provider}</b>
+                    <span className={styles.kindPill}>{kindLabel(group.kind)}</span>
+                    {!group.configured ? (
+                      <span className={styles.poolWarn}>未配置凭证</span>
+                    ) : null}
+                    <span className={styles.spacer} />
+                    <span className={styles.poolGroupCount}>
+                      {activeCount}/{group.models.length} 已激活
+                    </span>
+                    {group.env ? null : (
+                      <button
+                        type="button"
+                        className={styles.poolBulkBtn}
+                        data-testid={`pool-toggle-all-${group.providerId}`}
+                        onClick={() => setProviderModelsEnabled(
+                          group.providerId, group.provider, !allActive,
                         )}
-                      </div>
-                    </div>
-                  ))}
+                      >
+                        {allActive ? "全部停用" : "全部激活"}
+                      </button>
+                    )}
+                  </div>
+                  <div className={styles.poolModels}>
+                    {group.models.map((model) => {
+                      const isDefault = model.enabled
+                        && model.modelId === defaultModelId;
+                      return (
+                        <div
+                          key={model.modelId}
+                          className={`${styles.poolModelRow} ${
+                            model.enabled ? "" : styles.poolModelRowOff
+                          } ${isDefault ? styles.poolModelRowDefault : ""}`}
+                          data-testid={`pool-model-${model.modelId}`}
+                        >
+                          <div className={styles.poolModelTree}>
+                            <button
+                              type="button"
+                              className={`${styles.poolStarBtn} ${
+                                isDefault ? styles.poolStarOn : ""
+                              }`}
+                              data-testid={`model-default-${model.modelId}`}
+                              aria-label={isDefault
+                                ? `当前默认模型 ${model.name}`
+                                : `设为默认模型 ${model.name}`}
+                              title={group.env
+                                ? "环境变量兜底模型"
+                                : !model.enabled
+                                  ? "请先激活模型"
+                                  : isDefault
+                                    ? "当前默认模型"
+                                    : "设为默认模型"}
+                              disabled={group.env || !model.enabled || updateModel.isPending}
+                              onClick={() => setPoolDefaultModel(model)}
+                            >
+                              {isDefault ? "★" : "☆"}
+                            </button>
+                            <b className={styles.poolModelName} title={model.name}>
+                              {group.provider} / {model.displayName || model.name}
+                            </b>
+                            {model.enabled ? null : (
+                              <span className={styles.poolModelState}>未激活</span>
+                            )}
+                          </div>
+                          <div className={styles.poolModelMeta}>
+                            <div className={styles.poolTags}>
+                              {modelTags(model.caps).map((tag) => (
+                                <span
+                                  key={tag.key}
+                                  className={`${styles.tag} ${styles[`tag_${tag.tone}`]}`}
+                                >
+                                  {tag.label}
+                                </span>
+                              ))}
+                            </div>
+                            {group.env ? null : (
+                              <Switch
+                                checked={model.enabled}
+                                label={`激活模型 ${model.name}`}
+                                testId={`model-activate-${model.modelId}`}
+                                onChange={(next) => togglePoolModel(model, next)}
+                              />
+                            )}
+                            <div className={styles.poolModelActions}>
+                              <button
+                                type="button"
+                                className={styles.iconBtn}
+                                data-testid={`model-probe-${model.modelId}`}
+                                aria-label={`测试模型 ${model.name}`}
+                                title="测试模型"
+                                disabled={probingModel === `${model.providerId}:${model.modelId}`}
+                                onClick={() => probePoolModel(model)}
+                              >
+                                <Icon path={icons.spark} size={14} />
+                              </button>
+                              {group.env ? null : (
+                                <button
+                                  type="button"
+                                  className={styles.iconBtn}
+                                  data-testid={`model-config-${model.modelId}`}
+                                  aria-label={`配置模型 ${model.name}`}
+                                  title="配置模型"
+                                  onClick={() => openModelConfig(model)}
+                                >
+                                  <Icon path={icons.edit} size={14} />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </section>
 
-      {env?.configured ? (
+      {env?.configured && envFallbackActive ? (
         <div className={`${styles.alert} ${styles.alertWarn}`} data-testid="provider-env-warning">
-          环境变量供应商已启用（{env.modelName ?? "默认模型"}）；自定义供应商的配置会被保留但当前被忽略。
+          当前没有可用的数据库供应商，使用环境变量供应商兜底（{env.modelName ?? "默认模型"}）。配置并启用下方供应商后将自动切换。
         </div>
+      ) : env?.configured && dbActive ? (
+        <p className={styles.envNote} data-testid="provider-env-note">
+          环境变量供应商已配置（{env.modelName ?? "默认模型"}）；当前优先使用数据库供应商。
+        </p>
       ) : env?.note ? (
         <p className={styles.envNote}>{env.note}</p>
       ) : null}
@@ -975,16 +1542,22 @@ export function AdminChatModelsPanel({
         <div className={styles.providerGrid}>
           {env?.configured ? (
             <article
-              className={`${styles.providerCard} ${styles.providerCardReady}`}
+              className={`${styles.providerCard} ${
+                envFallbackActive ? styles.providerCardReady : ""
+              }`}
               data-testid="provider-env-card"
             >
               <div className={styles.providerCardHead}>
                 <span className={`${styles.providerLogo} ${styles.icon0}`}>环</span>
                 <div className={styles.providerTitle}>
                   <b>环境变量</b>
-                  <span>OpenAI 兼容 · 环境变量优先</span>
+                  <span>OpenAI 兼容 · 兜底供应商</span>
                 </div>
-                <span className={`${styles.badge} ${styles.badgeGreen}`}>可用</span>
+                <span className={`${styles.badge} ${
+                  envFallbackActive ? styles.badgeGreen : styles.badgeNeutral
+                }`}>
+                  {envFallbackActive ? "当前使用" : "备用"}
+                </span>
               </div>
               <dl className={styles.providerInfoList}>
                 <div><dt>Base URL</dt><dd title={env.baseUrl ?? ""}>{env.baseUrl || "未设置"}</dd></div>
@@ -994,7 +1567,9 @@ export function AdminChatModelsPanel({
               <div className={styles.providerCardFoot}>
                 <span className={styles.kindPill}>openai</span>
                 <span className={styles.spacer} />
-                <span className={styles.envReadonly}>环境变量优先</span>
+                <span className={styles.envReadonly}>
+                  {envFallbackActive ? "环境变量兜底生效" : "数据库供应商优先"}
+                </span>
               </div>
             </article>
           ) : null}
@@ -1113,7 +1688,7 @@ export function AdminChatModelsPanel({
                     >
                       <Switch
                         checked={row.enabled}
-                        label={`启用 ${row.name}`}
+                        label={`激活 ${row.name}`}
                         testId="provider-toggle"
                         onChange={(next) => toggleProvider(row, next)}
                       />
@@ -1159,160 +1734,90 @@ export function AdminChatModelsPanel({
       <Drawer
         open={modelEditing !== null}
         onOpenChange={(open) => { if (!open) setModelEditing(null); }}
-        title="模型配置"
+        title="配置模型"
         description={modelEditing
           ? `${modelEditing.provider.name} · ${modelEditing.model.name}`
           : undefined}
-        width={520}
-        footer={(
-          <div className={styles.drawerFooter}>
-            <Button
-              variant="outline"
-              data-testid="model-config-probe"
-              loading={probingModel === (modelEditing
-                ? `${modelEditing.provider.providerId}:${modelEditing.model.modelId}`
-                : "")}
-              onClick={() => {
-                if (!modelEditing) return;
-                probePoolModel({
-                  modelId: modelEditing.model.modelId,
-                  name: modelEditing.model.name,
-                  providerId: modelEditing.provider.providerId,
-                  caps: modelEditing.model.caps,
-                });
-              }}
-            >
-              测试模型
-            </Button>
-            <Button variant="secondary" onClick={() => setModelEditing(null)}>取消</Button>
-            <Button
-              data-testid="model-config-save"
-              loading={updateModel.isPending}
-              onClick={saveModel}
-            >
-              保存
-            </Button>
-          </div>
-        )}
+        width={560}
       >
         {modelEditing ? (
-          <div className={styles.providerDrawerForm}>
-            <div className={styles.modelTagPreview}>
-              <span className={styles.previewLabel}>标签预览</span>
-              <div className={styles.poolTags}>
-                {modelTags({
-                  supports_reasoning:
-                    modelForm.supports_reasoning || (
-                      modelForm.reasoning_effort !== "off"
-                      && modelForm.reasoning_effort !== "auto"
-                    ),
-                  supports_vision: modelForm.supports_vision,
-                  max_input_tokens: modelForm.max_input_tokens,
-                  reasoning_effort: modelForm.reasoning_effort,
-                }).map((tag) => (
-                  <span
-                    key={tag.key}
-                    className={`${styles.tag} ${styles[`tag_${tag.tone}`]}`}
-                  >
-                    {tag.label}
-                  </span>
-                ))}
-              </div>
-            </div>
-            <div className={styles.modelSwitchRow}>
+          <div className={`${styles.providerDrawerForm} ${styles.modelConfigPanel}`}>
+            <label className={styles.field}>
+              <span>模型 ID <em className={styles.requiredMark}>*</em></span>
+              <input
+                className={styles.mono}
+                value={modelEditing.model.name}
+                readOnly
+                disabled
+              />
+            </label>
+            <label className={styles.field}>
+              <span>模型名称</span>
+              <input
+                data-testid="model-config-display-name"
+                value={modelForm.displayName}
+                placeholder={modelEditing.model.name}
+                onChange={(event) => setModelForm({
+                  ...modelForm,
+                  displayName: event.target.value,
+                })}
+              />
+            </label>
+            <label className={styles.field}>
+              <span>OpenAI API 模式</span>
+              <select value="chat_completions" onChange={() => undefined}>
+                <option value="chat_completions">
+                  Chat Completions (/v1/chat/completions)
+                </option>
+              </select>
+              <p className={styles.hint}>
+                请选择该模型提供商支持的生成端点；当前版本支持 Chat Completions。
+              </p>
+            </label>
+            <div className={`${styles.modelSwitchRow} ${styles.activationRow}`}>
               <Switch
                 checked={modelForm.enabled}
-                label="启用模型"
+                label="激活模型"
                 testId="model-config-enabled"
                 onChange={(next) => setModelForm({ ...modelForm, enabled: next })}
               />
               <div>
-                <b>启用模型</b>
-                <p className={styles.hint}>停用后模型会从可用模型池与对话模型选择中隐藏。</p>
+                <b>激活模型</b>
+                <p className={styles.hint}>未激活的模型不会出现在对话模型选择中。</p>
               </div>
             </div>
-            <div className={styles.field}>
-              <span>能力标签</span>
-              <div className={styles.capOptions}>
-                <label className={`${styles.capOption} ${
-                  modelForm.supports_reasoning ? styles.capOptionOn : ""
-                }`}>
-                  <input
-                    type="checkbox"
-                    data-testid="model-cap-reasoning"
-                    checked={modelForm.supports_reasoning}
-                    onChange={(event) => setModelForm({
-                      ...modelForm,
-                      supports_reasoning: event.target.checked,
-                    })}
-                  />
-                  <span><b>推理</b><small>支持推理 / 思考输出</small></span>
-                </label>
-                <label className={`${styles.capOption} ${styles.capOptionOn} ${styles.capOptionLocked}`}>
-                  <input type="checkbox" checked readOnly disabled />
-                  <span><b>文本</b><small>对话文本模型固定支持</small></span>
-                </label>
-                <label className={`${styles.capOption} ${
-                  modelForm.supports_vision ? styles.capOptionOn : ""
-                }`}>
-                  <input
-                    type="checkbox"
-                    data-testid="model-cap-vision"
-                    checked={modelForm.supports_vision}
-                    onChange={(event) => setModelForm({
-                      ...modelForm,
-                      supports_vision: event.target.checked,
-                    })}
-                  />
-                  <span><b>图像</b><small>支持图片输入</small></span>
-                </label>
-              </div>
-            </div>
-            <label className={styles.field}>
-              <span>上下文窗口（tokens）</span>
-              <input
-                type="number"
-                min={256}
-                max={10000000}
-                step={1024}
-                data-testid="model-config-context"
-                value={modelForm.max_input_tokens}
-                onChange={(event) => setModelForm({
-                  ...modelForm,
-                  max_input_tokens: Number(event.target.value),
+            <ModelCapabilityFields
+              value={modelForm}
+              onChange={setModelForm}
+              prefix="model-config"
+            />
+            <div className={styles.modelFormActions}>
+              <Button
+                variant="outline"
+                data-testid="model-config-probe"
+                loading={probingModel === `${modelEditing.provider.providerId}:${modelEditing.model.modelId}`}
+                onClick={() => probePoolModel({
+                  modelId: modelEditing.model.modelId,
+                  name: modelEditing.model.name,
+                  providerId: modelEditing.provider.providerId,
+                  displayName: modelEditing.model.displayName,
+                  caps: modelEditing.model.caps,
+                  enabled: modelEditing.model.enabled,
+                  isDefault: modelEditing.model.isDefault,
                 })}
-              />
-              <p className={styles.hint}>
-                模型池会显示为「上下文 {formatContextTokens(modelForm.max_input_tokens) || "—"}」。
-              </p>
-            </label>
-            <label className={styles.field}>
-              <span>思考维度</span>
-              <select
-                data-testid="model-config-effort"
-                value={modelForm.reasoning_effort}
-                onChange={(event) => {
-                  const effort = event.target.value as EffortValue;
-                  setModelForm({
-                    ...modelForm,
-                    reasoning_effort: effort,
-                    supports_reasoning: effort === "low" || effort === "medium"
-                      || effort === "high"
-                      ? true
-                      : modelForm.supports_reasoning,
-                  });
-                }}
               >
-                {EFFORT_OPTIONS.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
-              <p className={styles.hint}>
-                自动模式不额外发送 reasoning_effort；低 / 中 / 高会在启用推理时随请求发送。
-              </p>
-            </label>
+                <Icon path={icons.spark} size={13} />
+                测试连接
+              </Button>
+              <Button variant="secondary" onClick={() => setModelEditing(null)}>取消</Button>
+              <Button
+                data-testid="model-config-save"
+                loading={updateModel.isPending}
+                onClick={saveModel}
+              >
+                保存修改
+              </Button>
+            </div>
           </div>
         ) : null}
       </Drawer>
@@ -1394,7 +1899,8 @@ export function AdminChatModelsPanel({
                 className={styles.secretToggle}
                 aria-label={showKey ? "隐藏 API Key" : "显示 API Key"}
                 title={showKey ? "隐藏 API Key" : "显示 API Key"}
-                onClick={() => setShowKey((visible) => !visible)}
+                disabled={revealKey.isPending}
+                onClick={() => void toggleProviderKeyVisibility()}
               >
                 <Icon path={showKey ? icons.eyeOff : icons.eye} size={15} />
               </button>
@@ -1419,7 +1925,7 @@ export function AdminChatModelsPanel({
             </p>
           </div>
           <label className={styles.field}>
-            <span>默认模型</span>
+            <span>测试连接默认模型</span>
             <select
               data-testid="provider-default-model"
               value={form.defaultModel}
@@ -1428,13 +1934,13 @@ export function AdminChatModelsPanel({
                 defaultModel: event.target.value,
               })}
             >
-              <option value="">留空（使用第一个已启用的模型）</option>
+              <option value="">留空（使用第一个已激活的模型）</option>
               {form.models.map((name) => (
                 <option key={name} value={name}>{name}</option>
               ))}
             </select>
             <p className={styles.hint}>
-              测试连接时使用此模型；留空则使用第一个已启用的模型。
+              仅用于测试连接；留空则使用第一个已激活的模型。对话使用的默认模型在可用模型池的星标中设置。
             </p>
           </label>
           <label className={styles.field}>
@@ -1492,6 +1998,28 @@ export function AdminChatModelsPanel({
                 onChange={(event) => setModelSearch(event.target.value)}
               />
             </div>
+            {currentEditing ? (
+              <div className={styles.providerModelBulk}>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  data-testid="provider-models-activate-all"
+                  loading={updateModels.isPending}
+                  onClick={() => setDrawerModelsEnabled(true)}
+                >
+                  全部激活
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  data-testid="provider-models-deactivate-all"
+                  loading={updateModels.isPending}
+                  onClick={() => setDrawerModelsEnabled(false)}
+                >
+                  全部停用
+                </Button>
+              </div>
+            ) : null}
             {form.models.length === 0 ? (
               <div className={styles.providerModelsEmpty}>
                 暂无模型，点击下方「添加模型」或「获取模型列表」。
@@ -1511,9 +2039,11 @@ export function AdminChatModelsPanel({
                     >
                       <div className={styles.providerModelMain}>
                         <Switch
-                          checked={row ? row.enabled : true}
+                          checked={row
+                            ? row.enabled
+                            : !disabledDraftModels.has(name)}
                           disabled={!row || updateModel.isPending}
-                          label={`启用模型 ${name}`}
+                          label={`激活模型 ${name}`}
                           testId={`provider-model-toggle-${name}`}
                           onChange={(next) => {
                             if (row) toggleDrawerModel(row, next);
@@ -1573,84 +2103,23 @@ export function AdminChatModelsPanel({
                           className={styles.inlineModelEditor}
                           data-testid="provider-model-inline-editor"
                         >
-                          <div className={styles.field}>
-                            <span>能力标签</span>
-                            <div className={styles.capOptions}>
-                              <label className={`${styles.capOption} ${
-                                inlineModelForm.supports_reasoning ? styles.capOptionOn : ""
-                              }`}>
-                                <input
-                                  type="checkbox"
-                                  data-testid="provider-inline-reasoning"
-                                  checked={inlineModelForm.supports_reasoning}
-                                  onChange={(event) => setInlineModelForm({
-                                    ...inlineModelForm,
-                                    supports_reasoning: event.target.checked,
-                                  })}
-                                />
-                                <span><b>推理</b><small>支持推理 / 思考</small></span>
-                              </label>
-                              <label className={`${styles.capOption} ${styles.capOptionOn} ${styles.capOptionLocked}`}>
-                                <input type="checkbox" checked readOnly disabled />
-                                <span><b>文本</b><small>固定支持</small></span>
-                              </label>
-                              <label className={`${styles.capOption} ${
-                                inlineModelForm.supports_vision ? styles.capOptionOn : ""
-                              }`}>
-                                <input
-                                  type="checkbox"
-                                  data-testid="provider-inline-vision"
-                                  checked={inlineModelForm.supports_vision}
-                                  onChange={(event) => setInlineModelForm({
-                                    ...inlineModelForm,
-                                    supports_vision: event.target.checked,
-                                  })}
-                                />
-                                <span><b>图像</b><small>支持图片输入</small></span>
-                              </label>
-                            </div>
-                          </div>
-                          <div className={styles.inlineModelGrid}>
-                            <label className={styles.field}>
-                              <span>上下文窗口（tokens）</span>
-                              <input
-                                type="number"
-                                min={256}
-                                max={10000000}
-                                step={1024}
-                                data-testid="provider-inline-context"
-                                value={inlineModelForm.max_input_tokens}
-                                onChange={(event) => setInlineModelForm({
-                                  ...inlineModelForm,
-                                  max_input_tokens: Number(event.target.value),
-                                })}
-                              />
-                            </label>
-                            <label className={styles.field}>
-                              <span>思考维度</span>
-                              <select
-                                data-testid="provider-inline-effort"
-                                value={inlineModelForm.reasoning_effort}
-                                onChange={(event) => {
-                                  const effort = event.target.value as EffortValue;
-                                  setInlineModelForm({
-                                    ...inlineModelForm,
-                                    reasoning_effort: effort,
-                                    supports_reasoning: effort === "low"
-                                      || effort === "medium" || effort === "high"
-                                      ? true
-                                      : inlineModelForm.supports_reasoning,
-                                  });
-                                }}
-                              >
-                                {EFFORT_OPTIONS.map((option) => (
-                                  <option key={option.value} value={option.value}>
-                                    {option.label}
-                                  </option>
-                                ))}
-                              </select>
-                            </label>
-                          </div>
+                          <label className={styles.field}>
+                            <span>模型名称</span>
+                            <input
+                              data-testid="provider-inline-display-name"
+                              value={inlineModelForm.displayName}
+                              placeholder={name}
+                              onChange={(event) => setInlineModelForm({
+                                ...inlineModelForm,
+                                displayName: event.target.value,
+                              })}
+                            />
+                          </label>
+                          <ModelCapabilityFields
+                            value={inlineModelForm}
+                            onChange={setInlineModelForm}
+                            prefix="provider-inline"
+                          />
                           <div className={styles.inlineModelActions}>
                             <Button
                               size="sm"

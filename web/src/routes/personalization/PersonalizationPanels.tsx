@@ -404,6 +404,8 @@ export function ToolsPanel({ agent }: PanelProps) {
 export function PluginsPanel({ agent }: PanelProps) {
   const pluginsQuery = usePlugins();
   const togglePlugin = useTogglePlugin();
+  const toolsQuery = useAgentTools(agent?.agentId ?? null);
+  const saveAgentTools = useSetAgentTools(agent?.agentId ?? "");
   const canManagePlugins = useCan("admin:write");
   const [search, setSearch] = useState("");
   const [notice, setNotice] = useState<{
@@ -415,6 +417,7 @@ export function PluginsPanel({ agent }: PanelProps) {
 
   const runtimeReady = (pluginsQuery.data?.items ?? [])
     .some((plugin) => plugin.runtimeReady);
+  const bindings = toolsQuery.data?.items ?? [];
   const needle = search.trim().toLowerCase();
   const plugins = (pluginsQuery.data?.items ?? []).filter((plugin) => {
     if (!needle) return true;
@@ -422,12 +425,52 @@ export function PluginsPanel({ agent }: PanelProps) {
       .toLowerCase().includes(needle);
   });
 
+  function instanceEnabled(plugin: { status: string }) {
+    return plugin.status === "ready" || plugin.status === "enabled";
+  }
+
+  function enabledForAgent(plugin: { status: string; runtimeReady?: boolean; tools: string[] }) {
+    if (!plugin.runtimeReady || plugin.status !== "ready" || plugin.tools.length === 0) {
+      return false;
+    }
+    return plugin.tools.every((key) =>
+      bindings.some((binding) => binding.toolKey === key && binding.enabled));
+  }
+
+  function toggleForAgent(
+    plugin: { pluginId: string; name: string; tools: string[] }, next: boolean,
+  ) {
+    const keySet = new Set(plugin.tools);
+    const seen = new Set<string>();
+    const items = bindings.map((binding) => {
+      if (!keySet.has(binding.toolKey)) {
+        return { toolKey: binding.toolKey, enabled: binding.enabled };
+      }
+      seen.add(binding.toolKey);
+      return { toolKey: binding.toolKey, enabled: next };
+    });
+    for (const key of plugin.tools) {
+      if (!seen.has(key)) items.push({ toolKey: key, enabled: next });
+    }
+    saveAgentTools.mutate(items, {
+      onSuccess: () => setNotice({
+        message: `${next ? "已为专家启用" : "已停用专家插件"}「${plugin.name}」`,
+        tone: "success",
+      }),
+      onError: (cause) => setNotice({
+        message: cause instanceof Error
+          ? `插件开关失败：${cause.message}` : "插件开关失败",
+        tone: "error",
+      }),
+    });
+  }
+
   function enableInstance(plugin: { pluginId: string; name: string }) {
     togglePlugin.mutate(
       { pluginId: plugin.pluginId, enabled: true },
       {
         onSuccess: () => setNotice({
-          message: `已登记实例插件 ${plugin.name}；运行时开放后才会执行`,
+          message: `已启用实例插件「${plugin.name}」`,
           tone: "success",
         }),
         onError: (cause) => setNotice({
@@ -462,12 +505,11 @@ export function PluginsPanel({ agent }: PanelProps) {
         ) : null}
       </div>
       <div className={toolStyles.meta}>
-        插件由实例安装；当前没有执行插件工具的运行时，因此这里只展示已登记的插件，
-        不提供“按专家启用”开关。
+        插件由实例统一安装；这里的开关只控制当前专家是否可使用该插件的工具。
       </div>
       {!runtimeReady ? (
         <div className={toolStyles.meta} data-testid="plugin-runtime-notice">
-          插件运行时尚未开放：安装与登记可用，但工具不会被执行；运行时上线后再开放按专家启用。
+          插件运行时尚未就绪：当前没有可执行插件，工具不会被执行。
         </div>
       ) : null}
       <PanelState
@@ -500,17 +542,27 @@ export function PluginsPanel({ agent }: PanelProps) {
                       <b>{plugin.name}</b>
                       <span className={toolStyles.pluginMeta}>
                         <span>v{plugin.version}</span>
-                        <StatusTag tone={plugin.status === "enabled"
+                        <StatusTag tone={instanceEnabled(plugin)
                           ? "green" : "neutral"}>
                           {plugin.runtimeReady
-                            ? "可执行"
-                            : plugin.status === "enabled" ? "已登记" : "未登记"}
+                            ? (instanceEnabled(plugin) ? "已启用" : "已停用")
+                            : instanceEnabled(plugin) ? "已登记" : "未启用"}
                         </StatusTag>
                         {plugin.signed ? <span>已签名</span> : null}
                       </span>
                     </span>
                     {plugin.runtimeReady ? (
-                      <StatusTag tone="green">可执行</StatusTag>
+                      <Switch
+                        label={`${enabledForAgent(plugin) ? "停用" : "启用"} ${plugin.name}`}
+                        testId="personalization-plugin-toggle"
+                        checked={enabledForAgent(plugin)}
+                        disabled={
+                          plugin.status !== "ready"
+                          || toolsQuery.isLoading
+                          || saveAgentTools.isPending
+                        }
+                        onChange={(next) => toggleForAgent(plugin, next)}
+                      />
                     ) : (
                       <StatusTag tone="neutral">运行时未开放</StatusTag>
                     )}
@@ -528,7 +580,7 @@ export function PluginsPanel({ agent }: PanelProps) {
                     <div className={toolStyles.pluginFoot}>
                       <code>{plugin.pluginId}</code>
                       <span className={toolStyles.spacer} />
-                      {plugin.status !== "enabled" && canManagePlugins ? (
+                      {!instanceEnabled(plugin) && canManagePlugins ? (
                         <Button
                           size="sm"
                           variant="outline"

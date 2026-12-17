@@ -129,8 +129,12 @@ def test_custom_service_create_update_settings_and_delete(client: TestClient) ->
     assert browser["builtin"] is True and browser["configured"] is True
     assert voice["settings"]["enabled"] is True
 
+    assert client.patch("/api/v1/admin/model-services/ms_decision_laya", json={
+        "enabled": True,
+    }).status_code == 200
     decision = client.put("/api/v1/admin/model-services/decision/settings", json={
         "enabled": True,
+        "defaultServiceId": "ms_decision_laya",
         "config": {"filterSkills": True, "filterTools": True, "filterMembers": False},
     })
     assert decision.status_code == 200
@@ -146,6 +150,18 @@ def test_custom_service_create_update_settings_and_delete(client: TestClient) ->
     after = client.get("/api/v1/admin/model-services/generation").json()
     assert service_id not in {row["serviceId"] for row in after["items"]}
     assert after["settings"]["defaultServiceId"] is None
+
+
+def test_decision_cannot_enable_without_configured_service(client: TestClient) -> None:
+    missing = client.put("/api/v1/admin/model-services/decision/settings", json={
+        "enabled": True,
+    })
+    assert missing.status_code == 400
+    unconfigured = client.put("/api/v1/admin/model-services/decision/settings", json={
+        "enabled": True,
+        "defaultServiceId": "ms_decision_jev",
+    })
+    assert unconfigured.status_code == 400
 
 
 def test_model_services_validate_family_and_service(client: TestClient) -> None:

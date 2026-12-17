@@ -58,42 +58,89 @@ def test_provider_crud_encrypts_key_and_probes(env: tuple[Path, TestClient]) -> 
     assert provider["defaultModel"] == "deepseek-flash"
     assert "apiKey" not in provider and "sk-secret" not in str(provider)
     provider_id = provider["providerId"]
+    revealed = client.post(f"/api/v1/admin/providers/{provider_id}/reveal-key")
+    assert revealed.status_code == 200, revealed.text
+    assert revealed.json()["apiKey"] == "sk-secret"
     assert [m["name"] for m in provider["models"]] == ["deepseek-flash", "deepseek-chat"]
 
-    # Capability defaults feed the pool tags and remain editable per model.
+    # Tags/context are not guessed from the model name; admins configure them.
     flash = provider["models"][0]
-    assert flash["caps"]["supports_reasoning"] is False
-    assert flash["caps"]["reasoning_effort"] == "auto"
-    assert flash["caps"]["max_input_tokens"] == 128_000
+    assert flash["caps"] == {}
     assert client.get("/api/v1/models").json()["items"]
+    second = provider["models"][1]
+    preferred = client.patch(
+        f"/api/v1/admin/providers/{provider_id}/models/{second['modelId']}",
+        json={"isDefault": True},
+    )
+    assert preferred.status_code == 200, preferred.text
+    assert preferred.json()["isDefault"] is True
+    models_after_default = client.get("/api/v1/models").json()
+    assert models_after_default["defaultModel"] == second["name"]
     configured_model = client.patch(
         f"/api/v1/admin/providers/{provider_id}/models/{flash['modelId']}",
         json={
             "enabled": False,
+            "displayName": "DeepSeek Flash",
             "caps": {
                 "supports_reasoning": True,
                 "supports_vision": True,
+                "supports_audio": True,
+                "allow_disable_reasoning": True,
                 "max_input_tokens": 1_000_000,
+                "max_output_tokens": 16_384,
                 "reasoning_effort": "high",
+                "reasoning_levels": ["low", "medium", "high", "max"],
+                "reasoning_protocol": "deepseek",
+                "reasoning_strength_type": "token",
             },
         },
     )
     assert configured_model.status_code == 200, configured_model.text
     caps = configured_model.json()["caps"]
     assert caps["supports_reasoning"] is True and caps["supports_vision"] is True
+    assert caps["supports_audio"] is True
+    assert caps["allow_disable_reasoning"] is True
     assert caps["max_input_tokens"] == 1_000_000
+    assert caps["max_output_tokens"] == 16_384
     assert caps["reasoning_effort"] == "high"
+    assert caps["reasoning_levels"] == ["low", "medium", "high", "max"]
+    assert caps["reasoning_protocol"] == "deepseek"
+    assert caps["reasoning_strength_type"] == "token"
+    maxed = client.patch(
+        f"/api/v1/admin/providers/{provider_id}/models/{flash['modelId']}",
+        json={"caps": {"reasoning_effort": "max"}},
+    )
+    assert maxed.status_code == 200, maxed.text
+    assert maxed.json()["caps"]["reasoning_effort"] == "max"
     assert configured_model.json()["enabled"] is False
+    assert configured_model.json()["displayName"] == "DeepSeek Flash"
     assert all(
         item["modelId"] != flash["modelId"]
         for item in client.get("/api/v1/models").json()["items"]
     )
+    assert client.patch(
+        f"/api/v1/admin/providers/{provider_id}/models/{flash['modelId']}",
+        json={"isDefault": True},
+    ).status_code == 400
     probed_model = client.post(
         f"/api/v1/admin/providers/{provider_id}/models/{flash['modelId']}/probe"
     )
     assert probed_model.status_code == 200, probed_model.text
     assert probed_model.json()["ok"] is False
     assert probed_model.json()["modelId"] == flash["modelId"]
+
+    activated = client.patch(
+        f"/api/v1/admin/providers/{provider_id}/models",
+        json={"enabled": False},
+    )
+    assert activated.status_code == 200, activated.text
+    assert all(item["enabled"] is False for item in activated.json()["items"])
+    assert client.get("/api/v1/models").json()["items"] == []
+    assert client.patch(
+        f"/api/v1/admin/providers/{provider_id}/models",
+        json={"enabled": True},
+    ).json()["items"][0]["enabled"] is True
+    assert client.get("/api/v1/models").json()["items"]
 
     disabled = client.patch(f"/api/v1/admin/providers/{provider_id}", json={"enabled": False})
     assert disabled.status_code == 200, disabled.text
@@ -121,11 +168,18 @@ def test_provider_crud_encrypts_key_and_probes(env: tuple[Path, TestClient]) -> 
 
     updated = client.patch(f"/api/v1/admin/providers/{provider_id}", json={
         "name": "本地兼容 v2",
-        "models": ["deepseek-flash"],
+        "models": ["deepseek-flash", "deepseek-new"],
+        "disabledModels": ["deepseek-new"],
     })
     assert updated.status_code == 200, updated.text
     assert updated.json()["name"] == "本地兼容 v2"
-    assert [m["name"] for m in updated.json()["models"]] == ["deepseek-flash"]
+    assert [m["name"] for m in updated.json()["models"]] == [
+        "deepseek-flash", "deepseek-new",
+    ]
+    new_model = next(
+        m for m in updated.json()["models"] if m["name"] == "deepseek-new"
+    )
+    assert new_model["enabled"] is False
     assert updated.json()["defaultModel"] == "deepseek-flash"
     assert client.post("/api/v1/admin/providers/probe", json={
         "providerId": provider_id,
@@ -149,6 +203,9 @@ def test_provider_crud_encrypts_key_and_probes(env: tuple[Path, TestClient]) -> 
     assert revoked.status_code == 200, revoked.text
     assert revoked.json()["configured"] is False
     assert revoked.json()["status"] == "unconfigured"
+    assert client.post(
+        f"/api/v1/admin/providers/{provider_id}/reveal-key"
+    ).json()["apiKey"] == ""
 
     assert client.delete(
         f"/api/v1/admin/providers/{provider_id}"

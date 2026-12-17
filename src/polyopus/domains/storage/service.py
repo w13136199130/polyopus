@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
 import secrets
+import shutil
 import sqlite3
 import time
 from pathlib import Path
@@ -370,6 +372,202 @@ def create_backend(
     return get_backend(conn, tenant_id=tenant_id, backend_id=backend_id)
 
 
+def _location_changed(kind: str, old: dict[str, Any], new: dict[str, Any]) -> bool:
+    if kind == "local":
+        old_root = Path(str(old.get("rootDir") or "")).expanduser().resolve()
+        new_root = Path(str(new.get("rootDir") or "")).expanduser().resolve()
+        return os.path.normcase(str(old_root)) != os.path.normcase(str(new_root))
+    if kind == "s3":
+        return (
+            str(old.get("bucket") or "") != str(new.get("bucket") or "")
+            or _clean_prefix(old.get("prefix")) != _clean_prefix(new.get("prefix"))
+        )
+    return False
+
+
+def _copy_local_tree(source: Path, target: Path) -> dict[str, int]:
+    """Copy a local workspace tree without overwriting or deleting source data."""
+    source = source.expanduser().resolve()
+    target = target.expanduser().resolve()
+    same = os.path.normcase(str(source)) == os.path.normcase(str(target))
+    if same or not source.is_dir():
+        return {"copiedFiles": 0, "copiedBytes": 0}
+    if target.is_relative_to(source) or source.is_relative_to(target):
+        raise AppError(
+            "VALIDATION_FAILED",
+            details={"field": "rootDir", "reason": "nested_root"},
+        )
+    # Preflight: never partially copy before discovering a conflict.
+    for current, dirs, names in os.walk(source, followlinks=False):
+        root = Path(current)
+        rel_dir = root.relative_to(source)
+        dest_dir = target / rel_dir
+        if dest_dir.exists() and not dest_dir.is_dir():
+            raise AppError("CONFLICT", details={
+                "field": "rootDir", "reason": "migration_conflict",
+                "path": rel_dir.as_posix() or ".",
+            })
+        dirs[:] = [name for name in dirs if not (root / name).is_symlink()]
+        for name in dirs:
+            dest = dest_dir / name
+            if dest.exists() and not dest.is_dir():
+                raise AppError("CONFLICT", details={
+                    "field": "rootDir", "reason": "migration_conflict",
+                    "path": (rel_dir / name).as_posix(),
+                })
+        for name in names:
+            src = root / name
+            if src.is_symlink():
+                continue
+            if (dest_dir / name).exists():
+                raise AppError("CONFLICT", details={
+                    "field": "rootDir", "reason": "migration_conflict",
+                    "path": (rel_dir / name).as_posix(),
+                })
+    copied_files = 0
+    copied_bytes = 0
+    created: list[Path] = []
+    try:
+        target.mkdir(parents=True, exist_ok=True)
+        for current, dirs, names in os.walk(source, followlinks=False):
+            root = Path(current)
+            rel_dir = root.relative_to(source)
+            dest_dir = target / rel_dir
+            dest_dir.mkdir(parents=True, exist_ok=True)
+            dirs[:] = [name for name in dirs if not (root / name).is_symlink()]
+            for name in names:
+                src = root / name
+                if src.is_symlink():
+                    continue
+                dest = dest_dir / name
+                shutil.copy2(src, dest)
+                created.append(dest)
+                copied_files += 1
+                copied_bytes += src.stat().st_size
+    except OSError as exc:
+        for path in reversed(created):
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass
+        raise AppError(
+            "STORAGE_IO_FAILED",
+            details={"reason": "migration_failed", "message": str(exc)[:300]},
+        ) from exc
+    return {"copiedFiles": copied_files, "copiedBytes": copied_bytes}
+
+
+def _s3_list_items(client: Any, *, bucket: str, prefix: str) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    try:
+        paginator = client.get_paginator("list_objects_v2")
+        for page in paginator.paginate(Bucket=bucket, Prefix=prefix):
+            for item in page.get("Contents") or []:
+                if isinstance(item, dict) and item.get("Key"):
+                    out.append(item)
+                    if len(out) > 20_000:
+                        raise AppError(
+                            "STORAGE_IO_FAILED",
+                            details={"reason": "too_many_keys"},
+                        )
+    except AppError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise AppError(
+            "STORAGE_IO_FAILED",
+            details={"reason": "migration_list_failed", "message": str(exc)[:300]},
+        ) from exc
+    return out
+
+
+def _migrate_backend_data(
+    row: sqlite3.Row,
+    *,
+    kind: str,
+    old: dict[str, Any],
+    new: dict[str, Any],
+    old_secret: str,
+    new_secret: str,
+) -> dict[str, Any]:
+    if kind == "local":
+        source = Path(str(old.get("rootDir") or ""))
+        target = Path(str(new.get("rootDir") or ""))
+        stats = _copy_local_tree(source, target)
+        return {
+            "from": str(source),
+            "to": str(target),
+            **stats,
+        }
+    if kind == "s3":
+        from polyopus.domains.storage import objects
+
+        old_bucket = str(old.get("bucket") or "")
+        new_bucket = str(new.get("bucket") or "")
+        old_prefix = _clean_prefix(old.get("prefix"))
+        new_prefix = _clean_prefix(new.get("prefix"))
+        old_client = objects.build_client(old, old_secret)
+        new_client = objects.build_client(new, new_secret)
+        old_scan = f"{old_prefix}/" if old_prefix else ""
+        new_scan = f"{new_prefix}/" if new_prefix else ""
+        old_items = _s3_list_items(
+            old_client, bucket=old_bucket, prefix=old_scan,
+        )
+        existing = _s3_list_items(
+            new_client, bucket=new_bucket, prefix=new_scan,
+        )
+        if existing:
+            raise AppError("CONFLICT", details={
+                "field": "config", "reason": "migration_conflict",
+                "path": f"s3://{new_bucket}/{new_prefix}",
+            })
+        copied = 0
+        copied_bytes = 0
+        copied_keys: list[str] = []
+        try:
+            for item in old_items:
+                key = str(item.get("Key") or "")
+                if not key or key.endswith("/"):
+                    continue
+                if old_prefix:
+                    if not key.startswith(old_scan):
+                        continue
+                    rel = key[len(old_scan):]
+                else:
+                    rel = key
+                if not rel:
+                    continue
+                new_key = f"{new_prefix}/{rel}" if new_prefix else rel
+                body = old_client.get_object(
+                    Bucket=old_bucket, Key=key,
+                )["Body"].read()
+                new_client.put_object(
+                    Bucket=new_bucket, Key=new_key, Body=body,
+                )
+                copied_keys.append(new_key)
+                copied += 1
+                copied_bytes += len(body)
+        except Exception as exc:  # noqa: BLE001
+            try:
+                if copied_keys:
+                    new_client.delete_objects(
+                        Bucket=new_bucket,
+                        Delete={"Objects": [{"Key": key} for key in copied_keys]},
+                    )
+            except Exception:  # noqa: BLE001 - best effort cleanup
+                pass
+            raise AppError(
+                "STORAGE_IO_FAILED",
+                details={"reason": "migration_failed", "message": str(exc)[:300]},
+            ) from exc
+        return {
+            "from": f"s3://{old_bucket}/{old_prefix}",
+            "to": f"s3://{new_bucket}/{new_prefix}",
+            "copiedFiles": copied,
+            "copiedBytes": copied_bytes,
+        }
+    return {"copiedFiles": 0, "copiedBytes": 0}
+
+
 def update_backend(
     conn: sqlite3.Connection, *,
     tenant_id: str,
@@ -380,6 +578,7 @@ def update_backend(
     secret_access_key: str | None,
     status: str | None,
     secret_key: str,
+    migrate_data: bool = False,
 ) -> dict[str, Any]:
     row = get_row(conn, tenant_id=tenant_id, backend_id=backend_id)
     if bool(row["is_default"]):
@@ -409,10 +608,12 @@ def update_backend(
         if secret_access_key is not None and secret_access_key.strip()
         else ""
     )
+    migration: dict[str, Any] | None = None
     if config is not None or new_secret:
         merged = {**current, **(config or {})}
         clean = _clean_config(current_kind, merged)
-        probe_secret = new_secret or secret_of(row, secret_key)
+        old_secret = secret_of(row, secret_key)
+        probe_secret = new_secret or old_secret
         probe_ok, _latency, message = probe_config(
             kind=current_kind, config=clean, secret_access_key=probe_secret,
         )
@@ -420,6 +621,11 @@ def update_backend(
             raise AppError(
                 "STORAGE_PROBE_FAILED",
                 details={"reason": "probe_failed", "message": message},
+            )
+        if migrate_data and _location_changed(current_kind, current, clean):
+            migration = _migrate_backend_data(
+                row, kind=current_kind, old=current, new=clean,
+                old_secret=old_secret, new_secret=probe_secret,
             )
         clean["lastProbeAt"] = _now()
         clean.pop("lastError", None)
@@ -444,7 +650,10 @@ def update_backend(
         raise AppError(
             "STORAGE_BACKEND_NAME_TAKEN", details={"name": name},
         ) from exc
-    return get_backend(conn, tenant_id=tenant_id, backend_id=backend_id)
+    result = get_backend(conn, tenant_id=tenant_id, backend_id=backend_id)
+    if migration is not None:
+        result["migration"] = migration
+    return result
 
 
 def delete_backend(

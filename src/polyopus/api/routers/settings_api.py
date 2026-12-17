@@ -5,7 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, Request
 
 from polyopus import __version__
-from polyopus.api.deps import require_permission
+from polyopus.api.deps import get_db, require_permission
 from polyopus.domains.identity.service import User
 
 router = APIRouter(prefix="/admin/settings", tags=["admin"])
@@ -15,14 +15,30 @@ router = APIRouter(prefix="/admin/settings", tags=["admin"])
 def get_settings(
     request: Request,
     user: User = Depends(require_permission("settings:read")),
+    conn: object = Depends(get_db),
 ) -> dict[str, object]:
     settings = request.app.state.settings
     admin = "*" in user.permissions
+    row = conn.execute(  # type: ignore[attr-defined]
+        """
+        SELECT m.name, p.api_key_enc
+        FROM models m JOIN providers p ON p.provider_id = m.provider_id
+        WHERE m.enabled = 1 AND p.enabled = 1 AND p.status != 'error'
+          AND p.tenant_id = ?
+        ORDER BY m.is_default DESC, m.id LIMIT 1
+        """,
+        (user.tenant_id,),
+    ).fetchone()
+    model_name = settings.model_name or None
+    model_configured = bool(settings.model_base_url and settings.model_api_key)
+    if row is not None:
+        model_name = str(row["name"])
+        model_configured = True
     payload: dict[str, object] = {
         "environment": settings.env,
         "version": __version__,
-        "modelName": settings.model_name or None,
-        "modelConfigured": bool(settings.model_base_url and settings.model_api_key),
+        "modelName": model_name,
+        "modelConfigured": model_configured,
         "readOnly": True,
     }
     if admin:

@@ -652,6 +652,7 @@ def _child_gate(
     cfg: EngineConfig,
     internal: str,
     args: dict[str, object],
+    workspace: Path | None = None,
 ) -> Decision:
     from polyopus.domains.policy import service as policy_service
     from polyopus.domains.tools import service as tools_svc
@@ -672,9 +673,13 @@ def _child_gate(
         auto_max = "high"
     engine = PolicyEngine(
         rules, auto_approve=auto_tools, auto_approve_max_risk=auto_max,
+        **_security_options(conn, tenant_id),
     )
     spec = POLICY_SPECS[internal]
-    decision = engine.evaluate(spec, args)
+    decision = _security_decision(
+        conn, tenant_id, engine.evaluate(spec, args),
+        internal=internal, args=args, workspace=workspace,
+    )
     if (
         decision.effect != "deny"
         and spec.required_scope
@@ -720,15 +725,20 @@ def _execute_child_tool(
             "source": "subagent",
             "risk": risk,
             "args_digest": str(len(arguments_json)),
-            "args_preview": arguments_json[:200],
+            "args_preview": _redact_args_preview(
+                conn, state.tenant_id, arguments_json,
+            ),
         },
         tenant_id=state.tenant_id,
         turn_id=state.parent_turn_id, run_id=state.parent_run_id,
     )
     try:
-        if workspace is None:
+        if workspace is None and internal != "web.search":
             raise ToolError("TOOL_WORKSPACE", "工作区未配置，无法执行内置工具")
-        result = dispatch(internal, workspace, arguments_json)
+        result = dispatch(
+            internal, workspace or Path("."), arguments_json,
+            conn=conn, tenant_id=state.tenant_id,
+        )
         output = result.output
         if internal == "fs.write":
             rel_path = str(output.get("path") or "")
@@ -745,6 +755,15 @@ def _execute_child_tool(
                     conn, settings=load_settings(), tenant_id=state.tenant_id,
                     thread_id=state.thread_id, rel=rel_path,
                 )
+        from polyopus.domains.security import service as security_service
+
+        output, redaction_mode = security_service.redact_tool_output(
+            conn, state.tenant_id, output,
+        )
+        if redaction_mode == "block":
+            raise ToolError(
+                "SENSITIVE_BLOCKED", "工具输出包含疑似 API Key，已阻断",
+            )
         output_json = json.dumps(output, ensure_ascii=False)
         store.append(
             state.thread_id,
@@ -880,7 +899,7 @@ async def _process_child_pending(
                     conn, tenant_id=state.tenant_id,
                     parent_agent_id=parent_agent_id, session=session,
                     ticket_id=state.ticket_id, cfg=cfg,
-                    internal=internal, args=args,
+                    internal=internal, args=args, workspace=workspace,
                 )
                 if verdict.effect == "deny":
                     output_json = _deny_child_tool(
@@ -908,7 +927,7 @@ async def _process_child_pending(
                 conn, tenant_id=state.tenant_id,
                 parent_agent_id=parent_agent_id, session=session,
                 ticket_id=state.ticket_id, cfg=cfg,
-                internal=internal, args=args,
+                internal=internal, args=args, workspace=workspace,
             )
             if verdict.effect == "ask":
                 state.pending = {"calls": calls, "index": index}
@@ -1442,7 +1461,9 @@ def _execute_call(
             "source": source,
             "risk": risk,
             "args_digest": str(len(arguments_json)),
-            "args_preview": arguments_json[:200],
+            "args_preview": _redact_args_preview(
+                conn, tenant_id, arguments_json,
+            ),
         },
         tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
     )
@@ -1471,9 +1492,12 @@ def _execute_call(
                 secret_key=str(load_settings().secret_key),
             )
         else:
-            if workspace is None:
+            if workspace is None and internal != "web.search":
                 raise ToolError("TOOL_WORKSPACE", "工作区未配置，无法执行内置工具")
-            result = dispatch(internal, workspace, arguments_json)
+            result = dispatch(
+                internal, workspace or Path("."), arguments_json,
+                conn=conn, tenant_id=tenant_id,
+            )
             output = result.output
             if internal == "fs.write":
                 rel_path = str(output.get("path") or "")
@@ -1490,6 +1514,15 @@ def _execute_call(
                         conn, settings=load_settings(), tenant_id=tenant_id,
                         thread_id=thread_id, rel=rel_path,
                     )
+        from polyopus.domains.security import service as security_service
+
+        output, redaction_mode = security_service.redact_tool_output(
+            conn, tenant_id, output,
+        )
+        if redaction_mode == "block":
+            raise ToolError(
+                "SENSITIVE_BLOCKED", "工具输出包含疑似 API Key，已阻断",
+            )
         output_json = json.dumps(output, ensure_ascii=False)
         store.append(
             thread_id,
@@ -1599,6 +1632,129 @@ def _args_of(arguments_json: str) -> dict[str, object]:
     except json.JSONDecodeError:
         return {}
     return parsed if isinstance(parsed, dict) else {}
+
+
+def _decision_filter_runtime(
+    conn: sqlite3.Connection,
+    *,
+    tenant_id: str,
+    thread_id: str,
+    query: str,
+    agent_ctx: object,
+    runtime_tools: dict[str, _RuntimeTool],
+) -> tuple[object, dict[str, _RuntimeTool]]:
+    """Apply the configured decision model to tools, skills and members.
+
+    Fail-open: any routing error keeps the unfiltered capabilities so a broken
+    decision service never blocks a chat turn. Built-in tools are retained.
+    """
+    try:
+        from polyopus.domains.models import runtime as model_runtime
+
+        settings = model_runtime.decision_filter_settings(conn, tenant_id)
+        if settings is None:
+            return agent_ctx, runtime_tools
+        tool_candidates: list[dict[str, str]] = []
+        for key, tool in runtime_tools.items():
+            if key == SUBAGENT_TOOL:
+                continue
+            if tool.connector is None and tool.plugin is None:
+                continue
+            tool_candidates.append({
+                "id": key, "name": key,
+                "description": tool.gateway.description[:400],
+            })
+        sub_tool = runtime_tools.get(SUBAGENT_TOOL)
+        member_entries: list[tuple[str, str]] = []
+        member_lines: list[str] = []
+        prefix_lines: list[str] = []
+        if sub_tool is not None:
+            desc = sub_tool.gateway.description
+            for line in desc.splitlines():
+                if line.startswith("- ") and "（" in line and "）：" in line:
+                    head, rest = line[2:].split("）：", 1)
+                    if "（" in head:
+                        name, sub_id = head.rsplit("（", 1)
+                        member_entries.append((sub_id, name))
+                        member_lines.append(line)
+                        continue
+                prefix_lines.append(line)
+        member_candidates = [
+            {"id": sub_id, "name": name, "description": ""}
+            for sub_id, name in member_entries
+        ]
+        skill_slugs = tuple(
+            str(item) for item in getattr(agent_ctx, "skills", ()) or ()
+        )
+        skill_candidates = [
+            {"id": slug, "name": slug, "description": ""}
+            for slug in skill_slugs
+        ]
+        kept = model_runtime.filter_decision_candidates(
+            conn, tenant_id, query=query,
+            tools=tool_candidates,
+            skills=skill_candidates,
+            members=member_candidates,
+        )
+        if kept is None:
+            return agent_ctx, runtime_tools
+        filtered: dict[str, _RuntimeTool] = {}
+        for key, tool in runtime_tools.items():
+            if key == SUBAGENT_TOOL:
+                continue
+            if (
+                settings["filterTools"]
+                and (tool.connector is not None or tool.plugin is not None)
+                and key not in kept["tools"]
+            ):
+                continue
+            filtered[key] = tool
+        if sub_tool is not None:
+            if not settings["filterMembers"] or not member_entries:
+                filtered[SUBAGENT_TOOL] = sub_tool
+            else:
+                selected_ids = {
+                    sub_id for sub_id, _ in member_entries
+                    if sub_id in kept["members"]
+                }
+                if selected_ids:
+                    selected_lines = [
+                        line for line in member_lines
+                        if any(f"（{sub_id}）" in line for sub_id in selected_ids)
+                    ]
+                    new_desc = "\n".join([*prefix_lines, *selected_lines])
+                    schema = sub_tool.gateway.parameters_json_schema
+                    props = dict(schema.get("properties") or {})
+                    agent_prop = dict(props.get("agent_id") or {})
+                    agent_prop["enum"] = [
+                        sub_id for sub_id, _ in member_entries
+                        if sub_id in selected_ids
+                    ]
+                    props["agent_id"] = agent_prop
+                    new_schema = {**schema, "properties": props}
+                    new_spec = replace(
+                        sub_tool.gateway,
+                        description=new_desc,
+                        parameters_json_schema=new_schema,
+                    )
+                    filtered[SUBAGENT_TOOL] = _RuntimeTool(
+                        SUBAGENT_TOOL, new_spec, sub_tool.policy,
+                    )
+        new_ctx = agent_ctx
+        if settings["filterSkills"] and skill_candidates:
+            kept_skills = {slug for slug in skill_slugs if slug in kept["skills"]}
+            if kept_skills != set(skill_slugs):
+                from polyopus.config import load_settings
+                from polyopus.domains.conversations import context as context_svc
+
+                new_ctx = context_svc.agent_context(
+                    conn, tenant_id=tenant_id, thread_id=thread_id,
+                    workspace_root=load_settings().workspace_dir,
+                    allowed_skills=kept_skills,
+                )
+        return new_ctx, filtered
+    except Exception:  # noqa: BLE001 - routing is an optimization, fail open
+        return agent_ctx, runtime_tools
 
 
 async def run_turn(
@@ -1733,6 +1889,43 @@ async def run_turn(
 
     user_content = _user_content(conn, turn_id)
     agent_id = _agent_of(conn, thread_id)
+
+    from polyopus.domains.tools import service as tools_svc
+
+    agent_row = conn.execute(
+        "SELECT agent_id FROM threads WHERE thread_id = ?", (thread_id,)
+    ).fetchone()
+    quota_agent = str(agent_row[0]) if agent_row is not None and agent_row[0] else None
+    runtime_tools = {} if mode != "act" else _runtime_tools(
+        conn, tenant_id=tenant_id,
+        workspace=cfg.workspace, agent_id=quota_agent, session=session,
+        allowed_tools=snapshot.tools,
+        allowed_subagents=snapshot.subagents,
+        subagent_specs=snapshot.subagent_specs,
+    )
+    decision_ctx, runtime_tools = _decision_filter_runtime(
+        conn, tenant_id=tenant_id, thread_id=thread_id,
+        query=user_content, agent_ctx=agent_ctx, runtime_tools=runtime_tools,
+    )
+    if decision_ctx is not None:
+        agent_ctx = cast("context_svc.AgentContext", decision_ctx)
+    if mode == "act":
+        _shadow_capabilities(
+            conn,
+            tenant_id=tenant_id,
+            thread_id=thread_id,
+            agent_id=quota_agent,
+            session=session,
+            runtime_tools=set(runtime_tools),
+            model=model_hint,
+            skills=agent_ctx.skills,
+            workspace_root=load_settings().workspace_dir,
+        )
+    toolspecs = tuple(tool.gateway for tool in runtime_tools.values())
+    wire_to_internal = {
+        tool.gateway.name: key for key, tool in runtime_tools.items()
+    }
+
     hints = memory_svc.recall(
         conn, tenant_id, agent_id, user_content,
         owner_id=memory_svc.owner_of_thread(conn, thread_id),
@@ -1800,36 +1993,6 @@ async def run_turn(
         source = FakeModel(chunk_words=cfg.chunk_words, delay_seconds=cfg.delay_seconds)
     else:
         source = resolved.gateway
-
-    from polyopus.domains.tools import service as tools_svc
-
-    agent_row = conn.execute(
-        "SELECT agent_id FROM threads WHERE thread_id = ?", (thread_id,)
-    ).fetchone()
-    quota_agent = str(agent_row[0]) if agent_row is not None and agent_row[0] else None
-    runtime_tools = {} if mode != "act" else _runtime_tools(
-        conn, tenant_id=tenant_id,
-        workspace=cfg.workspace, agent_id=quota_agent, session=session,
-        allowed_tools=snapshot.tools,
-        allowed_subagents=snapshot.subagents,
-        subagent_specs=snapshot.subagent_specs,
-    )
-    if mode == "act":
-        _shadow_capabilities(
-            conn,
-            tenant_id=tenant_id,
-            thread_id=thread_id,
-            agent_id=quota_agent,
-            session=session,
-            runtime_tools=set(runtime_tools),
-            model=model_hint,
-            skills=agent_ctx.skills,
-            workspace_root=load_settings().workspace_dir,
-        )
-    toolspecs = tuple(tool.gateway for tool in runtime_tools.values())
-    wire_to_internal = {
-        tool.gateway.name: key for key, tool in runtime_tools.items()
-    }
     ticket_id = turn["ticket_id"]
     auto_tools, auto_max_risk = _auto_approve_of(conn, tenant_id, ticket_id)
     # "本会话允许" remembers the exact tool key in thread settings. It only
@@ -1850,6 +2013,7 @@ async def run_turn(
             _gate_rules(conn, cfg, ticket_id, tenant_id),
             auto_approve=auto_tools,
             auto_approve_max_risk=auto_max_risk,
+            **_security_options(conn, tenant_id),
         )
     )
 
@@ -1858,7 +2022,7 @@ async def run_turn(
     while True:
         reasoning_cfg = None
         if resolved.caps.supports_reasoning and resolved.caps.reasoning_effort in (
-            "low", "medium", "high",
+            "low", "medium", "high", "max",
         ):
             reasoning_cfg = gateway_types.ReasoningConfig(
                 effort=resolved.caps.reasoning_effort,
@@ -1907,7 +2071,10 @@ async def run_turn(
             if spec is None:
                 decision = Decision("deny", (), "unknown tool")
             else:
-                decision = runtime.check(spec, args)
+                decision = _security_decision(
+                    conn, tenant_id, runtime.check(spec, args),
+                    internal=internal, args=args, workspace=cfg.workspace,
+                )
                 # V05-12 scope enforcement (docs/09 §6.3): a write-class tool
                 # on a TICKET turn must be covered by the mandate's scope.
                 # Chat turns (no ticket) keep today's behaviour.
@@ -2266,10 +2433,16 @@ def resume_after_approval(
         policy = PolicyEngine(
             list(cfg.policy_rules)
             if cfg.policy_rules
-            else list(policy_service.resolve_rules(conn, tenant_id)[0])
+            else list(policy_service.resolve_rules(conn, tenant_id)[0]),
+            **_security_options(conn, tenant_id),
         )
         verdict = (
-            policy.evaluate(spec, _args_of(arguments_json)) if spec
+            _security_decision(
+                conn, tenant_id, policy.evaluate(spec, _args_of(arguments_json)),
+                internal=internal, args=_args_of(arguments_json),
+                workspace=workspace,
+            )
+            if spec
             else Decision("deny", (), "unknown tool")
         )
         if spec is None or verdict.effect == "deny":
@@ -2845,18 +3018,19 @@ def _runtime_tools(
     from polyopus.domains.tools import service as tools_svc
 
     out: dict[str, _RuntimeTool] = {}
-    if workspace is not None:
-        for key, spec in GATEWAY_SPECS.items():
-            if allowed_tools is not None:
-                if key not in allowed_tools or not _global_tool_enabled(
-                    conn, key,
-                ):
-                    continue
-            elif not tools_svc.effective_enabled(
-                conn, tenant_id=tenant_id, agent_id=agent_id, tool_key=key
+    for key, spec in GATEWAY_SPECS.items():
+        if workspace is None and key != "web.search":
+            continue
+        if allowed_tools is not None:
+            if key not in allowed_tools or not _global_tool_enabled(
+                conn, key,
             ):
                 continue
-            out[key] = _RuntimeTool(key, spec, POLICY_SPECS[key])
+        elif not tools_svc.effective_enabled(
+            conn, tenant_id=tenant_id, agent_id=agent_id, tool_key=key
+        ):
+            continue
+        out[key] = _RuntimeTool(key, spec, POLICY_SPECS[key])
     selected = session.get("connectorIds")
     try:
         bindings = tool_catalog.bindings(
@@ -3004,6 +3178,36 @@ def _auto_approve_of(
 
     cfg = intake.config_of(source)
     return cfg.auto_approve_tools, cfg.auto_approve_max_risk
+
+
+def _security_options(
+    conn: sqlite3.Connection, tenant_id: str,
+) -> dict[str, object]:
+    from polyopus.domains.security import service as security_service
+
+    return security_service.policy_engine_options(conn, tenant_id)
+
+
+def _redact_args_preview(
+    conn: sqlite3.Connection, tenant_id: str, arguments_json: str,
+) -> str:
+    from polyopus.domains.security import service as security_service
+
+    return security_service.redact_arguments_json(
+        conn, tenant_id, arguments_json[:200],
+    )
+
+
+def _security_decision(
+    conn: sqlite3.Connection, tenant_id: str, decision: Decision, *,
+    internal: str, args: dict[str, object], workspace: Path | None = None,
+) -> Decision:
+    from polyopus.domains.security import service as security_service
+
+    return security_service.apply_decision(
+        conn, tenant_id, decision, tool_key=internal, arguments=args,
+        workspace=str(workspace) if workspace is not None else None,
+    )
 
 
 def _gate_rules(

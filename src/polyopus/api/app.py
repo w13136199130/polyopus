@@ -12,6 +12,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from polyopus import __version__
 from polyopus.api.routers import (
+    admin_app_api,
     admin_audit,
     admin_backup,
     admin_data_jobs,
@@ -35,6 +36,7 @@ from polyopus.api.routers import (
     me_api,
     memory_api,
     metrics_api,
+    model_runtime_api,
     models_api,
     notifications,
     outbound_api,
@@ -90,6 +92,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             agent_workspace.migrate_layout(effective.workspace_dir)
         stops: list[threading.Event] = []
         if effective.embedded_worker:
+            from polyopus.workers.backup_loop import start_embedded as start_backups
             from polyopus.workers.channels_loop import start_embedded as start_channels
             from polyopus.workers.data_jobs_loop import start_embedded as start_jobs
             from polyopus.workers.delegations_loop import start_embedded as start_delegations
@@ -109,14 +112,31 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             stops.append(start_delegations(effective.resolved_db_path))
             stops.append(start_memory(effective.resolved_db_path))
             stops.append(start_proactive(effective.resolved_db_path))
+            stops.append(start_backups(effective.resolved_db_path))
         try:
             yield
         finally:
             for stop in stops:
                 stop.set()
 
-    app = FastAPI(title="PolyOpus", version=__version__, lifespan=lifespan)
+    app = FastAPI(
+        title="PolyOpus",
+        version=__version__,
+        lifespan=lifespan,
+        docs_url="/docs" if effective.enable_api_docs else None,
+        redoc_url="/redoc" if effective.enable_api_docs else None,
+    )
     app.state.settings = effective
+    if effective.cors_origins:
+        from fastapi.middleware.cors import CORSMiddleware
+
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=list(effective.cors_origins),
+            allow_credentials=True,
+            allow_methods=["*"],
+            allow_headers=["*"],
+        )
 
     app.include_router(auth.router, prefix="/api/v1")
     app.include_router(agents_api.router, prefix="/api/v1")
@@ -137,6 +157,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(settings_api.router, prefix="/api/v1")
     app.include_router(threads.router, prefix="/api/v1")
     app.include_router(models_api.router, prefix="/api/v1")
+    app.include_router(model_runtime_api.router, prefix="/api/v1")
     app.include_router(workspace_api.router, prefix="/api/v1")
     app.include_router(attentions.router, prefix="/api/v1")
     app.include_router(webhooks.router, prefix="/api/v1")
@@ -153,6 +174,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(admin_overview_api.router, prefix="/api/v1")
     app.include_router(admin_storage_api.router, prefix="/api/v1")
     app.include_router(admin_security_api.router, prefix="/api/v1")
+    app.include_router(admin_app_api.router, prefix="/api/v1")
     app.include_router(admin_backup.router, prefix="/api/v1")
     app.include_router(roles_api.router, prefix="/api/v1")
     app.include_router(groups_api.router, prefix="/api/v1")

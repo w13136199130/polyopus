@@ -36,6 +36,7 @@ from polyopus.platform.errors import AppError
 router = APIRouter(prefix="/workspace", tags=["workspace"])
 
 MAX_ENTRIES = 500
+MAX_DIRECTORY_SCAN = 2_000
 MAX_DEPTH = 4
 MAX_PREVIEW_BYTES = 200_000
 UPLOADS_DIR = "uploads"
@@ -186,18 +187,25 @@ def _walk(
 ) -> list[dict[str, object]]:
     if depth > MAX_DEPTH or budget[0] <= 0:
         return []
+    children: list[Path] = []
+    scanned = 0
     try:
-        children = sorted(
-            current.iterdir(), key=lambda p: (p.is_file(), p.name.lower())
-        )
+        with os.scandir(current) as entries:
+            for entry in entries:
+                if entry.name.startswith("."):
+                    continue
+                scanned += 1
+                if scanned > MAX_DIRECTORY_SCAN:
+                    budget[1] = 1
+                    break
+                children.append(Path(entry.path))
     except OSError:
         return []
+    children.sort(key=lambda p: (p.is_file(), p.name.lower()))
     out: list[dict[str, object]] = []
     for child in children:
         if budget[0] <= 0:
             break
-        if child.name.startswith("."):
-            continue
         try:
             if child.is_symlink():
                 resolved = child.resolve()
@@ -264,14 +272,14 @@ def workspace_tree(
     start = _resolve(root, path)
     if not start.is_dir():
         raise AppError("NOT_FOUND", details={"reason": "not_a_directory"})
-    budget = [MAX_ENTRIES]
+    budget = [MAX_ENTRIES, 0]
     return {
         "root": str(root),
         "storageBackend": workspace.backend_name,
         "remoteRoot": workspace.remote_root,
         "path": start.relative_to(root).as_posix() if start != root else "",
         "items": _walk(root, start, 1, budget),
-        "truncated": budget[0] <= 0,
+        "truncated": budget[0] <= 0 or budget[1] == 1,
     }
 
 
@@ -402,8 +410,14 @@ def upload_file(
             )
     else:
         directory = root
+    settings = (
+        request.app.state.request_settings
+        if hasattr(request.app.state, "request_settings")
+        else request.app.state.settings
+    )
     meta = agent_workspace.save_upload(
         root, name=body.name, data=data, directory=directory,
+        max_bytes=max(1, int(settings.max_upload_mb)) * 1024 * 1024,
     )
     workspace.sync_up(str(meta["path"]))
     meta["contentType"] = (

@@ -196,12 +196,16 @@ export interface AttentionItem {
   sourceId: string;
   payload: Record<string, unknown>;
   status: string;
+  /** Resolved outcome for history rows: approved / denied / expired / answered. */
+  decision?: string | null;
   turnId: string;
+  threadId?: string | null;
   ticketId: string | null;
   expiresAt: number;
   readAt?: number | null;
   snoozedUntil?: number | null;
   createdAt: number;
+  resolvedAt?: number | null;
   /** True when the owning task/conversation is shared read-only. */
   readOnly?: boolean;
 }
@@ -491,9 +495,14 @@ export interface ProviderModelCaps {
   max_output_tokens?: number;
   supports_tools?: boolean;
   supports_vision?: boolean;
+  supports_audio?: boolean;
   supports_json?: boolean;
   supports_reasoning?: boolean;
-  reasoning_effort?: "auto" | "off" | "low" | "medium" | "high";
+  allow_disable_reasoning?: boolean;
+  reasoning_effort?: "auto" | "off" | "low" | "medium" | "high" | "max";
+  reasoning_levels?: string[];
+  reasoning_protocol?: string;
+  reasoning_strength_type?: "effort" | "token";
   cache_style?: "none" | "openai" | "anthropic";
 }
 
@@ -501,7 +510,9 @@ export interface ProviderModelRow {
   modelId: string;
   providerId: string;
   name: string;
+  displayName: string | null;
   enabled: boolean;
+  isDefault: boolean;
   caps: ProviderModelCaps;
 }
 
@@ -567,6 +578,14 @@ export interface ModelServiceRow {
   isCustom: boolean;
   capabilities: string[];
   models: string[];
+  modelItems?: Array<{
+    modelId: string;
+    name: string;
+    displayName: string;
+    enabled: boolean;
+    capabilities: string[];
+    note: string;
+  }>;
   note: string;
   config: Record<string, unknown>;
   isDefault: boolean;
@@ -611,6 +630,13 @@ export interface StorageBackendConfig {
   lastError?: string;
 }
 
+export interface StorageBackendMigration {
+  from: string;
+  to: string;
+  copiedFiles: number;
+  copiedBytes: number;
+}
+
 export interface StorageBackendRow {
   backendId: string;
   name: string;
@@ -622,6 +648,7 @@ export interface StorageBackendRow {
   hasSecret: boolean;
   createdAt: number;
   updatedAt: number;
+  migration?: StorageBackendMigration;
 }
 
 export interface StorageOptionRow {
@@ -648,6 +675,10 @@ export interface StorageBackendCreate {
   status?: StorageBackendStatus;
 }
 
+export interface StorageBackendUpdate extends Partial<StorageBackendCreate> {
+  migrateData?: boolean;
+}
+
 export interface SecurityRule {
   rid: string;
   priority: number;
@@ -657,11 +688,46 @@ export interface SecurityRule {
 
 export interface SecurityToolRow {
   toolKey: string;
+  description?: string;
   risk: string;
   sideEffects: boolean;
   scopes: string[];
   enabledGlobal: boolean;
   requiredScope: string | null;
+}
+
+export interface SecurityCommandRule {
+  id: string;
+  tools: string[];
+  params: string[];
+  category: string;
+  severity: "LOW" | "MEDIUM" | "HIGH" | "CRITICAL";
+  patterns: string[];
+  description: string;
+  remediation: string;
+}
+
+export interface SecuritySettingsPayload {
+  toolApproval: {
+    enabled: boolean;
+    tools: string[];
+  };
+  fileAccess: {
+    enabled: boolean;
+    sensitivePaths: string[];
+  };
+  sensitiveInfo: {
+    enabled: boolean;
+    mode: "mask" | "remove" | "block" | "hash";
+  };
+  commandGuard: {
+    enabled: boolean;
+    mode: "warn" | "ask" | "block";
+    rulesYaml: string;
+  };
+  skillScan: {
+    mode: "warn" | "block";
+  };
 }
 
 export interface SecuritySnapshot {
@@ -678,6 +744,35 @@ export interface SecuritySnapshot {
     }>;
   };
   tools: SecurityToolRow[];
+  security: {
+    toolApproval: {
+      enabled: boolean;
+      tools: string[];
+      recommendedTools: string[];
+    };
+    fileAccess: {
+      enabled: boolean;
+      sensitivePaths: string[];
+    };
+    sensitiveInfo: {
+      enabled: boolean;
+      mode: "mask" | "remove" | "block" | "hash";
+    };
+    commandGuard: {
+      enabled: boolean;
+      mode: "warn" | "ask" | "block";
+      rulesYaml: string;
+      rules: SecurityCommandRule[];
+      ruleCount: number;
+    };
+    skillScan: {
+      mode: "warn" | "block";
+    };
+    defaults: {
+      sensitivePaths: string[];
+      commandRulesYaml: string;
+    };
+  };
   posture: {
     workspaceDir: string;
     workspaceJail: boolean;
@@ -1188,18 +1283,55 @@ export interface ConnectorToolRow {
 export interface PluginRow {
   pluginId: string;
   name: string;
+  description?: string;
+  category?: string;
+  icon?: string;
+  color?: string;
+  source?: "market" | "zip" | "manual" | string;
+  packagePath?: string;
+  ui?: string;
   version: string;
   apiVersion: string;
   status: "registered" | "ready" | "enabled" | "disabled" | "failed";
   permissions: string[];
+  requiresNetwork?: boolean;
   tools: string[];
+  toolDetails?: Array<{
+    toolKey: string;
+    name: string;
+    description: string;
+  }>;
   toolCount?: number;
   runtimeKind?: "none" | "mcp";
+  runtimeTransport?: string;
   runtimeReady?: boolean;
   discoveredAt?: number | null;
   lastError?: string | null;
   signed: boolean;
   installedAt: number;
+}
+
+export interface PluginMarketItem {
+  id: string;
+  pluginId: string;
+  name: string;
+  description: string;
+  category: string;
+  icon: string;
+  color: string;
+  version: string;
+  permissions: string[];
+  requiresNetwork: boolean;
+  tools: string[];
+  toolCount: number;
+  installed: boolean;
+  installedVersion: string | null;
+  installedStatus: PluginRow["status"] | null;
+}
+
+export interface PluginMarketResponse {
+  items: PluginMarketItem[];
+  categories: string[];
 }
 
 export interface ApiKeyRow {
@@ -1224,6 +1356,124 @@ export interface AdminSettings {
   auditRetentionDays: number | null;
   dailyCostBudgetMicros: number | null;
   readOnly: boolean;
+}
+
+export interface AppEnvVarRow {
+  name: string;
+  value: string;
+  secret: boolean;
+  hasValue: boolean;
+  preview: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface AppObservabilitySettings {
+  enabled: boolean;
+  baseUrl: string;
+  publicKey: string;
+  hasSecretKey: boolean;
+}
+
+export interface AppCaptchaSettings {
+  provider: string;
+}
+
+export interface AppPasskeySettings {
+  loginEnabled: boolean;
+  rpId: string;
+  rpName: string;
+  origins: string[];
+}
+
+export interface AppConfigFile {
+  bind_host: string;
+  port: number;
+  log_level: string;
+  max_upload_mb: number;
+  default_timezone: string;
+  cors_origins: string[];
+  access_token_ttl_seconds: number;
+  session_ttl_seconds: number;
+  approval_ttl_seconds: number;
+  audit_retention_days: number;
+  daily_cost_budget_micros: number;
+  login_max_attempts: number;
+  login_lockout_seconds: number;
+  enable_dashboard: boolean;
+  enable_api_docs: boolean;
+  require_setup_password: boolean;
+  database: {
+    driver: string;
+    sqlite_path: string;
+  };
+  tls: {
+    enabled: boolean;
+    acme_staging: boolean;
+    mode: string;
+    http_port: number;
+    cert_file: string;
+    key_file: string;
+    issued_at: string;
+    expires_at: string;
+    domains: string[];
+  };
+}
+
+export interface AppConfigSnapshot {
+  readOnly: boolean;
+  source: string;
+  path: string;
+  exists: boolean;
+  raw: AppConfigFile;
+  deployment: {
+    env: string;
+    dataDir: string;
+    workspaceDir: string;
+    publicBaseUrl: string;
+    embeddedWorker: boolean;
+    capabilityShadowEnabled: boolean;
+    capabilitySnapshotRead: boolean;
+    skillMarketMode: string;
+    databasePath: string;
+  };
+}
+
+export interface AppUpdateInfo {
+  currentVersion: string;
+  latestVersion: string;
+  updateAvailable: boolean;
+  channel: string;
+  checkedAt?: number;
+  note: string;
+}
+
+export interface AdminAppSnapshot {
+  envVars: AppEnvVarRow[];
+  observability: AppObservabilitySettings;
+  captcha: AppCaptchaSettings;
+  passkeys: AppPasskeySettings;
+  config: AppConfigSnapshot;
+  update: AppUpdateInfo;
+}
+
+export interface HttpsCheckStep {
+  id: string;
+  label: string;
+  status: "ok" | "warn" | "pending";
+  detail: string;
+}
+
+export interface HttpsCheckResult {
+  ok: boolean;
+  steps: HttpsCheckStep[];
+  message: string;
+}
+
+export interface ObservabilityTestResult {
+  ok: boolean;
+  message: string;
+  latencyMs: number;
 }
 
 export interface QuotaRow {
@@ -1283,6 +1533,7 @@ export interface AuditRow {
   auditId: string;
   createdAt: number;
   actorId: string | null;
+  actorName?: string | null;
   action: string;
   resourceType: string | null;
   resourceId: string | null;
@@ -1296,6 +1547,7 @@ export interface AuditRow {
 export interface BackupRow {
   backupId: string;
   kind: string;
+  manifest?: { includes?: Record<string, boolean>; [key: string]: unknown };
   checksum: string;
   sizeBytes: number;
   auto: boolean;
