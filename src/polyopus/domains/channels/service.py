@@ -23,6 +23,7 @@ from typing import Any, cast
 import httpx
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
+from polyopus.domains import runtime as domain_runtime
 from polyopus.domains.audit import service as audit
 from polyopus.domains.channels import cards as cardkit
 from polyopus.domains.channels import routing as channel_routing
@@ -1239,7 +1240,6 @@ def _handle_command(
 
     from polyopus.domains.attention import service as attention_svc
     from polyopus.domains.tickets import service as tickets
-    from polyopus.workers import engine
 
     effective_decision = decision
     try:
@@ -1248,10 +1248,10 @@ def _handle_command(
             approval_id=str(attention["source_id"]), decision=decision,
             by=actor,
         )
-        status = engine.resume_after_approval(
+        status = domain_runtime.resume_after_approval(
             conn, store, str(attention["turn_id"]), owner="channel",
             decision=effective_decision,
-            config=engine.EngineConfig(workspace=_workspace(), workspace_scoped=True),
+            config=domain_runtime.engine_config(_workspace()),
         )
         expired = effective_decision == "denied" and decision == "approved"
         if expired:
@@ -1292,16 +1292,15 @@ def _resume_after_card(
     from polyopus.config import load_settings
     from polyopus.domains.tickets import service as tickets
     from polyopus.platform.db.migrator import connect
-    from polyopus.workers import engine
 
     conn = None
     try:
         target = Path(db_path) if db_path else load_settings().resolved_db_path()
         conn = connect(target)
         store = EventStore(conn)
-        status = engine.resume_after_approval(
+        status = domain_runtime.resume_after_approval(
             conn, store, turn_id, owner="channel-card", decision=decision,
-            config=engine.EngineConfig(workspace=_workspace(), workspace_scoped=True),
+            config=domain_runtime.engine_config(_workspace()),
         )
         if status != "waiting_approval":
             tickets.finish_after_attention(

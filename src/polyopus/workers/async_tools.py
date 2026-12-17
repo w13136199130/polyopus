@@ -26,6 +26,13 @@ import time
 from pathlib import Path
 from typing import Any
 
+from polyopus.domains.tools.async_control import (
+    cancel_async,
+    cancel_for_thread,
+    cancel_for_turn,
+    drop_cancel_event,
+    make_cancel_event,
+)
 from polyopus.kernel.tools import ToolError, dispatch
 from polyopus.platform.db import migrator
 from polyopus.platform.events.store import EventStore
@@ -36,9 +43,6 @@ logger = tlog.get_logger("polyopus.async_tools")
 ARTIFACT_INLINE_LIMIT = 8000
 DEFAULT_TIMEOUT_SECONDS = 300.0
 
-# tool_call_id -> cancellation flag; the DB row's status is the source of truth.
-_CANCEL_LOCK = threading.Lock()
-_CANCEL: dict[str, threading.Event] = {}
 
 
 def _db_path(conn: sqlite3.Connection) -> Path:
@@ -240,8 +244,7 @@ def _run_job(
         tlog.log(logger, 40, "async_tool_job_error", tool_call_id=tool_call_id,
                  error=str(exc))
     finally:
-        with _CANCEL_LOCK:
-            _CANCEL.pop(tool_call_id, None)
+        drop_cancel_event(tool_call_id)
         conn.close()
 
 
@@ -276,9 +279,7 @@ def start_async_call(
          risk, now),
     )
     conn.commit()
-    cancel = threading.Event()
-    with _CANCEL_LOCK:
-        _CANCEL[tool_call_id] = cancel
+    cancel = make_cancel_event(tool_call_id)
 
     store.append(
         thread_id,
@@ -324,66 +325,6 @@ def start_async_call(
         "status": "running",
         "poll_after_s": 5,
     }
-
-
-def cancel_async(
-    conn: sqlite3.Connection, store: EventStore, tool_call_id: str
-) -> bool:
-    """Best-effort cancel; the DB CAS decides whether an event is emitted."""
-    row = conn.execute(
-        "SELECT * FROM tool_calls WHERE tool_call_id = ?", (tool_call_id,)
-    ).fetchone()
-    if row is None or str(row["status"]) != "running":
-        return False
-    with _CANCEL_LOCK:
-        flag = _CANCEL.get(tool_call_id)
-    if flag is not None:
-        flag.set()
-    changed = conn.execute(
-        "UPDATE tool_calls SET status = 'failed', error_code = 'cancelled', "
-        "ended_at = ? WHERE tool_call_id = ? AND status = 'running'",
-        (int(time.time()), tool_call_id),
-    ).rowcount
-    conn.commit()
-    if not changed:
-        return False
-    thread_id = _thread_of(conn, str(row["turn_id"]))
-    if thread_id:
-        store.append(
-            thread_id,
-            "tool.async_cancelled",
-            {
-                "tool_call_id": tool_call_id,
-                "handle_id": tool_call_id,
-                "reason": "cancelled by user",
-            },
-            tenant_id=str(row["tenant_id"]),
-            turn_id=str(row["turn_id"]),
-            run_id=str(row["run_id"]) if row["run_id"] else None,
-        )
-    return True
-
-
-def cancel_for_turn(
-    conn: sqlite3.Connection, store: EventStore, turn_id: str
-) -> int:
-    rows = conn.execute(
-        "SELECT tool_call_id FROM tool_calls "
-        "WHERE turn_id = ? AND status = 'running'",
-        (turn_id,),
-    ).fetchall()
-    return sum(cancel_async(conn, store, str(r[0])) for r in rows)
-
-
-def cancel_for_thread(
-    conn: sqlite3.Connection, store: EventStore, thread_id: str
-) -> int:
-    rows = conn.execute(
-        "SELECT tool_call_id FROM tool_calls WHERE status = 'running' "
-        "AND turn_id IN (SELECT turn_id FROM turns WHERE thread_id = ?)",
-        (thread_id,),
-    ).fetchall()
-    return sum(cancel_async(conn, store, str(r[0])) for r in rows)
 
 
 __all__ = [

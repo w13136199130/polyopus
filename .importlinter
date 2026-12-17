@@ -22,7 +22,7 @@ forbidden_modules =
     polyopus.cli
 
 [importlinter:contract:domains-do-not-import-http-or-workers]
-name = domains must not import api/workers/cli (existing engine edges tracked below)
+name = domains must not import api/workers/cli
 type = forbidden
 source_modules =
     polyopus.domains
@@ -30,10 +30,4 @@ forbidden_modules =
     polyopus.api
     polyopus.workers
     polyopus.cli
-# P1-09 follow-up: tickets/channels services currently call the engine inside
-# functions for assignment execution. Remove these exceptions when the engine
-# runner is extracted behind a domain port.
-ignore_imports =
-    polyopus.domains.channels.service -> polyopus.workers.engine
-    polyopus.domains.tickets.service -> polyopus.workers.engine
-    polyopus.domains.tickets.service -> polyopus.workers.async_tools
+

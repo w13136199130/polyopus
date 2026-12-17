@@ -18,6 +18,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import cast
 
+from polyopus.domains import runtime as _domain_runtime
 from polyopus.domains.agents import models as agents_registry
 from polyopus.domains.attention import service as attention
 from polyopus.domains.capabilities.manifest import capabilities_hash
@@ -1721,3 +1722,12 @@ def _finish(
         from polyopus.domains.tickets import service as tickets
 
         tickets.wake_thread_ticket(conn, store, thread_id, turn_id)
+
+
+_domain_runtime.register_engine_hooks(
+    run_turn=run_turn,
+    resume_after_approval=resume_after_approval,
+    config_factory=lambda workspace: EngineConfig(
+        workspace=workspace, workspace_scoped=True,
+    ),
+)

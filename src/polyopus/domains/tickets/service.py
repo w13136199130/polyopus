@@ -14,12 +14,11 @@ import secrets
 import sqlite3
 import time
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
-
-if TYPE_CHECKING:
-    from polyopus.workers.engine import EngineConfig
+from typing import Any
 
 from polyopus.domains import conversations
+from polyopus.domains import runtime as domain_runtime
+from polyopus.domains.tools import async_control
 from polyopus.platform.db.tx import transaction
 from polyopus.platform.errors import AppError
 from polyopus.platform.events.store import EventStore
@@ -412,16 +411,15 @@ def assign(conn: sqlite3.Connection, store: EventStore, ticket_id: str) -> str:
     return assignment_id
 
 
-def _default_engine_config() -> EngineConfig:
+def _default_engine_config() -> object:
     """Ticket turns get the same workspace/tool wiring as chat turns."""
     from pathlib import Path
 
     from polyopus.config import load_settings
-    from polyopus.workers.engine import EngineConfig
 
     path = Path(load_settings().workspace_dir)
     path.mkdir(parents=True, exist_ok=True)
-    return EngineConfig(workspace=path, workspace_scoped=True)
+    return domain_runtime.engine_config(path)
 
 
 def _usage_of_thread(conn: sqlite3.Connection, thread_id: str) -> int:
@@ -439,11 +437,9 @@ def run_assignment(
     ticket_id: str,
     *,
     content: str | None = None,
-    engine_config: EngineConfig | None = None,
+    engine_config: object | None = None,
 ) -> str:
     """Drive one assignment to a Report. Returns the report state."""
-    from polyopus.workers import engine
-
     ticket = _ticket(conn, ticket_id)
     tenant = str(ticket["tenant_id"] or TENANT)
     thread_id = thread_of_ticket(conn, ticket_id)
@@ -499,8 +495,10 @@ def run_assignment(
         try:
             config = engine_config or _default_engine_config()
             result = asyncio.run(
-                engine.run_turn(conn, store, turn_id, owner=f"as:{assignment_id}",
-                                config=config)
+                domain_runtime.run_turn(
+                    conn, store, turn_id, owner=f"as:{assignment_id}",
+                    config=config,
+                )
             )
             status = result if result in ("completed", "waiting_approval") else "failed"
         except AppError as exc:
@@ -824,9 +822,7 @@ def stop(
     )
     # V05-17: a stopped ticket also cancels its running async tools; each
     # cancel emits tool.async_cancelled on the original turn.
-    from polyopus.workers import async_tools
-
-    async_tools.cancel_for_thread(conn, store, thread_id)
+    async_control.cancel_for_thread(conn, store, thread_id)
     _release_subscriptions(conn, ticket_id)
     store.append(
         thread_id,
