@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 VERSION_RE = re.compile(r"^(\d+)_([a-z0-9_]+)\.sql$")
+VERSION_PG_RE = re.compile(r"^(\d+)_([a-z0-9_]+)\.pg\.sql$")
 
 BOOTSTRAP_SQL = """
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -53,12 +54,15 @@ def _checksum(sql: str) -> str:
     return hashlib.sha256(_normalize(sql).encode("utf-8")).hexdigest()
 
 
-def discover(migrations_dir: Path) -> list[Migration]:
+def discover(migrations_dir: Path, *, dialect: str = "sqlite") -> list[Migration]:
     if not migrations_dir.is_dir():
         raise MigratorError("MIGRATIONS_DIR_MISSING", f"{migrations_dir} not found")
+    pattern = VERSION_PG_RE if dialect == "postgresql" else VERSION_RE
     found: list[Migration] = []
     for path in migrations_dir.glob("*.sql"):
-        m = VERSION_RE.match(path.name)
+        if dialect != "postgresql" and path.name.endswith(".pg.sql"):
+            continue
+        m = pattern.match(path.name)
         if not m:
             raise MigratorError("MIGRATION_NAME_INVALID", f"invalid name: {path.name}")
         sql = path.read_text(encoding="utf-8")

@@ -17,6 +17,7 @@ imports:
 
 schema:
 	$(PY) tools/extract_ddl.py --check
+	$(PY) tools/generate_pg_migrations.py --check
 	errors:
 	$(PY) tools/extract_errors.py --check
 
