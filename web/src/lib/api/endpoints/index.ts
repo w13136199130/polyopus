@@ -642,7 +642,7 @@ export const groups = {
   setMembers: op("POST", "/groups/{group_id}/members", (
     groupId: string, userIds: string[],
   ) => apiFetch<GroupRow>(`/groups/${encodeURIComponent(groupId)}/members`, {
-    method: "PUT", body: JSON.stringify({ userIds }),
+    method: "POST", body: JSON.stringify({ userIds }),
   })),
 };
 

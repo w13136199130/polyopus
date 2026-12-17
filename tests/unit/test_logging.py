@@ -48,3 +48,17 @@ def test_no_secret_like_fields_added() -> None:
 
     payload = json.loads(buf.getvalue().strip())
     assert set(payload) == {"ts", "level", "logger", "event", "tenant_id"}
+
+
+def test_sensitive_fields_are_redacted() -> None:
+    buf = io.StringIO()
+    tlog.configure(level="INFO", stream=buf)
+    tlog.set_trace_id(None)
+    tlog.log(
+        tlog.get_logger("test"), logging.INFO, "auth",
+        api_key="sk-secret", nested={"password": "pw", "user": "alice"},
+    )
+    payload = json.loads(buf.getvalue().strip())
+    assert payload["api_key"] == "***"
+    assert payload["nested"] == {"password": "***", "user": "alice"}
+    assert "sk-secret" not in buf.getvalue()

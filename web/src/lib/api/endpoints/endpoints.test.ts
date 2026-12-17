@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { describe, expect, it } from "vitest";
-import { ENDPOINT_GROUPS } from "./index";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ENDPOINT_GROUPS, groups } from "./index";
 
 // cwd is web/ under `pnpm --dir web test`
 const IMPLEMENTED = JSON.parse(
@@ -34,5 +34,25 @@ describe("endpoint whitelist (P0-2: contract types != implementation)", () => {
         `${method} ${full} is not in schemas/api/implemented.json — the backend does not serve it`,
       ).toBe(true);
     }
+  });
+});
+
+
+describe("endpoint fetch contract", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("groups.setMembers sends POST with JSON body to the declared route", async () => {
+    const fetchMock = vi.fn(async () => new Response(
+      JSON.stringify({ groupId: "g_1", name: "g", memberCount: 1 }),
+      { status: 200, headers: { "Content-Type": "application/json" } },
+    ));
+    vi.stubGlobal("fetch", fetchMock);
+    await groups.setMembers("g_1", ["u_1"]);
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("/api/v1/groups/g_1/members");
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(String(init.body))).toEqual({ userIds: ["u_1"] });
   });
 });

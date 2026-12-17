@@ -267,6 +267,41 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def healthz() -> dict[str, str]:
         return {"status": "ok", "version": __version__}
 
+    @app.get("/readyz")
+    def readyz() -> JSONResponse:
+        """Readiness: DB reachable and migration schema at code version."""
+        from polyopus.platform.db import migrator as m
+
+        try:
+            conn = m.connect(effective.resolved_db_path())
+            try:
+                row = conn.execute(
+                    "SELECT COALESCE(MAX(version), 0) FROM schema_migrations"
+                ).fetchone()
+                current = int(row[0]) if row is not None else 0
+            finally:
+                conn.close()
+        except Exception as exc:  # noqa: BLE001 - readiness reports failure
+            return JSONResponse(
+                {"status": "not_ready", "reason": "database", "detail": str(exc)[:200]},
+                status_code=503,
+            )
+        expected = max(
+            (item.version for item in m.discover(Path(__file__).resolve().parents[3] / "migrations")),
+            default=0,
+        )
+        if current < expected:
+            return JSONResponse(
+                {
+                    "status": "not_ready",
+                    "reason": "migration_pending",
+                    "current": current,
+                    "expected": expected,
+                },
+                status_code=503,
+            )
+        return JSONResponse({"status": "ready", "version": __version__})
+
     # ---- static SPA (docs/49 §12) -----------------------------------------
     # `src/polyopus/web` is the committed Vite build output. Hashed assets are
     # immutable; index is always no-store so a deploy is picked up.

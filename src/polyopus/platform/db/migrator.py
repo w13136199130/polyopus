@@ -9,6 +9,7 @@ Design notes:
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 import sqlite3
 import time
@@ -81,9 +82,18 @@ def connect(db_path: Path) -> sqlite3.Connection:
         str(db_path), isolation_level=None, check_same_thread=False
     )
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")
+    # P1-02: setting journal_mode on every new connection takes a lock and
+    # contends with active writers; only switch when the file is not WAL yet.
+    try:
+        mode = conn.execute("PRAGMA journal_mode").fetchone()[0]
+        if str(mode).lower() != "wal":
+            conn.execute("PRAGMA journal_mode=WAL")
+    except sqlite3.Error:
+        pass
     conn.execute("PRAGMA foreign_keys=ON")
     conn.execute("PRAGMA busy_timeout=5000")  # concurrent writers wait, not fail
+    if os.name == "nt":
+        conn.execute("PRAGMA synchronous=NORMAL")
     return conn
 
 

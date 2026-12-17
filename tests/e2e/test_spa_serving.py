@@ -65,6 +65,9 @@ def test_healthz_not_swallowed(client: TestClient) -> None:
     response = client.get("/healthz")
     assert response.status_code == 200
     assert response.json()["status"] == "ok"
+    ready = client.get("/readyz")
+    assert ready.status_code == 200, ready.text
+    assert ready.json()["status"] == "ready"
 
 
 def test_dashboard_can_be_disabled_without_disabling_api(tmp_path: Path) -> None:

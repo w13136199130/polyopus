@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import sys
 import time
 import uuid
@@ -11,6 +12,20 @@ from contextvars import ContextVar
 from typing import Any, TextIO
 
 _trace_id: ContextVar[str | None] = ContextVar("trace_id", default=None)
+_SENSITIVE_KEY = re.compile(
+    r"(secret|token|password|passwd|api[_-]?key|authorization|cookie)", re.I
+)
+
+
+def _redact(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {
+            key: ("***" if _SENSITIVE_KEY.search(str(key)) else _redact(item))
+            for key, item in value.items()
+        }
+    if isinstance(value, (list, tuple)):
+        return [_redact(item) for item in value]
+    return value
 
 
 def new_trace_id() -> str:
@@ -38,7 +53,7 @@ class JsonFormatter(logging.Formatter):
             payload["trace_id"] = trace_id
         fields = getattr(record, "fields", None)
         if isinstance(fields, dict):
-            payload.update(fields)
+            payload.update(_redact(fields))
         if record.exc_info:
             payload["exc"] = self.formatException(record.exc_info)
         return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
