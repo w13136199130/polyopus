@@ -340,7 +340,10 @@ async def receive_webhook(
         conn, store, source, payload, actor_hint
     )
     ticket_id: str | None = None
-    if not duplicate:
+    if not duplicate and cfg.assessment == "off":
+        # Rule-only intake is a short local transaction; keep the synchronous
+        # response that existing senders rely on. Model assessment can take
+        # seconds, so those triggers stay `pending` for the intake worker.
         ticket_id = service.process(conn, store, source, trigger_id)
 
     disposition = None

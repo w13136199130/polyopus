@@ -76,7 +76,7 @@ def recover_expired(
     now: int | None = None,
 ) -> list[Recovered]:
     """Requeue checkpointed turns; fail turns that cannot be resumed safely."""
-    from polyopus.workers import engine
+    from polyopus.workers.turn_checkpoint import fail_turn
 
     ts = lease._now(conn, now)
     out: list[Recovered] = []
@@ -106,7 +106,7 @@ def recover_expired(
         if checkpoint is None:
             # No safe resume point: close the turn instead of overwriting it
             # with a fake answer or leaving it running forever.
-            engine.fail_turn(
+            fail_turn(
                 conn, store, turn_id,
                 code="INTERNAL_ERROR",
                 message="turn interrupted: no resumable checkpoint",

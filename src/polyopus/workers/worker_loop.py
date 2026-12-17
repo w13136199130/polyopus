@@ -57,6 +57,7 @@ def claim_next(conn: Connection) -> str | None:
 
 def process_one(conn: Connection, turn_id: str) -> str:
     from polyopus.workers import engine
+    from polyopus.workers.turn_checkpoint import fail_turn
 
     try:
         with tracing.span("turn.run", turn_id=turn_id):
@@ -74,13 +75,13 @@ def process_one(conn: Connection, turn_id: str) -> str:
             raise
         # run_turn normally finalized the turn already; make sure a bug in
         # early-setup failure cannot leave it `running`.
-        engine.fail_turn(
+        fail_turn(
             conn, EventStore(conn), turn_id,
             code=exc.normalized_code(), message=exc.message or str(exc),
         )
         return "failed"
     except Exception as exc:  # noqa: BLE001 - one failed turn must not kill loop
-        engine.fail_turn(
+        fail_turn(
             conn, EventStore(conn), turn_id,
             code="INTERNAL_ERROR", message=str(exc),
         )

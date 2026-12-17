@@ -116,6 +116,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             from polyopus.workers.channels_loop import start_embedded as start_channels
             from polyopus.workers.data_jobs_loop import start_embedded as start_jobs
             from polyopus.workers.delegations_loop import start_embedded as start_delegations
+            from polyopus.workers.intake_loop import start_embedded as start_intake
             from polyopus.workers.memory_loop import start_embedded as start_memory
             from polyopus.workers.outbox_loop import start_embedded as start_outbox
             from polyopus.workers.proactive_loop import start_embedded as start_proactive
@@ -124,6 +125,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             from polyopus.workers.worker_loop import start_embedded as start_turns
 
             stops.append(start_turns(effective.resolved_db_path))
+            stops.append(start_intake(effective.resolved_db_path))
             stops.append(start_tickets(effective.resolved_db_path))
             stops.append(start_outbox(effective.resolved_db_path))
             stops.append(start_scheduler(effective.resolved_db_path))
