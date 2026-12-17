@@ -813,6 +813,8 @@ export interface AdminUserRow {
   hasPassword: boolean;
   mfaEnabled: boolean;
   agentCount: number;
+  loginFailedAttempts: number;
+  loginLockedUntil: number | null;
   createdAt: number;
   lastLoginAt: number | null;
 }
@@ -1305,6 +1307,7 @@ export interface PluginRow {
   toolCount?: number;
   runtimeKind?: "none" | "mcp";
   runtimeTransport?: string;
+  runtimeEnvVars?: string[];
   runtimeReady?: boolean;
   discoveredAt?: number | null;
   lastError?: string | null;

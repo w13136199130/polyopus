@@ -45,6 +45,21 @@ def runtime_of(manifest: dict[str, Any]) -> dict[str, Any] | None:
     return runtime if isinstance(runtime, dict) else None
 
 
+def _require_permission(
+    plugin_id: str, manifest: dict[str, Any], permission: str,
+) -> None:
+    permissions = manifest.get("permissions")
+    if not isinstance(permissions, list) or permission not in permissions:
+        raise AppError(
+            "FORBIDDEN",
+            details={
+                "reason": "plugin_permission_missing",
+                "permission": permission,
+                "pluginId": plugin_id,
+            },
+        )
+
+
 def server_of(
     plugin_id: str, manifest: dict[str, Any], *,
     extra_env: dict[str, str] | None = None,
@@ -61,6 +76,9 @@ def server_of(
             "PLUGIN_RUNTIME_UNAVAILABLE",
             details={"pluginId": plugin_id, "reason": "transport"},
         )
+    _require_permission(plugin_id, manifest, "tools:call")
+    if transport == "http":
+        _require_permission(plugin_id, manifest, "network")
     try:
         timeout = float(runtime.get("timeoutSeconds") or mcp.TIMEOUT_SECONDS)
     except (TypeError, ValueError):
@@ -69,9 +87,16 @@ def server_of(
     env = runtime.get("env")
     headers = runtime.get("headers")
     args = runtime.get("args")
-    merged_env = {
-        str(k): str(v) for k, v in (extra_env or {}).items()
-    }
+    # Tenant environment variables are injected only when the signed manifest
+    # explicitly allowlists their names in runtime.envVars. Never hand every
+    # stored secret to a plugin subprocess.
+    allowed_env = runtime.get("envVars")
+    merged_env: dict[str, str] = {}
+    if isinstance(allowed_env, list):
+        available = extra_env or {}
+        for name in allowed_env:
+            if isinstance(name, str) and name in available:
+                merged_env[name] = str(available[name])
     if isinstance(env, dict):
         merged_env.update({str(k): str(v) for k, v in env.items()})
     return mcp.McpServer(

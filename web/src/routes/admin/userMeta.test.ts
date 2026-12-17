@@ -24,7 +24,8 @@ function user(overrides: Partial<AdminUserRow>): AdminUserRow {
     email: null, tenantId: "default", status: "active", isOwner: false,
     roles: ["member"], role: "member", avatarEmoji: null, avatarDataUrl: null,
     permissionsOverride: null, maxAgents: null, defaultAgentId: null,
-    hasPassword: true, mfaEnabled: false, agentCount: 0, createdAt: 1,
+    hasPassword: true, mfaEnabled: false, agentCount: 0,
+    loginFailedAttempts: 0, loginLockedUntil: null, createdAt: 1,
     lastLoginAt: null,
     ...overrides,
   };

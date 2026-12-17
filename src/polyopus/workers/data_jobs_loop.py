@@ -22,12 +22,19 @@ def _data_dir() -> Path:
     return path
 
 
+def _workspace_dir() -> Path:
+    from polyopus.config import load_settings
+
+    return Path(load_settings().workspace_dir).resolve()
+
+
 def run_data_jobs_loop(
     db_path_factory: Callable[[], Path],
     *,
     stop: threading.Event,
     poll_seconds: float = POLL_SECONDS,
     data_dir_factory: Callable[[], Path] | None = None,
+    workspace_dir_factory: Callable[[], Path] | None = None,
 ) -> int:
     from polyopus.domains.audit import service as audit
     from polyopus.domains.data_jobs import service as data_jobs
@@ -35,6 +42,7 @@ def run_data_jobs_loop(
 
     completed = 0
     last_purge = 0.0
+    workspace_dir = (workspace_dir_factory or _workspace_dir)()
     conn = None
     while not stop.is_set():
         try:
@@ -50,7 +58,9 @@ def run_data_jobs_loop(
                 )
                 last_purge = now
             data_dir = (data_dir_factory or _data_dir)()
-            done = data_jobs.run_pending(conn, data_dir)
+            done = data_jobs.run_pending(
+                conn, data_dir, workspace_dir=workspace_dir,
+            )
             completed += done
             if not done:
                 stop.wait(poll_seconds)
@@ -63,12 +73,16 @@ def run_data_jobs_loop(
     return completed
 
 
-def start_embedded(db_path_factory: Callable[[], Path]) -> threading.Event:
+def start_embedded(
+    db_path_factory: Callable[[], Path],
+    *,
+    workspace_dir_factory: Callable[[], Path] | None = None,
+) -> threading.Event:
     stop = threading.Event()
     thread = threading.Thread(
         target=run_data_jobs_loop,
         args=(db_path_factory,),
-        kwargs={"stop": stop},
+        kwargs={"stop": stop, "workspace_dir_factory": workspace_dir_factory},
         name="data-jobs-worker",
         daemon=True,
     )

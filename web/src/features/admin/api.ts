@@ -121,6 +121,11 @@ export function useResetUserPassword() {
   return useMutation({ mutationFn: users.resetPassword });
 }
 
+export function useUnlockUserLogin() {
+  const invalidate = useInvalidate();
+  return useMutation({ mutationFn: users.unlockLogin, onSuccess: invalidate });
+}
+
 export function useCreateRole() {
   const client = useQueryClient();
   return useMutation({

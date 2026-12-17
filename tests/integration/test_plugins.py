@@ -294,3 +294,76 @@ def test_install_zip_package_with_runtime(env: tuple[TestClient, str]) -> None:
     removed = client.delete("/api/v1/plugins/zip-test")
     assert removed.status_code == 200, removed.text
     assert not package.exists()
+
+
+def test_plugin_permissions_are_whitelisted_and_runtime_scoped(
+    env: tuple[TestClient, str],
+) -> None:
+    client, secret = env
+    base = {
+        "id": "permission.test",
+        "name": "权限测试",
+        "version": "1.0.0",
+        "apiVersion": "2.0",
+        "tools": [],
+    }
+    cases = [
+        (
+            dict(base, permissions=["tools:call", "files:write"],
+                 runtime={"transport": "stdio", "command": sys.executable}),
+            "unsupported_permission",
+        ),
+        (
+            dict(base, permissions=["tools:call"],
+                 runtime={"transport": "http", "url": "https://example.com/mcp"}),
+            "network_permission_required",
+        ),
+        (
+            dict(base, permissions=["network"],
+                 runtime={"transport": "http", "url": "https://example.com/mcp"}),
+            "tool_call_permission_required",
+        ),
+    ]
+    for manifest, reason in cases:
+        response = client.post(
+            "/api/v1/plugins/permission.test/install",
+            json={
+                "manifest": manifest,
+                "signature": plugins.sign_manifest(manifest, secret),
+                "signer": "local",
+            },
+        )
+        assert response.status_code == 400, response.text
+        assert response.json()["error"]["code"] == "PLUGIN_INVALID_ARCHIVE"
+        assert response.json()["error"]["details"]["reason"] == reason
+
+
+def test_zip_rejects_runtime_cwd_outside_package(
+    env: tuple[TestClient, str],
+) -> None:
+    client, _secret = env
+    manifest = {
+        "id": "unsafe-cwd",
+        "name": "Unsafe CWD",
+        "version": "1.0.0",
+        "apiVersion": "2.0",
+        "permissions": ["tools:call"],
+        "runtime": {
+            "transport": "stdio",
+            "command": sys.executable,
+            "args": ["server.py"],
+            "cwd": "/tmp",
+        },
+        "tools": ["echo"],
+    }
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("manifest.json", json.dumps(manifest))
+        archive.writestr("server.py", _ZIP_SERVER)
+    response = client.post("/api/v1/plugins/install-zip", json={
+        "filename": "unsafe-cwd.zip",
+        "contentBase64": base64.b64encode(buffer.getvalue()).decode("ascii"),
+    })
+    assert response.status_code == 400, response.text
+    assert response.json()["error"]["details"]["reason"] == "unsafe_runtime_cwd"
+    assert client.get("/api/v1/plugins").json()["items"] == []

@@ -24,6 +24,7 @@ import {
   useResetUserPassword,
   useRevokeInvite,
   useRoles,
+  useUnlockUserLogin,
   useUpdateUser,
 } from "@/features/admin/api";
 import type {
@@ -363,6 +364,7 @@ export function AdminUsersList({
   const updateUser = useUpdateUser();
   const deleteUser = useDeleteUser();
   const resetPassword = useResetUserPassword();
+  const unlockLogin = useUnlockUserLogin();
   const createInvite = useCreateInvite();
   const revokeInvite = useRevokeInvite();
   const createQuota = useCreateQuota();
@@ -392,6 +394,7 @@ export function AdminUsersList({
   const [permsUser, setPermsUser] = useState<AdminUserRow | null>(null);
   const [resetUser, setResetUser] = useState<AdminUserRow | null>(null);
   const [resetResult, setResetResult] = useState<string | null>(null);
+  const [unlockBusy, setUnlockBusy] = useState<string | null>(null);
 
   const users = useMemo(() => usersQuery.data?.items ?? [], [usersQuery.data]);
   const roles = useMemo(() => rolesQuery.data?.items ?? [], [rolesQuery.data]);
@@ -564,6 +567,19 @@ export function AdminUsersList({
       { userId: row.userId, status: row.status === "active" ? "disabled" : "active" },
       { onError: (err) => onError(messageOf(err)) },
     );
+  }
+
+  async function unlockUser(row: AdminUserRow) {
+    onError("");
+    setUnlockBusy(row.userId);
+    try {
+      await unlockLogin.mutateAsync(row.userId);
+      onNotice(`已解除 ${row.username} 的登录锁定`);
+    } catch (err) {
+      onError(messageOf(err));
+    } finally {
+      setUnlockBusy(null);
+    }
   }
 
   async function confirmReset() {
@@ -914,10 +930,25 @@ export function AdminUsersList({
                       {formatRelative(row.lastLoginAt)}
                     </td>
                     <td
-                      className={styles.muted}
-                      title="登录失败达到阈值后临时锁定；当前锁定状态保存在服务进程内，重启后重置"
+                      className={`${styles.muted} ${styles.nowrap}`}
+                      title={row.loginLockedUntil
+                        ? `锁定至 ${formatDateTime(row.loginLockedUntil)}`
+                        : "连续登录失败达到阈值后会临时锁定"}
                     >
-                      —
+                      {row.loginLockedUntil && row.loginLockedUntil * 1000 > Date.now() ? (
+                        <button
+                          type="button"
+                          className={styles.linkBtn}
+                          data-testid="admin-unlock-user"
+                          disabled={!canWrite || unlockBusy === row.userId}
+                          title={`锁定至 ${formatDateTime(row.loginLockedUntil)}，点击解除`}
+                          onClick={() => void unlockUser(row)}
+                        >
+                          已锁定 · 解锁
+                        </button>
+                      ) : row.loginFailedAttempts > 0 ? (
+                        <span title="尚未达到锁定阈值">失败 {row.loginFailedAttempts} 次</span>
+                      ) : "—"}
                     </td>
                     <td>
                       <div className={styles.rowActions}>
@@ -1004,6 +1035,27 @@ export function AdminUsersList({
                   </div>
                   <div><b>创建</b><span>{formatDateTime(row.createdAt)}</span></div>
                   <div><b>最近登录</b><span>{formatRelative(row.lastLoginAt)}</span></div>
+                  <div>
+                    <b>登录锁定</b>
+                    <span>
+                      {row.loginLockedUntil && row.loginLockedUntil * 1000 > Date.now()
+                        ? (
+                          <button
+                            type="button"
+                            className={styles.linkBtn}
+                            data-testid="admin-unlock-user"
+                            disabled={!canWrite || unlockBusy === row.userId}
+                            title={`锁定至 ${formatDateTime(row.loginLockedUntil)}，点击解除`}
+                            onClick={() => void unlockUser(row)}
+                          >
+                            已锁定 · 解锁
+                          </button>
+                        )
+                        : row.loginFailedAttempts > 0
+                          ? `失败 ${row.loginFailedAttempts} 次`
+                          : "—"}
+                    </span>
+                  </div>
                 </div>
                 <div className={styles.cardFooter}>
                   <Switch

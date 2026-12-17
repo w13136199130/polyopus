@@ -346,7 +346,7 @@ test("admin: plugin marketplace installs a real plugin and opens details", async
   await expect(installedCard).toContainText("已停用");
   await installedCard.getByTestId("admin-plugin-detail").click();
   const detailDrawer = page.getByRole("dialog", { name: "单位换算" });
-  await expect(detailDrawer).toContainText("本地可信签名");
+  await expect(detailDrawer).toContainText("本地签名（安装时由本机生成，非发布者签名）");
   await detailDrawer.getByTestId("admin-plugin-detail-remove").click();
   const confirm = page.getByRole("dialog", { name: "卸载插件" });
   await expect(confirm).toBeVisible();

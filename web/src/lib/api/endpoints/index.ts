@@ -565,6 +565,10 @@ export const users = {
     apiFetch<{ userId: string; temporaryPassword: string }>(
       `/users/${encodeURIComponent(userId)}/reset-password`, { method: "POST" },
     )),
+  unlockLogin: op("POST", "/users/{user_id}/unlock-login", (userId: string) =>
+    apiFetch<AdminUserRow>(
+      `/users/${encodeURIComponent(userId)}/unlock-login`, { method: "POST" },
+    )),
   remove: op("DELETE", "/users/{user_id}", (userId: string) =>
     apiFetch<{ userId: string; deleted: boolean }>(
       `/users/${encodeURIComponent(userId)}`, { method: "DELETE" },

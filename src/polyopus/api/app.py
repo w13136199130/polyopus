@@ -108,7 +108,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             stops.append(start_tickets(effective.resolved_db_path))
             stops.append(start_outbox(effective.resolved_db_path))
             stops.append(start_scheduler(effective.resolved_db_path))
-            stops.append(start_jobs(effective.resolved_db_path))
+            stops.append(start_jobs(
+                effective.resolved_db_path,
+                workspace_dir_factory=lambda: effective.workspace_dir,
+            ))
             stops.append(start_channels(effective.resolved_db_path))
             stops.append(start_delegations(effective.resolved_db_path))
             stops.append(start_memory(effective.resolved_db_path))

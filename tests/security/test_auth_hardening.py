@@ -11,9 +11,9 @@ from fastapi.testclient import TestClient
 
 from polyopus.api.app import create_app
 from polyopus.config import Settings
-from polyopus.domains.identity import mfa
+from polyopus.domains.identity import admin, mfa
 from polyopus.platform.db import migrator as m
-from polyopus.platform.db.seed import hash_password
+from polyopus.platform.db.seed import ensure_admin, hash_password
 
 ROOT = Path(__file__).resolve().parents[2]
 MIGRATIONS = ROOT / "migrations"
@@ -166,3 +166,67 @@ def test_production_refuses_default_secret_key(tmp_path: Path) -> None:
     )
     app = create_app(secure)
     assert app.state.settings.env == "prod"
+
+
+def test_login_lockout_is_persistent_and_admin_can_unlock(tmp_path: Path) -> None:
+    db = tmp_path / "lockout.db"
+    conn = m.connect(db)
+    m.apply(conn, m.discover(MIGRATIONS))
+    ensure_admin(conn, password="admin-pw")
+    bob = admin.create_user(
+        conn, tenant_id="default", username="bob",
+        display_name="Bob", password="bob-pw-123",
+        roles=["member"], by="admin",
+    )
+    conn.close()
+    settings = Settings(
+        db_path=db, secret_key="s", access_ttl_seconds=3600,
+        session_ttl_seconds=86400, embedded_worker=False,
+        login_max_attempts=3, login_lockout_seconds=60,
+    )
+
+    def bad_login() -> None:
+        response = client.post("/api/v1/auth/login", json={
+            "username": "bob", "password": "wrong-password",
+        })
+        assert response.status_code == 401
+
+    with TestClient(create_app(settings)) as client:
+        for _ in range(3):
+            bad_login()
+        locked = client.post("/api/v1/auth/login", json={
+            "username": "bob", "password": "bob-pw-123",
+        })
+        assert locked.status_code == 423, locked.text
+        assert locked.json()["error"]["code"] == "LOGIN_LOCKED"
+        assert locked.json()["error"]["details"]["retryAfter"] > 0
+
+    # A fresh app process/connection still sees the lockout from SQLite.
+    with TestClient(create_app(settings)) as client:
+        still_locked = client.post("/api/v1/auth/login", json={
+            "username": "bob", "password": "bob-pw-123",
+        })
+        assert still_locked.status_code == 423, still_locked.text
+
+        signed_in = client.post("/api/v1/auth/login", json={
+            "username": "admin", "password": "admin-pw",
+        })
+        assert signed_in.status_code == 200, signed_in.text
+        row = next(
+            item for item in client.get("/api/v1/users").json()["items"]
+            if item["username"] == "bob"
+        )
+        assert row["loginLockedUntil"] is not None
+        assert row["loginFailedAttempts"] == 0
+
+        unlocked = client.post(
+            f"/api/v1/users/{bob['userId']}/unlock-login",
+        )
+        assert unlocked.status_code == 200, unlocked.text
+        assert unlocked.json()["loginLockedUntil"] is None
+        assert unlocked.json()["loginFailedAttempts"] == 0
+
+        client.post("/api/v1/auth/logout")
+        assert client.post("/api/v1/auth/login", json={
+            "username": "bob", "password": "bob-pw-123",
+        }).status_code == 200

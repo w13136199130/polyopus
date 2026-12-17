@@ -11,7 +11,7 @@ import time
 from typing import Any, cast
 
 from polyopus.domains.audit import service as audit
-from polyopus.domains.identity import rbac
+from polyopus.domains.identity import lockout, rbac
 from polyopus.platform.db.seed import hash_password
 from polyopus.platform.errors import AppError
 from polyopus.platform.security import tokens
@@ -63,7 +63,11 @@ def _normalize_avatar(value: str | None) -> str | None:
     return text
 
 
-def _user_view(row: sqlite3.Row) -> dict[str, Any]:
+def _user_view(
+    conn: sqlite3.Connection,
+    row: sqlite3.Row,
+    lockout_states: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     roles = [r for r in str(row["roles"] or "").split(",") if r]
     avatar = str(row["avatar"] or "")
     avatar_emoji = (
@@ -79,6 +83,14 @@ def _user_view(row: sqlite3.Row) -> dict[str, Any]:
             )
         except (ValueError, TypeError):
             permissions_override = None
+    if lockout_states is not None:
+        lock_state = lockout.state_from_map(
+            lockout_states, str(row["username"]),
+        )
+    else:
+        lock_state = lockout.state_for(
+            conn, tenant_id=str(row["tenant_id"]), username=str(row["username"]),
+        )
     return {
         "id": row["user_id"],
         "userId": row["user_id"],
@@ -98,6 +110,8 @@ def _user_view(row: sqlite3.Row) -> dict[str, Any]:
         "hasPassword": bool(row["password_hash"]),
         "mfaEnabled": bool(row["mfa_enabled"]),
         "agentCount": int(row["agent_count"] or 0),
+        "loginFailedAttempts": lock_state["failedAttempts"],
+        "loginLockedUntil": lock_state["lockedUntil"],
         "createdAt": row["created_at"],
         "lastLoginAt": row["last_login_at"],
     }
@@ -120,7 +134,8 @@ def list_users(conn: sqlite3.Connection, tenant_id: str) -> list[dict[str, Any]]
         """,
         (tenant_id,),
     ).fetchall()
-    return [_user_view(row) for row in rows]
+    lockouts = lockout.states(conn, tenant_id=tenant_id)
+    return [_user_view(conn, row, lockouts) for row in rows]
 
 
 def _get_user(conn: sqlite3.Connection, tenant_id: str, user_id: str) -> sqlite3.Row:
@@ -234,7 +249,7 @@ def create_user(
                "username": username, "roles": roles,
                "permissions": permissions, "maxAgents": max_agents_value,
            })
-    return _user_view(_get_user(conn, tenant_id, user_id))
+    return _user_view(conn, _get_user(conn, tenant_id, user_id))
 
 
 def update_user(
@@ -324,7 +339,7 @@ def update_user(
                "avatar": bool(avatar_value), "status": status, "roles": roles,
                "permissions": permissions, "maxAgents": max_agents,
            })
-    return _user_view(_get_user(conn, tenant_id, user_id))
+    return _user_view(conn, _get_user(conn, tenant_id, user_id))
 
 
 def reset_password(
@@ -332,7 +347,7 @@ def reset_password(
 ) -> dict[str, Any]:
     """Reset a user's password, revoke their sessions and return the
     one-time temporary password (docs/29: reset returns a temp password)."""
-    _get_user(conn, tenant_id, user_id)
+    row = _get_user(conn, tenant_id, user_id)
     temporary = secrets.token_urlsafe(9)
     now = int(time.time())
     conn.execute(
@@ -340,13 +355,29 @@ def reset_password(
         (hash_password(temporary), now, user_id),
     )
     conn.execute(
-        "UPDATE sessions SET revoked_at = ? WHERE tenant_id = ? AND user_id = ? "
-        "AND revoked_at IS NULL", (now, tenant_id, user_id),
+        "UPDATE sessions SET revoked_at = ? WHERE tenant_id = ? AND user_id = ?"
+        " AND revoked_at IS NULL", (now, tenant_id, user_id),
     )
     conn.commit()
+    lockout.clear(
+        conn, tenant_id=tenant_id, username=str(row["username"]),
+    )
     _audit(conn, action="user.reset_password", tenant_id=tenant_id, actor=by,
            resource_id=user_id)
     return {"userId": user_id, "temporaryPassword": temporary}
+
+
+def unlock_login(
+    conn: sqlite3.Connection, *, tenant_id: str, user_id: str, by: str,
+) -> dict[str, Any]:
+    """Clear a user's persistent login failures and active lockout."""
+    row = _get_user(conn, tenant_id, user_id)
+    lockout.clear(conn, tenant_id=tenant_id, username=str(row["username"]))
+    _audit(
+        conn, action="user.unlock_login", tenant_id=tenant_id, actor=by,
+        resource_id=user_id, detail={"username": str(row["username"])},
+    )
+    return _user_view(conn, _get_user(conn, tenant_id, user_id))
 
 
 def delete_user(
@@ -378,6 +409,9 @@ def delete_user(
         "AND revoked_at IS NULL", (now, tenant_id, user_id),
     )
     conn.commit()
+    lockout.clear(
+        conn, tenant_id=tenant_id, username=str(row["username"]),
+    )
     # V1-06: keep the audit trail, drop the deleted user's identity.
     audit.anonymize_actor(conn, tenant_id=tenant_id, actor_id=user_id)
     _audit(conn, action="user.delete", tenant_id=tenant_id, actor=actor_id,
@@ -538,7 +572,7 @@ def accept_invite(
     ).fetchone()
     assert invite_row is not None
     _ = preview  # validated before mutation
-    return [_user_view(user_row), _invite_view(invite_row)]
+    return [_user_view(conn, user_row), _invite_view(invite_row)]
 
 
 def revoke_invite(
@@ -558,5 +592,5 @@ def revoke_invite(
 __all__ = [
     "accept_invite", "create_invite", "create_user", "delete_user",
     "get_invite_row", "list_invites", "list_users", "preview_invite",
-    "revoke_invite", "update_user",
+    "reset_password", "revoke_invite", "unlock_login", "update_user",
 ]

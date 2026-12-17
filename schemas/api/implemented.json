@@ -1,5 +1,5 @@
 {
-  "count": 323,
+  "count": 324,
   "ops": [
     {
       "method": "DELETE",
@@ -1188,6 +1188,10 @@
     {
       "method": "POST",
       "path": "/api/v1/users/{user_id}/reset-password"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/users/{user_id}/unlock-login"
     },
     {
       "method": "POST",

@@ -65,9 +65,6 @@ function statusText(plugin: PluginRow): string {
 const PERMISSION_LABELS: Record<string, string> = {
   network: "网络访问",
   "tools:call": "调用插件工具",
-  "tools:read": "读取工具列表",
-  "files:read": "读取工作区文件",
-  "files:write": "写入工作区文件",
 };
 
 function permissionLabel(code: string): string {
@@ -789,8 +786,8 @@ export function AdminPluginsTab({
                   <dt>依赖</dt>
                   <dd>
                     {selectedPlugin.requiresNetwork
-                      ? "网络访问 · 内置 MCP 运行时"
-                      : "无外部网络依赖 · 内置 MCP 运行时"}
+                      ? "清单声明网络访问 · MCP 运行时"
+                      : "未声明网络访问 · MCP 运行时"}
                   </dd>
                 </div>
                 <div>
@@ -815,7 +812,7 @@ export function AdminPluginsTab({
                   <dt>签名</dt>
                   <dd>
                     {selectedPlugin.signed
-                      ? "已签名 · 本地可信签名"
+                      ? "本地签名（安装时由本机生成，非发布者签名）"
                       : "未签名"}
                   </dd>
                 </div>
@@ -865,6 +862,16 @@ export function AdminPluginsTab({
                   ))
                   : <span className={styles.muted}>无需额外权限</span>}
               </div>
+              <p className={styles.muted}>
+                network 对 HTTP 运行时强制校验；stdio 子进程尚未启用 OS 级网络/文件沙箱，请只安装可信插件。
+              </p>
+              {selectedPlugin.runtimeEnvVars?.length ? (
+                <p className={styles.muted}>
+                  可读取应用环境变量：{selectedPlugin.runtimeEnvVars.join("、")}
+                </p>
+              ) : (
+                <p className={styles.muted}>不会读取应用环境变量。</p>
+              )}
             </div>
 
             {selectedPlugin.lastError ? (

@@ -106,6 +106,17 @@ def reset_user_password(
     )
 
 
+@router.post("/{user_id}/unlock-login")
+def unlock_user_login(
+    user_id: str,
+    actor: User = Depends(require_permission("user:write")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    return admin.unlock_login(
+        conn, tenant_id=actor.tenant_id, user_id=user_id, by=actor.user_id,
+    )
+
+
 @router.delete("/{user_id}")
 def delete_user(
     user_id: str,

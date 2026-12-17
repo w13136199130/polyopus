@@ -341,6 +341,7 @@
 | PATCH | `/users/{userId}` | 修改角色/状态/昵称/邮箱/头像/权限快照/专家数上限/默认专家 | `user:write` |
 | DELETE | `/users/{userId}` | 删除（不可删自己） | `user:write` |
 | POST | `/users/{userId}/reset-password` | 重置并返回临时密码 | `user:write` |
+| POST | `/users/{userId}/unlock-login` | 解除登录失败锁定 | `user:write` |
 | POST | `/users/batch` | 批量启停/删除 | `user:write` |
 | POST | `/users/import` | CSV 导入（dry-run + 逐项失败） | `user:write` |
 | GET | `/invites` | 邀请列表，`status` | `user:invite` |

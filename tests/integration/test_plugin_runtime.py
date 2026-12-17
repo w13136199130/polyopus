@@ -198,6 +198,49 @@ def test_uninstall_removes_plugin_tools(world: World) -> None:
     ).fetchone()
     assert row is not None and int(row[0]) == 0
 
+
+def test_runtime_env_is_allowlisted_and_permissions_are_enforced() -> None:
+    base_runtime = {
+        "transport": "stdio",
+        "command": sys.executable,
+        "args": ["-m", "polyopus.domains.plugins.example_mcp"],
+        "timeoutSeconds": 15,
+    }
+    manifest = _manifest(
+        runtime={**base_runtime, "envVars": ["PUBLIC_FLAG"]},
+    )
+    server = runtime.server_of(
+        PLUGIN_ID, manifest,
+        extra_env={"PUBLIC_FLAG": "on", "STORED_SECRET": "must-not-leak"},
+    )
+    assert server.env["PUBLIC_FLAG"] == "on"
+    assert "STORED_SECRET" not in server.env
+
+    # Without an explicit envVars allowlist no tenant variable is injected.
+    plain = runtime.server_of(
+        PLUGIN_ID, _manifest(runtime=base_runtime),
+        extra_env={"STORED_SECRET": "must-not-leak"},
+    )
+    assert "STORED_SECRET" not in plain.env
+
+    with pytest.raises(AppError) as denied:
+        runtime.server_of(PLUGIN_ID, _manifest(permissions=[]))
+    assert denied.value.code == "FORBIDDEN"
+    assert denied.value.details["reason"] == "plugin_permission_missing"
+
+    http_without_network = _manifest(
+        permissions=["tools:call"],
+        runtime={
+            "transport": "http",
+            "url": "https://mcp.example.com/mcp",
+        },
+    )
+    with pytest.raises(AppError) as network_denied:
+        runtime.server_of(PLUGIN_ID, http_without_network)
+    assert network_denied.value.code == "FORBIDDEN"
+    assert network_denied.value.details["permission"] == "network"
+
+
 # T-PLUG-01
 
 

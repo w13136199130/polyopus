@@ -35,6 +35,7 @@ def env(tmp_path: Path) -> Iterator[tuple[Path, TestClient, Path]]:
         db_path=db, secret_key="s", access_ttl_seconds=3600,
         session_ttl_seconds=86400, embedded_worker=False,
         data_dir=tmp_path / "data",
+        workspace_dir=tmp_path / "workspace",
     )
     with TestClient(create_app(settings)) as client:
         login = client.post("/api/v1/auth/login", json={
@@ -214,6 +215,21 @@ def test_tenant_purge_exports_then_deletes_and_anonymizes(
 ) -> None:
     db, client, data_dir = env
     now = int(time.time())
+    workspace = Path(client.app.state.settings.workspace_dir)
+    tenant_file = (
+        workspace / "tenants" / "tenant_b" / "users" / "us_b"
+        / "workspaces" / "default" / "outputs" / "secret.txt"
+    )
+    tenant_file.parent.mkdir(parents=True, exist_ok=True)
+    tenant_file.write_text("tenant workspace data", encoding="utf-8")
+    cache_file = (
+        data_dir / "storage-cache" / "sb_b" / "tenants" / "tenant_b" / "blob"
+    )
+    cache_file.parent.mkdir(parents=True, exist_ok=True)
+    cache_file.write_text("cache", encoding="utf-8")
+    old_export = data_dir / "exports" / "tenant_b" / "dj_old" / "export.jsonl"
+    old_export.parent.mkdir(parents=True, exist_ok=True)
+    old_export.write_text("old export", encoding="utf-8")
     conn = m.connect(db)
     try:
         conn.execute(
@@ -230,6 +246,54 @@ def test_tenant_purge_exports_then_deletes_and_anonymizes(
             "INSERT INTO threads (tenant_id, thread_id, owner_id, title, status,"
             " created_at, updated_at) VALUES ('tenant_b', 'th_b', 'us_b', 'b',"
             " 'active', ?, ?)", (now, now),
+        )
+        conn.execute(
+            "INSERT INTO storage_backends (backend_id, tenant_id, name, kind,"
+            " config_json, status, is_default, created_at, updated_at)"
+            " VALUES ('sb_b', 'tenant_b', 'B cache', 's3', '{}', 'active', 0,"
+            " ?, ?)", (now, now),
+        )
+        conn.execute(
+            "INSERT INTO groups (group_id, tenant_id, name, created_at,"
+            " updated_at) VALUES ('grp_b', 'tenant_b', 'B group', ?, ?)",
+            (now, now),
+        )
+        conn.execute(
+            "INSERT INTO group_members (group_id, user_id, created_at)"
+            " VALUES ('grp_b', 'us_b', ?)", (now,),
+        )
+        conn.execute(
+            "INSERT INTO knowledge_bases (kb_id, tenant_id, name, created_by,"
+            " created_at, updated_at) VALUES ('kb_b', 'tenant_b', 'B KB',"
+            " 'us_b', ?, ?)", (now, now),
+        )
+        conn.execute(
+            "INSERT INTO knowledge_acl (kb_id, subject_type, subject_id,"
+            " permission) VALUES ('kb_b', 'user', 'us_b', 'manage')",
+        )
+        conn.execute(
+            'CREATE VIRTUAL TABLE IF NOT EXISTS "kb_chunks_fts_kb_b"'
+            " USING fts5(content, kb_id UNINDEXED)",
+        )
+        conn.execute(
+            "INSERT INTO plugins (plugin_id, tenant_id, version, manifest_json,"
+            " status, signature, installed_at) VALUES ('pl_b', 'tenant_b',"
+            " '1.0', '{}', 'enabled', 'sig', ?)", (now,),
+        )
+        conn.execute(
+            "INSERT INTO plugin_signatures (plugin_id, version, sha256, signer,"
+            " signed_at) VALUES ('pl_b', '1.0', 'sha', 'local', ?)", (now,),
+        )
+        conn.execute(
+            "INSERT INTO tools (tool_key, source, version, spec_json,"
+            " enabled_global, created_at, updated_at) VALUES"
+            " ('plugin.pl_b.echo', 'plugin', '1.0',"
+            ' \'{"pluginId":"pl_b"}\', 1, ?, ?)', (now, now),
+        )
+        conn.execute(
+            "INSERT INTO tool_settings (tenant_id, agent_id, tool_key, enabled,"
+            " updated_at) VALUES ('tenant_b', 'ag_b', 'plugin.pl_b.echo', 1,"
+            " ?)", (now,),
         )
         audit.record(conn, tenant_id="tenant_b", actor_id="us_b",
                      action="chat.write", result="ok", detail={"pii": "secret"})
@@ -251,14 +315,22 @@ def test_tenant_purge_exports_then_deletes_and_anonymizes(
 
     conn = m.connect(db)
     try:
-        data_jobs.run_pending(conn, data_dir)
+        data_jobs.run_pending(
+            conn, data_dir, workspace_dir=workspace,
+        )
     finally:
         conn.close()
 
     job = client.get(f"/api/v1/admin/data-jobs/{job_id}")
     assert job.status_code == 200, job.text
     assert job.json()["status"] == "done"
-    assert Path(str(job.json()["storageRef"])).is_file()
+    evidence = Path(str(job.json()["storageRef"]))
+    assert evidence.is_file()
+    evidence_text = evidence.read_text(encoding="utf-8")
+    assert '"password_hash":"[redacted]"' in evidence_text
+    assert not tenant_file.exists()
+    assert not cache_file.parent.parent.parent.exists()
+    assert not old_export.parent.parent.exists()
 
     conn = m.connect(db)
     try:
@@ -271,6 +343,26 @@ def test_tenant_purge_exports_then_deletes_and_anonymizes(
         assert conn.execute(
             "SELECT count(*) FROM threads WHERE tenant_id = 'tenant_b'"
         ).fetchone()[0] == 0
+        assert conn.execute(
+            "SELECT count(*) FROM group_members WHERE group_id = 'grp_b'"
+        ).fetchone()[0] == 0
+        assert conn.execute(
+            "SELECT count(*) FROM knowledge_acl WHERE kb_id = 'kb_b'"
+        ).fetchone()[0] == 0
+        assert conn.execute(
+            "SELECT count(*) FROM sqlite_master WHERE type = 'table'"
+            " AND name = 'kb_chunks_fts_kb_b'"
+        ).fetchone()[0] == 0
+        assert conn.execute(
+            "SELECT count(*) FROM plugin_signatures WHERE plugin_id = 'pl_b'"
+        ).fetchone()[0] == 0
+        assert conn.execute(
+            "SELECT count(*) FROM tools WHERE tool_key = 'plugin.pl_b.echo'"
+        ).fetchone()[0] == 0
+        assert conn.execute(
+            "SELECT count(*) FROM tool_settings"
+            " WHERE tool_key = 'plugin.pl_b.echo'"
+        ).fetchone()[0] == 0
         row = conn.execute(
             "SELECT actor_id, detail_json FROM audit_log WHERE tenant_id = 'tenant_b'"
         ).fetchone()
@@ -279,6 +371,91 @@ def test_tenant_purge_exports_then_deletes_and_anonymizes(
     assert row is not None
     assert row[0] is None
     assert json.loads(row[1]) == {}
+
+
+def test_user_export_includes_personal_scope_without_secrets(
+    env: tuple[Path, TestClient, Path],
+) -> None:
+    db, client, data_dir = env
+    admin = _admin_id(client)
+    now = int(time.time())
+    conn = m.connect(db)
+    try:
+        conn.execute(
+            "UPDATE users SET preferences_json = ? WHERE user_id = ?",
+            ('{"notifications":{"task":false}}', admin),
+        )
+        conn.execute(
+            "INSERT INTO memory_atoms (atom_id, tenant_id, agent_id, kind, text,"
+            " confidence, status, source, evidence_json, created_at,"
+            " updated_at, owner_id, scope) VALUES ('ma_1', 'default', 'ag_1',"
+            " 'fact', '用户喜欢绿茶', 1.0, 'active', 'explicit_user', '{}',"
+            " ?, ?, ?, 'user')", (now, now, admin),
+        )
+        conn.execute(
+            "INSERT INTO notifications (notification_id, tenant_id, user_id,"
+            " kind, title, dedupe_key, created_at) VALUES ('nt_1', 'default',"
+            " ?, 'task', '提醒', 'dedupe-1', ?)", (admin, now),
+        )
+        conn.execute(
+            "INSERT INTO agents (agent_id, tenant_id, name, created_by,"
+            " created_at, updated_at) VALUES ('ag_1', 'default', '我的专家',"
+            " ?, ?, ?)", (admin, now, now),
+        )
+        conn.execute(
+            "INSERT INTO knowledge_bases (kb_id, tenant_id, name, created_by,"
+            " created_at, updated_at) VALUES ('kb_1', 'default', '我的知识库',"
+            " ?, ?, ?)", (admin, now, now),
+        )
+        conn.execute(
+            "INSERT INTO knowledge_docs (tenant_id, doc_id, kb_id, filename,"
+            " mime, size, sha256, status, storage_key, created_at, updated_at)"
+            " VALUES ('default', 'kd_1', 'kb_1', 'a.md', 'text/markdown', 3,"
+            " 'sha', 'ready', 'kb/kb_1/kd_1', ?, ?)", (now, now),
+        )
+        conn.execute(
+            "INSERT INTO connector_instances (tenant_id, instance_id, kind,"
+            " display_name, config_enc, auth_kind, owner_id, created_at,"
+            " updated_at) VALUES ('default', 'ci_1', 'webhook', '我的回调',"
+            " 'ciphertext-secret', 'token', ?, ?, ?)", (admin, now, now),
+        )
+        conn.execute(
+            "INSERT INTO api_keys (api_key_id, tenant_id, user_id, name,"
+            " prefix, key_hash, scopes_json, created_at) VALUES ('ak_1',"
+            " 'default', ?, '导出密钥', 'po_prefix', 'hash-secret', '[]', ?)",
+            (admin, now),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    created = client.post("/api/v1/me/export", json={"format": "jsonl"})
+    assert created.status_code == 202, created.text
+    job_id = created.json()["jobId"]
+    conn = m.connect(db)
+    try:
+        data_jobs.run_pending(conn, data_dir)
+    finally:
+        conn.close()
+    job = client.get(f"/api/v1/me/export/{job_id}")
+    assert job.status_code == 200, job.text
+    path = Path(str(job.json()["storageRef"]))
+    text = path.read_text(encoding="utf-8")
+    records: dict[str, list[dict[str, object]]] = {}
+    for line in text.splitlines():
+        row = json.loads(line)
+        records.setdefault(row["type"], []).append(row["data"])
+    assert records["user"][0]["preferences"] == {"notifications": {"task": False}}
+    assert records["memory_atoms"][0]["text"] == "用户喜欢绿茶"
+    assert records["notifications"][0]["title"] == "提醒"
+    assert records["agents"][0]["name"] == "我的专家"
+    assert records["knowledge_bases"][0]["name"] == "我的知识库"
+    assert records["knowledge_docs"][0]["filename"] == "a.md"
+    assert records["connector_instances"][0]["display_name"] == "我的回调"
+    assert records["api_keys"][0]["name"] == "导出密钥"
+    assert "ciphertext-secret" not in text
+    assert "hash-secret" not in text
+    assert "config_enc" not in text and "key_hash" not in text
 
 
 def test_admin_data_jobs_listing(tmp_path: Path) -> None:
@@ -292,6 +469,7 @@ def test_admin_data_jobs_listing(tmp_path: Path) -> None:
         db_path=db, secret_key="s", access_ttl_seconds=3600,
         session_ttl_seconds=86400, embedded_worker=False,
         data_dir=tmp_path / "data",
+        workspace_dir=tmp_path / "workspace",
     )
     with TestClient(create_app(settings)) as client:
         client.post("/api/v1/auth/login", json={

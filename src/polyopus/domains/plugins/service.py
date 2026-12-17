@@ -32,6 +32,8 @@ TRUSTED_SIGNERS = ("local",)
 MAX_ZIP_BYTES = 8_000_000
 MAX_ZIP_FILES = 500
 MAX_ZIP_UNPACKED_BYTES = 30_000_000
+SUPPORTED_PERMISSIONS = ("network", "tools:call")
+_ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _PLUGIN_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
 
@@ -78,6 +80,7 @@ def market_manifest(
     }
     if package_path is not None:
         manifest["packagePath"] = str(package_path)
+        manifest["runtime"]["cwd"] = str(package_path)
     return manifest
 
 
@@ -125,6 +128,75 @@ def _validate(manifest: dict[str, Any]) -> None:
             "PLUGIN_INVALID_ARCHIVE",
             details={"field": "runtime", "reason": "required_for_v2"},
         )
+    permissions = manifest.get("permissions")
+    if permissions is None:
+        permissions = []
+    if not isinstance(permissions, list) or any(
+        not isinstance(item, str) for item in permissions
+    ):
+        raise AppError(
+            "PLUGIN_INVALID_ARCHIVE",
+            details={"field": "permissions", "reason": "must_be_list_of_strings"},
+        )
+    unsupported = [item for item in permissions if item not in SUPPORTED_PERMISSIONS]
+    if unsupported:
+        raise AppError(
+            "PLUGIN_INVALID_ARCHIVE",
+            details={
+                "field": "permissions",
+                "reason": "unsupported_permission",
+                "permission": unsupported[0],
+                "supported": list(SUPPORTED_PERMISSIONS),
+            },
+        )
+    runtime_cfg = manifest.get("runtime")
+    if isinstance(runtime_cfg, dict):
+        transport = str(runtime_cfg.get("transport") or "stdio")
+        if transport not in ("stdio", "http"):
+            raise AppError(
+                "PLUGIN_INVALID_ARCHIVE",
+                details={"field": "runtime.transport", "reason": "unsupported"},
+            )
+        if transport == "http" and "network" not in permissions:
+            raise AppError(
+                "PLUGIN_INVALID_ARCHIVE",
+                details={
+                    "field": "permissions",
+                    "reason": "network_permission_required",
+                    "transport": "http",
+                },
+            )
+        if "tools:call" not in permissions:
+            raise AppError(
+                "PLUGIN_INVALID_ARCHIVE",
+                details={
+                    "field": "permissions",
+                    "reason": "tool_call_permission_required",
+                },
+            )
+        env_vars = runtime_cfg.get("envVars")
+        if env_vars is not None:
+            if not isinstance(env_vars, list) or any(
+                not isinstance(item, str) or not _ENV_NAME.match(item)
+                for item in env_vars
+            ):
+                raise AppError(
+                    "PLUGIN_INVALID_ARCHIVE",
+                    details={
+                        "field": "runtime.envVars",
+                        "reason": "invalid_env_name",
+                    },
+                )
+        env = runtime_cfg.get("env")
+        if env is not None and (
+            not isinstance(env, dict)
+            or any(not isinstance(k, str) or not isinstance(v, str)
+                   for k, v in env.items())
+        ):
+            raise AppError(
+                "PLUGIN_INVALID_ARCHIVE",
+                details={"field": "runtime.env", "reason": "must_be_string_map"},
+            )
     tools = manifest.get("tools") or []
     if not isinstance(tools, list):
         raise AppError("PLUGIN_INVALID_ARCHIVE", details={"field": "tools"})
@@ -180,6 +252,11 @@ def _view(conn: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]:
         str(runtime_cfg.get("transport") or "stdio")
         if isinstance(runtime_cfg, dict) else ""
     )
+    runtime_env_vars = (
+        [str(item) for item in runtime_cfg.get("envVars") or []]
+        if isinstance(runtime_cfg, dict)
+        and isinstance(runtime_cfg.get("envVars"), list) else []
+    )
     return {
         "id": row["plugin_id"],
         "pluginId": row["plugin_id"],
@@ -201,6 +278,7 @@ def _view(conn: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]:
         "toolCount": len(tools),
         "runtimeKind": runtime_kind,
         "runtimeTransport": runtime_transport,
+        "runtimeEnvVars": runtime_env_vars,
         "runtimeReady": (
             runtime_kind == "mcp"
             and isinstance(manifest.get("runtime"), dict)
@@ -726,7 +804,14 @@ def install_zip_plugin(
                 cwd_raw = str(runtime_cfg.get("cwd") or "").strip()
                 if not cwd_raw:
                     runtime_cfg["cwd"] = str(final)
-                elif not Path(cwd_raw).is_absolute():
+                elif Path(cwd_raw).is_absolute():
+                    # Uploaded packages cannot point cwd at the server
+                    # workspace/data or any path outside their own package.
+                    raise AppError(
+                        "PLUGIN_INVALID_ARCHIVE",
+                        details={"reason": "unsafe_runtime_cwd"},
+                    )
+                else:
                     resolved_cwd = (final / cwd_raw).resolve()
                     if not resolved_cwd.is_relative_to(final):
                         raise AppError(

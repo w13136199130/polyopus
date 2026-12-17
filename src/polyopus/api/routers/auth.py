@@ -17,7 +17,7 @@ from polyopus.api.deps import (
     get_db,
     require_step_up,
 )
-from polyopus.domains.identity import mfa, rbac
+from polyopus.domains.identity import lockout, mfa, rbac
 from polyopus.domains.identity.service import (
     Session,
     User,
@@ -107,31 +107,14 @@ def _issue_access(request: Request, session_id: str, user: User) -> str:
     )
 
 
-_LOGIN_FAILURES: dict[str, tuple[int, int]] = {}
-
-
 def _check_login_lockout(
-    settings: object, tenant: str, username: str,
-) -> str:
-    key = f"{tenant}:{username.strip().lower()}"
-    entry = _LOGIN_FAILURES.get(key)
-    if entry and entry[1] > int(time.time()):
-        raise AppError(
-            "LOGIN_LOCKED",
-            details={"retryAfter": entry[1] - int(time.time())},
-        )
-    return key
-
-
-def _record_login_failure(key: str, settings: object) -> None:
-    now = int(time.time())
-    attempts = (_LOGIN_FAILURES.get(key) or (0, 0))[0] + 1
-    max_attempts = int(getattr(settings, "login_max_attempts", 5))
-    lockout = int(getattr(settings, "login_lockout_seconds", 900))
-    if attempts >= max_attempts:
-        _LOGIN_FAILURES[key] = (0, now + lockout)
-    else:
-        _LOGIN_FAILURES[key] = (attempts, 0)
+    conn: Connection, tenant: str, username: str,
+) -> None:
+    remaining = lockout.retry_after(
+        conn, tenant_id=tenant, username=username,
+    )
+    if remaining > 0:
+        raise AppError("LOGIN_LOCKED", details={"retryAfter": remaining})
 
 
 def _require_mfa(conn: Connection, user: User, code: str | None) -> None:
@@ -150,7 +133,7 @@ def login(
 ) -> dict[str, object]:
     settings = request.app.state.settings
     tenant = body.tenant or "default"
-    failure_key = _check_login_lockout(settings, tenant, body.username)
+    _check_login_lockout(conn, tenant, body.username)
     try:
         user = rbac.with_permissions(
             conn,
@@ -161,9 +144,15 @@ def login(
         )
     except AppError as exc:
         if exc.code == "AUTH_FAILED":
-            _record_login_failure(failure_key, settings)
+            lockout.record_failure(
+                conn, tenant_id=tenant, username=body.username,
+                max_attempts=int(getattr(settings, "login_max_attempts", 5)),
+                lockout_seconds=int(
+                    getattr(settings, "login_lockout_seconds", 900)
+                ),
+            )
         raise
-    _LOGIN_FAILURES.pop(failure_key, None)
+    lockout.clear(conn, tenant_id=tenant, username=body.username)
     _require_mfa(conn, user, body.mfa_code)
     conn.execute(
         "UPDATE users SET last_login_at = ? WHERE user_id = ?",

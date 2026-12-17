@@ -301,6 +301,10 @@ class _StdioSession:
                 key: os.environ[key] for key in self._RUNTIME_ENV
                 if key in os.environ
             }
+            # The JSON-RPC framing on stdin/stdout is UTF-8. Force Python
+            # children on Windows off the legacy ANSI code page.
+            env.setdefault("PYTHONIOENCODING", "utf-8")
+            env.setdefault("PYTHONUTF8", "1")
             env.update(server.env)
         else:
             env = {**os.environ, **server.env}

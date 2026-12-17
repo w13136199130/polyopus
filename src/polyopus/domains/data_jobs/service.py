@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import re
 import secrets
+import shutil
 import sqlite3
 import time
 from pathlib import Path
@@ -21,9 +22,17 @@ from polyopus.platform.errors import AppError
 
 JOB_KINDS = ("export", "delete")
 TENANT_EXPORT_TABLES = (
-    "tenants", "threads", "messages", "turns", "tickets", "reports",
+    "tenants", "users", "threads", "messages", "turns", "tickets", "reports",
     "timeline_events", "usage_ledger", "artifacts", "audit_log",
+    "memory_atoms", "memory_events", "knowledge_bases", "knowledge_docs",
+    "knowledge_chunks", "agents", "agent_versions", "agent_files",
+    "notifications", "attentions", "channels", "connector_instances",
 )
+# Never copy credentials or password verifiers into purge evidence files.
+_SENSITIVE_EXPORT_COLUMNS = frozenset({
+    "password_hash", "secret_enc", "recovery_codes_enc", "credential_json",
+    "credential_ref", "config_enc", "key_hash", "refresh_hash",
+})
 _SAFE = re.compile(r"[^A-Za-z0-9_.-]+")
 
 
@@ -139,6 +148,7 @@ def list_jobs(
 
 def run_pending(
     conn: sqlite3.Connection, data_dir: Path, *, limit: int = 5,
+    workspace_dir: Path | None = None,
 ) -> int:
     """Claim and run queued jobs; failures are recorded, never raised."""
     completed = 0
@@ -158,14 +168,19 @@ def run_pending(
         if cur.rowcount != 1:
             continue
         try:
-            run_job(conn, job_id, data_dir)
+            run_job(
+                conn, job_id, data_dir, workspace_dir=workspace_dir,
+            )
         except Exception as exc:  # noqa: BLE001 - the worker loop must survive
             _fail(conn, job_id, str(exc))
         completed += 1
     return completed
 
 
-def run_job(conn: sqlite3.Connection, job_id: str, data_dir: Path) -> None:
+def run_job(
+    conn: sqlite3.Connection, job_id: str, data_dir: Path, *,
+    workspace_dir: Path | None = None,
+) -> None:
     row = conn.execute(
         "SELECT * FROM data_jobs WHERE job_id = ?", (job_id,)
     ).fetchone()
@@ -184,7 +199,9 @@ def run_job(conn: sqlite3.Connection, job_id: str, data_dir: Path) -> None:
             storage_ref = _export_user(conn, row, scope, data_dir)
             status = "ready"
         elif str(row["kind"]) == "delete":
-            storage_ref = _purge_tenant(conn, row, scope, data_dir)
+            storage_ref = _purge_tenant(
+                conn, row, scope, data_dir, workspace_dir=workspace_dir,
+            )
             status = "done"
         else:
             raise AppError("VALIDATION_FAILED", details={"kind": row["kind"]})
@@ -260,10 +277,17 @@ def _user_data(
 ) -> dict[str, list[dict[str, Any]]]:
     user = _rows(
         conn,
-        "SELECT user_id, tenant_id, username, display_name, is_owner, status,"
-        " created_at, last_login_at FROM users WHERE tenant_id = ? AND user_id = ?",
+        "SELECT user_id, tenant_id, username, display_name, email, is_owner,"
+        " status, preferences_json, created_at, last_login_at"
+        " FROM users WHERE tenant_id = ? AND user_id = ?",
         [tenant_id, user_id],
     )
+    for row in user:
+        raw = row.pop("preferences_json", None)
+        try:
+            row["preferences"] = json.loads(str(raw)) if raw else {}
+        except (TypeError, ValueError):
+            row["preferences"] = {}
     threads = _rows(
         conn, "SELECT * FROM threads WHERE tenant_id = ? AND owner_id = ?",
         [tenant_id, user_id],
@@ -303,10 +327,75 @@ def _user_data(
         )
     tickets = _rows(
         conn,
-        "SELECT * FROM tickets WHERE tenant_id = ? "
-        "AND json_extract(actor_json, '$.id') = ?",
+        "SELECT * FROM tickets WHERE tenant_id = ? AND ("
+        " json_extract(actor_json, '$.id') = ?"
+        " OR owner_id = ? OR assignee_id = ?)",
+        [tenant_id, user_id, user_id, user_id],
+    )
+    memory_atoms = _rows(
+        conn,
+        "SELECT atom_id, tenant_id, agent_id, owner_id, scope, kind, text,"
+        " confidence, status, valid_from, valid_to, supersedes, source,"
+        " evidence_json, payload_json, created_at, updated_at"
+        " FROM memory_atoms WHERE tenant_id = ? AND owner_id = ?",
         [tenant_id, user_id],
     )
+    atom_ids = [str(row["atom_id"]) for row in memory_atoms]
+    memory_events: list[dict[str, Any]] = []
+    if atom_ids:
+        place = _in(atom_ids)
+        memory_events = _rows(
+            conn,
+            f"SELECT * FROM memory_events WHERE tenant_id = ?"
+            f" AND atom_id IN ({place})",
+            [tenant_id, *atom_ids],
+        )
+    agents = _rows(
+        conn,
+        "SELECT * FROM agents WHERE tenant_id = ? AND created_by = ?",
+        [tenant_id, user_id],
+    )
+    agent_ids = [str(row["agent_id"]) for row in agents]
+    agent_versions: list[dict[str, Any]] = []
+    agent_files: list[dict[str, Any]] = []
+    if agent_ids:
+        place = _in(agent_ids)
+        agent_versions = _rows(
+            conn,
+            f"SELECT * FROM agent_versions WHERE tenant_id = ?"
+            f" AND agent_id IN ({place})",
+            [tenant_id, *agent_ids],
+        )
+        agent_files = _rows(
+            conn,
+            f"SELECT * FROM agent_files WHERE tenant_id = ?"
+            f" AND agent_id IN ({place})",
+            [tenant_id, *agent_ids],
+        )
+    knowledge_bases = _rows(
+        conn,
+        "SELECT * FROM knowledge_bases WHERE tenant_id = ? AND created_by = ?",
+        [tenant_id, user_id],
+    )
+    kb_ids = [str(row["kb_id"]) for row in knowledge_bases]
+    knowledge_docs: list[dict[str, Any]] = []
+    knowledge_chunks: list[dict[str, Any]] = []
+    if kb_ids:
+        place = _in(kb_ids)
+        knowledge_docs = _rows(
+            conn,
+            f"SELECT * FROM knowledge_docs WHERE tenant_id = ?"
+            f" AND kb_id IN ({place})",
+            [tenant_id, *kb_ids],
+        )
+        knowledge_chunks = _rows(
+            conn,
+            "SELECT chunk_id, tenant_id, doc_id, kb_id, idx, content,"
+            " token_count, heading_path, page_from, page_to, char_start,"
+            f" char_end, embedding_json, metadata_json FROM knowledge_chunks"
+            f" WHERE tenant_id = ? AND kb_id IN ({place})",
+            [tenant_id, *kb_ids],
+        )
     return {
         "user": user,
         "threads": threads,
@@ -317,6 +406,41 @@ def _user_data(
         "events": events,
         "artifacts": artifacts,
         "tickets": tickets,
+        "memory_atoms": memory_atoms,
+        "memory_events": memory_events,
+        "agents": agents,
+        "agent_versions": agent_versions,
+        "agent_files": agent_files,
+        "knowledge_bases": knowledge_bases,
+        "knowledge_docs": knowledge_docs,
+        "knowledge_chunks": knowledge_chunks,
+        "notifications": _rows(
+            conn,
+            "SELECT * FROM notifications WHERE tenant_id = ? AND user_id = ?",
+            [tenant_id, user_id],
+        ),
+        "connector_instances": _rows(
+            conn,
+            "SELECT instance_id, kind, display_name, auth_kind, status,"
+            " owner_id, shared, default_open, tools_count, last_probe_at,"
+            " created_at, updated_at FROM connector_instances"
+            " WHERE tenant_id = ? AND owner_id = ?",
+            [tenant_id, user_id],
+        ),
+        "channels": _rows(
+            conn,
+            "SELECT channel_id, kind, display_name, status, last_error,"
+            " created_by, visibility, created_at, updated_at FROM channels"
+            " WHERE tenant_id = ? AND created_by = ?",
+            [tenant_id, user_id],
+        ),
+        "api_keys": _rows(
+            conn,
+            "SELECT api_key_id, name, prefix, scopes_json, last_used_at,"
+            " expires_at, revoked_at, created_at FROM api_keys"
+            " WHERE tenant_id = ? AND user_id = ?",
+            [tenant_id, user_id],
+        ),
         "usage": _rows(
             conn, "SELECT * FROM usage_ledger WHERE tenant_id = ? AND user_id = ?",
             [tenant_id, user_id],
@@ -382,11 +506,25 @@ def _export_user(
     )
 
 
+def _sanitize_row(row: dict[str, Any]) -> dict[str, Any]:
+    clean: dict[str, Any] = {}
+    for key, value in row.items():
+        if key in _SENSITIVE_EXPORT_COLUMNS:
+            clean[key] = "[redacted]"
+        elif isinstance(value, (bytes, bytearray, memoryview)):
+            clean[key] = f"<binary {len(value)} bytes omitted>"
+        else:
+            clean[key] = value
+    return clean
+
+
 def _tenant_data(conn: sqlite3.Connection, tenant_id: str) -> dict[str, list[dict[str, Any]]]:
     return {
-        name: _rows(
-            conn, f'SELECT * FROM "{name}" WHERE tenant_id = ?', [tenant_id]
-        )
+        name: [
+            _sanitize_row(row) for row in _rows(
+                conn, f'SELECT * FROM "{name}" WHERE tenant_id = ?', [tenant_id]
+            )
+        ]
         for name in TENANT_EXPORT_TABLES
     }
 
@@ -406,9 +544,41 @@ def _tenant_tables(conn: sqlite3.Connection) -> list[str]:
     return out
 
 
+def _remove_tree_within(root: Path, target: Path) -> None:
+    root_resolved = root.resolve()
+    target_resolved = target.resolve()
+    if (
+        target_resolved == root_resolved
+        or not target_resolved.is_relative_to(root_resolved)
+    ):
+        raise AppError(
+            "VALIDATION_FAILED",
+            details={"reason": "unsafe_purge_path"},
+        )
+    if target_resolved.is_dir():
+        shutil.rmtree(target_resolved)
+    elif target_resolved.exists():
+        target_resolved.unlink()
+
+
+def _cleanup_tenant_files(
+    *,
+    data_dir: Path, workspace_dir: Path | None, tenant_id: str,
+    backend_ids: list[str],
+) -> None:
+    exports_root = (Path(data_dir) / "exports").resolve()
+    _remove_tree_within(exports_root, exports_root / _safe(tenant_id))
+    cache_root = (Path(data_dir) / "storage-cache").resolve()
+    for backend_id in backend_ids:
+        _remove_tree_within(cache_root, cache_root / backend_id)
+    if workspace_dir is not None:
+        tenants_root = (Path(workspace_dir) / "tenants").resolve()
+        _remove_tree_within(tenants_root, tenants_root / tenant_id)
+
+
 def _purge_tenant(
     conn: sqlite3.Connection, job: sqlite3.Row, scope: dict[str, Any],
-    data_dir: Path,
+    data_dir: Path, *, workspace_dir: Path | None = None,
 ) -> str:
     target = str(scope.get("tenantId") or "")
     if not target:
@@ -419,8 +589,40 @@ def _purge_tenant(
         data_dir, str(job["tenant_id"]), str(job["job_id"]), tables,
         fmt="jsonl", include_artifacts=True,
     )
+    user_ids = [
+        str(row[0]) for row in conn.execute(
+            "SELECT user_id FROM users WHERE tenant_id = ?", (target,)
+        ).fetchall()
+    ]
+    kb_ids = [
+        str(row[0]) for row in conn.execute(
+            "SELECT kb_id FROM knowledge_bases WHERE tenant_id = ?", (target,)
+        ).fetchall()
+    ]
+    plugin_ids = [
+        str(row[0]) for row in conn.execute(
+            "SELECT plugin_id FROM plugins WHERE tenant_id = ?", (target,)
+        ).fetchall()
+    ]
+    backend_ids = [
+        str(row[0]) for row in conn.execute(
+            "SELECT backend_id FROM storage_backends WHERE tenant_id = ?",
+            (target,),
+        ).fetchall()
+    ]
+    group_ids = [
+        str(row[0]) for row in conn.execute(
+            "SELECT group_id FROM groups WHERE tenant_id = ?", (target,)
+        ).fetchall()
+    ]
+    # 2. Remove tenant-owned files before touching the database so a failed
+    #    cleanup leaves the tenant intact and retryable.
+    _cleanup_tenant_files(
+        data_dir=data_dir, workspace_dir=workspace_dir, tenant_id=target,
+        backend_ids=backend_ids,
+    )
     now = _now()
-    # 2. Soft delete in a separate committed step.
+    # 3. Soft delete in a separate committed step.
     conn.execute(
         "UPDATE users SET deleted_at = ?, status = 'disabled', updated_at = ? "
         "WHERE tenant_id = ?", (now, now, target),
@@ -430,23 +632,54 @@ def _purge_tenant(
         "WHERE tenant_id = ?", (now, now, target),
     )
     conn.commit()
-    # 3. Rows without tenant_id but keyed by user.
-    user_ids = [
-        str(row[0]) for row in conn.execute(
-            "SELECT user_id FROM users WHERE tenant_id = ?", (target,)
-        ).fetchall()
-    ]
+    # 4. Rows without tenant_id but keyed by target users/groups/resources.
     if user_ids:
         place = _in(user_ids)
         conn.execute(f"DELETE FROM user_mfa WHERE user_id IN ({place})", user_ids)
         conn.execute(f"DELETE FROM user_roles WHERE user_id IN ({place})", user_ids)
-    # 4. Business/event/object rows, then the tenant itself.
+    if group_ids:
+        place = _in(group_ids)
+        conn.execute(
+            f"DELETE FROM group_members WHERE group_id IN ({place})", group_ids,
+        )
+    if kb_ids:
+        place = _in(kb_ids)
+        conn.execute(
+            f"DELETE FROM knowledge_acl WHERE kb_id IN ({place})", kb_ids,
+        )
+        existing = {
+            str(row[0]) for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"
+                " AND name LIKE 'kb_chunks_fts_%'"
+            ).fetchall()
+        }
+        for kb_id in kb_ids:
+            table = f"kb_chunks_fts_{kb_id}"
+            if table in existing:
+                quoted = table.replace('"', '""')
+                conn.execute(f'DROP TABLE IF EXISTS "{quoted}"')
+    for plugin_id in plugin_ids:
+        keys = [
+            str(row[0]) for row in conn.execute(
+                "SELECT tool_key FROM tools WHERE source = 'plugin'"
+                " AND json_extract(spec_json, '$.pluginId') = ?",
+                (plugin_id,),
+            ).fetchall()
+        ]
+        for key in keys:
+            conn.execute("DELETE FROM tool_settings WHERE tool_key = ?", (key,))
+            conn.execute("DELETE FROM tools WHERE tool_key = ?", (key,))
+    # 5. Business/event/object rows, then the tenant itself.
     for name in _tenant_tables(conn):
         if name in ("audit_log", "data_jobs", "tenants"):
             continue
         conn.execute(f'DELETE FROM "{name}" WHERE tenant_id = ?', (target,))
+    conn.execute(
+        "DELETE FROM plugin_signatures WHERE plugin_id NOT IN"
+        " (SELECT plugin_id FROM plugins)"
+    )
     conn.execute("DELETE FROM tenants WHERE tenant_id = ?", (target,))
     conn.commit()
-    # 5. Audit rows survive anonymized (docs/31: never physically delete).
+    # 6. Audit rows survive anonymized (docs/31: never physically delete).
     audit.anonymize_tenant(conn, target)
     return storage_ref
