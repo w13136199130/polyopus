@@ -149,10 +149,11 @@ class _PinnedHTTPSConnection(http.client.HTTPSConnection):
         context = ssl.create_default_context()
         super().__init__(ip, port, timeout=timeout, context=context)
         self._server_hostname = server_hostname
+        self._ssl_context = context
 
     def connect(self) -> None:
         sock = socket.create_connection((self.host, self.port), self.timeout)
-        self.sock = self._context.wrap_socket(  # type: ignore[union-attr]
+        self.sock = self._ssl_context.wrap_socket(
             sock, server_hostname=self._server_hostname
         )
 
