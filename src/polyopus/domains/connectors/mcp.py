@@ -183,9 +183,9 @@ class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
         super().__init__()
         self.server = server
 
-    def redirect_request(  # type: ignore[override]
-        self, req, fp, code, msg, headers, newurl,
-    ):
+    def redirect_request(
+        self, req: Any, fp: Any, code: int, msg: Any, headers: Any, newurl: str,
+    ) -> Any:
         _validate_http_url(self.server, newurl)
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 

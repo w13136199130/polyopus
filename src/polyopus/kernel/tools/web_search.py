@@ -1,14 +1,12 @@
-"""web.search: route a search query through the configured search provider."""
+"""web.search spec + argument parsing (pure kernel; domain supplies the runner)."""
 
 from __future__ import annotations
 
 import json
-import sqlite3
-from pathlib import Path
 from typing import Any
 
 from polyopus.kernel.models.gateway import ToolSpec
-from polyopus.kernel.tools.fs_read import ToolError, ToolResult
+from polyopus.kernel.tools.fs_read import ToolError
 
 WEB_SEARCH_SPEC = ToolSpec(
     name="web.search",
@@ -32,13 +30,8 @@ WEB_SEARCH_SPEC = ToolSpec(
 )
 
 
-def execute_web_search(
-    _root: Path,
-    arguments_json: str,
-    *,
-    conn: sqlite3.Connection | None = None,
-    tenant_id: str = "default",
-) -> ToolResult:
+def parse_web_search_arguments(arguments_json: str) -> tuple[str, int]:
+    """Validate tool arguments; the domain layer performs the actual search."""
     try:
         args: dict[str, Any] = json.loads(arguments_json or "{}")
     except json.JSONDecodeError as exc:
@@ -46,19 +39,8 @@ def execute_web_search(
     query = str(args.get("query") or "").strip()
     if not query:
         raise ToolError("TOOL_ARGS_INVALID", "query is required")
-    if conn is None:
-        raise ToolError("TOOL_CONTEXT", "web.search needs a database connection")
-    from polyopus.domains.models import runtime
-    from polyopus.platform.errors import AppError
-
     try:
         max_results = int(args.get("max_results") or 5)
     except (TypeError, ValueError):
         max_results = 5
-    try:
-        output = runtime.web_search(
-            conn, tenant_id, query, max_results=max_results,
-        )
-    except AppError as exc:
-        raise ToolError(exc.normalized_code(), str(exc)) from exc
-    return ToolResult(ok=True, output=output)
+    return query, max_results

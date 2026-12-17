@@ -232,20 +232,26 @@ def _preset_index() -> dict[str, tuple[str, dict[str, Any]]]:
 def _row(
     conn: sqlite3.Connection, tenant_id: str, service_id: str,
 ) -> sqlite3.Row | None:
-    return conn.execute(
-        "SELECT * FROM model_services WHERE tenant_id = ? AND service_id = ?",
-        (tenant_id, service_id),
-    ).fetchone()
+    return cast(
+        sqlite3.Row | None,
+        conn.execute(
+            "SELECT * FROM model_services WHERE tenant_id = ? AND service_id = ?",
+            (tenant_id, service_id),
+        ).fetchone(),
+    )
 
 
 def _settings_row(
     conn: sqlite3.Connection, tenant_id: str, family: str,
 ) -> sqlite3.Row | None:
-    return conn.execute(
-        "SELECT * FROM model_family_settings"
-        " WHERE tenant_id = ? AND family = ?",
-        (tenant_id, family),
-    ).fetchone()
+    return cast(
+        sqlite3.Row | None,
+        conn.execute(
+            "SELECT * FROM model_family_settings"
+            " WHERE tenant_id = ? AND family = ?",
+            (tenant_id, family),
+        ).fetchone(),
+    )
 
 
 def _settings_view(
@@ -679,10 +685,14 @@ def save_settings(
                 "VALIDATION_FAILED",
                 details={"field": "defaultServiceId", "reason": "service_not_found"},
             )
-        meta = prefetched[1] if prefetched is not None else {
-            "builtin": False, "requiresKey": False, "name": str(row["name"]),
-            "kind": str(row["kind"]), "description": "",
-        }
+        if prefetched is not None:
+            meta = prefetched[1]
+        else:
+            assert row is not None
+            meta = {
+                "builtin": False, "requiresKey": False, "name": str(row["name"]),
+                "kind": str(row["kind"]), "description": "",
+            }
         builtin = bool(meta.get("builtin"))
         has_key = bool(row is not None and str(row["api_key_enc"] or ""))
         configured = builtin or (

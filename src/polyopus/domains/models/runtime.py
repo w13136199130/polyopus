@@ -452,16 +452,16 @@ def _multipart_file(
     for key, value in fields.items():
         chunks.append(
             f"--{boundary}\r\nContent-Disposition: form-data; name=\"{key}\"\r\n\r\n"
-            f"{value}\r\n".encode("utf-8")
+            f"{value}\r\n".encode()
         )
     chunks.append(
         (
             f"--{boundary}\r\nContent-Disposition: form-data; name=\"{file_field}\";"
             f" filename=\"{filename}\"\r\nContent-Type: {content_type}\r\n\r\n"
-        ).encode("utf-8")
+        ).encode()
     )
     chunks.append(content)
-    chunks.append(f"\r\n--{boundary}--\r\n".encode("utf-8"))
+    chunks.append(f"\r\n--{boundary}--\r\n".encode())
     return b"".join(chunks), f"multipart/form-data; boundary={boundary}"
 
 

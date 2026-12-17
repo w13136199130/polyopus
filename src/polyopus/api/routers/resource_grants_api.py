@@ -13,10 +13,10 @@ from polyopus.domains.agents import service as agents_service
 from polyopus.domains.channels import service as channels_service
 from polyopus.domains.connectors import service as connectors_service
 from polyopus.domains.conversations import service as conversations_service
-from polyopus.domains.intake import access as source_access
-from polyopus.domains.intake import schedule as schedule_service
 from polyopus.domains.identity import grants
 from polyopus.domains.identity.service import User
+from polyopus.domains.intake import access as source_access
+from polyopus.domains.intake import schedule as schedule_service
 from polyopus.domains.knowledge import service as knowledge_service
 from polyopus.domains.skills import service as skills_service
 from polyopus.domains.tickets import access as ticket_access

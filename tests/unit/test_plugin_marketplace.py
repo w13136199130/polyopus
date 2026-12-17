@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from polyopus.domains.plugins import catalog, marketplace_mcp as mcp
+from polyopus.domains.plugins import catalog
+from polyopus.domains.plugins import marketplace_mcp as mcp
 
 
 def test_catalog_and_handlers_cover_every_plugin_tool() -> None:

@@ -20,7 +20,7 @@ import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 from polyopus.domains.agents import models as agents_registry
 from polyopus.domains.attention import service as attention
@@ -743,6 +743,7 @@ def _execute_child_tool(
         if internal == "fs.write":
             rel_path = str(output.get("path") or "")
             if rel_path:
+                assert workspace is not None
                 _record_file_artifact(
                     conn, tenant_id=state.tenant_id, thread_id=state.thread_id,
                     turn_id=state.parent_turn_id, run_id=state.parent_run_id,
@@ -1502,6 +1503,7 @@ def _execute_call(
             if internal == "fs.write":
                 rel_path = str(output.get("path") or "")
                 if rel_path:
+                    assert workspace is not None
                     _record_file_artifact(
                         conn, tenant_id=tenant_id, thread_id=thread_id,
                         turn_id=turn_id, run_id=run_id, workspace=workspace,
@@ -3182,7 +3184,7 @@ def _auto_approve_of(
 
 def _security_options(
     conn: sqlite3.Connection, tenant_id: str,
-) -> dict[str, object]:
+) -> dict[str, Any]:
     from polyopus.domains.security import service as security_service
 
     return security_service.policy_engine_options(conn, tenant_id)

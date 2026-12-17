@@ -15,7 +15,7 @@ DEFAULT_INSECURE_SECRET = "dev-insecure-change-me"
 _DEV_ENVS = frozenset({"dev", "development", "test", "testing", "local"})
 
 
-def validate_runtime_settings(settings: "Settings") -> None:
+def validate_runtime_settings(settings: Settings) -> None:
     """Refuse obvious insecure production startup configurations."""
     env = (settings.env or "dev").strip().lower()
     key = (settings.secret_key or "").strip()
@@ -217,7 +217,7 @@ def normalize_app_config(
     for origin in cors_origins:
         if not origin.startswith(("http://", "https://")):
             raise ValueError("cors_origins must contain http(s) origins")
-    normalized = {
+    normalized: dict[str, Any] = {
         "bind_host": _str(merged.get("bind_host"), "bind_host"),
         "port": _int(merged.get("port"), "port", low=1, high=65535),
         "log_level": log_level,

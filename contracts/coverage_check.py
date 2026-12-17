@@ -1,8 +1,8 @@
 """Coverage gate for requirements -> contracts -> schema/events.
 
 Usage:
-    python -m contracts.coverage_check            # report, exit 0
-    python -m contracts.coverage_check --strict   # fail on hard gaps
+    python -m contracts.coverage_check            # fail on non-allowlisted hard gaps
+    python -m contracts.coverage_check --strict   # ignore backlog allowlist too
 
 Checks:
   G-1  every MUST with a concrete endpoint has that endpoint in OpenAPI
@@ -301,10 +301,10 @@ def main() -> int:
             print(f"  ... {len(items) - 40} more")
         print()
 
-    if args.strict and hard:
-        print("coverage gate failed")
+    if hard:
+        print("coverage gate failed (hard gaps)")
         return 1
-    print("coverage gate passed (warnings only)" if not hard else "coverage gate has hard gaps")
+    print("coverage gate passed (allowlisted backlog only)")
     return 0
 
 

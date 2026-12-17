@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from polyopus import __version__
-from polyopus.config import load_settings
+from polyopus.config import load_settings, validate_runtime_settings
 from polyopus.domains.agents import workspace as agent_workspace
 from polyopus.platform.db.migrator import (
     Migration,
@@ -306,6 +306,7 @@ def cmd_serve(args: argparse.Namespace) -> int:
     if _migrate_and_seed() != 0:
         return 1
     settings = load_settings()
+    validate_runtime_settings(settings)
     tlog.configure(level=settings.log_level)
     if args.no_worker:
         # queue is drained by a standalone `poly worker` process instead
@@ -314,15 +315,15 @@ def cmd_serve(args: argparse.Namespace) -> int:
         os.environ["POLY_EMBEDDED_WORKER"] = "false"
     host = args.host or settings.bind_host
     port = args.port if args.port is not None else settings.port
-    ssl_kwargs: dict[str, object] = {}
-    if settings.tls_enabled:
-        if settings.tls_cert_file:
-            ssl_kwargs["ssl_certfile"] = settings.tls_cert_file
-        if settings.tls_key_file:
-            ssl_kwargs["ssl_keyfile"] = settings.tls_key_file
+    ssl_certfile = settings.tls_cert_file if settings.tls_enabled else ""
+    ssl_keyfile = settings.tls_key_file if settings.tls_enabled else ""
     uvicorn.run(
-        "polyopus.api.app:app", host=host, port=port, reload=args.reload,
-        **ssl_kwargs,
+        "polyopus.api.app:app",
+        host=host,
+        port=port,
+        reload=args.reload,
+        ssl_certfile=ssl_certfile or None,
+        ssl_keyfile=ssl_keyfile or None,
     )
     return 0
 

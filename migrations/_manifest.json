@@ -264,20 +264,20 @@
       "sha256": "6026ee08c7b59c54014273ed9bcb78758e6573cd040ca89f79c6467dc4f57285",
       "table": "reports"
     },
-    "idx_rgg_expiry": {
-      "ddl": "CREATE INDEX idx_rgg_expiry ON resource_group_grants(expires_at);",
-      "sha256": "7010a5706c3a6c38e65926a83f1ed66631d3554ced18cf09975dd147695d7e08",
-      "table": "resource_group_grants"
+    "idx_rg_expiry": {
+      "ddl": "CREATE INDEX idx_rg_expiry ON resource_grants(expires_at);",
+      "sha256": "be4a424e9f8ab378ca0f3c9794d8647d74b5c0468dc6b3cb4f5ed925e1ce17ae",
+      "table": "resource_grants"
     },
-    "idx_rgg_group": {
-      "ddl": "CREATE INDEX idx_rgg_group ON resource_group_grants(tenant_id, group_id);",
-      "sha256": "9102169ad7379dfdeeeb6c268e7aebb97048f5e66442baee43827deb9effafe3",
-      "table": "resource_group_grants"
+    "idx_rg_principal": {
+      "ddl": "CREATE INDEX idx_rg_principal ON resource_grants(tenant_id, principal_type, principal_id);",
+      "sha256": "0a454dd72c11314be2510c3b809f101ea48d3407fe0c22910625e85042e3c469",
+      "table": "resource_grants"
     },
-    "idx_rgg_resource": {
-      "ddl": "CREATE INDEX idx_rgg_resource ON resource_group_grants(tenant_id, resource_type, resource_key);",
-      "sha256": "0a00ac83c1c3b9acccc32ae12a9e0eb7b7bf1a6d3092a6504f0f8ae01986dbdb",
-      "table": "resource_group_grants"
+    "idx_rg_resource": {
+      "ddl": "CREATE INDEX idx_rg_resource ON resource_grants(tenant_id, resource_type, resource_key);",
+      "sha256": "f30e3ed882082626859f1f9ee7e806e61725a1e3c45963b2bcf78981d8c9af3d",
+      "table": "resource_grants"
     },
     "idx_runs_claim": {
       "ddl": "CREATE INDEX idx_runs_claim ON runs(status, lease_until);",
@@ -790,14 +790,14 @@
       ],
       "sha256": "b468f3f200f69ece4af3d2bc4f6c66f529281231060e8bce7053bcefc299ce84"
     },
-    "resource_group_grants": {
-      "ddl": "CREATE TABLE resource_group_grants (\n  id            INTEGER PRIMARY KEY AUTOINCREMENT,\n  grant_id      TEXT NOT NULL UNIQUE,\n  tenant_id     TEXT NOT NULL,\n  resource_type TEXT NOT NULL,             -- skill_package|knowledge_base|connector|model|storage_backend|plugin|expert|agent\n  resource_key  TEXT NOT NULL,             -- 资源 ID 或 provider/model\n  group_id      TEXT NOT NULL,             -- groups.group_id；groups DDL 补齐后加 FK\n  permission    TEXT NOT NULL,             -- view|edit|manage\n  effect        TEXT NOT NULL DEFAULT 'allow', -- allow|deny（v1 只用 allow，deny 预留）\n  expires_at    INTEGER,                   -- 临时授权自动失效\n  granted_by    TEXT NOT NULL,\n  created_at    INTEGER NOT NULL,\n  updated_at    INTEGER NOT NULL,\n  UNIQUE (tenant_id, resource_type, resource_key, group_id, permission)\n);",
+    "resource_grants": {
+      "ddl": "CREATE TABLE resource_grants (\n  id             INTEGER PRIMARY KEY AUTOINCREMENT,\n  grant_id       TEXT NOT NULL UNIQUE,\n  tenant_id      TEXT NOT NULL,\n  resource_type  TEXT NOT NULL,            -- agent|connector|skill_pack|knowledge_base\n  resource_key   TEXT NOT NULL,            -- 资源 ID\n  principal_type TEXT NOT NULL,            -- user|group\n  principal_id   TEXT NOT NULL,            -- users.user_id / groups.group_id\n  permission     TEXT NOT NULL DEFAULT 'view',\n  effect         TEXT NOT NULL DEFAULT 'allow',\n  expires_at     INTEGER,\n  granted_by     TEXT NOT NULL,\n  created_at     INTEGER NOT NULL,\n  updated_at     INTEGER NOT NULL,\n  UNIQUE (tenant_id, resource_type, resource_key, principal_type,\n          principal_id, permission)\n);",
       "indexes": [
-        "idx_rgg_resource",
-        "idx_rgg_group",
-        "idx_rgg_expiry"
+        "idx_rg_resource",
+        "idx_rg_principal",
+        "idx_rg_expiry"
       ],
-      "sha256": "f979fcc33e5a27ce43c3a6c2c5b07ecf2849aa4932d67879db9e97595f85c169"
+      "sha256": "dc789260858a081814710f87758e68ec49e61acfa00816250dfd63253b0dcfc4"
     },
     "role_permissions": {
       "ddl": "CREATE TABLE role_permissions (\n  role_id       TEXT NOT NULL,\n  permission    TEXT NOT NULL,\n  PRIMARY KEY (role_id, permission)\n);",

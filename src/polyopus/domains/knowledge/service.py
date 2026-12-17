@@ -187,7 +187,7 @@ def _embedding_rows(
     if embedded is None:
         return 0
     vectors, _service = embedded
-    for row, vector in zip(rows, vectors):
+    for row, vector in zip(rows, vectors, strict=False):
         conn.execute(
             "UPDATE knowledge_chunks SET embedding_json = ? WHERE id = ?",
             (json.dumps(vector), int(row["id"])),
@@ -592,12 +592,12 @@ def reindex_all(
 def _cosine(left: list[float], right: list[float]) -> float:
     if not left or not right or len(left) != len(right):
         return 0.0
-    dot = sum(a * b for a, b in zip(left, right))
+    dot = sum(a * b for a, b in zip(left, right, strict=True))
     left_norm = sum(a * a for a in left) ** 0.5
     right_norm = sum(b * b for b in right) ** 0.5
     if left_norm == 0 or right_norm == 0:
         return 0.0
-    return dot / (left_norm * right_norm)
+    return float(dot / (left_norm * right_norm))
 
 
 def _vector_search(
@@ -640,7 +640,7 @@ def _vector_search(
         except AppError:
             return None
         if embedded is not None:
-            for row, vector in zip(missing, embedded[0]):
+            for row, vector in zip(missing, embedded[0], strict=False):
                 conn.execute(
                     "UPDATE knowledge_chunks SET embedding_json = ? WHERE id = ?",
                     (json.dumps(vector), int(row["id"])),

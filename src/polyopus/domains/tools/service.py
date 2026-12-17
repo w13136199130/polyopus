@@ -10,13 +10,46 @@ from __future__ import annotations
 import json
 import sqlite3
 import time
+from pathlib import Path
 from typing import Any
 
 from polyopus.domains.audit import service as audit
-from polyopus.kernel.tools import GATEWAY_SPECS, POLICY_SPECS
+from polyopus.kernel.tools import (
+    GATEWAY_SPECS,
+    POLICY_SPECS,
+    ToolError,
+    ToolResult,
+    register_web_search_handler,
+)
+from polyopus.kernel.tools.web_search import parse_web_search_arguments
 from polyopus.platform.errors import AppError
 
 TENANT = "default"
+
+
+def execute_web_search(
+    _root: Path,
+    arguments_json: str,
+    *,
+    conn: object | None = None,
+    tenant_id: str = "default",
+) -> ToolResult:
+    """Domain-backed implementation injected into the pure kernel dispatcher."""
+    from polyopus.domains.models import runtime
+
+    query, max_results = parse_web_search_arguments(arguments_json)
+    if conn is None:
+        raise ToolError("TOOL_CONTEXT", "web.search needs a database connection")
+    try:
+        output = runtime.web_search(
+            conn, tenant_id, query, max_results=max_results,  # type: ignore[arg-type]
+        )
+    except AppError as exc:
+        raise ToolError(exc.normalized_code(), str(exc)) from exc
+    return ToolResult(ok=True, output=output)
+
+
+register_web_search_handler(execute_web_search)
 
 
 def _now() -> int:

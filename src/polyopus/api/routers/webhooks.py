@@ -168,10 +168,9 @@ def create_source(
 def list_sources(
     user: User = Depends(require_permission("source:read")), conn: Connection = Depends(get_db)
 ) -> dict[str, object]:
+    from polyopus.domains.identity import grants
     from polyopus.domains.intake import schedule as schedule_svc
     from polyopus.domains.intake import service as intake
-
-    from polyopus.domains.identity import grants
 
     granted = grants.viewable_keys(
         conn, tenant_id=user.tenant_id, resource_type="source",

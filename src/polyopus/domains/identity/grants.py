@@ -11,7 +11,7 @@ import json
 import secrets
 import sqlite3
 import time
-from typing import Any
+from typing import Any, cast
 
 from polyopus.domains.audit import service as audit
 from polyopus.platform.errors import AppError
@@ -30,7 +30,11 @@ def _now() -> int:
 def _expired(expires_at: object, now: int | None = None) -> bool:
     if expires_at is None:
         return False
-    return int(expires_at) <= (now if now is not None else _now())
+    try:
+        value = int(str(expires_at))
+    except (TypeError, ValueError):
+        return True
+    return value <= (now if now is not None else _now())
 
 
 def _check_type(resource_type: str) -> str:
@@ -317,7 +321,7 @@ def fetch_by_ids(
     missing = [item for item in ids if item not in found]
     if missing:
         raise AppError("NOT_FOUND", details={"grantId": missing[0]})
-    return list(rows)  # type: ignore[arg-type]
+    return [cast(sqlite3.Row, row) for row in rows]
 
 
 def revoke_by_ids(
@@ -363,7 +367,6 @@ def access_diagnostics(
 ) -> dict[str, Any]:
     """Who can currently access a resource and where the permission came from."""
     kind = _check_type(resource_type)
-    now = _now()
     items = list_for_resource(
         conn, tenant_id=tenant_id, resource_type=kind,
         resource_key=resource_key,

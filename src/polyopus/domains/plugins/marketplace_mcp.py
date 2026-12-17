@@ -47,7 +47,7 @@ def _http_text(url: str, *, timeout: float = 10.0, headers: dict[str, str] | Non
         },
     )
     with urllib.request.urlopen(request, timeout=timeout) as response:
-        raw = response.read()
+        raw: bytes = response.read()
     return raw.decode("utf-8", errors="replace")
 
 
@@ -153,9 +153,12 @@ def _geocode(city: str) -> dict[str, Any]:
     )
     data = _http_json(url)
     results = data.get("results") if isinstance(data, dict) else None
-    if not results:
+    if not isinstance(results, list) or not results:
         raise ValueError(f"没有找到城市：{city}")
-    return results[0]
+    place = results[0]
+    if not isinstance(place, dict):
+        raise ValueError(f"没有找到城市：{city}")
+    return place
 
 
 def weather(args: dict[str, Any]) -> str:
@@ -232,10 +235,11 @@ def air_quality(args: dict[str, Any]) -> str:
     current = data.get("current") or {}
     aqi = current.get("us_aqi")
     try:
+        aqi_value = float(str(aqi))
         level = (
-            "优" if float(aqi) <= 50 else "良" if float(aqi) <= 100
-            else "轻度污染" if float(aqi) <= 150 else "中度污染"
-            if float(aqi) <= 200 else "重度污染" if float(aqi) <= 300 else "严重污染"
+            "优" if aqi_value <= 50 else "良" if aqi_value <= 100
+            else "轻度污染" if aqi_value <= 150 else "中度污染"
+            if aqi_value <= 200 else "重度污染" if aqi_value <= 300 else "严重污染"
         )
     except (TypeError, ValueError):
         level = "未知"
@@ -494,11 +498,13 @@ def server_status(_args: dict[str, Any]) -> str:
         ),
         f"本地时间：{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
     ]
-    try:
-        load = os.getloadavg()
-        lines.append(f"负载：{load[0]:.2f} / {load[1]:.2f} / {load[2]:.2f}")
-    except (AttributeError, OSError):
-        pass
+    getloadavg = getattr(os, "getloadavg", None)
+    if callable(getloadavg):
+        try:
+            load = getloadavg()
+            lines.append(f"负载：{load[0]:.2f} / {load[1]:.2f} / {load[2]:.2f}")
+        except (AttributeError, OSError):
+            pass
     return "\n".join(lines)
 
 
@@ -880,8 +886,8 @@ def _rgb_from_color(raw: str) -> tuple[int, int, int]:
             return p
 
         if sat == 0:
-            value = round(light * 255)
-            return value, value, value
+            gray = round(light * 255)
+            return gray, gray, gray
         q = light * (1 + sat) if light < 0.5 else light + sat - light * sat
         p = 2 * light - q
         return (

@@ -571,7 +571,9 @@
 | PATCH | `/admin/sso-providers/{providerId}` | 修改 SSO provider |
 | GET/PUT | `/admin/settings` | 个人设置页读取的实例设置摘要 |
 | GET | `/admin/app` | 应用设置快照（环境变量、可观测、验证码、通行密钥、只读配置、更新信息） |
-| POST/PATCH/DELETE | `/admin/app/env-vars`、`/env-vars/{name}` | 环境变量新增/修改/删除（值加密保存） |
+| POST | `/admin/app/env-vars` | 新增环境变量（值加密保存） |
+| PATCH | `/admin/app/env-vars/{name}` | 修改环境变量（留空保持原值） |
+| DELETE | `/admin/app/env-vars/{name}` | 删除环境变量 |
 | POST | `/admin/app/env-vars/{name}/reveal` | 查看环境变量明文（仅管理员） |
 | PUT | `/admin/app/config` | 保存 config.json（校验字段并提示重启生效） |
 | PUT | `/admin/app/observability` | 保存 Langfuse 配置（Secret Key 加密） |

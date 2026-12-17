@@ -1,5 +1,6 @@
 """Kernel tool layer: specs, dispatch, policy gate."""
 
+from collections.abc import Callable
 from pathlib import Path
 
 from polyopus.kernel.tools.demo_sleep import DEMO_SLEEP_SPEC, execute_demo_sleep
@@ -29,7 +30,16 @@ from polyopus.kernel.tools.subagent import (
     SUBAGENT_WIRE,
 )
 from polyopus.kernel.tools.time_now import TIME_NOW_SPEC, execute_time_now, time_now
-from polyopus.kernel.tools.web_search import WEB_SEARCH_SPEC, execute_web_search
+from polyopus.kernel.tools.web_search import WEB_SEARCH_SPEC
+
+WebSearchHandler = Callable[..., ToolResult]
+_WEB_SEARCH_HANDLER: WebSearchHandler | None = None
+
+
+def register_web_search_handler(handler: WebSearchHandler) -> None:
+    """Domain layer injects the provider-backed runner (keeps kernel pure)."""
+    global _WEB_SEARCH_HANDLER
+    _WEB_SEARCH_HANDLER = handler
 
 WIRE_NAMES = {
     "fs_read": FS_READ_SPEC.name,
@@ -111,8 +121,11 @@ def dispatch(
     if internal == DEMO_SLEEP_SPEC.name:
         return execute_demo_sleep(root, arguments_json)
     if internal == WEB_SEARCH_SPEC.name:
-        return execute_web_search(
-            root, arguments_json, conn=conn, tenant_id=tenant_id,  # type: ignore[arg-type]
+        handler = _WEB_SEARCH_HANDLER
+        if handler is None:
+            raise ToolError("TOOL_CONTEXT", "web.search runner is not registered")
+        return handler(
+            root, arguments_json, conn=conn, tenant_id=tenant_id,
         )
     raise ToolError("TOOL_NOT_FOUND", f"unknown builtin tool: {internal}")
 
@@ -149,7 +162,6 @@ __all__ = [
     "execute_fs_read",
     "execute_fs_write",
     "execute_time_now",
-    "execute_web_search",
     "fs_edit",
     "fs_glob",
     "fs_grep",
@@ -157,5 +169,6 @@ __all__ = [
     "fs_read",
     "fs_write",
     "internal_name",
+    "register_web_search_handler",
     "time_now",
 ]

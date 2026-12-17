@@ -15,9 +15,9 @@ import re
 import sqlite3
 import time
 from pathlib import PurePosixPath
-from typing import Any
+from typing import Any, cast
 
-import yaml
+import yaml  # type: ignore[import-untyped]
 
 from polyopus.kernel.tools.policy import Decision
 from polyopus.platform.errors import AppError
@@ -167,7 +167,7 @@ def _now() -> int:
 
 
 def _default_rules() -> list[dict[str, Any]]:
-    return json.loads(DEFAULT_COMMAND_RULES_YAML)
+    return cast(list[dict[str, Any]], json.loads(DEFAULT_COMMAND_RULES_YAML))
 
 
 def parse_command_rules(text: str) -> list[dict[str, Any]]:
@@ -548,7 +548,7 @@ def sensitive_path_match(
         for pattern in patterns:
             for option in options:
                 if _path_pattern_match(option, pattern):
-                    return pattern
+                    return str(pattern)
     return None
 
 

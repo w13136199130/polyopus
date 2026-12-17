@@ -21,7 +21,7 @@ router = APIRouter(prefix="/admin/storage", tags=["admin"])
 MAX_FILES = 50_000
 _SNAPSHOT_TTL_SECONDS = 20.0
 _SNAPSHOT_CACHE: dict[
-    str, tuple[float, tuple[int, int, int, int, int, int]]
+    str, tuple[float, tuple[int, int, int, int, int, int, int]]
 ] = {}
 _SNAPSHOT_LOCK = threading.Lock()
 
