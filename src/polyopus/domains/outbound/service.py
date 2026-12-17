@@ -15,12 +15,10 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-import ipaddress
 import json
 import re
 import sqlite3
 import time
-import urllib.parse
 from collections.abc import Mapping
 from typing import Any
 
@@ -72,45 +70,16 @@ def reply_event_id(ticket_id: str, report_id: str) -> str:
 # ---- callback URL policy (docs/09 §11 SSRF) ---------------------------------
 
 
-def _ip_blocked(host: str) -> bool:
-    try:
-        addr = ipaddress.ip_address(host)
-    except ValueError:
-        return False  # hostname: v0.5 does not resolve DNS (documented gap)
-    if addr.is_loopback:
-        return False  # dev/test receivers bind 127.0.0.1
-    return (
-        addr.is_private
-        or addr.is_link_local
-        or addr.is_reserved
-        or addr.is_multicast
-        or addr.is_unspecified
-    )
-
-
 def validate_callback_url(url: str) -> str:
     """Eager validation for config surfaces (create source / test-reply).
-    The dispatcher validates again at send time and dead-letters on miss."""
-    candidate = url.strip()
-    parsed = urllib.parse.urlsplit(candidate)
-    if parsed.scheme not in ("http", "https"):
-        raise AppError(
-            "VALIDATION_FAILED",
-            details={"field": "callbackUrl", "reason": "scheme must be http(s)"},
-        )
-    host = parsed.hostname or ""
-    if not host:
-        raise AppError(
-            "VALIDATION_FAILED",
-            details={"field": "callbackUrl", "reason": "missing host"},
-        )
-    if _ip_blocked(host):
-        raise AppError(
-            "VALIDATION_FAILED",
-            details={"field": "callbackUrl",
-                     "reason": "private/link-local hosts are blocked (docs/09 §11)"},
-        )
-    return candidate
+
+    DNS is resolved and private/link-local targets are rejected; production
+    requires https and rejects loopback. The dispatcher validates again at send
+    time and pins the checked IP in the transport.
+    """
+    from polyopus.platform.security import egress
+
+    return egress.validate_url(url, field="callbackUrl")
 
 
 # ---- payload ----------------------------------------------------------------

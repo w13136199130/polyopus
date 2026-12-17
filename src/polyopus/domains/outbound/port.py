@@ -8,11 +8,11 @@ and ProxyHandler({}) keeps loopback callbacks off any ambient HTTP_PROXY.
 
 from __future__ import annotations
 
-import urllib.error
-import urllib.request
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Protocol
+
+from polyopus.platform.errors import AppError
 
 
 @dataclass(frozen=True)
@@ -33,30 +33,26 @@ class ReplyTransport(Protocol):
 
 
 class UrllibTransport:
-    """Default ReplyTransport over urllib."""
+    """Default ReplyTransport over a pinned, no-redirect HTTP client (P0-07)."""
 
     def post(
         self, url: str, body: bytes, headers: Mapping[str, str], *, timeout: float
     ) -> DeliveryResult:
-        request = urllib.request.Request(url, data=body, method="POST")
-        for key, value in headers.items():
-            request.add_header(key, value)
-        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        from polyopus.platform.security import egress
+
         try:
-            with opener.open(request, timeout=timeout) as response:
-                code = int(response.status)
-                return DeliveryResult(status_code=code, ok=200 <= code < 300)
-        except urllib.error.HTTPError as exc:
-            retry_after: float | None = None
-            raw = exc.headers.get("Retry-After") if exc.headers is not None else None
-            if raw:
-                try:
-                    retry_after = float(raw)
-                except ValueError:
-                    retry_after = None  # HTTP-date form: fall back to ladder
-            return DeliveryResult(
-                status_code=int(exc.code), ok=False, error=f"HTTP {exc.code}",
-                retry_after=retry_after,
+            status, raw = egress.pinned_http_request(
+                "POST", url, body=body, headers=headers, timeout=timeout,
             )
-        except Exception as exc:  # noqa: BLE001 - URLError/timeout/refused
+        except AppError as exc:
             return DeliveryResult(status_code=None, ok=False, error=str(exc))
+        except Exception as exc:  # noqa: BLE001 - network/timeout/refused
+            return DeliveryResult(status_code=None, ok=False, error=str(exc))
+        ok = 200 <= status < 300
+        error = None if ok else f"HTTP {status}"
+        retry_after: float | None = None
+        if status == 429:
+            retry_after = None
+        return DeliveryResult(
+            status_code=status, ok=ok, error=error, retry_after=retry_after,
+        )

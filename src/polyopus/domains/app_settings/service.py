@@ -235,7 +235,9 @@ def _clean_base_url(value: str) -> str:
             "VALIDATION_FAILED",
             details={"field": "baseUrl", "reason": "http_or_https_required"},
         )
-    return clean
+    from polyopus.platform.security import egress
+
+    return egress.validate_url(clean, field="baseUrl", resolve=False)
 
 
 def save_observability(
@@ -323,17 +325,20 @@ def test_observability(
     headers = {"Accept": "application/json"}
     credentials = base64.b64encode(f"{public}:{secret}".encode()).decode("ascii")
     headers["Authorization"] = f"Basic {credentials}"
-    request = urllib.request.Request(url, headers=headers, method="GET")
     started = time.monotonic()
     try:
-        with urllib.request.urlopen(request, timeout=6) as response:
-            latency = int((time.monotonic() - started) * 1000)
-            if 200 <= response.status < 300:
-                return {"ok": True, "message": f"连接成功（HTTP {response.status}）",
-                        "latencyMs": latency}
-            return {"ok": False,
-                    "message": f"Langfuse 返回 HTTP {response.status}",
+        from polyopus.platform.security import egress
+
+        status, _ = egress.pinned_http_request(
+            "GET", url, headers=headers, timeout=6, field="baseUrl",
+        )
+        latency = int((time.monotonic() - started) * 1000)
+        if 200 <= status < 300:
+            return {"ok": True, "message": f"连接成功（HTTP {status}）",
                     "latencyMs": latency}
+        return {"ok": False,
+                "message": f"Langfuse 返回 HTTP {status}",
+                "latencyMs": latency}
     except urllib.error.HTTPError as exc:
         latency = int((time.monotonic() - started) * 1000)
         message = "认证失败" if exc.code in (401, 403) else f"HTTP {exc.code}"
