@@ -186,6 +186,23 @@ def list_sources(
         "SELECT * FROM sources WHERE tenant_id = ? ORDER BY id",
         (user.tenant_id,),
     ).fetchall()
+    # P1-08: batch latest cron job lookups instead of one query per source.
+    latest_schedule: dict[str, dict[str, object]] = {}
+    if any(str(row["kind"]) == "schedule" for row in rows):
+        job_rows = conn.execute(
+            "SELECT j.*, s.name AS source_name, s.status AS source_status, "
+            "json_extract(j.payload_json, '$.source_id') AS source_id, "
+            "json_extract(j.payload_json, '$.text') AS text "
+            "FROM cron_jobs j LEFT JOIN sources s "
+            "ON s.source_id = json_extract(j.payload_json, '$.source_id') "
+            "WHERE j.tenant_id = ? ORDER BY j.id DESC",
+            (user.tenant_id,),
+        ).fetchall()
+        for job_row in job_rows:
+            sid = str(job_row["source_id"] or "")
+            if sid and sid not in latest_schedule:
+                latest_schedule[sid] = schedule_svc.job_view(job_row)
+
     items: list[dict[str, object]] = []
     for row in rows:
         visibility = (
@@ -215,9 +232,7 @@ def list_sources(
             "schedule": None,
         }
         if str(row["kind"]) == "schedule":
-            item["schedule"] = schedule_svc.latest_job_for_source(
-                conn, str(row["source_id"]), user.tenant_id
-            )
+            item["schedule"] = latest_schedule.get(str(row["source_id"]))
         items.append(item)
     return {"items": items}
 

@@ -122,6 +122,58 @@ def _decorate_storage(
     return view
 
 
+
+
+def _decorate_storage_many(
+    items: list[dict[str, object]],
+    request: Request,
+    user: User,
+    conn: Connection,
+) -> list[dict[str, object]]:
+    """Batch version of _decorate_storage for list endpoints (P1-08)."""
+    settings = request.app.state.settings
+    try:
+        default_row = storage_service.ensure_default(
+            conn, tenant_id=user.tenant_id,
+            workspace_dir=settings.workspace_dir,
+        )
+    except AppError:
+        default_row = None
+    backend_rows = conn.execute(
+        "SELECT * FROM storage_backends WHERE tenant_id = ?",
+        (user.tenant_id,),
+    ).fetchall()
+    by_id = {str(row["backend_id"]): row for row in backend_rows}
+    out: list[dict[str, object]] = []
+    for view in items:
+        agent_id = str(view["agentId"])
+        backend_id = str(view.get("storageBackendId") or "")
+        row = None
+        if backend_id:
+            candidate = by_id.get(backend_id)
+            if candidate is not None and (
+                str(candidate["status"]) == "active" or bool(candidate["is_default"])
+            ):
+                row = candidate
+        else:
+            row = default_row
+        if row is None:
+            view.setdefault("storageBackendId", "")
+            view.setdefault("storageBackend", "不可用")
+            view["storageRoot"] = ""
+            view["workspaceDir"] = ""
+        else:
+            view["storageBackendId"] = str(view.get("storageBackendId") or "")
+            view["storageBackend"] = str(row["name"])
+            view["storageRoot"] = storage_service.root_hint(row)
+            view["workspaceDir"] = storage_scope.workspace_dir_hint(
+                row, tenant_id=user.tenant_id,
+                user_id=user.user_id, agent_id=agent_id,
+            )
+        out.append(view)
+    return out
+
+
 class AgentTestBody(BaseModel):
     message: str = Field(min_length=1)
 
@@ -152,9 +204,7 @@ def list_agents(
         viewer_id=user.user_id,
     )
     return {
-        "items": [
-            _decorate_storage(item, request, user, conn) for item in items
-        ],
+        "items": _decorate_storage_many(items, request, user, conn),
         "templates": list(service.BUILTIN_TEMPLATES),
         "tiers": list(agent_bundle.CAPABILITY_TIERS),
     }

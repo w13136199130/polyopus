@@ -118,7 +118,10 @@ def _current_config(conn: sqlite3.Connection, agent_id: str) -> dict[str, Any]:
     return _draft_config(conn, agent_id)
 
 
-def _view(conn: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]:
+def _view(
+    conn: sqlite3.Connection, row: sqlite3.Row,
+    *, backend_names: dict[str, str] | None = None,
+) -> dict[str, Any]:
     config = _current_config(conn, str(row["agent_id"]))
     draft = _draft_config(conn, str(row["agent_id"]))
     return {
@@ -142,9 +145,12 @@ def _view(conn: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]:
         "visibility": str(row["visibility"] or "private"),
         "createdBy": str(row["created_by"] or ""),
         "storageBackendId": str(row["storage_backend_id"] or ""),
-        "storageBackend": storage_service.backend_name(
-            conn, tenant_id=str(row["tenant_id"]),
-            backend_id=str(row["storage_backend_id"] or ""),
+        "storageBackend": (
+            backend_names.get(str(row["storage_backend_id"] or ""), storage_service.DEFAULT_NAME)
+            if backend_names is not None else storage_service.backend_name(
+                conn, tenant_id=str(row["tenant_id"]),
+                backend_id=str(row["storage_backend_id"] or ""),
+            )
         ),
         "market": config.get("market") if isinstance(config.get("market"), dict) else None,
         "createdAt": row["created_at"],
@@ -227,7 +233,14 @@ def list_agents(
     sql += " ORDER BY updated_at DESC, id DESC LIMIT ?"
     params.append(max(1, min(limit, 200)))
     rows = conn.execute(sql, params).fetchall()
-    views = [_view(conn, row) for row in rows]
+    backend_names = {
+        str(entry["backend_id"]): str(entry["name"])
+        for entry in conn.execute(
+            "SELECT backend_id, name FROM storage_backends WHERE tenant_id = ?",
+            (tenant_id,),
+        ).fetchall()
+    }
+    views = [_view(conn, row, backend_names=backend_names) for row in rows]
     if status:
         views = [view for view in views if view["status"] == status]
     return views
