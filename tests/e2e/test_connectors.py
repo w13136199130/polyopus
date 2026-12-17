@@ -44,8 +44,13 @@ def test_connector_instance_encrypts_and_probes(
     db, client = env
     catalog = client.get("/api/v1/connectors/catalog")
     assert catalog.status_code == 200, catalog.text
-    kinds = {row["kind"] for row in catalog.json()["items"]}
-    assert {"github", "webhook", "imap"} <= kinds
+    by_kind = {row["kind"]: row for row in catalog.json()["items"]}
+    assert {"github", "webhook", "imap", "mcp"} <= set(by_kind)
+    assert by_kind["webhook"]["executionSupported"] is False
+    assert by_kind["webhook"]["capability"] == "credential_record"
+    assert by_kind["webhook"]["note"]
+    assert by_kind["mcp"]["executionSupported"] is True
+    assert by_kind["mcp"]["capability"] == "mcp_tools"
 
     created = client.post("/api/v1/connectors/instances", json={
         "kind": "webhook",
@@ -55,6 +60,8 @@ def test_connector_instance_encrypts_and_probes(
     assert created.status_code == 201, created.text
     instance = created.json()
     assert instance["configured"] is True
+    assert instance["executionSupported"] is False
+    assert instance["capability"] == "credential_record"
     assert "config" not in instance and "token" not in instance
     instance_id = instance["instanceId"]
 
@@ -73,6 +80,10 @@ def test_connector_instance_encrypts_and_probes(
     assert probed.status_code == 200, probed.text
     assert probed.json()["ok"] is True
     assert probed.json()["status"] == "active"
+    assert probed.json()["mode"] == "local_validation"
+    assert probed.json()["remoteChecked"] is False
+    assert probed.json()["executionSupported"] is False
+    assert "未发起远端连接" in probed.json()["message"]
 
     updated = client.patch(f"/api/v1/connectors/instances/{instance_id}", json={
         "displayName": "部署回调 v2",
@@ -128,11 +139,14 @@ def test_mcp_instance_visual_config_probes_by_server_shape(
     instance_id = created.json()["instanceId"]
     ok = client.post(f"/api/v1/connectors/instances/{instance_id}/probe")
     assert ok.json()["ok"] is True
+    assert ok.json()["executionSupported"] is True
+    assert ok.json()["remoteChecked"] is False
 
     patch = client.patch(f"/api/v1/connectors/instances/{instance_id}", json={
         "config": {"servers": {"broken": {"type": "http", "url": ""}}},
     })
     assert patch.status_code == 200, patch.text
+    assert patch.json()["lastProbeAt"] is None
     failed = client.post(f"/api/v1/connectors/instances/{instance_id}/probe")
     assert failed.json()["ok"] is False
     assert "url required" in failed.json()["error"]

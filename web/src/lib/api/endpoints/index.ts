@@ -794,7 +794,13 @@ export const connectors = {
       { method: "DELETE" },
     )),
   probe: op("POST", "/connectors/instances/{instance_id}/probe", (instanceId: string) =>
-    apiFetch<ConnectorInstanceRow & { ok: boolean; error?: string }>(
+    apiFetch<ConnectorInstanceRow & {
+      ok: boolean;
+      error?: string;
+      mode?: string;
+      remoteChecked?: boolean;
+      message?: string;
+    }>(
       `/connectors/instances/${encodeURIComponent(instanceId)}/probe`,
       { method: "POST" },
     )),

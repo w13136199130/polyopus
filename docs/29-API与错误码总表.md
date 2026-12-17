@@ -484,12 +484,12 @@
 
 | Method | Path | 说明 |
 |---|---|---|
-| GET | `/connectors/catalog` | 目录，`q/category` |
+| GET | `/connectors/catalog` | 目录，`q/category`；返回能力 `mcp_tools` / `credential_record` 与 `executionSupported` |
 | GET | `/connectors/instances` | 实例列表 |
 | POST | `/connectors/instances` | 创建实例 |
 | PATCH | `/connectors/instances/{id}` | 修改 |
 | DELETE | `/connectors/instances/{id}` | 删除 |
-| POST | `/connectors/instances/{id}/probe` | 测试 |
+| POST | `/connectors/instances/{id}/probe` | 仅本地配置校验（必填字段/JSON 形状），返回 `mode=local_validation`、`remoteChecked=false`，不发起远端连接 |
 | POST | `/connectors/oauth/start` | 发起 OAuth（真实 provider 授权尚未接入，返回 503 `oauth_not_implemented`） |
 | GET | `/connectors/oauth/pending/{state}` | 轮询历史 OAuth state |
 | GET | `/connectors/oauth/callback` | 回调（尚未接入，返回 503 `oauth_not_implemented`，不会签发授权） |

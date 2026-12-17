@@ -34,31 +34,31 @@ const KIND_META: Record<
   feishu: {
     label: "飞书",
     category: "办公协作",
-    desc: "消息、文档与日程",
+    desc: "仅保存应用凭证；消息/文档/日程执行尚未接入",
     tone: "blue",
   },
   github: {
     label: "GitHub",
     category: "开发协作",
-    desc: "代码、issue 与 pull request",
+    desc: "仅保存 OAuth 应用凭证；仓库/Issue/PR 工具尚未接入",
     tone: "slate",
   },
   imap: {
     label: "邮箱",
     category: "通讯与效率",
-    desc: "IMAP / SMTP 收发邮件",
+    desc: "仅保存邮箱连接凭证；收发信执行尚未接入",
     tone: "amber",
   },
   webhook: {
     label: "Webhook",
     category: "自托管 / 扩展",
-    desc: "外部事件推送到 Gate 建单",
+    desc: "仅保存回调地址与 Token；事件投递/接收尚未接入",
     tone: "teal",
   },
   mcp: {
     label: "MCP",
     category: "自托管 / 扩展",
-    desc: "HTTP / Stdio 自定义服务",
+    desc: "HTTP / Stdio 自定义服务，可发现并调用工具",
     tone: "violet",
   },
 };
@@ -123,17 +123,18 @@ function credentialLabel(authKind: string): string {
 }
 
 function instanceDesc(row: ConnectorInstanceRow): string {
-  if (!row.configured) return "凭证未配置，配置后测试连接";
-  if (row.kind === "mcp") return "自定义 MCP · HTTP / Stdio";
+  if (!row.configured) return "凭证未配置；校验只检查本地必填项";
+  if (row.kind === "mcp") return "自定义 MCP · HTTP / Stdio · 校验仅本地配置";
   return `${kindMeta(row.kind).desc} · ${authLabel(row.authKind)}`;
 }
 
 function instanceStatus(row: ConnectorInstanceRow): { label: string; cls: string } {
   if (!row.configured) return { label: "待配置", cls: styles.tagAmber };
-  if (row.status === "active") return { label: "已连接", cls: styles.tagGreen };
+  if (row.status === "error") return { label: "配置不完整", cls: styles.tagRed };
   if (row.status === "expired") return { label: "已过期", cls: styles.tagAmber };
   if (row.status === "disabled") return { label: "已停用", cls: styles.tagNeutral };
-  return { label: "连接异常", cls: styles.tagRed };
+  if (!row.lastProbeAt) return { label: "待校验", cls: styles.tagNeutral };
+  return { label: "配置有效", cls: styles.tagGreen };
 }
 
 function AddCard({
@@ -281,7 +282,7 @@ export function ConnectorsTab({
     }
     setJsonError(null);
     setNotice(
-      `格式有效（${parsed.serverNames.length} 个 server）；保存后可在实例里测试连接`,
+      `格式有效（${parsed.serverNames.length} 个 server）；保存后可在实例里校验配置或发现工具`,
     );
   }
 
@@ -361,7 +362,7 @@ export function ConnectorsTab({
             disabled={!manageable}
             onClick={() => probeRow(row)}
           >
-            测试连接
+            校验配置
           </Button>
           <span className={styles.spacer} />
           <Button
@@ -404,8 +405,8 @@ export function ConnectorsTab({
             </div>
             <span className={styles.desc}>
               {row.configured
-                ? "自定义 MCP · HTTP / Stdio"
-                : "还没有 server，编辑后探测"}
+                ? "自定义 MCP · HTTP / Stdio · 校验仅本地配置"
+                : "还没有 server，保存后可校验配置"}
             </span>
           </div>
           <span className={styles.tools}>{row.toolsCount} 工具</span>
@@ -440,7 +441,7 @@ export function ConnectorsTab({
             disabled={!manageable}
             onClick={() => probeRow(row)}
           >
-            探测
+            校验配置
           </Button>
           <span className={styles.spacer} />
           <Button
@@ -486,7 +487,7 @@ export function ConnectorsTab({
               <Glyph name="plug" size={26} />
             </span>
             <b>还没有连接器</b>
-            <p>连接飞书、GitHub 或邮箱，专家才能在对话中读写你的工作资料。</p>
+            <p>自定义 MCP 可发现并调用工具；内置 GitHub/飞书/邮箱/Webhook 当前仅保存加密凭证，执行工具尚未接入。</p>
             <div className={styles.emptyActions}>
               <Button
                 data-testid="connector-new"
@@ -557,12 +558,12 @@ export function ConnectorsTab({
                         <div className={styles.nameRow}>
                           <b>{item.name}</b>
                         </div>
-                        <span className={styles.desc}>{meta.desc}</span>
+                        <span className={styles.desc}>{item.note || meta.desc}</span>
                       </div>
                       <span
                         className={`${styles.tag} ${configured ? styles.tagGreen : styles.tagNeutral}`}
                       >
-                        {configured ? "已连接" : "未配置"}
+                        {configured ? "已添加" : "未配置"}
                       </span>
                     </div>
                     <div className={styles.metaRow}>
@@ -572,6 +573,9 @@ export function ConnectorsTab({
                       <span className={`${styles.tag} ${styles.tagNeutral}`}>
                         {credentialLabel(item.authKind)}
                       </span>
+                      {item.executionSupported === false ? (
+                        <span className={`${styles.tag} ${styles.tagAmber}`}>仅凭证</span>
+                      ) : null}
                     </div>
                     <div className={styles.foot}>
                       <Button
@@ -584,7 +588,9 @@ export function ConnectorsTab({
                       </Button>
                       <span className={styles.spacer} />
                       <span className={styles.hint}>
-                        {configured ? `${count} 个实例` : "点击查看凭证要求"}
+                        {configured
+                          ? `${count} 个实例 · 执行尚未接入`
+                          : "仅保存凭证 · 执行尚未接入"}
                       </span>
                     </div>
                   </article>
@@ -672,7 +678,7 @@ export function ConnectorsTab({
               ) : null}
               <div className={styles.jsonFoot}>
                 <Button size="sm" variant="secondary" onClick={validateJson}>
-                  探测
+                  校验格式
                 </Button>
                 <span className={styles.spacer} />
                 <Button

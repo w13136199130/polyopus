@@ -1255,6 +1255,9 @@ export interface ConnectorCatalogRow {
   name: string;
   authKind: string;
   category: string | null;
+  capability?: string;
+  executionSupported?: boolean;
+  note?: string;
 }
 
 export interface ConnectorInstanceRow {
@@ -1269,6 +1272,9 @@ export interface ConnectorInstanceRow {
   toolsCount: number;
   lastProbeAt: number | null;
   configured: boolean;
+  capability?: string;
+  executionSupported?: boolean;
+  capabilityNote?: string;
   createdAt: number;
   updatedAt: number;
 }

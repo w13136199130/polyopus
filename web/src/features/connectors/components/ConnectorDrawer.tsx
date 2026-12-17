@@ -52,11 +52,11 @@ function authText(value: string): string {
   return value;
 }
 
-function statusText(value: string): string {
-  if (value === "active") return "已连接";
+function statusText(value: string, probed: boolean): string {
+  if (value === "active") return probed ? "配置有效（本地校验）" : "待校验";
   if (value === "expired") return "已过期";
   if (value === "disabled") return "已停用";
-  if (value === "error") return "连接异常";
+  if (value === "error") return "配置不完整";
   return value;
 }
 
@@ -260,7 +260,7 @@ export function ConnectorDrawer({
     probe.mutate(instance.instanceId, {
       onSuccess: (result) =>
         result.ok
-          ? onNotice(`${instance.displayName} 连接正常`)
+          ? onNotice(`${instance.displayName} 配置有效（仅本地校验，未连接远端）`)
           : onError(`${instance.displayName}: ${result.error ?? "配置不完整"}`),
       onError: (err) => onError(messageOf(err)),
     });
@@ -299,8 +299,10 @@ export function ConnectorDrawer({
         title={instance ? instance.displayName : `添加${catalogRow?.name ?? "连接器"}`}
         description={
           instance
-            ? `${catalogRow?.name ?? instance.kind} · ${authText(instance.authKind)} · ${instance.toolsCount} 个工具`
-            : "凭证加密保存且只写不读；测试连接只做本地配置校验。"
+            ? `${catalogRow?.name ?? instance.kind} · ${authText(instance.authKind)} · ${
+              isMcp ? `${instance.toolsCount} 个工具` : "仅保存凭证"
+            }`
+            : "凭证加密保存且只写不读；校验配置只检查必填字段与 JSON 形状，不发起远端连接。"
         }
         width={600}
         footer={
@@ -308,7 +310,7 @@ export function ConnectorDrawer({
             {instance ? (
               <>
                 <Button variant="ghost" size="sm" onClick={test} loading={probe.isPending}>
-                  测试连接
+                  校验配置
                 </Button>
                 <Button
                   variant="ghost"
@@ -365,11 +367,11 @@ export function ConnectorDrawer({
               </div>
               <div>
                 <span>状态</span>
-                <b>{statusText(instance.status)}</b>
+                <b>{statusText(instance.status, instance.lastProbeAt !== null)}</b>
               </div>
               <div>
                 <span>工具</span>
-                <b>{instance.toolsCount} 个</b>
+                <b>{isMcp ? `${instance.toolsCount} 个` : "尚未接入"}</b>
               </div>
             </div>
           ) : null}
@@ -606,6 +608,20 @@ export function ConnectorDrawer({
             onNotice={onNotice}
             onError={onError}
           />
+
+          {!isMcp ? (
+            <div className={styles.oauth} data-testid="connector-credential-only">
+              <div>
+                <b>仅凭证记录（尚未接入工具执行）</b>
+                <span>
+                  {catalogRow?.note ?? instance?.capabilityNote
+                    ?? "当前不会向第三方发起请求，专家也无法调用该连接器的工具。"}
+                  校验配置只检查本地必填项，不代表远端授权成功。
+                </span>
+              </div>
+              <span className={styles.hint}>v1.1</span>
+            </div>
+          ) : null}
 
           {instance?.authKind === "oauth" ? (
             <div className={styles.oauth}>

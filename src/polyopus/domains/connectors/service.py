@@ -14,16 +14,29 @@ from polyopus.platform.security import secretbox
 TENANT = "default"
 CATALOG: tuple[dict[str, Any], ...] = (
     {"catalogId": "github", "kind": "github", "name": "GitHub",
-     "authKind": "oauth", "category": "dev"},
+     "authKind": "oauth", "category": "dev",
+     "capability": "credential_record", "executionSupported": False,
+     "note": "仅保存加密凭证；GitHub 工具执行尚未接入"},
     {"catalogId": "feishu", "kind": "feishu", "name": "飞书",
-     "authKind": "oauth", "category": "im"},
+     "authKind": "oauth", "category": "im",
+     "capability": "credential_record", "executionSupported": False,
+     "note": "仅保存加密凭证；飞书消息/文档/日程执行尚未接入"},
     {"catalogId": "webhook", "kind": "webhook", "name": "Webhook",
-     "authKind": "token", "category": "automation"},
+     "authKind": "token", "category": "automation",
+     "capability": "credential_record", "executionSupported": False,
+     "note": "仅保存回调地址与 Token；事件投递/接收尚未接入"},
     {"catalogId": "imap", "kind": "imap", "name": "IMAP 邮箱",
-     "authKind": "imap", "category": "mail"},
+     "authKind": "imap", "category": "mail",
+     "capability": "credential_record", "executionSupported": False,
+     "note": "仅保存邮箱连接凭证；收发信执行尚未接入"},
     {"catalogId": "mcp", "kind": "mcp", "name": "自定义 MCP",
-     "authKind": "token", "category": "mcp"},
+     "authKind": "token", "category": "mcp",
+     "capability": "mcp_tools", "executionSupported": True,
+     "note": "可发现并调用 MCP 工具（HTTP/Stdio）"},
 )
+_BY_KIND: dict[str, dict[str, Any]] = {
+    str(item["kind"]): item for item in CATALOG
+}
 
 
 def _now() -> int:
@@ -51,12 +64,18 @@ def list_catalog(
     items = []
     for row in rows:
         config = json.loads(row["config_json"] or "{}")
+        meta = _BY_KIND.get(str(row["kind"]), {})
         item = {
             "catalogId": row["catalog_id"],
             "kind": row["kind"],
             "name": row["name"],
             "authKind": row["auth_kind"],
             "category": config.get("category"),
+            "capability": meta.get("capability", "credential_record"),
+            "executionSupported": bool(meta.get("executionSupported", False)),
+            "note": meta.get(
+                "note", "仅保存凭证；尚未接入工具执行"
+            ),
         }
         if category and item["category"] != category:
             continue
@@ -77,6 +96,7 @@ def _catalog(conn: sqlite3.Connection, kind: str) -> sqlite3.Row:
 
 
 def _view(row: sqlite3.Row) -> dict[str, Any]:
+    meta = _BY_KIND.get(str(row["kind"]), {})
     return {
         "id": row["instance_id"],
         "instanceId": row["instance_id"],
@@ -90,6 +110,11 @@ def _view(row: sqlite3.Row) -> dict[str, Any]:
         "toolsCount": int(row["tools_count"]),
         "lastProbeAt": row["last_probe_at"],
         "configured": bool(row["config_enc"]),
+        "capability": meta.get("capability", "credential_record"),
+        "executionSupported": bool(meta.get("executionSupported", False)),
+        "capabilityNote": meta.get(
+            "note", "仅保存凭证；尚未接入工具执行"
+        ),
         "createdAt": row["created_at"],
         "updatedAt": row["updated_at"],
     }
@@ -221,6 +246,10 @@ def update_instance(
             (tenant_id, instance_id),
         )
         updates.append("tools_count = 0")
+        # The previous local validation was for the old config.
+        updates.append("last_probe_at = NULL")
+        if status is None:
+            updates.append("status = 'active'")
     if shared is not None:
         updates.append("shared = ?")
         params.append(int(shared))
@@ -329,6 +358,12 @@ def probe(
     conn.commit()
     result = _view(_instance(conn, tenant_id, instance_id))
     result["ok"] = ok
+    result["mode"] = "local_validation"
+    result["remoteChecked"] = False
+    result["message"] = (
+        "本地配置校验通过；未发起远端连接或认证"
+        if ok else "本地配置不完整；未发起远端连接或认证"
+    )
     if missing:
         result["error"] = f"missing config: {', '.join(missing)}"
     assert timeout_seconds > 0
