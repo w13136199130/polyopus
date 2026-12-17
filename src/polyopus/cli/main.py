@@ -21,7 +21,7 @@ from polyopus.platform.db.migrator import (
     pending,
     render,
 )
-from polyopus.platform.db.seed import ensure_admin
+from polyopus.platform.db.seed import ensure_admin, has_owner
 
 ROOT = Path(__file__).resolve().parents[3]
 MIGRATIONS_DIR = ROOT / "migrations"
@@ -177,7 +177,6 @@ def cmd_agents_sync(_: argparse.Namespace) -> int:
 def cmd_migrate(args: argparse.Namespace) -> int:
     settings = load_settings()
     db_path = settings.resolved_db_path()
-    fresh = not db_path.exists()
     created_admin = False
     one_time_password = ""
 
@@ -198,7 +197,7 @@ def cmd_migrate(args: argparse.Namespace) -> int:
         conn = connect(db_path)
         try:
             applied = apply(conn, migrations)
-            if fresh and applied:
+            if not has_owner(conn):
                 created_admin, one_time_password = ensure_admin(
                     conn, password=os.environ.get("POLY_ADMIN_PASSWORD")
                 )
@@ -252,7 +251,7 @@ def _migrate_and_seed() -> int:
     """docs/16 §6: auto-migrate at startup; first boot seeds the owner."""
     import os
 
-    from polyopus.platform.db.seed import ensure_admin
+    from polyopus.platform.db.seed import ensure_admin, has_owner
 
     if os.environ.get("POLY_E2E_RESET") == "1":
         # hermetic e2e backends: start from a pristine db+workspace every
@@ -276,11 +275,10 @@ def _migrate_and_seed() -> int:
     settings = load_settings()
     try:
         migrations = discover(MIGRATIONS_DIR)
-        fresh = not settings.resolved_db_path().exists()
         conn = connect(settings.resolved_db_path())
         try:
             applied = apply(conn, migrations)
-            if fresh and applied:
+            if not has_owner(conn):
                 created, password = ensure_admin(
                     conn, password=os.environ.get("POLY_ADMIN_PASSWORD")
                 )

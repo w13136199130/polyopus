@@ -127,15 +127,18 @@ def test_mfa_enroll_login_reauth_and_disable(client: TestClient) -> None:
         "username": "alice", "password": PASSWORD, "mfaCode": recovery[0],
     }).status_code == 401
 
-    # Disable requires step-up; reauth itself needs a current TOTP.
-    client.post("/api/v1/auth/login", json={
-        "username": "alice", "password": PASSWORD,
-        "mfaCode": mfa.totp_at(secret, int(time.time())),
-    })
+    # Replaying the same 30s TOTP step is rejected.
+    assert client.post("/api/v1/auth/login", json={
+        "username": "alice", "password": PASSWORD, "mfaCode": current,
+    }).status_code == 401
+
+    # Disable requires step-up; reauth itself needs a fresh MFA factor.
+    assert client.post("/api/v1/auth/login", json={
+        "username": "alice", "password": PASSWORD, "mfaCode": recovery[1],
+    }).status_code == 200
     assert client.delete("/api/v1/auth/mfa/totp").status_code == 401
     reauth = client.post("/api/v1/auth/reauth", json={
-        "password": PASSWORD,
-        "mfaCode": mfa.totp_at(secret, int(time.time())),
+        "password": PASSWORD, "mfaCode": recovery[2],
     })
     assert reauth.status_code == 200, reauth.text
     assert client.delete("/api/v1/auth/mfa/totp").status_code == 200

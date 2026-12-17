@@ -15,6 +15,11 @@ DEFAULT_INSECURE_SECRET = "dev-insecure-change-me"
 _DEV_ENVS = frozenset({"dev", "development", "test", "testing", "local"})
 
 
+def is_dev_env(env: str | None = None) -> bool:
+    value = (env if env is not None else (os.environ.get("POLY_ENV") or "dev"))
+    return value.strip().lower() in _DEV_ENVS
+
+
 def validate_runtime_settings(settings: Settings) -> None:
     """Refuse obvious insecure production startup configurations."""
     env = (settings.env or "dev").strip().lower()
@@ -84,7 +89,7 @@ class Settings(BaseSettings):
     login_max_attempts: int = 5
     login_lockout_seconds: int = 900
     enable_dashboard: bool = True
-    enable_api_docs: bool = True
+    enable_api_docs: bool = False
     tls_enabled: bool = False
     tls_acme_staging: bool = False
     tls_mode: str = ""
@@ -289,9 +294,11 @@ def read_config_file(path: Path) -> dict[str, Any] | None:
         return None
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    return raw if isinstance(raw, dict) else None
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"config file {path} is corrupt or unreadable") from exc
+    if not isinstance(raw, dict):
+        raise ValueError(f"config file {path} must contain a JSON object")
+    return raw
 
 
 def write_config_file(path: Path, config: dict[str, Any]) -> None:
@@ -312,17 +319,14 @@ def current_app_config(settings: Settings) -> dict[str, Any]:
     raw = read_config_file(resolved_config_path(settings))
     if raw is None:
         return base
-    try:
-        normalized, _updates = normalize_app_config(
-            {**base, **raw, "database": {**base["database"], **raw.get("database", {})}
-             if isinstance(raw.get("database"), dict) else base["database"],
-             "tls": {**base["tls"], **raw.get("tls", {})}
-             if isinstance(raw.get("tls"), dict) else base["tls"]},
-            base=settings,
-        )
-        return normalized
-    except ValueError:
-        return base
+    normalized, _updates = normalize_app_config(
+        {**base, **raw, "database": {**base["database"], **raw.get("database", {})}
+         if isinstance(raw.get("database"), dict) else base["database"],
+         "tls": {**base["tls"], **raw.get("tls", {})}
+         if isinstance(raw.get("tls"), dict) else base["tls"]},
+        base=settings,
+    )
+    return normalized
 
 
 def load_settings() -> Settings:
@@ -333,6 +337,8 @@ def load_settings() -> Settings:
         return base
     try:
         _normalized, updates = normalize_app_config(raw, base=base)
-    except ValueError:
-        return base
+    except ValueError as exc:
+        raise RuntimeError(
+            f"CONFIG_INVALID: {path}: {exc}"
+        ) from exc
     return base.model_copy(update=updates)

@@ -1,7 +1,9 @@
-"""TOTP + recovery codes (V1-03), stdlib only.
+"""TOTP + recovery codes (V1-03), hardened in P0-05.
 
-The secret is stored in `user_mfa.secret_enc` (no KMS in v1.0, local DB
-threat model). Recovery codes are one-time and consumed on use.
+TOTP secrets and recovery codes are sealed with secretbox (AES-GCM v2) when a
+key is supplied; legacy plaintext rows still verify. TOTP verification records
+the matched time step in ``credential_json`` and rejects replay of the same or
+older step.
 """
 
 from __future__ import annotations
@@ -17,6 +19,7 @@ import time
 from typing import cast
 
 from polyopus.domains.identity.service import User
+from polyopus.platform.security import secretbox
 
 METHOD = "totp"
 STEP = 30
@@ -45,15 +48,25 @@ def totp_at(secret: str, at: int, *, step: int = STEP) -> str:
     return f"{code:06d}"
 
 
-def verify_totp(secret: str, code: str, *, at: int | None = None) -> bool:
+def verify_totp_step(
+    secret: str, code: str, *, at: int | None = None,
+) -> int | None:
+    """Return the matched TOTP counter step, or None."""
     ts = int(at if at is not None else time.time())
     normalized = "".join(ch for ch in str(code) if ch.isdigit())
     if len(normalized) != 6:
-        return False
-    return any(
-        hmac.compare_digest(totp_at(secret, ts + delta * STEP), normalized)
-        for delta in (-1, 0, 1)
-    )
+        return None
+    current = ts // STEP
+    for delta in (-1, 0, 1):
+        step = current + delta
+        candidate = totp_at(secret, step * STEP)
+        if hmac.compare_digest(candidate, normalized):
+            return step
+    return None
+
+
+def verify_totp(secret: str, code: str, *, at: int | None = None) -> bool:
+    return verify_totp_step(secret, code, at=at) is not None
 
 
 def otpauth_url(secret: str, *, user: str, issuer: str = "PolyOpus") -> str:
@@ -63,7 +76,21 @@ def otpauth_url(secret: str, *, user: str, issuer: str = "PolyOpus") -> str:
     )
 
 
-def enroll(conn: sqlite3.Connection, user: User) -> dict[str, object]:
+def _seal(plain: str, secret_key: str) -> str:
+    if not secret_key:
+        return plain
+    return secretbox.encrypt(plain, secret_key)
+
+
+def _open_secret(stored: str, secret_key: str) -> str:
+    if stored.startswith("v2:"):
+        return secretbox.decrypt(stored, secret_key)
+    return stored  # legacy plaintext row
+
+
+def enroll(
+    conn: sqlite3.Connection, user: User, *, secret_key: str = "",
+) -> dict[str, object]:
     secret = new_secret()
     conn.execute(
         """
@@ -73,9 +100,10 @@ def enroll(conn: sqlite3.Connection, user: User) -> dict[str, object]:
         ON CONFLICT(user_id, method, credential_id) DO UPDATE SET
           secret_enc = excluded.secret_enc,
           enabled = 0,
-          recovery_codes_enc = NULL
+          recovery_codes_enc = NULL,
+          credential_json = NULL
         """,
-        (user.user_id, METHOD, secret, int(time.time())),
+        (user.user_id, METHOD, _seal(secret, secret_key), int(time.time())),
     )
     conn.commit()
     return {
@@ -102,39 +130,76 @@ def _new_recovery_codes() -> list[str]:
 
 
 def confirm_enrollment(
-    conn: sqlite3.Connection, user: User, code: str
+    conn: sqlite3.Connection, user: User, code: str, *, secret_key: str = "",
 ) -> list[str]:
     row = _row(conn, user.user_id)
     if row is None or not row["secret_enc"]:
         raise ValueError("not enrolled")
-    if not verify_totp(str(row["secret_enc"]), code):
+    try:
+        plain = _open_secret(str(row["secret_enc"]), secret_key)
+    except ValueError as exc:
+        raise ValueError("secret unreadable") from exc
+    if not verify_totp(plain, code):
         raise ValueError("bad code")
     recovery = _new_recovery_codes()
+    seal = _seal(json.dumps(recovery), secret_key)
     conn.execute(
-        "UPDATE user_mfa SET enabled = 1, recovery_codes_enc = ?, last_used_at = ? "
-        "WHERE user_id = ? AND method = ? AND credential_id = ''",
-        (json.dumps(recovery), int(time.time()), user.user_id, METHOD),
+        "UPDATE user_mfa SET enabled = 1, recovery_codes_enc = ?, last_used_at = ?,"
+        " credential_json = NULL WHERE user_id = ? AND method = ? AND credential_id = ''",
+        (seal, int(time.time()), user.user_id, METHOD),
     )
     conn.commit()
     return recovery
 
 
-def verify_code(conn: sqlite3.Connection, user: User, code: str) -> bool:
+def _last_used_step(row: sqlite3.Row) -> int | None:
+    try:
+        data = json.loads(str(row["credential_json"] or "{}"))
+    except ValueError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    value = data.get("last_step")
+    return int(value) if isinstance(value, int) else None
+
+
+def verify_code(
+    conn: sqlite3.Connection, user: User, code: str, *, secret_key: str = "",
+) -> bool:
     row = _row(conn, user.user_id)
     if row is None or not row["enabled"] or not row["secret_enc"]:
         return True  # MFA not enabled: nothing to verify
-    secret = str(row["secret_enc"])
-    if verify_totp(secret, code):
+    try:
+        secret = _open_secret(str(row["secret_enc"]), secret_key)
+    except ValueError:
+        return False
+    step = verify_totp_step(secret, code)
+    if step is not None:
+        last_step = _last_used_step(row)
+        if last_step is not None and step <= last_step:
+            return False  # replay of an already-used 30s window
+        try:
+            parsed = json.loads(str(row["credential_json"] or "{}"))
+            credential_json = parsed if isinstance(parsed, dict) else {}
+        except ValueError:
+            credential_json = {}
+        credential_json["last_step"] = step
         conn.execute(
-            "UPDATE user_mfa SET last_used_at = ? WHERE user_id = ? "
-            "AND method = ? AND credential_id = ''",
-            (int(time.time()), user.user_id, METHOD),
+            "UPDATE user_mfa SET last_used_at = ?, credential_json = ?"
+            " WHERE user_id = ? AND method = ? AND credential_id = ''",
+            (
+                int(time.time()), json.dumps(credential_json),
+                user.user_id, METHOD,
+            ),
         )
         conn.commit()
         return True
     try:
-        codes = [str(c) for c in json.loads(row["recovery_codes_enc"] or "[]")]
-    except ValueError:
+        stored = str(row["recovery_codes_enc"] or "[]")
+        if stored.startswith("v2:"):
+            stored = secretbox.decrypt(stored, secret_key)
+        codes = [str(c) for c in json.loads(stored)]
+    except (ValueError, TypeError):
         return False
     candidate = str(code).strip().lower()
     if candidate in codes:
@@ -142,7 +207,7 @@ def verify_code(conn: sqlite3.Connection, user: User, code: str) -> bool:
         conn.execute(
             "UPDATE user_mfa SET recovery_codes_enc = ? WHERE user_id = ? "
             "AND method = ? AND credential_id = ''",
-            (json.dumps(codes), user.user_id, METHOD),
+            (_seal(json.dumps(codes), secret_key), user.user_id, METHOD),
         )
         conn.commit()
         return True
@@ -151,8 +216,9 @@ def verify_code(conn: sqlite3.Connection, user: User, code: str) -> bool:
 
 def disable(conn: sqlite3.Connection, user: User) -> None:
     conn.execute(
-        "UPDATE user_mfa SET enabled = 0, recovery_codes_enc = NULL "
-        "WHERE user_id = ? AND method = ? AND credential_id = ''",
+        "UPDATE user_mfa SET enabled = 0, recovery_codes_enc = NULL,"
+        " credential_json = NULL"
+        " WHERE user_id = ? AND method = ? AND credential_id = ''",
         (user.user_id, METHOD),
     )
     conn.commit()
@@ -168,4 +234,5 @@ __all__ = [
     "totp_at",
     "verify_code",
     "verify_totp",
+    "verify_totp_step",
 ]

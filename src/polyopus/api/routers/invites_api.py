@@ -14,6 +14,7 @@ from polyopus.api.deps import (
     get_db,
     require_permission,
 )
+from polyopus.config import is_dev_env
 from polyopus.domains.identity import admin, rbac
 from polyopus.domains.identity.service import User, create_session
 from polyopus.platform.security import tokens
@@ -110,13 +111,14 @@ def accept_invite(
         {"sid": session_id, "uid": user.user_id, "tid": user.tenant_id},
         settings.access_ttl_seconds,
     )
+    secure = bool(settings.tls_enabled) or not is_dev_env(settings.env)
     response.set_cookie(
         COOKIE_NAME, access, httponly=True, samesite="lax",
-        max_age=settings.access_ttl_seconds,
+        max_age=settings.access_ttl_seconds, secure=secure,
     )
     response.set_cookie(
         REFRESH_COOKIE, refresh, httponly=True, samesite="lax",
-        max_age=30 * 86400, path="/api/v1/auth",
+        max_age=30 * 86400, path="/api/v1/auth", secure=secure,
     )
     return {
         "accessToken": access,

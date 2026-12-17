@@ -2198,6 +2198,14 @@ async def _run_turn(
         str(session["model"]) if session.get("model") else None
     ) or snapshot.model or agent_ctx.model
     resolved = registry.resolve(model_hint)
+    if resolved.fake:
+        from polyopus.config import is_dev_env, load_settings
+
+        if not is_dev_env(load_settings().env):
+            raise AppError(
+                "MODEL_NOT_CONFIGURED",
+                details={"reason": "no model configured (production)"},
+            )
 
     # V1-05 defense in depth: post_turn already rejects over-quota requests,
     # but a turn may have been queued before the limit was lowered.
@@ -2792,6 +2800,14 @@ def resume_after_approval(
         or agent_ctx.model
     )
     resolved = registry.resolve(model_hint)
+    if resolved.fake:
+        from polyopus.config import is_dev_env, load_settings
+
+        if not is_dev_env(load_settings().env):
+            raise AppError(
+                "MODEL_NOT_CONFIGURED",
+                details={"reason": "no model configured (production)"},
+            )
     run_row = conn.execute(
         "SELECT * FROM runs WHERE turn_id = ? ORDER BY attempt DESC LIMIT 1", (turn_id,)
     ).fetchone()

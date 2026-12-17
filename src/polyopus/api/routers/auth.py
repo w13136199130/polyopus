@@ -17,6 +17,7 @@ from polyopus.api.deps import (
     get_db,
     require_step_up,
 )
+from polyopus.config import is_dev_env
 from polyopus.domains.identity import lockout, mfa, rbac
 from polyopus.domains.identity.service import (
     Session,
@@ -86,15 +87,22 @@ def _user_payload(user: User) -> dict[str, object]:
     }
 
 
+def _cookie_secure(request: Request) -> bool:
+    settings = request.app.state.settings
+    return bool(settings.tls_enabled) or not is_dev_env(settings.env)
+
+
 def _set_cookies(
     response: Response, *, access: str, refresh: str, access_ttl: int,
+    secure: bool = False,
 ) -> None:
     response.set_cookie(
         COOKIE_NAME, access, httponly=True, samesite="lax", max_age=access_ttl,
+        secure=secure,
     )
     response.set_cookie(
         REFRESH_COOKIE, refresh, httponly=True, samesite="lax",
-        max_age=30 * 86400, path="/api/v1/auth",
+        max_age=30 * 86400, path="/api/v1/auth", secure=secure,
     )
 
 
@@ -117,10 +125,12 @@ def _check_login_lockout(
         raise AppError("LOGIN_LOCKED", details={"retryAfter": remaining})
 
 
-def _require_mfa(conn: Connection, user: User, code: str | None) -> None:
+def _require_mfa(
+    conn: Connection, user: User, code: str | None, *, secret_key: str = "",
+) -> None:
     if not mfa.is_enabled(conn, user):
         return
-    if not code or not mfa.verify_code(conn, user, code):
+    if not code or not mfa.verify_code(conn, user, code, secret_key=secret_key):
         raise AppError("AUTH_FAILED", details={"mfaRequired": True})
 
 
@@ -152,8 +162,21 @@ def login(
                 ),
             )
         raise
+    try:
+        _require_mfa(
+            conn, user, body.mfa_code, secret_key=settings.secret_key,
+        )
+    except AppError as exc:
+        if exc.code == "AUTH_FAILED":
+            lockout.record_failure(
+                conn, tenant_id=tenant, username=body.username,
+                max_attempts=int(getattr(settings, "login_max_attempts", 5)),
+                lockout_seconds=int(
+                    getattr(settings, "login_lockout_seconds", 900)
+                ),
+            )
+        raise
     lockout.clear(conn, tenant_id=tenant, username=body.username)
-    _require_mfa(conn, user, body.mfa_code)
     conn.execute(
         "UPDATE users SET last_login_at = ? WHERE user_id = ?",
         (int(time.time()), user.user_id),
@@ -169,7 +192,7 @@ def login(
     access = _issue_access(request, session_id, user)
     _set_cookies(
         response, access=access, refresh=refresh,
-        access_ttl=settings.access_ttl_seconds,
+        access_ttl=settings.access_ttl_seconds, secure=_cookie_secure(request),
     )
     return {
         "accessToken": access,
@@ -200,7 +223,7 @@ def refresh(
     access = _issue_access(request, session_id, user)
     _set_cookies(
         response, access=access, refresh=new_refresh,
-        access_ttl=settings.access_ttl_seconds,
+        access_ttl=settings.access_ttl_seconds, secure=_cookie_secure(request),
     )
     return {
         "accessToken": access,
@@ -223,12 +246,16 @@ def reauth(
         conn, session.user.username, body.password,
         tenant_id=session.user.tenant_id,
     )
-    _require_mfa(conn, user, body.mfa_code)
+    _require_mfa(
+        conn, user, body.mfa_code,
+        secret_key=request.app.state.settings.secret_key,
+    )
     until = mark_step_up(conn, session.session_id)
     access = _issue_access(request, session.session_id, session.user)
     response.set_cookie(
         COOKIE_NAME, access, httponly=True, samesite="lax",
         max_age=request.app.state.settings.access_ttl_seconds,
+        secure=_cookie_secure(request),
     )
     return {
         "accessToken": access,
@@ -240,24 +267,35 @@ def reauth(
 
 @router.post("/mfa/totp/enroll")
 def mfa_enroll(
+    request: Request,
     session: Session = Depends(current_session),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     if session.api_key:
         raise AppError("FORBIDDEN")
-    return {**mfa.enroll(conn, session.user), "recoveryCodes": []}
+    return {
+        **mfa.enroll(
+            conn, session.user,
+            secret_key=request.app.state.settings.secret_key,
+        ),
+        "recoveryCodes": [],
+    }
 
 
 @router.post("/mfa/totp/verify")
 def mfa_verify(
     body: MfaCodeBody,
+    request: Request,
     session: Session = Depends(current_session),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     if session.api_key:
         raise AppError("FORBIDDEN")
     try:
-        codes = mfa.confirm_enrollment(conn, session.user, body.code)
+        codes = mfa.confirm_enrollment(
+            conn, session.user, body.code,
+            secret_key=request.app.state.settings.secret_key,
+        )
     except ValueError as exc:
         raise AppError("AUTH_FAILED", details={"reason": str(exc)}) from exc
     return {"enabled": True, "recoveryCodes": codes}
