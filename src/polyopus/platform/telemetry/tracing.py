@@ -7,6 +7,8 @@ Logs pick up the active span's trace id automatically.
 
 from __future__ import annotations
 
+import logging
+import os
 import random
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -15,27 +17,77 @@ from typing import Any
 from opentelemetry import trace
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
-from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.trace.export import BatchSpanProcessor, SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
 from polyopus.platform.telemetry import log as tlog
 
 _tracer: trace.Tracer | None = None
 _provider: TracerProvider | None = None
+_logger = logging.getLogger(__name__)
+
+_OTLP_ENDPOINT_ENV = (
+    "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
+    "OTEL_EXPORTER_OTLP_ENDPOINT",
+)
 
 
 def configure(
     service_name: str = "polyopus",
     exporter: Any | None = None,
+    *,
+    batch: bool = False,
 ) -> TracerProvider:
     """(Re)create the tracer. Pass an exporter for tests or OTLP wiring."""
     global _tracer, _provider
     provider = TracerProvider(resource=Resource.create({"service.name": service_name}))
     if exporter is not None:
-        provider.add_span_processor(SimpleSpanProcessor(exporter))
+        processor = (
+            BatchSpanProcessor(exporter) if batch else SimpleSpanProcessor(exporter)
+        )
+        provider.add_span_processor(processor)
     _provider = provider
     _tracer = provider.get_tracer("polyopus")
     return provider
+
+
+def _otlp_exporter_from_env() -> Any | None:
+    endpoint = next(
+        (os.environ.get(name, "").strip() for name in _OTLP_ENDPOINT_ENV
+         if os.environ.get(name, "").strip()),
+        "",
+    )
+    if not endpoint:
+        return None
+    try:
+        from opentelemetry.exporter.otlp.proto.http.trace_exporter import (  # type: ignore[import-not-found]
+            OTLPSpanExporter,
+        )
+    except ImportError:
+        _logger.warning(
+            "OTLP endpoint configured but opentelemetry-exporter-otlp is not "
+            "installed; spans stay local"
+        )
+        return None
+    try:
+        return OTLPSpanExporter(endpoint=endpoint)
+    except Exception as exc:  # noqa: BLE001 - tracing must never block startup
+        _logger.warning("failed to configure OTLP exporter: %s", exc)
+        return None
+
+
+def configure_from_env(service_name: str = "polyopus") -> TracerProvider:
+    """Wire the OTLP HTTP exporter when configured and installed.
+
+    Default is no external export (local provider only), so development and
+    tests never leak telemetry to a third party.
+    """
+    exporter = _otlp_exporter_from_env()
+    if exporter is None:
+        if _provider is not None:
+            return _provider
+        return configure(service_name=service_name)
+    return configure(service_name=service_name, exporter=exporter, batch=True)
 
 
 def get_tracer() -> trace.Tracer:

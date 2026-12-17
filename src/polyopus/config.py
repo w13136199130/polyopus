@@ -90,6 +90,9 @@ class Settings(BaseSettings):
     login_lockout_seconds: int = 900
     enable_dashboard: bool = True
     enable_api_docs: bool = False
+    # P1-04: optional bearer token for scrapers hitting /metrics from a
+    # non-loopback address. Empty means loopback or admin auth only.
+    metrics_token: str = ""
     tls_enabled: bool = False
     tls_acme_staging: bool = False
     tls_mode: str = ""

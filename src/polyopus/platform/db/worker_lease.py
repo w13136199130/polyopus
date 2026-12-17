@@ -15,6 +15,8 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 
+from polyopus.platform.db.tx import transaction
+
 
 def owner_id(name: str) -> str:
     return f"{name}:{os.getpid()}:{threading.get_ident()}"
@@ -36,8 +38,7 @@ def try_acquire(
     now: int | None = None,
 ) -> bool:
     ts = _now(conn, now)
-    conn.execute("BEGIN IMMEDIATE")
-    try:
+    with transaction(conn):
         row = conn.execute(
             "SELECT owner, lease_until FROM worker_leases WHERE name = ?",
             (name,),
@@ -47,7 +48,6 @@ def try_acquire(
             and str(row["owner"]) != owner
             and int(row["lease_until"]) >= ts
         ):
-            conn.execute("COMMIT")
             return False
         conn.execute(
             """
@@ -60,14 +60,7 @@ def try_acquire(
             """,
             (name, owner, ts + max(1, ttl), ts),
         )
-        conn.execute("COMMIT")
         return True
-    except Exception:
-        try:
-            conn.execute("ROLLBACK")
-        except sqlite3.Error:
-            pass
-        raise
 
 
 def renew(

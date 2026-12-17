@@ -18,6 +18,7 @@ from sqlite3 import Connection
 from polyopus.platform.errors import AppError
 from polyopus.platform.events.store import EventStore
 from polyopus.platform.telemetry import log as tlog
+from polyopus.platform.telemetry import tracing
 
 logger = tlog.get_logger("polyopus.worker")
 
@@ -35,13 +36,13 @@ def _workspace() -> Path:
 
 def claim_next(conn: Connection) -> str | None:
     """Atomically claim the oldest queued turn by flipping it to running."""
-    conn.execute("BEGIN IMMEDIATE")
-    try:
+    from polyopus.platform.db.tx import transaction
+
+    with transaction(conn):
         row = conn.execute(
             "SELECT turn_id FROM turns WHERE status = 'queued' ORDER BY id LIMIT 1"
         ).fetchone()
         if row is None:
-            conn.execute("COMMIT")
             return None
         turn_id = str(row[0])
         cur = conn.execute(
@@ -51,29 +52,23 @@ def claim_next(conn: Connection) -> str | None:
             " WHERE turn_id = ? AND status = 'queued'",
             (turn_id,),
         )
-        conn.execute("COMMIT")
         return turn_id if cur.rowcount == 1 else None
-    except Exception:
-        try:
-            conn.execute("ROLLBACK")
-        except Exception:  # noqa: BLE001 - connection may already be closed
-            pass
-        raise
 
 
 def process_one(conn: Connection, turn_id: str) -> str:
     from polyopus.workers import engine
 
     try:
-        return asyncio.run(
-            engine.run_turn(
-                conn, EventStore(conn), turn_id,
-                owner="worker",
-                config=engine.EngineConfig(
-                    chunk_words=2, workspace=_workspace(), workspace_scoped=True
-                ),
+        with tracing.span("turn.run", turn_id=turn_id):
+            return asyncio.run(
+                engine.run_turn(
+                    conn, EventStore(conn), turn_id,
+                    owner="worker",
+                    config=engine.EngineConfig(
+                        chunk_words=2, workspace=_workspace(), workspace_scoped=True
+                    ),
+                )
             )
-        )
     except AppError as exc:
         if exc.normalized_code() == "THREAD_TURN_ACTIVE":
             raise

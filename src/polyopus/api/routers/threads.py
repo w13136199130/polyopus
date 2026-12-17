@@ -17,7 +17,7 @@ from polyopus.api.deps import get_db, get_store, require_permission
 from polyopus.domains.capabilities.snapshot import thread_capability_state
 from polyopus.domains.conversations import service
 from polyopus.domains.identity.service import User
-from polyopus.platform.db.migrator import connect
+from polyopus.platform.db.migrator import connect_readonly
 from polyopus.platform.events.store import EventStore
 
 router = APIRouter(prefix="/threads", tags=["threads"])
@@ -341,7 +341,7 @@ def replay_events(
         # P1-01: DB I/O happens in a worker thread; in-process EventBus
         # notifications wake followers immediately, with a bounded 0.5s poll
         # for cross-process writers.
-        stream_conn = await asyncio.to_thread(connect, db_path)
+        stream_conn = await asyncio.to_thread(connect_readonly, db_path)
         from polyopus.platform.events.bus import bus
 
         loop, event = bus.subscribe(thread_id)

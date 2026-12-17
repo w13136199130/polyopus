@@ -17,7 +17,7 @@ import re
 import secrets
 import sqlite3
 import time
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, cast
@@ -56,6 +56,7 @@ from polyopus.platform.events import projection
 from polyopus.platform.events.store import EventStore
 from polyopus.platform.queue import lease
 from polyopus.platform.telemetry import log as tlog
+from polyopus.platform.telemetry import tracing
 from polyopus.workers import async_tools
 
 logger = tlog.get_logger("polyopus.engine")
@@ -584,6 +585,18 @@ def fail_turn(
     _clear_checkpoints(conn, turn_id)
 
 
+async def _traced_stream(
+    gateway: gateway_types.ModelGateway,
+    request: gateway_types.ModelRequest,
+    *,
+    turn_id: str,
+    model: str,
+) -> AsyncIterator[Any]:
+    with tracing.span("model.stream", turn_id=turn_id, model=model):
+        async for delta in gateway.stream(request):
+            yield delta
+
+
 async def _stream_round(
     store: EventStore,
     gateway: gateway_types.ModelGateway,
@@ -623,7 +636,9 @@ async def _stream_round(
         )
         state.index += 1
 
-    async for delta in gateway.stream(request):
+    async for delta in _traced_stream(
+        gateway, request, turn_id=turn_id, model=request.model,
+    ):
         seen += 1
         if (
             conn is not None and owner and seen % 16 == 0
@@ -758,7 +773,9 @@ async def _collect_child_round(
     first_token_ms: int | None = None
     started = time.monotonic()
     seen = 0
-    async for delta in gateway.stream(request):
+    async for delta in _traced_stream(
+        gateway, request, turn_id=parent_turn_id or "", model=request.model,
+    ):
         seen += 1
         if (
             conn is not None and parent_turn_id
@@ -2674,15 +2691,20 @@ async def _run_turn(
                         ensure_ascii=False,
                     )
                 else:
-                    output_json, _ok = _execute_call(
-                        conn, store,
-                        internal=internal, arguments_json=call.arguments_json,
-                        call_id=call_id, risk=risk, run_id=run_id, thread_id=thread_id,
-                        turn_id=turn_id, tenant_id=tenant_id, tool_round=tool_round,
-                        workspace=cfg.workspace,
-                        runtime_tool=runtime_tool,
-                        display_name=tool_label,
-                    )
+                    with tracing.span(
+                        "tool.call", tool=internal, turn_id=turn_id,
+                    ):
+                        output_json, _ok = _execute_call(
+                            conn, store,
+                            internal=internal, arguments_json=call.arguments_json,
+                            call_id=call_id, risk=risk, run_id=run_id,
+                            thread_id=thread_id,
+                            turn_id=turn_id, tenant_id=tenant_id,
+                            tool_round=tool_round,
+                            workspace=cfg.workspace,
+                            runtime_tool=runtime_tool,
+                            display_name=tool_label,
+                        )
             elif spec is not None and decision.effect == "ask":
                 # pipeline step 6: pause with the REAL tool and args
                 approval_id, _ = attention.request(
@@ -3019,12 +3041,15 @@ def resume_after_approval(
                     ensure_ascii=False,
                 )
             else:
-                output_json, _ok = _execute_call(
-                    conn, store, internal=internal, arguments_json=arguments_json,
-                    call_id=call_id, risk=risk, run_id=run_id, thread_id=thread_id,
-                    turn_id=turn_id, tenant_id=tenant_id, tool_round=99,
-                    workspace=workspace, runtime_tool=runtime_tool,
-                )
+                with tracing.span("tool.call", tool=internal, turn_id=turn_id):
+                    output_json, _ok = _execute_call(
+                        conn, store,
+                        internal=internal, arguments_json=arguments_json,
+                        call_id=call_id, risk=risk, run_id=run_id,
+                        thread_id=thread_id, turn_id=turn_id,
+                        tenant_id=tenant_id, tool_round=99,
+                        workspace=workspace, runtime_tool=runtime_tool,
+                    )
     else:
         output_json = _refuse_call(
             conn, store, call_id=call_id, internal=internal,

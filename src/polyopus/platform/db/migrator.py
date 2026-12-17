@@ -101,6 +101,26 @@ def connect(db_path: Path) -> sqlite3.Connection:
     return conn
 
 
+def connect_readonly(db_path: Path) -> sqlite3.Connection:
+    """Read-only connection for SSE/long reads (P1-02).
+
+    WAL lets readers proceed while a writer commits; opening with `mode=ro`
+    guarantees this connection can never take the write lock or trigger WAL
+    setup on a fresh file.
+    """
+    path = db_path.resolve()
+    if not path.exists():
+        raise sqlite3.OperationalError(f"database does not exist: {path}")
+    uri = path.as_uri() + "?mode=ro"
+    conn = sqlite3.connect(
+        uri, uri=True, isolation_level=None, check_same_thread=False
+    )
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA query_only=ON")
+    conn.execute("PRAGMA busy_timeout=5000")
+    return conn
+
+
 def ensure_bootstrap(conn: sqlite3.Connection) -> None:
     conn.execute(BOOTSTRAP_SQL)
 

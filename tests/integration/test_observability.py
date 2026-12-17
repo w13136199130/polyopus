@@ -50,7 +50,13 @@ def client(tmp_path: Path) -> Iterator[TestClient]:
         yield c
 
 
-def test_metrics_contains_four_groups_and_slo_targets(client: TestClient) -> None:
+def test_metrics_requires_auth_and_exposes_process_info(client: TestClient) -> None:
+    denied = client.get("/metrics")
+    assert denied.status_code == 403, denied.text
+    login = client.post("/api/v1/auth/login", json={
+        "username": "admin", "password": PASSWORD,
+    })
+    assert login.status_code == 200, login.text
     metrics.turn_finished("completed", 0.4)
     metrics.tool_call("fs.read", "ok")
     response = client.get("/metrics")
@@ -60,11 +66,32 @@ def test_metrics_contains_four_groups_and_slo_targets(client: TestClient) -> Non
     assert "poly_turn_duration_seconds_bucket" in text
     assert "poly_tool_calls_total" in text
     assert 'poly_queue_depth{queue="turns"}' in text
+    assert 'poly_process_info{pid="' in text
     assert 'poly_usage_tokens_total{direction="input"} 100' in text
     assert 'poly_usage_tokens_total{direction="output"} 50' in text
     assert "poly_usage_cost_micros_total 42" in text
     assert text.count('poly_slo_target_ratio{slo="') == 5
     assert text.count("# TYPE") >= 7
+
+
+def test_metrics_accepts_configured_scrape_token(tmp_path: Path) -> None:
+    metrics.reset()
+    db = tmp_path / "obs-token.db"
+    conn = m.connect(db)
+    m.apply(conn, m.discover(MIGRATIONS))
+    conn.close()
+    settings = Settings(
+        db_path=db, secret_key="s", access_ttl_seconds=3600,
+        session_ttl_seconds=86400, embedded_worker=False,
+        metrics_token="scrape-secret",
+    )
+    with TestClient(create_app(settings)) as c:
+        assert c.get("/metrics").status_code == 403
+        assert c.get("/metrics", headers={
+            "X-Metrics-Token": "wrong",
+        }).status_code == 403
+        ok = c.get("/metrics", headers={"X-Metrics-Token": "scrape-secret"})
+        assert ok.status_code == 200, ok.text
 
 
 def test_metric_labels_are_whitelisted() -> None:

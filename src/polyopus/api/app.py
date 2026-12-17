@@ -87,7 +87,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         from contextlib import suppress
 
         from polyopus.domains.agents import workspace as agent_workspace
+        from polyopus.platform.telemetry import tracing
 
+        tracing.configure_from_env()
         with suppress(OSError):
             agent_workspace.ensure_layout(effective.workspace_dir)
             agent_workspace.migrate_layout(effective.workspace_dir)
