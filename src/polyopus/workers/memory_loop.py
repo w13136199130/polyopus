@@ -129,7 +129,11 @@ def run_memory_loop(
         try:
             if conn is None:
                 conn = connect(db_path_factory())
-            if memory_once(conn):
+            from polyopus.platform.db.worker_lease import hold
+
+            with hold(conn, "memory_extract", ttl=300) as leader:
+                changed = memory_once(conn) if leader else 0
+            if changed:
                 runs += 1
                 continue
             stop.wait(poll_seconds)

@@ -48,19 +48,25 @@ def run_data_jobs_loop(
         try:
             if conn is None:
                 conn = connect(db_path_factory())
-            now = time.time()
-            if now - last_purge >= RETENTION_INTERVAL:
-                from polyopus.config import load_settings
+            from polyopus.platform.db.worker_lease import hold
 
-                audit.purge_expired(
-                    conn,
-                    retention_days=int(load_settings().audit_retention_days),
+            with hold(conn, "data_jobs", ttl=120) as leader:
+                if not leader:
+                    stop.wait(poll_seconds)
+                    continue
+                now = time.time()
+                if now - last_purge >= RETENTION_INTERVAL:
+                    from polyopus.config import load_settings
+
+                    audit.purge_expired(
+                        conn,
+                        retention_days=int(load_settings().audit_retention_days),
+                    )
+                    last_purge = now
+                data_dir = (data_dir_factory or _data_dir)()
+                done = data_jobs.run_pending(
+                    conn, data_dir, workspace_dir=workspace_dir,
                 )
-                last_purge = now
-            data_dir = (data_dir_factory or _data_dir)()
-            done = data_jobs.run_pending(
-                conn, data_dir, workspace_dir=workspace_dir,
-            )
             completed += done
             if not done:
                 stop.wait(poll_seconds)

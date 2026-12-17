@@ -31,7 +31,10 @@ def run_proactive_loop(
         try:
             if conn is None:
                 conn = connect(db_path_factory())
-            count = proactive.proactive_once(conn)
+            from polyopus.platform.db.worker_lease import hold
+
+            with hold(conn, "proactive", ttl=120) as leader:
+                count = proactive.proactive_once(conn) if leader else 0
             if count:
                 sent += count
                 continue

@@ -55,12 +55,15 @@ def run_backup_loop(
             if conn is None:
                 conn = migrator.connect(db_path_factory())
             settings = load_settings()
-            created = maybe_run(
-                conn,
-                db_path=db_path_factory(),
-                data_dir=Path(settings.data_dir),
-                workspace_dir=Path(settings.workspace_dir),
-            )
+            from polyopus.platform.db.worker_lease import hold
+
+            with hold(conn, "backup_auto", ttl=300) as leader:
+                created = maybe_run(
+                    conn,
+                    db_path=db_path_factory(),
+                    data_dir=Path(settings.data_dir),
+                    workspace_dir=Path(settings.workspace_dir),
+                ) if leader else None
             if created is not None:
                 runs += 1
                 tlog.log(
