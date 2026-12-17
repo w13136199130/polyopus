@@ -315,40 +315,67 @@ def replay_events(
         user_id=user.user_id, write=False,
     )
     db_path = request.app.state.settings.resolved_db_path()
+    stream_conn: Connection | None = None
+
+    def _read_batch(cursor_value: int) -> list[dict[str, object]]:
+        if stream_conn is None:
+            return []
+        rows = stream_conn.execute(
+            "SELECT seq, type, ts, turn_id, payload_json FROM events"
+            " WHERE thread_id = ? AND seq > ? ORDER BY seq LIMIT 200",
+            (thread_id, cursor_value),
+        ).fetchall()
+        return [
+            {
+                "seq": int(row["seq"]),
+                "type": str(row["type"]),
+                "ts": int(row["ts"]),
+                "turnId": row["turn_id"],
+                "payload": json.loads(str(row["payload_json"] or "{}")),
+            }
+            for row in rows
+        ]
 
     async def frames() -> AsyncIterator[str]:
-        # The generator runs in a worker thread: open its own connection.
-        stream_conn = connect(db_path)
+        nonlocal stream_conn
+        # P1-01: DB I/O happens in a worker thread; in-process EventBus
+        # notifications wake followers immediately, with a bounded 0.5s poll
+        # for cross-process writers.
+        stream_conn = await asyncio.to_thread(connect, db_path)
+        from polyopus.platform.events.bus import bus
+
+        loop, event = bus.subscribe(thread_id)
+        cursor = after_seq
+        last_ping = time.monotonic()
         try:
-            stream_store = EventStore(stream_conn)
-            cursor = after_seq
-            last_ping = time.monotonic()
             while True:
+                batch = await asyncio.to_thread(_read_batch, cursor)
                 wrote = False
-                for event in stream_store.read(thread_id, after_seq=cursor):
-                    cursor = event.seq
+                for item in batch:
+                    cursor = int(item["seq"])
                     wrote = True
-                    body = {
-                        "seq": event.seq,
-                        "type": event.type,
-                        "ts": event.ts,
-                        "turnId": event.turn_id,
-                        "payload": event.payload,
-                    }
-                    data = json.dumps(body, ensure_ascii=False)
-                    yield f"id: {event.seq}\ndata: {data}\n\n"
+                    data = json.dumps(item, ensure_ascii=False)
+                    yield f"id: {cursor}\ndata: {data}\n\n"
                 if not follow:
-                    return
+                    if len(batch) < 200:
+                        return
+                    continue
                 now = time.monotonic()
                 if wrote:
                     last_ping = now
                 elif now - last_ping >= SSE_PING_SECONDS:
-                    # Comment frame: no event row, no cursor advance.
                     yield ": ping\n\n"
                     last_ping = now
-                await asyncio.sleep(0.2)
+                wait_for = 0.05 if wrote else 0.5
+                try:
+                    await asyncio.wait_for(event.wait(), timeout=wait_for)
+                except TimeoutError:
+                    pass
+                event.clear()
         finally:
-            stream_conn.close()
+            bus.unsubscribe(thread_id, loop, event)
+            if stream_conn is not None:
+                stream_conn.close()
 
     return StreamingResponse(
         frames(),

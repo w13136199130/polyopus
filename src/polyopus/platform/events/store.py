@@ -79,6 +79,13 @@ class EventStore:
             if started:
                 self._conn.execute("ROLLBACK")
             raise
+        if started:
+            try:
+                from polyopus.platform.events.bus import bus
+
+                bus.notify(thread_id)
+            except Exception:  # noqa: BLE001 - notifications are best-effort
+                pass
 
         return Event(
             seq=seq,
