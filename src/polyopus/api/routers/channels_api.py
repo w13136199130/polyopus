@@ -5,7 +5,7 @@ from __future__ import annotations
 from sqlite3 import Connection
 from typing import Any
 
-from fastapi import APIRouter, BackgroundTasks, Body, Depends
+from fastapi import APIRouter, BackgroundTasks, Body, Depends, Query
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 from polyopus.api.deps import get_db, get_store, require_permission
@@ -99,12 +99,15 @@ class ChannelRouteTestBody(BaseModel):
 
 @router.get("")
 def list_channels(
+    limit: int = Query(default=200, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
     user: User = Depends(require_permission("channel:read")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     return {
         "items": service.list_channels(
             conn, tenant_id=user.tenant_id, viewer_id=user.user_id,
+            limit=limit, offset=offset,
         ),
         "supported": list(service.SUPPORTED_KINDS),
     }

@@ -161,10 +161,13 @@ def ensure_access(
 def list_channels(
     conn: sqlite3.Connection, *, tenant_id: str,
     viewer_id: str | None = None,
+    limit: int = 200,
+    offset: int = 0,
 ) -> list[dict[str, Any]]:
     rows = conn.execute(
-        "SELECT * FROM channels WHERE tenant_id = ? ORDER BY updated_at DESC, id DESC",
-        (tenant_id,),
+        "SELECT * FROM channels WHERE tenant_id = ?"
+        " ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?",
+        (tenant_id, max(1, min(limit, 500)), max(0, offset)),
     ).fetchall()
     if viewer_id is None:
         return [_view(row) for row in rows]

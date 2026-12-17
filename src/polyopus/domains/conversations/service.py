@@ -624,7 +624,11 @@ def list_threads(
 ) -> list[Thread]:
     viewer = viewer_id or owner_id
     rows = conn.execute(
-        "SELECT * FROM threads t WHERE t.tenant_id = ? AND t.deleted_at IS NULL "
+        "SELECT t.thread_id, t.tenant_id, t.owner_id, t.agent_id,"
+        " t.agent_version_id, t.title, t.status, t.pinned, t.branch_of,"
+        " t.last_message_at, t.unread_count, t.created_at, t.settings_json,"
+        " t.visibility"
+        " FROM threads t WHERE t.tenant_id = ? AND t.deleted_at IS NULL "
         "AND (t.owner_id = ? OR t.visibility = 'all' OR EXISTS ("
         "  SELECT 1 FROM resource_grants g"
         "  WHERE g.tenant_id = t.tenant_id AND g.resource_type = 'thread'"
