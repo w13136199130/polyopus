@@ -137,6 +137,7 @@ export function ChatTaskCard({
         </>
       )}
 
+      {error ? <div className={styles.error}>{error}</div> : null}
       <div className={styles.actions}>
         <Button
           size="sm"
@@ -152,7 +153,7 @@ export function ChatTaskCard({
               size="sm"
               variant="outline"
               disabled={answer.isPending}
-              onClick={() => answer.mutate({ attentionId: pendingApproval.attentionId, decision: "deny" })}
+              onClick={() => answer.mutate({ attentionId: pendingApproval.attentionId, decision: "deny" }, { onError: (err) => setError(err instanceof Error ? err.message : "审批失败") })}
             >
               拒绝
             </Button>
@@ -160,7 +161,7 @@ export function ChatTaskCard({
               size="sm"
               data-testid="chat-task-approve"
               loading={answer.isPending}
-              onClick={() => answer.mutate({ attentionId: pendingApproval.attentionId, decision: "approve" })}
+              onClick={() => answer.mutate({ attentionId: pendingApproval.attentionId, decision: "approve" }, { onError: (err) => setError(err instanceof Error ? err.message : "审批失败") })}
             >
               允许
             </Button>
@@ -170,7 +171,7 @@ export function ChatTaskCard({
             size="sm"
             variant="ghost"
             loading={stop.isPending}
-            onClick={() => stop.mutate(ticketId)}
+            onClick={() => stop.mutate(ticketId, { onError: (err) => setError(err instanceof Error ? err.message : "停止失败") })}
           >
             停止
           </Button>

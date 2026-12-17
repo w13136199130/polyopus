@@ -1,7 +1,7 @@
 /** 记忆设置：Octop 式分区列表，沿用 PolyOpus 主题色。 */
 
 import { useEffect, useState } from "react";
-import { Button, Switch } from "@/components/ui";
+import { Button, ErrorState, Loading, Switch } from "@/components/ui";
 import type { MemorySettings } from "@/lib/api/wire";
 import {
   useMemoryExport,
@@ -41,6 +41,16 @@ export function MemorySettingsTab({
   useEffect(() => {
     if (settingsQuery.data) setDraft(settingsQuery.data);
   }, [settingsQuery.data]);
+
+  if (settingsQuery.isLoading) return <Loading label="读取记忆设置…" />;
+  if (settingsQuery.isError) {
+    return (
+      <ErrorState
+        message="记忆设置加载失败"
+        onRetry={() => void settingsQuery.refetch()}
+      />
+    );
+  }
 
   const paused = pauseQuery.data?.paused ?? false;
   const extractorModels = (modelsQuery.data?.items ?? []).filter(

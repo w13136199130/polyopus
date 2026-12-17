@@ -5,6 +5,7 @@ import {
   type ChangeEvent,
   type KeyboardEvent,
 } from "react";
+import { Link } from "react-router";
 import type {
   AgentRow,
   ConnectorInstanceRow,
@@ -503,9 +504,9 @@ export function Composer({
                     恢复默认模型
                   </button>
                 ) : null}
-                <a className={styles.menuClear} href="/admin?tab=models">
+                <Link className={styles.menuClear} to="/admin?tab=models">
                   管理模型
-                </a>
+                </Link>
               </div>
             ) : null}
 
@@ -541,7 +542,7 @@ export function Composer({
                 <p className={styles.menuHint}>
                   启用的库会在每轮对话前检索，并把命中的片段作为依据交给模型。
                 </p>
-                <a className={styles.menuClear} href="/knowledge">管理知识库</a>
+                <Link className={styles.menuClear} to="/knowledge">管理知识库</Link>
               </div>
             ) : null}
 
@@ -572,7 +573,7 @@ export function Composer({
                 <p className={styles.menuHint}>
                   选择会记录在本会话；连接器工具的执行委派在 v1.1 接入。
                 </p>
-                <a className={styles.menuClear} href="/connections">管理连接器</a>
+                <Link className={styles.menuClear} to="/connections">管理连接器</Link>
               </div>
             ) : null}
 
@@ -608,12 +609,12 @@ export function Composer({
                 <p className={styles.menuHint}>
                   选中的子智能体可读取工作区文件；写文件需要审批，不能再次委派。
                 </p>
-                <a
+                <Link
                   className={styles.menuClear}
-                  href="/personalization?tab=subagents"
+                  to="/personalization?tab=subagents"
                 >
                   管理子智能体
-                </a>
+                </Link>
               </div>
             ) : null}
 
@@ -641,7 +642,7 @@ export function Composer({
                     </button>
                   ))
                 )}
-                <a className={styles.menuClear} href="/agents">管理专家</a>
+                <Link className={styles.menuClear} to="/agents">管理专家</Link>
               </div>
             ) : null}
 
@@ -652,9 +653,9 @@ export function Composer({
                   技能由专家装配，不能在单个会话里单独启停。
                   到「个性化 → 技能」调整后，新消息立即使用新装配。
                 </p>
-                <a className={styles.menuClear} href="/personalization?tab=skills">
+                <Link className={styles.menuClear} to="/personalization?tab=skills">
                   打开技能设置
-                </a>
+                </Link>
               </div>
             ) : null}
 

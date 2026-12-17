@@ -54,6 +54,7 @@ export function SourcesTab({ mode = "all" }: { mode?: "all" | "sources" }) {
   const userId = user?.userId ?? "";
   const canChannels = useCan("channel:read");
   const canSourceWrite = useCan("source:write");
+  const canChannelWrite = useCan("channel:write");
   const canCronWrite = useCan("cron:write");
   const sourcesQuery = useSources();
   const jobsQuery = useCronJobs();
@@ -327,6 +328,7 @@ export function SourcesTab({ mode = "all" }: { mode?: "all" | "sources" }) {
             <Button
               size="sm"
               data-testid="channel-new"
+              disabled={!canChannelWrite}
               onClick={() => {
                 setChannelOpen(true);
                 setNotice(null);
@@ -487,6 +489,7 @@ export function SourcesTab({ mode = "all" }: { mode?: "all" | "sources" }) {
               type="submit"
               data-testid="source-create-submit"
               loading={createSource.isPending}
+              disabled={!canSourceWrite}
             >
               创建来源
             </Button>
@@ -640,6 +643,7 @@ export function SourcesTab({ mode = "all" }: { mode?: "all" | "sources" }) {
               type="submit"
               data-testid="schedule-create-submit"
               loading={createJob.isPending}
+              disabled={!canCronWrite}
             >
               创建定时任务
             </Button>

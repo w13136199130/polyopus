@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useNavigate } from "react-router";
 import type { NotificationRow } from "@/lib/api/wire";
 import { pendingInbox, useAttentions } from "@/lib/api/hooks";
+import { useToast } from "@/components/ui";
 import {
   useMarkAllNotificationsRead,
   useMarkNotificationRead,
@@ -18,6 +19,7 @@ function timeOf(row: NotificationRow): string {
 export function NotificationBell() {
   const [open, setOpen] = useState(false);
   const navigate = useNavigate();
+  const toast = useToast();
   const query = useNotifications();
   const markRead = useMarkNotificationRead();
   const markAll = useMarkAllNotificationsRead();
@@ -27,7 +29,13 @@ export function NotificationBell() {
   const items = query.data?.items ?? [];
 
   function openItem(row: NotificationRow) {
-    if (!row.readAt) markRead.mutate(row.notificationId);
+    if (!row.readAt) {
+      markRead.mutate(row.notificationId, {
+        onError: (err) => toast.error(
+          "标记已读失败：" + (err instanceof Error ? err.message : "请稍后重试"),
+        ),
+      });
+    }
     setOpen(false);
     if (row.link) navigate(row.link);
   }
@@ -72,7 +80,7 @@ export function NotificationBell() {
               type="button"
               data-testid="notification-read-all"
               disabled={unread === 0 || markAll.isPending}
-              onClick={() => markAll.mutate()}
+              onClick={() => markAll.mutate(undefined, { onError: (err) => toast.error(err instanceof Error ? err.message : "操作失败") })}
             >
               全部已读
             </button>

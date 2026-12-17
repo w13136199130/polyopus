@@ -254,8 +254,10 @@ export function ChatPage() {
 
   const onRollback = useCallback((content: string) => setRestored(content), []);
   const onSendError = useCallback((error: unknown) => {
-    const text = quotaMessage(error);
-    if (text) toast.error(text);
+    const text = quotaMessage(error)
+      ?? (error instanceof Error ? error.message : null)
+      ?? "发送失败，请稍后重试";
+    toast.error(text);
   }, [toast]);
   const { store, send, trackTurn } = useChatStream(threadId, onRollback, onSendError);
   const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot);
@@ -800,6 +802,9 @@ export function ChatPage() {
           setParams({ threadId: clone.threadId });
           toast.success("已从该回答创建分支。");
         },
+        onError: (error) => toast.error(
+          "创建分支失败：" + (error instanceof Error ? error.message : "请稍后重试"),
+        ),
       },
     );
   }

@@ -1321,7 +1321,7 @@ export function MemoryPanel({ agentId }: { agentId?: string } = {}) {
                         <tr key={thread.threadId} data-testid="memory-thread-row">
                           <td><code>{thread.threadId}</code></td>
                           <td>{thread.title}</td>
-                          <td>网页</td>
+                          <td title="来源由通道/入口记录">—</td>
                           <td>{formatTime(new Date((thread.lastMessageAt || thread.createdAt) * 1000).toISOString())}</td>
                           <td>{formatTime(new Date(thread.createdAt * 1000).toISOString())}</td>
                           <td>
