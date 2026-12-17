@@ -1,0 +1,403 @@
+"""Turn context helpers: workspace scoping, capability snapshots, memory and usage.
+
+Extracted from ``workers/engine.py`` (P1-09) without behavior changes.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import secrets
+import sqlite3
+import time
+from dataclasses import replace
+from pathlib import Path
+
+from polyopus.domains.capabilities.snapshot import (
+    CapabilitySnapshot,
+    load_snapshot,
+)
+from polyopus.platform.errors import AppError
+from polyopus.platform.events.store import EventStore
+from polyopus.platform.telemetry import log as tlog
+
+logger = tlog.get_logger("polyopus.engine.context")
+
+
+def _now() -> int:
+    return int(time.time())
+
+
+def _scoped_workspace(
+    conn: sqlite3.Connection, *, tenant_id: str, thread_id: str, base: Path,
+) -> Path:
+    from polyopus.config import load_settings
+    from polyopus.domains.storage import scope as storage_scope
+
+    scope = storage_scope.scope_for_thread(
+        conn, settings=load_settings(), tenant_id=tenant_id,
+        thread_id=thread_id, base=base,
+    )
+    scope.ensure_ready(force=True)
+    return scope.path
+
+
+def _workspace_default() -> Path:
+    from polyopus.config import load_settings
+
+    path = load_settings().workspace_dir
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def _agent_of(conn: sqlite3.Connection, thread_id: str) -> str:
+    row = conn.execute(
+        "SELECT COALESCE(agent_id, 'agent:default') FROM threads WHERE thread_id = ?",
+        (thread_id,),
+    ).fetchone()
+    return str(row[0]) if row else "agent:default"
+
+
+def _thread_version_id(conn: sqlite3.Connection, thread_id: str) -> str | None:
+    row = conn.execute(
+        "SELECT agent_version_id FROM threads WHERE thread_id = ?", (thread_id,),
+    ).fetchone()
+    return str(row[0]) if row is not None and row[0] else None
+
+
+def _thread_snapshot(
+    conn: sqlite3.Connection, *, tenant_id: str, thread_id: str,
+) -> CapabilitySnapshot:
+    from polyopus.config import load_settings
+
+    snapshot = load_snapshot(
+        conn, tenant_id=tenant_id, thread_id=thread_id,
+        enabled=load_settings().capability_snapshot_read,
+    )
+    if snapshot.source == "missing":
+        from polyopus.platform.observability import metrics
+
+        metrics.counter("poly_capability_snapshot_missing_total")
+        tlog.log(
+            logger, 30, "capability.snapshot.missing",
+            thread_id=thread_id, version_id=snapshot.version_id,
+        )
+    owner_row = conn.execute(
+        "SELECT owner_id FROM threads WHERE tenant_id = ? AND thread_id = ?",
+        (tenant_id, thread_id),
+    ).fetchone()
+    owner = str(owner_row["owner_id"] or "") if owner_row is not None else ""
+    if owner and owner != "system":
+        from polyopus.domains.connectors import service as connector_service
+        from polyopus.domains.knowledge import service as knowledge_service
+
+        if snapshot.knowledge is not None:
+            allowed_kb: set[str] = set()
+            for kb_id in snapshot.knowledge:
+                try:
+                    knowledge_service.ensure_access(
+                        conn, kb_id, tenant_id=tenant_id, user_id=owner,
+                    )
+                except AppError:
+                    continue
+                allowed_kb.add(kb_id)
+            snapshot = replace(snapshot, knowledge=frozenset(allowed_kb))
+        if snapshot.connectors is not None:
+            allowed_connectors: set[str] = set()
+            for connector_id in snapshot.connectors:
+                try:
+                    connector_service.ensure_access(
+                        conn, tenant_id=tenant_id, instance_id=connector_id,
+                        user_id=owner,
+                    )
+                except AppError:
+                    continue
+                allowed_connectors.add(connector_id)
+            snapshot = replace(
+                snapshot, connectors=frozenset(allowed_connectors),
+            )
+    return snapshot
+
+
+def _effective_kb_ids(
+    session: dict[str, object], snapshot: CapabilitySnapshot,
+) -> object:
+    """Session key wins but stays inside the expert's allowed KB set (CAP-17)."""
+    if "kbIds" in session:
+        requested = session.get("kbIds")
+        if snapshot.knowledge and isinstance(requested, list):
+            return [
+                item for item in requested
+                if isinstance(item, str) and item in snapshot.knowledge
+            ]
+        return requested
+    if snapshot.knowledge:
+        return sorted(snapshot.knowledge)
+    return session.get("kbIds")
+
+
+def _session_with_snapshot(
+    session: dict[str, object], snapshot: CapabilitySnapshot,
+) -> dict[str, object]:
+    """Apply frozen expert defaults the thread did not override.
+
+    New threads already inherit `subagentIds` at creation; this covers old
+    channel/team threads and keeps delegation validation aligned with the
+    tools the model can actually see.
+    """
+    merged = dict(session)
+    if "subagentIds" not in merged and snapshot.subagents:
+        merged["subagentIds"] = sorted(snapshot.subagents)
+    return merged
+
+
+def _shadow_capabilities(
+    conn: sqlite3.Connection,
+    *,
+    tenant_id: str,
+    thread_id: str,
+    agent_id: str | None,
+    session: dict[str, object],
+    runtime_tools: set[str],
+    model: str | None,
+    skills: tuple[str, ...],
+    workspace_root: Path | None,
+) -> None:
+    """CAP-03: log resolver drift, never change the turn.
+
+    The resolver is a second opinion. A failure here must not fail the turn,
+    so every exception is swallowed after one structured log line.
+    """
+    from polyopus.config import load_settings
+
+    if not load_settings().capability_shadow_enabled:
+        return
+    if not agent_id or agent_id == "agent:default":
+        return
+
+    from polyopus.domains.capabilities import shadow as capability_shadow
+    from polyopus.platform.observability import metrics
+
+    version_id = _thread_version_id(conn, thread_id)
+    try:
+        observed = capability_shadow.observed_capabilities(
+            conn,
+            tenant_id=tenant_id,
+            agent_id=agent_id,
+            session=session,
+            runtime_tool_keys=runtime_tools,
+            model=model,
+            skills=skills,
+        )
+        diffs = capability_shadow.collect(
+            conn,
+            tenant_id=tenant_id,
+            agent_id=agent_id,
+            session=session,
+            observed=observed,
+            version_id=version_id,
+            workspace_root=workspace_root,
+        )
+    except Exception as exc:  # noqa: BLE001 - shadow must never break a turn
+        tlog.log(
+            logger, 30, "capability.shadow.error",
+            thread_id=thread_id, agent_id=agent_id,
+            error=type(exc).__name__,
+        )
+        return
+    if not diffs:
+        return
+    for diff in diffs:
+        metrics.counter(
+            "poly_capability_shadow_diff_total",
+            capability=diff.capability,
+            kind=diff.kind,
+        )
+    tlog.log(
+        logger, 20, "capability.shadow",
+        thread_id=thread_id,
+        agent_id=agent_id,
+        version_id=version_id,
+        diffs=[diff.to_dict() for diff in diffs][:20],
+    )
+
+
+_ASK_QUESTIONS = re.compile(r"```json\s*(\{.*?\})\s*```", re.S)
+
+
+def _open_ask_attention(
+    conn: sqlite3.Connection,
+    store: EventStore,
+    *,
+    tenant_id: str,
+    thread_id: str,
+    turn_id: str,
+    text: str,
+) -> None:
+    """Ask-mode responses with a questions JSON block also enter the inbox."""
+    match = _ASK_QUESTIONS.search(text or "")
+    if not match:
+        return
+    try:
+        payload = json.loads(match.group(1))
+    except ValueError:
+        return
+    questions = payload.get("questions") if isinstance(payload, dict) else None
+    if not isinstance(questions, list) or not questions:
+        return
+    clean = [item for item in questions if isinstance(item, dict)]
+    if not clean:
+        return
+    from polyopus.domains.attention import service as attention_svc
+
+    attention_svc.request_question(
+        conn, store, tenant_id=tenant_id, thread_id=thread_id,
+        turn_id=turn_id, questions=clean,
+    )
+
+
+async def _harvest_memory(
+    conn: sqlite3.Connection, *, tenant_id: str, thread_id: str, turn_id: str
+) -> None:
+    """docs/13 §4.1 write path, rule-based tier: raw -> candidate -> atom.
+
+    The account setting decides whether extraction happens now (turn_end) or is
+    deferred to the idle/interval worker. Raw capture still happens at turn end
+    so the worker has something to consume.
+    """
+    from polyopus.domains import memory as memory_svc
+    from polyopus.domains.memory import api as memory_api
+
+    if memory_api.writes_paused(conn, tenant_id, thread_id):
+        return
+    settings = memory_api.settings_for_thread(conn, tenant_id, thread_id)
+    if not settings.get("enabled"):
+        return
+    memory_svc.capture_raw(conn, tenant_id, thread_id, turn_id)
+    if settings.get("captureMode") != "turn_end":
+        return
+    pending = memory_svc.pending_raw(
+        conn, tenant_id, thread_id=thread_id,
+    )
+    if not pending:
+        return
+    raw_items = [item for _, item in pending]
+    candidates = None
+    model_hint = str(settings.get("extractorModel") or "").strip()
+    if model_hint:
+        from polyopus.domains.memory import extractor as memory_extractor
+
+        candidates = await memory_extractor.extract_with_model(
+            conn, raw_items, model_hint=model_hint, tenant_id=tenant_id,
+        )
+    if candidates is None:
+        candidates = memory_svc.extract_candidates(raw_items)
+    if not candidates:
+        memory_svc.mark_raw_processed(
+            conn, tenant_id, [event_id for event_id, _ in pending],
+        )
+        return
+    agent_id = settings.get("agentId") or _agent_of(conn, thread_id)
+    owner_id = memory_svc.owner_of_thread(conn, thread_id)
+    memory_svc.stage_candidates(
+        conn, tenant_id, agent_id, candidates, owner_id=owner_id,
+    )
+    memory_svc.promote(conn, tenant_id, agent_id, owner_id=owner_id)
+    memory_svc.mark_raw_processed(
+        conn, tenant_id, [event_id for event_id, _ in pending],
+    )
+
+
+def _record_usage(
+    conn: sqlite3.Connection,
+    store: EventStore,
+    *,
+    tenant_id: str,
+    thread_id: str,
+    turn_id: str,
+    model: str,
+    input_tokens: int,
+    output_tokens: int,
+    cached_tokens: int,
+    first_token_ms: int | None,
+    agent_id: str | None = None,
+    subagent_id: str | None = None,
+    delegation_id: str | None = None,
+) -> None:
+    from polyopus.domains.usage import service as usage_svc
+
+    cost = usage_svc.price_usage(
+        conn, model=model, input_tokens=input_tokens,
+        output_tokens=output_tokens, cached_tokens=cached_tokens,
+    )
+    entry_id = "us_" + secrets.token_hex(8)
+    ticket_row = conn.execute(
+        "SELECT ticket_id FROM turns WHERE turn_id = ?", (turn_id,)
+    ).fetchone()
+    ticket_id = str(ticket_row[0]) if ticket_row is not None and ticket_row[0] else None
+    thread_row = conn.execute(
+        "SELECT owner_id, agent_id FROM threads WHERE thread_id = ?",
+        (thread_id,),
+    ).fetchone()
+    owner_id = (
+        str(thread_row["owner_id"]) if thread_row is not None else "system"
+    )
+    if agent_id is None:
+        agent_id = (
+            str(thread_row["agent_id"])
+            if thread_row is not None and thread_row["agent_id"] else None
+        )
+    user_id: str | None = owner_id if owner_id != "system" else None
+    if user_id is None and ticket_id:
+        from polyopus.domains.usage import quota as quota_svc
+
+        actor_row = conn.execute(
+            "SELECT actor_json FROM tickets WHERE ticket_id = ?", (ticket_id,),
+        ).fetchone()
+        actor = None
+        if actor_row is not None and actor_row[0]:
+            try:
+                actor = json.loads(str(actor_row[0])).get("id")
+            except ValueError:
+                actor = None
+        user_id = quota_svc.subject_for_actor(
+            conn, tenant_id=tenant_id, actor_id=str(actor) if actor else None,
+        )
+    conn.execute(
+        """
+        INSERT INTO usage_ledger
+          (tenant_id, entry_id, user_id, ticket_id, turn_id, agent_id,
+           subagent_id, delegation_id, model, input_tokens, output_tokens,
+           cache_read, latency_ms, cost_micros, currency, price_version,
+           created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (tenant_id, entry_id, user_id, ticket_id, turn_id, agent_id,
+         subagent_id, delegation_id, model, input_tokens, output_tokens,
+         cached_tokens, first_token_ms, cost.cost_micros, cost.currency,
+         cost.price_version, _now()),
+    )
+    conn.commit()
+    if ticket_id:
+        usage_svc.refresh_ticket_cost(conn, ticket_id, tenant_id=tenant_id)
+    payload: dict[str, object] = {
+        "scope": "turn",
+        "model": model,
+        "input_tokens": input_tokens,
+        "output_tokens": output_tokens,
+        "cached_tokens": cached_tokens,
+        "cost_micros": cost.cost_micros,
+        "currency": cost.currency,
+        "price_version": cost.price_version,
+    }
+    if subagent_id:
+        payload["subagent_id"] = subagent_id
+    if delegation_id:
+        payload["delegation_id"] = delegation_id
+    store.append(
+        thread_id,
+        "usage.recorded",
+        payload,
+        tenant_id=tenant_id,
+        turn_id=turn_id,
+    )
