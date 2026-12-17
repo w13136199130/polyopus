@@ -15,6 +15,7 @@ import pytest
 
 from polyopus.config import load_settings
 from polyopus.domains.attention import service as attention
+from polyopus.domains.connectors import mcp as mcp_client
 from polyopus.domains.connectors import service as connectors
 from polyopus.domains.connectors import tool_catalog
 from polyopus.kernel.models.gateway import (
@@ -117,7 +118,13 @@ def env(tmp_path: Path, mcp_server: str) -> Iterator[tuple[sqlite3.Connection, s
     instance = connectors.create_instance(
         conn, tenant_id="default", owner_id="us_1", kind="mcp",
         display_name="Fake MCP", secret_key=SECRET,
-        config={"servers": {"fake": {"type": "http", "url": mcp_server}}},
+        config={"servers": {
+            "fake": {
+                "type": "http",
+                "url": mcp_server,
+                "allowPrivateNetwork": True,
+            },
+        }},
         default_open=False,
     )
     workspace = tmp_path / "ws"
@@ -174,6 +181,36 @@ class WantsWeather:
         assert tool_messages and "sunny" in tool_messages[-1].content
         yield TextDelta(text="杭州今天晴。")
         yield FinishDelta(reason="stop")
+
+
+def test_private_network_requires_explicit_opt_in(mcp_server: str) -> None:
+    blocked = mcp_client.McpServer(
+        name="local", transport="http", url=mcp_server,
+    )
+    with pytest.raises(mcp_client.McpError, match="private/reserved"):
+        mcp_client.discover(blocked)
+
+    allowed = mcp_client.McpServer(
+        name="local", transport="http", url=mcp_server,
+        allow_private_network=True,
+    )
+    tools = mcp_client.discover(allowed)
+    assert [tool.name for tool in tools] == ["weather"]
+
+
+def test_parse_servers_isolates_env_and_reads_private_opt_in() -> None:
+    servers = mcp_client.parse_servers({"servers": {
+        "local": {
+            "type": "stdio",
+            "command": "python",
+            "env": {"ONLY_THIS": "yes"},
+            "allowPrivateNetwork": True,
+        },
+    }})
+    assert len(servers) == 1
+    assert servers[0].isolate_env is True
+    assert servers[0].env == {"ONLY_THIS": "yes"}
+    assert servers[0].allow_private_network is True
 
 
 def test_discover_registers_tenant_scoped_tools(

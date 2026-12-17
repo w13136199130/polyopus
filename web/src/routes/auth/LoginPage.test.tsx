@@ -69,6 +69,59 @@ describe("LoginPage", () => {
     expect(String(loginCall?.[0])).toContain("/api/v1/auth/login");
   });
 
+  it("mfa-enabled login asks for the code and retries with mfaCode", async () => {
+    let attempts = 0;
+    const impl: typeof fetch = (input, init) => {
+      const url = String(input);
+      if (url.includes("/auth/me")) {
+        return Promise.resolve(new Response(
+          JSON.stringify({ error: { code: "UNAUTHORIZED", message: "" } }),
+          { status: 401, headers: { "Content-Type": "application/json" } },
+        ));
+      }
+      if (url.includes("/auth/login")) {
+        attempts += 1;
+        if (attempts === 1) {
+          return Promise.resolve(new Response(
+            JSON.stringify({
+              error: {
+                code: "AUTH_FAILED",
+                message: "Authentication failed",
+                details: { mfaRequired: true },
+              },
+            }),
+            { status: 401, headers: { "Content-Type": "application/json" } },
+          ));
+        }
+        const body = JSON.parse(String(init?.body ?? "{}")) as { mfaCode?: string };
+        expect(body.mfaCode).toBe("123456");
+        return Promise.resolve(new Response(
+          JSON.stringify({
+            accessToken: "t",
+            user: {
+              userId: "u", tenantId: "t", username: "admin",
+              displayName: "Admin", isOwner: true,
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ));
+      }
+      return Promise.resolve(new Response("{}", { status: 200 }));
+    };
+    vi.stubGlobal("fetch", vi.fn(impl));
+
+    renderLogin();
+    await userEvent.type(await screen.findByLabelText(/用户名/), "admin");
+    await userEvent.type(screen.getByLabelText(/密码/), "secret");
+    await userEvent.click(screen.getByRole("button", { name: /登录/ }));
+
+    expect(await screen.findByLabelText(/MFA 验证码/)).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("已启用 MFA");
+    await userEvent.type(screen.getByLabelText(/MFA 验证码/), "123456");
+    await userEvent.click(screen.getByRole("button", { name: /验证并登录/ }));
+    await waitFor(() => expect(screen.getByText(LANDING)).toBeInTheDocument());
+  });
+
   it("wrong credentials show a readable error and keep the form", async () => {
     vi.stubGlobal(
       "fetch",

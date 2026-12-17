@@ -57,7 +57,7 @@ from polyopus.api.routers import (
     webhooks,
     workspace_api,
 )
-from polyopus.config import Settings, load_settings
+from polyopus.config import Settings, load_settings, validate_runtime_settings
 from polyopus.platform.errors import AppError
 from polyopus.platform.telemetry import log as tlog
 
@@ -80,6 +80,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     from contextlib import asynccontextmanager
 
     effective = settings or load_settings()
+    validate_runtime_settings(effective)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:

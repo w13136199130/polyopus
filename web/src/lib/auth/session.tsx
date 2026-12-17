@@ -19,7 +19,7 @@ export type SessionStatus = "loading" | "authed" | "anon";
 interface SessionValue {
   status: SessionStatus;
   user: SessionUser | null;
-  login: (username: string, password: string) => Promise<void>;
+  login: (username: string, password: string, mfaCode?: string) => Promise<void>;
   logout: () => Promise<void>;
   /** Re-read /auth/me after a profile change. */
   refresh: () => Promise<void>;
@@ -64,10 +64,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  const login = useCallback(async (username: string, password: string) => {
+  const login = useCallback(async (username: string, password: string, mfaCode?: string) => {
     const data = await apiFetch<LoginResponse>("/auth/login", {
       method: "POST",
-      body: JSON.stringify({ username, password }),
+      body: JSON.stringify({
+        username,
+        password,
+        ...(mfaCode ? { mfaCode } : {}),
+      }),
       skipUnauthorized: true, // a wrong password is a form error, not a logout
     });
     resetUnauthorizedLatch();

@@ -145,3 +145,24 @@ def test_token_in_query_is_rejected(client: TestClient) -> None:
     response = client.get("/api/v1/auth/me", params={"access_token": "x"})
     assert response.status_code == 400
     assert response.json()["error"]["code"] == "TOKEN_IN_QUERY"
+
+
+def test_production_refuses_default_secret_key(tmp_path: Path) -> None:
+    from polyopus.config import DEFAULT_INSECURE_SECRET
+
+    insecure = Settings(
+        env="prod",
+        db_path=tmp_path / "prod.db",
+        secret_key=DEFAULT_INSECURE_SECRET,
+        embedded_worker=False,
+    )
+    with pytest.raises(RuntimeError, match="POLY_SECRET_KEY"):
+        create_app(insecure)
+    secure = Settings(
+        env="prod",
+        db_path=tmp_path / "prod.db",
+        secret_key="a-long-random-production-secret",
+        embedded_worker=False,
+    )
+    app = create_app(secure)
+    assert app.state.settings.env == "prod"

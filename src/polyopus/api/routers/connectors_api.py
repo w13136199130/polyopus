@@ -11,6 +11,7 @@ from pydantic import AliasChoices, BaseModel, Field
 from polyopus.api.deps import get_db, require_permission
 from polyopus.domains.connectors import service, tool_catalog
 from polyopus.domains.identity.service import User
+from polyopus.platform.errors import AppError
 
 router = APIRouter(prefix="/connectors", tags=["connectors"])
 
@@ -59,6 +60,33 @@ def _secret(request: Request) -> str:
     return str(request.app.state.settings.secret_key)
 
 
+def _is_admin(user: User) -> bool:
+    return "*" in user.permissions
+
+
+def _instance_kind(
+    conn: Connection, *, tenant_id: str, instance_id: str,
+) -> str | None:
+    row = conn.execute(
+        "SELECT kind FROM connector_instances WHERE tenant_id = ? AND instance_id = ?",
+        (tenant_id, instance_id),
+    ).fetchone()
+    return str(row["kind"]) if row is not None else None
+
+
+def _forbid_dangerous_kind(user: User, kind: str | None) -> None:
+    """MCP connectors can spawn local processes or reach arbitrary URLs.
+
+    Creating/configuring/discovering them is an administrative operation;
+    regular members may still use non-executing credential records.
+    """
+    if kind == "mcp" and not _is_admin(user):
+        raise AppError(
+            "FORBIDDEN",
+            details={"reason": "mcp_requires_admin", "kind": "mcp"},
+        )
+
+
 @router.get("/catalog")
 def list_catalog(
     q: str | None = Query(default=None),
@@ -86,6 +114,7 @@ def create_instance(
     user: User = Depends(require_permission("connector:write")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
+    _forbid_dangerous_kind(user, body.kind)
     return service.create_instance(
         conn, tenant_id=user.tenant_id, owner_id=user.user_id, kind=body.kind,
         display_name=body.display_name, config=body.config,
@@ -104,6 +133,9 @@ def discover_instance_tools(
     service.ensure_access(
         conn, tenant_id=user.tenant_id, instance_id=instance_id,
         user_id=user.user_id, write=True,
+    )
+    _forbid_dangerous_kind(
+        user, _instance_kind(conn, tenant_id=user.tenant_id, instance_id=instance_id),
     )
     return tool_catalog.discover_instance(
         conn, tenant_id=user.tenant_id, instance_id=instance_id,
@@ -139,6 +171,9 @@ def toggle_instance_tool(
         conn, tenant_id=user.tenant_id, instance_id=instance_id,
         user_id=user.user_id, write=True,
     )
+    _forbid_dangerous_kind(
+        user, _instance_kind(conn, tenant_id=user.tenant_id, instance_id=instance_id),
+    )
     return tool_catalog.set_tool_enabled(
         conn, tenant_id=user.tenant_id, instance_id=instance_id,
         tool_key=body.tool_key, enabled=body.enabled,
@@ -156,6 +191,9 @@ def update_instance(
     service.ensure_access(
         conn, tenant_id=user.tenant_id, instance_id=instance_id,
         user_id=user.user_id, write=True,
+    )
+    _forbid_dangerous_kind(
+        user, _instance_kind(conn, tenant_id=user.tenant_id, instance_id=instance_id),
     )
     return service.update_instance(
         conn, tenant_id=user.tenant_id, instance_id=instance_id,
@@ -175,6 +213,9 @@ def delete_instance(
         conn, tenant_id=user.tenant_id, instance_id=instance_id,
         user_id=user.user_id, write=True,
     )
+    _forbid_dangerous_kind(
+        user, _instance_kind(conn, tenant_id=user.tenant_id, instance_id=instance_id),
+    )
     service.delete_instance(
         conn, tenant_id=user.tenant_id, instance_id=instance_id
     )
@@ -191,6 +232,9 @@ def probe_instance(
     service.ensure_access(
         conn, tenant_id=user.tenant_id, instance_id=instance_id,
         user_id=user.user_id, write=True,
+    )
+    _forbid_dangerous_kind(
+        user, _instance_kind(conn, tenant_id=user.tenant_id, instance_id=instance_id),
     )
     return service.probe(
         conn, tenant_id=user.tenant_id, instance_id=instance_id,

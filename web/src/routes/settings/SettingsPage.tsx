@@ -109,6 +109,7 @@ export function SettingsPage() {
     Object.fromEntries(NOTIFY_ITEMS.map(([key]) => [key, readNotify(key)])));
 
   const [password, setPassword] = useState("");
+  const [reauthCode, setReauthCode] = useState("");
   const [stepUp, setStepUp] = useState(false);
   const [mfaEnabled, setMfaEnabled] = useState(Boolean(user?.mfaEnabled));
   const [secret, setSecret] = useState<string | null>(null);
@@ -179,11 +180,20 @@ export function SettingsPage() {
   async function doReauth(event: React.FormEvent) {
     event.preventDefault();
     setError(null);
+    const mfaCode = reauthCode.trim();
+    if (mfaEnabled && !mfaCode) {
+      setError("请输入 MFA 验证码或恢复码");
+      return;
+    }
     try {
-      await reauth.mutateAsync({ password });
+      await reauth.mutateAsync({
+        password,
+        ...(mfaEnabled ? { mfaCode } : {}),
+      });
       setStepUp(true);
       setNotice("已重新认证，敏感操作 5 分钟内有效");
       setPassword("");
+      setReauthCode("");
     } catch (err) {
       setError(messageOf(err));
     }
@@ -609,6 +619,18 @@ export function SettingsPage() {
                     onChange={(event) => setPassword(event.target.value)}
                   />
                 </label>
+                {mfaEnabled ? (
+                  <label>
+                    MFA 验证码
+                    <input
+                      data-testid="reauth-mfa"
+                      value={reauthCode}
+                      onChange={(event) => setReauthCode(event.target.value)}
+                      autoComplete="one-time-code"
+                      placeholder="6 位动态码或恢复码"
+                    />
+                  </label>
+                ) : null}
                 <Button type="submit" loading={reauth.isPending} data-testid="reauth-submit">
                   重新认证
                 </Button>

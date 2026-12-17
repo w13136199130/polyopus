@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -147,3 +148,39 @@ def test_mcp_instance_visual_config_probes_by_server_shape(
     failed = client.post(f"/api/v1/connectors/instances/{instance_id}/probe")
     assert failed.json()["ok"] is False
     assert "url required" in failed.json()["error"]
+
+
+def test_mcp_connector_management_requires_admin(
+    env: tuple[Path, TestClient],
+) -> None:
+    _db, client = env
+    username = f"connector_member_{int(time.time() * 1000)}"
+    created = client.post("/api/v1/users", json={
+        "username": username,
+        "password": "member-pw-123",
+        "roles": ["member"],
+    })
+    assert created.status_code == 201, created.text
+    client.post("/api/v1/auth/logout")
+    login = client.post("/api/v1/auth/login", json={
+        "username": username, "password": "member-pw-123",
+    })
+    assert login.status_code == 200, login.text
+
+    denied = client.post("/api/v1/connectors/instances", json={
+        "kind": "mcp",
+        "displayName": "成员 MCP",
+        "config": {"servers": {
+            "local": {"type": "http", "url": "https://mcp.example.com/mcp"},
+        }},
+    })
+    assert denied.status_code == 403
+    assert denied.json()["error"]["details"]["reason"] == "mcp_requires_admin"
+
+    # Non-executing credential records remain available to members.
+    allowed = client.post("/api/v1/connectors/instances", json={
+        "kind": "webhook",
+        "displayName": "成员回调",
+        "config": {"url": "https://example.com/hook"},
+    })
+    assert allowed.status_code == 201, allowed.text

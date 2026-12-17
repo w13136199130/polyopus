@@ -913,7 +913,12 @@ export function AdminUsersList({
                       title={formatDateTime(row.lastLoginAt)}>
                       {formatRelative(row.lastLoginAt)}
                     </td>
-                    <td className={styles.muted} title="登录锁定策略尚未接入">—</td>
+                    <td
+                      className={styles.muted}
+                      title="登录失败达到阈值后临时锁定；当前锁定状态保存在服务进程内，重启后重置"
+                    >
+                      —
+                    </td>
                     <td>
                       <div className={styles.rowActions}>
                         <IconButton

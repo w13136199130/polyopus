@@ -11,6 +11,19 @@ from typing import Any, Literal
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _LOG_LEVELS = {"debug", "info", "warning", "warn", "error"}
+DEFAULT_INSECURE_SECRET = "dev-insecure-change-me"
+_DEV_ENVS = frozenset({"dev", "development", "test", "testing", "local"})
+
+
+def validate_runtime_settings(settings: "Settings") -> None:
+    """Refuse obvious insecure production startup configurations."""
+    env = (settings.env or "dev").strip().lower()
+    key = (settings.secret_key or "").strip()
+    if env not in _DEV_ENVS and (not key or key == DEFAULT_INSECURE_SECRET):
+        raise RuntimeError(
+            "POLY_SECRET_KEY must be set to a strong private value before "
+            f"starting with POLY_ENV={settings.env!r}"
+        )
 
 
 class Settings(BaseSettings):
@@ -26,7 +39,7 @@ class Settings(BaseSettings):
     env: str = "dev"
     data_dir: Path = Path("data")
     db_path: Path = Path("data/polyopus.db")
-    secret_key: str = "dev-insecure-change-me"
+    secret_key: str = DEFAULT_INSECURE_SECRET
     model_base_url: str = ""
     model_api_key: str = ""
     model_name: str = ""

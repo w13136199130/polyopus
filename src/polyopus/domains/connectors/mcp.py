@@ -13,12 +13,14 @@ asks before execution by default.
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import json
 import os
 import queue
 import re
 import shlex
 import signal
+import socket
 import subprocess
 import threading
 import urllib.error
@@ -26,6 +28,7 @@ import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 PROTOCOL_VERSION = "2024-11-05"
 CLIENT_INFO = {"name": "polyopus", "version": "1.0.1"}
@@ -53,6 +56,9 @@ class McpServer:
     cwd: str = ""
     timeout_seconds: float = TIMEOUT_SECONDS
     isolate_env: bool = False
+    # SSRF protection: private/loopback/link-local targets require an explicit
+    # admin opt-in on this server entry.
+    allow_private_network: bool = False
 
 
 @dataclass(frozen=True)
@@ -90,8 +96,60 @@ def parse_servers(config: dict[str, Any]) -> list[McpServer]:
             env={str(k): str(v) for k, v in env.items()}
             if isinstance(env, dict) else {},
             headers=headers,
+            isolate_env=True,
+            allow_private_network=bool(
+                value.get("allowPrivateNetwork")
+                or value.get("allow_private_network")
+            ),
         ))
     return servers
+
+
+def _is_blocked_ip(address: str) -> bool:
+    try:
+        ip = ipaddress.ip_address(address.split("%", 1)[0])
+    except ValueError:
+        return True
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    return bool(
+        ip.is_private
+        or ip.is_loopback
+        or ip.is_link_local
+        or ip.is_multicast
+        or ip.is_reserved
+        or ip.is_unspecified
+    )
+
+
+def _validate_http_url(server: McpServer, url: str) -> None:
+    """Validate scheme, credentials and resolved address before any request."""
+    parts = urlsplit(url)
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        raise McpError(f"{server.name}: http(s) url required")
+    if parts.username or parts.password:
+        raise McpError(f"{server.name}: credentials in url are not allowed")
+    try:
+        port = parts.port or (443 if parts.scheme == "https" else 80)
+    except ValueError as exc:
+        raise McpError(f"{server.name}: invalid url port") from exc
+    if server.allow_private_network:
+        return
+    try:
+        infos = socket.getaddrinfo(
+            parts.hostname, port, type=socket.SOCK_STREAM,
+        )
+    except OSError as exc:
+        raise McpError(f"{server.name}: url resolve failed: {exc}") from exc
+    if not infos:
+        raise McpError(f"{server.name}: url resolve failed")
+    for info in infos:
+        address = info[4][0]
+        if _is_blocked_ip(str(address)):
+            raise McpError(
+                f"{server.name}: private/reserved network target is blocked "
+                f"({parts.hostname}); set allowPrivateNetwork=true to opt in"
+            )
 
 
 def _rpc_error(result: dict[str, Any]) -> None:
@@ -120,15 +178,30 @@ def _parse_body(content_type: str, body: str) -> dict[str, Any]:
     return value
 
 
+class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def __init__(self, server: McpServer) -> None:
+        super().__init__()
+        self.server = server
+
+    def redirect_request(  # type: ignore[override]
+        self, req, fp, code, msg, headers, newurl,
+    ):
+        _validate_http_url(self.server, newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 class _HttpSession:
     def __init__(self, server: McpServer) -> None:
-        if not server.url.startswith(("http://", "https://")):
-            raise McpError(f"{server.name}: http url required")
+        _validate_http_url(server, server.url)
         self.server = server
         self.session_id: str | None = None
         self.next_id = 1
+        self._opener = urllib.request.build_opener(
+            _SafeRedirectHandler(server),
+        )
 
     def _post(self, payload: dict[str, Any]) -> dict[str, Any]:
+        _validate_http_url(self.server, self.server.url)
         headers = {
             "Content-Type": "application/json",
             "Accept": "application/json, text/event-stream",
@@ -143,7 +216,7 @@ class _HttpSession:
             method="POST",
         )
         try:
-            with urllib.request.urlopen(
+            with self._opener.open(
                 request, timeout=self.server.timeout_seconds,
             ) as response:
                 body = response.read().decode("utf-8", errors="replace")
