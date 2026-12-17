@@ -344,7 +344,7 @@ def list_kbs(
         params.extend([
             viewer_id, int(time.time()), viewer_id, viewer_id,
         ])
-    sql += " ORDER BY updated_at DESC"
+    sql += " ORDER BY updated_at DESC LIMIT 500"
     rows = conn.execute(sql, params).fetchall()
     return [_kb_view(row) for row in rows]
 
@@ -542,7 +542,7 @@ def list_docs(
     if folder:
         sql += " AND folder = ?"
         params.append(folder)
-    sql += " ORDER BY created_at DESC"
+    sql += " ORDER BY created_at DESC LIMIT 500"
     return [_doc_view(row) for row in conn.execute(sql, params).fetchall()]
 
 

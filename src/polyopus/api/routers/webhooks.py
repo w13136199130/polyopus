@@ -183,7 +183,9 @@ def list_sources(
         user_id=user.user_id,
     )
     rows = conn.execute(
-        "SELECT * FROM sources WHERE tenant_id = ? ORDER BY id",
+        "SELECT source_id, tenant_id, kind, name, config_json, status,"
+        " created_at, updated_at, created_by, visibility"
+        " FROM sources WHERE tenant_id = ? ORDER BY id LIMIT 500",
         (user.tenant_id,),
     ).fetchall()
     # P1-08: batch latest cron job lookups instead of one query per source.

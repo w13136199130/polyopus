@@ -198,7 +198,8 @@ def list_providers(
     conn: sqlite3.Connection, tenant_id: str = TENANT
 ) -> list[dict[str, Any]]:
     rows = conn.execute(
-        "SELECT * FROM providers WHERE tenant_id = ? ORDER BY id", (tenant_id,)
+        "SELECT * FROM providers WHERE tenant_id = ? ORDER BY id LIMIT 500",
+        (tenant_id,),
     ).fetchall()
     return [_view(conn, row) for row in rows]
 

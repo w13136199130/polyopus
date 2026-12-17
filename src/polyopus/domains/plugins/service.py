@@ -296,7 +296,8 @@ def list_plugins(
     conn: sqlite3.Connection, *, tenant_id: str = TENANT,
 ) -> list[dict[str, Any]]:
     rows = conn.execute(
-        "SELECT * FROM plugins WHERE tenant_id = ? ORDER BY installed_at DESC",
+        "SELECT * FROM plugins WHERE tenant_id = ?"
+        " ORDER BY installed_at DESC LIMIT 500",
         (tenant_id,),
     ).fetchall()
     return [_view(conn, row) for row in rows]

@@ -144,7 +144,7 @@ def list_instances(
         params.extend([
             viewer_id, int(time.time()), viewer_id, viewer_id,
         ])
-    sql += " ORDER BY updated_at DESC"
+    sql += " ORDER BY updated_at DESC LIMIT 500"
     rows = conn.execute(sql, params).fetchall()
     return [_view(row) for row in rows]
 
