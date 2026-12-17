@@ -14,6 +14,8 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from polyopus.platform.db.tx import transaction
+
 
 @dataclass(frozen=True)
 class OutboxItem:
@@ -67,8 +69,7 @@ class Outbox:
         caps: Mapping[str, int] = limits or {}
         leased: list[OutboxItem] = []
 
-        self._conn.execute("BEGIN IMMEDIATE")
-        try:
+        with transaction(self._conn):
             in_flight = {
                 str(r[0]): int(r[1])
                 for r in self._conn.execute(
@@ -117,10 +118,6 @@ class Outbox:
                             attempts=int(r[5]) + 1,
                         )
                     )
-            self._conn.execute("COMMIT")
-        except sqlite3.Error:
-            self._conn.execute("ROLLBACK")
-            raise
 
         return leased
 

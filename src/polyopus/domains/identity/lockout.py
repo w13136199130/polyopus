@@ -11,6 +11,8 @@ import sqlite3
 import time
 from typing import Any
 
+from polyopus.platform.db.tx import transaction
+
 
 def _key(username: str) -> str:
     return username.strip().lower()
@@ -47,8 +49,7 @@ def record_failure(
     limit = max(1, int(max_attempts))
     duration = max(1, int(lockout_seconds))
     key = _key(username)
-    conn.execute("BEGIN IMMEDIATE")
-    try:
+    with transaction(conn):
         row = conn.execute(
             "SELECT failed_attempts, locked_until FROM login_lockouts"
             " WHERE tenant_id = ? AND username_key = ?",
@@ -56,7 +57,6 @@ def record_failure(
         ).fetchone()
         locked_until = int(row["locked_until"] or 0) if row is not None else 0
         if locked_until > current:
-            conn.commit()
             return locked_until - current
         previous = (
             int(row["failed_attempts"] or 0)
@@ -78,11 +78,7 @@ def record_failure(
             " updated_at = excluded.updated_at",
             (tenant_id, key, attempts, locked_until or None, current),
         )
-        conn.commit()
         return max(0, locked_until - current) if locked_until else 0
-    except Exception:
-        conn.rollback()
-        raise
 
 
 def clear(

@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from polyopus.workers.engine import EngineConfig
 
 from polyopus.domains import conversations
+from polyopus.platform.db.tx import transaction
 from polyopus.platform.errors import AppError
 from polyopus.platform.events.store import EventStore
 
@@ -375,15 +376,14 @@ def assign(conn: sqlite3.Connection, store: EventStore, ticket_id: str) -> str:
     thread_id = thread_of_ticket(conn, ticket_id)
     assignment_id = "as_" + secrets.token_hex(8)
     now = _now()
-    conn.execute("BEGIN IMMEDIATE")
-    try:
+    attempt = 0
+    with transaction(conn):
         claimed = conn.execute(
             "UPDATE tickets SET bucket = 'running', summary = '执行中',"
             " updated_at = ? WHERE ticket_id = ? AND state = 'open'",
             (now, ticket_id),
         )
         if claimed.rowcount != 1:
-            conn.execute("ROLLBACK")
             raise AppError("CONFLICT", details={
                 "reason": "ticket_ended", "ticketId": ticket_id,
             })
@@ -402,11 +402,6 @@ def assign(conn: sqlite3.Connection, store: EventStore, ticket_id: str) -> str:
             """,
             (tenant, assignment_id, ticket_id, EXECUTOR, attempt, now),
         )
-        conn.execute("COMMIT")
-    except Exception:
-        if conn.in_transaction:
-            conn.execute("ROLLBACK")
-        raise
     store.append(
         thread_id,
         "assignment.started",

@@ -11,6 +11,7 @@ import time
 from dataclasses import dataclass, field, replace
 from typing import Any, cast
 
+from polyopus.platform.db.tx import transaction
 from polyopus.platform.errors import AppError
 from polyopus.platform.events.store import EventStore
 
@@ -738,81 +739,70 @@ def post_turn(
     ).fetchone()
     ticket_id = str(ticket_row[0]) if ticket_row is not None and ticket_row[0] else None
 
-    conn.execute("BEGIN IMMEDIATE")
+    quota_violation = None
+    quota_subject_for_error: str | None = None
     try:
-        from polyopus.domains.usage import quota as quota_svc
+        with transaction(conn):
+            from polyopus.domains.usage import quota as quota_svc
 
-        quota_subject = quota_user_id
-        if quota_subject is None and owner_id != "system":
-            quota_subject = owner_id
-        violation = quota_svc.check(
-            conn, tenant_id=tenant_id, user_id=quota_subject,
-            agent_id=agent_id, model=quota_svc.default_model(conn, tenant_id=tenant_id),
-        )
-        if violation is not None:
-            conn.execute("ROLLBACK")
-            from polyopus.domains.notifications import service as notifications
-
-            code = (
-                "EXPERT_ACCESS_DENIED" if violation.denied
-                else "QUOTA_EXCEEDED"
+            quota_subject = quota_user_id
+            if quota_subject is None and owner_id != "system":
+                quota_subject = owner_id
+            violation = quota_svc.check(
+                conn, tenant_id=tenant_id, user_id=quota_subject,
+                agent_id=agent_id,
+                model=quota_svc.default_model(conn, tenant_id=tenant_id),
             )
-            if quota_subject:
-                notifications.notify(
-                    conn, tenant_id=tenant_id, user_id=quota_subject,
-                    kind="system",
-                    title=("专家调用受限" if violation.denied else "配额已超限"),
-                    body=(f"{violation.scope}/{violation.metric} 已用 "
-                          f"{violation.used} >= 上限 {violation.limit}"),
-                    link="/usage",
-                    dedupe_key=(f"quota:{violation.scope}:{violation.metric}:"
-                                f"{violation.window}:{violation.limit}"),
+            if violation is not None:
+                quota_violation = violation
+                quota_subject_for_error = quota_subject
+                code = (
+                    "EXPERT_ACCESS_DENIED" if violation.denied
+                    else "QUOTA_EXCEEDED"
                 )
-            raise AppError(code, details=violation.details())
-        conn.execute(
-            """
-            INSERT INTO messages
-              (tenant_id, message_id, thread_id, turn_id, role, content, status, seq,
-               created_at, updated_at)
-            VALUES (?, ?, ?, ?, 'user', ?, 'completed', ?, ?, ?)
-            """,
-            (tenant_id, message_id, thread_id, turn_id, content, msg_seq, now, now),
-        )
-        title_row = conn.execute(
-            "SELECT title FROM threads WHERE tenant_id = ? AND thread_id = ?",
-            (tenant_id, thread_id),
-        ).fetchone()
-        first_user_message = conn.execute(
-            "SELECT COUNT(*) FROM messages WHERE thread_id = ?"
-            " AND role = 'user' AND deleted_at IS NULL",
-            (thread_id,),
-        ).fetchone()[0] == 1
-        if (
-            title_row is not None
-            and first_user_message
-            and str(title_row["title"] or "").strip() in ("", DEFAULT_THREAD_TITLE)
-        ):
+                raise AppError(code, details=violation.details())
             conn.execute(
-                "UPDATE threads SET title = ? WHERE tenant_id = ? AND thread_id = ?",
-                (title_from_content(content), tenant_id, thread_id),
+                """
+                INSERT INTO messages
+                  (tenant_id, message_id, thread_id, turn_id, role, content, status, seq,
+                   created_at, updated_at)
+                VALUES (?, ?, ?, ?, 'user', ?, 'completed', ?, ?, ?)
+                """,
+                (tenant_id, message_id, thread_id, turn_id, content, msg_seq, now, now),
             )
-        conn.execute(
-            """
-            INSERT INTO turns
-              (tenant_id, turn_id, thread_id, user_message_id, status, mode, seq,
-               ticket_id, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (tenant_id, turn_id, thread_id, message_id, status, mode, turn_seq,
-             ticket_id, now, now),
-        )
-        conn.execute(
-            "UPDATE threads SET last_message_at = ?, updated_at = ? WHERE thread_id = ?",
-            (now, now, thread_id),
-        )
-        conn.execute("COMMIT")
+            title_row = conn.execute(
+                "SELECT title FROM threads WHERE tenant_id = ? AND thread_id = ?",
+                (tenant_id, thread_id),
+            ).fetchone()
+            first_user_message = conn.execute(
+                "SELECT COUNT(*) FROM messages WHERE thread_id = ?"
+                " AND role = 'user' AND deleted_at IS NULL",
+                (thread_id,),
+            ).fetchone()[0] == 1
+            if (
+                title_row is not None
+                and first_user_message
+                and str(title_row["title"] or "").strip() in ("", DEFAULT_THREAD_TITLE)
+            ):
+                conn.execute(
+                    "UPDATE threads SET title = ? WHERE tenant_id = ? AND thread_id = ?",
+                    (title_from_content(content), tenant_id, thread_id),
+                )
+            conn.execute(
+                """
+                INSERT INTO turns
+                  (tenant_id, turn_id, thread_id, user_message_id, status, mode, seq,
+                   ticket_id, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (tenant_id, turn_id, thread_id, message_id, status, mode, turn_seq,
+                 ticket_id, now, now),
+            )
+            conn.execute(
+                "UPDATE threads SET last_message_at = ?, updated_at = ? WHERE thread_id = ?",
+                (now, now, thread_id),
+            )
     except sqlite3.IntegrityError:
-        conn.execute("ROLLBACK")
         row = conn.execute(
             "SELECT turn_id FROM messages WHERE message_id = ?"
             " AND tenant_id = ? AND thread_id = ?",
@@ -821,6 +811,21 @@ def post_turn(
         if row and row[0]:
             return str(row[0]), message_id
         raise AppError("CONFLICT") from None
+    except AppError:
+        if quota_violation is not None and quota_subject_for_error:
+            from polyopus.domains.notifications import service as notifications
+
+            notifications.notify(
+                conn, tenant_id=tenant_id, user_id=quota_subject_for_error,
+                kind="system",
+                title=("专家调用受限" if quota_violation.denied else "配额已超限"),
+                body=(f"{quota_violation.scope}/{quota_violation.metric} 已用 "
+                      f"{quota_violation.used} >= 上限 {quota_violation.limit}"),
+                link="/usage",
+                dedupe_key=(f"quota:{quota_violation.scope}:{quota_violation.metric}:"
+                            f"{quota_violation.window}:{quota_violation.limit}"),
+            )
+        raise
 
     store.append(
         thread_id,

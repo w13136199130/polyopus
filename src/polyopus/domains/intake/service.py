@@ -18,6 +18,7 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
+from polyopus.platform.db.tx import transaction
 from polyopus.platform.errors import AppError
 from polyopus.platform.events.store import EventStore
 
@@ -555,24 +556,11 @@ def open_ticket(
     Nested service calls run with commit=False so a crash/exception cannot
     leave a queued ticket without its execution thread or vice versa.
     """
-    started = not conn.in_transaction
-    if started:
-        conn.execute("BEGIN IMMEDIATE")
-    try:
-        ticket_id = _open_ticket_impl(
+    with transaction(conn):
+        return _open_ticket_impl(
             conn, store, source, trigger_id,
             strength=strength, matched_rules=matched_rules, scope=scope,
         )
-        if started:
-            conn.commit()
-        return ticket_id
-    except Exception:
-        if started:
-            try:
-                conn.execute("ROLLBACK")
-            except sqlite3.Error:
-                pass
-        raise
 
 
 def filter_trigger(

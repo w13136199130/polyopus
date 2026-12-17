@@ -13,6 +13,8 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Any
 
+from polyopus.platform.db.tx import transaction
+
 
 @dataclass(frozen=True)
 class Event:
@@ -55,15 +57,7 @@ class EventStore:
         body = json.dumps(payload or {}, ensure_ascii=False, separators=(",", ":"))
         ts = int(self._clock())
 
-        started = False
-        if commit:
-            if self._conn.in_transaction:
-                raise sqlite3.OperationalError(
-                    "cannot append with commit=True inside an open transaction"
-                )
-            self._conn.execute("BEGIN IMMEDIATE")
-            started = True
-        try:
+        def _insert() -> int:
             seq = self.last_seq(thread_id) + 1
             self._conn.execute(
                 """
@@ -73,13 +67,18 @@ class EventStore:
                 """,
                 (tenant_id, thread_id, seq, turn_id, run_id, type_, body, ts, trace_id),
             )
-            if started:
-                self._conn.execute("COMMIT")
-        except sqlite3.Error:
-            if started:
-                self._conn.execute("ROLLBACK")
-            raise
-        if started:
+            return seq
+
+        if commit:
+            if self._conn.in_transaction:
+                raise sqlite3.OperationalError(
+                    "cannot append with commit=True inside an open transaction"
+                )
+            with transaction(self._conn):
+                seq = _insert()
+        else:
+            seq = _insert()
+        if commit:
             try:
                 from polyopus.platform.events.bus import bus
 

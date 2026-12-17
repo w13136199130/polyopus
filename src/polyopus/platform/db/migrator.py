@@ -182,16 +182,17 @@ def apply(
             continue
 
         try:
-            conn.execute("BEGIN")
-            for stmt in _statements(migration.sql):
-                conn.execute(stmt)
-            conn.execute(
-                "INSERT INTO schema_migrations(version, applied_at, checksum) VALUES (?,?,?)",
-                (migration.version, now or int(time.time()), migration.checksum),
-            )
-            conn.execute("COMMIT")
+            from polyopus.platform.db.tx import transaction
+
+            with transaction(conn, immediate=False):
+                for stmt in _statements(migration.sql):
+                    conn.execute(stmt)
+                conn.execute(
+                    "INSERT INTO schema_migrations(version, applied_at, checksum)"
+                    " VALUES (?,?,?)",
+                    (migration.version, now or int(time.time()), migration.checksum),
+                )
         except sqlite3.Error as exc:
-            conn.execute("ROLLBACK")
             raise MigratorError(
                 "MIGRATION_FAILED", f"{migration.path.name}: {exc}"
             ) from exc

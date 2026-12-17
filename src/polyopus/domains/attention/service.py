@@ -14,6 +14,7 @@ import sqlite3
 import time
 from dataclasses import dataclass
 
+from polyopus.platform.db.tx import transaction
 from polyopus.platform.errors import AppError
 from polyopus.platform.events.store import EventStore
 
@@ -86,48 +87,46 @@ def request(
         ensure_ascii=False,
     )
 
-    conn.execute("BEGIN IMMEDIATE")
     try:
-        conn.execute(
-            """
-            INSERT INTO approvals
-              (tenant_id, approval_id, turn_id, run_id, step_idx, request_json,
-               status, expires_at, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?)
-            """,
-            (tenant_id, approval_id, turn_id, run_id, step_idx, request_json,
-             ts + ttl, ts),
-        )
-        conn.execute(
-            """
-            INSERT INTO attentions
-              (tenant_id, attention_id, ticket_id, turn_id, kind, source_type,
-               source_id, payload_json, status, expires_at, created_at)
-            VALUES (?, ?, ?, ?, 'approval', 'approval', ?, ?, 'pending', ?, ?)
-            """,
-            (tenant_id, attention_id, ticket_id, turn_id, approval_id,
-             json.dumps(
-                 {
-                     "summary": req.summary or req.tool,
-                     # the inbox must answer "what exactly needs approval"
-                     # without a second round-trip to the approval row
-                     "actions": [
-                         {
-                             "tool": req.tool,
-                             "tool_label": req.tool_label or req.tool,
-                             "source": req.source,
-                             "args_preview": req.args_preview[:200],
-                             "risk": req.risk,
-                         }
-                     ],
-                 },
-                 ensure_ascii=False,
-             ),
-             ts + ttl, ts),
-        )
-        conn.commit()
+        with transaction(conn):
+            conn.execute(
+                """
+                INSERT INTO approvals
+                  (tenant_id, approval_id, turn_id, run_id, step_idx, request_json,
+                   status, expires_at, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?)
+                """,
+                (tenant_id, approval_id, turn_id, run_id, step_idx, request_json,
+                 ts + ttl, ts),
+            )
+            conn.execute(
+                """
+                INSERT INTO attentions
+                  (tenant_id, attention_id, ticket_id, turn_id, kind, source_type,
+                   source_id, payload_json, status, expires_at, created_at)
+                VALUES (?, ?, ?, ?, 'approval', 'approval', ?, ?, 'pending', ?, ?)
+                """,
+                (tenant_id, attention_id, ticket_id, turn_id, approval_id,
+                 json.dumps(
+                     {
+                         "summary": req.summary or req.tool,
+                         # the inbox must answer "what exactly needs approval"
+                         # without a second round-trip to the approval row
+                         "actions": [
+                             {
+                                 "tool": req.tool,
+                                 "tool_label": req.tool_label or req.tool,
+                                 "source": req.source,
+                                 "args_preview": req.args_preview[:200],
+                                 "risk": req.risk,
+                             }
+                         ],
+                     },
+                     ensure_ascii=False,
+                 ),
+                 ts + ttl, ts),
+            )
     except sqlite3.IntegrityError:
-        conn.execute("ROLLBACK")
         existing = conn.execute(
             "SELECT approval_id FROM approvals WHERE run_id = ? AND step_idx = ?",
             (run_id, step_idx),
@@ -230,8 +229,10 @@ def resolve(
         raise AppError("DECISION_INVALID", details={"decision": decision})
     ts = now or int(time.time())
 
-    conn.execute("BEGIN IMMEDIATE")
-    try:
+    expired_turn_id: str | None = None
+    turn_id = ""
+    run_id = ""
+    with transaction(conn):
         row = conn.execute(
             "SELECT status, turn_id, run_id, expires_at, request_json FROM approvals "
             "WHERE tenant_id = ? AND approval_id = ?",
@@ -242,52 +243,53 @@ def resolve(
         status = str(row["status"])
         if status != "pending":
             raise AppError("ATTENTION_ALREADY_RESOLVED", details={"status": status})
+        turn_id = str(row["turn_id"])
+        run_id = str(row["run_id"])
         if row["expires_at"] and int(row["expires_at"]) < ts:
-            conn.execute("ROLLBACK")
-            return _expire(conn, store, tenant_id=tenant_id, thread_id=thread_id,
-                           approval_id=approval_id, turn_id=str(row["turn_id"]))
-        conn.execute(
-            "UPDATE approvals SET status = ?, resolved_at = ?, decisions_json = ? "
-            "WHERE approval_id = ? AND status = 'pending'",
-            (decision, ts, json.dumps({"by": by, "decision": decision}), approval_id),
-        )
-        attention = conn.execute(
-            "SELECT ticket_id FROM attentions WHERE source_type = 'approval'"
-            " AND source_id = ? AND status = 'pending' LIMIT 1",
-            (approval_id,),
-        ).fetchone()
-        conn.execute(
-            "UPDATE attentions SET status = 'answered', resolved_at = ? "
-            "WHERE source_type = 'approval' AND source_id = ? AND status = 'pending'",
-            (ts, approval_id),
-        )
-        if attention is not None and attention["ticket_id"]:
-            # The task is no longer waiting for a human decision; resume runs
-            # behind the scenes, so flip the task card immediately.
+            expired_turn_id = turn_id
+        else:
             conn.execute(
-                "UPDATE tickets SET bucket = 'running', summary = '执行中',"
-                " updated_at = ?"
-                " WHERE tenant_id = ? AND ticket_id = ? AND state = 'open'"
-                " AND bucket = 'attention'",
-                (ts, tenant_id, str(attention["ticket_id"])),
+                "UPDATE approvals SET status = ?, resolved_at = ?, decisions_json = ? "
+                "WHERE approval_id = ? AND status = 'pending'",
+                (decision, ts, json.dumps({"by": by, "decision": decision}),
+                 approval_id),
             )
-        if decision == "approved_session":
-            _remember_session_approval(
-                conn, tenant_id=tenant_id, thread_id=thread_id,
-                request_json=str(row["request_json"]), now=ts,
+            attention = conn.execute(
+                "SELECT ticket_id FROM attentions WHERE source_type = 'approval'"
+                " AND source_id = ? AND status = 'pending' LIMIT 1",
+                (approval_id,),
+            ).fetchone()
+            conn.execute(
+                "UPDATE attentions SET status = 'answered', resolved_at = ? "
+                "WHERE source_type = 'approval' AND source_id = ? AND status = 'pending'",
+                (ts, approval_id),
             )
-        conn.commit()
-    except AppError:
-        conn.execute("ROLLBACK")
-        raise
+            if attention is not None and attention["ticket_id"]:
+                # The task is no longer waiting for a human decision; resume runs
+                # behind the scenes, so flip the task card immediately.
+                conn.execute(
+                    "UPDATE tickets SET bucket = 'running', summary = '执行中',"
+                    " updated_at = ?"
+                    " WHERE tenant_id = ? AND ticket_id = ? AND state = 'open'"
+                    " AND bucket = 'attention'",
+                    (ts, tenant_id, str(attention["ticket_id"])),
+                )
+            if decision == "approved_session":
+                _remember_session_approval(
+                    conn, tenant_id=tenant_id, thread_id=thread_id,
+                    request_json=str(row["request_json"]), now=ts,
+                )
+    if expired_turn_id is not None:
+        return _expire(conn, store, tenant_id=tenant_id, thread_id=thread_id,
+                       approval_id=approval_id, turn_id=expired_turn_id)
 
     store.append(
         thread_id,
         "approval.resolved",
         {"approval_id": approval_id, "decision": decision, "by": by},
         tenant_id=tenant_id,
-        turn_id=str(row["turn_id"]),
-        run_id=str(row["run_id"]),
+        turn_id=turn_id,
+        run_id=run_id,
     )
     return decision
 
@@ -302,17 +304,17 @@ def _expire(
     turn_id: str,
 ) -> str:
     ts = int(time.time())
-    conn.execute(
-        "UPDATE approvals SET status = 'expired', resolved_at = ? "
-        "WHERE approval_id = ? AND status = 'pending'",
-        (ts, approval_id),
-    )
-    conn.execute(
-        "UPDATE attentions SET status = 'expired', resolved_at = ? "
-        "WHERE source_type = 'approval' AND source_id = ? AND status = 'pending'",
-        (ts, approval_id),
-    )
-    conn.commit()
+    with transaction(conn):
+        conn.execute(
+            "UPDATE approvals SET status = 'expired', resolved_at = ? "
+            "WHERE approval_id = ? AND status = 'pending'",
+            (ts, approval_id),
+        )
+        conn.execute(
+            "UPDATE attentions SET status = 'expired', resolved_at = ? "
+            "WHERE source_type = 'approval' AND source_id = ? AND status = 'pending'",
+            (ts, approval_id),
+        )
     store.append(
         thread_id,
         "approval.resolved",
@@ -355,15 +357,13 @@ def expire_due(
 
     expired: list[dict[str, str]] = []
     for row in rows:
-        conn.execute("BEGIN IMMEDIATE")
-        try:
+        with transaction(conn):
             changed = conn.execute(
                 "UPDATE approvals SET status = 'expired', resolved_at = ? "
                 "WHERE approval_id = ? AND status = 'pending'",
                 (ts, row["approval_id"]),
             ).rowcount
             if not changed:
-                conn.execute("ROLLBACK")
                 continue
             conn.execute(
                 "UPDATE attentions SET status = 'expired', resolved_at = ? "
@@ -371,10 +371,6 @@ def expire_due(
                 "AND status = 'pending'",
                 (ts, row["approval_id"]),
             )
-            conn.commit()
-        except Exception:
-            conn.execute("ROLLBACK")
-            raise
 
         approval_id = str(row["approval_id"])
         turn_id = str(row["turn_id"])
