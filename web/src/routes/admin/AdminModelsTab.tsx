@@ -10,13 +10,11 @@ import { useSearchParams } from "react-router";
 import { Tabs } from "@/components/ui";
 import icons, { type IconName } from "@/layouts/icons";
 import { AdminChatModelsPanel } from "./AdminChatModelsPanel";
-import {
-  DecisionModelsPanel,
-  EmbeddingModelsPanel,
-  GenerationModelsPanel,
-  SearchModelsPanel,
-  VoiceModelsPanel,
-} from "./AdminModelFamilyPanels";
+import { DecisionModelsPanel } from "./DecisionModelsPanel";
+import { EmbeddingModelsPanel } from "./EmbeddingModelsPanel";
+import { GenerationModelsPanel } from "./GenerationModelsPanel";
+import { SearchModelsPanel } from "./SearchModelsPanel";
+import { VoiceModelsPanel } from "./VoiceModelsPanel";
 import styles from "./AdminConfig.module.css";
 
 type SubTab = "chat" | "embedding" | "generation" | "voice" | "decision" | "search";
