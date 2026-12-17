@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
+import sqlite3
 import threading
 import time
 from collections.abc import Iterator
@@ -16,6 +17,7 @@ from polyopus.domains.backup import service as backup
 from polyopus.domains.intake import schedule
 from polyopus.platform.db import migrator as m
 from polyopus.platform.db.seed import ensure_admin
+from polyopus.platform.db.tx import transaction
 from polyopus.platform.events.store import EventStore
 from polyopus.workers import engine
 
@@ -159,3 +161,35 @@ def test_failed_backup_leaves_data_intact(
         conn.close()
     assert row is not None and row[0] == "failed"
     assert still == 20
+
+
+def test_disk_full_rolls_back_and_keeps_schema_healthy(
+    tmp_path: Path,
+) -> None:
+    db = tmp_path / "full.db"
+    conn = m.connect(db)
+    m.apply(conn, m.discover(MIGRATIONS))
+    try:
+        with transaction(conn):
+            conn.execute(
+                "INSERT INTO threads (tenant_id, thread_id, owner_id, title,"
+                " status, created_at, updated_at) VALUES"
+                " ('default', 'th_seed', 'u', 'seed', 'active', 1, 1)"
+            )
+        pages = int(conn.execute("PRAGMA page_count").fetchone()[0])
+        conn.execute(f"PRAGMA max_page_count={pages + 1}")
+        with pytest.raises(sqlite3.OperationalError):
+            with transaction(conn):
+                conn.execute(
+                    "INSERT INTO threads (tenant_id, thread_id, owner_id, title,"
+                    " status, created_at, updated_at) VALUES"
+                    " ('default', 'th_big', 'u', ?, 'active', 1, 1)",
+                    ("x" * 2_000_000,),
+                )
+        conn.execute(f"PRAGMA max_page_count={pages + 1000}")
+        count = conn.execute("SELECT count(*) FROM threads").fetchone()[0]
+        integrity = conn.execute("PRAGMA integrity_check").fetchone()[0]
+    finally:
+        conn.close()
+    assert count == 1
+    assert str(integrity).lower() == "ok"

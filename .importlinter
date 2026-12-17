@@ -10,5 +10,30 @@ forbidden_modules =
     polyopus.platform
     polyopus.domains
 
-# NOTE: the full layer contract (kernel <- platform <- domains <- api/workers/cli)
-# is enabled in M1, once those packages exist. See docs/47 M0-24.
+[importlinter:contract:platform-is-below-runtime]
+name = platform must not import domains/api/workers/cli
+type = forbidden
+source_modules =
+    polyopus.platform
+forbidden_modules =
+    polyopus.domains
+    polyopus.api
+    polyopus.workers
+    polyopus.cli
+
+[importlinter:contract:domains-do-not-import-http-or-workers]
+name = domains must not import api/workers/cli (existing engine edges tracked below)
+type = forbidden
+source_modules =
+    polyopus.domains
+forbidden_modules =
+    polyopus.api
+    polyopus.workers
+    polyopus.cli
+# P1-09 follow-up: tickets/channels services currently call the engine inside
+# functions for assignment execution. Remove these exceptions when the engine
+# runner is extracted behind a domain port.
+ignore_imports =
+    polyopus.domains.channels.service -> polyopus.workers.engine
+    polyopus.domains.tickets.service -> polyopus.workers.engine
+    polyopus.domains.tickets.service -> polyopus.workers.async_tools

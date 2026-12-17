@@ -46,7 +46,7 @@ def test_extract_with_model_parses_items(monkeypatch: pytest.MonkeyPatch) -> Non
     }, ensure_ascii=False)
     monkeypatch.setattr(
         extractor, "Registry",
-        lambda _conn: type("R", (), {
+        lambda _conn, **_kwargs: type("R", (), {
             "resolve": lambda self, _hint: _resolved(payload),
         })(),
     )
@@ -70,7 +70,7 @@ def test_extract_with_model_returns_none_for_invalid_json(
 ) -> None:
     monkeypatch.setattr(
         extractor, "Registry",
-        lambda _conn: type("R", (), {
+        lambda _conn, **_kwargs: type("R", (), {
             "resolve": lambda self, _hint: _resolved("not json"),
         })(),
     )

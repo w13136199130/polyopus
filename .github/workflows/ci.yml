@@ -49,3 +49,32 @@ jobs:
           for i in 1 2 3; do
             uv run pytest tests/e2e/test_kill9.py -q
           done
+
+  windows-core:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Sync dependencies
+        run: uv sync --frozen
+
+      - name: Static gates
+        run: |
+          uv run python -m ruff check src tests
+          uv run python -m mypy src
+          uv run lint-imports
+          uv run python tools/extract_ddl.py --check
+          uv run python tools/generate_pg_migrations.py --check
+          uv run python tools/extract_errors.py --check
+          uv run python tools/export_implemented.py --check
+          uv run python -m contracts.check
+          uv run python -m contracts.coverage_check
+
+      - name: Windows key integration/security/chaos tests
+        run: |
+          uv run python -m pytest tests/unit tests/security tests/chaos tests/integration/test_db_tx.py tests/integration/test_recovery.py tests/integration/test_worker_state_machine.py tests/integration/test_pg_migrations.py tests/integration/test_migrator.py -q
