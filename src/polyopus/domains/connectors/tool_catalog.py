@@ -8,7 +8,7 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
-from polyopus.domains.connectors import mcp
+from polyopus.domains.connectors import mcp, webhook
 from polyopus.platform.errors import AppError
 from polyopus.platform.security import secretbox
 
@@ -49,6 +49,48 @@ def _tool_key(instance_id: str, server: str, tool: str) -> str:
     return f"mcp.{instance_id}.{server}.{tool}"
 
 
+def _save_tool(
+    conn: sqlite3.Connection,
+    *,
+    tenant_id: str,
+    instance_id: str,
+    server: str,
+    tool_name: str,
+    description: str,
+    input_schema: dict[str, Any],
+    now: int,
+) -> dict[str, Any]:
+    key = _tool_key(instance_id, server, tool_name)
+    wire = mcp.wire_name(key, server, tool_name)
+    conn.execute(
+        """
+        INSERT INTO connector_tools
+          (tenant_id, instance_id, server, tool_name, wire_name, tool_key,
+           description, input_schema_json, enabled, discovered_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+        ON CONFLICT(tenant_id, instance_id, server, tool_name) DO UPDATE SET
+          wire_name = excluded.wire_name,
+          tool_key = excluded.tool_key,
+          description = excluded.description,
+          input_schema_json = excluded.input_schema_json,
+          -- rediscovery must not silently re-enable a tool the user
+          -- switched off; a removed-and-readded tool is a new row.
+          enabled = connector_tools.enabled,
+          updated_at = excluded.updated_at
+        """,
+        (
+            tenant_id, instance_id, server, tool_name, wire, key,
+            description,
+            json.dumps(input_schema, ensure_ascii=False), now, now,
+        ),
+    )
+    return {
+        "toolKey": key, "wireName": wire, "server": server,
+        "toolName": tool_name, "description": description,
+        "inputSchema": input_schema,
+    }
+
+
 def discover_instance(
     conn: sqlite3.Connection,
     *,
@@ -57,51 +99,48 @@ def discover_instance(
     secret_key: str,
 ) -> dict[str, Any]:
     row, config = _config(conn, tenant_id, instance_id, secret_key)
-    if str(row["kind"]) != "mcp":
-        raise AppError("VALIDATION_FAILED", details={"reason": "not_mcp"})
-    servers = mcp.parse_servers(config)
-    if not servers:
-        raise AppError("VALIDATION_FAILED", details={"reason": "no_servers"})
-
+    kind = str(row["kind"])
     now = int(time.time())
     tools: list[dict[str, Any]] = []
     errors: list[dict[str, str]] = []
-    for server in servers:
-        try:
-            discovered = mcp.discover(server)
-        except (mcp.McpError, OSError) as exc:
-            errors.append({"server": server.name, "error": str(exc)})
-            continue
-        for tool in discovered:
-            key = _tool_key(instance_id, server.name, tool.name)
-            wire = mcp.wire_name(key, server.name, tool.name)
-            conn.execute(
-                """
-                INSERT INTO connector_tools
-                  (tenant_id, instance_id, server, tool_name, wire_name, tool_key,
-                   description, input_schema_json, enabled, discovered_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
-                ON CONFLICT(tenant_id, instance_id, server, tool_name) DO UPDATE SET
-                  wire_name = excluded.wire_name,
-                  tool_key = excluded.tool_key,
-                  description = excluded.description,
-                  input_schema_json = excluded.input_schema_json,
-                  -- rediscovery must not silently re-enable a tool the user
-                  -- switched off; a removed-and-readded tool is a new row.
-                  enabled = connector_tools.enabled,
-                  updated_at = excluded.updated_at
-                """,
-                (
-                    tenant_id, instance_id, server.name, tool.name, wire, key,
-                    tool.description,
-                    json.dumps(tool.input_schema, ensure_ascii=False), now, now,
-                ),
-            )
-            tools.append({
-                "toolKey": key, "wireName": wire, "server": server.name,
-                "toolName": tool.name, "description": tool.description,
-                "inputSchema": tool.input_schema,
+    if kind == "mcp":
+        servers = mcp.parse_servers(config)
+        if not servers:
+            raise AppError("VALIDATION_FAILED", details={"reason": "no_servers"})
+        for server in servers:
+            try:
+                discovered = mcp.discover(server)
+            except (mcp.McpError, OSError) as exc:
+                errors.append({"server": server.name, "error": str(exc)})
+                continue
+            for tool in discovered:
+                tools.append(_save_tool(
+                    conn, tenant_id=tenant_id, instance_id=instance_id,
+                    server=server.name, tool_name=tool.name,
+                    description=tool.description,
+                    input_schema=tool.input_schema, now=now,
+                ))
+    elif kind == "webhook":
+        problems = webhook.validate_config(config)
+        if problems:
+            errors.append({
+                "server": "webhook",
+                "error": "missing/invalid config: " + ", ".join(problems),
             })
+        else:
+            for spec in webhook.TOOLS:
+                tools.append(_save_tool(
+                    conn, tenant_id=tenant_id, instance_id=instance_id,
+                    server="webhook", tool_name=str(spec["name"]),
+                    description=str(spec.get("description") or ""),
+                    input_schema=dict(spec.get("input_schema") or {}),
+                    now=now,
+                ))
+    else:
+        raise AppError(
+            "VALIDATION_FAILED",
+            details={"reason": "execution_not_supported", "kind": kind},
+        )
     keys = {item["toolKey"] for item in tools}
     for stale in conn.execute(
         "SELECT tool_key FROM connector_tools WHERE tenant_id = ? "
@@ -245,7 +284,15 @@ def call_tool(
         raise AppError("TOOL_DISABLED", details={
             "server": server, "tool": tool_name,
         })
-    _row, config = _config(conn, tenant_id, instance_id, secret_key)
+    row, config = _config(conn, tenant_id, instance_id, secret_key)
+    kind = str(row["kind"])
+    if kind == "webhook":
+        return webhook.send(config, tool_name, arguments)
+    if kind != "mcp":
+        raise AppError(
+            "VALIDATION_FAILED",
+            details={"reason": "execution_not_supported", "kind": kind},
+        )
     servers = {item.name: item for item in mcp.parse_servers(config)}
     target = servers.get(server)
     if target is None:

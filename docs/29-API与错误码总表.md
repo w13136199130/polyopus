@@ -210,6 +210,8 @@
 | `CONNECTOR_ALREADY_BOUND` | 409 | 已绑定 |
 | `CONNECTOR_MCP_URL_INVALID` | 400 | MCP URL 非法 |
 | `CONNECTOR_MCP_LOAD_FAILED` | 502 | MCP 加载失败 |
+| `CONNECTOR_NETWORK_BLOCKED` | 400 | Webhook 目标为回环/私网/保留地址且未显式允许 |
+| `CONNECTOR_EXECUTION_FAILED` | 502 | Webhook/连接器远端执行失败或超时 |
 | `CONNECTOR_REFERENCED` | 409 | 被专家引用，不能删 |
 | `PLUGIN_INVALID_ARCHIVE` | 400 | 插件包/manifest 损坏或缺少 runtime |
 | `PLUGIN_ALREADY_EXISTS` | 409 | 已安装 |
@@ -342,8 +344,8 @@
 | DELETE | `/users/{userId}` | 删除（不可删自己） | `user:write` |
 | POST | `/users/{userId}/reset-password` | 重置并返回临时密码 | `user:write` |
 | POST | `/users/{userId}/unlock-login` | 解除登录失败锁定 | `user:write` |
-| POST | `/users/batch` | 批量启停/删除 | `user:write` |
-| POST | `/users/import` | CSV 导入（dry-run + 逐项失败） | `user:write` |
+| POST | `/users/batch` | 批量启停/删除，返回 `{ok, failed[]}` 逐项结果 | `user:write` |
+| POST | `/users/import` | CSV 导入（`csvBase64` + `dryRun`）；返回逐行结果，真实导入为每个新用户生成一次性临时密码 | `user:write` |
 | GET | `/invites` | 邀请列表，`status` | `user:invite` |
 | POST | `/invites` | 创建邀请（邮箱/角色/有效期） | `user:invite` |
 | POST | `/invites/accept` | 接受邀请（public） | public |
@@ -379,12 +381,12 @@
 | GET | `/threads/{id}/capabilities` | 导出会话解析出的能力清单与 `capabilitiesHash`（重放/审计） |
 | GET | `/turns/{turnId}/runs` | 执行尝试列表 |
 | GET | `/runs/{runId}/steps` | Run 的步骤 |
-| GET | `/turns/{turnId}/trace` | Turn + Runs 回放 |
-| POST | `/turns/{id}/stop` | 停止 |
-| POST | `/turns/{id}/steer` | 插话 |
-| DELETE | `/turns/{id}/steer/{steerId}` | 撤回插话 |
-| POST | `/messages/{id}/edit-resend` | 编辑重发 |
-| POST | `/turns/{id}/regenerate` | 重新生成 |
+| GET | `/threads/{threadId}/trace` | 会话轨迹回放 |
+| POST | `/threads/{threadId}/turns/{turnId}/stop` | 停止 |
+| POST | `/turns/{id}/steer` | 插话（planned：尚未实现） |
+| DELETE | `/turns/{id}/steer/{steerId}` | 撤回插话（planned：尚未实现） |
+| POST | `/threads/{threadId}/turns/{turnId}/edit` | 编辑并重发该 Turn |
+| POST | `/threads/{threadId}/turns/{turnId}/regenerate` | 重新生成（requeue） |
 | POST | `/attachments` | 上传（multipart） |
 | GET | `/attachments/{id}` | 下载（权限校验） |
 
@@ -397,7 +399,7 @@
 | GET | `/tickets/{id}` | 详情 |
 | POST | `/tickets/{id}/stop` | 停止 |
 | POST | `/tickets/{id}/messages` | 人工消息：暂停票恢复 / ended 只记录（V05-11） |
-| POST | `/tickets/{id}/assign` | 改派 |
+| POST | `/tickets/{id}/reassign` | 改派（重新派工） |
 | POST | `/tickets/{id}/budget` | 调预算 |
 | POST | `/tickets/{id}/merge` | 合并 |
 | GET | `/tickets/{id}/reports` | 报告 |
@@ -484,11 +486,13 @@
 
 | Method | Path | 说明 |
 |---|---|---|
-| GET | `/connectors/catalog` | 目录，`q/category`；返回能力 `mcp_tools` / `credential_record` 与 `executionSupported` |
+| GET | `/connectors/catalog` | 目录，`q/category`；返回能力 `mcp_tools` / `builtin_tools` / `credential_record` 与 `executionSupported` |
 | GET | `/connectors/instances` | 实例列表 |
-| POST | `/connectors/instances` | 创建实例 |
-| PATCH | `/connectors/instances/{id}` | 修改 |
+| POST | `/connectors/instances` | 创建实例；Webhook 自动注册 `webhook.send` 工具 |
+| PATCH | `/connectors/instances/{id}` | 修改；配置变化会清空旧工具/校验状态并重新注册内置工具 |
 | DELETE | `/connectors/instances/{id}` | 删除 |
+| POST | `/connectors/instances/{id}/discover` | 发现/刷新工具：MCP 调用 `tools/list`；Webhook 注册静态 `send` 工具 |
+| GET/PATCH | `/connectors/instances/{id}/tools` | 列出/启停实例工具 |
 | POST | `/connectors/instances/{id}/probe` | 仅本地配置校验（必填字段/JSON 形状），返回 `mode=local_validation`、`remoteChecked=false`，不发起远端连接 |
 | POST | `/connectors/oauth/start` | 发起 OAuth（真实 provider 授权尚未接入，返回 503 `oauth_not_implemented`） |
 | GET | `/connectors/oauth/pending/{state}` | 轮询历史 OAuth state |
@@ -613,7 +617,7 @@
 | POST | `/admin/secrets/{secretId}/rotate` | 密钥轮换（双版本） |
 | GET | `/tool-labels` | 工具显示名（按 locale） |
 | GET | `/skill-labels` | 技能显示名（按 locale） |
-| GET | `/health` | 健康检查 |
+| GET | `/healthz` | 健康检查 |
 
 ### 3.8 记忆 / 上下文
 
@@ -713,7 +717,7 @@
 | GET | `/cron-jobs/{jobId}` | 详情与下次运行 |
 | PATCH | `/cron-jobs/{jobId}` | 修改/启停 |
 | DELETE | `/cron-jobs/{jobId}` | 删除 |
-| POST | `/cron-jobs/{jobId}/run-now` | 立即执行一次 |
+| POST | `/cron-jobs/{jobId}/run` | 立即执行一次 |
 | GET | `/cron-jobs/{jobId}/runs` | 运行历史 |
 
 ### 3.14 云主机（v1.1）
@@ -886,9 +890,9 @@ data: {"seq":124,"type":"message.delta","threadId":"th_...","turnId":"tn_...","d
 
 ## 10. 生成与校验
 
-当前契约覆盖（2026-11）：**M0/M1 36 个 + 记忆/渠道/工具 30 个 + 团队/控制 18 个 + 认证扩展/定时 21 个 + 用户/邀请/角色/分组 23 个 + 任务中心 11 个 + step-up 1 个 + 云主机 12 个 + 资源 ACL 5 个 + 通知 3 个 + 管理端 7 个 = 188 个操作**，148 条路径、229 个 schema。
+当前契约覆盖（2026-12）：OpenAPI 共 **206 条路径 / 264 个操作 / 318 个 schema**；后端已实现操作以 `schemas/api/implemented.json` 为准（当前 327 个），未实现的契约操作在 `contracts/planned_endpoints.json` 明列原因与里程碑，`contracts.check` 会阻止“契约有、实现无且未登记计划”的漂移。
 Tags：`auth` `agents` `threads` `turns` `attachments` `sources` `health` `memory` `channels` `tools` `teams` `control` `cron` `users` `invites` `roles` `groups` `cloud` `notifications` `admin` `audit` `tickets` `attentions`。
-§3 目录共 245 个端点：**188 已进契约**，其余 59 个在 `contracts/coverage_allowlist.json` 明列（连接器/知识库/管理端等）；新增端点必须先改 spec。
+`docs/29` 中其余未进契约的端点仍由 `contracts/coverage_allowlist.json` 明列（连接器/知识库/管理端等）；新增或修改契约端点必须先改 spec，再重生成并跑 `contracts.check`。
 
 ```bash
 python contracts/generate.py

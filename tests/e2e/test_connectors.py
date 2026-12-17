@@ -2,8 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
+import json
+import threading
 import time
 from collections.abc import Iterator
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
@@ -11,8 +16,10 @@ from fastapi.testclient import TestClient
 
 from polyopus.api.app import create_app
 from polyopus.config import Settings
+from polyopus.domains.connectors import tool_catalog
 from polyopus.platform.db import migrator as m
 from polyopus.platform.db.seed import ensure_admin
+from polyopus.platform.errors import AppError
 
 ROOT = Path(__file__).resolve().parents[2]
 MIGRATIONS = ROOT / "migrations"
@@ -46,9 +53,11 @@ def test_connector_instance_encrypts_and_probes(
     assert catalog.status_code == 200, catalog.text
     by_kind = {row["kind"]: row for row in catalog.json()["items"]}
     assert {"github", "webhook", "imap", "mcp"} <= set(by_kind)
-    assert by_kind["webhook"]["executionSupported"] is False
-    assert by_kind["webhook"]["capability"] == "credential_record"
+    assert by_kind["webhook"]["executionSupported"] is True
+    assert by_kind["webhook"]["capability"] == "builtin_tools"
     assert by_kind["webhook"]["note"]
+    assert by_kind["github"]["executionSupported"] is False
+    assert by_kind["github"]["capability"] == "credential_record"
     assert by_kind["mcp"]["executionSupported"] is True
     assert by_kind["mcp"]["capability"] == "mcp_tools"
 
@@ -60,8 +69,9 @@ def test_connector_instance_encrypts_and_probes(
     assert created.status_code == 201, created.text
     instance = created.json()
     assert instance["configured"] is True
-    assert instance["executionSupported"] is False
-    assert instance["capability"] == "credential_record"
+    assert instance["executionSupported"] is True
+    assert instance["capability"] == "builtin_tools"
+    assert instance["toolsCount"] == 1
     assert "config" not in instance and "token" not in instance
     instance_id = instance["instanceId"]
 
@@ -82,7 +92,7 @@ def test_connector_instance_encrypts_and_probes(
     assert probed.json()["status"] == "active"
     assert probed.json()["mode"] == "local_validation"
     assert probed.json()["remoteChecked"] is False
-    assert probed.json()["executionSupported"] is False
+    assert probed.json()["executionSupported"] is True
     assert "未发起远端连接" in probed.json()["message"]
 
     updated = client.patch(f"/api/v1/connectors/instances/{instance_id}", json={
@@ -104,6 +114,117 @@ def test_connector_instance_encrypts_and_probes(
     assert client.delete(
         f"/api/v1/connectors/instances/{instance_id}"
     ).status_code == 200
+
+
+class _WebhookHandler(BaseHTTPRequestHandler):
+    received: list[tuple[dict[str, str], bytes]] = []
+
+    def log_message(self, *args: object) -> None:
+        pass
+
+    def do_POST(self) -> None:  # noqa: N802 - http.server API
+        length = int(self.headers.get("Content-Length", "0"))
+        body = self.rfile.read(length)
+        _WebhookHandler.received.append((dict(self.headers), body))
+        response = json.dumps({
+            "ok": True,
+            "event": json.loads(body).get("event"),
+        }).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(response)))
+        self.end_headers()
+        self.wfile.write(response)
+
+
+def test_webhook_connector_registers_signed_tool_and_sends(
+    env: tuple[Path, TestClient],
+) -> None:
+    db, client = env
+    _WebhookHandler.received = []
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _WebhookHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    url = f"http://127.0.0.1:{server.server_port}/hook"
+    conn = m.connect(db)
+    try:
+        created = client.post("/api/v1/connectors/instances", json={
+            "kind": "webhook",
+            "displayName": "本地 Webhook",
+            "config": {
+                "url": url, "token": "hook-secret",
+                "allowPrivateNetwork": True,
+            },
+        })
+        assert created.status_code == 201, created.text
+        instance_id = created.json()["instanceId"]
+        assert created.json()["toolsCount"] == 1
+
+        discovered = client.post(
+            f"/api/v1/connectors/instances/{instance_id}/discover"
+        )
+        assert discovered.status_code == 200, discovered.text
+        assert discovered.json()["errors"] == []
+        tool = discovered.json()["items"][0]
+        assert tool["server"] == "webhook"
+        assert tool["toolName"] == "send"
+
+        listed = client.get(f"/api/v1/connectors/instances/{instance_id}/tools")
+        assert listed.status_code == 200
+        assert [item["toolName"] for item in listed.json()["items"]] == ["send"]
+
+        output = tool_catalog.call_tool(
+            conn, tenant_id="default", instance_id=instance_id,
+            server="webhook", tool_name="send",
+            arguments={
+                "event": "deploy.finished",
+                "payload": {"env": "prod", "ok": True},
+                "idempotencyKey": "deploy-42",
+            },
+            secret_key="connector-secret",
+        )
+        assert output["ok"] is True
+        assert output["statusCode"] == 200
+        assert output["signed"] is True
+        assert output["json"]["event"] == "deploy.finished"
+
+        assert len(_WebhookHandler.received) == 1
+        headers, raw = _WebhookHandler.received[0]
+        lowered = {key.lower(): value for key, value in headers.items()}
+        assert lowered["x-polyopus-event"] == "deploy.finished"
+        assert lowered["idempotency-key"] == "deploy-42"
+        assert lowered["x-timestamp"]
+        expected = hmac.new(
+            b"hook-secret", raw, hashlib.sha256,
+        ).hexdigest()
+        assert lowered["x-signature"] == expected
+        envelope = json.loads(raw)
+        assert envelope["kind"] == "connector.webhook"
+        assert envelope["event"] == "deploy.finished"
+        assert envelope["idempotencyKey"] == "deploy-42"
+        assert envelope["data"] == {"env": "prod", "ok": True}
+
+        # Private targets require explicit opt-in; the tool must refuse.
+        blocked = client.post("/api/v1/connectors/instances", json={
+            "kind": "webhook",
+            "displayName": "未放行内网",
+            "config": {"url": url, "token": "hook-secret"},
+        })
+        assert blocked.status_code == 201, blocked.text
+        blocked_id = blocked.json()["instanceId"]
+        with pytest.raises(AppError) as denied:
+            tool_catalog.call_tool(
+                conn, tenant_id="default", instance_id=blocked_id,
+                server="webhook", tool_name="send",
+                arguments={"event": "should.not.send"},
+                secret_key="connector-secret",
+            )
+        assert denied.value.code == "CONNECTOR_NETWORK_BLOCKED"
+        assert len(_WebhookHandler.received) == 1
+    finally:
+        conn.close()
+        server.shutdown()
+        server.server_close()
 
 
 def test_oauth_is_honestly_unavailable_until_provider_integration(

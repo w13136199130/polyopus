@@ -52,7 +52,7 @@ const KIND_META: Record<
   webhook: {
     label: "Webhook",
     category: "自托管 / 扩展",
-    desc: "仅保存回调地址与 Token；事件投递/接收尚未接入",
+    desc: "发送 JSON 事件到配置 URL，支持 HMAC 签名与 SSRF 防护",
     tone: "teal",
   },
   mcp: {
@@ -487,7 +487,7 @@ export function ConnectorsTab({
               <Glyph name="plug" size={26} />
             </span>
             <b>还没有连接器</b>
-            <p>自定义 MCP 可发现并调用工具；内置 GitHub/飞书/邮箱/Webhook 当前仅保存加密凭证，执行工具尚未接入。</p>
+            <p>Webhook 可调用 webhook.send 真实投递事件，自定义 MCP 可发现并调用工具；GitHub/飞书/邮箱当前仅保存加密凭证。</p>
             <div className={styles.emptyActions}>
               <Button
                 data-testid="connector-new"
@@ -575,7 +575,9 @@ export function ConnectorsTab({
                       </span>
                       {item.executionSupported === false ? (
                         <span className={`${styles.tag} ${styles.tagAmber}`}>仅凭证</span>
-                      ) : null}
+                      ) : (
+                        <span className={`${styles.tag} ${styles.tagGreen}`}>可执行工具</span>
+                      )}
                     </div>
                     <div className={styles.foot}>
                       <Button
@@ -588,9 +590,13 @@ export function ConnectorsTab({
                       </Button>
                       <span className={styles.spacer} />
                       <span className={styles.hint}>
-                        {configured
-                          ? `${count} 个实例 · 执行尚未接入`
-                          : "仅保存凭证 · 执行尚未接入"}
+                        {item.executionSupported === false
+                          ? (configured
+                            ? `${count} 个实例 · 执行尚未接入`
+                            : "仅保存凭证 · 执行尚未接入")
+                          : (configured
+                            ? `${count} 个实例 · 可调用工具`
+                            : "可执行工具 · 创建后刷新工具")}
                       </span>
                     </div>
                   </article>

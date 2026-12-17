@@ -126,6 +126,21 @@ export function useUnlockUserLogin() {
   return useMutation({ mutationFn: users.unlockLogin, onSuccess: invalidate });
 }
 
+export function useBatchUsers() {
+  const invalidate = useInvalidate();
+  return useMutation({ mutationFn: users.batch, onSuccess: invalidate });
+}
+
+export function useImportUsers() {
+  const invalidate = useInvalidate();
+  return useMutation({
+    mutationFn: users.importCsv,
+    onSuccess: (_data, variables) => {
+      if (!variables.dryRun) invalidate();
+    },
+  });
+}
+
 export function useCreateRole() {
   const client = useQueryClient();
   return useMutation({

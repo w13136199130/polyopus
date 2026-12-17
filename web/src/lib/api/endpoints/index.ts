@@ -85,6 +85,8 @@ import type {
   SessionUser,
   AdminUserListResponse,
   AdminUserRow,
+  UserBatchResult,
+  UserImportResult,
   InviteListResponse,
   InviteRow,
   GroupAccessSummaryResponse,
@@ -570,6 +572,16 @@ export const users = {
     apiFetch<AdminUserRow>(
       `/users/${encodeURIComponent(userId)}/unlock-login`, { method: "POST" },
     )),
+  batch: op("POST", "/users/batch", (body: {
+    userIds: string[]; action: "enable" | "disable" | "delete";
+  }) => apiFetch<UserBatchResult>("/users/batch", {
+    method: "POST", body: JSON.stringify(body),
+  })),
+  importCsv: op("POST", "/users/import", (body: {
+    csvBase64: string; dryRun?: boolean;
+  }) => apiFetch<UserImportResult>("/users/import", {
+    method: "POST", body: JSON.stringify(body),
+  })),
   remove: op("DELETE", "/users/{user_id}", (userId: string) =>
     apiFetch<{ userId: string; deleted: boolean }>(
       `/users/${encodeURIComponent(userId)}`, { method: "DELETE" },

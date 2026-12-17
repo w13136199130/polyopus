@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import base64
+import csv
+import io
 import json
 import re
 import secrets
@@ -418,6 +420,194 @@ def delete_user(
            resource_id=user_id, detail={"username": str(row["username"])})
 
 
+def batch_users(
+    conn: sqlite3.Connection, *,
+    tenant_id: str,
+    user_ids: list[str],
+    action: str,
+    actor_id: str,
+) -> dict[str, Any]:
+    """Apply enable/disable/delete to a set of users with per-item results."""
+    if action not in ("enable", "disable", "delete"):
+        raise AppError(
+            "VALIDATION_FAILED",
+            details={"field": "action", "allowed": ["enable", "disable", "delete"]},
+        )
+    ok = 0
+    failed: list[dict[str, str]] = []
+    for user_id in dict.fromkeys(user_ids):
+        try:
+            if action == "delete":
+                delete_user(
+                    conn, tenant_id=tenant_id, user_id=user_id, actor_id=actor_id,
+                )
+            else:
+                update_user(
+                    conn, tenant_id=tenant_id, user_id=user_id,
+                    status="active" if action == "enable" else "disabled",
+                    by=actor_id,
+                )
+            ok += 1
+        except AppError as exc:
+            reason = str(exc.details.get("reason") or exc.message or exc.code)
+            failed.append({
+                "id": user_id, "code": exc.normalized_code(), "message": reason,
+            })
+    return {"ok": ok, "failed": failed}
+
+
+def import_users_csv(
+    conn: sqlite3.Connection, *,
+    tenant_id: str,
+    csv_base64: str,
+    dry_run: bool,
+    by: str,
+) -> dict[str, Any]:
+    """Validate/import users from CSV; created rows return one-time passwords."""
+    try:
+        payload = base64.b64decode(csv_base64, validate=True)
+    except Exception as exc:  # noqa: BLE001
+        raise AppError(
+            "VALIDATION_FAILED",
+            details={"field": "csvBase64", "reason": "invalid_base64"},
+        ) from exc
+    if len(payload) > 1_000_000:
+        raise AppError(
+            "VALIDATION_FAILED",
+            details={"field": "csvBase64", "reason": "too_large", "limit": 1_000_000},
+        )
+    try:
+        text = payload.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise AppError(
+            "VALIDATION_FAILED",
+            details={"field": "csvBase64", "reason": "invalid_utf8"},
+        ) from exc
+    raw_rows = [
+        row for row in csv.reader(io.StringIO(text))
+        if any(cell.strip() for cell in row)
+    ]
+    if not raw_rows:
+        return {
+            "dryRun": dry_run, "total": 0, "created": 0, "skipped": 0,
+            "failed": [], "rows": [],
+        }
+    aliases = {
+        "username": "username", "user": "username",
+        "display_name": "display_name", "displayname": "display_name",
+        "name": "display_name", "role": "role", "email": "email",
+    }
+    columns: dict[str, int] = {}
+    for index, header_cell in enumerate(raw_rows[0]):
+        key = aliases.get(header_cell.strip().lower().replace(" ", "_"))
+        if key is not None and key not in columns:
+            columns[key] = index
+    if "username" not in columns:
+        raise AppError(
+            "VALIDATION_FAILED",
+            details={"field": "csv", "reason": "missing_username_column"},
+        )
+    data_rows = raw_rows[1:]
+
+    rbac.ensure_builtin_roles(conn, tenant_id)
+    role_names = {
+        str(row[0]) for row in conn.execute(
+            "SELECT name FROM roles WHERE tenant_id = ?", (tenant_id,),
+        ).fetchall()
+    }
+    existing = {
+        str(row[0]) for row in conn.execute(
+            "SELECT username FROM users WHERE tenant_id = ?", (tenant_id,),
+        ).fetchall()
+    }
+    seen: set[str] = set()
+    rows_out: list[dict[str, Any]] = []
+    failed: list[dict[str, str]] = []
+    skipped = 0
+    created = 0
+
+    def cell_value(raw: list[str], key: str) -> str:
+        index = columns.get(key)
+        if index is None or index >= len(raw):
+            return ""
+        return raw[index].strip()
+
+    for line_no, raw in enumerate(data_rows, start=2):
+        username = cell_value(raw, "username")
+        display_name = cell_value(raw, "display_name") or username
+        role = cell_value(raw, "role")
+        email = cell_value(raw, "email") or None
+        entry: dict[str, Any] = {
+            "line": line_no, "username": username, "displayName": display_name,
+            "role": role, "email": email, "verdict": "create", "reason": "—",
+            "userId": None, "temporaryPassword": None,
+        }
+        reason: str | None = None
+        verdict = "create"
+        if not username:
+            verdict, reason = "fail", "username 为空"
+        elif len(username) > 100:
+            verdict, reason = "fail", "username 超过 100 字符"
+        elif username in existing or username in seen:
+            verdict, reason = "skip", "用户名已存在"
+        elif not role or role not in role_names:
+            verdict, reason = "fail", f"角色 {role or '（空）'} 不存在"
+        elif email and len(email) > 200:
+            verdict, reason = "fail", "email 超过 200 字符"
+        elif any(len(value) > 100 for value in (display_name,)):
+            verdict, reason = "fail", "显示名称超过 100 字符"
+
+        if verdict == "create":
+            if dry_run:
+                created += 1
+                seen.add(username)
+            else:
+                temporary = secrets.token_urlsafe(9)
+                try:
+                    user = create_user(
+                        conn, tenant_id=tenant_id, username=username,
+                        display_name=display_name, password=temporary,
+                        roles=[role], email=email, by=by,
+                    )
+                    entry["userId"] = user["userId"]
+                    entry["temporaryPassword"] = temporary
+                    entry["reason"] = "已创建"
+                    created += 1
+                    seen.add(username)
+                except AppError as exc:
+                    verdict = "fail"
+                    reason = str(
+                        exc.details.get("reason") or exc.message or exc.code
+                    )
+        if verdict == "skip":
+            skipped += 1
+        if verdict == "fail":
+            failed.append({
+                "id": str(line_no), "code": "VALIDATION_FAILED",
+                "message": f"{username or '第 ' + str(line_no) + ' 行'}: {reason}",
+            })
+        entry["verdict"] = verdict
+        if reason is not None:
+            entry["reason"] = reason
+        rows_out.append(entry)
+
+    if not dry_run and created:
+        _audit(
+            conn, action="user.import", tenant_id=tenant_id, actor=by,
+            resource_id="csv", detail={
+                "created": created, "skipped": skipped, "failed": len(failed),
+            },
+        )
+    return {
+        "dryRun": dry_run,
+        "total": len(data_rows),
+        "created": created,
+        "skipped": skipped,
+        "failed": failed,
+        "rows": rows_out,
+    }
+
+
 # ---- invites ----------------------------------------------------------------
 
 
@@ -590,7 +780,8 @@ def revoke_invite(
 
 
 __all__ = [
-    "accept_invite", "create_invite", "create_user", "delete_user",
-    "get_invite_row", "list_invites", "list_users", "preview_invite",
-    "reset_password", "revoke_invite", "unlock_login", "update_user",
+    "accept_invite", "batch_users", "create_invite", "create_user",
+    "delete_user", "get_invite_row", "import_users_csv", "list_invites",
+    "list_users", "preview_invite", "reset_password", "revoke_invite",
+    "unlock_login", "update_user",
 ]

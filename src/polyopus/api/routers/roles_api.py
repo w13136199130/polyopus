@@ -106,6 +106,15 @@ def create_role(
     )
 
 
+@router.get("/{role_id}")
+def get_role(
+    role_id: str,
+    user: User = Depends(require_permission("role:read")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    return rbac.get_role(conn, tenant_id=user.tenant_id, role_id=role_id)
+
+
 @router.patch("/{role_id}")
 def update_role(
     role_id: str,

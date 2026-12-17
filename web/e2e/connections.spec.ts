@@ -32,6 +32,8 @@ test("connections: connector create and probe", async ({ page }) => {
   // instance drawer: default-open switch persists through save
   await row.getByTestId("connector-open").click();
   const config = page.getByRole("dialog", { name });
+  await expect(config.getByTestId("connector-tools")).toContainText("send");
+  await expect(config.getByTestId("connector-allow-private")).toBeVisible();
   await config.getByLabel("对话默认选中").check();
   await config.getByTestId("connector-save").click();
   await expect(page.getByText(`已保存连接 ${name}`)).toBeVisible();

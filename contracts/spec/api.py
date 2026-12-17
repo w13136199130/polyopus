@@ -533,7 +533,7 @@ MODELS: tuple[Model, ...] = (
         f("id", "ref:st"), f("status", "enum:queued|drained|removed|rejected"),
     )),
     Model("RegenerateRequest", (f("note", "str", required=False),)),
-    Model("EditResendRequest", (f("content", "json"),)),
+    Model("EditResendRequest", (f("content", "str"),)),
 
     # ---- M0/M1: runs / trace --------------------------------------------
     Model("Run", (
@@ -1086,9 +1086,19 @@ MODELS: tuple[Model, ...] = (
     Model("UserImportRequest", (
         f("csvBase64", "str"), f("dryRun", "bool", required=False),
     )),
+    Model("UserImportRow", (
+        f("line", "int"), f("username", "str"),
+        f("displayName", "str", required=False), f("role", "str", required=False),
+        f("email", "str", required=False),
+        f("verdict", "enum:create|skip|fail"), f("reason", "str", required=False),
+        f("userId", "str", required=False),
+        f("temporaryPassword", "str", required=False),
+    )),
     Model("UserImportResult", (
+        f("dryRun", "bool"), f("total", "int"),
         f("created", "int"), f("skipped", "int"),
         f("failed", "arr:obj:BatchFailure"),
+        f("rows", "arr:obj:UserImportRow"),
     )),
     Model("Quota", (
         f("id", "ref:qt"),
@@ -1508,8 +1518,10 @@ OPS: tuple[Op, ...] = (
        )),
 
     # ---- M0/M1: turns ----------------------------------------------------
-    Op("POST", "/turns/{turnId}/stop", "stopTurn", "Stop a running turn", "turns", "Turn",
-       params=(Param("turnId", "path", "str", required=True),), body="StopRequest"),
+    Op("POST", "/threads/{threadId}/turns/{turnId}/stop", "stopTurn",
+       "Stop a running turn", "turns", "Turn",
+       params=(Param("threadId", "path", "str", required=True),
+               Param("turnId", "path", "str", required=True))),
     Op("POST", "/turns/{turnId}/steer", "steerTurn", "Queue a steering message", "turns",
        "SteerResponse",
        params=(Param("turnId", "path", "str", required=True),), body="SteerRequest"),
@@ -1517,12 +1529,14 @@ OPS: tuple[Op, ...] = (
        "turns", "Ok",
        params=(Param("turnId", "path", "str", required=True),
                Param("steerId", "path", "str", required=True))),
-    Op("POST", "/turns/{turnId}/regenerate", "regenerateTurn", "Regenerate as a new turn",
-       "turns", "Turn",
-       params=(Param("turnId", "path", "str", required=True),), body="RegenerateRequest"),
-    Op("POST", "/messages/{messageId}/edit-resend", "editResendTurn",
-       "Edit a user message and regenerate", "turns", "Turn",
-       params=(Param("messageId", "path", "str", required=True),), body="EditResendRequest"),
+    Op("POST", "/threads/{threadId}/turns/{turnId}/regenerate", "regenerateTurn",
+       "Regenerate as a new turn", "turns", "Turn",
+       params=(Param("threadId", "path", "str", required=True),
+               Param("turnId", "path", "str", required=True))),
+    Op("POST", "/threads/{threadId}/turns/{turnId}/edit", "editTurn",
+       "Edit a user turn and regenerate", "turns", "Turn",
+       params=(Param("threadId", "path", "str", required=True),
+               Param("turnId", "path", "str", required=True)), body="EditResendRequest"),
     Op("GET", "/turns/{turnId}/runs", "listTurnRuns", "Execution attempts of a turn", "turns",
        "RunList",
        params=(Param("turnId", "path", "str", required=True),
@@ -1530,8 +1544,9 @@ OPS: tuple[Op, ...] = (
     Op("GET", "/runs/{runId}/steps", "listRunSteps", "Steps of a run", "turns", "StepList",
        params=(Param("runId", "path", "str", required=True),
                Param("cursor", "query", "str"), Param("limit", "query", "int"))),
-    Op("GET", "/turns/{turnId}/trace", "getTurnTrace", "Turn + runs for replay", "turns", "Trace",
-       params=(Param("turnId", "path", "str", required=True),)),
+    Op("GET", "/threads/{threadId}/trace", "getThreadTrace",
+       "Thread trace for replay", "turns", "Trace",
+       params=(Param("threadId", "path", "str", required=True),)),
 
     # ---- M0/M1: attachments / sources / health ---------------------------
     Op("POST", "/attachments", "uploadAttachment", "Upload an attachment", "attachments",
@@ -1557,7 +1572,7 @@ OPS: tuple[Op, ...] = (
            Param("status", "query", "enum:received|filtered|fanned_out"),
            Param("cursor", "query", "str"), Param("limit", "query", "int"),
        )),
-    Op("GET", "/health", "getHealth", "Liveness and version", "health", "Health"),
+    Op("GET", "/healthz", "getHealth", "Liveness and version", "health", "Health"),
 
     # ---- P0: memory / context -------------------------------------------
     Op("GET", "/memories", "listMemories", "List memory atoms", "memory", "MemoryAtomList",
@@ -1813,7 +1828,7 @@ OPS: tuple[Op, ...] = (
        params=(Param("jobId", "path", "str", required=True),), body="CronJobPatch"),
     Op("DELETE", "/cron-jobs/{jobId}", "deleteCronJob", "Delete a cron job", "cron", "Ok",
        params=(Param("jobId", "path", "str", required=True),)),
-    Op("POST", "/cron-jobs/{jobId}/run-now", "runCronJob", "Run once immediately", "cron",
+    Op("POST", "/cron-jobs/{jobId}/run", "runCronJob", "Run once immediately", "cron",
        "CronRun", params=(Param("jobId", "path", "str", required=True),)),
     Op("GET", "/cron-jobs/{jobId}/runs", "listCronRuns", "Run history", "cron", "CronRunList",
        params=(Param("jobId", "path", "str", required=True),
@@ -2016,8 +2031,9 @@ OPS: tuple[Op, ...] = (
        params=(Param("ticketId", "path", "str", required=True),)),
     Op("POST", "/tickets/{ticketId}/stop", "stopTicket", "Stop a ticket (human only)", "tickets", "Ticket",
        params=(Param("ticketId", "path", "str", required=True),), body="StopRequest"),
-    Op("POST", "/tickets/{ticketId}/assign", "assignTicket", "Assign to another executor", "tickets", "Ticket",
-       params=(Param("ticketId", "path", "str", required=True),), body="AssignRequest"),
+    Op("POST", "/tickets/{ticketId}/reassign", "reassignTicket",
+       "Re-dispatch a ticket to another executor", "tickets", "Ticket",
+       params=(Param("ticketId", "path", "str", required=True),)),
     Op("POST", "/tickets/{ticketId}/budget", "updateTicketBudget", "Raise the ticket budget", "tickets", "Ticket",
        params=(Param("ticketId", "path", "str", required=True),), body="BudgetRequest"),
     Op("POST", "/tickets/{ticketId}/merge", "mergeTicket", "Merge into another ticket", "tickets", "Ticket",
@@ -2081,7 +2097,7 @@ def assert_valid_name(name: str, where: str) -> None:
 
 
 def validate_spec() -> None:
-    assert len(MODELS) == 317, len(MODELS)
+    assert len(MODELS) == 318, len(MODELS)
     names = {m.name for m in MODELS}
     for m in MODELS:
         assert_valid_name(m.name, "model name")

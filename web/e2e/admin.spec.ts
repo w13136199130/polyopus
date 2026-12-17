@@ -227,4 +227,6 @@ test("admin: bulk disable and CSV dry-run preview", async ({ page }) => {
   await expect(page.getByText(/CSV 导入：成功 1 · 失败 0/)).toBeVisible({
     timeout: 30_000,
   });
+  await expect(dialog.getByTestId("admin-csv-passwords"))
+    .toContainText(`csv-user-${stamp}`);
 });

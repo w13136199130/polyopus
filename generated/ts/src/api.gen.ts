@@ -935,7 +935,7 @@ export interface RegenerateRequest {
 }
 
 export interface EditResendRequest {
-  content: Record<string, unknown>;
+  content: string;
 }
 
 export interface Run {
@@ -1905,10 +1905,25 @@ export interface UserImportRequest {
   dryRun?: boolean;
 }
 
+export interface UserImportRow {
+  line: number;
+  username: string;
+  displayName?: string;
+  role?: string;
+  email?: string;
+  verdict: "create" | "skip" | "fail";
+  reason?: string;
+  userId?: string;
+  temporaryPassword?: string;
+}
+
 export interface UserImportResult {
+  dryRun: boolean;
+  total: number;
   created: number;
   skipped: number;
   failed: BatchFailure[];
+  rows: UserImportRow[];
 }
 
 export interface Quota {

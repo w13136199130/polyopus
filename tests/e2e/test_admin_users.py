@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -390,6 +391,74 @@ def test_max_agents_limit_is_enforced(env: tuple[Path, TestClient]) -> None:
     })
     assert cleared.status_code == 200
     assert cleared.json()["maxAgents"] is None
+
+
+def test_user_csv_import_and_batch_actions(env: tuple[Path, TestClient]) -> None:
+    _db, client = env
+    csv_text = (
+        "username,display_name,role,email\n"
+        "imported,Imported User,member,imported@example.com\n"
+        "admin,Admin,admin,admin@example.com\n"
+        "bad,Bad,nope,bad@example.com\n"
+    )
+    encoded = base64.b64encode(csv_text.encode("utf-8")).decode("ascii")
+
+    dry = client.post("/api/v1/users/import", json={
+        "csvBase64": encoded, "dryRun": True,
+    })
+    assert dry.status_code == 200, dry.text
+    body = dry.json()
+    assert body["dryRun"] is True
+    assert body["created"] == 1
+    assert body["skipped"] == 1
+    assert len(body["failed"]) == 1
+    assert [row["verdict"] for row in body["rows"]] == ["create", "skip", "fail"]
+    assert all(not row.get("temporaryPassword") for row in body["rows"])
+
+    real = client.post("/api/v1/users/import", json={
+        "csvBase64": encoded, "dryRun": False,
+    })
+    assert real.status_code == 200, real.text
+    result = real.json()
+    assert result["dryRun"] is False
+    assert result["created"] == 1
+    assert result["skipped"] == 1
+    row = next(item for item in result["rows"] if item["verdict"] == "create")
+    assert row["userId"]
+    temporary = row["temporaryPassword"]
+    assert temporary
+    user_id = row["userId"]
+
+    client.post("/api/v1/auth/logout")
+    login = client.post("/api/v1/auth/login", json={
+        "username": "imported", "password": temporary,
+    })
+    assert login.status_code == 200, login.text
+    client.post("/api/v1/auth/logout")
+    assert client.post("/api/v1/auth/login", json={
+        "username": "admin", "password": PASSWORD,
+    }).status_code == 200
+
+    disabled = client.post("/api/v1/users/batch", json={
+        "userIds": [user_id], "action": "disable",
+    })
+    assert disabled.status_code == 200, disabled.text
+    assert disabled.json() == {"ok": 1, "failed": []}
+    enabled = client.post("/api/v1/users/batch", json={
+        "userIds": [user_id], "action": "enable",
+    })
+    assert enabled.status_code == 200, enabled.text
+    assert enabled.json()["ok"] == 1
+    deleted = client.post("/api/v1/users/batch", json={
+        "userIds": [user_id], "action": "delete",
+    })
+    assert deleted.status_code == 200, deleted.text
+    assert deleted.json()["ok"] == 1
+
+    roles = client.get("/api/v1/roles").json()["items"]
+    detail = client.get(f"/api/v1/roles/{roles[0]['id']}")
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["id"] == roles[0]["id"]
 
 
 def test_default_expert_must_be_published_and_visible(

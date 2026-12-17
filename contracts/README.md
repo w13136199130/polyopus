@@ -1,12 +1,12 @@
 # PolyOpus Contracts
 
-可执行的接口契约：**61 类事件** + **188 个已实现操作（docs/29 共 242，54 个 backlog）**。
+可执行的接口契约：**61 类事件** + **264 个契约操作**（OpenAPI；其中未实现的能力显式登记在 `planned_endpoints.json`，由 `contracts.check` 强制校验与后端实现的对应关系）。
 
 ```
 contracts/
 ├─ spec/
 │  ├─ events.py          # 作者源：61 个事件与共享对象
-│  └─ api.py             # 作者源：API 模型与 188 个操作
+│  └─ api.py             # 作者源：API 模型与 264 个操作
 ├─ generate.py           # 生成器（纯 stdlib）
 ├─ check.py              # 校验器（纯 stdlib）
 ├─ runtime_check.py      # Pydantic 运行时校验（需 pydantic）
@@ -24,7 +24,7 @@ schemas/                 # 生成物（对外发布的 JSON Schema）
 │  ├─ user/*.schema.json
 │  └─ sys/*.schema.json
 └─ api/
-   └─ openapi.json       # OpenAPI 3.1（148 paths / 188 ops / 229 schemas）
+   └─ openapi.json       # OpenAPI 3.1（206 paths / 264 ops / 318 schemas）
 
 generated/
 ├─ py/poly_contracts/    # Pydantic v2 模型
@@ -57,6 +57,10 @@ python -m contracts.runtime_check     # 用真实 Pydantic 解析示例
 
 **覆盖门禁**：`contracts/coverage_allowlist.json` 记录“docs/29 已列、契约尚未实现”的端点与需求。
 新增缺口会报 `HARD`；只有 allowlist 里的旧缺口进 `ALLOWED`。实现后请从 allowlist 删除，避免永久豁免。
+
+**实现对齐门禁**：`contracts/planned_endpoints.json` 记录 OpenAPI 中已规划但后端尚未实现的操作及原因。
+`python -m contracts.check` 要求每个 OpenAPI 操作要么存在于 `schemas/api/implemented.json`，要么在 planned 清单中；
+若 planned 条目已被实现或已从 OpenAPI 移除，也会失败，避免“文档有、接口 404”或计划清单漂移。
 
 Windows（PowerShell）运行 runtime check 需要把生成目录加入路径：
 

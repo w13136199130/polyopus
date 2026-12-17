@@ -4316,7 +4316,7 @@
         ]
       }
     },
-    "/turns/{turnId}/stop": {
+    "/threads/{threadId}/turns/{turnId}/stop": {
       "post": {
         "operationId": "stopTurn",
         "summary": "Stop a running turn",
@@ -4355,6 +4355,14 @@
         },
         "parameters": [
           {
+            "name": "threadId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "turnId",
             "in": "path",
             "required": true,
@@ -4362,17 +4370,7 @@
               "type": "string"
             }
           }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/StopRequest"
-              }
-            }
-          }
-        }
+        ]
       }
     },
     "/turns/{turnId}/steer": {
@@ -4491,7 +4489,7 @@
         ]
       }
     },
-    "/turns/{turnId}/regenerate": {
+    "/threads/{threadId}/turns/{turnId}/regenerate": {
       "post": {
         "operationId": "regenerateTurn",
         "summary": "Regenerate as a new turn",
@@ -4530,6 +4528,14 @@
         },
         "parameters": [
           {
+            "name": "threadId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "turnId",
             "in": "path",
             "required": true,
@@ -4537,23 +4543,13 @@
               "type": "string"
             }
           }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RegenerateRequest"
-              }
-            }
-          }
-        }
+        ]
       }
     },
-    "/messages/{messageId}/edit-resend": {
+    "/threads/{threadId}/turns/{turnId}/edit": {
       "post": {
-        "operationId": "editResendTurn",
-        "summary": "Edit a user message and regenerate",
+        "operationId": "editTurn",
+        "summary": "Edit a user turn and regenerate",
         "tags": [
           "turns"
         ],
@@ -4589,7 +4585,15 @@
         },
         "parameters": [
           {
-            "name": "messageId",
+            "name": "threadId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "turnId",
             "in": "path",
             "required": true,
             "schema": {
@@ -4739,10 +4743,10 @@
         ]
       }
     },
-    "/turns/{turnId}/trace": {
+    "/threads/{threadId}/trace": {
       "get": {
-        "operationId": "getTurnTrace",
-        "summary": "Turn + runs for replay",
+        "operationId": "getThreadTrace",
+        "summary": "Thread trace for replay",
         "tags": [
           "turns"
         ],
@@ -4778,7 +4782,7 @@
         },
         "parameters": [
           {
-            "name": "turnId",
+            "name": "threadId",
             "in": "path",
             "required": true,
             "schema": {
@@ -5233,7 +5237,7 @@
         ]
       }
     },
-    "/health": {
+    "/healthz": {
       "get": {
         "operationId": "getHealth",
         "summary": "Liveness and version",
@@ -9697,7 +9701,7 @@
         ]
       }
     },
-    "/cron-jobs/{jobId}/run-now": {
+    "/cron-jobs/{jobId}/run": {
       "post": {
         "operationId": "runCronJob",
         "summary": "Run once immediately",
@@ -13482,10 +13486,10 @@
         }
       }
     },
-    "/tickets/{ticketId}/assign": {
+    "/tickets/{ticketId}/reassign": {
       "post": {
-        "operationId": "assignTicket",
-        "summary": "Assign to another executor",
+        "operationId": "reassignTicket",
+        "summary": "Re-dispatch a ticket to another executor",
         "tags": [
           "tickets"
         ],
@@ -13528,17 +13532,7 @@
               "type": "string"
             }
           }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/AssignRequest"
-              }
-            }
-          }
-        }
+        ]
       }
     },
     "/tickets/{ticketId}/budget": {
@@ -17907,8 +17901,7 @@
         "additionalProperties": false,
         "properties": {
           "content": {
-            "type": "object",
-            "additionalProperties": true
+            "type": "string"
           }
         },
         "required": [
@@ -21744,10 +21737,59 @@
           "csvBase64"
         ]
       },
+      "UserImportRow": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "line": {
+            "type": "integer"
+          },
+          "username": {
+            "type": "string"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
+          },
+          "verdict": {
+            "type": "string",
+            "enum": [
+              "create",
+              "skip",
+              "fail"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "userId": {
+            "type": "string"
+          },
+          "temporaryPassword": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "line",
+          "username",
+          "verdict"
+        ]
+      },
       "UserImportResult": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "dryRun": {
+            "type": "boolean"
+          },
+          "total": {
+            "type": "integer"
+          },
           "created": {
             "type": "integer"
           },
@@ -21759,12 +21801,21 @@
             "items": {
               "$ref": "#/components/schemas/BatchFailure"
             }
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UserImportRow"
+            }
           }
         },
         "required": [
+          "dryRun",
+          "total",
           "created",
           "skipped",
-          "failed"
+          "failed",
+          "rows"
         ]
       },
       "Quota": {

@@ -262,6 +262,66 @@ def _walk_refs(node: Any, doc: dict[str, Any], errors: list[str], path: str) -> 
             _walk_refs(item, doc, errors, f"{path}[{i}]")
 
 
+def _norm_endpoint_path(path: str) -> str:
+    path = path.split("?", 1)[0].rstrip("*")
+    path = re.sub(r"\{[^}]+\}", "{}", path)
+    if path.startswith("/api/v1"):
+        path = path[len("/api/v1"):]
+    return path or "/"
+
+
+def check_implementation_alignment() -> list[str]:
+    """Every OpenAPI operation must be implemented or explicitly planned."""
+    errors: list[str] = []
+    openapi = load(SCHEMAS / "api" / "openapi.json")
+    implemented_path = SCHEMAS / "api" / "implemented.json"
+    planned_path = ROOT / "contracts" / "planned_endpoints.json"
+    if not implemented_path.exists():
+        return ["schemas/api/implemented.json missing; run tools/export_implemented.py"]
+    if not planned_path.exists():
+        return ["contracts/planned_endpoints.json missing"]
+    implemented_doc = load(implemented_path)
+    planned_doc = load(planned_path)
+    implemented = {
+        (str(op["method"]).upper(), _norm_endpoint_path(str(op["path"])))
+        for op in implemented_doc.get("ops", [])
+    }
+    openapi_ops = {
+        (method.upper(), _norm_endpoint_path(path))
+        for path, methods in openapi.get("paths", {}).items()
+        for method in methods
+        if method.upper() in {"GET", "POST", "PUT", "PATCH", "DELETE"}
+    }
+    planned: set[tuple[str, str]] = set()
+    seen_planned: set[tuple[str, str]] = set()
+    for entry in planned_doc.get("endpoints", []):
+        method = str(entry.get("method", "")).upper()
+        path = str(entry.get("path", ""))
+        key = (method, _norm_endpoint_path(path))
+        if not method or not path.startswith("/"):
+            errors.append(f"planned endpoint entry malformed: {entry!r}")
+            continue
+        if not str(entry.get("reason", "")).strip():
+            errors.append(f"planned endpoint {method} {path}: reason required")
+        if key in seen_planned:
+            errors.append(f"planned endpoint duplicated: {method} {path}")
+        seen_planned.add(key)
+        if key not in openapi_ops:
+            errors.append(f"planned endpoint not in OpenAPI (stale): {method} {path}")
+        if key in implemented:
+            errors.append(
+                f"planned endpoint is implemented; remove from planned_endpoints.json: "
+                f"{method} {path}"
+            )
+        planned.add(key)
+    for method, path in sorted(openapi_ops):
+        if (method, path) not in implemented and (method, path) not in planned:
+            errors.append(
+                f"OpenAPI operation is neither implemented nor planned: {method} {path}"
+            )
+    return errors
+
+
 def check_generated() -> list[str]:
     errors: list[str] = []
     for rel in ("generated/py/poly_contracts/events.py", "generated/py/poly_contracts/api_models.py"):
@@ -290,6 +350,7 @@ def main() -> int:
         ("event index", check_index),
         ("examples", check_examples),
         ("openapi", check_openapi),
+        ("implementation alignment", check_implementation_alignment),
         ("generated code", check_generated),
     ]
     failed = 0

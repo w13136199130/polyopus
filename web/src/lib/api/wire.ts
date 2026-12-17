@@ -823,6 +823,38 @@ export interface AdminUserListResponse {
   items: AdminUserRow[];
 }
 
+export interface UserBatchFailure {
+  id: string;
+  code: string;
+  message: string;
+}
+
+export interface UserBatchResult {
+  ok: number;
+  failed: UserBatchFailure[];
+}
+
+export interface UserImportRow {
+  line: number;
+  username: string;
+  displayName?: string;
+  role?: string;
+  email?: string;
+  verdict: "create" | "skip" | "fail";
+  reason?: string;
+  userId?: string;
+  temporaryPassword?: string;
+}
+
+export interface UserImportResult {
+  dryRun: boolean;
+  total: number;
+  created: number;
+  skipped: number;
+  failed: UserBatchFailure[];
+  rows: UserImportRow[];
+}
+
 export interface InviteRow {
   id: string;
   inviteId: string;

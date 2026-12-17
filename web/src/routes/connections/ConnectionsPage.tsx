@@ -16,7 +16,7 @@ export function ConnectionsPage() {
   return (
     <PageShell
       title="连接器"
-      subtitle="自定义 MCP 可发现并调用工具；内置 GitHub/飞书/邮箱/Webhook 当前仅保存加密凭证。"
+      subtitle="Webhook 可调用 webhook.send 真实投递事件，自定义 MCP 可发现并调用工具；GitHub/飞书/邮箱当前仅保存加密凭证。"
       actions={
         <Button
           size="sm"

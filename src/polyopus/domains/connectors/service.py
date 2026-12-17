@@ -8,6 +8,7 @@ import sqlite3
 import time
 from typing import Any, cast
 
+from polyopus.domains.connectors import webhook
 from polyopus.platform.errors import AppError
 from polyopus.platform.security import secretbox
 
@@ -23,8 +24,8 @@ CATALOG: tuple[dict[str, Any], ...] = (
      "note": "仅保存加密凭证；飞书消息/文档/日程执行尚未接入"},
     {"catalogId": "webhook", "kind": "webhook", "name": "Webhook",
      "authKind": "token", "category": "automation",
-     "capability": "credential_record", "executionSupported": False,
-     "note": "仅保存回调地址与 Token；事件投递/接收尚未接入"},
+     "capability": "builtin_tools", "executionSupported": True,
+     "note": "可调用 webhook.send 真实投递 JSON 事件（HMAC 签名 + SSRF 防护）"},
     {"catalogId": "imap", "kind": "imap", "name": "IMAP 邮箱",
      "authKind": "imap", "category": "mail",
      "capability": "credential_record", "executionSupported": False,
@@ -215,6 +216,13 @@ def create_instance(
     except sqlite3.IntegrityError as exc:
         raise AppError("CONFLICT", details={"reason": "connector_name_taken"}) from exc
     conn.commit()
+    if kind == "webhook":
+        from polyopus.domains.connectors import tool_catalog
+
+        tool_catalog.discover_instance(
+            conn, tenant_id=tenant_id, instance_id=instance_id,
+            secret_key=secret_key,
+        )
     return _view(_instance(conn, tenant_id, instance_id))
 
 
@@ -229,7 +237,8 @@ def update_instance(
     status: str | None = None,
     secret_key: str,
 ) -> dict[str, Any]:
-    _instance(conn, tenant_id, instance_id)
+    current = _instance(conn, tenant_id, instance_id)
+    kind = str(current["kind"])
     updates: list[str] = []
     params: list[object] = []
     if display_name is not None:
@@ -272,6 +281,13 @@ def update_instance(
         except sqlite3.IntegrityError as exc:
             raise AppError("CONFLICT", details={"reason": "connector_name_taken"}) from exc
     conn.commit()
+    if kind == "webhook" and config is not None:
+        from polyopus.domains.connectors import tool_catalog
+
+        tool_catalog.discover_instance(
+            conn, tenant_id=tenant_id, instance_id=instance_id,
+            secret_key=secret_key,
+        )
     return _view(_instance(conn, tenant_id, instance_id))
 
 
@@ -345,6 +361,8 @@ def probe(
         config = {}
     if str(row["kind"]) == "mcp":
         missing = _mcp_errors(config)
+    elif str(row["kind"]) == "webhook":
+        missing = webhook.validate_config(config)
     else:
         missing = [key for key in _required_fields(str(row["kind"]))
                    if not config.get(key)]

@@ -487,6 +487,14 @@ def _get_role(
     return cast(sqlite3.Row, row)
 
 
+def get_role(
+    conn: sqlite3.Connection, *, tenant_id: str, role_id: str,
+) -> dict[str, Any]:
+    ensure_builtin_roles(conn, tenant_id)
+    row = _get_role(conn, tenant_id, role_id)
+    return role_view(row, role_member_count(conn, role_id))
+
+
 def create_role(
     conn: sqlite3.Connection, *, tenant_id: str, name: str,
     description: str | None, permissions: list[str], by: str = "system",
@@ -675,6 +683,7 @@ __all__ = [
     "delete_role",
     "ensure_builtin_roles",
     "ensure_user_role",
+    "get_role",
     "has_permission",
     "new_role_id",
     "permissions_for_user",

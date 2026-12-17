@@ -1,5 +1,5 @@
 {
-  "count": 324,
+  "count": 327,
   "ops": [
     {
       "method": "DELETE",
@@ -480,6 +480,10 @@
     {
       "method": "GET",
       "path": "/api/v1/roles"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/roles/{role_id}"
     },
     {
       "method": "GET",
@@ -1184,6 +1188,14 @@
     {
       "method": "POST",
       "path": "/api/v1/users"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/users/batch"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/users/import"
     },
     {
       "method": "POST",

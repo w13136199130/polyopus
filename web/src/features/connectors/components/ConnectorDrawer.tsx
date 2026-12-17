@@ -104,12 +104,14 @@ export function ConnectorDrawer({
   const discover = useDiscoverConnector();
   const toggleTool = useUpdateConnectorTool();
   const toolsQuery = useConnectorTools(
-    instance?.kind === "mcp" ? instance.instanceId : null,
+    instance && (instance.kind === "mcp" || instance.executionSupported)
+      ? instance.instanceId : null,
   );
 
   const [kind, setKind] = useState(initialKind);
   const [displayName, setDisplayName] = useState("");
   const [defaultOpen, setDefaultOpen] = useState(false);
+  const [allowPrivateNetwork, setAllowPrivateNetwork] = useState(false);
   const [creds, setCreds] = useState<Record<string, string>>({});
   const [mcpMode, setMcpMode] = useState<"visual" | "json">("visual");
   const [servers, setServers] = useState<McpServer[]>([
@@ -125,6 +127,7 @@ export function ConnectorDrawer({
     setKind(kind);
     setDisplayName(instance?.displayName ?? "");
     setDefaultOpen(instance?.defaultOpen ?? false);
+    setAllowPrivateNetwork(false);
     setCreds({});
     setMcpMode("visual");
     // Existing credentials never come back from the API; start blank so an
@@ -146,6 +149,9 @@ export function ConnectorDrawer({
   const effectiveKind = instance?.kind ?? kind;
   const catalogRow = catalog.find((row) => row.kind === effectiveKind);
   const isMcp = effectiveKind === "mcp";
+  const executionSupported = isMcp || Boolean(
+    instance?.executionSupported ?? catalogRow?.executionSupported,
+  );
 
   function switchToJson() {
     if (servers.some((server) => server.name.trim())) {
@@ -193,9 +199,12 @@ export function ConnectorDrawer({
       const map = built.servers as Record<string, unknown>;
       return Object.keys(map).length ? built : undefined;
     }
-    const values = Object.fromEntries(
+    const values: Record<string, unknown> = Object.fromEntries(
       Object.entries(creds).filter(([, value]) => value.trim() !== ""),
     );
+    if (effectiveKind === "webhook" && allowPrivateNetwork) {
+      values.allowPrivateNetwork = true;
+    }
     if (Object.keys(values).length) return values;
     if (configText.trim() && !CREDENTIALS[effectiveKind]) {
       try {
@@ -273,7 +282,9 @@ export function ConnectorDrawer({
         if (result.errors.length) {
           onError(result.errors.map((item) => `${item.server}: ${item.error}`).join("；"));
         } else {
-          onNotice(`发现 ${result.items.length} 个工具`);
+          onNotice(instance.kind === "webhook"
+            ? `已刷新 ${result.items.length} 个 Webhook 工具`
+            : `发现 ${result.items.length} 个工具`);
         }
       },
       onError: (err) => onError(messageOf(err)),
@@ -300,7 +311,7 @@ export function ConnectorDrawer({
         description={
           instance
             ? `${catalogRow?.name ?? instance.kind} · ${authText(instance.authKind)} · ${
-              isMcp ? `${instance.toolsCount} 个工具` : "仅保存凭证"
+              executionSupported ? `${instance.toolsCount} 个工具` : "仅保存凭证"
             }`
             : "凭证加密保存且只写不读；校验配置只检查必填字段与 JSON 形状，不发起远端连接。"
         }
@@ -371,12 +382,12 @@ export function ConnectorDrawer({
               </div>
               <div>
                 <span>工具</span>
-                <b>{isMcp ? `${instance.toolsCount} 个` : "尚未接入"}</b>
+                <b>{executionSupported ? `${instance.toolsCount} 个` : "尚未接入"}</b>
               </div>
             </div>
           ) : null}
 
-          {instance?.kind === "mcp" ? (
+          {instance && executionSupported ? (
             <section className={styles.discovered} data-testid="connector-tools">
               <div className={styles.discoveredHead}>
                 <div>
@@ -396,7 +407,7 @@ export function ConnectorDrawer({
                   loading={discover.isPending}
                   onClick={discoverTools}
                 >
-                  发现工具
+                  {instance.kind === "mcp" ? "发现工具" : "刷新工具"}
                 </Button>
               </div>
               {toolsQuery.isLoading ? (
@@ -429,7 +440,9 @@ export function ConnectorDrawer({
                 </div>
               ) : (
                 <p className={styles.hint}>
-                  还没有发现工具。保存连接后点击「发现工具」，会把 MCP 的 tools/list 注册到当前租户。
+                  {instance.kind === "mcp"
+                    ? "还没有发现工具。保存连接后点击「发现工具」，会把 MCP 的 tools/list 注册到当前租户。"
+                    : "还没有注册工具。请先完善配置后点击「刷新工具」。"}
                 </p>
               )}
             </section>
@@ -587,6 +600,22 @@ export function ConnectorDrawer({
                   已有凭证已加密保存且不会回显；留空字段保持原值。
                 </p>
               )}
+              {effectiveKind === "webhook" ? (
+                <>
+                  <label className={styles.check}>
+                    <input
+                      type="checkbox"
+                      data-testid="connector-allow-private"
+                      checked={allowPrivateNetwork}
+                      onChange={(event) => setAllowPrivateNetwork(event.target.checked)}
+                    />
+                    允许访问本机/内网地址（仅可信联调）
+                  </label>
+                  <p className={styles.hint}>
+                    调用 webhook.send 会真实 POST 到该 URL；默认阻止回环/私网/保留地址。
+                  </p>
+                </>
+              ) : null}
             </>
           )}
 
@@ -609,7 +638,7 @@ export function ConnectorDrawer({
             onError={onError}
           />
 
-          {!isMcp ? (
+          {!executionSupported ? (
             <div className={styles.oauth} data-testid="connector-credential-only">
               <div>
                 <b>仅凭证记录（尚未接入工具执行）</b>

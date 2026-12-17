@@ -15,10 +15,12 @@ import icons, { type IconName } from "@/layouts/icons";
 import { useCan } from "@/lib/auth/permissions";
 import {
   useAdminUsers,
+  useBatchUsers,
   useCreateInvite,
   useCreateQuota,
   useCreateUser,
   useDeleteUser,
+  useImportUsers,
   useInvites,
   useQuotas,
   useResetUserPassword,
@@ -28,7 +30,7 @@ import {
   useUpdateUser,
 } from "@/features/admin/api";
 import type {
-  AdminUserRow, QuotaRow, RoleRow,
+  AdminUserRow, QuotaRow, RoleRow, UserImportResult, UserImportRow,
 } from "@/lib/api/wire";
 import { UserAvatar } from "./UserAvatar";
 import {
@@ -69,13 +71,11 @@ interface EditForm {
   maxAgents: string;
 }
 
-interface CsvRow {
-  line: number;
-  username: string;
-  displayName: string;
-  role: string;
-  verdict: "create" | "skip" | "fail";
-  reason: string;
+function textToBase64(text: string): string {
+  const bytes = new TextEncoder().encode(text);
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary);
 }
 
 const EMPTY_NEW_USER: NewUserForm = {
@@ -363,6 +363,8 @@ export function AdminUsersList({
   const createUser = useCreateUser();
   const updateUser = useUpdateUser();
   const deleteUser = useDeleteUser();
+  const batchUsers = useBatchUsers();
+  const importUsers = useImportUsers();
   const resetPassword = useResetUserPassword();
   const unlockLogin = useUnlockUserLogin();
   const createInvite = useCreateInvite();
@@ -389,7 +391,9 @@ export function AdminUsersList({
   const [inviteToken, setInviteToken] = useState<string | null>(null);
   const [csvOpen, setCsvOpen] = useState(false);
   const [csvName, setCsvName] = useState<string | null>(null);
-  const [csvRows, setCsvRows] = useState<CsvRow[]>([]);
+  const [csvBase64, setCsvBase64] = useState("");
+  const [csvResult, setCsvResult] = useState<UserImportResult | null>(null);
+  const [csvRows, setCsvRows] = useState<UserImportRow[]>([]);
   const [pendingDelete, setPendingDelete] = useState<{ id: string; name: string } | null>(null);
   const [permsUser, setPermsUser] = useState<AdminUserRow | null>(null);
   const [resetUser, setResetUser] = useState<AdminUserRow | null>(null);
@@ -604,36 +608,42 @@ export function AdminUsersList({
   }
 
   async function bulkStatus(status: "active" | "disabled") {
+    if (selected.size === 0) return;
     setBulkBusy(true);
-    let ok = 0;
-    let fail = 0;
-    for (const userId of selected) {
-      try {
-        await updateUser.mutateAsync({ userId, status });
-        ok += 1;
-      } catch {
-        fail += 1;
-      }
+    onError("");
+    try {
+      const result = await batchUsers.mutateAsync({
+        userIds: Array.from(selected),
+        action: status === "active" ? "enable" : "disable",
+      });
+      onNotice(
+        `批量${status === "active" ? "启用" : "禁用"}：成功 ${
+          result.ok
+        } · 失败 ${result.failed.length}`,
+      );
+    } catch (err) {
+      onError(messageOf(err));
+    } finally {
+      setBulkBusy(false);
     }
-    setBulkBusy(false);
-    onNotice(`批量${status === "active" ? "启用" : "禁用"}：成功 ${ok} · 失败 ${fail}`);
   }
 
   async function bulkDelete() {
+    if (selected.size === 0) return;
     setBulkBusy(true);
-    let ok = 0;
-    let fail = 0;
-    for (const userId of selected) {
-      try {
-        await deleteUser.mutateAsync(userId);
-        ok += 1;
-      } catch {
-        fail += 1;
-      }
+    onError("");
+    try {
+      const result = await batchUsers.mutateAsync({
+        userIds: Array.from(selected),
+        action: "delete",
+      });
+      onNotice(`批量删除：成功 ${result.ok} · 失败 ${result.failed.length}`);
+      setSelected(new Set());
+    } catch (err) {
+      onError(messageOf(err));
+    } finally {
+      setBulkBusy(false);
     }
-    setBulkBusy(false);
-    setSelected(new Set());
-    onNotice(`批量删除：成功 ${ok} · 失败 ${fail}`);
   }
 
   async function submitInvite(event: FormEvent) {
@@ -651,55 +661,56 @@ export function AdminUsersList({
     }
   }
 
-  function parseCsv(text: string) {
-    const existing = new Set(users.map((row) => row.username));
-    let lines = text.split(/\r?\n/).filter((line) => line.trim());
-    if (lines[0]?.toLowerCase().startsWith("username,")) lines = lines.slice(1);
-    const out: CsvRow[] = [];
-    lines.forEach((line, index) => {
-      const [username = "", displayName = "", role = ""] =
-        line.split(",").map((cell) => cell.trim());
-      const lineNo = index + 2;
-      if (!username) {
-        out.push({ line: lineNo, username, displayName, role,
-          verdict: "fail", reason: "username 为空" });
-      } else if (existing.has(username) || out.some((row) => row.username === username)) {
-        out.push({ line: lineNo, username, displayName, role,
-          verdict: "skip", reason: "用户名已存在" });
-      } else if (!roleNames.includes(role)) {
-        out.push({ line: lineNo, username, displayName, role,
-          verdict: "fail", reason: `角色 ${role || "（空）"} 不存在` });
-      } else {
-        out.push({ line: lineNo, username, displayName, role,
-          verdict: "create", reason: "—" });
-      }
-    });
-    setCsvRows(out);
+  function resetCsv() {
+    setCsvRows([]);
+    setCsvResult(null);
+    setCsvBase64("");
+    setCsvName(null);
+  }
+
+  function closeCsv() {
+    resetCsv();
+    setCsvOpen(false);
+  }
+
+  async function previewCsv(file: File) {
+    onError("");
+    setCsvName(file.name);
+    setCsvResult(null);
+    setCsvRows([]);
+    setBulkBusy(true);
+    try {
+      const encoded = textToBase64(await file.text());
+      setCsvBase64(encoded);
+      const result = await importUsers.mutateAsync({
+        csvBase64: encoded, dryRun: true,
+      });
+      setCsvResult(result);
+      setCsvRows(result.rows);
+    } catch (err) {
+      setCsvBase64("");
+      onError(messageOf(err));
+    } finally {
+      setBulkBusy(false);
+    }
   }
 
   async function importCsv() {
-    const toCreate = csvRows.filter((row) => row.verdict === "create");
+    if (!csvBase64) return;
     setBulkBusy(true);
-    let ok = 0;
-    let fail = 0;
-    for (const row of toCreate) {
-      try {
-        await createUser.mutateAsync({
-          username: row.username,
-          displayName: row.displayName || undefined,
-          password: `poly-${Date.now()}-${ok}`,
-          roles: [row.role],
-        });
-        ok += 1;
-      } catch {
-        fail += 1;
-      }
+    onError("");
+    try {
+      const result = await importUsers.mutateAsync({
+        csvBase64, dryRun: false,
+      });
+      setCsvResult(result);
+      setCsvRows(result.rows);
+      onNotice(`CSV 导入：成功 ${result.created} · 失败 ${result.failed.length}`);
+    } catch (err) {
+      onError(messageOf(err));
+    } finally {
+      setBulkBusy(false);
     }
-    setBulkBusy(false);
-    setCsvRows([]);
-    setCsvName(null);
-    setCsvOpen(false);
-    onNotice(`CSV 导入：成功 ${ok} · 失败 ${fail}（初始密码见服务端日志）`);
   }
 
   const perms = permsUser ? permissionSummary(permsUser, roles) : null;
@@ -1558,23 +1569,27 @@ export function AdminUsersList({
 
       <Dialog
         open={csvOpen}
-        onOpenChange={setCsvOpen}
+        onOpenChange={(open) => { if (open) setCsvOpen(true); else closeCsv(); }}
         title="批量导入用户"
         description="列：username,display_name,role,email；先 dry-run 预览，重复或非法行不写入。"
         width={680}
         footer={
-          <>
-            <Button variant="ghost" onClick={() => setCsvOpen(false)}>取消</Button>
-            <Button
-              data-testid="admin-csv-import"
-              disabled={!canWrite || bulkBusy
-                || csvRows.filter((row) => row.verdict === "create").length === 0}
-              loading={bulkBusy}
-              onClick={() => void importCsv()}
-            >
-              确认导入（{csvRows.filter((row) => row.verdict === "create").length}）
-            </Button>
-          </>
+          csvResult && !csvResult.dryRun ? (
+            <Button variant="secondary" onClick={closeCsv}>完成</Button>
+          ) : (
+            <>
+              <Button variant="ghost" onClick={closeCsv}>取消</Button>
+              <Button
+                data-testid="admin-csv-import"
+                disabled={!canWrite || bulkBusy
+                  || csvRows.filter((row) => row.verdict === "create").length === 0}
+                loading={bulkBusy}
+                onClick={() => void importCsv()}
+              >
+                确认导入（{csvRows.filter((row) => row.verdict === "create").length}）
+              </Button>
+            </>
+          )
         }
       >
         <div className={styles.drawerForm}>
@@ -1584,13 +1599,12 @@ export function AdminUsersList({
               accept=".csv,text/csv"
               aria-label="选择 CSV"
               data-testid="admin-csv-file"
-              disabled={!canWrite}
-              onChange={async (event) => {
+              disabled={!canWrite || (csvResult !== null && !csvResult.dryRun)}
+              onChange={(event) => {
                 const file = event.target.files?.[0];
                 event.target.value = "";
                 if (!file) return;
-                setCsvName(file.name);
-                parseCsv(await file.text());
+                void previewCsv(file);
               }}
             />
             {csvName ? <span className={styles.hint}>{csvName}</span> : null}
@@ -1598,10 +1612,44 @@ export function AdminUsersList({
           {csvRows.length > 0 ? (
             <>
               <div className={styles.notice} data-testid="admin-csv-summary">
-                Dry-run 结果：可创建 {csvRows.filter((r) => r.verdict === "create").length}
-                {" · "}跳过 {csvRows.filter((r) => r.verdict === "skip").length}（重复）
-                {" · "}失败 {csvRows.filter((r) => r.verdict === "fail").length}（非法）
+                {csvResult && !csvResult.dryRun ? (
+                  <>
+                    导入结果：已创建 {csvResult.created}
+                    {" · "}跳过 {csvResult.skipped}
+                    {" · "}失败 {csvResult.failed.length}
+                  </>
+                ) : (
+                  <>
+                    Dry-run 结果：可创建 {csvRows.filter((r) => r.verdict === "create").length}
+                    {" · "}跳过 {csvRows.filter((r) => r.verdict === "skip").length}（重复）
+                    {" · "}失败 {csvRows.filter((r) => r.verdict === "fail").length}（非法）
+                  </>
+                )}
               </div>
+              {csvResult && !csvResult.dryRun
+                && csvRows.some((row) => row.temporaryPassword) ? (
+                  <div className={styles.notice} data-testid="admin-csv-passwords">
+                    <strong>初始密码只显示一次，请通过安全渠道转交：</strong>
+                    {csvRows.filter((row) => row.temporaryPassword).map((row) => (
+                      <div key={row.username}>
+                        <code className={styles.mono}>{row.username}</code>
+                        {" · "}
+                        <code className={styles.code}>{row.temporaryPassword}</code>
+                      </div>
+                    ))}
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => void navigator.clipboard?.writeText(
+                        csvRows.filter((row) => row.temporaryPassword)
+                          .map((row) => `${row.username},${row.temporaryPassword}`)
+                          .join("\n"),
+                      )}
+                    >
+                      复制账号与初始密码
+                    </Button>
+                  </div>
+                ) : null}
               <div className={styles.tableWrap}>
                 <table className={styles.table}>
                   <thead>

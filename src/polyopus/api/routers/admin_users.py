@@ -56,6 +56,24 @@ class UpdateUserBody(BaseModel):
     )
 
 
+class BatchUsersBody(BaseModel):
+    user_ids: list[str] = Field(
+        min_length=1, max_length=500,
+        validation_alias=AliasChoices("userIds", "user_ids"),
+    )
+    action: Literal["enable", "disable", "delete"]
+
+
+class ImportUsersBody(BaseModel):
+    csv_base64: str = Field(
+        min_length=1, max_length=2_000_000,
+        validation_alias=AliasChoices("csvBase64", "csv_base64"),
+    )
+    dry_run: bool = Field(
+        default=False, validation_alias=AliasChoices("dryRun", "dry_run"),
+    )
+
+
 @router.get("")
 def list_users(
     user: User = Depends(require_permission("user:read")),
@@ -76,6 +94,30 @@ def create_user(
         avatar=body.avatar, password=body.password, roles=body.roles,
         permissions=body.permissions, max_agents=body.max_agents,
         default_agent_id=body.default_agent_id, by=user.user_id,
+    )
+
+
+@router.post("/batch")
+def batch_users(
+    body: BatchUsersBody,
+    actor: User = Depends(require_permission("user:write")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    return admin.batch_users(
+        conn, tenant_id=actor.tenant_id, user_ids=body.user_ids,
+        action=body.action, actor_id=actor.user_id,
+    )
+
+
+@router.post("/import")
+def import_users(
+    body: ImportUsersBody,
+    actor: User = Depends(require_permission("user:write")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    return admin.import_users_csv(
+        conn, tenant_id=actor.tenant_id, csv_base64=body.csv_base64,
+        dry_run=body.dry_run, by=actor.user_id,
     )
 
 

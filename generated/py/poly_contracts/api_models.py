@@ -950,7 +950,7 @@ class RegenerateRequest(BaseModel):
 
 class EditResendRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    content: dict[str, Any]
+    content: str
 
 class Run(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -1919,11 +1919,26 @@ class UserImportRequest(BaseModel):
     csvBase64: str
     dryRun: bool | None = None
 
+class UserImportRow(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    line: int
+    username: str
+    displayName: str | None = None
+    role: str | None = None
+    email: str | None = None
+    verdict: Literal["create", "skip", "fail"]
+    reason: str | None = None
+    userId: str | None = None
+    temporaryPassword: str | None = None
+
 class UserImportResult(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    dryRun: bool
+    total: int
     created: int
     skipped: int
     failed: list[BatchFailure]
+    rows: list[UserImportRow]
 
 class Quota(BaseModel):
     model_config = ConfigDict(extra="forbid")
