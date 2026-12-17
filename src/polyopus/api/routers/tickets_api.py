@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, Query
 from pydantic import AliasChoices, BaseModel, Field
 
 from polyopus.api.deps import get_db, get_store, require_permission
+from polyopus.api.pagination import PageParams, page_params
 from polyopus.domains.identity.service import User
 from polyopus.domains.tickets import access as ticket_access
 from polyopus.domains.tickets import service
@@ -123,7 +124,7 @@ WHERE t.tenant_id = ?
          )
     )
   )
-ORDER BY t.id DESC LIMIT 100
+ORDER BY t.id DESC LIMIT ? OFFSET ?
 """
 
 
@@ -179,13 +180,16 @@ def create_ticket(
 
 @router.get("")
 def list_tickets(
-    user: User = Depends(require_permission("ticket:read")), conn: Connection = Depends(get_db)
+    page: PageParams = Depends(page_params),
+    user: User = Depends(require_permission("ticket:read")),
+    conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     rows = conn.execute(
         _LIST_SQL,
         (
             user.tenant_id, user.user_id, user.user_id, int(_is_admin(user)),
             int(datetime.now(UTC).timestamp()), user.user_id, user.user_id,
+            page.limit, page.offset,
         ),
     ).fetchall()
     return {"items": [_ticket_row(row) for row in rows]}

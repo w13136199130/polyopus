@@ -14,6 +14,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import AliasChoices, BaseModel, Field, field_validator
 
 from polyopus.api.deps import get_db, get_store, require_permission
+from polyopus.api.pagination import PageParams, page_params
 from polyopus.domains.capabilities.snapshot import thread_capability_state
 from polyopus.domains.conversations import service
 from polyopus.domains.identity.service import User
@@ -115,11 +116,13 @@ def _thread_payload(
 
 @router.get("")
 def list_threads(
-    user: User = Depends(require_permission("chat:read")), conn: Connection = Depends(get_db)
+    page: PageParams = Depends(page_params),
+    user: User = Depends(require_permission("chat:read")),
+    conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     items = service.list_threads(
         conn, tenant_id=user.tenant_id, owner_id=user.user_id,
-        viewer_id=user.user_id,
+        viewer_id=user.user_id, limit=page.limit, offset=page.offset,
     )
     return {
         "items": [_thread_payload(t, user.user_id) for t in items],

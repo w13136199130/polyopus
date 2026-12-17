@@ -618,6 +618,8 @@ def list_threads(
     tenant_id: str,
     owner_id: str,
     viewer_id: str | None = None,
+    limit: int = 100,
+    offset: int = 0,
 ) -> list[Thread]:
     viewer = viewer_id or owner_id
     rows = conn.execute(
@@ -633,8 +635,11 @@ def list_threads(
         "        SELECT 1 FROM group_members gm"
         "        WHERE gm.group_id = g.principal_id AND gm.user_id = ?))))) "
         "ORDER BY t.pinned DESC, COALESCE(t.last_message_at, t.created_at) DESC "
-        "LIMIT 100",
-        (tenant_id, viewer, int(time.time()), viewer, viewer),
+        "LIMIT ? OFFSET ?",
+        (
+            tenant_id, viewer, int(time.time()), viewer, viewer,
+            max(1, min(limit, 200)), max(0, offset),
+        ),
     ).fetchall()
     threads = [_thread(r) for r in rows]
     if not threads:

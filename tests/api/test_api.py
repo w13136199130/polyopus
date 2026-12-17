@@ -165,3 +165,32 @@ def test_notification_preferences_persist_per_user(client: TestClient) -> None:
     me = client.get("/api/v1/auth/me").json()["user"]
     assert me["notificationPrefs"]["approval"] is False
     assert me["notificationPrefs"]["weekly"] is True
+
+
+def test_thread_and_ticket_lists_support_bounded_pagination(
+    client: TestClient,
+) -> None:
+    login(client)
+    for index in range(5):
+        created = client.post("/api/v1/threads", json={"title": f"t{index}"})
+        assert created.status_code == 201, created.text
+    full = client.get("/api/v1/threads").json()["items"]
+    page = client.get("/api/v1/threads?limit=2&offset=1").json()["items"]
+    assert len(full) == 5
+    assert [item["threadId"] for item in page] == [
+        item["threadId"] for item in full[1:3]
+    ]
+    assert client.get("/api/v1/threads?limit=0").status_code == 422
+
+    for index in range(3):
+        created = client.post(
+            "/api/v1/tickets", json={"title": f"任务{index}"}
+        )
+        assert created.status_code == 201, created.text
+    tickets = client.get("/api/v1/tickets").json()["items"]
+    ticket_page = client.get("/api/v1/tickets?limit=1&offset=1").json()["items"]
+    assert len(tickets) == 3
+    assert [item["ticketId"] for item in ticket_page] == [
+        tickets[1]["ticketId"]
+    ]
+    assert client.get("/api/v1/tickets?limit=500").status_code == 422
