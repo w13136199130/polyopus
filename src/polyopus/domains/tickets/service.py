@@ -185,7 +185,7 @@ def finish_after_attention(
         thread_id, "ready", summary, facts={},
     )
     try:
-        from polyopus.domains.channels import service as channels
+        from polyopus.domains.channels import outbound as channels
 
         channels.enqueue_ticket_reply(
             conn, ticket_id=ticket_id,
@@ -611,7 +611,7 @@ def run_assignment(
         )
         conn.commit()
         try:
-            from polyopus.domains.channels import service as channels
+            from polyopus.domains.channels import outbound as channels
 
             channels.enqueue_approval_request(conn, ticket_id=ticket_id)
         except Exception:  # noqa: BLE001 - IM delivery is advisory
@@ -642,7 +642,7 @@ def _enqueue_reply(
         tlog.log(tlog.get_logger("polyopus.tickets"), 30, "outbound.enqueue_failed",
                  ticket_id=ticket_id, report_id=report_id, error=str(exc))
     try:
-        from polyopus.domains.channels import service as channels
+        from polyopus.domains.channels import outbound as channels
 
         channels.enqueue_ticket_reply(
             conn, ticket_id=ticket_id, state=state, summary=summary,

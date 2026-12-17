@@ -11,26 +11,59 @@ import base64
 import hashlib
 import hmac
 import json
-import os
 import re
 import secrets
 import sqlite3
-import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
 
-import httpx
+import httpx  # noqa: F401 - re-exported for tests patching channels.httpx
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
 from polyopus.domains import runtime as domain_runtime
 from polyopus.domains.audit import service as audit
 from polyopus.domains.channels import cards as cardkit
 from polyopus.domains.channels import routing as channel_routing
+from polyopus.domains.channels.outbound import (
+    _approval_parts,
+    _db_file,
+    _origin_inbound,
+    _ticket_url,
+)
+from polyopus.domains.channels.outbound import (
+    enqueue_approval_request as enqueue_approval_request,
+)
+from polyopus.domains.channels.outbound import (
+    enqueue_card as enqueue_card,
+)
+from polyopus.domains.channels.outbound import (
+    enqueue_text as enqueue_text,
+)
+from polyopus.domains.channels.outbound import (
+    enqueue_ticket_reply as enqueue_ticket_reply,
+)
+from polyopus.domains.channels.outbound import (
+    send_text as send_text,
+)
+from polyopus.domains.channels.transport import (
+    _channel,
+    _config,
+    _decrypt,
+    _deliver,
+    _emit_channel_event,
+    _encrypt,
+    _fail_outbound,
+    _normalize_approvers,
+    _now,
+    _record_message,
+    _tenant_token,
+    _update_card,
+    _view,
+)
 from polyopus.domains.intake import service as intake
 from polyopus.platform.errors import AppError
 from polyopus.platform.events.store import EventStore
-from polyopus.platform.security import secretbox
 from polyopus.platform.telemetry import log as tlog
 
 logger = tlog.get_logger("polyopus.channels")
@@ -38,7 +71,6 @@ logger = tlog.get_logger("polyopus.channels")
 TENANT = "default"
 SUPPORTED_KINDS = ("feishu",)
 SOURCE_KIND = "channel_feishu"
-FEISHU_BASE = "https://open.feishu.cn"
 # Outbound delivery: bounded retries with backoff (CHAN-003). Dead-lettered
 # rows stay `failed` with error_code so operators can see what was lost.
 MAX_DELIVERY_ATTEMPTS = 3
@@ -48,91 +80,24 @@ RETRY_MAX_SECONDS = 300
 EVENT_MAX_AGE_SECONDS = 600
 
 
-def _now() -> int:
-    return int(time.time())
 
 
-def _base_url() -> str:
-    return os.environ.get("POLY_FEISHU_BASE", FEISHU_BASE).rstrip("/")
 
 
-def _secret_key() -> str:
-    from polyopus.config import load_settings
-
-    return str(load_settings().secret_key)
 
 
-def _encrypt(credentials: dict[str, Any]) -> str:
-    return secretbox.encrypt(
-        json.dumps(credentials, ensure_ascii=False), _secret_key()
-    )
 
 
-def _decrypt(token: str) -> dict[str, Any]:
-    try:
-        value = json.loads(secretbox.decrypt(token, _secret_key()))
-    except (ValueError, TypeError):
-        return {}
-    return value if isinstance(value, dict) else {}
 
 
-def _config(row: sqlite3.Row) -> dict[str, Any]:
-    try:
-        value = json.loads(str(row["config_json"] or "{}"))
-    except ValueError:
-        return {}
-    return value if isinstance(value, dict) else {}
 
 
-def _normalize_approvers(values: list[str] | None) -> list[str]:
-    seen: list[str] = []
-    for value in values or []:
-        item = str(value).strip()
-        if item and item not in seen:
-            seen.append(item)
-    return seen
 
 
-def _credential_flags(row: sqlite3.Row) -> dict[str, bool]:
-    """Which write-only credentials are set — never their values."""
-    creds = _decrypt(str(row["credential_ref"] or ""))
-    return {
-        "appSecret": bool(creds.get("app_secret")),
-        "verificationToken": bool(creds.get("verification_token")),
-        "encryptKey": bool(creds.get("encrypt_key")),
-    }
 
 
-def _view(row: sqlite3.Row) -> dict[str, Any]:
-    cfg = _config(row)
-    return {
-        "channelId": row["channel_id"],
-        "kind": row["kind"],
-        "displayName": row["display_name"],
-        "status": row["status"],
-        "appId": cfg.get("app_id"),
-        "sourceId": cfg.get("source_id"),
-        "approvers": cfg.get("approvers") or [],
-        "credentialsSet": _credential_flags(row),
-        "webhookPath": f"/api/v1/channels/{row['kind']}/{row['channel_id']}/events",
-        "lastError": row["last_error"],
-        "createdBy": str(row["created_by"] or ""),
-        "visibility": str(row["visibility"] or "owner"),
-        "createdAt": row["created_at"],
-        "updatedAt": row["updated_at"],
-    }
 
 
-def _channel(
-    conn: sqlite3.Connection, tenant_id: str, channel_id: str,
-) -> sqlite3.Row:
-    row = conn.execute(
-        "SELECT * FROM channels WHERE tenant_id = ? AND channel_id = ?",
-        (tenant_id, channel_id),
-    ).fetchone()
-    if row is None:
-        raise AppError("NOT_FOUND", details={"channelId": channel_id})
-    return cast(sqlite3.Row, row)
 
 
 def ensure_access(
@@ -468,29 +433,6 @@ def delete_channel(
     )
 
 
-def _tenant_token(row: sqlite3.Row) -> str:
-    cfg = _config(row)
-    creds = _decrypt(str(row["credential_ref"] or ""))
-    app_id = str(cfg.get("app_id") or "")
-    app_secret = str(creds.get("app_secret") or "")
-    if not app_id or not app_secret:
-        raise AppError("CHANNEL_NOT_CONFIGURED")
-    try:
-        response = httpx.post(
-            f"{_base_url()}/open-apis/auth/v3/tenant_access_token/internal",
-            json={"app_id": app_id, "app_secret": app_secret},
-            timeout=10,
-        )
-        payload = response.json()
-    except (httpx.HTTPError, ValueError) as exc:
-        raise AppError(
-            "CHANNEL_AUTH_FAILED", details={"reason": str(exc)},
-        ) from exc
-    if int(payload.get("code") or 0) != 0:
-        raise AppError("CHANNEL_AUTH_FAILED", details={
-            "reason": payload.get("msg") or "tenant_access_token failed",
-        })
-    return str(payload.get("tenant_access_token") or "")
 
 
 def probe(
@@ -515,50 +457,8 @@ def probe(
     return result
 
 
-def _deliver(
-    row: sqlite3.Row, *, chat_id: str, text: str = "",
-    card: dict[str, Any] | None = None,
-) -> tuple[bool, str, str | None]:
-    token = _tenant_token(row)
-    msg_type = "interactive" if card is not None else "text"
-    content = card if card is not None else {"text": text}
-    try:
-        response = httpx.post(
-            f"{_base_url()}/open-apis/im/v1/messages",
-            params={"receive_id_type": "chat_id"},
-            headers={"Authorization": f"Bearer {token}"},
-            json={
-                "receive_id": chat_id,
-                "msg_type": msg_type,
-                "content": json.dumps(content, ensure_ascii=False),
-            },
-            timeout=15,
-        )
-        payload = response.json()
-    except (httpx.HTTPError, ValueError) as exc:
-        return False, "", str(exc)
-    ok = int(payload.get("code") or 0) == 0
-    message_id = str((payload.get("data") or {}).get("message_id") or "")
-    return ok, message_id, None if ok else str(payload.get("msg") or "send failed")
 
 
-def _update_card(
-    row: sqlite3.Row, *, message_id: str, card: dict[str, Any],
-) -> tuple[bool, str | None]:
-    """Edit a card message the bot already sent (needs config.update_multi)."""
-    token = _tenant_token(row)
-    try:
-        response = httpx.patch(
-            f"{_base_url()}/open-apis/im/v1/messages/{message_id}",
-            headers={"Authorization": f"Bearer {token}"},
-            json={"content": json.dumps(card, ensure_ascii=False)},
-            timeout=15,
-        )
-        payload = response.json()
-    except (httpx.HTTPError, ValueError) as exc:
-        return False, str(exc)
-    ok = int(payload.get("code") or 0) == 0
-    return ok, None if ok else str(payload.get("msg") or "update failed")
 
 
 def _retry_delay(attempts: int) -> int:
@@ -567,322 +467,28 @@ def _retry_delay(attempts: int) -> int:
     return min(RETRY_MAX_SECONDS, int(delay))
 
 
-def _emit_channel_event(
-    conn: sqlite3.Connection,
-    row: sqlite3.Row,
-    kind: str,
-    *,
-    external_id: str = "",
-    error: str | None = None,
-) -> None:
-    """Record a terminal delivery outcome on the ticket thread (best effort)."""
-    thread_id = str(row["thread_id"] or "")
-    ticket_id = str(row["ticket_id"] or "")
-    if not thread_id or (kind == "channel.sent" and not ticket_id):
-        return
-    payload: dict[str, Any] = {"channel_id": str(row["channel_id"])}
-    if kind == "channel.sent":
-        payload.update({
-            "ticket_id": ticket_id,
-            "target": {"kind": "feishu", "id": str(row["channel_id"])},
-            "external_id": external_id,
-            "idem_key": str(row["message_id"]),
-        })
-    else:
-        payload.update({
-            "code": "delivery_failed",
-            "message": str(error or "send failed"),
-            "retryable": False,
-        })
-    try:
-        EventStore(conn).append(
-            thread_id, kind, payload, tenant_id=str(row["tenant_id"]),
-        )
-    except Exception as exc:  # noqa: BLE001 - events must not break delivery
-        tlog.log(
-            logger, 30, "channel.event_append_failed",
-            kind=kind, error=str(exc),
-        )
 
 
-def _fail_outbound(conn: sqlite3.Connection, row: sqlite3.Row, error: str) -> None:
-    """Dead-letter an outbound row that retrying cannot fix."""
-    conn.execute(
-        "UPDATE channel_messages SET status = 'failed', error_code = ?,"
-        " attempts = attempts + 1, next_retry_at = NULL WHERE id = ?",
-        (error, row["id"]),
-    )
-    conn.commit()
-    _emit_channel_event(conn, row, "channel.failed", error=error)
 
 
-def send_text(
-    conn: sqlite3.Connection,
-    *,
-    tenant_id: str,
-    channel_id: str,
-    chat_id: str,
-    text: str,
-    ticket_id: str | None = None,
-    thread_id: str | None = None,
-) -> dict[str, Any]:
-    row = _channel(conn, tenant_id, channel_id)
-    ok, message_id, error = _deliver(row, chat_id=chat_id, text=text)
-    _record_message(
-        conn, tenant_id=tenant_id, channel_id=channel_id,
-        direction="outbound",
-        external_id=message_id or "out_" + secrets.token_hex(8),
-        thread_id=thread_id, ticket_id=ticket_id, actor_id=None, actor_kind="bot",
-        payload={"chat_id": chat_id, "text": text},
-        status="sent" if ok else "failed",
-        error_code=error,
-    )
-    if not ok:
-        raise AppError("CHANNEL_SEND_FAILED", details={"reason": error or "send failed"})
-    return {"ok": True, "messageId": message_id}
 
 
-def enqueue_text(
-    conn: sqlite3.Connection,
-    *,
-    tenant_id: str,
-    channel_id: str,
-    chat_id: str,
-    text: str,
-    ticket_id: str | None = None,
-    thread_id: str | None = None,
-) -> str:
-    """Queue one outbound text; the channel worker delivers it later."""
-    message_id = "cm_" + secrets.token_hex(8)
-    conn.execute(
-        "INSERT INTO channel_messages"
-        " (message_id, tenant_id, channel_id, direction, external_id,"
-        "  thread_id, ticket_id, actor_id, actor_kind, payload_json, status,"
-        "  error_code, created_at)"
-        " VALUES (?, ?, ?, 'outbound', ?, ?, ?, NULL, 'bot', ?, 'queued', NULL, ?)",
-        (
-            message_id, tenant_id, channel_id, "out_" + secrets.token_hex(8),
-            thread_id, ticket_id,
-            json.dumps({"chat_id": chat_id, "text": text}, ensure_ascii=False),
-            _now(),
-        ),
-    )
-    conn.commit()
-    return message_id
 
 
-def enqueue_card(
-    conn: sqlite3.Connection,
-    *,
-    tenant_id: str,
-    channel_id: str,
-    chat_id: str,
-    card: dict[str, Any],
-    ticket_id: str | None = None,
-    thread_id: str | None = None,
-    kind: str = "card",
-    update_message_id: str = "",
-) -> str:
-    """Queue one interactive card; the channel worker delivers it later.
-
-    `kind` marks approval cards so a finished ticket can turn the card the
-    user just clicked into the result card instead of adding a second one.
-    When `update_message_id` is set the worker edits that message in place
-    and only falls back to a new message if Feishu refuses the update.
-    """
-    message_id = "cm_" + secrets.token_hex(8)
-    payload: dict[str, Any] = {"chat_id": chat_id, "card": card, "kind": kind}
-    if update_message_id:
-        payload["update_message_id"] = update_message_id
-    conn.execute(
-        "INSERT INTO channel_messages"
-        " (message_id, tenant_id, channel_id, direction, external_id,"
-        "  thread_id, ticket_id, actor_id, actor_kind, payload_json, status,"
-        "  error_code, created_at)"
-        " VALUES (?, ?, ?, 'outbound', ?, ?, ?, NULL, 'bot', ?, 'queued', NULL, ?)",
-        (
-            message_id, tenant_id, channel_id, "out_" + secrets.token_hex(8),
-            thread_id, ticket_id,
-            json.dumps(payload, ensure_ascii=False),
-            _now(),
-        ),
-    )
-    conn.commit()
-    return message_id
 
 
-def _db_file(conn: sqlite3.Connection) -> str | None:
-    row = conn.execute("PRAGMA database_list").fetchone()
-    path = str(row[2]) if row is not None and row[2] else ""
-    return path or None
 
 
-def _origin_inbound(
-    conn: sqlite3.Connection, ticket_id: str,
-) -> sqlite3.Row | None:
-    return cast(sqlite3.Row | None, conn.execute(
-        """
-        SELECT tenant_id, channel_id, thread_id, payload_json
-        FROM channel_messages
-        WHERE direction = 'inbound' AND ticket_id = ?
-        ORDER BY id DESC LIMIT 1
-        """,
-        (ticket_id,),
-    ).fetchone())
 
 
-def _chat_id_of(payload_json: object) -> str:
-    try:
-        payload = json.loads(str(payload_json or "{}"))
-        return str(
-            ((payload.get("event") or {}).get("message") or {}).get("chat_id") or ""
-        )
-    except ValueError:
-        return ""
 
 
-def _approval_parts(payload: dict[str, Any]) -> tuple[str, str, str]:
-    """(tool label, tool key, args preview) from an approval attention payload."""
-    actions = payload.get("actions")
-    first = (
-        actions[0]
-        if isinstance(actions, list) and actions and isinstance(actions[0], dict)
-        else {}
-    )
-    label = str(
-        payload.get("tool_label") or payload.get("tool")
-        or first.get("tool_label") or first.get("tool") or "工具操作"
-    )
-    tool_key = str(first.get("tool") or payload.get("tool") or "")
-    preview = str(first.get("args_preview") or "")
-    return label, tool_key, preview
 
 
-def enqueue_approval_request(
-    conn: sqlite3.Connection, *, ticket_id: str,
-) -> str | None:
-    """Tell the origin chat that a tool call is waiting for /approve."""
-    inbound = _origin_inbound(conn, ticket_id)
-    if inbound is None:
-        return None
-    chat_id = _chat_id_of(inbound["payload_json"])
-    if not chat_id:
-        return None
-    pending = conn.execute(
-        "SELECT attention_id, payload_json FROM attentions"
-        " WHERE tenant_id = ? AND ticket_id = ? AND status = 'pending'"
-        " AND source_type = 'approval' ORDER BY id DESC LIMIT 1",
-        (inbound["tenant_id"], ticket_id),
-    ).fetchone()
-    if pending is None:
-        return None
-    try:
-        payload = json.loads(str(pending["payload_json"] or "{}"))
-    except ValueError:
-        payload = {}
-    label, tool_key, preview = _approval_parts(payload)
-    title_row = conn.execute(
-        "SELECT title FROM tickets WHERE ticket_id = ?", (ticket_id,),
-    ).fetchone()
-    card = cardkit.approval_card(
-        ticket_title=str(title_row[0] if title_row is not None else "任务"),
-        tool_label=label,
-        tool_key=tool_key,
-        args_preview=preview,
-        attention_id=str(pending["attention_id"]),
-        ticket_id=ticket_id,
-    )
-    return enqueue_card(
-        conn, tenant_id=str(inbound["tenant_id"]),
-        channel_id=str(inbound["channel_id"]), chat_id=chat_id,
-        card=card, ticket_id=ticket_id,
-        thread_id=inbound["thread_id"], kind="approval",
-    )
 
 
-def _ticket_url(ticket_id: str) -> str:
-    """Absolute PolyOpus task link for cards (empty when not configured)."""
-    if not ticket_id:
-        return ""
-    try:
-        from polyopus.config import load_settings
-
-        base = str(load_settings().public_base_url or "").rstrip("/")
-    except Exception:  # noqa: BLE001 - a broken link must not drop the card
-        return ""
-    return f"{base}/tasks?ticketId={ticket_id}" if base else ""
 
 
-def enqueue_ticket_reply(
-    conn: sqlite3.Connection,
-    *,
-    ticket_id: str,
-    state: str,
-    summary: str = "",
-) -> str | None:
-    """Send the ticket's latest assistant answer back to the origin chat."""
-    inbound = _origin_inbound(conn, ticket_id)
-    if inbound is None:
-        return None
-    chat_id = _chat_id_of(inbound["payload_json"])
-    if not chat_id:
-        return None
-    thread_id = inbound["thread_id"]
-    answer = ""
-    if state == "ready" and thread_id:
-        answer_row = conn.execute(
-            "SELECT content FROM messages WHERE thread_id = ? AND role = 'assistant'"
-            " AND content <> '' ORDER BY seq DESC LIMIT 1",
-            (thread_id,),
-        ).fetchone()
-        if answer_row is not None:
-            answer = str(answer_row[0] or "").strip()
-    # Only a completed run deserves the model's full answer; terminal cards
-    # (expired/denied/blocked/failed) use the short report summary instead of
-    # dumping the follow-up assistant message into the chat.
-    body = answer or summary
-    title_row = conn.execute(
-        "SELECT title FROM tickets WHERE ticket_id = ?", (ticket_id,),
-    ).fetchone()
-    card = cardkit.result_card(
-        state=state, summary=body,
-        ticket_title=str(title_row[0] if title_row is not None else ""),
-        ticket_id=ticket_id,
-        ticket_url=_ticket_url(ticket_id),
-    )
-    # One task, one card: whatever the user just clicked becomes the result.
-    approval = conn.execute(
-        "SELECT id, message_id, external_id, status FROM channel_messages"
-        " WHERE direction = 'outbound' AND ticket_id = ?"
-        " AND status IN ('queued', 'sent')"
-        " AND json_extract(payload_json, '$.kind') = 'approval'"
-        " ORDER BY id DESC LIMIT 1",
-        (ticket_id,),
-    ).fetchone()
-    if approval is not None and str(approval["status"]) == "queued":
-        conn.execute(
-            "UPDATE channel_messages SET payload_json = ? WHERE id = ?",
-            (
-                json.dumps(
-                    {"chat_id": chat_id, "card": card, "kind": "result"},
-                    ensure_ascii=False,
-                ),
-                approval["id"],
-            ),
-        )
-        conn.commit()
-        return str(approval["message_id"])
-    update_message_id = (
-        str(approval["external_id"] or "").strip()
-        if approval is not None else ""
-    )
-    return enqueue_card(
-        conn, tenant_id=str(inbound["tenant_id"]),
-        channel_id=str(inbound["channel_id"]), chat_id=chat_id,
-        card=card, ticket_id=ticket_id,
-        thread_id=thread_id, kind="result",
-        update_message_id=update_message_id,
-    )
 
 
 def deliver_queued(conn: sqlite3.Connection, *, limit: int = 10) -> int:
@@ -1019,40 +625,6 @@ def deliver_queued(conn: sqlite3.Connection, *, limit: int = 10) -> int:
     return delivered
 
 
-def _record_message(
-    conn: sqlite3.Connection,
-    *,
-    tenant_id: str,
-    channel_id: str,
-    direction: str,
-    external_id: str,
-    thread_id: str | None,
-    ticket_id: str | None,
-    actor_id: str | None,
-    actor_kind: str | None,
-    payload: dict[str, Any],
-    status: str,
-    error_code: str | None = None,
-) -> bool:
-    try:
-        conn.execute(
-            "INSERT INTO channel_messages"
-            " (message_id, tenant_id, channel_id, direction, external_id,"
-            "  thread_id, ticket_id, actor_id, actor_kind, payload_json, status,"
-            "  error_code, created_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (
-                "cm_" + secrets.token_hex(8), tenant_id, channel_id, direction,
-                external_id, thread_id, ticket_id, actor_id, actor_kind,
-                json.dumps(payload, ensure_ascii=False)[:20000], status,
-                error_code, _now(),
-            ),
-        )
-        conn.commit()
-        return True
-    except sqlite3.IntegrityError:
-        conn.rollback()
-        return False
 
 
 def _source_of(

@@ -1724,9 +1724,36 @@ def _finish(
         tickets.wake_thread_ticket(conn, store, thread_id, turn_id)
 
 
+async def _domain_run_turn(
+    conn: sqlite3.Connection,
+    store: EventStore,
+    turn_id: str,
+    *,
+    owner: str,
+    config: EngineConfig | None = None,
+) -> str:
+    # Look up the module global at call time so tests patching engine.run_turn
+    # (and future instrumentation) see the wrapper.
+    return await run_turn(conn, store, turn_id, owner=owner, config=config)
+
+
+def _domain_resume_after_approval(
+    conn: sqlite3.Connection,
+    store: EventStore,
+    turn_id: str,
+    *,
+    owner: str,
+    decision: str,
+    config: EngineConfig | None = None,
+) -> str:
+    return resume_after_approval(
+        conn, store, turn_id, owner=owner, decision=decision, config=config,
+    )
+
+
 _domain_runtime.register_engine_hooks(
-    run_turn=run_turn,
-    resume_after_approval=resume_after_approval,
+    run_turn=_domain_run_turn,
+    resume_after_approval=_domain_resume_after_approval,
     config_factory=lambda workspace: EngineConfig(
         workspace=workspace, workspace_scoped=True,
     ),
