@@ -22,6 +22,7 @@ sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "generated/py"))
 
 OUT = ROOT / "schemas" / "api" / "implemented.json"
+RUNTIME_OPENAPI = ROOT / "schemas" / "api" / "runtime_openapi.json"
 
 
 def implemented_ops() -> list[dict[str, str]]:
@@ -39,7 +40,7 @@ def implemented_ops() -> list[dict[str, str]]:
     ops: set[tuple[str, str]] = set()
 
     def add(method: str, path: str) -> None:
-        if not (path.startswith("/api/") or path == "/healthz"):
+        if not (path.startswith("/api/") or path in ("/healthz", "/readyz")):
             return  # static/SPA fallback are not API ops
         if method in ("HEAD", "OPTIONS"):
             return
@@ -65,6 +66,13 @@ def implemented_ops() -> list[dict[str, str]]:
     return [{"method": m, "path": p} for m, p in sorted(ops)]
 
 
+def runtime_openapi() -> dict[str, object]:
+    """The FastAPI-native OpenAPI document for the currently registered app."""
+    from polyopus.api.app import create_app
+
+    return create_app().openapi()
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="export implemented API ops")
     parser.add_argument("--check", action="store_true",
@@ -73,19 +81,30 @@ def main(argv: list[str] | None = None) -> int:
 
     ops = implemented_ops()
     payload = {"count": len(ops), "ops": ops}
+    openapi = runtime_openapi()
+    openapi_text = json.dumps(openapi, indent=2, ensure_ascii=False, sort_keys=True) + chr(10)
 
     if args.check:
         current = json.loads(OUT.read_text(encoding="utf-8")) if OUT.exists() else None
         if current != payload:
             print("implemented.json out of sync; run: python tools/export_implemented.py")
             return 1
-        print(f"implemented.json in sync ({len(ops)} ops)")
+        current_openapi = (
+            RUNTIME_OPENAPI.read_text(encoding="utf-8")
+            if RUNTIME_OPENAPI.exists() else None
+        )
+        if current_openapi != openapi_text:
+            print("runtime_openapi.json out of sync; run: python tools/export_implemented.py")
+            return 1
+        print(f"implemented.json in sync ({len(ops)} ops); runtime_openapi.json in sync")
         return 0
 
     OUT.parent.mkdir(parents=True, exist_ok=True)
-    OUT.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n",
+    OUT.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + chr(10),
                    encoding="utf-8")
+    RUNTIME_OPENAPI.write_text(openapi_text, encoding="utf-8", newline=chr(10))
     print(f"wrote {len(ops)} ops -> {OUT.relative_to(ROOT)}")
+    print(f"wrote runtime OpenAPI -> {RUNTIME_OPENAPI.relative_to(ROOT)}")
     return 0
 
 

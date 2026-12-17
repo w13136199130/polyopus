@@ -1,5 +1,5 @@
 {
-  "count": 327,
+  "count": 328,
   "ops": [
     {
       "method": "DELETE",
@@ -608,6 +608,10 @@
     {
       "method": "GET",
       "path": "/healthz"
+    },
+    {
+      "method": "GET",
+      "path": "/readyz"
     },
     {
       "method": "PATCH",

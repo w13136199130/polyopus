@@ -271,7 +271,7 @@ def _norm_endpoint_path(path: str) -> str:
 
 
 def check_implementation_alignment() -> list[str]:
-    """Every OpenAPI operation must be implemented or explicitly planned."""
+    """OpenAPI and implemented endpoints must match in both directions."""
     errors: list[str] = []
     openapi = load(SCHEMAS / "api" / "openapi.json")
     implemented_path = SCHEMAS / "api" / "implemented.json"
@@ -318,6 +318,34 @@ def check_implementation_alignment() -> list[str]:
         if (method, path) not in implemented and (method, path) not in planned:
             errors.append(
                 f"OpenAPI operation is neither implemented nor planned: {method} {path}"
+            )
+    # Reverse direction (P1-06): every implemented endpoint must exist in the
+    # runtime OpenAPI document exported from the live FastAPI app. Without
+    # this, a route hidden via include_in_schema=False or a stale route table
+    # could drift away from the published OpenAPI document.
+    runtime_path = SCHEMAS / "api" / "runtime_openapi.json"
+    if not runtime_path.exists():
+        errors.append(
+            "schemas/api/runtime_openapi.json missing; "
+            "run tools/export_implemented.py"
+        )
+        return errors
+    runtime_doc = load(runtime_path)
+    runtime_ops = {
+        (method.upper(), _norm_endpoint_path(path))
+        for path, methods in runtime_doc.get("paths", {}).items()
+        for method in methods
+        if method.upper() in {"GET", "POST", "PUT", "PATCH", "DELETE"}
+    }
+    for method, path in sorted(implemented):
+        if (method, path) not in runtime_ops:
+            errors.append(
+                f"implemented operation missing from runtime OpenAPI: {method} {path}"
+            )
+    for method, path in sorted(runtime_ops):
+        if (method, path) not in implemented:
+            errors.append(
+                f"runtime OpenAPI operation not in implemented.json: {method} {path}"
             )
     return errors
 
