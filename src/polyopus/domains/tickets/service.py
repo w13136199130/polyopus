@@ -70,7 +70,8 @@ def _tenant_of_ticket(conn: sqlite3.Connection, ticket_id: str) -> str:
 
 
 def link_thread(
-    conn: sqlite3.Connection, ticket_id: str, thread_id: str
+    conn: sqlite3.Connection, ticket_id: str, thread_id: str,
+    *, commit: bool = True,
 ) -> None:
     tenant = _tenant_of_ticket(conn, ticket_id)
     conn.execute(
@@ -82,7 +83,8 @@ def link_thread(
         ("tl_" + secrets.token_hex(8), tenant, ticket_id,
          json.dumps({"thread_id": thread_id}), _now()),
     )
-    conn.commit()
+    if commit:
+        conn.commit()
 
 
 def thread_of_ticket(conn: sqlite3.Connection, ticket_id: str) -> str:

@@ -48,13 +48,21 @@ class EventStore:
         turn_id: str | None = None,
         run_id: str | None = None,
         trace_id: str | None = None,
+        commit: bool = True,
     ) -> Event:
         if not type_:
             raise ValueError("event type must not be empty")
         body = json.dumps(payload or {}, ensure_ascii=False, separators=(",", ":"))
         ts = int(self._clock())
 
-        self._conn.execute("BEGIN IMMEDIATE")
+        started = False
+        if commit:
+            if self._conn.in_transaction:
+                raise sqlite3.OperationalError(
+                    "cannot append with commit=True inside an open transaction"
+                )
+            self._conn.execute("BEGIN IMMEDIATE")
+            started = True
         try:
             seq = self.last_seq(thread_id) + 1
             self._conn.execute(
@@ -65,9 +73,11 @@ class EventStore:
                 """,
                 (tenant_id, thread_id, seq, turn_id, run_id, type_, body, ts, trace_id),
             )
-            self._conn.execute("COMMIT")
+            if started:
+                self._conn.execute("COMMIT")
         except sqlite3.Error:
-            self._conn.execute("ROLLBACK")
+            if started:
+                self._conn.execute("ROLLBACK")
             raise
 
         return Event(

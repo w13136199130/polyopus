@@ -184,6 +184,7 @@ def set_state(
     thread_key: str,
     agent_id: str,
     route_id: str = "",
+    commit: bool = True,
 ) -> None:
     conn.execute(
         "INSERT INTO channel_route_state (tenant_id, channel_id, thread_key,"
@@ -193,7 +194,8 @@ def set_state(
         " updated_at = excluded.updated_at",
         (tenant_id, channel_id, thread_key, agent_id, route_id, _now()),
     )
-    conn.commit()
+    if commit:
+        conn.commit()
 
 
 def clear_state(

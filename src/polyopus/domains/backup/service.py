@@ -287,7 +287,33 @@ def restore_backup(
             conn.execute("PRAGMA wal_checkpoint(FULL)")
         except sqlite3.Error:
             pass
+        # P0-08: keep a safety copy of the live DB and verify integrity after
+        # the restore; put the safety copy back on failure instead of leaving
+        # a half-restored database.
+        safety_path = root / f"pre_restore_{_now()}.sqlite"
+        safety = sqlite3.connect(str(safety_path))
+        try:
+            conn.backup(safety)
+        finally:
+            safety.close()
         source.backup(conn)
+        try:
+            integrity = str(
+                conn.execute("PRAGMA integrity_check").fetchone()[0]
+            ).lower()
+            if integrity != "ok":
+                raise AppError(
+                    "VALIDATION_FAILED",
+                    details={"reason": "restore_integrity_failed",
+                             "integrity": integrity[:200]},
+                )
+        except Exception:
+            undo = sqlite3.connect(str(safety_path))
+            try:
+                undo.backup(conn)
+            finally:
+                undo.close()
+            raise
         conn.execute("PRAGMA foreign_keys=ON")
         if workspace_dir and manifest.get("includes", {}).get("workspace"):
             archive = root / "workspace.tar.gz"

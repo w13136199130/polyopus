@@ -167,6 +167,7 @@ def create_thread(
     branch_of: str | None = None,
     agent_version_id: str | None = None,
     viewer_id: str | None = None,
+    commit: bool = True,
 ) -> Thread:
     """The only thread factory (CAP-06).
 
@@ -227,7 +228,8 @@ def create_thread(
             branch_of, json.dumps(initial_settings, ensure_ascii=False), now, now,
         ),
     )
-    conn.commit()
+    if commit:
+        conn.commit()
     return get_thread(conn, tenant_id=tenant_id, owner_id=owner_id, thread_id=thread_id)
 
 

@@ -95,6 +95,38 @@ def _notify(
     )
 
 
+def _reconcile_missing_replies(conn: sqlite3.Connection, *, limit: int = 50) -> int:
+    """P0-08 safety net: enqueue replies for terminal reports whose outbox row
+    was lost in a crash between report commit and enqueue. The deterministic
+    event_id makes this idempotent."""
+    rows = conn.execute(
+        """
+        SELECT r.ticket_id, r.report_id, r.state, r.summary
+          FROM reports r JOIN tickets t ON t.ticket_id = r.ticket_id
+         WHERE r.state IN ('ready', 'blocked', 'failed')
+           AND t.source_id IS NOT NULL
+           AND NOT EXISTS (
+             SELECT 1 FROM outbox o
+              WHERE o.event_id = 'reply:' || r.ticket_id || ':' || r.report_id
+           )
+         ORDER BY r.id LIMIT ?
+        """,
+        (max(1, limit),),
+    ).fetchall()
+    enqueued = 0
+    for row in rows:
+        try:
+            outbound.on_report(
+                conn, str(row["ticket_id"]), str(row["report_id"]),
+                str(row["state"]), str(row["summary"] or ""),
+            )
+            enqueued += 1
+        except Exception as exc:  # noqa: BLE001 - reconcile must not break loop
+            tlog.log(logger, 30, "outbox.reconcile_failed",
+                     ticket_id=str(row["ticket_id"]), error=str(exc))
+    return enqueued
+
+
 def dispatch_once(
     conn: sqlite3.Connection,
     transport: ReplyTransport | None = None,
@@ -104,6 +136,7 @@ def dispatch_once(
     """Lease and deliver one batch. Returns {"sent","retried","dead"} counts."""
     box = Outbox(conn)
     store = store or EventStore(conn)
+    _reconcile_missing_replies(conn)
     stats = {"sent": 0, "retried": 0, "dead": 0}
     for item in box.lease_batch(lease_seconds=LEASE_SECONDS, limits=TOPIC_LIMITS):
         if str(item.payload.get("kind")) != "reply":

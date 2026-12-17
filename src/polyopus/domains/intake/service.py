@@ -387,7 +387,7 @@ def _warn_invalid_binding(
         )
 
 
-def open_ticket(
+def _open_ticket_impl(
     conn: sqlite3.Connection,
     store: EventStore,
     source: sqlite3.Row,
@@ -430,7 +430,7 @@ def open_ticket(
 
     thread = conversations.create_thread(
         conn, tenant_id=tenant, owner_id="system",
-        title=title, agent_id=channel_agent or None,
+        title=title, agent_id=channel_agent or None, commit=False,
     )
     thread_id = thread.thread_id
     if routed_agent and channel_id:
@@ -439,7 +439,7 @@ def open_ticket(
         channel_routing.set_state(
             conn, tenant_id=tenant, channel_id=channel_id,
             thread_key=str(trigger["thread_key"]), agent_id=routed_agent,
-            route_id=str(routing.get("routeId") or ""),
+            route_id=str(routing.get("routeId") or ""), commit=False,
         )
     max_tokens = source_cfg.get("max_total_tokens")
     budget: dict[str, int] = {}
@@ -453,7 +453,9 @@ def open_ticket(
     # touch this mandate — it keeps executing its snapshot.
     from polyopus.domains.policy import service as policy
 
-    policy_version = policy.active_version_or_bootstrap(conn, tenant)
+    policy_version = policy.active_version_or_bootstrap(
+        conn, tenant, commit=False,
+    )
     actor_id = str(trigger["actor_id"])
     actor_kind = str(trigger["actor_kind"] or "")
     owner_id = None
@@ -507,13 +509,12 @@ def open_ticket(
         "UPDATE triggers SET disposition = 'accepted' WHERE trigger_id = ?",
         (trigger_id,),
     )
-    conn.commit()
 
     from polyopus.domains.tickets import service as tickets
-    tickets.link_thread(conn, ticket_id, thread_id)
+    tickets.link_thread(conn, ticket_id, thread_id, commit=False)
     subscribe_ticket(conn, store, tenant_id=tenant, thread_id=thread_id,
                      ticket_id=ticket_id,
-                     event_thread_key=str(trigger["thread_key"]))
+                     event_thread_key=str(trigger["thread_key"]), commit=False)
 
     store.append(
         thread_id,
@@ -534,8 +535,44 @@ def open_ticket(
             "event_thread_id": thread_id,
         },
         tenant_id=tenant,
+        commit=False,
     )
     return ticket_id
+
+
+def open_ticket(
+    conn: sqlite3.Connection,
+    store: EventStore,
+    source: sqlite3.Row,
+    trigger_id: str,
+    *,
+    strength: str = "explicit",
+    matched_rules: list[str] | None = None,
+    scope: list[str] | None = None,
+) -> str:
+    """Open ticket + mandate + thread + events atomically (P0-08).
+
+    Nested service calls run with commit=False so a crash/exception cannot
+    leave a queued ticket without its execution thread or vice versa.
+    """
+    started = not conn.in_transaction
+    if started:
+        conn.execute("BEGIN IMMEDIATE")
+    try:
+        ticket_id = _open_ticket_impl(
+            conn, store, source, trigger_id,
+            strength=strength, matched_rules=matched_rules, scope=scope,
+        )
+        if started:
+            conn.commit()
+        return ticket_id
+    except Exception:
+        if started:
+            try:
+                conn.execute("ROLLBACK")
+            except sqlite3.Error:
+                pass
+        raise
 
 
 def filter_trigger(
@@ -597,6 +634,7 @@ def subscribe_ticket(
     ticket_id: str,
     event_thread_key: str,
     tenant_id: str = TENANT,
+    commit: bool = True,
 ) -> None:
     """An open ticket owns its event thread: later triggers on the thread
     fan out to it instead of opening new tickets."""
@@ -610,7 +648,8 @@ def subscribe_ticket(
         """,
         (tenant_id, subscription_id, ticket_id, event_thread_key, int(time.time())),
     )
-    conn.commit()
+    if commit:
+        conn.commit()
     if cur.rowcount:
         store.append(
             thread_id,
@@ -621,6 +660,7 @@ def subscribe_ticket(
                 "event_thread_id": event_thread_key,
             },
             tenant_id=tenant_id,
+            commit=commit,
         )
 
 

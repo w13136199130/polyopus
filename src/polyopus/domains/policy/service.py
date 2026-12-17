@@ -106,7 +106,7 @@ def resolve_rules(
 
 def publish(
     conn: sqlite3.Connection, rules: Sequence[Rule], by: str,
-    tenant_id: str = TENANT,
+    tenant_id: str = TENANT, *, commit: bool = True,
 ) -> dict[str, Any]:
     """Snapshot `rules` as the next version and make it the single active
     bundle. In-flight mandates keep their pinned snapshots (only future
@@ -139,10 +139,14 @@ def publish(
                  by, now, now),
             )
             _sync_rule_rows(conn, bundle_id, version, rules, tenant_id)
-            conn.commit()
+            if commit:
+                conn.commit()
             return {"version": version, "bundleId": bundle_id, "rules": len(rules)}
         except sqlite3.IntegrityError:
-            conn.rollback()
+            if commit:
+                conn.rollback()
+            elif attempt == 4:
+                raise
             if attempt == 4:
                 raise
             time.sleep(0.01 * (attempt + 1))
@@ -209,7 +213,7 @@ def _sync_rule_rows(
 
 
 def active_version_or_bootstrap(
-    conn: sqlite3.Connection, tenant_id: str = TENANT
+    conn: sqlite3.Connection, tenant_id: str = TENANT, *, commit: bool = True,
 ) -> int:
     """open_ticket's entry point: the first ticket publishes the built-in
     defaults as v1 so every mandate pins a real, snapshot-backed version."""
@@ -217,7 +221,7 @@ def active_version_or_bootstrap(
     if version is not None:
         return version
     return int(publish(conn, default_rules(), by="system:bootstrap",
-                       tenant_id=tenant_id)["version"])
+                       tenant_id=tenant_id, commit=commit)["version"])
 
 
 # ---- dry-run ---------------------------------------------------------------------
