@@ -317,7 +317,7 @@ def replay_events(
     db_path = request.app.state.settings.resolved_db_path()
     stream_conn: Connection | None = None
 
-    def _read_batch(cursor_value: int) -> list[dict[str, object]]:
+    def _read_batch(cursor_value: int) -> list[dict[str, Any]]:
         if stream_conn is None:
             return []
         rows = stream_conn.execute(
@@ -352,7 +352,7 @@ def replay_events(
                 batch = await asyncio.to_thread(_read_batch, cursor)
                 wrote = False
                 for item in batch:
-                    cursor = int(item["seq"])
+                    cursor = int(str(item["seq"]))
                     wrote = True
                     data = json.dumps(item, ensure_ascii=False)
                     yield f"id: {cursor}\ndata: {data}\n\n"
