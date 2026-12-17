@@ -1,127 +1,117 @@
-"""M0-19: real crash — kill the worker process, then recover from events."""
+"""P0-01: real crash mid-stream, startup recovery resumes from checkpoint."""
 
 from __future__ import annotations
 
+import os
 import sqlite3
 import subprocess
 import sys
 import time
 from pathlib import Path
 
+from polyopus.domains.conversations import service as conversations
 from polyopus.platform.db import migrator as m
 from polyopus.platform.events.store import EventStore
-from polyopus.workers.recovery import recover_and_resume
+from polyopus.workers import worker_loop
+from polyopus.workers.recovery import recover_expired
 
 ROOT = Path(__file__).resolve().parents[2]
 MIGRATIONS = ROOT / "migrations"
-STEPS = 12
+
+SLOW_WORKER = r"""
+import asyncio, sys
+from pathlib import Path
+from polyopus.platform.db.migrator import connect
+from polyopus.platform.events.store import EventStore
+from polyopus.workers import engine
+from polyopus.kernel.models import gateway as gt
+
+class Slow:
+    def capabilities(self, model):
+        return gt.ModelCaps()
+    async def stream(self, req):
+        for i in range(300):
+            yield gt.TextDelta(text=f"片段{i} ")
+            await asyncio.sleep(0.05)
+        yield gt.FinishDelta(reason="stop")
+
+conn = connect(Path(sys.argv[1]))
+asyncio.run(engine.run_turn(
+    conn, EventStore(conn), sys.argv[2], owner="kill9", model=Slow()
+))
+"""
 
 
-def _step_count(db: Path) -> int:
-    conn = sqlite3.connect(str(db), timeout=5)
-    try:
-        return int(conn.execute("SELECT count(*) FROM steps").fetchone()[0])
-    finally:
-        conn.close()
-
-
-def _event_count(db: Path) -> int:
-    for _ in range(20):
-        try:
-            conn = sqlite3.connect(str(db), timeout=5)
-            try:
-                return int(conn.execute("SELECT count(*) FROM events").fetchone()[0])
-            finally:
-                conn.close()
-        except sqlite3.OperationalError:
-            time.sleep(0.05)
-    raise RuntimeError("database stayed locked")
-
-
-def _wait_lease_expired(db: Path, timeout: float = 15.0) -> None:
-    from polyopus.platform.queue import lease
-
+def _wait_for_delta(db: Path, timeout: float = 15.0) -> None:
     deadline = time.time() + timeout
     while time.time() < deadline:
         conn = sqlite3.connect(str(db), timeout=5)
         try:
-            if lease.expired(conn):
+            row = conn.execute(
+                "SELECT count(*) FROM events WHERE type = 'message.delta'"
+            ).fetchone()
+            if row is not None and row[0] >= 1:
                 return
+        except sqlite3.OperationalError:
+            pass
         finally:
             conn.close()
-        time.sleep(0.1)
-    raise AssertionError("lease did not expire in time")
+        time.sleep(0.05)
+    raise AssertionError("slow worker never emitted a delta")
 
 
-def test_kill9_then_recover(tmp_path: Path) -> None:
+def test_kill9_mid_stream_then_recover_real_engine(tmp_path: Path) -> None:
     db = tmp_path / "kill9.db"
     conn = m.connect(db)
     m.apply(conn, m.discover(MIGRATIONS))
+    thread = conversations.create_thread(
+        conn, tenant_id="default", owner_id="u", title="kill9"
+    )
+    turn_id, _ = conversations.post_turn(
+        conn, EventStore(conn), tenant_id="default", owner_id="u",
+        thread_id=thread.thread_id, content="介绍一下这个系统",
+    )
     conn.close()
 
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(ROOT / "src")
     proc = subprocess.Popen(
-        [
-            sys.executable,
-            "-m",
-            "polyopus.workers.turn_worker",
-            "--db",
-            str(db),
-            "--thread",
-            "t1",
-            "--turn",
-            "tu1",
-            "--steps",
-            str(STEPS),
-            "--delay",
-            "0.3",
-            "--lease",
-            "2",
-        ],
-        cwd=ROOT,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+        [sys.executable, "-c", SLOW_WORKER, str(db), turn_id],
+        cwd=ROOT, env=env,
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
     )
-
     try:
-        deadline = time.time() + 20
-        while time.time() < deadline and _step_count(db) < 2:
-            time.sleep(0.05)
-        assert _step_count(db) >= 2, "worker made no progress"
-        status = sqlite3.connect(str(db)).execute(
-            "SELECT status FROM turns WHERE turn_id='tu1'"
-        ).fetchone()
-        assert status is None or status[0] != "completed", "worker finished before the kill"
+        _wait_for_delta(db)
     finally:
         proc.kill()
         proc.wait(timeout=10)
 
-    _wait_lease_expired(db)
-
     conn = m.connect(db)
     try:
-        recovered = recover_and_resume(conn, EventStore(conn), owner="recovery", delay=0)
-        assert len(recovered) == 1
-
-        steps = [
-            int(r[0])
-            for r in conn.execute(
-                "SELECT idx FROM steps WHERE run_id IN "
-                "(SELECT run_id FROM runs WHERE turn_id='tu1') ORDER BY idx"
-            )
-        ]
-        assert steps == list(range(STEPS))
-        store = EventStore(conn)
-
-        types = [e.type for e in store.read("t1")]
-        assert types.count("turn.finished") == 1
-        assert types[-1] == "turn.finished"
-
-        assert conn.execute("SELECT status FROM turns WHERE turn_id='tu1'").fetchone()[0] == (
-            "completed"
+        recovered = recover_expired(
+            conn, EventStore(conn), owner="recovery", now=int(time.time()) + 120
         )
+        assert [item.turn_id for item in recovered] == [turn_id]
+        assert worker_loop.process_one(conn, turn_id) == "completed"
+        assert conn.execute(
+            "SELECT status FROM turns WHERE turn_id = ?", (turn_id,)
+        ).fetchone()[0] == "completed"
         attempts = [
-            r[0] for r in conn.execute("SELECT attempt FROM runs ORDER BY attempt").fetchall()
+            int(r[0]) for r in conn.execute(
+                "SELECT attempt FROM runs WHERE turn_id = ? ORDER BY attempt",
+                (turn_id,),
+            ).fetchall()
         ]
         assert attempts == [1, 2]
+        types = [e.type for e in EventStore(conn).read(thread.thread_id)]
+        assert types.count("turn.resumed") == 1
+        assert types.count("turn.finished") == 1
+        assert types[-1] == "turn.finished"
+        completed = conn.execute(
+            "SELECT count(*) FROM messages WHERE thread_id = ?"
+            " AND role = 'assistant' AND status = 'completed'",
+            (thread.thread_id,),
+        ).fetchone()[0]
+        assert completed == 1
     finally:
         conn.close()

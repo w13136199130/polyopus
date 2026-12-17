@@ -91,6 +91,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         with suppress(OSError):
             agent_workspace.ensure_layout(effective.workspace_dir)
             agent_workspace.migrate_layout(effective.workspace_dir)
+        # P0-01: recover expired run leases before any embedded worker claims
+        # new work. A missing/legacy schema is tolerated here; the CLI migrate
+        # step owns schema creation.
+        try:
+            from polyopus.platform.db.migrator import connect
+            from polyopus.platform.events.store import EventStore
+            from polyopus.workers.recovery import recover_expired
+
+            startup_conn = connect(effective.resolved_db_path())
+            try:
+                recover_expired(
+                    startup_conn, EventStore(startup_conn), owner="startup"
+                )
+            finally:
+                startup_conn.close()
+        except Exception as exc:  # noqa: BLE001 - startup keeps serving
+            tlog.log(logger, 20, "startup_recovery_skipped", error=str(exc))
         stops: list[threading.Event] = []
         if effective.embedded_worker:
             from polyopus.workers.backup_loop import start_embedded as start_backups

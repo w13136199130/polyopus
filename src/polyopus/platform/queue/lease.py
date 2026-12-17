@@ -1,9 +1,24 @@
-"""Minimal DB lease for runs (M0-17)."""
+"""Minimal DB lease for runs (M0-17) using database-clock time."""
 
 from __future__ import annotations
 
 import sqlite3
 import time
+
+
+def _now(conn: sqlite3.Connection, now: int | None = None) -> int:
+    """Return Unix seconds from the database clock unless a test overrides it.
+
+    Using the database clock keeps leases comparable when an API process and a
+    worker process have slightly different wall clocks (Octop uses the same
+    approach for its channel/cron leases).
+    """
+    if now is not None:
+        return int(now)
+    row = conn.execute("SELECT CAST(strftime('%s','now') AS INTEGER)").fetchone()
+    if row is not None and row[0] is not None:
+        return int(row[0])
+    return int(time.time())
 
 
 def claim(
@@ -13,7 +28,7 @@ def claim(
     ttl: int = 60,
     now: int | None = None,
 ) -> bool:
-    ts = now or int(time.time())
+    ts = _now(conn, now)
     cur = conn.execute(
         """
         UPDATE runs
@@ -35,7 +50,7 @@ def heartbeat(
     ttl: int = 60,
     now: int | None = None,
 ) -> bool:
-    ts = now or int(time.time())
+    ts = _now(conn, now)
     cur = conn.execute(
         """
         UPDATE runs
@@ -60,7 +75,7 @@ def release(conn: sqlite3.Connection, run_id: str, owner: str) -> None:
 def expired(
     conn: sqlite3.Connection, now: int | None = None
 ) -> list[sqlite3.Row]:
-    ts = now or int(time.time())
+    ts = _now(conn, now)
     rows = conn.execute(
         """
         SELECT * FROM runs

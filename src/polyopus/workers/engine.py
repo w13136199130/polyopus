@@ -255,6 +255,335 @@ def _message_blocks(state: _StreamState) -> list[dict[str, object]]:
     return blocks
 
 
+# ---- step checkpoint (P0-01) -------------------------------------------------
+
+CHECKPOINT_KIND = "checkpoint"
+CHECKPOINT_IDX_BASE = 100_000
+LEASE_TTL_SECONDS = 60
+HEARTBEAT_INTERVAL_SECONDS = 15.0
+
+
+def _serialize_messages(messages: list[gateway_types.ChatMessage]) -> list[dict[str, object]]:
+    out: list[dict[str, object]] = []
+    for message in messages:
+        out.append({
+            "role": message.role,
+            "content": message.content,
+            "tool_calls": [
+                {
+                    "id": call.id,
+                    "name": call.name,
+                    "arguments_json": call.arguments_json,
+                }
+                for call in message.tool_calls
+            ],
+            "tool_call_id": message.tool_call_id,
+            "reasoning_content": message.reasoning_content,
+        })
+    return out
+
+
+def _deserialize_messages(raw: object) -> list[gateway_types.ChatMessage]:
+    out: list[gateway_types.ChatMessage] = []
+    if not isinstance(raw, list):
+        return out
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        tool_calls = tuple(
+            gateway_types.ToolCallMessagePart(
+                id=str(call.get("id") or ""),
+                name=str(call.get("name") or ""),
+                arguments_json=str(call.get("arguments_json") or "{}"),
+            )
+            for call in item.get("tool_calls") or []
+            if isinstance(call, dict)
+        )
+        role = str(item.get("role") or "user")
+        if role not in ("system", "user", "assistant", "tool"):
+            role = "user"
+        out.append(gateway_types.ChatMessage(
+            role=cast(Any, role),
+            content=str(item.get("content") or ""),
+            tool_calls=tool_calls,
+            tool_call_id=(
+                str(item["tool_call_id"])
+                if item.get("tool_call_id") is not None else None
+            ),
+            reasoning_content=(
+                str(item["reasoning_content"])
+                if item.get("reasoning_content") is not None else None
+            ),
+        ))
+    return out
+
+
+def _serialize_calls(calls: list[gateway_types.ToolCallDelta]) -> list[dict[str, str]]:
+    return [
+        {"id": call.id, "name": call.name, "arguments_json": call.arguments_json}
+        for call in calls
+    ]
+
+
+def _deserialize_calls(raw: object) -> list[gateway_types.ToolCallDelta]:
+    out: list[gateway_types.ToolCallDelta] = []
+    if not isinstance(raw, list):
+        return out
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        out.append(gateway_types.ToolCallDelta(
+            id=str(item.get("id") or ""),
+            name=str(item.get("name") or ""),
+            arguments_json=str(item.get("arguments_json") or "{}"),
+        ))
+    return out
+
+
+def _serialize_state(state: _StreamState) -> dict[str, object]:
+    return {
+        "text": state.text,
+        "reasoning": state.reasoning,
+        "index": state.index,
+        "input_tokens": state.input_tokens,
+        "output_tokens": state.output_tokens,
+        "cached_tokens": state.cached_tokens,
+        "first_token_ms": state.first_token_ms,
+    }
+
+
+def _restore_state(raw: object) -> _StreamState:
+    data = raw if isinstance(raw, dict) else {}
+    return _StreamState(
+        text=str(data.get("text") or ""),
+        reasoning=str(data.get("reasoning") or ""),
+        index=int(data.get("index") or 0),
+        input_tokens=int(data.get("input_tokens") or 0),
+        output_tokens=int(data.get("output_tokens") or 0),
+        cached_tokens=int(data.get("cached_tokens") or 0),
+        first_token_ms=(
+            int(data["first_token_ms"])
+            if isinstance(data.get("first_token_ms"), int) else None
+        ),
+    )
+
+
+def _save_checkpoint(
+    conn: sqlite3.Connection,
+    *,
+    tenant_id: str,
+    turn_id: str,
+    run_id: str,
+    messages: list[gateway_types.ChatMessage],
+    state: _StreamState,
+    tool_round: int,
+    delegations: int,
+    message_id: str,
+    model_in_flight: bool,
+    pending_calls: list[gateway_types.ToolCallDelta],
+    batch_in_flight: bool,
+    owner: str | None = None,
+) -> None:
+    payload = {
+        "v": 1,
+        "turn_id": turn_id,
+        "run_id": run_id,
+        "messages": _serialize_messages(messages),
+        "state": _serialize_state(state),
+        "tool_round": tool_round,
+        "delegations": delegations,
+        "message_id": message_id,
+        "model_in_flight": model_in_flight,
+        "pending_calls": _serialize_calls(pending_calls),
+        "batch_in_flight": batch_in_flight,
+    }
+    now = _now()
+    row = conn.execute(
+        "SELECT COALESCE(MAX(idx), ?) + 1 FROM steps WHERE run_id = ?",
+        (CHECKPOINT_IDX_BASE - 1, run_id),
+    ).fetchone()
+    idx = max(CHECKPOINT_IDX_BASE, int(row[0]) if row else CHECKPOINT_IDX_BASE)
+    conn.execute(
+        """
+        INSERT OR REPLACE INTO steps
+          (tenant_id, step_id, run_id, idx, kind, status, input_json,
+           output_json, started_at, finished_at)
+        VALUES (?, ?, ?, ?, ?, 'completed', NULL, ?, ?, ?)
+        """,
+        (
+            tenant_id,
+            f"st_{run_id}_cp{idx}",
+            run_id,
+            idx,
+            CHECKPOINT_KIND,
+            json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
+            now,
+            now,
+        ),
+    )
+    conn.execute(
+        "UPDATE runs SET last_step_idx = ? WHERE run_id = ?",
+        (idx, run_id),
+    )
+    conn.commit()
+    if owner:
+        try:
+            lease.heartbeat(conn, run_id, owner, LEASE_TTL_SECONDS)
+        except sqlite3.Error:
+            pass
+
+
+def _load_checkpoint(
+    conn: sqlite3.Connection, turn_id: str,
+) -> dict[str, Any] | None:
+    row = conn.execute(
+        """
+        SELECT s.output_json
+          FROM steps s JOIN runs r ON r.run_id = s.run_id
+         WHERE r.turn_id = ? AND s.kind = ?
+         ORDER BY s.id DESC LIMIT 1
+        """,
+        (turn_id, CHECKPOINT_KIND),
+    ).fetchone()
+    if row is None or not row[0]:
+        return None
+    try:
+        parsed = json.loads(str(row[0]))
+    except ValueError:
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
+def _clear_checkpoints(conn: sqlite3.Connection, turn_id: str) -> None:
+    conn.execute(
+        """
+        DELETE FROM steps
+         WHERE kind = ?
+           AND run_id IN (SELECT run_id FROM runs WHERE turn_id = ?)
+        """,
+        (CHECKPOINT_KIND, turn_id),
+    )
+    conn.commit()
+
+
+def _event_message_text(
+    store: EventStore, thread_id: str, message_id: str,
+) -> str:
+    parts: list[str] = []
+    for event in store.read(thread_id):
+        if event.type != "message.delta":
+            continue
+        if str(event.payload.get("message_id") or "") != message_id:
+            continue
+        parts.append(str(event.payload.get("text") or ""))
+    return "".join(parts)
+
+
+def _cleanup_streaming_messages(
+    conn: sqlite3.Connection,
+    store: EventStore,
+    *,
+    tenant_id: str,
+    thread_id: str,
+    turn_id: str,
+    reason: str,
+) -> None:
+    rows = conn.execute(
+        "SELECT message_id, content FROM messages"
+        " WHERE tenant_id = ? AND thread_id = ? AND turn_id = ?"
+        " AND role = 'assistant' AND status = 'streaming'",
+        (tenant_id, thread_id, turn_id),
+    ).fetchall()
+    for row in rows:
+        message_id = str(row["message_id"])
+        text = str(row["content"]) or _event_message_text(
+            store, thread_id, message_id
+        )
+        event = store.append(
+            thread_id,
+            "message.failed",
+            {
+                "message_id": message_id,
+                "blocks": [{"type": "text", "text": text}],
+                "reason": reason,
+            },
+            tenant_id=tenant_id,
+            turn_id=turn_id,
+        )
+        projection.apply(conn, event)
+    if rows:
+        conn.commit()
+
+
+def fail_turn(
+    conn: sqlite3.Connection,
+    store: EventStore,
+    turn_id: str,
+    *,
+    code: str = "INTERNAL_ERROR",
+    message: str = "",
+) -> None:
+    """Mark a turn and its active run failed and close its projection.
+
+    Safe to call more than once: terminal turns are left untouched.
+    """
+    turn = conn.execute(
+        "SELECT tenant_id, thread_id, status FROM turns WHERE turn_id = ?",
+        (turn_id,),
+    ).fetchone()
+    if turn is None:
+        return
+    status = str(turn["status"])
+    if status in ("completed", "cancelled", "failed"):
+        return
+    tenant_id = str(turn["tenant_id"])
+    thread_id = str(turn["thread_id"])
+    run_row = conn.execute(
+        "SELECT run_id FROM runs WHERE turn_id = ? ORDER BY attempt DESC LIMIT 1",
+        (turn_id,),
+    ).fetchone()
+    run_id = str(run_row[0]) if run_row is not None else ""
+    now = _now()
+    conn.execute(
+        "UPDATE runs SET status = 'failed', finished_at = COALESCE(finished_at, ?),"
+        " lease_owner = NULL, lease_until = NULL"
+        " WHERE turn_id = ? AND status IN ('leased', 'running', 'waiting')",
+        (now, turn_id),
+    )
+    conn.commit()
+    _cleanup_streaming_messages(
+        conn, store, tenant_id=tenant_id, thread_id=thread_id,
+        turn_id=turn_id, reason=code,
+    )
+    store.append(
+        thread_id,
+        "turn.finished",
+        {
+            "turn_id": turn_id,
+            "run_id": run_id,
+            "status": "failed",
+            "duration_ms": 0,
+            "finish_reason": "error",
+            "error": {
+                "code": code,
+                "message": message or code,
+                "retryable": False,
+                "source": "platform",
+            },
+        },
+        tenant_id=tenant_id,
+        turn_id=turn_id,
+        run_id=run_id or None,
+    )
+    conn.execute(
+        "UPDATE turns SET status = 'failed', finished_at = ?, updated_at = ?"
+        " WHERE turn_id = ? AND status NOT IN ('completed', 'cancelled', 'failed')",
+        (now, now, turn_id),
+    )
+    conn.commit()
+    _clear_checkpoints(conn, turn_id)
+
+
 async def _stream_round(
     store: EventStore,
     gateway: gateway_types.ModelGateway,
@@ -267,16 +596,28 @@ async def _stream_round(
     tenant_id: str,
     message_id: str,
     conn: sqlite3.Connection | None = None,
+    owner: str | None = None,
 ) -> list[gateway_types.ToolCallDelta]:
     """Stream one model round into events; returns accumulated tool calls.
 
     `conn` enables cooperative cancellation: a human stop flips the turn to
-    `cancel_requested` and the next delta check aborts the stream."""
+    `cancel_requested` and the next delta check aborts the stream.
+    `owner` enables lease heartbeats during long model streams."""
     calls: list[gateway_types.ToolCallDelta] = []
     state.reasoning = ""  # reasoning belongs to this round's assistant message
     seen = 0
+    last_heartbeat = time.monotonic()
     async for delta in gateway.stream(request):
         seen += 1
+        if (
+            conn is not None and owner and seen % 16 == 0
+            and time.monotonic() - last_heartbeat >= HEARTBEAT_INTERVAL_SECONDS
+        ):
+            try:
+                lease.heartbeat(conn, run_id, owner, LEASE_TTL_SECONDS)
+            except sqlite3.Error:
+                pass
+            last_heartbeat = time.monotonic()
         if conn is not None and seen % 8 == 0 and _cancel_requested(conn, turn_id):
             raise _Cancelled
         if isinstance(delta, gateway_types.TextDelta):
@@ -1770,12 +2111,59 @@ async def run_turn(
     registry: agents_registry.Registry | None = None,
     trace_id: str | None = None,
 ) -> str:
+    """Run one turn; any failure leaves the turn/run in a terminal state.
+
+    THREAD_TURN_ACTIVE means another worker owns the active run and is
+    intentionally re-raised without failing the turn.
+    """
+    cfg = config or EngineConfig()
+    if registry is None:
+        turn_row = conn.execute(
+            "SELECT tenant_id FROM turns WHERE turn_id = ?", (turn_id,)
+        ).fetchone()
+        tenant_id = str(turn_row[0]) if turn_row is not None and turn_row[0] else "default"
+        registry = agents_registry.Registry(conn, tenant_id=tenant_id)
+    try:
+        return await _run_turn(
+            conn, store, turn_id,
+            owner=owner, config=cfg, model=model,
+            registry=registry, trace_id=trace_id,
+        )
+    except AppError as exc:
+        if exc.normalized_code() != "THREAD_TURN_ACTIVE":
+            fail_turn(
+                conn, store, turn_id,
+                code=exc.normalized_code(),
+                message=exc.message or str(exc),
+            )
+        raise
+    except Exception as exc:  # noqa: BLE001 - persist failure before surfacing
+        fail_turn(
+            conn, store, turn_id,
+            code="INTERNAL_ERROR",
+            message=str(exc),
+        )
+        raise
+
+
+async def _run_turn(
+    conn: sqlite3.Connection,
+    store: EventStore,
+    turn_id: str,
+    *,
+    owner: str = "engine",
+    config: EngineConfig | None = None,
+    model: FakeModel | None = None,
+    registry: agents_registry.Registry | None = None,
+    trace_id: str | None = None,
+) -> str:
     """Run one queued turn to completion or to an approval pause."""
     cfg = config or EngineConfig()
-    registry = registry or agents_registry.Registry(conn)
     turn = _turn(conn, turn_id)
     thread_id = str(turn["thread_id"])
     tenant_id = str(turn["tenant_id"])
+    if registry is None:
+        registry = agents_registry.Registry(conn, tenant_id=tenant_id)
     if cfg.workspace_scoped:
         cfg = replace(cfg, workspace=_scoped_workspace(
             conn, tenant_id=tenant_id, thread_id=thread_id,
@@ -1875,17 +2263,33 @@ async def run_turn(
         raise AppError("THREAD_TURN_ACTIVE",
                        details={"turn_id": turn_id, "status": "race"}) from exc
     conn.commit()
-    lease.claim(conn, run_id, owner, 60)
+    lease.claim(conn, run_id, owner, LEASE_TTL_SECONDS)
     _set_turn_status(conn, turn_id, "running", now)
-    store.append(
-        thread_id,
-        "turn.started",
-        {"turn_id": turn_id, "run_id": run_id, "attempt": attempt,
-         "model": resolved.model, "mode": mode},
-        tenant_id=tenant_id,
-        turn_id=turn_id,
-        run_id=run_id,
-    )
+    checkpoint = _load_checkpoint(conn, turn_id)
+    if checkpoint is not None:
+        store.append(
+            thread_id,
+            "turn.resumed",
+            {
+                "turn_id": turn_id,
+                "run_id": run_id,
+                "from_step": int(checkpoint.get("tool_round") or 0),
+                "reason": "lease_expired",
+            },
+            tenant_id=tenant_id,
+            turn_id=turn_id,
+            run_id=run_id,
+        )
+    else:
+        store.append(
+            thread_id,
+            "turn.started",
+            {"turn_id": turn_id, "run_id": run_id, "attempt": attempt,
+             "model": resolved.model, "mode": mode},
+            tenant_id=tenant_id,
+            turn_id=turn_id,
+            run_id=run_id,
+        )
 
     from polyopus.domains import memory as memory_svc
 
@@ -1976,17 +2380,60 @@ async def run_turn(
         truncated=context_stats.truncated,
     )
 
-    state = _StreamState()
-    message_id = "msg_" + secrets.token_hex(8)
-    projection.apply(
-        conn,
-        store.append(
-            thread_id,
-            "message.started",
-            {"message_id": message_id, "role": "assistant", "index": 0},
-            tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
-        ),
-    )
+    pending_calls: list[gateway_types.ToolCallDelta] = []
+    tool_round = 0
+    delegations = 0
+    if checkpoint is not None:
+        saved_messages = _deserialize_messages(checkpoint.get("messages"))
+        if saved_messages:
+            messages = saved_messages
+        tool_round = int(checkpoint.get("tool_round") or 0)
+        delegations = int(checkpoint.get("delegations") or 0)
+        if checkpoint.get("batch_in_flight"):
+            raise AppError(
+                "INTERNAL_ERROR",
+                message="turn interrupted during tool execution",
+            )
+        if checkpoint.get("model_in_flight"):
+            _cleanup_streaming_messages(
+                conn, store, tenant_id=tenant_id, thread_id=thread_id,
+                turn_id=turn_id, reason="interrupted_model",
+            )
+            message_id = "msg_" + secrets.token_hex(8)
+            saved_state = checkpoint.get("state")
+            tokens = saved_state if isinstance(saved_state, dict) else {}
+            state = _StreamState(
+                input_tokens=int(tokens.get("input_tokens") or 0),
+                output_tokens=int(tokens.get("output_tokens") or 0),
+                cached_tokens=int(tokens.get("cached_tokens") or 0),
+            )
+            projection.apply(
+                conn,
+                store.append(
+                    thread_id,
+                    "message.started",
+                    {"message_id": message_id, "role": "assistant", "index": 0},
+                    tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
+                ),
+            )
+        else:
+            message_id = str(
+                checkpoint.get("message_id") or ("msg_" + secrets.token_hex(8))
+            )
+            state = _restore_state(checkpoint.get("state"))
+            pending_calls = _deserialize_calls(checkpoint.get("pending_calls"))
+    else:
+        state = _StreamState()
+        message_id = "msg_" + secrets.token_hex(8)
+        projection.apply(
+            conn,
+            store.append(
+                thread_id,
+                "message.started",
+                {"message_id": message_id, "role": "assistant", "index": 0},
+                tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
+            ),
+        )
 
     source: gateway_types.ModelGateway
     if model is not None:
@@ -2019,45 +2466,70 @@ async def run_turn(
         )
     )
 
-    tool_round = 0
-    delegations = 0
     while True:
-        reasoning_cfg = None
-        if resolved.caps.supports_reasoning and resolved.caps.reasoning_effort in (
-            "low", "medium", "high", "max",
-        ):
-            reasoning_cfg = gateway_types.ReasoningConfig(
-                effort=resolved.caps.reasoning_effort,
+        if not pending_calls:
+            _save_checkpoint(
+                conn, tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
+                messages=messages, state=state, tool_round=tool_round,
+                delegations=delegations, message_id=message_id,
+                model_in_flight=True, pending_calls=[],
+                batch_in_flight=False, owner=owner,
             )
-        request = gateway_types.ModelRequest(
-            model=resolved.model,
-            messages=tuple(messages),
-            max_output_tokens=2048,
-            tools=toolspecs,
-            reasoning=reasoning_cfg,
-            tenant_id=tenant_id,
-            trace_id=trace_id,
-        )
-        try:
-            calls = await _stream_round(
-                store, source, request, state,
-                thread_id=thread_id, turn_id=turn_id, run_id=run_id,
-                tenant_id=tenant_id, message_id=message_id, conn=conn,
+            reasoning_cfg = None
+            if resolved.caps.supports_reasoning and resolved.caps.reasoning_effort in (
+                "low", "medium", "high", "max",
+            ):
+                reasoning_cfg = gateway_types.ReasoningConfig(
+                    effort=resolved.caps.reasoning_effort,
+                )
+            request = gateway_types.ModelRequest(
+                model=resolved.model,
+                messages=tuple(messages),
+                max_output_tokens=2048,
+                tools=toolspecs,
+                reasoning=reasoning_cfg,
+                tenant_id=tenant_id,
+                trace_id=trace_id,
             )
-        except _Cancelled:
-            _cancel_turn(
-                conn, store, tenant_id=tenant_id, thread_id=thread_id,
-                turn_id=turn_id, run_id=run_id, state=state,
-                message_id=message_id, model=resolved.model,
-            )
-            return "cancelled"
-        if not calls or tool_round >= cfg.max_tool_rounds:
-            break
-        tool_round += 1
+            try:
+                calls = await _stream_round(
+                    store, source, request, state,
+                    thread_id=thread_id, turn_id=turn_id, run_id=run_id,
+                    tenant_id=tenant_id, message_id=message_id, conn=conn,
+                    owner=owner,
+                )
+            except _Cancelled:
+                _cancel_turn(
+                    conn, store, tenant_id=tenant_id, thread_id=thread_id,
+                    turn_id=turn_id, run_id=run_id, state=state,
+                    message_id=message_id, model=resolved.model,
+                )
+                return "cancelled"
+            if not calls or tool_round >= cfg.max_tool_rounds:
+                break
+            tool_round += 1
 
-        messages.append(_tool_messages_parts(calls, tool_round, state.reasoning))
+            messages.append(_tool_messages_parts(calls, tool_round, state.reasoning))
+            pending_calls = calls
+            _save_checkpoint(
+                conn, tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
+                messages=messages, state=state, tool_round=tool_round,
+                delegations=delegations, message_id=message_id,
+                model_in_flight=False, pending_calls=calls,
+                batch_in_flight=False, owner=owner,
+            )
+
+        raw_calls = pending_calls
+        pending_calls = []
+        _save_checkpoint(
+            conn, tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
+            messages=messages, state=state, tool_round=tool_round,
+            delegations=delegations, message_id=message_id,
+            model_in_flight=False, pending_calls=raw_calls,
+            batch_in_flight=True, owner=owner,
+        )
         paused = False
-        for call in calls:
+        for call in raw_calls:
             call_id = call.id or f"tc_{tool_round}"
             internal = wire_to_internal.get(call.name, internal_name(call.name))
             runtime_tool = runtime_tools.get(internal)
@@ -2133,6 +2605,7 @@ async def run_turn(
                         except _DelegationPaused:
                             # The child write is parked as an approval bound to
                             # this turn; the delegate tool stays "running".
+                            _clear_checkpoints(conn, turn_id)
                             return "waiting_approval"
                         except _Cancelled:
                             _cancel_turn(
@@ -2222,7 +2695,15 @@ async def run_turn(
                 )
             )
         if paused:
+            _clear_checkpoints(conn, turn_id)
             return "waiting_approval"
+        _save_checkpoint(
+            conn, tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
+            messages=messages, state=state, tool_round=tool_round,
+            delegations=delegations, message_id=message_id,
+            model_in_flight=False, pending_calls=[],
+            batch_in_flight=False, owner=owner,
+        )
 
     projection.apply(
         conn,
@@ -2275,10 +2756,11 @@ def resume_after_approval(
     import asyncio
 
     cfg = config or EngineConfig()
-    registry = registry or agents_registry.Registry(conn)
     turn = _turn(conn, turn_id)
     thread_id = str(turn["thread_id"])
     tenant_id = str(turn["tenant_id"])
+    if registry is None:
+        registry = agents_registry.Registry(conn, tenant_id=tenant_id)
     if cfg.workspace_scoped:
         cfg = replace(cfg, workspace=_scoped_workspace(
             conn, tenant_id=tenant_id, thread_id=thread_id,
@@ -3318,7 +3800,7 @@ def _finish(
             "run_id": run_id,
             "status": status,
             "duration_ms": 0,
-            "finish_reason": "stop",
+            "finish_reason": "cancelled" if status == "cancelled" else "stop",
         },
         tenant_id=tenant_id,
         turn_id=turn_id,
@@ -3330,6 +3812,7 @@ def _finish(
         (status, now, run_id),
     )
     _set_turn_status(conn, turn_id, status, now)
+    _clear_checkpoints(conn, turn_id)
     _ = note  # reserved for richer finish payloads
     if status == "completed":
         # V05-11 (S8): a completed HUMAN-message turn on a parked ticket's
