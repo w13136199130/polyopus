@@ -130,7 +130,7 @@ def explain_quota(
 ) -> dict[str, object]:
     return quota.explain(
         conn, tenant_id=user.tenant_id, user_id=user_id, agent_id=agent_id,
-        model=quota.default_model(conn),
+        model=quota.default_model(conn, tenant_id=user.tenant_id),
     )
 
 

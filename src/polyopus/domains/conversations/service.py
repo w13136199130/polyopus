@@ -737,7 +737,7 @@ def post_turn(
             quota_subject = owner_id
         violation = quota_svc.check(
             conn, tenant_id=tenant_id, user_id=quota_subject,
-            agent_id=agent_id, model=quota_svc.default_model(conn),
+            agent_id=agent_id, model=quota_svc.default_model(conn, tenant_id=tenant_id),
         )
         if violation is not None:
             conn.execute("ROLLBACK")

@@ -336,7 +336,7 @@ def used(
     return int(row[0] if row else 0)
 
 
-def default_model(conn: sqlite3.Connection) -> str:
+def default_model(conn: sqlite3.Connection, tenant_id: str = "default") -> str:
     """The model the engine will use when no hint is given.
 
     Resolving through the same registry keeps the pre-turn quota check and
@@ -344,7 +344,7 @@ def default_model(conn: sqlite3.Connection) -> str:
     """
     from polyopus.domains.agents import models as agents_registry
 
-    return agents_registry.Registry(conn).resolve().model
+    return agents_registry.Registry(conn, tenant_id=tenant_id).resolve().model
 
 
 _MATRIX_CTE = """

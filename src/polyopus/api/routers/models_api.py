@@ -20,7 +20,7 @@ router = APIRouter(tags=["models"])
 @router.get("/models")
 def list_models(
     request: Request,
-    _user: User = Depends(require_permission("chat:read")),
+    user: User = Depends(require_permission("chat:read")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     settings = request.app.state.settings
@@ -31,8 +31,10 @@ def list_models(
         SELECT m.model_id, m.name, m.is_default, p.name AS provider, p.status
         FROM models m JOIN providers p ON p.provider_id = m.provider_id
         WHERE m.enabled = 1 AND p.enabled = 1 AND p.status != 'error'
+          AND p.tenant_id = ?
         ORDER BY p.name, m.name
-        """
+        """,
+        (user.tenant_id,),
     ).fetchall()
     items = [
         {

@@ -84,7 +84,7 @@ async def extract_with_model(
     prompt = _prompt(raw_items)
     if not prompt:
         return []
-    resolved = Registry(conn).resolve(hint)
+    resolved = Registry(conn, tenant_id=tenant_id).resolve(hint)
     if resolved.fake:
         return None
     messages = (

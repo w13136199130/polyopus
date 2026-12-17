@@ -478,7 +478,7 @@ def run_assignment(
     )
     quota_violation = quota_svc.check(
         conn, tenant_id=tenant, user_id=quota_subject, agent_id=quota_agent,
-        model=quota_svc.default_model(conn),
+        model=quota_svc.default_model(conn, tenant_id=tenant),
     )
     if quota_violation is not None:
         pre_exceeded = True
