@@ -59,6 +59,8 @@ export function KnowledgePage() {
   const [tab, setTab] = useState<Tab>("docs");
 
   const kbs = kbsQuery.data?.items ?? [];
+  const retrieval = kbsQuery.data?.retrieval;
+  const embeddingConfigured = retrieval?.embeddingConfigured ?? false;
   const kbId = activeKb
     ?? kbs.find((row) => row.ownerId === userId)?.kbId
     ?? kbs[0]?.kbId
@@ -162,8 +164,11 @@ export function KnowledgePage() {
     if (!kbId || !query.trim()) return;
     setError(null);
     const started = performance.now();
+    const effectiveMode = embeddingConfigured ? mode : "lexical";
     try {
-      const found = await search.mutateAsync(query.trim());
+      const found = await search.mutateAsync({
+        query: query.trim(), mode: effectiveMode,
+      });
       setResult(found);
       setLastLatencyMs(Math.max(1, Math.round(performance.now() - started)));
     } catch (err) {
@@ -304,8 +309,9 @@ export function KnowledgePage() {
                   active={active}
                   query={query}
                   onQuery={setQuery}
-                  mode={mode}
+                  mode={embeddingConfigured ? mode : "lexical"}
                   onMode={setMode}
+                  embeddingConfigured={embeddingConfigured}
                   running={search.isPending}
                   onSearch={(event) => void runSearch(event)}
                   result={result}

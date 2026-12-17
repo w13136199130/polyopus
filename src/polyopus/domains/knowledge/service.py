@@ -600,11 +600,28 @@ def _cosine(left: list[float], right: list[float]) -> float:
     return float(dot / (left_norm * right_norm))
 
 
+def _embedding_available(conn: sqlite3.Connection, tenant_id: str) -> bool:
+    from polyopus.domains.models import runtime
+
+    try:
+        return runtime.embed_texts(conn, tenant_id, []) is not None
+    except AppError:
+        return False
+
+
+def _vector_info(service: Any) -> dict[str, Any]:
+    return {
+        "provider": service.name,
+        "serviceId": service.service_id,
+        "model": service.model,
+    }
+
+
 def _vector_search(
     conn: sqlite3.Connection, kb_id: str, query: str, *,
     tenant_id: str, top_k: int,
 ) -> dict[str, Any] | None:
-    """Embedding ranking when an embedding service is selected; None = fallback."""
+    """Embedding ranking; None when embeddings are unavailable/failed."""
     from polyopus.domains.models import runtime
 
     try:
@@ -626,19 +643,20 @@ def _vector_search(
         """,
         (kb_id, tenant_id),
     ).fetchall()
+    info = _vector_info(service)
     if not rows:
-        return None
-    missing = [
-        row for row in rows
-        if not row["embedding_json"]
-    ]
+        return {
+            "status": "abstain", "mode": "embedding", "embedding": info,
+            "hits": [], "reason": "知识库中没有可检索的文档切片",
+        }
+    missing = [row for row in rows if not row["embedding_json"]]
     if missing:
         try:
             embedded = runtime.embed_texts(
                 conn, tenant_id, [str(row["content"]) for row in missing],
             )
         except AppError:
-            return None
+            embedded = None
         if embedded is not None:
             for row, vector in zip(missing, embedded[0], strict=False):
                 conn.execute(
@@ -661,15 +679,14 @@ def _vector_search(
             scored.append((score, row))
     scored.sort(key=lambda item: item[0], reverse=True)
     if not scored:
-        return None
+        return {
+            "status": "abstain", "mode": "embedding", "embedding": info,
+            "hits": [], "reason": "向量检索没有命中高于阈值的片段",
+        }
     return {
         "status": "ok",
         "mode": "embedding",
-        "embedding": {
-            "provider": service.name,
-            "serviceId": service.service_id,
-            "model": service.model,
-        },
+        "embedding": info,
         "hits": [
             {
                 "chunkId": row["chunk_id"],
@@ -684,30 +701,11 @@ def _vector_search(
     }
 
 
-def search(
-    conn: sqlite3.Connection, kb_id: str, query: str, *,
-    tenant_id: str = TENANT,
-    top_k: int = TOP_K,
+def _lexical_search(
+    conn: sqlite3.Connection, kb: sqlite3.Row, kb_id: str, query: str,
+    *, top_k: int,
 ) -> dict[str, Any]:
-    """Embedding/BM25 + citations; abstains below the confidence floor."""
-    kb = _kb(conn, kb_id, tenant_id)
-    ready = conn.execute(
-        "SELECT count(*) FROM knowledge_docs WHERE kb_id = ? AND status = 'ready' "
-        "AND deleted_at IS NULL",
-        (kb_id,),
-    ).fetchone()[0]
-    if not int(ready):
-        raise AppError(
-            "KB_NOT_READY", details={"kbId": kb_id, "reason": "no processed documents"}
-        )
-
-    vector_result = _vector_search(
-        conn, kb_id, query, tenant_id=tenant_id, top_k=top_k,
-    )
-    if vector_result is not None:
-        vector_result["kb"] = {"kbId": kb_id, "name": str(kb["name"])}
-        return vector_result
-
+    kb_info = {"kbId": kb_id, "name": str(kb["name"])}
     table = ensure_index(conn, kb_id)
     rows = conn.execute(
         f"""
@@ -724,12 +722,15 @@ def search(
     ).fetchall()
 
     if not rows or float(rows[0]["score"]) < ABSTAIN_BM25:
-        return {"status": "abstain", "hits": [], "reason": "知识库中没有找到依据"}
+        return {
+            "status": "abstain", "mode": "lexical", "kb": kb_info,
+            "hits": [], "reason": "知识库中没有找到依据",
+        }
 
     return {
         "status": "ok",
         "mode": "lexical",
-        "kb": {"kbId": kb_id, "name": str(kb["name"])},
+        "kb": kb_info,
         "hits": [
             {
                 "chunkId": r["chunk_id"],
@@ -742,3 +743,137 @@ def search(
             for r in rows
         ],
     }
+
+
+def _fuse_rrf(
+    lexical_hits: list[dict[str, Any]], vector_hits: list[dict[str, Any]],
+    *, top_k: int, rank_constant: int = 60,
+) -> list[dict[str, Any]]:
+    """Reciprocal-rank fusion of lexical and embedding hit lists."""
+    merged: dict[str, dict[str, Any]] = {}
+    scores: dict[str, float] = {}
+    for hits in (lexical_hits, vector_hits):
+        for rank, hit in enumerate(hits, start=1):
+            key = str(hit["chunkId"])
+            merged.setdefault(key, dict(hit))
+            scores[key] = scores.get(key, 0.0) + 1.0 / (rank_constant + rank)
+    ordered = sorted(scores.items(), key=lambda item: item[1], reverse=True)[:top_k]
+    if not ordered:
+        return []
+    best = ordered[0][1]
+    fused: list[dict[str, Any]] = []
+    for key, score in ordered:
+        hit = dict(merged[key])
+        hit["score"] = round(score / best, 3) if best else 0.0
+        fused.append(hit)
+    return fused
+
+
+def retrieval_capabilities(
+    conn: sqlite3.Connection, *, tenant_id: str = TENANT,
+) -> dict[str, Any]:
+    """Which retrieval modes this tenant can actually execute right now."""
+    configured = _embedding_available(conn, tenant_id)
+    return {
+        "embeddingConfigured": configured,
+        "modes": ["lexical", "dense", "hybrid"] if configured else ["lexical"],
+        "defaultMode": "lexical",
+        "notes": {
+            "lexical": "FTS5 / BM25 关键词检索",
+            "dense": "embedding 向量检索" if configured else "需要先在模型配置中启用 embedding 服务",
+            "hybrid": "BM25 + 向量 RRF 融合" if configured else "需要先在模型配置中启用 embedding 服务",
+        },
+    }
+
+
+def search(
+    conn: sqlite3.Connection, kb_id: str, query: str, *,
+    tenant_id: str = TENANT,
+    top_k: int = TOP_K,
+    mode: str = "auto",
+) -> dict[str, Any]:
+    """Lexical / dense / hybrid retrieval with citations; abstains below floor."""
+    if mode not in ("auto", "lexical", "dense", "hybrid"):
+        raise AppError(
+            "VALIDATION_FAILED",
+            details={"field": "mode", "allowed": ["auto", "lexical", "dense", "hybrid"]},
+        )
+    kb = _kb(conn, kb_id, tenant_id)
+    ready = conn.execute(
+        "SELECT count(*) FROM knowledge_docs WHERE kb_id = ? AND status = 'ready' "
+        "AND deleted_at IS NULL",
+        (kb_id,),
+    ).fetchone()[0]
+    if not int(ready):
+        raise AppError(
+            "KB_NOT_READY", details={"kbId": kb_id, "reason": "no processed documents"}
+        )
+    kb_info = {"kbId": kb_id, "name": str(kb["name"])}
+
+    if mode == "lexical":
+        return _lexical_search(conn, kb, kb_id, query, top_k=top_k)
+
+    if mode == "dense":
+        if not _embedding_available(conn, tenant_id):
+            raise AppError(
+                "KB_PREREQUISITES_FAILED",
+                details={"reason": "embedding_not_configured", "mode": "dense"},
+            )
+        vector_result = _vector_search(
+            conn, kb_id, query, tenant_id=tenant_id, top_k=top_k,
+        )
+        if vector_result is None:
+            raise AppError(
+                "KB_SEARCH_FAILED",
+                details={"reason": "embedding_failed", "mode": "dense"},
+            )
+        vector_result["kb"] = kb_info
+        return vector_result
+
+    if mode == "hybrid":
+        lexical = _lexical_search(conn, kb, kb_id, query, top_k=top_k)
+        if not _embedding_available(conn, tenant_id):
+            lexical["fallback"] = "embedding_not_configured"
+            return lexical
+        vector_result = _vector_search(
+            conn, kb_id, query, tenant_id=tenant_id, top_k=top_k,
+        )
+        if vector_result is None:
+            lexical["fallback"] = "embedding_failed"
+            return lexical
+        lexical_hits = list(lexical.get("hits") or [])
+        vector_hits = list(vector_result.get("hits") or [])
+        fused = _fuse_rrf(lexical_hits, vector_hits, top_k=top_k)
+        if not fused:
+            return {
+                "status": "abstain", "mode": "hybrid", "kb": kb_info,
+                "hits": [], "reason": "知识库中没有找到依据",
+                "components": {
+                    "lexical": len(lexical_hits),
+                    "embedding": len(vector_hits),
+                },
+            }
+        return {
+            "status": "ok",
+            "mode": "hybrid",
+            "kb": kb_info,
+            "embedding": vector_result.get("embedding"),
+            "components": {
+                "lexical": len(lexical_hits),
+                "embedding": len(vector_hits),
+            },
+            "hits": fused,
+        }
+
+    # auto: prefer embedding when it is configured and has hits, else BM25.
+    vector_result = _vector_search(
+        conn, kb_id, query, tenant_id=tenant_id, top_k=top_k,
+    )
+    if vector_result is not None and vector_result.get("status") == "ok":
+        vector_result["kb"] = kb_info
+        return vector_result
+    lexical = _lexical_search(conn, kb, kb_id, query, top_k=top_k)
+    if lexical.get("status") == "ok" or vector_result is None:
+        return lexical
+    vector_result["kb"] = kb_info
+    return vector_result

@@ -1244,9 +1244,24 @@ export interface KnowledgeHit {
 
 export interface KnowledgeSearchResult {
   status: "ok" | "abstain";
+  mode?: "lexical" | "embedding" | "hybrid" | string;
   kb?: { kbId: string; name: string };
   hits: KnowledgeHit[];
   reason?: string;
+  fallback?: string;
+  embedding?: {
+    provider: string;
+    serviceId: string;
+    model: string;
+  };
+  components?: { lexical: number; embedding: number };
+}
+
+export interface KnowledgeRetrievalCapabilities {
+  embeddingConfigured: boolean;
+  modes: string[];
+  defaultMode: string;
+  notes?: Record<string, string>;
 }
 
 export interface ConnectorCatalogRow {

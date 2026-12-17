@@ -8,6 +8,7 @@ export interface RetrievalPanelProps {
   onQuery: (value: string) => void;
   mode: string;
   onMode: (value: string) => void;
+  embeddingConfigured?: boolean;
   running: boolean;
   onSearch: (event: React.FormEvent) => void;
   result: KnowledgeSearchResult | null;
@@ -21,6 +22,7 @@ export function RetrievalPanel({
   onQuery,
   mode,
   onMode,
+  embeddingConfigured = false,
   running,
   onSearch,
   result,
@@ -43,8 +45,20 @@ export function RetrievalPanel({
           className={styles.modeSelect}
         >
           <option value="lexical">lexical（FTS5 · BM25）</option>
-          <option value="dense" disabled>dense（v1.1 向量）</option>
-          <option value="hybrid" disabled>hybrid（v1.1）</option>
+          <option
+            value="dense"
+            disabled={!embeddingConfigured}
+            title={embeddingConfigured ? "embedding 向量检索" : "需先在模型配置中启用 embedding 服务"}
+          >
+            dense（embedding 向量）{embeddingConfigured ? "" : " · 未配置"}
+          </option>
+          <option
+            value="hybrid"
+            disabled={!embeddingConfigured}
+            title={embeddingConfigured ? "BM25 + 向量 RRF 融合" : "需先在模型配置中启用 embedding 服务"}
+          >
+            hybrid（BM25 + 向量 RRF）{embeddingConfigured ? "" : " · 未配置"}
+          </option>
         </select>
         <Button type="submit" data-testid="kb-search" disabled={!query.trim()} loading={running}>
           检索
@@ -55,7 +69,23 @@ export function RetrievalPanel({
         <div className={styles.pipeline} data-testid="kb-pipeline">
           <span className={styles.pipeChip}>top-k {result.hits.length}</span>
           <span className={styles.pipeChip}>候选 {active.chunkCount} chunks</span>
-          <span className={styles.pipeChip}>rerank 无（lexical）</span>
+          <span className={styles.pipeChip}>
+            {result.mode === "hybrid"
+              ? "hybrid · RRF"
+              : result.mode === "embedding"
+                ? `dense · ${result.embedding?.provider ?? "embedding"}`
+                : "lexical · BM25"}
+          </span>
+          {result.mode === "hybrid" && result.components ? (
+            <span className={styles.pipeChip}>
+              lexical {result.components.lexical} / embedding {result.components.embedding}
+            </span>
+          ) : null}
+          {result.fallback ? (
+            <span className={`${styles.pipeChip} ${styles.pipeRed}`}>
+              降级：{result.fallback === "embedding_not_configured" ? "embedding 未配置" : "embedding 调用失败"}
+            </span>
+          ) : null}
           {latencyMs !== null ? (
             <span className={`${styles.pipeChip} ${styles.pipeGreen}`}>{latencyMs}ms</span>
           ) : null}

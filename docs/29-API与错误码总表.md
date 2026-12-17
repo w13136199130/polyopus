@@ -523,7 +523,7 @@
 | POST | `/knowledge-bases/{id}/reindex-all` | 全量重建 |
 | DELETE | `/knowledge-docs/{id}` | 删除 |
 | POST | `/knowledge-docs/batch` | 批量重建/删除 |
-| POST | `/knowledge-bases/{id}/search` | 检索测试 |
+| POST | `/knowledge-bases/{id}/search` | 检索测试；`mode=auto|lexical|dense|hybrid`，dense 在 embedding 未配置时返回 503 `KB_PREREQUISITES_FAILED`，hybrid 未配置时降级 lexical 并返回 `fallback`；`GET /knowledge-bases` 返回 `retrieval` 能力说明 |
 
 ### 3.7 用量 / 管理 / 运维
 

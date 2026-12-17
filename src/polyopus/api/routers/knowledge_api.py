@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from sqlite3 import Connection
+from typing import Literal
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
@@ -38,6 +39,7 @@ class DocCreateBody(BaseModel):
 class SearchBody(BaseModel):
     query: str = Field(min_length=1)
     topK: int = Field(default=8, ge=1, le=50)
+    mode: Literal["auto", "lexical", "dense", "hybrid"] = "auto"
 
 
 @router.get("/knowledge-bases")
@@ -45,9 +47,14 @@ def list_kbs(
     user: User = Depends(require_permission("knowledge:read")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
-    return {"items": service.list_kbs(
-        conn, tenant_id=user.tenant_id, viewer_id=user.user_id,
-    )}
+    return {
+        "items": service.list_kbs(
+            conn, tenant_id=user.tenant_id, viewer_id=user.user_id,
+        ),
+        "retrieval": service.retrieval_capabilities(
+            conn, tenant_id=user.tenant_id,
+        ),
+    }
 
 
 @router.post("/knowledge-bases", status_code=201)
@@ -153,7 +160,8 @@ def search(
         conn, kb_id, tenant_id=user.tenant_id, user_id=user.user_id,
     )
     return service.search(
-        conn, kb_id, body.query, tenant_id=user.tenant_id, top_k=body.topK
+        conn, kb_id, body.query, tenant_id=user.tenant_id, top_k=body.topK,
+        mode=body.mode,
     )
 
 

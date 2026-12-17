@@ -221,12 +221,30 @@ def test_knowledge_api_crud_upload_preview_search(tmp_path: Path) -> None:
             for chunk in preview.json()["chunks"]
         )
 
+        listing = client.get("/api/v1/knowledge-bases").json()
+        assert listing["retrieval"]["embeddingConfigured"] is False
+        assert listing["retrieval"]["modes"] == ["lexical"]
+
         search = client.post(f"/api/v1/knowledge-bases/{kb_id}/search", json={
             "query": "备份保留几份",
         })
         assert search.status_code == 200, search.text
         assert search.json()["status"] == "ok"
         assert search.json()["hits"][0]["doc"] == "ops.md"
+
+        dense = client.post(f"/api/v1/knowledge-bases/{kb_id}/search", json={
+            "query": "备份保留几份", "mode": "dense",
+        })
+        assert dense.status_code == 503
+        assert dense.json()["error"]["code"] == "KB_PREREQUISITES_FAILED"
+        assert dense.json()["error"]["details"]["reason"] == "embedding_not_configured"
+
+        hybrid = client.post(f"/api/v1/knowledge-bases/{kb_id}/search", json={
+            "query": "备份保留几份", "mode": "hybrid",
+        })
+        assert hybrid.status_code == 200, hybrid.text
+        assert hybrid.json()["mode"] == "lexical"
+        assert hybrid.json()["fallback"] == "embedding_not_configured"
 
         assert client.delete(f"/api/v1/knowledge-docs/{doc_id}").status_code == 200
         assert client.get(f"/api/v1/knowledge-bases/{kb_id}/docs").json()["items"] == []

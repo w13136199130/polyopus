@@ -125,7 +125,8 @@ test("sources: members only see their own sources", async ({ page }) => {
   await page.goto("/sources");
   await expect(page.getByTestId("source-row").filter({ hasText: adminSource }))
     .toHaveCount(0);
-  await expect(page.locator('a[href="/channels"]')).toHaveCount(0);
+  // Members have channel:read and manage their own channels; sources stay private.
+  await expect(page.locator('a[href="/channels"]').first()).toBeVisible();
 
   const memberSource = `member-source-${stamp}`;
   await page.getByTestId("source-name-input").fill(memberSource);

@@ -97,6 +97,7 @@ import type {
   ResourceGrantListResponse,
   KnowledgeBaseRow,
   KnowledgeDocRow,
+  KnowledgeRetrievalCapabilities,
   KnowledgeSearchResult,
   RoleRow,
   SourceListResponse,
@@ -1083,7 +1084,10 @@ export const plugins = {
 
 export const knowledge = {
   listKbs: op("GET", "/knowledge-bases", () =>
-    apiFetch<{ items: KnowledgeBaseRow[] }>("/knowledge-bases")),
+    apiFetch<{
+      items: KnowledgeBaseRow[];
+      retrieval?: KnowledgeRetrievalCapabilities;
+    }>("/knowledge-bases")),
   createKb: op("POST", "/knowledge-bases", (body: {
     name: string; description?: string;
   }) => apiFetch<KnowledgeBaseRow>("/knowledge-bases", {
@@ -1120,10 +1124,10 @@ export const knowledge = {
       idx: number; heading: string | null; content: string;
     }> }>(`/knowledge-docs/${encodeURIComponent(docId)}/preview`)),
   search: op("POST", "/knowledge-bases/{kb_id}/search", (
-    kbId: string, query: string,
+    kbId: string, query: string, mode = "lexical",
   ) => apiFetch<KnowledgeSearchResult>(
     `/knowledge-bases/${encodeURIComponent(kbId)}/search`,
-    { method: "POST", body: JSON.stringify({ query }) },
+    { method: "POST", body: JSON.stringify({ query, mode }) },
   )),
   reindex: op("POST", "/knowledge-bases/{kb_id}/reindex-all", (kbId: string) =>
     apiFetch<KnowledgeBaseRow>(

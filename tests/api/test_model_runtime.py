@@ -251,6 +251,31 @@ def test_embedding_runtime_drives_knowledge_search(
     assert result["embedding"]["provider"] == "SiliconFlow"
     assert result["hits"][0]["doc"] == "ops.md"
 
+    listing = client.get("/api/v1/knowledge-bases").json()
+    assert listing["retrieval"]["embeddingConfigured"] is True
+    assert {"lexical", "dense", "hybrid"} <= set(listing["retrieval"]["modes"])
+
+    lexical = client.post(f"/api/v1/knowledge-bases/{kb_id}/search", json={
+        "query": "备份保留几份", "mode": "lexical",
+    }).json()
+    assert lexical["status"] == "ok"
+    assert lexical["mode"] == "lexical"
+
+    dense = client.post(f"/api/v1/knowledge-bases/{kb_id}/search", json={
+        "query": "备份保留几份", "mode": "dense",
+    }).json()
+    assert dense["status"] == "ok"
+    assert dense["mode"] == "embedding"
+
+    hybrid = client.post(f"/api/v1/knowledge-bases/{kb_id}/search", json={
+        "query": "备份保留几份", "mode": "hybrid",
+    }).json()
+    assert hybrid["status"] == "ok"
+    assert hybrid["mode"] == "hybrid"
+    assert hybrid["components"]["lexical"] >= 1
+    assert hybrid["components"]["embedding"] >= 1
+    assert hybrid["hits"][0]["doc"] == "ops.md"
+
     conn = m.connect(db)
     try:
         row = conn.execute(

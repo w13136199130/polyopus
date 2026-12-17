@@ -79,7 +79,8 @@ export function useDeleteDoc(kbId: string) {
 
 export function useSearchKb(kbId: string) {
   return useMutation({
-    mutationFn: (query: string) => knowledge.search(kbId, query),
+    mutationFn: (input: { query: string; mode: string }) =>
+      knowledge.search(kbId, input.query, input.mode),
   });
 }
 
