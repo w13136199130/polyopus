@@ -27,6 +27,11 @@ def create_key(
     scopes: list[str],
     ttl_seconds: int | None = None,
 ) -> dict[str, object]:
+    # P0-04: a key can never grant more than the user currently has.
+    if "*" not in user.permissions:
+        denied = sorted(set(scopes) - set(user.permissions))
+        if denied:
+            raise AppError("FORBIDDEN", details={"scopes": denied})
     now = int(time.time())
     prefix = secrets.token_hex(6)
     secret = secrets.token_urlsafe(24)
@@ -125,7 +130,9 @@ def resolve_key(conn: sqlite3.Connection, token: str) -> User | None:
         (now, row["api_key_id"]),
     )
     conn.commit()
-    scopes = tuple(str(s) for s in json.loads(row["scopes_json"] or "[]"))
+    stored_scopes = tuple(
+        str(s) for s in json.loads(row["scopes_json"] or "[]")
+    )
     base = User(
         user_id=str(user_row["user_id"]),
         tenant_id=str(user_row["tenant_id"]),
@@ -133,7 +140,17 @@ def resolve_key(conn: sqlite3.Connection, token: str) -> User | None:
         display_name=user_row["display_name"],
         is_owner=bool(user_row["is_owner"]),
     )
-    return replace(base, roles=("api_key",), permissions=scopes)
+    # P0-04: intersect key scopes with the user's CURRENT permissions, so a
+    # role downgrade immediately narrows keys minted earlier.
+    from polyopus.domains.identity import rbac
+
+    full = rbac.with_permissions(conn, base)
+    allowed = set(full.permissions)
+    effective = tuple(
+        scope for scope in stored_scopes
+        if "*" in allowed or scope in allowed
+    )
+    return replace(full, roles=("api_key",), permissions=effective)
 
 
 __all__ = ["create_key", "list_keys", "resolve_key", "revoke_key"]

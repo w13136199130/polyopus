@@ -170,10 +170,19 @@ def test_tidy_root_moves_files_and_repoints_artifacts(
     (workspace / "keepdir" / "x.txt").write_text("x", encoding="utf-8")
     (workspace / "outputs" / "a.md").write_text("old", encoding="utf-8")
 
+    thread_id = client.post(
+        "/api/v1/threads", json={"title": "tidy-owner"}
+    ).json()["threadId"]
     conn = sqlite3.connect(tmp_path / "app.db")
     conn.execute(
-        "INSERT INTO artifacts (artifact_id, tenant_id, kind, ref, created_at)"
-        " VALUES ('ar_tidy', 'default', 'file', 'a.md', 1)"
+        "INSERT INTO artifacts (artifact_id, tenant_id, thread_id, kind, ref, created_at)"
+        " VALUES ('ar_tidy', 'default', ?, 'file', 'a.md', 1)",
+        (thread_id,),
+    )
+    conn.execute(
+        "INSERT INTO artifacts (artifact_id, tenant_id, thread_id, kind, ref, created_at)"
+        " VALUES ('ar_other', 'other_tenant', ?, 'file', 'a.md', 1)",
+        (thread_id,),
     )
     conn.commit()
     conn.close()
@@ -194,8 +203,12 @@ def test_tidy_root_moves_files_and_repoints_artifacts(
     ref = conn.execute(
         "SELECT ref FROM artifacts WHERE artifact_id = 'ar_tidy'"
     ).fetchone()[0]
+    other_ref = conn.execute(
+        "SELECT ref FROM artifacts WHERE artifact_id = 'ar_other'"
+    ).fetchone()[0]
     conn.close()
     assert ref == "outputs/a-1.md"
+    assert other_ref == "a.md"  # cross-tenant artifact untouched
 
 
 def test_workspace_folder_rename_delete_and_targeted_upload(
@@ -327,3 +340,17 @@ def test_workspace_docs_project_expert_profile_and_memory(
     assert agent_doc["content"] == "# AGENTS.md\n\n先查日志再改代码。"
     assert agent_doc["source"] == "expert_config"
     assert agent_doc["editPath"] == f"/agents?agent={agent_id}"
+
+
+def test_workspace_write_rejects_hidden_or_managed_root(client: TestClient) -> None:
+    login(client)
+    hidden = client.put(
+        "/api/v1/workspace/file",
+        json={"scope": "user", "path": ".secret.md", "content": "x"},
+    )
+    assert hidden.status_code in (400, 422)
+    managed = client.put(
+        "/api/v1/workspace/file",
+        json={"scope": "user", "path": "outputs", "content": "x"},
+    )
+    assert managed.status_code == 403

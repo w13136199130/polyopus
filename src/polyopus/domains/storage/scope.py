@@ -195,6 +195,29 @@ def _base_scope(
     )
 
 
+def _thread_workspace_owner(
+    conn: sqlite3.Connection, *, tenant_id: str, thread_id: str, owner_id: str,
+) -> str:
+    """System-owned execution threads get one workspace per ticket/thread.
+
+    Before P0-04 every ticket thread shared ``users/system/workspaces`` and
+    could see/overwrite other tickets' files. A stable synthetic owner key keeps
+    those paths isolated (and still passes workspace segment validation).
+    """
+    if owner_id != "system":
+        return owner_id
+    row = conn.execute(
+        "SELECT ticket_id FROM timeline_events"
+        " WHERE tenant_id = ? AND kind = 'execution_thread'"
+        " AND json_extract(payload_json, '$.thread_id') = ?"
+        " ORDER BY id DESC LIMIT 1",
+        (tenant_id, thread_id),
+    ).fetchone()
+    if row is not None and row[0]:
+        return f"ticket_{row[0]}"
+    return f"thread_{thread_id}"
+
+
 def scope_for_thread(
     conn: sqlite3.Connection,
     *,
@@ -209,6 +232,9 @@ def scope_for_thread(
         (tenant_id, thread_id),
     ).fetchone()
     owner_id = str(row["owner_id"]) if row and row["owner_id"] else "unknown"
+    owner_id = _thread_workspace_owner(
+        conn, tenant_id=tenant_id, thread_id=thread_id, owner_id=owner_id,
+    )
     agent_id = str(row["agent_id"]) if row and row["agent_id"] else None
     if not agent_id:
         return _base_scope(
@@ -242,6 +268,10 @@ def sync_path_for_thread(
         "SELECT owner_id, agent_id FROM threads WHERE tenant_id = ? AND thread_id = ?",
         (tenant_id, thread_id),
     ).fetchone()
+    owner_id = str(row["owner_id"]) if row and row["owner_id"] else "unknown"
+    owner_id = _thread_workspace_owner(
+        conn, tenant_id=tenant_id, thread_id=thread_id, owner_id=owner_id,
+    )
     agent_id = str(row["agent_id"]) if row and row["agent_id"] else None
     if not agent_id:
         return
@@ -256,7 +286,6 @@ def sync_path_for_thread(
     ).fetchone()
     if backend is None or str(backend["kind"]) != "s3":
         return
-    owner_id = str(row["owner_id"]) if row and row["owner_id"] else "unknown"
     scope = resolve_agent_scope(
         conn, settings=settings, tenant_id=tenant_id,
         user_id=owner_id, agent_id=agent_id,

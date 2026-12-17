@@ -289,7 +289,14 @@ def uninstall_agent(
     *,
     tenant_id: str,
     agent_id: str,
+    user_id: str = "",
+    admin: bool = False,
 ) -> None:
+    if not admin:
+        agents_service.ensure_access(
+            conn, tenant_id=tenant_id, agent_id=agent_id,
+            user_id=user_id, write=True,
+        )
     agent = agents_service.get_agent(
         conn, tenant_id=tenant_id, agent_id=agent_id,
     )

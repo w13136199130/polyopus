@@ -256,7 +256,7 @@ async def polish_skill(
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     _pack_access(request, conn, user, pack_id, write=True)
-    registry = Registry(conn)
+    registry = Registry(conn, tenant_id=user.tenant_id)
     resolved = registry.resolve()
     if resolved.fake:
         raise AppError(
@@ -468,10 +468,15 @@ def get_catalog_skill(
     skill_id: str,
     request: Request,
     user: User = Depends(require_permission("agent:read")),
+    conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     skill = service.get_any_skill(
         request.app.state.settings.workspace_dir, tenant_id=user.tenant_id,
-        skill_id=skill_id,
+        skill_id=skill_id, viewer_id=user.user_id,
+        granted_ids=grant_service.viewable_keys(
+            conn, tenant_id=user.tenant_id, resource_type="skill_pack",
+            user_id=user.user_id,
+        ),
     )
     skill["enabled"] = skill_id not in service.disabled_skills(
         request.app.state.settings.workspace_dir, user.tenant_id,
@@ -488,7 +493,7 @@ def set_skill_enabled(
     skill_id: str,
     body: SkillEnabledBody,
     request: Request,
-    user: User = Depends(require_permission("agent:write")),
+    user: User = Depends(require_permission("admin:write")),
 ) -> dict[str, object]:
     enabled = service.set_skill_enabled(
         request.app.state.settings.workspace_dir,

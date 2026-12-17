@@ -331,7 +331,13 @@ def write_file(
     workspace = _scope(request, conn, user, body.scope)
     workspace.ensure_ready()
     root = workspace.path
-    target = _resolve(root, body.path)
+    # Keep the historical 403 for traversal/outside-workspace paths, then
+    # enforce mutation rules (hidden/symlink rejection).
+    _resolve(root, body.path)
+    target = _mutation_target(root, body.path)
+    rel = target.relative_to(root).as_posix()
+    if rel in PROTECTED_ROOTS:
+        raise AppError("FORBIDDEN", details={"reason": "managed_directory"})
     if target.is_dir():
         raise AppError("VALIDATION_FAILED", details={"path": "is_a_directory"})
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -346,8 +352,8 @@ def write_file(
     finally:
         if os.path.exists(temp_name):
             os.unlink(temp_name)
-    rel = target.relative_to(root).as_posix()
     workspace.sync_up(rel)
+    _audit(conn, user, "workspace.write", rel, {"size": len(data)})
     return {
         "path": rel,
         "content": body.content,
@@ -562,9 +568,19 @@ def tidy_root(
             workspace.rename(old_ref, new_ref)
         else:
             os.replace(path, target)
+        agent_scope = scope.startswith("agent:")
+        owner_filter = (
+            " AND thread_id IN (SELECT thread_id FROM threads"
+            " WHERE tenant_id = ? AND owner_id = ?"
+            + (" AND agent_id = ?" if agent_scope else "") + ")"
+        )
+        params: tuple[object, ...] = (new_ref, old_ref, user.tenant_id, user.tenant_id, user.user_id)
+        if agent_scope:
+            params += (scope.split(":", 1)[1],)
         conn.execute(
-            "UPDATE artifacts SET ref = ? WHERE ref = ? AND kind = 'file'",
-            (new_ref, old_ref),
+            "UPDATE artifacts SET ref = ? WHERE ref = ? AND kind = 'file'"
+            " AND tenant_id = ?" + owner_filter,
+            params,
         )
         moved.append({"from": old_ref, "to": new_ref, "size": size})
     if moved:

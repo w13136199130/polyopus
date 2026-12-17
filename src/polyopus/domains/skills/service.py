@@ -454,9 +454,14 @@ def set_skill_enabled(
 
 def get_any_skill(
     workspace_root: Path, *, tenant_id: str, skill_id: str,
+    viewer_id: str | None = None,
+    granted_ids: set[str] | None = None,
 ) -> dict[str, Any]:
     """Read a catalog skill (pack or bundled builtin) with its content."""
-    skill = all_skills(workspace_root, tenant_id=tenant_id).get(skill_id)
+    skill = all_skills(
+        workspace_root, tenant_id=tenant_id, viewer_id=viewer_id,
+        granted_ids=granted_ids,
+    ).get(skill_id)
     if skill is None:
         raise AppError("NOT_FOUND", details={"skillId": skill_id})
     if skill.get("builtin"):

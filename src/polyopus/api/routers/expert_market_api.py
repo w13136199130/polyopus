@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, Request
 
 from polyopus.api.deps import get_db, require_permission
 from polyopus.domains.experts import market
+from polyopus.domains.identity.authz import is_admin
 from polyopus.domains.identity.service import User
 
 router = APIRouter(prefix="/expert-market", tags=["skills"])
@@ -66,6 +67,8 @@ def uninstall_expert_agent(
         request.app.state.settings.workspace_dir,
         tenant_id=user.tenant_id,
         agent_id=agent_id,
+        user_id=user.user_id,
+        admin=is_admin(user),
     )
     return {"ok": True}
 
