@@ -489,9 +489,9 @@
 | PATCH | `/connectors/instances/{id}` | 修改 |
 | DELETE | `/connectors/instances/{id}` | 删除 |
 | POST | `/connectors/instances/{id}/probe` | 测试 |
-| POST | `/connectors/oauth/start` | 发起 OAuth |
-| GET | `/connectors/oauth/pending/{state}` | 轮询 |
-| GET | `/connectors/oauth/callback` | 回调 |
+| POST | `/connectors/oauth/start` | 发起 OAuth（真实 provider 授权尚未接入，返回 503 `oauth_not_implemented`） |
+| GET | `/connectors/oauth/pending/{state}` | 轮询历史 OAuth state |
+| GET | `/connectors/oauth/callback` | 回调（尚未接入，返回 503 `oauth_not_implemented`，不会签发授权） |
 | GET | `/plugins` | 已安装插件列表（含来源/路径/工具/运行时状态） |
 | GET | `/plugins/market` | 插件市场目录（22 个可执行 MCP 插件 + 分类） |
 | POST | `/plugins/market/{id}/install` | 从市场安装真实插件（`overwrite=true` 覆盖重装） |

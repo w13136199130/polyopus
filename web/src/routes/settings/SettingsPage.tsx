@@ -47,10 +47,9 @@ const TABS: Array<[Tab, string]> = [
 ];
 
 const NOTIFY_ITEMS: Array<[string, string, string]> = [
-  ["approval", "审批与提问", "有人需要你决定时提醒"],
-  ["task", "任务完成", "工单结束时通知"],
-  ["budget", "预算告警", "接近预算上限时提醒"],
-  ["weekly", "周报", "每周一汇总用量"],
+  ["approval", "审批与提问", "有人需要你决定时生成站内通知"],
+  ["task", "任务结果", "任务完成、失败或受阻时通知"],
+  ["budget", "预算告警", "预算超限导致任务阻塞时通知"],
 ];
 
 function messageOf(error: unknown): string {
@@ -481,7 +480,7 @@ export function SettingsPage() {
             <section className={styles.panel}>
               <div className={styles.panelHead}>
                 <b>通知偏好</b>
-                <span>保存到账号；站内通知仍会按服务端规则生成</span>
+                <span>保存到账号；关闭对应类型后不再生成该类站内通知（系统与导出通知始终生成）</span>
               </div>
               {NOTIFY_ITEMS.map(([key, label, hint]) => (
                 <label key={key} className={styles.switchRow}>

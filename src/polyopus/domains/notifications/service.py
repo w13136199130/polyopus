@@ -38,6 +38,39 @@ def _window_key(base: str, now: int, window_seconds: int) -> str:
     return f"{base}:{now // max(1, window_seconds)}"
 
 
+def _preference_key(kind: str, title: str, body: str | None) -> str | None:
+    """Map generated task notifications to the Settings preference switches."""
+    if kind != "task":
+        return None
+    text = f"{title}\n{body or ''}"
+    if title.startswith(("需要审批", "需要你回答")):
+        return "approval"
+    if "预算" in text:
+        return "budget"
+    return "task"
+
+
+def _preference_allows(
+    conn: sqlite3.Connection, *, tenant_id: str, user_id: str, pref_key: str,
+) -> bool:
+    row = conn.execute(
+        "SELECT preferences_json FROM users WHERE tenant_id = ? AND user_id = ?",
+        (tenant_id, user_id),
+    ).fetchone()
+    if row is None:
+        return True
+    try:
+        prefs = json.loads(str(row[0] or "{}"))
+    except (TypeError, ValueError):
+        return True
+    if not isinstance(prefs, dict):
+        return True
+    switches = prefs.get("notifications")
+    if not isinstance(switches, dict):
+        return True
+    return switches.get(pref_key) is not False
+
+
 def notify(
     conn: sqlite3.Connection,
     *,
@@ -53,6 +86,11 @@ def notify(
 ) -> str | None:
     """Insert one notification; duplicate dedupe keys are silently ignored."""
     if kind not in KINDS or not user_id:
+        return None
+    pref_key = _preference_key(kind, title, body)
+    if pref_key and not _preference_allows(
+        conn, tenant_id=tenant_id, user_id=user_id, pref_key=pref_key,
+    ):
         return None
     ts = now or int(time.time())
     key = dedupe_key or _window_key(f"{kind}:{title}", ts, window_seconds)

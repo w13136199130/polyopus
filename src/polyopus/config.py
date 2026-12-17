@@ -80,13 +80,11 @@ class Settings(BaseSettings):
     port: int = 8000
     log_level: str = "info"
     max_upload_mb: int = 10
-    default_timezone: str = "Asia/Shanghai"
     cors_origins: list[str] = []
     login_max_attempts: int = 5
     login_lockout_seconds: int = 900
     enable_dashboard: bool = True
     enable_api_docs: bool = True
-    require_setup_password: bool = True
     tls_enabled: bool = False
     tls_acme_staging: bool = False
     tls_mode: str = ""
@@ -120,7 +118,6 @@ def app_config_json(settings: Settings) -> dict[str, Any]:
         "port": settings.port,
         "log_level": settings.log_level,
         "max_upload_mb": settings.max_upload_mb,
-        "default_timezone": settings.default_timezone,
         "cors_origins": list(settings.cors_origins),
         "access_token_ttl_seconds": settings.access_ttl_seconds,
         "session_ttl_seconds": settings.session_ttl_seconds,
@@ -131,7 +128,6 @@ def app_config_json(settings: Settings) -> dict[str, Any]:
         "login_lockout_seconds": settings.login_lockout_seconds,
         "enable_dashboard": settings.enable_dashboard,
         "enable_api_docs": settings.enable_api_docs,
-        "require_setup_password": settings.require_setup_password,
         "database": {
             "driver": "sqlite",
             "sqlite_path": str(settings.db_path),
@@ -222,7 +218,6 @@ def normalize_app_config(
         "port": _int(merged.get("port"), "port", low=1, high=65535),
         "log_level": log_level,
         "max_upload_mb": _int(merged.get("max_upload_mb"), "max_upload_mb", low=1, high=1024),
-        "default_timezone": _str(merged.get("default_timezone"), "default_timezone"),
         "cors_origins": cors_origins,
         "access_token_ttl_seconds": _int(
             merged.get("access_token_ttl_seconds"), "access_token_ttl_seconds", low=1,
@@ -247,9 +242,6 @@ def normalize_app_config(
         ),
         "enable_dashboard": _bool(merged.get("enable_dashboard"), "enable_dashboard"),
         "enable_api_docs": _bool(merged.get("enable_api_docs"), "enable_api_docs"),
-        "require_setup_password": _bool(
-            merged.get("require_setup_password"), "require_setup_password",
-        ),
         "database": {"driver": "sqlite", "sqlite_path": sqlite_path},
         "tls": {
             "enabled": _bool(tls.get("enabled"), "tls.enabled"),
@@ -268,7 +260,6 @@ def normalize_app_config(
         "port": normalized["port"],
         "log_level": normalized["log_level"],
         "max_upload_mb": normalized["max_upload_mb"],
-        "default_timezone": normalized["default_timezone"],
         "cors_origins": normalized["cors_origins"],
         "access_ttl_seconds": normalized["access_token_ttl_seconds"],
         "session_ttl_seconds": normalized["session_ttl_seconds"],
@@ -279,7 +270,6 @@ def normalize_app_config(
         "login_lockout_seconds": normalized["login_lockout_seconds"],
         "enable_dashboard": normalized["enable_dashboard"],
         "enable_api_docs": normalized["enable_api_docs"],
-        "require_setup_password": normalized["require_setup_password"],
         "db_path": Path(sqlite_path),
         "tls_enabled": normalized["tls"]["enabled"],
         "tls_acme_staging": normalized["tls"]["acme_staging"],

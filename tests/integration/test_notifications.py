@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -108,6 +109,50 @@ def test_notifications_are_user_scoped(env: tuple[Path, TestClient, str]) -> Non
     assert listed.json()["unreadCount"] == 0
     missing = client.post(f"/api/v1/notifications/{hidden}/read")
     assert missing.status_code == 404
+
+
+def test_user_notification_preferences_suppress_matching_task_notices(
+    env: tuple[Path, TestClient, str],
+) -> None:
+    db, _client, owner = env
+    conn = m.connect(db)
+    try:
+        conn.execute(
+            "UPDATE users SET preferences_json = ? WHERE user_id = ?",
+            (json.dumps({"notifications": {
+                "approval": False, "task": False, "budget": False,
+            }}), owner),
+        )
+        conn.commit()
+        assert notifications.notify(
+            conn, tenant_id="default", user_id=owner, kind="task",
+            title="需要审批：fs.write", dedupe_key="pref:approval",
+        ) is None
+        assert notifications.notify(
+            conn, tenant_id="default", user_id=owner, kind="task",
+            title="任务完成", dedupe_key="pref:task",
+        ) is None
+        assert notifications.notify(
+            conn, tenant_id="default", user_id=owner, kind="task",
+            title="任务阻塞", body="预算超限：ticket 已用 2 > 上限 1",
+            dedupe_key="pref:budget",
+        ) is None
+        system = notifications.notify(
+            conn, tenant_id="default", user_id=owner, kind="system",
+            title="系统消息", dedupe_key="pref:system",
+        )
+        assert system is not None
+        conn.execute(
+            "UPDATE users SET preferences_json = ? WHERE user_id = ?",
+            (json.dumps({"notifications": {"task": True}}), owner),
+        )
+        conn.commit()
+        assert notifications.notify(
+            conn, tenant_id="default", user_id=owner, kind="task",
+            title="任务完成", dedupe_key="pref:task-on",
+        ) is not None
+    finally:
+        conn.close()
 
 
 def test_approval_request_notifies_thread_owner(

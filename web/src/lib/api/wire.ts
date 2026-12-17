@@ -1392,7 +1392,6 @@ export interface AppConfigFile {
   port: number;
   log_level: string;
   max_upload_mb: number;
-  default_timezone: string;
   cors_origins: string[];
   access_token_ttl_seconds: number;
   session_ttl_seconds: number;
@@ -1403,7 +1402,6 @@ export interface AppConfigFile {
   login_lockout_seconds: number;
   enable_dashboard: boolean;
   enable_api_docs: boolean;
-  require_setup_password: boolean;
   database: {
     driver: string;
     sqlite_path: string;

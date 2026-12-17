@@ -343,23 +343,14 @@ def oauth_start(
     ttl_seconds: int = 600,
 ) -> dict[str, Any]:
     _catalog(conn, kind)
-    state_id = "os_" + secrets.token_hex(10)
-    now = _now()
-    authorize_url = (
-        f"https://connect.invalid/oauth/{kind}?state={state_id}"
+    raise AppError(
+        "SERVICE_UNAVAILABLE",
+        details={
+            "reason": "oauth_not_implemented",
+            "kind": kind,
+            "message": "真实第三方 OAuth 授权尚未接入；自定义 MCP 请直接在配置中填写凭据。",
+        },
     )
-    conn.execute(
-        "INSERT INTO connector_oauth_states (tenant_id, state_id,"
-        " connector_kind, status, authorize_url, verifier_enc, expires_at,"
-        " created_at) VALUES (?, ?, ?, 'pending', ?, ?, ?, ?)",
-        (tenant_id, state_id, kind, authorize_url,
-         secretbox.encrypt(state_id, secret_key), now + ttl_seconds, now),
-    )
-    conn.commit()
-    return {
-        "stateId": state_id, "authorizeUrl": authorize_url,
-        "status": "pending", "expiresAt": now + ttl_seconds,
-    }
 
 
 def oauth_pending(
@@ -383,20 +374,10 @@ def oauth_pending(
 def oauth_callback(
     conn: sqlite3.Connection, *, tenant_id: str, state_id: str, code: str,
 ) -> dict[str, Any]:
-    row = conn.execute(
-        "SELECT * FROM connector_oauth_states WHERE tenant_id = ? AND state_id = ?",
-        (tenant_id, state_id),
-    ).fetchone()
-    if row is None:
-        raise AppError("VALIDATION_FAILED", details={"reason": "unknown_state"})
-    if str(row["status"]) != "pending" or int(row["expires_at"]) < _now():
-        raise AppError("CONFLICT", details={"reason": "state_not_pending"})
-    if not code.strip():
-        raise AppError("VALIDATION_FAILED", details={"reason": "code"})
-    conn.execute(
-        "UPDATE connector_oauth_states SET status = 'authorized',"
-        " finished_at = ? WHERE tenant_id = ? AND state_id = ?",
-        (_now(), tenant_id, state_id),
+    raise AppError(
+        "SERVICE_UNAVAILABLE",
+        details={
+            "reason": "oauth_not_implemented",
+            "message": "真实第三方 OAuth 授权尚未接入，回调不会签发授权状态。",
+        },
     )
-    conn.commit()
-    return {"ok": True, "stateId": state_id, "status": "authorized"}

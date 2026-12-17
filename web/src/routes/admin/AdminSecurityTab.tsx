@@ -721,6 +721,8 @@ export function AdminSecurityTab({
                     id="security-skill-mode"
                     data-testid="security-skill-mode"
                     value={skillMode}
+                    disabled
+                    title="技能扫描器尚未接入，当前配置不会执行扫描"
                     onChange={(event) =>
                       setSkillMode(event.target.value as SecuritySettingsPayload["skillScan"]["mode"])}
                   >
@@ -728,7 +730,7 @@ export function AdminSecurityTab({
                     <option value="block">阻断</option>
                   </select>
                   <p className={styles.hint}>
-                    技能安装前的静态扫描（后续版本接入）：当前保存扫描模式，待扫描器接入后生效。
+                    技能扫描器尚未接入：当前配置仅保留为占位，不会执行扫描，也不会阻断安装。
                   </p>
                 </div>
               </>

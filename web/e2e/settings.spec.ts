@@ -39,18 +39,18 @@ test("settings: appearance preferences and step-up key create", async ({ page })
 
   // notification preference is server-owned and survives reload
   await page.getByTestId("settings-tab-notifications").click();
-  const weekly = page.getByTestId("notify-weekly");
-  const before = await weekly.isChecked();
+  const taskPref = page.getByTestId("notify-task");
+  const before = await taskPref.isChecked();
   const patched = page.waitForResponse(
     (response) => response.url().endsWith("/api/v1/auth/me")
       && response.request().method() === "PATCH",
   );
-  await weekly.click();
+  await taskPref.click();
   await patched;
-  await expect(weekly).toBeChecked({ checked: !before });
+  await expect(taskPref).toBeChecked({ checked: !before });
   await page.reload();
   await page.getByTestId("settings-tab-notifications").click();
-  await expect(page.getByTestId("notify-weekly")).toBeChecked({ checked: !before });
+  await expect(page.getByTestId("notify-task")).toBeChecked({ checked: !before });
 
   // account tab: system snapshot + step-up API key
   await page.getByTestId("settings-tab-account").click();

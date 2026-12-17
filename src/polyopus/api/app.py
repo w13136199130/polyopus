@@ -256,7 +256,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     IMMUTABLE = {"Cache-Control": "public, max-age=31536000, immutable"}
     FALLBACK_EXCLUDED = ("api/", "assets/", "healthz", "docs", "openapi.json")
 
+    def _dashboard_disabled() -> JSONResponse:
+        return JSONResponse(
+            {
+                "error": {
+                    "code": "NOT_FOUND",
+                    "message": "Dashboard is disabled by app config (enable_dashboard=false)",
+                }
+            },
+            status_code=404,
+        )
+
     def _spa_or_hint() -> FileResponse | JSONResponse:
+        if not effective.enable_dashboard:
+            return _dashboard_disabled()
         index = WEB / "index.html"
         if not index.is_file():
             return JSONResponse(
@@ -267,7 +280,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return FileResponse(index, headers=NO_STORE)
 
     @app.get("/assets/{file_path:path}", include_in_schema=False)
-    def spa_asset(file_path: str) -> FileResponse:
+    def spa_asset(file_path: str) -> Response:
+        if not effective.enable_dashboard:
+            return _dashboard_disabled()
         target = (WEB / "assets" / file_path).resolve()
         if WEB.resolve() not in target.parents or not target.is_file():
             raise StarletteHTTPException(status_code=404)
@@ -275,6 +290,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/{path:path}", include_in_schema=False)
     def spa_fallback(path: str) -> Response:
+        if not effective.enable_dashboard:
+            if path.startswith("api/"):
+                raise StarletteHTTPException(status_code=404)
+            return _dashboard_disabled()
         if path == "" or path.startswith(FALLBACK_EXCLUDED):
             if path.startswith(("api/",)):
                 raise StarletteHTTPException(status_code=404)

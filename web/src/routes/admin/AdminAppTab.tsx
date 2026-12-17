@@ -1050,33 +1050,6 @@ export function AdminAppTab({
                               />
                               <p className={styles.hint}>聊天附件、工作区上传和知识库文档的单次上传上限。</p>
                             </label>
-                            <label className={styles.field}>
-                              <span>默认时区</span>
-                              <select
-                                data-testid="app-config-timezone"
-                                value={cfg.default_timezone}
-                                disabled={!canWrite}
-                                onChange={(event) => patchConfig({
-                                  default_timezone: event.target.value,
-                                })}
-                              >
-                                {[
-                                  "Asia/Shanghai", "Asia/Tokyo", "Asia/Singapore",
-                                  "Europe/London", "America/New_York", "UTC",
-                                ].includes(cfg.default_timezone) ? null : (
-                                  <option value={cfg.default_timezone}>
-                                    {cfg.default_timezone}
-                                  </option>
-                                )}
-                                {[
-                                  "Asia/Shanghai", "Asia/Tokyo", "Asia/Singapore",
-                                  "Europe/London", "America/New_York", "UTC",
-                                ].map((zone) => (
-                                  <option key={zone} value={zone}>{zone}</option>
-                                ))}
-                              </select>
-                              <p className={styles.hint}>IANA 时区，用于界面时间、定时任务和智能体。</p>
-                            </label>
                           </div>
                           <label className={styles.field}>
                             <span>CORS 来源</span>
@@ -1183,21 +1156,6 @@ export function AdminAppTab({
                                 checked={cfg.enable_api_docs}
                                 disabled={!canWrite}
                                 onChange={(next) => patchConfig({ enable_api_docs: next })}
-                              />
-                            </div>
-                            <div className={styles.configToggleRow}>
-                              <div>
-                                <b>首次安装需要密码</b>
-                                <p>关闭后可用环境变量做无人值守初始化。</p>
-                              </div>
-                              <Switch
-                                label="首次安装需要密码"
-                                testId="app-config-require-setup-password"
-                                checked={cfg.require_setup_password}
-                                disabled={!canWrite}
-                                onChange={(next) => patchConfig({
-                                  require_setup_password: next,
-                                })}
                               />
                             </div>
                           </div>

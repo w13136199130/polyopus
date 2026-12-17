@@ -95,31 +95,19 @@ def test_connector_instance_encrypts_and_probes(
     ).status_code == 200
 
 
-def test_oauth_state_is_validated(env: tuple[Path, TestClient]) -> None:
+def test_oauth_is_honestly_unavailable_until_provider_integration(
+    env: tuple[Path, TestClient],
+) -> None:
     _db, client = env
     started = client.post("/api/v1/connectors/oauth/start", json={"kind": "github"})
-    assert started.status_code == 200, started.text
-    state = started.json()["stateId"]
-    assert "connect.invalid" in started.json()["authorizeUrl"]
+    assert started.status_code == 503, started.text
+    assert started.json()["error"]["details"]["reason"] == "oauth_not_implemented"
 
-    pending = client.get(f"/api/v1/connectors/oauth/pending/{state}")
-    assert pending.status_code == 200
-    assert pending.json()["status"] == "pending"
-
-    denied = client.get("/api/v1/connectors/oauth/callback", params={
+    callback = client.get("/api/v1/connectors/oauth/callback", params={
         "state": "os_missing", "code": "abc",
     })
-    assert denied.status_code == 400
-    assert denied.json()["error"]["code"] == "VALIDATION_FAILED"
-
-    done = client.get("/api/v1/connectors/oauth/callback", params={
-        "state": state, "code": "code-123",
-    })
-    assert done.status_code == 200, done.text
-    assert done.json()["status"] == "authorized"
-
-    after = client.get(f"/api/v1/connectors/oauth/pending/{state}")
-    assert after.json()["status"] == "authorized"
+    assert callback.status_code == 503, callback.text
+    assert callback.json()["error"]["details"]["reason"] == "oauth_not_implemented"
 
 
 def test_mcp_instance_visual_config_probes_by_server_shape(

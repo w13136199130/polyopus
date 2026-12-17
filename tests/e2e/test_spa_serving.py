@@ -67,6 +67,27 @@ def test_healthz_not_swallowed(client: TestClient) -> None:
     assert response.json()["status"] == "ok"
 
 
+def test_dashboard_can_be_disabled_without_disabling_api(tmp_path: Path) -> None:
+    db = tmp_path / "spa-off.db"
+    conn = m.connect(db)
+    m.apply(conn, m.discover(MIGRATIONS))
+    ensure_admin(conn, password="p")
+    conn.close()
+    settings = Settings(
+        db_path=db, secret_key="s", access_ttl_seconds=3600,
+        session_ttl_seconds=86400, embedded_worker=False,
+        enable_dashboard=False,
+    )
+    with TestClient(create_app(settings)) as c:
+        root = c.get("/")
+        assert root.status_code == 404
+        assert root.json()["error"]["code"] == "NOT_FOUND"
+        assert "enable_dashboard=false" in root.json()["error"]["message"]
+        api = c.get("/api/v1/auth/me")
+        assert api.status_code == 401
+        assert api.json()["error"]["code"] == "UNAUTHORIZED"
+
+
 @pytest.mark.skipif(not (WEB / "index.html").is_file(), reason="dist not built")
 def test_hashed_assets_immutable(client: TestClient) -> None:
     index = client.get("/").text
