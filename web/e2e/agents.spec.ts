@@ -375,7 +375,7 @@ test("agents: bind an expert to a local storage backend", async ({ page }) => {
   )).toBe(0);
   await drawer.getByTestId("agent-storage-backend").scrollIntoViewIfNeeded();
   await drawer.getByTestId("agent-storage-backend").selectOption(backend.backendId);
-  await expect(drawer.getByText(/只影响此后新写入的文件/)).toBeVisible();
+  await expect(drawer.getByText(/原后端里的文件不会自动迁移/)).toBeVisible();
   await drawer.getByTestId("agent-save-draft").click();
   await expect(page.getByText(`已保存 ${name} 草稿`)).toBeVisible();
   await drawer.getByRole("button", { name: "关闭" }).click();

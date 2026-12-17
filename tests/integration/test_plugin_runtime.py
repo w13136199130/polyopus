@@ -199,6 +199,30 @@ def test_uninstall_removes_plugin_tools(world: World) -> None:
     assert row is not None and int(row[0]) == 0
 
 
+def test_new_expert_keeps_plugin_tools_disabled_by_default(
+    world: World,
+) -> None:
+    from polyopus.domains.tools import service as tools_service
+
+    _install(world)
+    admin_id = str(world.conn.execute(
+        "SELECT user_id FROM users WHERE username = 'admin'",
+    ).fetchone()[0])
+    created = agents.create_agent(
+        world.conn, tenant_id=TENANT, created_by=admin_id, name="默认关闭专家",
+        model="fake", system_prompt="x", workspace_root=world.workspace,
+    )
+    bindings = {
+        str(item["toolKey"]): bool(item["enabled"])
+        for item in tools_service.agent_bindings(
+            world.conn, tenant_id=TENANT, agent_id=str(created["agentId"]),
+        )["items"]
+    }
+    plugin_key = f"plugin.{PLUGIN_ID}.echo"
+    assert bindings[plugin_key] is False
+    assert bindings["fs.read"] is True
+
+
 def test_runtime_env_is_allowlisted_and_permissions_are_enforced() -> None:
     base_runtime = {
         "transport": "stdio",

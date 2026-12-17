@@ -84,7 +84,9 @@ WORKSPACE_WRITE_TOOLS: tuple[str, ...] = (
 BASELINE_TOOLS = frozenset(WORKSPACE_WRITE_TOOLS)
 
 
-def ensure_builtin_tools(conn: sqlite3.Connection) -> None:
+def ensure_builtin_tools(
+    conn: sqlite3.Connection, *, backfill: bool = True,
+) -> None:
     now = _now()
     for internal in GATEWAY_SPECS:
         conn.execute(
@@ -95,7 +97,8 @@ def ensure_builtin_tools(conn: sqlite3.Connection) -> None:
             (internal, json.dumps(_spec_payload(internal), ensure_ascii=False),
              now, now),
         )
-    backfill_legacy_agents(conn, now=now)
+    if backfill:
+        backfill_legacy_agents(conn, now=now)
     conn.commit()
 
 
@@ -126,7 +129,9 @@ def seed_agent_defaults(
     conn: sqlite3.Connection, *, tenant_id: str, agent_id: str,
 ) -> None:
     """Give a new expert explicit rows: baseline on, everything else off."""
-    ensure_builtin_tools(conn)
+    # Do not run legacy backfill here: the brand-new expert has no rows yet,
+    # so backfill would copy every global tool (including plugins/MCP) as on.
+    ensure_builtin_tools(conn, backfill=False)
     now = _now()
     for key in GATEWAY_SPECS:
         conn.execute(
