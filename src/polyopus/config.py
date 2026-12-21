@@ -112,8 +112,14 @@ class Settings(BaseSettings):
     async_tool_max_workers: int = 8
     async_tool_max_per_tenant: int = 4
     async_tool_max_per_turn: int = 2
-    # LV1-06A plugin sandbox mode: auto|process|container|wasm.
+    # LV1-06A/B plugin sandbox mode and OS resource limits.
     plugin_sandbox_mode: Literal["auto", "process", "container", "wasm"] = "auto"
+    plugin_sandbox_memory_mb: int = 256
+    plugin_sandbox_cpu_seconds: int = 60
+    plugin_sandbox_max_processes: int = 16
+    plugin_sandbox_image: str = "python:3.12-slim"
+    # LV1-06C: high-assurance OCI runtime (auto|default|runc|runsc|kata-runtime|kata|firecracker)
+    plugin_sandbox_oci_runtime: str = "auto"
     login_max_attempts: int = 5
     login_lockout_seconds: int = 900
     enable_dashboard: bool = True

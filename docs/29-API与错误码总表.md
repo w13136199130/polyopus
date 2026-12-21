@@ -507,7 +507,8 @@
 | POST | `/connectors/instances/{id}/oauth/refresh` | 强制刷新 OAuth access token（使用 refresh_token，更新加密配置与到期元数据，写脱敏审计） |
 | POST | `/connectors/instances/{id}/oauth/revoke` | 调用 provider revoke（若支持）并清除本地加密令牌/工具，实例置 `expired`（需重新授权）；写脱敏审计 |
 | GET | `/plugins` | 已安装插件列表（含来源/路径/工具/运行时状态、isolationLevel/sandboxMode、签名/权限与撤销状态） |
-| GET | `/plugins/market` | 插件市场目录（22 个可执行 MCP 插件 + 分类） |
+| GET | `/plugins/market` | 插件市场目录（22 个可执行 MCP 插件 + 分类；返回 `latestVersion`/`updateAvailable`/安装状态） |
+| POST | `/plugins/market/validate` | 原生市场包预检（base64 ZIP + 必填签名/签名者；校验边界、manifest、Ed25519、runtime 文件与沙箱能力，不安装） |
 | POST | `/plugins/market/{id}/install` | 从市场安装真实插件（`overwrite=true` 覆盖重装） |
 | POST | `/plugins/reload` | 重新验签并发现所有运行时插件工具；验签失败置 failed 并停用工具 |
 | POST | `/plugins/install-zip` | 从 base64 ZIP 包安装（`manifest.json` + runtime + 必填 `signature`/`signer`，Ed25519 公钥验签） |

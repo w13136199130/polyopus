@@ -85,12 +85,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     effective = settings or load_settings()
     validate_runtime_settings(effective)
     from polyopus.domains.plugins import runtime as plugin_runtime
+    from polyopus.domains.plugins import sandbox as plugin_sandbox
     from polyopus.platform.security import secretbox
     from polyopus.workers import async_tools
 
     secretbox.configure_from_settings(effective)
     async_tools.configure_limits(effective)
     plugin_runtime.configure_sandbox_mode(effective.plugin_sandbox_mode)
+    plugin_sandbox.configure_limits(effective)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:

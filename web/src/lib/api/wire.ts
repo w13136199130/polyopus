@@ -1494,6 +1494,7 @@ export interface PluginMarketItem {
   icon: string;
   color: string;
   version: string;
+  latestVersion: string;
   permissions: string[];
   requiresNetwork: boolean;
   tools: string[];
@@ -1501,6 +1502,7 @@ export interface PluginMarketItem {
   installed: boolean;
   installedVersion: string | null;
   installedStatus: PluginRow["status"] | null;
+  updateAvailable: boolean;
 }
 
 export interface PluginMarketResponse {

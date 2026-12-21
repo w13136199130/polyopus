@@ -159,7 +159,7 @@ def _validate(manifest: dict[str, Any]) -> None:
     runtime_cfg = manifest.get("runtime")
     if isinstance(runtime_cfg, dict):
         transport = str(runtime_cfg.get("transport") or "stdio")
-        if transport not in ("stdio", "http"):
+        if transport not in ("stdio", "http", "wasm"):
             raise AppError(
                 "PLUGIN_INVALID_ARCHIVE",
                 details={"field": "runtime.transport", "reason": "unsupported"},
@@ -173,6 +173,43 @@ def _validate(manifest: dict[str, Any]) -> None:
                     "transport": "http",
                 },
             )
+        if transport == "wasm":
+            module_raw = (
+                runtime_cfg.get("wasmModule")
+                if runtime_cfg.get("wasmModule") is not None
+                else runtime_cfg.get("module")
+            )
+            if not isinstance(module_raw, str) or not module_raw.strip():
+                raise AppError(
+                    "PLUGIN_INVALID_ARCHIVE",
+                    details={
+                        "field": "runtime.wasmModule",
+                        "reason": "wasm_module_required",
+                    },
+                )
+            module_clean = module_raw.strip()
+            module_path = Path(module_clean)
+            if (
+                len(module_clean) > 500
+                or "\x00" in module_clean
+                or module_path.is_absolute()
+                or ".." in module_path.parts
+            ):
+                raise AppError(
+                    "PLUGIN_INVALID_ARCHIVE",
+                    details={
+                        "field": "runtime.wasmModule",
+                        "reason": "unsafe_runtime_module",
+                    },
+                )
+            if parsed_permissions.network:
+                raise AppError(
+                    "PLUGIN_INVALID_ARCHIVE",
+                    details={
+                        "field": "permissions",
+                        "reason": "wasm_network_unsupported",
+                    },
+                )
         if not parsed_permissions.tools_call:
             raise AppError(
                 "PLUGIN_INVALID_ARCHIVE",
@@ -536,11 +573,40 @@ def _validate_install_runtime_paths(
     runtime_cfg = manifest.get("runtime")
     if not isinstance(runtime_cfg, dict):
         return
-    if str(runtime_cfg.get("transport") or "stdio") != "stdio":
+    transport = str(runtime_cfg.get("transport") or "stdio")
+    if transport not in ("stdio", "wasm"):
         return
     package_root = _package_dir(plugins_dir, plugin_id)
     cwd = str(runtime_cfg.get("cwd") or "").strip()
     command = str(runtime_cfg.get("command") or "").strip()
+    module_raw = str(
+        runtime_cfg.get("wasmModule") or runtime_cfg.get("module") or ""
+    ).strip()
+    if transport == "wasm" and package_root is not None:
+        base = package_root.resolve()
+        if not module_raw:
+            raise AppError(
+                "PLUGIN_INVALID_ARCHIVE",
+                details={"reason": "wasm_module_required"},
+            )
+        candidate = Path(module_raw)
+        if candidate.is_absolute() or not (base / candidate).resolve().is_relative_to(base):
+            raise AppError(
+                "PLUGIN_INVALID_ARCHIVE",
+                details={"reason": "unsafe_runtime_module"},
+            )
+        if cwd:
+            cwd_candidate = Path(cwd)
+            if not cwd_candidate.is_absolute():
+                cwd_candidate = base / cwd_candidate
+            if not cwd_candidate.resolve().is_relative_to(base):
+                raise AppError(
+                    "PLUGIN_INVALID_ARCHIVE",
+                    details={"reason": "unsafe_runtime_cwd"},
+                )
+        return
+    if transport != "stdio":
+        return
     if package_root is not None:
         base = package_root.resolve()
         if cwd:
@@ -1059,6 +1125,17 @@ def list_market_plugins(
     for entry in catalog.MARKET_PLUGINS:
         plugin_id = str(entry["id"])
         row = installed.get(plugin_id)
+        latest_version = str(entry["version"])
+        installed_version = str(row["version"]) if row is not None else None
+        update_available = False
+        if installed_version is not None:
+            try:
+                update_available = (
+                    dependencies.parse_version(latest_version)
+                    > dependencies.parse_version(installed_version)
+                )
+            except ValueError:
+                update_available = latest_version != installed_version
         items.append({
             "id": plugin_id,
             "pluginId": plugin_id,
@@ -1067,14 +1144,16 @@ def list_market_plugins(
             "category": entry.get("category") or "工具",
             "icon": entry.get("icon") or "🧩",
             "color": entry.get("color") or "#6366f1",
-            "version": entry["version"],
+            "version": latest_version,
+            "latestVersion": latest_version,
             "permissions": list(entry.get("permissions") or []),
             "requiresNetwork": "network" in (entry.get("permissions") or []),
             "tools": [tool["name"] for tool in entry.get("tools") or []],
             "toolCount": len(entry.get("tools") or []),
             "installed": row is not None,
-            "installedVersion": str(row["version"]) if row is not None else None,
+            "installedVersion": installed_version,
             "installedStatus": str(row["status"]) if row is not None else None,
+            "updateAvailable": update_available,
         })
     return {"items": items, "categories": list(catalog.MARKET_CATEGORIES)}
 
@@ -1169,6 +1248,132 @@ def _zip_manifest(archive: zipfile.ZipFile) -> tuple[dict[str, Any], str]:
         )
     prefix = chosen[: -len("manifest.json")]
     return raw, prefix
+
+
+def validate_plugin_package(
+    *,
+    content_base64: str,
+    secret_key: str,
+    signature: str | None = None,
+    signer: str = "local",
+    trusted_keys: str | Mapping[str, str] | None = None,
+) -> dict[str, Any]:
+    """Preflight a native market plugin ZIP without touching the database."""
+    try:
+        payload = base64.b64decode(content_base64, validate=True)
+    except Exception as exc:  # noqa: BLE001
+        raise AppError(
+            "PLUGIN_INVALID_ARCHIVE", details={"reason": "base64"},
+        ) from exc
+    if not payload or len(payload) > MAX_ZIP_BYTES:
+        raise AppError(
+            "PLUGIN_INVALID_ARCHIVE",
+            details={"reason": "size", "limit": MAX_ZIP_BYTES},
+        )
+    try:
+        archive = zipfile.ZipFile(io.BytesIO(payload))
+    except zipfile.BadZipFile as exc:
+        raise AppError(
+            "PLUGIN_INVALID_ARCHIVE", details={"reason": "zip"},
+        ) from exc
+    with archive:
+        infos = [info for info in archive.infolist() if not info.is_dir()]
+        if len(infos) > MAX_ZIP_FILES:
+            raise AppError(
+                "PLUGIN_INVALID_ARCHIVE",
+                details={"reason": "too_many_files", "limit": MAX_ZIP_FILES},
+            )
+        total = sum(max(0, int(info.file_size)) for info in infos)
+        if total > MAX_ZIP_UNPACKED_BYTES:
+            raise AppError(
+                "PLUGIN_INVALID_ARCHIVE",
+                details={
+                    "reason": "unpacked_too_large",
+                    "limit": MAX_ZIP_UNPACKED_BYTES,
+                },
+            )
+        manifest, prefix = _zip_manifest(archive)
+        _validate(manifest)
+        keys = trust.trusted_public_keys(secret_key, trusted_keys)
+        trust.verify_manifest_signature(manifest, signature, signer, keys)
+        plugin_id = _check_plugin_id(str(manifest["id"]))
+        major = str(manifest["apiVersion"]).split(".")[0]
+        runtime_cfg = manifest.get("runtime")
+        if major != RUNTIME_API_MAJOR or not isinstance(runtime_cfg, dict):
+            raise AppError(
+                "PLUGIN_INVALID_ARCHIVE",
+                details={
+                    "field": "runtime",
+                    "reason": "runtime_required",
+                    "expected": f"{RUNTIME_API_MAJOR}.0",
+                },
+            )
+        files: list[str] = []
+        for info in infos:
+            raw_name = info.filename.replace("\\", "/")
+            if "__MACOSX/" in raw_name or raw_name.startswith("."):
+                continue
+            if prefix and not raw_name.startswith(prefix):
+                continue
+            rel_raw = raw_name[len(prefix):] if prefix else raw_name
+            if not rel_raw:
+                continue
+            files.append(_safe_zip_rel(rel_raw))
+        transport = str(runtime_cfg.get("transport") or "stdio")
+        if transport == "wasm":
+            module_raw = str(
+                runtime_cfg.get("wasmModule")
+                or runtime_cfg.get("module")
+                or ""
+            ).strip()
+            module_rel = module_raw.replace("\\", "/")
+            while module_rel.startswith("./"):
+                module_rel = module_rel[2:]
+            if module_rel not in files:
+                raise AppError(
+                    "PLUGIN_INVALID_ARCHIVE",
+                    details={
+                        "field": "runtime.wasmModule",
+                        "reason": "runtime_file_missing",
+                        "path": module_raw[:120],
+                    },
+                )
+        isolation = runtime.resolve_isolation(
+            plugin_id, manifest, signer=signer, raise_on_block=False,
+        )
+        parsed_perms = permissions.parse_permissions(manifest)
+        tool_names: list[str] = []
+        for tool in manifest.get("tools") or []:
+            if isinstance(tool, dict) and tool.get("name"):
+                tool_names.append(str(tool["name"]))
+            elif isinstance(tool, str):
+                tool_names.append(tool)
+        return {
+            "valid": True,
+            "pluginId": plugin_id,
+            "name": str(manifest.get("name") or plugin_id),
+            "version": str(manifest["version"]),
+            "apiVersion": str(manifest["apiVersion"]),
+            "description": str(manifest.get("description") or ""),
+            "category": str(manifest.get("category") or "工具"),
+            "permissions": list(parsed_perms.raw),
+            "tools": tool_names,
+            "runtimeTransport": transport,
+            "files": len(files),
+            "unpackedBytes": total,
+            "archiveSha256": hashlib.sha256(payload).hexdigest(),
+            "manifestSha256": hashlib.sha256(
+                _canonical(manifest).encode()
+            ).hexdigest(),
+            "signatureVerified": True,
+            "signer": signer,
+            "publicKey": keys.get(signer, ""),
+            "sandboxMode": isolation["sandboxMode"],
+            "isolationLevel": isolation["isolationLevel"],
+            "osSandboxed": bool(isolation["osSandboxed"]),
+            "sandboxBlockedReason": isolation.get("blockedReason") or "",
+            "sandboxBackend": isolation.get("backend", ""),
+        }
 
 
 def install_zip_plugin(

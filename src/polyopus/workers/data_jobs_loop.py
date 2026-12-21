@@ -37,12 +37,11 @@ def run_data_jobs_loop(
     workspace_dir_factory: Callable[[], Path] | None = None,
 ) -> int:
     from polyopus.domains.audit import service as audit
-    from polyopus.domains.data_jobs import service as data_jobs
     from polyopus.platform.db.migrator import connect
+    from polyopus.workers import jobs_loop
 
     completed = 0
     last_purge = 0.0
-    workspace_dir = (workspace_dir_factory or _workspace_dir)()
     conn = None
     while not stop.is_set():
         try:
@@ -63,10 +62,10 @@ def run_data_jobs_loop(
                         retention_days=int(load_settings().audit_retention_days),
                     )
                     last_purge = now
-                data_dir = (data_dir_factory or _data_dir)()
-                done = data_jobs.run_pending(
-                    conn, data_dir, workspace_dir=workspace_dir,
+                stats = jobs_loop.process_once(
+                    conn, max_jobs=5, owner="data_jobs_loop",
                 )
+                done = int(stats.get("processed", 0))
             completed += done
             if not done:
                 stop.wait(poll_seconds)

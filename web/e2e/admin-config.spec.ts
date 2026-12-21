@@ -354,7 +354,7 @@ test("admin: plugin marketplace installs a real plugin and opens details", async
   await expect(detailDrawer.getByTestId("admin-plugin-trust"))
     .toContainText("Ed25519 公钥验签通过");
   await expect(detailDrawer.getByTestId("admin-plugin-sandbox"))
-    .toContainText("P3-04/D-09");
+    .toContainText("进程隔离");
   await detailDrawer.getByTestId("admin-plugin-detail-remove").click();
   const confirm = page.getByRole("dialog", { name: "卸载插件" });
   await expect(confirm).toBeVisible();

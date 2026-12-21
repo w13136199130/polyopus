@@ -33,6 +33,15 @@ class ZipInstallBody(BaseModel):
     signer: str = "local"
 
 
+class PackageValidateBody(BaseModel):
+    filename: str = ""
+    content_base64: str = Field(
+        validation_alias=AliasChoices("contentBase64", "content_base64"),
+    )
+    signature: str | None = None
+    signer: str = "local"
+
+
 class PluginPatchBody(BaseModel):
     enabled: bool | None = None
     revoked: bool | None = None
@@ -66,6 +75,22 @@ def list_market(
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     return service.list_market_plugins(conn, tenant_id=user.tenant_id)
+
+
+@router.post("/market/validate")
+def validate_market_plugin_package(
+    body: PackageValidateBody,
+    request: Request,
+    user: User = Depends(require_permission("admin:write")),
+) -> dict[str, object]:
+    del user
+    return service.validate_plugin_package(
+        content_base64=body.content_base64,
+        secret_key=_secret(request),
+        signature=body.signature,
+        signer=body.signer,
+        trusted_keys=_trusted_keys(request),
+    )
 
 
 @router.post("/market/{plugin_id}/install")

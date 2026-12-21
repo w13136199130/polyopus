@@ -179,10 +179,13 @@ export function AdminPluginsTab({
   const installedCount = plugins.length;
 
   function installFromMarket(item: PluginMarketItem) {
+    const overwriteExisting = overwrite || item.updateAvailable;
     installMarket.mutate(
-      { pluginId: item.pluginId, overwrite },
+      { pluginId: item.pluginId, overwrite: overwriteExisting },
       {
-        onSuccess: (plugin) => onNotice(`已安装插件「${plugin.name}」`),
+        onSuccess: (plugin) => onNotice(
+          `${item.updateAvailable ? "已更新" : "已安装"}插件「${plugin.name}」`,
+        ),
         onError: (error) => onError(messageOf(error)),
       },
     );
@@ -649,8 +652,17 @@ export function AdminPluginsTab({
                           <span>tool · {item.category} · v{item.version}</span>
                         </div>
                         {installed ? (
-                          <span className={`${styles.badge} ${styles.badgeGreen}`}>
-                            已安装
+                          <span
+                            className={`${styles.badge} ${
+                              item.updateAvailable
+                                ? styles.badgeRed
+                                : styles.badgeGreen
+                            }`}
+                            data-testid={`admin-plugin-market-status-${item.id}`}
+                          >
+                            {item.updateAvailable
+                              ? `可更新 v${item.latestVersion}`
+                              : "已安装"}
                           </span>
                         ) : null}
                       </div>
@@ -660,18 +672,24 @@ export function AdminPluginsTab({
                         <span className={styles.spacer} />
                         <Button
                           size="sm"
-                          variant={installed && !overwrite ? "secondary" : "primary"}
+                          variant={
+                            installed && !overwrite && !item.updateAvailable
+                              ? "secondary"
+                              : "primary"
+                          }
                           data-testid={`admin-plugin-install-${item.id}`}
                           disabled={
                             !canWrite
-                            || (installed && !overwrite)
+                            || (installed && !overwrite && !item.updateAvailable)
                             || (installMarket.isPending && installingId !== item.id)
                           }
                           loading={installingId === item.id}
                           onClick={() => installFromMarket(item)}
                         >
                           {installed
-                            ? (overwrite ? "重新安装" : "已安装")
+                            ? (item.updateAvailable
+                              ? `更新到 v${item.latestVersion}`
+                              : (overwrite ? "重新安装" : "已安装"))
                             : "安装"}
                         </Button>
                       </div>
@@ -825,7 +843,11 @@ export function AdminPluginsTab({
                   <dd data-testid="admin-plugin-sandbox">
                     {selectedPlugin.revoked
                       ? `已撤销：${selectedPlugin.revocationReason || "策略撤销"}`
-                      : `${selectedPlugin.isolationLevel || "process"} 隔离 · sandboxMode=${selectedPlugin.sandboxMode || "process"} · 进程隔离基线（环境变量白名单、包目录 cwd、超时/进程树终止、输出上限）；尚未启用 OS 级只读文件系统/独立用户（归 P3-04/D-09）`}
+                      : `${selectedPlugin.isolationLevel || "process"} 隔离 · sandboxMode=${selectedPlugin.sandboxMode || "process"} · ${
+                        selectedPlugin.osSandboxed
+                          ? "OS 级沙箱已启用（只读文件系统/能力限制/资源配额/网络默认禁止）"
+                          : "受控进程隔离（Job Object/rlimit、环境变量白名单、包目录 cwd、超时/进程树终止）；强隔离后端不可用时仅允许内部可信插件"
+                      }`}
                   </dd>
                 </div>
                 <div>

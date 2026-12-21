@@ -19,7 +19,13 @@ from typing import Any
 
 from polyopus.domains.audit import service as audit
 from polyopus.domains.connectors import mcp
-from polyopus.domains.plugins import dependencies, permissions, revocations, trust
+from polyopus.domains.plugins import (
+    dependencies,
+    permissions,
+    revocations,
+    sandbox,
+    trust,
+)
 from polyopus.platform.errors import AppError
 
 RUNTIME_API_MAJOR = "2"
@@ -85,8 +91,13 @@ def requested_sandbox_mode() -> str:
 
 
 def sandbox_backend_available(mode: str) -> bool:
-    # Strong backends (container/wasm) are implemented in LV1-06B/C.
-    return mode == "process"
+    if mode == "process":
+        return True
+    return sandbox.sandbox_backend_available(mode)
+
+
+def request_wasm_mismatch(requested: str, transport: str) -> bool:
+    return (requested or "").strip().lower() == "wasm" and transport != "wasm"
 
 
 def resolve_isolation(
@@ -98,8 +109,8 @@ def resolve_isolation(
 ) -> dict[str, Any]:
     """Resolve requested sandboxMode -> effective mode + isolationLevel."""
     requested = requested_sandbox_mode()
-    has_runtime = runtime_of(manifest) is not None
-    if not has_runtime:
+    runtime_cfg = runtime_of(manifest)
+    if runtime_cfg is None:
         return {
             "requested": requested,
             "sandboxMode": "none",
@@ -108,28 +119,28 @@ def resolve_isolation(
             "blocked": False,
             "blockedReason": "",
         }
+    transport = str(runtime_cfg.get("transport") or "stdio")
+    if transport == "wasm":
+        requested = "wasm"
     internal = (signer or "") == "local"
-    blocked_reason = ""
+    if request_wasm_mismatch(requested, transport):
+        mode, backend, isolation = "wasm", "", "none"
+        blocked_reason = "wasm_transport_required"
+    else:
+        mode, backend, isolation, blocked_reason = sandbox.effective_backend(
+            requested, internal=internal,
+        )
+    available = sandbox.available_sandbox_modes()
     details: dict[str, Any] = {
         "pluginId": plugin_id,
         "requestedSandboxMode": requested,
         "required": ["container", "wasm"],
-        "available": ["process"],
+        "available": available,
         "thirdParty": not internal,
+        "backend": backend,
     }
-    if requested in ("container", "wasm"):
-        if not sandbox_backend_available(requested):
-            blocked_reason = "sandbox_backend_unavailable"
-            details["reason"] = blocked_reason
-    elif requested == "process":
-        if not internal:
-            blocked_reason = "sandbox_mode_insufficient"
-            details["reason"] = blocked_reason
-    else:  # auto: prefer strong backend, fall back to process only for internal
-        if not internal:
-            blocked_reason = "sandbox_mode_insufficient"
-            details["reason"] = blocked_reason
     if blocked_reason:
+        details["reason"] = blocked_reason
         if raise_on_block:
             raise AppError("PLUGIN_RUNTIME_UNAVAILABLE", details=details)
         return {
@@ -139,14 +150,18 @@ def resolve_isolation(
             "osSandboxed": False,
             "blocked": True,
             "blockedReason": blocked_reason,
+            "backend": backend,
         }
     return {
         "requested": requested,
-        "sandboxMode": "process",
-        "isolationLevel": "process",
-        "osSandboxed": False,
+        "sandboxMode": mode,
+        "isolationLevel": isolation,
+        "osSandboxed": isolation in (
+            "container", "namespace", "seatbelt", "gvisor", "vm", "wasm",
+        ),
         "blocked": False,
         "blockedReason": "",
+        "backend": backend,
     }
 
 
@@ -176,6 +191,7 @@ def server_of(
     plugin_id: str, manifest: dict[str, Any], *,
     extra_env: dict[str, str] | None = None,
     signer: str = "local",
+    workspace: str | Path | None = None,
 ) -> mcp.McpServer:
     runtime = runtime_of(manifest)
     if runtime is None:
@@ -184,7 +200,7 @@ def server_of(
             details={"pluginId": plugin_id, "reason": "runtime_missing"},
         )
     transport = str(runtime.get("transport") or "stdio")
-    if transport not in ("stdio", "http"):
+    if transport not in ("stdio", "http", "wasm"):
         raise AppError(
             "PLUGIN_RUNTIME_UNAVAILABLE",
             details={"pluginId": plugin_id, "reason": "transport"},
@@ -312,7 +328,53 @@ def server_of(
     package_path = str(manifest.get("packagePath") or "").strip()
     command = str(runtime.get("command") or "")
     cwd = str(runtime.get("cwd") or "")
-    if package_path and transport == "stdio":
+    if transport == "wasm":
+        module_raw = str(
+            runtime.get("wasmModule") or runtime.get("module") or ""
+        ).strip()
+        if not module_raw:
+            raise AppError(
+                "PLUGIN_RUNTIME_UNAVAILABLE",
+                details={"pluginId": plugin_id, "reason": "wasm_module_required"},
+            )
+        if not package_path:
+            raise AppError(
+                "PLUGIN_RUNTIME_UNAVAILABLE",
+                details={"pluginId": plugin_id, "reason": "wasm_package_required"},
+            )
+        base = Path(package_path).expanduser().resolve()
+        module_candidate = Path(module_raw)
+        if module_candidate.is_absolute():
+            raise AppError(
+                "PLUGIN_RUNTIME_UNAVAILABLE",
+                details={"pluginId": plugin_id, "reason": "unsafe_runtime_module"},
+            )
+        resolved_module = (base / module_candidate).resolve()
+        if not resolved_module.is_relative_to(base):
+            raise AppError(
+                "PLUGIN_RUNTIME_UNAVAILABLE",
+                details={"pluginId": plugin_id, "reason": "unsafe_runtime_module"},
+            )
+        if not resolved_module.is_file():
+            raise AppError(
+                "PLUGIN_RUNTIME_UNAVAILABLE",
+                details={"pluginId": plugin_id, "reason": "wasm_module_missing"},
+            )
+        if cwd:
+            cwd_candidate = Path(cwd)
+            if not cwd_candidate.is_absolute():
+                cwd_candidate = base / cwd_candidate
+            resolved_cwd = cwd_candidate.resolve()
+            if not resolved_cwd.is_relative_to(base):
+                raise AppError(
+                    "PLUGIN_RUNTIME_UNAVAILABLE",
+                    details={"pluginId": plugin_id, "reason": "unsafe_runtime_cwd"},
+                )
+            cwd = str(resolved_cwd)
+        else:
+            cwd = str(base)
+        command = str(resolved_module)
+    elif package_path and transport == "stdio":
         base = Path(package_path).expanduser().resolve()
         if cwd:
             candidate = Path(cwd)
@@ -357,9 +419,24 @@ def server_of(
             raise
         except Exception:  # noqa: BLE001 - config is optional in tests
             pass
+    sandbox_runner: Any = None
+    sandbox_policy: Any = None
+    if transport in ("stdio", "wasm"):
+        package_dir = (
+            Path(package_path).expanduser().resolve()
+            if package_path else None
+        )
+        workspace_dir = (
+            Path(workspace).expanduser().resolve()
+            if workspace is not None and str(workspace).strip() else None
+        )
+        sandbox_runner, sandbox_policy = sandbox.runner_for_plugin(
+            plugin_id, manifest, signer=signer,
+            package_dir=package_dir, workspace_dir=workspace_dir,
+        )
     return mcp.McpServer(
         name=f"plugin:{plugin_id}",
-        transport=transport,
+        transport="stdio" if transport == "wasm" else transport,
         url=str(runtime.get("url") or ""),
         command=command,
         args=tuple(str(item) for item in args) if isinstance(args, list) else (),
@@ -371,6 +448,8 @@ def server_of(
         isolate_env=True,
         sandbox=True,
         allowed_hosts=allowed_hosts,
+        sandbox_runner=sandbox_runner,
+        sandbox_policy=sandbox_policy,
     )
 
 
@@ -378,10 +457,12 @@ def discover_tools(
     plugin_id: str, manifest: dict[str, Any], *,
     extra_env: dict[str, str] | None = None,
     signer: str = "local",
+    workspace: str | Path | None = None,
 ) -> list[mcp.McpTool]:
     try:
         return mcp.discover(server_of(
             plugin_id, manifest, extra_env=extra_env, signer=signer,
+            workspace=workspace,
         ))
     except AppError:
         raise
@@ -454,6 +535,7 @@ def _audit_call(
         "requestedSandboxMode": isolation.get("requested", "auto"),
         "isolationLevel": isolation.get("isolationLevel", "none"),
         "osSandboxed": bool(isolation.get("osSandboxed", False)),
+        "sandboxBackend": isolation.get("backend", ""),
         "permissions": list(perms.raw) if perms is not None else [],
     }
     if perms is not None:
@@ -484,6 +566,7 @@ def call_tool(
     plugin_id: str,
     tool_name: str,
     arguments: dict[str, Any],
+    workspace: str | Path | None = None,
 ) -> dict[str, Any]:
     row = conn.execute(
         "SELECT p.plugin_id, p.version, p.manifest_json, p.status, p.signature,"
@@ -549,7 +632,9 @@ def call_tool(
                 "TOOL_DISABLED",
                 details={"pluginId": plugin_id, "tool": tool_name},
             )
-        resolve_isolation(plugin_id, manifest, signer=signer, raise_on_block=True)
+        isolation = resolve_isolation(
+            plugin_id, manifest, signer=signer, raise_on_block=True,
+        )
         extra_env: dict[str, str] = {}
         if perms is not None and (perms.env_all or perms.env_names):
             try:
@@ -563,6 +648,7 @@ def call_tool(
                 extra_env = {}
         server = server_of(
             plugin_id, manifest, extra_env=extra_env, signer=signer,
+            workspace=workspace,
         )
         try:
             result = mcp.call(server, tool_name, arguments)

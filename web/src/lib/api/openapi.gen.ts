@@ -80,6 +80,7 @@ export interface ObservabilityTestBody { baseUrl?: string; publicKey?: string; s
 export interface PackCreateBody { description?: string; name: string; shared?: boolean }
 export interface PackImportBody { contentBase64: string; filename?: string | null; name?: string | null }
 export interface PackPatchBody { description?: string | null; name?: string | null; shared?: boolean | null }
+export interface PackageValidateBody { contentBase64: string; filename?: string; signature?: string | null; signer?: string }
 export interface PasskeyBody { loginEnabled?: boolean; origins?: Array<string>; rpId?: string; rpName?: string }
 export interface PatchCronBody { enabled?: boolean | null; name?: string | null; schedule?: string | null; text?: string | null; timezone?: string | null }
 export interface PatchThreadBody { pinned?: boolean | null; settings?: Record<string, unknown> | null; title?: string | null }
@@ -421,6 +422,7 @@ export const OPENAPI_ROUTES = {
   "POST /api/v1/plugins/examples/install": "install_examples_api_v1_plugins_examples_install_post",
   "POST /api/v1/plugins/examples/install-runtime": "install_runtime_example_api_v1_plugins_examples_install_runtime_post",
   "POST /api/v1/plugins/install-zip": "install_zip_plugin_api_v1_plugins_install_zip_post",
+  "POST /api/v1/plugins/market/validate": "validate_market_plugin_package_api_v1_plugins_market_validate_post",
   "POST /api/v1/plugins/market/{plugin_id}/install": "install_market_plugin_api_v1_plugins_market__plugin_id__install_post",
   "POST /api/v1/plugins/reload": "reload_plugins_api_v1_plugins_reload_post",
   "POST /api/v1/plugins/{plugin_id}/install": "install_plugin_api_v1_plugins__plugin_id__install_post",
@@ -2474,6 +2476,14 @@ export interface OpenApiOperations {
   "POST /api/v1/plugins/install-zip": {
     operationId: "install_zip_plugin_api_v1_plugins_install_zip_post";
   requestBody: ZipInstallBody;
+    responses: {
+    "200": Record<string, unknown>;
+    "422": HTTPValidationError;
+    };
+  };
+  "POST /api/v1/plugins/market/validate": {
+    operationId: "validate_market_plugin_package_api_v1_plugins_market_validate_post";
+  requestBody: PackageValidateBody;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;

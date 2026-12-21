@@ -1,5 +1,5 @@
 {
-  "count": 341,
+  "count": 342,
   "ops": [
     {
       "method": "DELETE",
@@ -1108,6 +1108,10 @@
     {
       "method": "POST",
       "path": "/api/v1/plugins/install-zip"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/plugins/market/validate"
     },
     {
       "method": "POST",

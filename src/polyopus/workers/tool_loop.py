@@ -205,6 +205,7 @@ def _execute_call(
                 conn, tenant_id=tenant_id, plugin_id=plugin.plugin_id,
                 tool_name=plugin.tool_name,
                 arguments=_args_of(arguments_json),
+                workspace=workspace,
             )
         elif connector is not None:
             from polyopus.config import load_settings

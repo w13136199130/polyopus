@@ -68,6 +68,10 @@ class McpServer:
     allow_private_network: bool = False
     # Optional host allowlist (used by plugin HTTP runtimes; empty = any).
     allowed_hosts: tuple[str, ...] = ()
+    # LV1-06B: optional cross-platform sandbox runner (namespace/container/
+    # Job Object/process) used to spawn stdio runtimes.
+    sandbox_runner: Any = None
+    sandbox_policy: Any = None
 
 
 @dataclass(frozen=True)
@@ -306,6 +310,7 @@ class _StdioSession:
         if not args:
             raise McpError(f"{server.name}: empty command")
         self._sandbox_dir: str | None = None
+        self._sandbox_proc: Any = None
         if server.isolate_env:
             env = {
                 key: os.environ[key] for key in self._RUNTIME_ENV
@@ -330,14 +335,24 @@ class _StdioSession:
             popen_kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
         else:
             popen_kwargs["start_new_session"] = True
+        runner = getattr(server, "sandbox_runner", None)
+        policy = getattr(server, "sandbox_policy", None)
         try:
-            self.process = subprocess.Popen(
-                [*args, *server.args],
-                stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL, text=True, bufsize=1, env=env,
-                encoding="utf-8", errors="replace",
-                cwd=server.cwd or None, **popen_kwargs,
-            )
+            if runner is not None and policy is not None:
+                self._sandbox_proc = runner.spawn(
+                    [*args, *server.args], env=env,
+                    cwd=server.cwd or None, policy=policy,
+                    timeout_seconds=server.timeout_seconds,
+                )
+                self.process = self._sandbox_proc.process
+            else:
+                self.process = subprocess.Popen(
+                    [*args, *server.args],
+                    stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL, text=True, bufsize=1, env=env,
+                    encoding="utf-8", errors="replace",
+                    cwd=server.cwd or None, **popen_kwargs,
+                )
         except OSError as exc:
             self._cleanup_sandbox()
             raise McpError(f"{server.name}: {exc}") from exc
@@ -345,7 +360,11 @@ class _StdioSession:
         self.next_id = 1
         self.lines: queue.Queue[str | None] = queue.Queue()
         self._oversize = False
-        if server.sandbox and os.name != "nt":
+        if (
+            server.sandbox
+            and os.name != "nt"
+            and self._sandbox_proc is None
+        ):
             self._apply_posix_limits()
 
         def reader() -> None:
@@ -513,6 +532,13 @@ class _StdioSession:
             try:
                 self.process.terminate()
             except OSError:
+                pass
+        sandbox_proc = self._sandbox_proc
+        self._sandbox_proc = None
+        if sandbox_proc is not None:
+            try:
+                sandbox_proc.close()
+            except Exception:  # noqa: BLE001 - best-effort cleanup
                 pass
         self._cleanup_sandbox()
 

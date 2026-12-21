@@ -20081,6 +20081,55 @@
         }
       }
     },
+    "/plugins/market/validate": {
+      "post": {
+        "operationId": "validate_market_plugin_package_api_v1_plugins_market_validate_post",
+        "summary": "Validate Market Plugin Package",
+        "tags": [
+          "plugins"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JsonValue"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JsonValue"
+              }
+            }
+          }
+        }
+      }
+    },
     "/plugins/market/{plugin_id}/install": {
       "post": {
         "operationId": "install_market_plugin_api_v1_plugins_market__plugin_id__install_post",

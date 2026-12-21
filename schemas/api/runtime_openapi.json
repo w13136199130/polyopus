@@ -2701,6 +2701,40 @@
         "title": "PackPatchBody",
         "type": "object"
       },
+      "PackageValidateBody": {
+        "properties": {
+          "contentBase64": {
+            "title": "Contentbase64",
+            "type": "string"
+          },
+          "filename": {
+            "default": "",
+            "title": "Filename",
+            "type": "string"
+          },
+          "signature": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Signature"
+          },
+          "signer": {
+            "default": "local",
+            "title": "Signer",
+            "type": "string"
+          }
+        },
+        "required": [
+          "contentBase64"
+        ],
+        "title": "PackageValidateBody",
+        "type": "object"
+      },
       "PasskeyBody": {
         "properties": {
           "loginEnabled": {
@@ -16327,6 +16361,49 @@
           }
         },
         "summary": "List Market",
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/v1/plugins/market/validate": {
+      "post": {
+        "operationId": "validate_market_plugin_package_api_v1_plugins_market_validate_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PackageValidateBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Validate Market Plugin Package Api V1 Plugins Market Validate Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Validate Market Plugin Package",
         "tags": [
           "plugins"
         ]
