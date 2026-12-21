@@ -382,6 +382,15 @@ export function ThreadRail({
                                 <span className={styles.title}>
                                   {thread.title || "未命名会话"}
                                 </span>
+                                {(thread.unreadCount ?? 0) > 0 ? (
+                                  <span
+                                    className={styles.unreadBadge}
+                                    data-testid="thread-unread"
+                                    aria-label={`${thread.unreadCount} 条未读`}
+                                  >
+                                    {thread.unreadCount > 99 ? "99+" : thread.unreadCount}
+                                  </span>
+                                ) : null}
                                 {thread.preview ? (
                                   <span className={styles.meta}>
                                     <span className={styles.preview}>{thread.preview}</span>

@@ -426,11 +426,11 @@
       "sha256": "fd9179dc342e76eb7b584f3baeb5d80f1f529477fe9daf63752c388eca1ba65d"
     },
     "attachments": {
-      "ddl": "CREATE TABLE attachments (\n  id            INTEGER PRIMARY KEY AUTOINCREMENT,\n  tenant_id     TEXT NOT NULL,\n  attachment_id TEXT NOT NULL UNIQUE,\n  thread_id     TEXT,\n  message_id    TEXT,\n  filename      TEXT NOT NULL,\n  mime          TEXT NOT NULL,\n  size          INTEGER NOT NULL,\n  sha256        TEXT NOT NULL,\n  storage_key   TEXT NOT NULL,\n  status        TEXT NOT NULL DEFAULT 'ready', -- uploading|ready|failed|deleted\n  created_at    INTEGER NOT NULL\n);",
+      "ddl": "CREATE TABLE attachments (\n  id            INTEGER PRIMARY KEY AUTOINCREMENT,\n  tenant_id     TEXT NOT NULL,\n  attachment_id TEXT NOT NULL UNIQUE,\n  thread_id     TEXT,\n  owner_id      TEXT NOT NULL DEFAULT '',   -- uploader; unbound uploads are owner-only\n  message_id    TEXT,\n  filename      TEXT NOT NULL,\n  mime          TEXT NOT NULL,\n  size          INTEGER NOT NULL,\n  sha256        TEXT NOT NULL,\n  storage_key   TEXT NOT NULL,\n  status        TEXT NOT NULL DEFAULT 'ready', -- uploading|ready|failed|deleted\n  created_at    INTEGER NOT NULL\n);",
       "indexes": [
         "idx_attachments_thread"
       ],
-      "sha256": "f6ada370a16b7b4fd4b6fe747c2f865a03488bb0e42ed0eeb71dfd83167eb299"
+      "sha256": "c1de85c2a9d6016b6b3067961437bb2c5f686014d3cce0448e43c57247720456"
     },
     "attentions": {
       "ddl": "CREATE TABLE attentions (\n  id            INTEGER PRIMARY KEY AUTOINCREMENT,\n  tenant_id     TEXT NOT NULL,\n  attention_id  TEXT NOT NULL UNIQUE,\n  ticket_id     TEXT,\n  turn_id       TEXT,\n  kind          TEXT NOT NULL, -- approval|question|blocked\n  source_type   TEXT NOT NULL, -- approval|ticket|run\n  source_id     TEXT NOT NULL,\n  payload_json  TEXT NOT NULL,\n  status        TEXT NOT NULL DEFAULT 'pending',\n  expires_at    INTEGER,\n  created_at    INTEGER NOT NULL,\n  resolved_at   INTEGER\n);",

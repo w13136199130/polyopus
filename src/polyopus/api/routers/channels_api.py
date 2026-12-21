@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from sqlite3 import Connection
 from typing import Any
 
@@ -265,3 +266,105 @@ def feishu_events(
         conn, store, tenant_id=str(row[0]), channel_id=channel_id, body=body,
         schedule=background.add_task,
     )
+
+
+# ---- channel message debug listing (LV2-04) --------------------------------
+channel_messages_router = APIRouter(tags=["channels"])
+
+
+@channel_messages_router.get("/channel-messages")
+def list_channel_messages(
+    channel_id: str | None = Query(default=None, alias="channelId"),
+    thread_id: str | None = Query(default=None, alias="threadId"),
+    status: str | None = Query(default=None),
+    cursor: str | None = Query(default=None),
+    limit: int = Query(default=50, ge=1, le=200),
+    user: User = Depends(require_permission("channel:read")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    """Debug listing of inbound/outbound channel messages (contract list)."""
+    from polyopus.domains.identity import grants
+
+    if channel_id:
+        service.ensure_access(
+            conn, tenant_id=user.tenant_id, channel_id=channel_id,
+            user_id=user.user_id, write=False,
+        )
+        targets = [channel_id]
+    else:
+        granted = grants.viewable_keys(
+            conn, tenant_id=user.tenant_id, resource_type="channel",
+            user_id=user.user_id,
+        )
+        rows = conn.execute(
+            "SELECT channel_id, created_by, visibility FROM channels"
+            " WHERE tenant_id = ?",
+            (user.tenant_id,),
+        ).fetchall()
+        targets = [
+            str(row["channel_id"]) for row in rows
+            if str(row["created_by"] or "") == user.user_id
+            or str(row["visibility"] or "owner") == "all"
+            or str(row["channel_id"]) in granted
+        ]
+    if not targets:
+        return {"items": [], "nextCursor": None}
+    placeholders = ",".join("?" for _ in targets)
+    clauses = ["tenant_id = ?", f"channel_id IN ({placeholders})"]
+    params: list[object] = [user.tenant_id, *targets]
+    if thread_id:
+        clauses.append("thread_id = ?")
+        params.append(thread_id)
+    if status:
+        if status == "received":
+            clauses.append("status IN ('received', 'queued', 'ignored')")
+        elif status == "sent":
+            clauses.append("status = 'sent'")
+        elif status == "failed":
+            clauses.append("status = 'failed'")
+        else:
+            clauses.append("status = ?")
+            params.append(status)
+    if cursor:
+        try:
+            cursor_id = int(cursor)
+        except ValueError as exc:
+            raise AppError(
+                "VALIDATION_FAILED", details={"field": "cursor"},
+            ) from exc
+        clauses.append("id < ?")
+        params.append(cursor_id)
+    params.append(limit + 1)
+    rows = conn.execute(
+        "SELECT * FROM channel_messages"
+        f" WHERE {' AND '.join(clauses)}"
+        " ORDER BY id DESC LIMIT ?",
+        tuple(params),
+    ).fetchall()
+    has_more = len(rows) > limit
+    rows = rows[:limit]
+    items: list[dict[str, object]] = []
+    for row in rows:
+        try:
+            payload = json.loads(str(row["payload_json"] or "{}"))
+        except ValueError:
+            payload = {}
+        items.append({
+            "id": row["message_id"],
+            "messageId": row["message_id"],
+            "channelId": row["channel_id"],
+            "direction": row["direction"],
+            "externalId": row["external_id"],
+            "threadId": row["thread_id"],
+            "ticketId": row["ticket_id"],
+            "actorId": row["actor_id"],
+            "actorKind": row["actor_kind"],
+            "status": row["status"],
+            "errorCode": row["error_code"],
+            "attempts": int(row["attempts"] or 0),
+            "nextRetryAt": row["next_retry_at"],
+            "payload": payload,
+            "createdAt": row["created_at"],
+        })
+    next_cursor = str(rows[-1]["id"]) if has_more and rows else None
+    return {"items": items, "nextCursor": next_cursor}

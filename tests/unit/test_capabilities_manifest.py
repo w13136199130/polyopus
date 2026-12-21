@@ -125,7 +125,7 @@ def test_repository_manifest_covers_all_planned_endpoints_and_coming_soon_pages(
     assert capabilities.validate_manifest(doc) == []
     assert capabilities.check_outputs(doc) == []
     entries = capabilities.planned_entries(doc)
-    assert len(entries) == 60
+    assert len(entries) == 53
     pages = [
         cap for cap in doc["capabilities"]
         if cap["kind"] == "page" and cap["status"] == "planned"

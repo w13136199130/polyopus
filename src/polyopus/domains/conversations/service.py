@@ -600,6 +600,30 @@ def get_thread_for_viewer(
     return _thread(row)
 
 
+def mark_thread_read(
+    conn: sqlite3.Connection,
+    *,
+    tenant_id: str,
+    thread_id: str,
+    user_id: str,
+) -> Thread:
+    """Idempotently clear the unread counter for a visible thread (CHAT-016)."""
+    ensure_access(
+        conn, tenant_id=tenant_id, thread_id=thread_id,
+        user_id=user_id, write=False,
+    )
+    now = int(time.time())
+    conn.execute(
+        "UPDATE threads SET unread_count = 0, updated_at = ?"
+        " WHERE tenant_id = ? AND thread_id = ?",
+        (now, tenant_id, thread_id),
+    )
+    conn.commit()
+    return get_thread_for_viewer(
+        conn, tenant_id=tenant_id, thread_id=thread_id, viewer_id=user_id,
+    )
+
+
 PREVIEW_CHARS = 120
 
 
@@ -776,6 +800,7 @@ def post_turn(
     status: str = "queued",
     quota_user_id: str | None = None,
     mode: str = "act",
+    attachments: list[str] | None = None,
 ) -> tuple[str, str]:
     """Append a user message + queued turn. Returns (turn_id, message_id).
 
@@ -796,7 +821,8 @@ def post_turn(
             conn, tenant_id=tenant_id, owner_id=owner_id, thread_id=thread_id,
         )
         agent_id = thread_view.agent_id
-    if not content.strip():
+    attachment_ids = [str(item) for item in (attachments or []) if str(item).strip()]
+    if not content.strip() and not attachment_ids:
         raise AppError("VALIDATION_FAILED", details={"fields": {"content": "required"}})
     if mode not in ("act", "ask", "plan"):
         raise AppError("VALIDATION_FAILED", details={"fields": {"mode": "act|ask|plan"}})
@@ -859,14 +885,29 @@ def post_turn(
                     else "QUOTA_EXCEEDED"
                 )
                 raise AppError(code, details=violation.details())
+            from polyopus.domains.conversations import attachments as attachments_svc
+
+            attachment_blocks = attachments_svc.bind_attachments(
+                conn,
+                tenant_id=tenant_id,
+                thread_id=thread_id,
+                message_id=message_id,
+                turn_id=turn_id,
+                attachment_ids=attachment_ids,
+            )
+            content_json = (
+                json.dumps(attachment_blocks, ensure_ascii=False)
+                if attachment_blocks else None
+            )
             conn.execute(
                 """
                 INSERT INTO messages
-                  (tenant_id, message_id, thread_id, turn_id, role, content, status, seq,
-                   created_at, updated_at)
-                VALUES (?, ?, ?, ?, 'user', ?, 'completed', ?, ?, ?)
+                  (tenant_id, message_id, thread_id, turn_id, role, content,
+                   content_json, status, seq, created_at, updated_at)
+                VALUES (?, ?, ?, ?, 'user', ?, ?, 'completed', ?, ?, ?)
                 """,
-                (tenant_id, message_id, thread_id, turn_id, content, msg_seq, now, now),
+                (tenant_id, message_id, thread_id, turn_id, content,
+                 content_json, msg_seq, now, now),
             )
             title_row = conn.execute(
                 "SELECT title FROM threads WHERE tenant_id = ? AND thread_id = ?",
@@ -882,9 +923,14 @@ def post_turn(
                 and first_user_message
                 and str(title_row["title"] or "").strip() in ("", DEFAULT_THREAD_TITLE)
             ):
+                title_source = content
+                if not title_source.strip() and attachment_blocks:
+                    title_source = str(
+                        attachment_blocks[0].get("name") or attachment_blocks[0].get("filename") or "",
+                    )
                 conn.execute(
                     "UPDATE threads SET title = ? WHERE tenant_id = ? AND thread_id = ?",
-                    (title_from_content(content), tenant_id, thread_id),
+                    (title_from_content(title_source), tenant_id, thread_id),
                 )
             conn.execute(
                 """
@@ -925,11 +971,16 @@ def post_turn(
             )
         raise
 
+    queued_payload: dict[str, object] = {
+        "turn_id": turn_id, "delivery": "auto", "input_ref": message_id,
+        "mode": mode,
+    }
+    if attachment_ids:
+        queued_payload["attachments"] = attachment_ids
     store.append(
         thread_id,
         "turn.queued",
-        {"turn_id": turn_id, "delivery": "auto", "input_ref": message_id,
-         "mode": mode},
+        queued_payload,
         tenant_id=tenant_id,
         turn_id=turn_id,
     )

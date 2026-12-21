@@ -786,14 +786,16 @@ def fan_out(
         tenant_id=tenant,
     )
 
-    # deliver the message as a new turn when the execution thread is idle; a
-    # busy thread just records it (the steer queue is not built in v0.5)
+    # Deliver as a new turn when the execution thread is idle; a running turn
+    # receives it through the persistent steer queue (LV2-04). Approval-paused
+    # or queued turns keep the old record-only behavior.
     latest = conn.execute(
-        "SELECT status FROM turns WHERE thread_id = ? ORDER BY id DESC LIMIT 1",
+        "SELECT turn_id, status FROM turns WHERE thread_id = ?"
+        " ORDER BY id DESC LIMIT 1",
         (thread_id,),
     ).fetchone()
     if text.strip() and (
-        latest is None or str(latest[0]) in TERMINAL_TURN_STATES
+        latest is None or str(latest["status"]) in TERMINAL_TURN_STATES
     ):
         from polyopus.domains import conversations
         from polyopus.domains.usage import quota as quota_svc
@@ -805,6 +807,20 @@ def fan_out(
             conn, store, tenant_id=tenant, owner_id="system",
             thread_id=thread_id, content=text, quota_user_id=subject,
         )
+    elif text.strip() and latest is not None and str(latest["status"]) == "running":
+        from polyopus.domains.conversations import steer as steer_svc
+
+        try:
+            steer_svc.enqueue(
+                conn, store,
+                tenant_id=tenant,
+                turn_id=str(latest["turn_id"]),
+                kind="text",
+                content=text,
+                actor_id=str(trigger["actor_id"] or "") or None,
+            )
+        except AppError:
+            pass  # queue full/rejected: trigger stays recorded for audit
     return ticket_id
 
 

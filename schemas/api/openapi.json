@@ -4534,6 +4534,61 @@
             }
           }
         }
+      },
+      "get": {
+        "operationId": "listSteers",
+        "summary": "List steers for a turn",
+        "tags": [
+          "turns"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SteerList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "turnId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
       }
     },
     "/turns/{turnId}/steer/{steerId}": {
@@ -25360,11 +25415,95 @@
               "removed",
               "rejected"
             ]
+          },
+          "turnId": {
+            "type": "string",
+            "x-id-prefix": "tu"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "clientPendingId": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
           }
         },
         "required": [
           "id",
           "status"
+        ]
+      },
+      "SteerItem": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "x-id-prefix": "st"
+          },
+          "turnId": {
+            "type": "string",
+            "x-id-prefix": "tu"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "content": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "text": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "drained",
+              "removed",
+              "rejected"
+            ]
+          },
+          "clientPendingId": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "drainedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "turnId",
+          "kind",
+          "content",
+          "status",
+          "createdAt"
+        ]
+      },
+      "SteerList": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SteerItem"
+            }
+          }
+        },
+        "required": [
+          "items"
         ]
       },
       "RegenerateRequest": {

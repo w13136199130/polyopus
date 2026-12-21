@@ -361,22 +361,26 @@ def message_history(
         through_seq = int(snapshot.get("throughSeq") or 0)
     rows = conn.execute(
         """
-        SELECT role, content FROM messages
+        SELECT role, content, content_json FROM messages
         WHERE tenant_id = ? AND thread_id = ? AND deleted_at IS NULL
           AND status = 'completed' AND role IN ('user', 'assistant')
-          AND content <> '' AND seq > ?
+          AND (content <> '' OR content_json IS NOT NULL AND content_json <> '')
+          AND seq > ?
         ORDER BY seq DESC LIMIT ?
         """,
         (tenant_id, thread_id, through_seq, max(2, min(limit, 200))),
     ).fetchall()
-    messages = [
+    from polyopus.domains.conversations import attachments as attachments_svc
+
+    return [
         ChatMessage(
             role="assistant" if str(row["role"]) == "assistant" else "user",
-            content=str(row["content"]),
+            content=attachments_svc.render_content(
+                str(row["content"]), row["content_json"],
+            ),
         )
         for row in reversed(rows)
     ]
-    return messages
 
 
 @dataclass(frozen=True)

@@ -28,6 +28,7 @@ import type {
   AnswerResponse,
   BatchAnswerResponse,
   ApiKeyRow,
+  AttachmentInfo,
   AuditRow,
   QuotaExplain,
   QuotaMatrix,
@@ -109,6 +110,9 @@ import type {
   SourceActorListResponse,
   SourceActorRow,
   SourceListResponse,
+  SteerItem,
+  TriggerDebugRow,
+  ChannelMessageDebugRow,
   SourceView,
   StorageBackendCreate,
   StorageBackendRow,
@@ -285,11 +289,62 @@ export const threads = {
       content: string,
       clientMessageId?: string,
       mode: "act" | "ask" | "plan" = "act",
+      attachmentIds?: string[],
     ) => apiFetch<PostTurnResponse>(`/threads/${encodeURIComponent(threadId)}/turns`, {
       method: "POST",
-      body: JSON.stringify({ content, clientMessageId, mode }),
+      body: JSON.stringify({
+        content,
+        clientMessageId,
+        mode,
+        ...(attachmentIds?.length ? { attachmentIds } : {}),
+      }),
     }),
   ),
+  markRead: op("POST", "/threads/{thread_id}/read", (threadId: string) =>
+    apiFetch<ThreadListResponse["items"][number]>(
+      `/threads/${encodeURIComponent(threadId)}/read`, { method: "POST" },
+    )),
+  steerTurn: op(
+    "POST",
+    "/turns/{turn_id}/steer",
+    (turnId: string, content: string, clientPendingId?: string) =>
+      apiFetch<SteerItem>(`/turns/${encodeURIComponent(turnId)}/steer`, {
+        method: "POST",
+        body: JSON.stringify({
+          kind: "text",
+          content,
+          ...(clientPendingId ? { clientPendingId } : {}),
+        }),
+      }),
+  ),
+  steers: op("GET", "/turns/{turn_id}/steer", (turnId: string, status?: string) => {
+    const query = status ? `?status=${encodeURIComponent(status)}` : "";
+    return apiFetch<{ turnId: string; items: SteerItem[] }>(
+      `/turns/${encodeURIComponent(turnId)}/steer${query}`,
+    );
+  }),
+  removeSteer: op(
+    "DELETE",
+    "/turns/{turn_id}/steer/{steer_id}",
+    (turnId: string, steerId: string) =>
+      apiFetch<{ ok: boolean; id: string; steerId: string; status: string }>(
+        `/turns/${encodeURIComponent(turnId)}/steer/${encodeURIComponent(steerId)}`,
+        { method: "DELETE" },
+      ),
+  ),
+};
+
+export const attachments = {
+  upload: op("POST", "/attachments", (file: File, threadId?: string | null) => {
+    const form = new FormData();
+    form.append("file", file, file.name);
+    if (threadId) form.append("threadId", threadId);
+    return apiFetch<AttachmentInfo>("/attachments", { method: "POST", body: form });
+  }),
+  meta: op("GET", "/attachments/{attachment_id}", (attachmentId: string) =>
+    apiFetch<AttachmentInfo>(
+      `/attachments/${encodeURIComponent(attachmentId)}?meta=true`,
+    )),
 };
 
 export const attentions = {
@@ -395,6 +450,19 @@ export const sources = {
         },
       ),
   ),
+  triggers: op("GET", "/triggers", (params?: {
+    sourceId?: string; status?: string; cursor?: string; limit?: number;
+  }) => {
+    const query = new URLSearchParams();
+    if (params?.sourceId) query.set("sourceId", params.sourceId);
+    if (params?.status) query.set("status", params.status);
+    if (params?.cursor) query.set("cursor", params.cursor);
+    if (params?.limit) query.set("limit", String(params.limit));
+    const suffix = query.toString();
+    return apiFetch<{ items: TriggerDebugRow[]; nextCursor?: string | null }>(
+      `/triggers${suffix ? `?${suffix}` : ""}`,
+    );
+  }),
   /** Public webhook intake (HMAC-signed by the caller). */
   postWebhook: op(
     "POST",
@@ -837,6 +905,21 @@ export const channels = {
     `/channels/${encodeURIComponent(channelId)}/routes/test`,
     { method: "POST", body: JSON.stringify(body) },
   )),
+  messages: op("GET", "/channel-messages", (params?: {
+    channelId?: string; threadId?: string; status?: string;
+    cursor?: string; limit?: number;
+  }) => {
+    const query = new URLSearchParams();
+    if (params?.channelId) query.set("channelId", params.channelId);
+    if (params?.threadId) query.set("threadId", params.threadId);
+    if (params?.status) query.set("status", params.status);
+    if (params?.cursor) query.set("cursor", params.cursor);
+    if (params?.limit) query.set("limit", String(params.limit));
+    const suffix = query.toString();
+    return apiFetch<{ items: ChannelMessageDebugRow[]; nextCursor?: string | null }>(
+      `/channel-messages${suffix ? `?${suffix}` : ""}`,
+    );
+  }),
 };
 
 export const connectors = {
@@ -2157,7 +2240,7 @@ export const storageApi = {
 };
 
 export const ENDPOINT_GROUPS = [
-  auth, threads, attentions, sources, channels, cronJobs, tickets, usage,
+  auth, threads, attentions, attachments, sources, channels, cronJobs, tickets, usage,
   users, roles, groups, sourceActors, resourceGrants, invites, notifications, agents, teams,
   tools, knowledge, modelServices,
   connectors, plugins, settings, adminOps, models, workspace, memories, proactive,

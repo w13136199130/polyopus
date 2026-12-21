@@ -29,7 +29,11 @@ export interface UseChatStream {
    * Send with optimistic bubble + 2s ack rollback. Returns false when the
    * optimistic message was withdrawn (caller restores the composer text).
    */
-  send: (content: string, mode?: "act" | "ask" | "plan") => Promise<boolean>;
+  send: (
+    content: string,
+    mode?: "act" | "ask" | "plan",
+    attachmentIds?: string[],
+  ) => Promise<boolean>;
 }
 
 export function useChatStream(
@@ -150,6 +154,7 @@ export function useChatStream(
   const send = async (
     content: string,
     mode: "act" | "ask" | "plan" = "act",
+    attachmentIds?: string[],
   ): Promise<boolean> => {
     if (!threadId) return false;
     const pendingId = `pending-${Date.now()}`;
@@ -163,7 +168,9 @@ export function useChatStream(
 
     try {
       const { threads } = await import("@/lib/api/endpoints");
-      const result = await threads.postTurn(threadId, content, pendingId, mode);
+      const result = await threads.postTurn(
+        threadId, content, pendingId, mode, attachmentIds,
+      );
       if (ackTimer.current) clearTimeout(ackTimer.current);
       // (re)open the stream for this turn if it closed after a previous one
       transport.connect({

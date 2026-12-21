@@ -987,6 +987,27 @@ class SteerResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
     id: str
     status: Literal["queued", "drained", "removed", "rejected"]
+    turnId: str | None = None
+    kind: str | None = None
+    text: str | None = None
+    clientPendingId: str | None = None
+    createdAt: datetime | None = None
+
+class SteerItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: str
+    turnId: str
+    kind: str
+    content: dict[str, Any]
+    text: str | None = None
+    status: Literal["queued", "drained", "removed", "rejected"]
+    clientPendingId: str | None = None
+    createdAt: datetime
+    drainedAt: datetime | None = None
+
+class SteerList(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    items: list[SteerItem]
 
 class RegenerateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")

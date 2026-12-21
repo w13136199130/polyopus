@@ -38,9 +38,11 @@ class CreateThreadBody(BaseModel):
 
 
 class PostTurnBody(BaseModel):
-    content: str
+    content: str = ""
     clientMessageId: str | None = None
     mode: Literal["act", "ask", "plan"] = "act"
+    attachments: list[str] = Field(default_factory=list)
+    attachmentIds: list[str] | None = None
 
 
 class PatchThreadBody(BaseModel):
@@ -241,6 +243,20 @@ def delete_thread(
         conn, tenant_id=user.tenant_id, owner_id=user.user_id,
         thread_id=thread_id, compact=compact,
     )
+
+
+@router.post("/{thread_id}/read")
+def mark_thread_read(
+    thread_id: str,
+    user: User = Depends(require_permission("chat:read")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    """Idempotently clear the unread badge when a session is opened."""
+    thread = service.mark_thread_read(
+        conn, tenant_id=user.tenant_id, thread_id=thread_id,
+        user_id=user.user_id,
+    )
+    return _thread_payload(thread, user.user_id)
 
 
 @router.get("/{thread_id}/capabilities")
@@ -444,6 +460,7 @@ def post_turn(
         content=body.content,
         idempotency_key=idempotency_key or body.clientMessageId,
         mode=body.mode,
+        attachments=list(body.attachmentIds or body.attachments or []),
     )
     return {"turnId": turn_id, "messageId": message_id, "status": "queued"}
 

@@ -14,7 +14,7 @@ import type {
   SubagentRow,
   WorkspaceEntry,
 } from "@/lib/api/wire";
-import { workspace } from "@/lib/api/endpoints";
+import { attachments as attachmentsApi } from "@/lib/api/endpoints";
 import styles from "./Composer.module.css";
 
 type MenuKey =
@@ -36,14 +36,16 @@ const TOOL_MENUS = new Set<MenuKey>([
 ]);
 
 interface Attachment {
+  id: string;
   name: string;
-  /** Workspace-relative path returned by the upload endpoint. */
-  path: string;
   size: number;
-  contentType: string;
-  /** Text files are also embedded so the model sees them without a tool call. */
-  content?: string;
+  mime: string;
+  url?: string;
 }
+
+export type ComposerQueuedItem =
+  | string
+  | { key?: string; text: string; status?: string };
 
 export interface ChatUsage {
   input: number;
@@ -57,7 +59,7 @@ export interface ComposerProps {
   status: string;
   restoredInput: string | null;
   onConsumedRestore: () => void;
-  onSend: (content: string) => void;
+  onSend: (content: string, attachmentIds?: string[]) => void;
   modelLabel: string;
   models: ModelRow[];
   modelValue: string;
@@ -84,9 +86,11 @@ export interface ComposerProps {
   /** A turn is streaming: the send button becomes Stop, Enter queues. */
   streaming?: boolean;
   onStop?: () => void;
-  queued?: string[];
-  onQueue?: (content: string) => void;
+  queued?: ComposerQueuedItem[];
+  onQueue?: (content: string, attachmentIds?: string[]) => void;
   onRemoveQueued?: (index: number) => void;
+  /** Active thread id: lets uploads bind to the conversation ACL. */
+  threadId?: string | null;
   /** Token usage for the current thread (trace usage.recorded sum). */
   usage?: ChatUsage;
   /** Workspace scope for uploads: `user` or `agent:<id>`. */
@@ -96,22 +100,6 @@ export interface ComposerProps {
 const MAX_HEIGHT = 180;
 const MAX_FILES = 5;
 const MAX_FILE_BYTES = 10_000_000;
-const TEXT_EMBED_BYTES = 200_000;
-
-const TEXT_EXTENSIONS = /\.(md|markdown|txt|csv|tsv|json|ya?ml|xml|log|py|ts|tsx|js|jsx|css|html|sh)$/i;
-
-function looksTextual(file: File): boolean {
-  return file.type.startsWith("text/") || TEXT_EXTENSIONS.test(file.name);
-}
-
-function toBase64(bytes: Uint8Array): string {
-  let binary = "";
-  const chunk = 0x8000;
-  for (let index = 0; index < bytes.length; index += chunk) {
-    binary += String.fromCharCode(...bytes.subarray(index, index + chunk));
-  }
-  return btoa(binary);
-}
 
 const COMMANDS = [
   { name: "new", hint: "新建一个会话" },
@@ -149,7 +137,7 @@ export function Composer({
   approvalPolicy, onApprovalPolicyChange,
   mode, onModeChange,
   mentionFiles = [], onNewThread, onExport, onNotice, streaming = false, onStop,
-  queued = [], onQueue, onRemoveQueued, usage, workspaceScope = "user",
+  queued = [], onQueue, onRemoveQueued, usage, threadId = null,
 }: ComposerProps) {
   const [value, setValue] = useState("");
   const [attachments, setAttachments] = useState<Attachment[]>([]);
@@ -212,18 +200,17 @@ export function Composer({
   function submit() {
     const text = value.trim();
     if ((!text && attachments.length === 0) || disabled || uploading > 0) return;
-    let content = text;
-    for (const file of attachments) {
-      content += `\n\n--- 附件：${file.name}（${file.path}）---\n`;
-      content += file.content ?? "已上传到工作区；需要时用 fs.read 读取该路径。";
-    }
+    const ids = attachments.map((file) => file.id).filter(Boolean);
     setValue("");
     setAttachments([]);
     setMenu(null);
     if (streaming && onQueue) {
-      onQueue(content.trim());
+      if (ids.length) onQueue(text, ids);
+      else onQueue(text);
+    } else if (ids.length) {
+      onSend(text, ids);
     } else {
-      onSend(content.trim());
+      onSend(text);
     }
     ref.current?.focus();
   }
@@ -250,7 +237,12 @@ export function Composer({
 
   async function addFiles(files: FileList | null) {
     if (!files?.length) return;
-    const picked = Array.from(files).slice(0, MAX_FILES);
+    const room = Math.max(0, MAX_FILES - attachments.length);
+    const picked = Array.from(files).slice(0, room);
+    if (!picked.length) {
+      setFileError(`最多添加 ${MAX_FILES} 个附件`);
+      return;
+    }
     const problems: string[] = [];
     setUploading((current) => current + picked.length);
     const loaded = await Promise.all(
@@ -260,21 +252,13 @@ export function Composer({
           return null;
         }
         try {
-          const bytes = new Uint8Array(await file.arrayBuffer());
-          const uploaded = await workspace.upload(
-            workspaceScope, file.name, toBase64(bytes), file.type || undefined,
-          );
-          let content: string | undefined;
-          if (looksTextual(file) && file.size <= TEXT_EMBED_BYTES) {
-            const text = await file.text();
-            if (!text.includes("\u0000")) content = text;
-          }
+          const uploaded = await attachmentsApi.upload(file, threadId);
           return {
+            id: uploaded.id,
             name: uploaded.name,
-            path: uploaded.path,
             size: uploaded.size,
-            contentType: uploaded.contentType,
-            content,
+            mime: uploaded.mime,
+            url: uploaded.url,
           } satisfies Attachment;
         } catch (error) {
           problems.push(
@@ -351,41 +335,43 @@ export function Composer({
       {queued.length ? (
         <div className={styles.queueRow} data-testid="composer-queue">
           <span className={styles.queueLabel}>队列 {queued.length}</span>
-          {queued.map((item, index) => (
-            <span key={`${item}-${index}`} className={styles.queueChip}>
-              {item.length > 32 ? `${item.slice(0, 32)}…` : item}
-              <button
-                type="button"
-                aria-label={`撤回队列消息 ${index + 1}`}
-                onClick={() => onRemoveQueued?.(index)}
+          {queued.map((entry, index) => {
+            const item = typeof entry === "string"
+              ? { key: `${entry}-${index}`, text: entry, status: undefined }
+              : entry;
+            return (
+              <span
+                key={item.key ?? `${item.text}-${index}`}
+                className={styles.queueChip}
+                title={item.status === "queued" ? "已发送到插话队列" : undefined}
               >
-                ×
-              </button>
-            </span>
-          ))}
+                {item.text.length > 32 ? `${item.text.slice(0, 32)}…` : item.text}
+                <button
+                  type="button"
+                  aria-label={`撤回队列消息 ${index + 1}`}
+                  onClick={() => onRemoveQueued?.(index)}
+                >
+                  ×
+                </button>
+              </span>
+            );
+          })}
         </div>
       ) : null}
       {attachments.length ? (
         <div className={styles.attachRow}>
           {attachments.map((file, index) => (
             <span
-              key={`${file.name}-${index}`}
+              key={`${file.id}-${index}`}
               className={styles.attachChip}
-              title={file.path}
+              title={file.mime}
             >
               <span aria-hidden="true">▤</span> {file.name}
               <button
                 type="button"
                 aria-label={`移除附件 ${file.name}`}
-                onClick={() => {
-                  const removed = attachments[index];
-                  setAttachments((current) => current.filter((_, i) => i !== index));
-                  if (removed?.path) {
-                    void workspace.deleteUpload(workspaceScope, removed.path).catch(() => {
-                      /* best-effort cleanup; the workspace still hides it */
-                    });
-                  }
-                }}
+                onClick={() => setAttachments((current) =>
+                  current.filter((_, i) => i !== index))}
               >
                 ×
               </button>
@@ -802,7 +788,7 @@ export function Composer({
           <button
             type="button"
             className={styles.iconBtn}
-            title="添加附件（≤10MB；文本内联，其他上传到工作区）"
+            title="添加附件（≤10MB；上传到附件 CAS）"
             aria-label="添加附件"
             data-testid="composer-attach"
             onClick={() => fileInput.current?.click()}
@@ -869,7 +855,7 @@ export function Composer({
         type="file"
         multiple
         hidden
-        accept=".md,.markdown,.txt,.csv,.json,.log,.ts,.tsx,.js,.py,.sql,.yaml,.yml"
+        accept=".md,.markdown,.txt,.csv,.json,.log,.ts,.tsx,.js,.py,.sql,.yaml,.yml,.pdf,.docx,.xlsx,.pptx,.png,.jpg,.jpeg,.gif,.webp,.zip"
         data-testid="composer-file"
         onChange={(event) => void addFiles(event.target.files)}
       />

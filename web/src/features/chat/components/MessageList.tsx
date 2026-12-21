@@ -71,6 +71,14 @@ const SIDE_EFFECT_TOOLS = new Set([
   "fs.write", "fs.delete", "shell.exec", "git.push", "http.post",
 ]);
 
+interface BubbleAttachment {
+  attachmentId: string;
+  name: string;
+  mime: string;
+  size: number;
+  url: string;
+}
+
 interface Bubble {
   key: string;
   role: "user" | "assistant" | "system";
@@ -79,7 +87,21 @@ interface Bubble {
   turnId?: string | null;
   createdAt?: number;
   reasoning?: string;
+  attachments?: BubbleAttachment[];
   usedSkills?: SkillUsageEntry[];
+}
+
+function attachmentsOf(blocks?: Message["blocks"]): BubbleAttachment[] {
+  if (!blocks?.length) return [];
+  return blocks
+    .filter((block) => block.type === "file" && block.attachmentId)
+    .map((block) => ({
+      attachmentId: String(block.attachmentId),
+      name: String(block.name ?? block.filename ?? "附件"),
+      mime: String(block.mime ?? "application/octet-stream"),
+      size: Number(block.size ?? 0),
+      url: String(block.url ?? `/api/v1/attachments/${block.attachmentId}`),
+    }));
 }
 
 function buildBubbles(
@@ -107,6 +129,7 @@ function buildBubbles(
         ?.filter((block) => block.type === "reasoning")
         .map((block) => block.text ?? "")
         .join(""),
+      attachments: attachmentsOf(message.blocks),
       usedSkills: message.usedSkills ?? [],
     }));
 
@@ -564,9 +587,25 @@ const UserRow = memo(function UserRow({
               </button>
             </div>
           </div>
-        ) : (
+        ) : bubble.content.trim() ? (
           <div className={styles.userBubble}>{bubble.content}</div>
-        )}
+        ) : null}
+        {!editing && bubble.attachments?.length ? (
+          <div className={styles.attachments} data-testid="message-attachments">
+            {bubble.attachments.map((file) => (
+              <a
+                key={file.attachmentId}
+                className={styles.attachmentChip}
+                href={file.url}
+                target="_blank"
+                rel="noreferrer"
+                title={`${file.mime} · ${file.size} B`}
+              >
+                ▤ {file.name}
+              </a>
+            ))}
+          </div>
+        ) : null}
         {!editing ? (
           <div className={styles.msgTools}>
             <button

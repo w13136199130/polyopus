@@ -71,6 +71,15 @@ def _finish(
     note: str | None = None,
 ) -> None:
     now = _now()
+    try:
+        from polyopus.domains.conversations import steer as steer_svc
+
+        steer_svc.reject_pending(
+            conn, store, tenant_id=tenant_id, thread_id=thread_id,
+            turn_id=turn_id, reason=f"turn_{status}",
+        )
+    except Exception:  # noqa: BLE001 - cleanup must never block finalization
+        pass
     # events are the truth: append turn.finished BEFORE flipping row status,
     # so no reader can observe status=completed without the terminal event.
     store.append(

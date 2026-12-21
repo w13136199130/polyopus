@@ -8,7 +8,7 @@ import time
 from sqlite3 import Connection
 from typing import Literal
 
-from fastapi import APIRouter, Body, Depends, Header, Request
+from fastapi import APIRouter, Body, Depends, Header, Query, Request
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 from polyopus.api.deps import get_db, get_store, require_permission
@@ -168,6 +168,119 @@ def create_source(
         out["secret"] = secret  # shown exactly once, like the admin password
         out["secretNote"] = "store this now; it will not be shown again"
     return out
+
+
+@router.get("/triggers")
+def list_triggers(
+    source_id: str | None = Query(default=None, alias="sourceId"),
+    status: str | None = Query(default=None),
+    cursor: str | None = Query(default=None),
+    limit: int = Query(default=50, ge=1, le=200),
+    user: User = Depends(require_permission("source:read")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    """Debug listing of intake triggers (contract TriggerList)."""
+    from polyopus.domains.identity import grants
+
+    granted = grants.viewable_keys(
+        conn, tenant_id=user.tenant_id, resource_type="source",
+        user_id=user.user_id,
+    )
+    source_rows = conn.execute(
+        "SELECT source_id, kind, created_by, visibility FROM sources"
+        " WHERE tenant_id = ?",
+        (user.tenant_id,),
+    ).fetchall()
+    accessible: dict[str, str] = {}
+    for row in source_rows:
+        visibility = str(row["visibility"] or "owner")
+        if (
+            str(row["created_by"] or "") == user.user_id
+            or visibility == "all"
+            or str(row["source_id"]) in granted
+        ):
+            accessible[str(row["source_id"])] = str(row["kind"] or "webhook")
+    if source_id:
+        if source_id not in accessible:
+            return {"items": [], "nextCursor": None}
+        targets = [source_id]
+    else:
+        targets = list(accessible)
+    if not targets:
+        return {"items": [], "nextCursor": None}
+    placeholders = ",".join("?" for _ in targets)
+    clauses = [
+        "t.tenant_id = ?",
+        f"t.source_id IN ({placeholders})",
+    ]
+    params: list[object] = [user.tenant_id, *targets]
+    if source_id:
+        clauses.append("t.source_id = ?")
+        params.append(source_id)
+    if status:
+        if status == "received":
+            clauses.append(
+                "(t.disposition IS NULL OR t.disposition IN"
+                " ('accepted', 'duplicate', 'unavailable', 'received'))"
+            )
+        elif status == "filtered":
+            clauses.append("t.disposition = 'filtered'")
+        elif status == "fanned_out":
+            clauses.append("t.disposition = 'fanned_out'")
+        else:
+            clauses.append("t.disposition = ?")
+            params.append(status)
+    if cursor:
+        try:
+            cursor_id = int(cursor)
+        except ValueError as exc:
+            raise AppError(
+                "VALIDATION_FAILED", details={"field": "cursor"},
+            ) from exc
+        clauses.append("t.id < ?")
+        params.append(cursor_id)
+    params.append(limit + 1)
+    rows = conn.execute(
+        "SELECT t.* FROM triggers t"
+        f" WHERE {' AND '.join(clauses)}"
+        " ORDER BY t.id DESC LIMIT ?",
+        tuple(params),
+    ).fetchall()
+    has_more = len(rows) > limit
+    rows = rows[:limit]
+    items: list[dict[str, object]] = []
+    for row in rows:
+        try:
+            payload = json.loads(str(row["payload_json"] or "{}"))
+        except ValueError:
+            payload = {}
+        if not isinstance(payload, dict):
+            payload = {}
+        disposition = row["disposition"]
+        if disposition in (None, "", "pending", "accepted", "duplicate", "unavailable", "received"):
+            mapped_status = "received"
+        elif disposition == "filtered":
+            mapped_status = "filtered"
+        elif disposition == "fanned_out":
+            mapped_status = "fanned_out"
+        else:
+            mapped_status = str(disposition)
+        items.append({
+            "id": row["trigger_id"],
+            "triggerId": row["trigger_id"],
+            "sourceId": row["source_id"],
+            "kind": str(payload.get("kind") or accessible.get(str(row["source_id"]), "webhook")),
+            "status": mapped_status,
+            "disposition": disposition,
+            "dedupeKey": row["dedupe_key"],
+            "threadKey": row["thread_key"],
+            "actorId": row["actor_id"],
+            "actorKind": row["actor_kind"],
+            "receivedAt": row["received_at"],
+            "payload": payload,
+        })
+    next_cursor = str(rows[-1]["id"]) if has_more and rows else None
+    return {"items": items, "nextCursor": next_cursor}
 
 
 @router.get("/sources")

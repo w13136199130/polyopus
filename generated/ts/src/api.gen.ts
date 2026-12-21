@@ -972,6 +972,27 @@ export interface SteerRequest {
 export interface SteerResponse {
   id: string;
   status: "queued" | "drained" | "removed" | "rejected";
+  turnId?: string;
+  kind?: string;
+  text?: string;
+  clientPendingId?: string;
+  createdAt?: string;
+}
+
+export interface SteerItem {
+  id: string;
+  turnId: string;
+  kind: string;
+  content: Record<string, unknown>;
+  text?: string;
+  status: "queued" | "drained" | "removed" | "rejected";
+  clientPendingId?: string;
+  createdAt: string;
+  drainedAt?: string;
+}
+
+export interface SteerList {
+  items: SteerItem[];
 }
 
 export interface RegenerateRequest {

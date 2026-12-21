@@ -114,6 +114,28 @@ from polyopus.workers.turn_finalize import (
 logger = tlog.get_logger("polyopus.engine")
 
 
+def _drain_steers(
+    conn: sqlite3.Connection,
+    store: EventStore,
+    *,
+    tenant_id: str,
+    thread_id: str,
+    turn_id: str,
+    messages: list[gateway_types.ChatMessage],
+) -> int:
+    """Inject queued user interjections at a safe model boundary (LV2-04)."""
+    from polyopus.domains.conversations import steer as steer_svc
+
+    items = steer_svc.drain_pending(
+        conn, store, tenant_id=tenant_id, thread_id=thread_id, turn_id=turn_id,
+    )
+    for item in items:
+        messages.append(gateway_types.ChatMessage(
+            role="user", content=str(item.get("text") or ""),
+        ))
+    return len(items)
+
+
 async def run_turn(
     conn: sqlite3.Connection,
     store: EventStore,
@@ -542,6 +564,10 @@ async def _run_turn(
 
     while True:
         if not pending_calls:
+            _drain_steers(
+                conn, store, tenant_id=tenant_id, thread_id=thread_id,
+                turn_id=turn_id, messages=messages,
+            )
             _save_checkpoint(
                 conn, tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
                 messages=messages, state=state, tool_round=tool_round,
@@ -579,7 +605,14 @@ async def _run_turn(
                     message_id=message_id, model=resolved.model,
                 )
                 return "cancelled"
-            if not calls or tool_round >= cfg.max_tool_rounds:
+            if not calls:
+                if _drain_steers(
+                    conn, store, tenant_id=tenant_id, thread_id=thread_id,
+                    turn_id=turn_id, messages=messages,
+                ):
+                    continue
+                break
+            if tool_round >= cfg.max_tool_rounds:
                 break
             tool_round += 1
 

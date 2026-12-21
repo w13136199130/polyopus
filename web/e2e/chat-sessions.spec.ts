@@ -146,7 +146,7 @@ test("chat: composer KB/approval/attachment/@// menus work and persist", async (
   await expect(popover).toBeVisible();
   await popover.getByRole("checkbox").first().click();
   await expect(page.getByTestId("composer-kb")).toContainText("1 个");
-  await page.getByTestId("chat-header").click(); // close popover
+  await page.keyboard.press("Escape"); // close popover
 
   // approval policy -> 全允许 (engine upgrades ask only; deny still wins)
   await openTools(page);
@@ -170,7 +170,7 @@ test("chat: composer KB/approval/attachment/@// menus work and persist", async (
   await expect(page.getByTestId("composer-approval")).toContainText("全允许");
   await page.keyboard.press("Escape");
 
-  // attachment: text file becomes a removable chip, content joins the turn
+  // attachment: uploaded to the CAS, shown as a removable chip
   await page.getByTestId("composer-file").setInputFiles({
     name: "笔记.txt",
     mimeType: "text/plain",
@@ -180,7 +180,7 @@ test("chat: composer KB/approval/attachment/@// menus work and persist", async (
   await page.getByRole("button", { name: "移除附件 笔记.txt" }).click();
   await expect(page.getByText("笔记.txt")).toHaveCount(0);
 
-  // re-attach and send: text is inlined and the file is stored under uploads/
+  // re-attach and send: message block references the attachment; no workspace inbound copy
   await page.getByTestId("composer-file").setInputFiles({
     name: "笔记.txt",
     mimeType: "text/plain",
@@ -189,25 +189,33 @@ test("chat: composer KB/approval/attachment/@// menus work and persist", async (
   await expect(page.getByText("笔记.txt")).toBeVisible();
   await page.getByLabel("消息输入框").fill("看看附件");
   await page.getByLabel("消息输入框").press("Enter");
-  await expect(page.getByTestId("bubble-user").last()).toContainText("附件：笔记.txt");
-  await expect(page.getByTestId("bubble-user").last()).toContainText("附件里的内容");
+  const lastUser = page.getByTestId("bubble-user").last();
+  await expect(lastUser).toContainText("看看附件");
+  const attachmentChip = lastUser.getByTestId("message-attachments").getByRole("link");
+  await expect(attachmentChip).toContainText("笔记.txt");
+  const href = await attachmentChip.getAttribute("href");
+  expect(href).toMatch(/\/api\/v1\/attachments\/af_/);
+  const download = await page.request.get(href!);
+  expect(download.ok()).toBe(true);
+  expect(await download.text()).toBe("附件里的内容");
+  const meta = await (await page.request.get(`${href}?meta=true`)).json() as {
+    name: string; mime: string; sha256: string;
+  };
+  expect(meta.name).toBe("笔记.txt");
+  expect(meta.mime).toBe("text/plain");
+  expect(meta.sha256).toHaveLength(64);
 
   const tree = await (await page.request.get("/api/v1/workspace/tree")).json() as {
     items: Array<{ name: string; children?: unknown[] }>;
   };
-  const uploads = tree.items.find((item) => item.name === "uploads");
-  expect(JSON.stringify(uploads)).toContain("笔记.txt");
+  expect(JSON.stringify(tree.items.find((item) => item.name === "uploads"))).not.toContain(
+    "笔记.txt",
+  );
 
   await page.getByTestId("dock-toggle").click();
   await page.getByTestId("dock-workspace").click();
   const dock = page.getByRole("complementary", { name: "会话 Dock" });
   await expect(dock.getByRole("button", { name: "uploads" })).toBeVisible();
-  await page.getByTestId("workspace-search").fill("笔记.txt");
-  await expect(dock.getByRole("button", { name: "笔记.txt" }).first()).toBeVisible();
-  await dock.getByRole("button", { name: "笔记.txt" }).first().click();
-  await expect(dock.getByText("附件里的内容")).toBeVisible();
-  await expect(page.getByRole("link", { name: "下载" })).toBeVisible();
-  await page.getByRole("button", { name: "关闭预览" }).click();
   await page.getByRole("button", { name: "关闭 Dock" }).click();
 
   // @ menu inserts a reference at the caret
@@ -391,7 +399,7 @@ test("chat: knowledge citations appear on the answer", async ({ page }) => {
   await page.getByTestId("composer-kb").click();
   await page.getByRole("dialog", { name: "输入选项" })
     .getByRole("checkbox").first().click();
-  await page.getByTestId("chat-header").click();
+  await page.keyboard.press("Escape");
 
   const box = page.getByLabel("消息输入框");
   await box.fill("生产发布流程是什么？");

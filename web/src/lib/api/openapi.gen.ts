@@ -88,7 +88,7 @@ export interface PatchThreadBody { pinned?: boolean | null; settings?: Record<st
 export interface PersonalityBody { mbti?: string | null }
 export interface PluginPatchBody { enabled?: boolean | null; reason?: string; revoked?: boolean | null; version?: string }
 export interface PolicyBody { rules: Array<Record<string, unknown>> }
-export interface PostTurnBody { clientMessageId?: string | null; content: string; mode?: "act" | "ask" | "plan" }
+export interface PostTurnBody { attachmentIds?: Array<string> | null; attachments?: Array<string>; clientMessageId?: string | null; content?: string; mode?: "act" | "ask" | "plan" }
 export interface ProactiveRunBody { agentId?: string | null }
 export interface ProactiveSettingsBody { agentId?: string | null; conversationTrigger?: boolean; cooldownHours?: number; dailyTime?: string; emotionTrigger?: boolean; enabled?: boolean; idleHours?: number; scheduleEnabled?: boolean }
 export interface ProviderBody { apiKey?: string; baseUrl: string; defaultModel?: string | null; disabledModels?: Array<string>; models?: Array<string>; name: string; note?: string }
@@ -117,6 +117,7 @@ export interface SnoozeBody { until: number }
 export interface SourceActorCreateBody { actorId?: string | null; displayName?: string | null; externalId: string; kind?: "human" | "bot" | "system"; linkedUserId?: string | null; sourceKind: string; status?: "active" | "merged" | "deleted" }
 export interface SourceActorUpdateBody { displayName?: string | null; kind?: "human" | "bot" | "system" | null; linkedUserId?: string | null; metadata?: Record<string, unknown> | null; status?: "active" | "merged" | "deleted" | null }
 export interface SpeechBody { model?: string | null; text: string; voice?: string | null }
+export interface SteerBody { clientPendingId?: string | null; content?: unknown; kind?: string }
 export interface StorageBackendCreateBody { config?: Record<string, unknown>; kind: string; name: string; secretAccessKey?: string | null; status?: string | null }
 export interface StorageBackendPatchBody { config?: Record<string, unknown> | null; kind?: string | null; migrateData?: boolean | null; name?: string | null; secretAccessKey?: string | null; status?: string | null }
 export interface SubagentCreateBody { capabilities?: Record<string, unknown> | null; color?: string; description?: string; emoji?: string; instructions?: string; model?: string | null; name: string; slug: string }
@@ -178,6 +179,7 @@ export const OPENAPI_ROUTES = {
   "DELETE /api/v1/teams/{team_id}/members/{agent_id}": "remove_member_api_v1_teams__team_id__members__agent_id__delete",
   "DELETE /api/v1/threads/{thread_id}": "delete_thread_api_v1_threads__thread_id__delete",
   "DELETE /api/v1/tickets/{ticket_id}": "delete_ticket_api_v1_tickets__ticket_id__delete",
+  "DELETE /api/v1/turns/{turn_id}/steer/{steer_id}": "remove_steer_api_v1_turns__turn_id__steer__steer_id__delete",
   "DELETE /api/v1/users/{user_id}": "delete_user_api_v1_users__user_id__delete",
   "DELETE /api/v1/workspace/file": "delete_entry_api_v1_workspace_file_delete",
   "DELETE /api/v1/workspace/uploads": "delete_upload_api_v1_workspace_uploads_delete",
@@ -219,9 +221,11 @@ export const OPENAPI_ROUTES = {
   "GET /api/v1/agents/{agent_id}/tools": "list_agent_tools_api_v1_agents__agent_id__tools_get",
   "GET /api/v1/agents/{agent_id}/versions": "list_agent_versions_api_v1_agents__agent_id__versions_get",
   "GET /api/v1/agents/{agent_id}/versions/{version}": "get_agent_version_api_v1_agents__agent_id__versions__version__get",
+  "GET /api/v1/attachments/{attachment_id}": "get_attachment_api_v1_attachments__attachment_id__get",
   "GET /api/v1/attentions": "list_attentions_api_v1_attentions_get",
   "GET /api/v1/auth/me": "me_api_v1_auth_me_get",
   "GET /api/v1/auth/me/personality": "get_personality_api_v1_auth_me_personality_get",
+  "GET /api/v1/channel-messages": "list_channel_messages_api_v1_channel_messages_get",
   "GET /api/v1/channels": "list_channels_api_v1_channels_get",
   "GET /api/v1/channels/{channel_id}/routes": "list_channel_routes_api_v1_channels__channel_id__routes_get",
   "GET /api/v1/connectors/catalog": "list_catalog_api_v1_connectors_catalog_get",
@@ -297,6 +301,8 @@ export const OPENAPI_ROUTES = {
   "GET /api/v1/tickets/{ticket_id}": "get_ticket_api_v1_tickets__ticket_id__get",
   "GET /api/v1/tickets/{ticket_id}/timeline": "ticket_timeline_api_v1_tickets__ticket_id__timeline_get",
   "GET /api/v1/tools": "list_tools_api_v1_tools_get",
+  "GET /api/v1/triggers": "list_triggers_api_v1_triggers_get",
+  "GET /api/v1/turns/{turn_id}/steer": "list_steers_api_v1_turns__turn_id__steer_get",
   "GET /api/v1/usage/export": "usage_export_api_v1_usage_export_get",
   "GET /api/v1/usage/summary": "usage_summary_api_v1_usage_summary_get",
   "GET /api/v1/users": "list_users_api_v1_users_get",
@@ -372,6 +378,7 @@ export const OPENAPI_ROUTES = {
   "POST /api/v1/agents/{agent_id}/subagents/install": "install_subagent_api_v1_agents__agent_id__subagents_install_post",
   "POST /api/v1/agents/{agent_id}/subagents/{subagent_id}/upgrade": "upgrade_subagent_api_v1_agents__agent_id__subagents__subagent_id__upgrade_post",
   "POST /api/v1/agents/{agent_id}/test": "test_agent_api_v1_agents__agent_id__test_post",
+  "POST /api/v1/attachments": "upload_attachment_api_v1_attachments_post",
   "POST /api/v1/attentions/answer-batch": "answer_batch_api_v1_attentions_answer_batch_post",
   "POST /api/v1/attentions/read-all": "mark_all_read_api_v1_attentions_read_all_post",
   "POST /api/v1/attentions/{attention_id}/answer": "answer_api_v1_attentions__attention_id__answer_post",
@@ -448,6 +455,7 @@ export const OPENAPI_ROUTES = {
   "POST /api/v1/threads": "create_thread_api_v1_threads_post",
   "POST /api/v1/threads/{thread_id}/branch": "branch_thread_api_v1_threads__thread_id__branch_post",
   "POST /api/v1/threads/{thread_id}/compact": "compact_thread_api_v1_threads__thread_id__compact_post",
+  "POST /api/v1/threads/{thread_id}/read": "mark_thread_read_api_v1_threads__thread_id__read_post",
   "POST /api/v1/threads/{thread_id}/turns": "post_turn_api_v1_threads__thread_id__turns_post",
   "POST /api/v1/threads/{thread_id}/turns/{turn_id}/edit": "edit_turn_api_v1_threads__thread_id__turns__turn_id__edit_post",
   "POST /api/v1/threads/{thread_id}/turns/{turn_id}/regenerate": "regenerate_turn_api_v1_threads__thread_id__turns__turn_id__regenerate_post",
@@ -459,6 +467,7 @@ export const OPENAPI_ROUTES = {
   "POST /api/v1/tickets/{ticket_id}/reassign": "reassign_ticket_api_v1_tickets__ticket_id__reassign_post",
   "POST /api/v1/tickets/{ticket_id}/rerun": "rerun_ticket_api_v1_tickets__ticket_id__rerun_post",
   "POST /api/v1/tickets/{ticket_id}/stop": "stop_ticket_api_v1_tickets__ticket_id__stop_post",
+  "POST /api/v1/turns/{turn_id}/steer": "steer_turn_api_v1_turns__turn_id__steer_post",
   "POST /api/v1/users": "create_user_api_v1_users_post",
   "POST /api/v1/users/batch": "batch_users_api_v1_users_batch_post",
   "POST /api/v1/users/import": "import_users_api_v1_users_import_post",
@@ -721,6 +730,13 @@ export interface OpenApiOperations {
   };
   "DELETE /api/v1/tickets/{ticket_id}": {
     operationId: "delete_ticket_api_v1_tickets__ticket_id__delete";
+    responses: {
+    "200": Record<string, unknown>;
+    "422": HTTPValidationError;
+    };
+  };
+  "DELETE /api/v1/turns/{turn_id}/steer/{steer_id}": {
+    operationId: "remove_steer_api_v1_turns__turn_id__steer__steer_id__delete";
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1001,6 +1017,13 @@ export interface OpenApiOperations {
     "422": HTTPValidationError;
     };
   };
+  "GET /api/v1/attachments/{attachment_id}": {
+    operationId: "get_attachment_api_v1_attachments__attachment_id__get";
+    responses: {
+    "200": unknown;
+    "422": HTTPValidationError;
+    };
+  };
   "GET /api/v1/attentions": {
     operationId: "list_attentions_api_v1_attentions_get";
     responses: {
@@ -1018,6 +1041,13 @@ export interface OpenApiOperations {
     operationId: "get_personality_api_v1_auth_me_personality_get";
     responses: {
     "200": Record<string, unknown>;
+    };
+  };
+  "GET /api/v1/channel-messages": {
+    operationId: "list_channel_messages_api_v1_channel_messages_get";
+    responses: {
+    "200": Record<string, unknown>;
+    "422": HTTPValidationError;
     };
   };
   "GET /api/v1/channels": {
@@ -1522,6 +1552,20 @@ export interface OpenApiOperations {
   };
   "GET /api/v1/tools": {
     operationId: "list_tools_api_v1_tools_get";
+    responses: {
+    "200": Record<string, unknown>;
+    "422": HTTPValidationError;
+    };
+  };
+  "GET /api/v1/triggers": {
+    operationId: "list_triggers_api_v1_triggers_get";
+    responses: {
+    "200": Record<string, unknown>;
+    "422": HTTPValidationError;
+    };
+  };
+  "GET /api/v1/turns/{turn_id}/steer": {
+    operationId: "list_steers_api_v1_turns__turn_id__steer_get";
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2102,6 +2146,12 @@ export interface OpenApiOperations {
     "422": HTTPValidationError;
     };
   };
+  "POST /api/v1/attachments": {
+    operationId: "upload_attachment_api_v1_attachments_post";
+    responses: {
+    "200": Record<string, unknown>;
+    };
+  };
   "POST /api/v1/attentions/answer-batch": {
     operationId: "answer_batch_api_v1_attentions_answer_batch_post";
   requestBody: BatchAnswerBody;
@@ -2677,6 +2727,13 @@ export interface OpenApiOperations {
     "422": HTTPValidationError;
     };
   };
+  "POST /api/v1/threads/{thread_id}/read": {
+    operationId: "mark_thread_read_api_v1_threads__thread_id__read_post";
+    responses: {
+    "200": Record<string, unknown>;
+    "422": HTTPValidationError;
+    };
+  };
   "POST /api/v1/threads/{thread_id}/turns": {
     operationId: "post_turn_api_v1_threads__thread_id__turns_post";
   requestBody: PostTurnBody;
@@ -2753,6 +2810,14 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/tickets/{ticket_id}/stop": {
     operationId: "stop_ticket_api_v1_tickets__ticket_id__stop_post";
+    responses: {
+    "200": Record<string, unknown>;
+    "422": HTTPValidationError;
+    };
+  };
+  "POST /api/v1/turns/{turn_id}/steer": {
+    operationId: "steer_turn_api_v1_turns__turn_id__steer_post";
+  requestBody: SteerBody;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;

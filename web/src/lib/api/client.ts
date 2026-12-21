@@ -93,11 +93,12 @@ export async function apiFetch<T>(
   const { skipUnauthorized, headers, ...init } = options;
   const method = (init.method ?? "GET").toUpperCase();
   const csrf = UNSAFE_METHODS.has(method) ? readCsrfToken() : "";
+  const isForm = typeof FormData !== "undefined" && init.body instanceof FormData;
   const response = await fetch(`${BASE}${path}`, {
     ...init,
     credentials: "include",
     headers: {
-      "Content-Type": "application/json",
+      ...(isForm ? {} : { "Content-Type": "application/json" }),
       "X-Trace-Id": newTraceId(),
       ...(csrf ? { "X-CSRF-Token": csrf } : {}),
       ...(headers as Record<string, string> | undefined),

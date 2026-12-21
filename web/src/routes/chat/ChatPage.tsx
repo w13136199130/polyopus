@@ -16,6 +16,7 @@ import {
   useSyncExternalStore,
   type PointerEvent as ReactPointerEvent,
 } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { Button, Dialog, Drawer, ErrorState, PageLoading, StreamConnectingIndicator, useToast } from "@/components/ui";
 import { useCan } from "@/lib/auth/permissions";
@@ -47,7 +48,8 @@ import {
   useAnswerAttention,
   useAttentions,
 } from "@/lib/api/hooks";
-import type { Message, Thread, ThreadSettings } from "@/lib/api/wire";
+import type { Message, SteerItem, Thread, ThreadSettings } from "@/lib/api/wire";
+import { threads as threadsApi } from "@/lib/api/endpoints";
 import { useChatStream } from "@/features/chat/useChatStream";
 import { quotaMessage } from "@/features/usage/quotaMessage";
 import { ChatHeader } from "@/features/chat/components/ChatHeader";
@@ -223,7 +225,9 @@ export function ChatPage() {
   const connectorsQuery = useConnectorInstances();
 
   const [restored, setRestored] = useState<string | null>(null);
-  const [pendingSend, setPendingSend] = useState<string | null>(null);
+  const [pendingSend, setPendingSend] = useState<{
+    content: string; attachmentIds?: string[];
+  } | null>(null);
   const [pendingMode, setPendingMode] = useState<"act" | "ask" | "plan">("act");
   const toast = useToast();
   function notify(message: string) {
@@ -231,7 +235,11 @@ export function ChatPage() {
     else toast.success(message);
   }
   const [showScroll, setShowScroll] = useState(false);
-  const [queued, setQueued] = useState<string[]>([]);
+  const queryClient = useQueryClient();
+  const [queued, setQueued] = useState<Array<{ text: string; attachmentIds?: string[] }>>([]);
+  const [steers, setSteers] = useState<Array<{
+    key: string; clientPendingId?: string; steerId?: string; text: string; status: string;
+  }>>([]);
   const [dockOpen, setDockOpen] = useState(() => readBool(DOCK_KEY, false));
   const [dockWidth, setDockWidth] = useState(readDockWidth);
   const [dockResizing, setDockResizing] = useState(false);
@@ -261,7 +269,7 @@ export function ChatPage() {
       ?? "发送失败，请稍后重试";
     toast.error(text);
   }, [toast]);
-  const { store, send, trackTurn } = useChatStream(threadId, onRollback, onSendError);
+  const { store, send, trackTurn, transport } = useChatStream(threadId, onRollback, onSendError);
   const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -484,15 +492,15 @@ export function ChatPage() {
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", stop);
   }
-  // flush the queue one message at a time once the active turn ends
+  // flush the fallback queue one message at a time once the active turn ends
   useEffect(() => {
     if (!threadId || queued.length === 0 || modelUnavailable) return;
     if (threadReadOnly) return;
     if (snapshot.status !== "finished" && snapshot.status !== "idle") return;
     const [next, ...rest] = queued;
     setQueued(rest);
-    void send(next, mode).then((ok) => {
-      if (!ok) setRestored(next);
+    void send(next.text, mode, next.attachmentIds).then((ok) => {
+      if (!ok) setRestored(next.text);
     });
   }, [threadId, queued, snapshot.status, send, modelUnavailable, mode, threadReadOnly]);
 
@@ -521,10 +529,10 @@ export function ChatPage() {
   }, [messagesQuery.data, snapshot.text, updateScrollHint]);  // `/new`-style send from the welcome state: create, then flush the draft.
   useEffect(() => {
     if (!threadId || !pendingSend) return;
-    const content = pendingSend;
+    const payload = pendingSend;
     setPendingSend(null);
-    void send(content, pendingMode).then((ok) => {
-      if (!ok) setRestored(content);
+    void send(payload.content, pendingMode, payload.attachmentIds).then((ok) => {
+      if (!ok) setRestored(payload.content);
     });
   }, [threadId, pendingSend, send, pendingMode]);
 
@@ -607,6 +615,7 @@ export function ChatPage() {
   async function handleSend(
     content: string,
     overrideMode?: "act" | "ask" | "plan",
+    attachmentIds?: string[],
   ) {
     if (threadReadOnly) {
       toast.warning("共享会话为只读，不能发送消息。");
@@ -619,11 +628,13 @@ export function ChatPage() {
     if (threadId && composerBusy) {
       // prototype: sending while a turn runs queues the text instead of
       // racing a second turn; the next send flushes after turn.finished.
-      setQueued((current) => [...current.slice(-4), content]);
+      setQueued((current) => [
+        ...current.slice(-4), { text: content, attachmentIds },
+      ]);
       return;
     }
     if (!threadId) {
-      setPendingSend(content);
+      setPendingSend({ content, attachmentIds });
       setPendingMode(overrideMode ?? mode);
       createThread.mutate(
         { title: content.slice(0, 24) || "新对话", agentId: draftAgent || null },
@@ -638,7 +649,7 @@ export function ChatPage() {
       );
       return;
     }
-    const ok = await send(content, overrideMode ?? mode);
+    const ok = await send(content, overrideMode ?? mode, attachmentIds);
     if (!ok) setRestored(content); // withdrawn: restore the input
   }
 
@@ -852,6 +863,132 @@ export function ChatPage() {
   const subagentOwnerId = activeThread?.agentId ?? (draftAgent || null);
   const subagentsQuery = useSubagents(subagentOwnerId);
   const expertSubagents = subagentsQuery.data?.items ?? [];
+  const activeSteerTurnId = snapshot.turnId ?? latestTurnId;
+
+  // CHAT-016: opening a conversation clears its unread badge (idempotent).
+  useEffect(() => {
+    if (!threadId || !activeThread) return;
+    if ((activeThread.unreadCount ?? 0) <= 0) return;
+    void threadsApi.markRead(threadId).then(() => {
+      void queryClient.invalidateQueries({ queryKey: ["threads"] });
+    }).catch(() => undefined);
+  }, [threadId, activeThread, queryClient]);
+
+  useEffect(() => {
+    setSteers([]);
+  }, [threadId]);
+
+  // Persisted steer queue survives refresh: reload queued items for the turn.
+  useEffect(() => {
+    if (!activeSteerTurnId) return;
+    let cancelled = false;
+    void threadsApi.steers(activeSteerTurnId, "queued").then((res) => {
+      if (cancelled) return;
+      setSteers(res.items
+        .filter((item: SteerItem) => item.status === "queued")
+        .map((item: SteerItem) => ({
+          key: item.clientPendingId ?? item.id,
+          clientPendingId: item.clientPendingId ?? undefined,
+          steerId: item.id,
+          text: item.text
+            ?? (typeof item.content === "string" ? item.content : "插话"),
+          status: item.status,
+        })));
+    }).catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [activeSteerTurnId]);
+
+  useEffect(() => {
+    if (snapshot.status === "finished" || snapshot.status === "idle") {
+      setSteers([]);
+    }
+  }, [snapshot.status]);
+
+  // ack / drained / removed / rejected settle the optimistic queue rows.
+  useEffect(() => {
+    const off = transport.onFrame((frame) => {
+      if (!frame.type.startsWith("steer.")) return;
+      const payload = (frame.payload ?? {}) as Record<string, unknown>;
+      const sid = String(payload.steer_id ?? payload.steerId ?? "");
+      const cpid = String(payload.clientPendingId ?? "");
+      if (frame.type === "steer.queued") {
+        setSteers((current) => current.map((item) =>
+          (cpid && item.clientPendingId === cpid) || (sid && item.steerId === sid)
+            ? { ...item, steerId: sid || item.steerId, status: "queued" }
+            : item));
+        return;
+      }
+      setSteers((current) => current.filter((item) =>
+        !((sid && item.steerId === sid) || (cpid && item.clientPendingId === cpid))));
+      if (frame.type === "steer.drained" && threadId) {
+        void queryClient.invalidateQueries({ queryKey: ["messages", threadId] });
+      }
+    });
+    return off;
+  }, [transport, threadId, queryClient]);
+
+  async function handleQueue(content: string, attachmentIds?: string[]) {
+    if (
+      attachmentIds?.length
+      || !activeSteerTurnId
+      || snapshot.status !== "streaming"
+    ) {
+      setQueued((current) => [
+        ...current.slice(-4), { text: content, attachmentIds },
+      ]);
+      return;
+    }
+    const clientPendingId = `steer-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
+    setSteers((current) => [...current, {
+      key: clientPendingId,
+      clientPendingId,
+      text: content,
+      status: "pending",
+    }]);
+    try {
+      const ack = await threadsApi.steerTurn(
+        activeSteerTurnId, content, clientPendingId,
+      );
+      setSteers((current) => current.map((item) =>
+        item.clientPendingId === clientPendingId
+          ? { ...item, steerId: ack.id, status: "queued" }
+          : item));
+    } catch (error) {
+      setSteers((current) =>
+        current.filter((item) => item.clientPendingId !== clientPendingId));
+      setRestored(content);
+      toast.error(
+        error instanceof Error ? `插话失败：${error.message}` : "插话失败，已恢复输入。",
+      );
+    }
+  }
+
+  function handleRemoveQueued(index: number) {
+    if (index < steers.length) {
+      const target = steers[index];
+      setSteers((current) => current.filter((_, i) => i !== index));
+      if (target.steerId && activeSteerTurnId) {
+        void threadsApi.removeSteer(activeSteerTurnId, target.steerId).catch((error) => {
+          setSteers((current) => [target, ...current]);
+          toast.error(
+            error instanceof Error ? `撤回失败：${error.message}` : "撤回失败",
+          );
+        });
+      }
+      return;
+    }
+    const localIndex = index - steers.length;
+    setQueued((current) => current.filter((_, i) => i !== localIndex));
+  }
+
+  const composerQueued = [
+    ...steers.map((item) => ({
+      key: item.key, text: item.text, status: item.status,
+    })),
+    ...queued.map((item, index) => ({
+      key: `local-${index}-${item.text}`, text: item.text,
+    })),
+  ];
 
   return (
     <div className={styles.root} ref={rootRef}>
@@ -1075,7 +1212,9 @@ export function ChatPage() {
               status={snapshot.status}
               restoredInput={restored}
               onConsumedRestore={() => setRestored(null)}
-              onSend={(content) => void handleSend(content)}
+              onSend={(content, attachmentIds) =>
+                void handleSend(content, undefined, attachmentIds)}
+              threadId={threadId}
               modelLabel={modelLabel}
               models={activeModels}
               modelValue={selectedModel}
@@ -1104,10 +1243,10 @@ export function ChatPage() {
               streaming={composerBusy}
               onStop={handleStop}
               usage={chatUsage}
-              queued={queued}
-              onQueue={(content) => setQueued((current) => [...current.slice(-4), content])}
-              onRemoveQueued={(index) =>
-                setQueued((current) => current.filter((_, i) => i !== index))}
+              queued={composerQueued}
+              onQueue={(content, attachmentIds) =>
+                void handleQueue(content, attachmentIds)}
+              onRemoveQueued={handleRemoveQueued}
             />
           </div>
 

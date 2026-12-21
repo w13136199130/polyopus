@@ -544,3 +544,17 @@
   line-height: 16px;
   white-space: nowrap;
 }
+
+.unreadBadge {
+  margin-left: auto;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--accent, #3b82f6);
+  color: #fff;
+  font-size: 11px;
+  line-height: 18px;
+  text-align: center;
+  flex: none;
+}

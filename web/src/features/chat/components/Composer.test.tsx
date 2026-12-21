@@ -114,6 +114,44 @@ describe("Composer", () => {
     expect(onRemoveQueued).toHaveBeenCalledWith(1);
   });
 
+  it("uploads attachments through /attachments and sends their ids", async () => {
+    const fetchMock = vi.fn(async () => new Response(
+      JSON.stringify({
+        id: "af_1", name: "a.txt", mime: "text/plain", size: 5,
+        url: "/api/v1/attachments/af_1", createdAt: 1,
+      }),
+      { status: 200, headers: { "Content-Type": "application/json" } },
+    ));
+    vi.stubGlobal("fetch", fetchMock);
+    const onSend = vi.fn();
+    render(
+      <Composer {...baseProps} threadId="th_1" onSend={onSend} />,
+    );
+    const input = screen.getByTestId("composer-file");
+    const file = new File(["hello"], "a.txt", { type: "text/plain" });
+    await userEvent.upload(input, file);
+    expect(await screen.findByText(/a\.txt/)).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText("消息输入框"), "看一下");
+    await userEvent.keyboard("{Enter}");
+    expect(onSend).toHaveBeenCalledWith("看一下", ["af_1"]);
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("/api/v1/attachments");
+    expect(init.method).toBe("POST");
+    expect(init.body).toBeInstanceOf(FormData);
+    expect((init.body as FormData).get("threadId")).toBe("th_1");
+    vi.unstubAllGlobals();
+  });
+
+  it("renders queued objects with pending ack status", () => {
+    render(
+      <Composer
+        {...baseProps}
+        queued={[{ key: "steer-1", text: "服务端插话", status: "queued" }]}
+      />,
+    );
+    expect(screen.getByTestId("composer-queue")).toHaveTextContent("服务端插话");
+  });
+
   it("restored input lands back in the box (rollback never swallows text)", async () => {
     render(<Harness restored="没发出去的话" />);
     const box = screen.getByLabelText("消息输入框");

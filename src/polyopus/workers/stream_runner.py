@@ -37,11 +37,15 @@ def _turn(conn: sqlite3.Connection, turn_id: str) -> sqlite3.Row:
 
 def _user_content(conn: sqlite3.Connection, turn_id: str) -> str:
     row = conn.execute(
-        "SELECT content FROM messages WHERE turn_id = ? AND role = 'user' "
-        "ORDER BY seq LIMIT 1",
+        "SELECT content, content_json FROM messages"
+        " WHERE turn_id = ? AND role = 'user' ORDER BY seq LIMIT 1",
         (turn_id,),
     ).fetchone()
-    return str(row[0]) if row else ""
+    if not row:
+        return ""
+    from polyopus.domains.conversations import attachments as attachments_svc
+
+    return attachments_svc.render_content(str(row[0]), row[1])
 
 
 MODE_PROMPTS = {

@@ -1,5 +1,5 @@
 {
-  "count": 344,
+  "count": 352,
   "ops": [
     {
       "method": "DELETE",
@@ -128,6 +128,10 @@
     {
       "method": "DELETE",
       "path": "/api/v1/tickets/{ticket_id}"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/turns/{turn_id}/steer/{steer_id}"
     },
     {
       "method": "DELETE",
@@ -295,6 +299,10 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/attachments/{attachment_id}"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/attentions"
     },
     {
@@ -304,6 +312,10 @@
     {
       "method": "GET",
       "path": "/api/v1/auth/me/personality"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/channel-messages"
     },
     {
       "method": "GET",
@@ -607,6 +619,14 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/triggers"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/turns/{turn_id}/steer"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/usage/export"
     },
     {
@@ -904,6 +924,10 @@
     {
       "method": "POST",
       "path": "/api/v1/agents/{agent_id}/test"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/attachments"
     },
     {
       "method": "POST",
@@ -1211,6 +1235,10 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/threads/{thread_id}/read"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/threads/{thread_id}/turns"
     },
     {
@@ -1252,6 +1280,10 @@
     {
       "method": "POST",
       "path": "/api/v1/tickets/{ticket_id}/stop"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/turns/{turn_id}/steer"
     },
     {
       "method": "POST",

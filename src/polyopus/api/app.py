@@ -26,6 +26,7 @@ from polyopus.api.routers import (
     admin_storage_api,
     admin_users,
     agents_api,
+    attachments_api,
     attentions,
     auth,
     channels_api,
@@ -56,6 +57,7 @@ from polyopus.api.routers import (
     threads,
     tickets_api,
     tools_api,
+    turns_api,
     usage_api,
     webhooks,
     workspace_api,
@@ -221,9 +223,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(knowledge_api.router, prefix="/api/v1")
     app.include_router(connectors_api.router, prefix="/api/v1")
     app.include_router(channels_api.router, prefix="/api/v1")
+    app.include_router(channels_api.channel_messages_router, prefix="/api/v1")
     app.include_router(plugins_api.router, prefix="/api/v1")
     app.include_router(settings_api.router, prefix="/api/v1")
     app.include_router(threads.router, prefix="/api/v1")
+    app.include_router(turns_api.router, prefix="/api/v1")
+    app.include_router(attachments_api.router, prefix="/api/v1")
     app.include_router(models_api.router, prefix="/api/v1")
     app.include_router(model_runtime_api.router, prefix="/api/v1")
     app.include_router(workspace_api.router, prefix="/api/v1")

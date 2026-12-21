@@ -240,12 +240,15 @@ export const CAPABILITIES: readonly Capability[] = [
     "id": "api-steer-queue",
     "title": "会话插话队列",
     "kind": "api",
-    "status": "planned",
-    "implemented": false,
+    "status": "implemented",
+    "implemented": true,
     "milestone": "v1.1",
     "owner": "be",
-    "reason": "steering queue endpoint not implemented",
     "api": [
+      {
+        "method": "GET",
+        "path": "/turns/{turnId}/steer"
+      },
       {
         "method": "POST",
         "path": "/turns/{turnId}/steer"
@@ -292,11 +295,10 @@ export const CAPABILITIES: readonly Capability[] = [
     "id": "api-attachment-upload",
     "title": "附件上传",
     "kind": "api",
-    "status": "planned",
-    "implemented": false,
+    "status": "implemented",
+    "implemented": true,
     "milestone": "v1.1",
     "owner": "be",
-    "reason": "multipart attachment upload not implemented",
     "api": [
       {
         "method": "POST",
@@ -308,11 +310,10 @@ export const CAPABILITIES: readonly Capability[] = [
     "id": "api-attachment-download",
     "title": "附件下载",
     "kind": "api",
-    "status": "planned",
-    "implemented": false,
+    "status": "implemented",
+    "implemented": true,
     "milestone": "v1.1",
     "owner": "be",
-    "reason": "attachment download not implemented",
     "api": [
       {
         "method": "GET",
@@ -324,11 +325,10 @@ export const CAPABILITIES: readonly Capability[] = [
     "id": "api-trigger-debug",
     "title": "触发器调试列表",
     "kind": "api",
-    "status": "planned",
-    "implemented": false,
+    "status": "implemented",
+    "implemented": true,
     "milestone": "v1.1",
     "owner": "be",
-    "reason": "trigger debug listing not implemented",
     "api": [
       {
         "method": "GET",
@@ -370,11 +370,10 @@ export const CAPABILITIES: readonly Capability[] = [
     "id": "api-thread-read",
     "title": "会话已读重置",
     "kind": "api",
-    "status": "planned",
-    "implemented": false,
+    "status": "implemented",
+    "implemented": true,
     "milestone": "v1.1",
     "owner": "be",
-    "reason": "unread reset endpoint not implemented",
     "api": [
       {
         "method": "POST",
@@ -425,11 +424,10 @@ export const CAPABILITIES: readonly Capability[] = [
     "id": "api-channel-messages-debug",
     "title": "渠道消息调试列表",
     "kind": "api",
-    "status": "planned",
-    "implemented": false,
+    "status": "implemented",
+    "implemented": true,
     "milestone": "v1.1",
     "owner": "be",
-    "reason": "channel message debug listing not implemented",
     "api": [
       {
         "method": "GET",

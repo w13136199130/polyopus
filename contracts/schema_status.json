@@ -3,7 +3,6 @@
   "planned_tables": {
     "agent_skills": "Expert skill bindings use agent config/SKILLS.json + skill catalog; relational table not yet migrated",
     "agent_workspace_files": "Agent workspace file index still uses local workspace + agent_files",
-    "attachments": "Attachment upload/download planned endpoints are not implemented",
     "channel_bindings": "Legacy channel-bindings routes are superseded by channels/channel_routes",
     "cloud_accounts": "Cloud host accounts are planned for v1.1",
     "cloud_instances": "Cloud host instances are planned for v1.1",
@@ -18,7 +17,6 @@
     "skill_packages": "Skill packs are stored as filesystem files",
     "skills": "Skills are files inside skill packs and the built-in catalog",
     "sso_providers": "SSO provider administration is planned",
-    "steer_queue": "Steering queue endpoints are not implemented",
     "thread_branches": "Branches use threads.branch_of + copied messages, not a separate table",
     "user_preferences": "User preferences live in users.preferences_json"
   },

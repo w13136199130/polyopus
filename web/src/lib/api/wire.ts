@@ -186,6 +186,65 @@ export interface PostTurnResponse {
   status: string;
 }
 
+/** Uploaded attachment metadata (LV2-04, GET/POST /attachments). */
+export interface AttachmentInfo {
+  id: string;
+  attachmentId?: string;
+  name: string;
+  filename?: string;
+  mime: string;
+  size: number;
+  sha256?: string;
+  url?: string;
+  threadId?: string | null;
+  messageId?: string | null;
+  status?: string;
+  artifactId?: string;
+  createdAt: number;
+}
+
+/** Persistent steer queue item (LV2-04). */
+export interface SteerItem {
+  id: string;
+  steerId?: string;
+  turnId: string;
+  kind: string;
+  content?: unknown;
+  text?: string;
+  status: "queued" | "drained" | "removed" | "rejected";
+  clientPendingId?: string | null;
+  createdAt: number;
+  drainedAt?: number | null;
+}
+
+/** Debug trigger row (GET /triggers). */
+export interface TriggerDebugRow {
+  id: string;
+  sourceId: string;
+  kind: string;
+  status: string;
+  disposition?: string | null;
+  dedupeKey: string;
+  threadKey?: string;
+  actorId?: string | null;
+  receivedAt: number;
+  payload?: Record<string, unknown>;
+}
+
+/** Debug channel message row (GET /channel-messages). */
+export interface ChannelMessageDebugRow {
+  id: string;
+  channelId: string;
+  direction: "inbound" | "outbound";
+  externalId: string;
+  threadId?: string | null;
+  ticketId?: string | null;
+  status: string;
+  errorCode?: string | null;
+  payload?: Record<string, unknown>;
+  createdAt: number;
+}
+
 /** Live SSE frame from GET /threads/{id}/events (subset of the v1.0 envelope). */
 export interface WireEvent {
   seq: number;

@@ -562,7 +562,19 @@ MODELS: tuple[Model, ...] = (
     Model("SteerRequest", (f("kind", "enum:text|image|file"), f("content", "json"))),
     Model("SteerResponse", (
         f("id", "ref:st"), f("status", "enum:queued|drained|removed|rejected"),
+        f("turnId", "ref:tu", required=False), f("kind", "str", required=False),
+        f("text", "str", required=False),
+        f("clientPendingId", "str", required=False),
+        f("createdAt", "ts", required=False),
     )),
+    Model("SteerItem", (
+        f("id", "ref:st"), f("turnId", "ref:tu"), f("kind", "str"),
+        f("content", "json"), f("text", "str", required=False),
+        f("status", "enum:queued|drained|removed|rejected"),
+        f("clientPendingId", "str", required=False),
+        f("createdAt", "ts"), f("drainedAt", "ts", required=False),
+    )),
+    Model("SteerList", (f("items", "arr:obj:SteerItem"),)),
     Model("RegenerateRequest", (f("note", "str", required=False),)),
     Model("EditResendRequest", (f("content", "str"),)),
 
@@ -1594,6 +1606,10 @@ OPS: tuple[Op, ...] = (
     Op("POST", "/turns/{turnId}/steer", "steerTurn", "Queue a steering message", "turns",
        "SteerResponse",
        params=(Param("turnId", "path", "str", required=True),), body="SteerRequest"),
+    Op("GET", "/turns/{turnId}/steer", "listSteers", "List steers for a turn",
+       "turns", "SteerList",
+       params=(Param("turnId", "path", "str", required=True),
+               Param("status", "query", "str"))),
     Op("DELETE", "/turns/{turnId}/steer/{steerId}", "removeSteer", "Remove a queued steer",
        "turns", "Ok",
        params=(Param("turnId", "path", "str", required=True),
@@ -2602,7 +2618,7 @@ def assert_valid_name(name: str, where: str) -> None:
 
 
 def validate_spec() -> None:
-    assert len(MODELS) == 327, len(MODELS)
+    assert len(MODELS) == 329, len(MODELS)
     names = {m.name for m in MODELS}
     for m in MODELS:
         assert_valid_name(m.name, "model name")

@@ -391,12 +391,13 @@
 | GET | `/runs/{runId}/steps` | Run 的步骤 |
 | GET | `/threads/{threadId}/trace` | 会话轨迹回放 |
 | POST | `/threads/{threadId}/turns/{turnId}/stop` | 停止 |
-| POST | `/turns/{id}/steer` | 插话（planned：尚未实现） |
-| DELETE | `/turns/{id}/steer/{steerId}` | 撤回插话（planned：尚未实现） |
+| GET | `/turns/{id}/steer` | 插话队列列表（`status` 过滤） |
+| POST | `/turns/{id}/steer` | 插话（持久化 `steer_queue`，`kind=text|image|file`） |
+| DELETE | `/turns/{id}/steer/{steerId}` | 撤回插话（仅 `queued` 可撤回） |
 | POST | `/threads/{threadId}/turns/{turnId}/edit` | 编辑并重发该 Turn |
 | POST | `/threads/{threadId}/turns/{turnId}/regenerate` | 重新生成（requeue） |
-| POST | `/attachments` | 上传（multipart） |
-| GET | `/attachments/{id}` | 下载（权限校验） |
+| POST | `/attachments` | 上传（multipart 或 JSON base64；CAS + artifacts，大小/类型校验） |
+| GET | `/attachments/{id}` | 下载（权限校验；`?meta=true` 返回元数据） |
 
 ### 3.3 Ticket / Attention / Intake
 
@@ -425,7 +426,7 @@
 | DELETE | `/sources/{id}` | 删除来源（含定时任务；V05-20） |
 | POST | `/sources/{id}/test-reply` | 测试回调（同步单次，HMAC 同正式回复；V05-08） |
 | GET | `/outbox` | 出站发送状态 status=pending/sent/failed/topic/limit（V05-08） |
-| GET | `/triggers` | 触发记录 |
+| GET | `/triggers` | 触发记录调试列表，`sourceId/status/cursor/limit` |
 | POST | `/cron-jobs` | 定时任务 |
 
 ### 3.4 专家 / 版本 / 工作区
@@ -673,7 +674,7 @@
 | GET | `/channel-bindings` | 绑定列表，`channelId/agentId` |
 | POST | `/channel-bindings` | 绑定 Agent |
 | PATCH | `/channel-bindings/{bindingId}` | 群聊/@ 规则 |
-| GET | `/channel-messages` | 入站/出站调试，`channelId/threadId/status` |
+| GET | `/channel-messages` | 入站/出站调试，`channelId/threadId/status/cursor/limit`（按渠道 ACL 过滤） |
 
 ### 3.10 工具 / 策略
 

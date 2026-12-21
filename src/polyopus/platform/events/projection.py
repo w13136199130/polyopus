@@ -82,6 +82,15 @@ def apply(conn: sqlite3.Connection, event: Event) -> bool:
             now,
         ),
     )
+    if event.type == "message.completed" and (role or "assistant") == "assistant":
+        # CHAT-016: a completed assistant message bumps the conversation's
+        # unread badge; POST /threads/{id}/read clears it idempotently.
+        conn.execute(
+            "UPDATE threads SET unread_count = unread_count + 1,"
+            " last_message_at = ?, updated_at = ?"
+            " WHERE tenant_id = ? AND thread_id = ?",
+            (now, now, event.tenant_id, event.thread_id),
+        )
     return True
 
 
