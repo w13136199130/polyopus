@@ -22,8 +22,6 @@
     {"method": "POST", "path": "/attachments", "milestone": "v1.1", "reason": "multipart attachment upload not implemented", "implemented": false},
     {"method": "GET", "path": "/attachments/{attachmentId}", "milestone": "v1.1", "reason": "attachment download not implemented", "implemented": false},
     {"method": "GET", "path": "/triggers", "milestone": "v1.1", "reason": "trigger debug listing not implemented", "implemented": false},
-    {"method": "GET", "path": "/threads/{threadId}/context", "milestone": "v1.1", "reason": "context budget breakdown not exposed", "implemented": false},
-    {"method": "POST", "path": "/threads/{threadId}/compact", "milestone": "v1.1", "reason": "manual context compaction not exposed", "implemented": false},
     {"method": "POST", "path": "/threads/{threadId}/read", "milestone": "v1.1", "reason": "unread reset endpoint not implemented", "implemented": false},
     {"method": "GET", "path": "/channel-bindings", "milestone": "v1.1", "reason": "legacy channel bindings replaced by channel routes", "implemented": false},
     {"method": "POST", "path": "/channel-bindings", "milestone": "v1.1", "reason": "legacy channel bindings replaced by channel routes", "implemented": false},

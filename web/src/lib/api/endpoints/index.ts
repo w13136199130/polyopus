@@ -73,6 +73,8 @@ import type {
   ProactiveEvent,
   ProactiveSettings,
   NotificationRow,
+  CompactResult,
+  ContextUsage,
   PluginMarketResponse,
   PluginRow,
   PostTurnResponse,
@@ -262,6 +264,19 @@ export const threads = {
     apiFetch<{ items: TraceEvent[] }>(
       `/threads/${encodeURIComponent(threadId)}/trace`,
     )),
+  context: op("GET", "/threads/{thread_id}/context", (threadId: string) =>
+    apiFetch<ContextUsage>(
+      `/threads/${encodeURIComponent(threadId)}/context`,
+    )),
+  compact: op(
+    "POST",
+    "/threads/{thread_id}/compact",
+    (threadId: string, strategy: "auto" | "clear" | "compress" = "auto") =>
+      apiFetch<CompactResult>(
+        `/threads/${encodeURIComponent(threadId)}/compact`,
+        { method: "POST", body: JSON.stringify({ strategy }) },
+      ),
+  ),
   postTurn: op(
     "POST",
     "/threads/{thread_id}/turns",

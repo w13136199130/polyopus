@@ -269,12 +269,48 @@ def _execute_call(
                 "SENSITIVE_BLOCKED", "工具输出包含疑似 API Key，已阻断",
             )
         output_json = json.dumps(output, ensure_ascii=False)
+        offload_meta: dict[str, object] | None = None
+        try:
+            from polyopus.config import load_settings
+            from polyopus.domains.conversations import offload as output_offload
+
+            offload_workspace = workspace or Path(load_settings().workspace_dir)
+            output_json, offload_meta = output_offload.maybe_offload_tool_output(
+                conn, tenant_id=tenant_id, thread_id=thread_id,
+                turn_id=turn_id, run_id=run_id, tool_key=internal,
+                workspace=offload_workspace, output_json=output_json,
+            )
+        except Exception:  # noqa: BLE001 - offload is best effort
+            offload_meta = None
+        event_output: object = (
+            json.loads(output_json) if offload_meta is not None else output
+        )
+        completed_payload: dict[str, object] = {
+            "tool_call_id": call_id, "output": event_output, "source": source,
+        }
+        if offload_meta is not None:
+            completed_payload["artifacts"] = [offload_meta]
         store.append(
             thread_id,
             "tool.completed",
-            {"tool_call_id": call_id, "output": output, "source": source},
+            completed_payload,
             tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
         )
+        if offload_meta is not None:
+            store.append(
+                thread_id,
+                "artifact.created",
+                {
+                    "artifact_id": str(offload_meta["artifactId"]),
+                    "kind": str(offload_meta["kind"]),
+                    "mime": str(offload_meta.get("mime") or "text/plain"),
+                    "size": int(
+                        str(offload_meta.get("size") or 0)
+                    ),
+                    "ref": str(offload_meta["ref"]),
+                },
+                tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
+            )
         ok = True
     except (ToolError, AppError, OSError, RuntimeError) as exc:
         code = (

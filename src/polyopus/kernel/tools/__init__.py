@@ -3,6 +3,11 @@
 from collections.abc import Callable
 from pathlib import Path
 
+from polyopus.kernel.tools.artifact_read import (
+    ARTIFACT_READ_SPEC,
+    artifact_read,
+    execute_artifact_read,
+)
 from polyopus.kernel.tools.demo_sleep import DEMO_SLEEP_SPEC, execute_demo_sleep
 from polyopus.kernel.tools.fs_edit import FS_EDIT_SPEC, execute_fs_edit, fs_edit
 from polyopus.kernel.tools.fs_glob import FS_GLOB_SPEC, execute_fs_glob, fs_glob
@@ -53,11 +58,13 @@ WIRE_NAMES = {
     "demo_sleep": DEMO_SLEEP_SPEC.name,
     "web_search": WEB_SEARCH_SPEC.name,
     "skill_read": SKILL_READ_TOOL,
+    "artifact_read": ARTIFACT_READ_SPEC.name,
     SUBAGENT_WIRE: SUBAGENT_TOOL,
 }
 
 # gateway specs (model-visible) keyed by internal name
 GATEWAY_SPECS = {
+    ARTIFACT_READ_SPEC.name: ARTIFACT_READ_SPEC,
     FS_LIST_SPEC.name: FS_LIST_SPEC,
     FS_READ_SPEC.name: FS_READ_SPEC,
     FS_WRITE_SPEC.name: FS_WRITE_SPEC,
@@ -74,6 +81,7 @@ GATEWAY_SPECS = {
 # required_scope: write-class tools must be covered by mandate.scope (V05-12);
 # read tools stay open — chat threads run read-only by convention.
 POLICY_SPECS = {
+    ARTIFACT_READ_SPEC.name: ToolPolicySpec(ARTIFACT_READ_SPEC.name, "low", False),
     FS_LIST_SPEC.name: ToolPolicySpec(FS_LIST_SPEC.name, "low", False),
     FS_READ_SPEC.name: ToolPolicySpec(FS_READ_SPEC.name, "low", False),
     FS_WRITE_SPEC.name: ToolPolicySpec(
@@ -108,6 +116,10 @@ def dispatch(
     tenant_id: str = "default",
 ) -> ToolResult:
     """Execute one builtin tool by internal name (policy is checked by callers)."""
+    if internal == ARTIFACT_READ_SPEC.name:
+        return execute_artifact_read(
+            root, arguments_json, conn=conn, tenant_id=tenant_id,
+        )
     if internal == FS_LIST_SPEC.name:
         return execute_fs_list(root, arguments_json)
     if internal == FS_READ_SPEC.name:
@@ -135,6 +147,7 @@ def dispatch(
 
 
 __all__ = [
+    "ARTIFACT_READ_SPEC",
     "DEMO_SLEEP_SPEC",
     "FS_EDIT_SPEC",
     "FS_GLOB_SPEC",
@@ -159,7 +172,9 @@ __all__ = [
     "ToolResult",
     "ToolRuntime",
     "default_rules",
+    "artifact_read",
     "dispatch",
+    "execute_artifact_read",
     "execute_demo_sleep",
     "execute_fs_edit",
     "execute_fs_glob",

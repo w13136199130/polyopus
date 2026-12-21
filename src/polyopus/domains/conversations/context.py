@@ -25,6 +25,7 @@ from pathlib import Path
 
 from polyopus.domains.agents import persona as mbti_persona
 from polyopus.domains.agents import workspace as agent_workspace
+from polyopus.domains.conversations import context_state, token_budget
 from polyopus.domains.skills import service as skill_service
 from polyopus.kernel.models.gateway import ChatMessage
 
@@ -33,9 +34,9 @@ MIN_KEEP_MESSAGES = 2
 OUTPUT_RESERVE_TOKENS = 2_048
 
 
-def estimate_tokens(text: str) -> int:
-    """Conservative mixed Chinese/English estimate (~1 token per 2 chars)."""
-    return max(1, (len(text) + 1) // 2)
+def estimate_tokens(text: str, *, calibration: float = 1.0) -> int:
+    """Mixed Chinese/JSON/Latin token estimate (LV2-03 token_budget)."""
+    return token_budget.estimate_text_tokens(text, calibration=calibration)
 
 
 @dataclass(frozen=True)
@@ -344,18 +345,29 @@ def message_history(
     tenant_id: str,
     thread_id: str,
     limit: int = DEFAULT_HISTORY_LIMIT,
+    data_dir: Path | None = None,
 ) -> list[ChatMessage]:
     """Completed user/assistant rows, oldest first. Tool rows are not replayed
-    (their outcome is already folded into the assistant text)."""
+    (their outcome is already folded into the assistant text). Compacted
+    snapshots hide only the summarized prefix; retained recent messages stay."""
+    through_seq = 0
+    try:
+        snapshot = context_state.latest_snapshot(
+            conn, tenant_id=tenant_id, thread_id=thread_id, data_dir=data_dir,
+        )
+    except sqlite3.Error:
+        snapshot = None
+    if snapshot is not None:
+        through_seq = int(snapshot.get("throughSeq") or 0)
     rows = conn.execute(
         """
         SELECT role, content FROM messages
         WHERE tenant_id = ? AND thread_id = ? AND deleted_at IS NULL
           AND status = 'completed' AND role IN ('user', 'assistant')
-          AND content <> ''
+          AND content <> '' AND seq > ?
         ORDER BY seq DESC LIMIT ?
         """,
-        (tenant_id, thread_id, max(2, min(limit, 200))),
+        (tenant_id, thread_id, through_seq, max(2, min(limit, 200))),
     ).fetchall()
     messages = [
         ChatMessage(
@@ -376,10 +388,24 @@ class ContextStats:
     dropped_knowledge: bool = False
     dropped_memory: bool = False
     truncated: bool = False
+    system_tokens: int = 0
+    tools_tokens: int = 0
+    skills_tokens: int = 0
+    memory_tokens: int = 0
+    knowledge_tokens: int = 0
+    summary_tokens: int = 0
+    recent_tokens: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    breakdown: tuple[tuple[str, int], ...] = ()
 
 
-def _tokens(messages: list[ChatMessage]) -> int:
-    return sum(estimate_tokens(message.content) + 8 for message in messages)
+def _tokens(
+    messages: list[ChatMessage], *, calibration: float = 1.0,
+) -> int:
+    return token_budget.estimate_messages_tokens(
+        messages, calibration=calibration,
+    )
 
 
 def assemble(
@@ -392,9 +418,17 @@ def assemble(
     current_user_content: str,
     max_input_tokens: int,
     output_reserve: int = OUTPUT_RESERVE_TOKENS,
+    summary: str = "",
+    tools_tokens: int = 0,
+    skills_tokens: int = 0,
+    calibration: float = 1.0,
 ) -> tuple[list[ChatMessage], ContextStats]:
     """Build the model message list under a token budget.
 
+    Stable order: pinned system prompt first, then summary/knowledge system
+    blocks, then history; recalled memory is appended to the current user
+    message tail so the system prefix stays cache-friendly. Trimming order is
+    MEM-001: knowledge first, then oldest history, then memory.
     `history` should already be oldest-first and include the current user
     message; if it does not (projection lag), it is appended here."""
     budget = max(512, max_input_tokens - output_reserve)
@@ -402,7 +436,7 @@ def assemble(
     if not prompt and agent_name:
         prompt = f"你是{agent_name}。"
     # A runaway prompt must not crowd out the conversation.
-    if estimate_tokens(prompt) > budget // 2:
+    if estimate_tokens(prompt, calibration=calibration) > budget // 2:
         prompt = prompt[: max(200, budget)]
 
     hist = list(history)
@@ -415,6 +449,7 @@ def assemble(
 
     memory_block = memory.strip()
     knowledge_block = knowledge.strip()
+    summary_block = summary.strip()
     dropped_knowledge = False
     dropped_memory = False
     dropped_history = 0
@@ -424,55 +459,107 @@ def assemble(
         messages: list[ChatMessage] = []
         if prompt:
             messages.append(ChatMessage(role="system", content=prompt))
-        if memory_block:
-            messages.append(ChatMessage(role="system", content=memory_block))
+        if summary_block:
+            messages.append(ChatMessage(
+                role="system",
+                content=f"历史对话摘要（较早消息已压缩）：\n{summary_block}",
+            ))
         if knowledge_block:
             messages.append(ChatMessage(role="system", content=knowledge_block))
-        messages.extend(hist)
+        if memory_block and hist:
+            with_memory = list(hist)
+            last = with_memory[-1]
+            content = (
+                f"{last.content}\n\n{memory_block}"
+                if last.content else memory_block
+            )
+            with_memory[-1] = ChatMessage(role=last.role, content=content)
+            messages.extend(with_memory)
+        else:
+            messages.extend(hist)
         return messages
 
-    if _tokens(build()) > budget and knowledge_block:
+    def over() -> bool:
+        return _tokens(build(), calibration=calibration) > budget
+
+    if over() and knowledge_block:
         knowledge_block = ""
         dropped_knowledge = True
-    while _tokens(build()) > budget and len(hist) > MIN_KEEP_MESSAGES:
+    while over() and len(hist) > MIN_KEEP_MESSAGES:
         hist.pop(0)
         dropped_history += 1
-    if _tokens(build()) > budget and memory_block:
+    if over() and memory_block:
         memory_block = ""
         dropped_memory = True
 
     # Still over: trim the oldest remaining messages from the front, then the
     # newest user message's tail as the very last resort.
-    while _tokens(build()) > budget and len(hist) > 1:
-        over = _tokens(build()) - budget
+    while over() and len(hist) > 1:
+        current = _tokens(build(), calibration=calibration)
         first = hist[0]
-        cut = max(1, over * 2)
+        cut = max(1, (current - budget) * 2)
         if len(first.content) <= cut:
             hist.pop(0)
             dropped_history += 1
         else:
             hist[0] = ChatMessage(
-                role=first.role, content=first.content[: max(1, len(first.content) - cut)]
+                role=first.role,
+                content=first.content[: max(1, len(first.content) - cut)],
             )
             truncated = True
-    if _tokens(build()) > budget and hist:
+    if over() and hist:
         last = hist[-1]
-        keep = max(64, len(last.content) - (_tokens(build()) - budget) * 2)
-        hist[-1] = ChatMessage(
-            role=last.role,
-            content=last.content[:keep],
+        keep = max(
+            64,
+            len(last.content)
+            - (_tokens(build(), calibration=calibration) - budget) * 2,
         )
+        hist[-1] = ChatMessage(role=last.role, content=last.content[:keep])
         truncated = True
 
     messages = build()
+    estimated = _tokens(messages, calibration=calibration)
+    system_tokens = estimate_tokens(prompt, calibration=calibration)
+    summary_tokens = estimate_tokens(
+        f"历史对话摘要（较早消息已压缩）：\n{summary_block}"
+        if summary_block else "",
+        calibration=calibration,
+    )
+    knowledge_tokens = estimate_tokens(
+        knowledge_block, calibration=calibration,
+    )
+    memory_tokens = estimate_tokens(memory_block, calibration=calibration)
+    recent_tokens = token_budget.estimate_messages_tokens(
+        hist, calibration=calibration,
+    )
+    breakdown = (
+        ("system", system_tokens),
+        ("tools", max(0, int(tools_tokens))),
+        ("skills", max(0, int(skills_tokens))),
+        ("memory", memory_tokens),
+        ("knowledge", knowledge_tokens),
+        ("summary", summary_tokens),
+        ("recent", recent_tokens),
+        ("output", max(0, int(output_reserve))),
+    )
     return messages, ContextStats(
         budget_tokens=budget,
-        estimated_tokens=_tokens(messages),
+        estimated_tokens=estimated,
         history_messages=len(hist),
         dropped_history=dropped_history,
         dropped_knowledge=dropped_knowledge,
         dropped_memory=dropped_memory,
         truncated=truncated,
+        system_tokens=system_tokens,
+        tools_tokens=max(0, int(tools_tokens)),
+        skills_tokens=max(0, int(skills_tokens)),
+        memory_tokens=memory_tokens,
+        knowledge_tokens=knowledge_tokens,
+        summary_tokens=summary_tokens,
+        recent_tokens=recent_tokens,
+        input_tokens=estimated,
+        output_tokens=max(0, int(output_reserve)),
+        breakdown=breakdown,
     )
 
 

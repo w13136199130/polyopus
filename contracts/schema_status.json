@@ -9,7 +9,6 @@
     "cloud_instances": "Cloud host instances are planned for v1.1",
     "cloud_ops": "Cloud host operation log is planned for v1.1",
     "config_versions": "Config version registry endpoint is not implemented",
-    "context_snapshots": "Context budget/compaction persistence is not implemented",
     "control_sessions": "Remote terminal/browser control is planned for v1.1",
     "expert_templates": "Expert templates live in built-in code/catalog, not a table",
     "idempotency_keys": "Idempotency currently relies on message/trigger unique keys",
@@ -39,6 +38,7 @@
     "worker_leases": "Worker leader leases introduced by migration 0088",
     "rate_limit_buckets": "Shared outbound rate-limit token buckets introduced by migration 0096 (LV1-04)",
     "plugin_revocations": "Plugin revocation list introduced by migration 0099 (LV1-06A)",
-    "jobs": "Unified durable job queue introduced by migration 0100 (LV2-01)"
+    "jobs": "Unified durable job queue introduced by migration 0100 (LV2-01)",
+    "context_calibrations": "Provider-usage token calibration table introduced by migration 0101 (LV2-03)"
   }
 }

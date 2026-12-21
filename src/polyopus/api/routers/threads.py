@@ -6,6 +6,7 @@ import asyncio
 import json
 import time
 from collections.abc import AsyncIterator
+from pathlib import Path
 from sqlite3 import Connection
 from typing import Any, Literal
 
@@ -16,7 +17,8 @@ from pydantic import AliasChoices, BaseModel, Field, field_validator
 from polyopus.api.deps import get_db, get_store, require_permission
 from polyopus.api.pagination import PageParams, page_params
 from polyopus.domains.capabilities.snapshot import thread_capability_state
-from polyopus.domains.conversations import service
+from polyopus.domains.conversations import compaction, context_usage, service
+from polyopus.domains.conversations import context as context_svc
 from polyopus.domains.identity.service import User
 from polyopus.platform.db.migrator import connect_readonly
 from polyopus.platform.events.store import EventStore
@@ -88,6 +90,74 @@ class BranchThreadBody(BaseModel):
 
 class EditTurnBody(BaseModel):
     content: str = Field(min_length=1, max_length=20_000)
+
+
+class CompactThreadBody(BaseModel):
+    strategy: Literal["auto", "clear", "compress"] = "auto"
+
+
+def _compaction_summarizer(
+    conn: Connection,
+    request: Request,
+    *,
+    tenant_id: str,
+    thread_id: str,
+) -> Any:
+    """Best-effort sync model summarizer for manual context compaction."""
+    from polyopus.domains.agents.models import Registry
+    from polyopus.kernel.models import gateway as gateway_types
+
+    settings = request.app.state.settings
+    try:
+        agent_ctx = context_svc.agent_context(
+            conn, tenant_id=tenant_id, thread_id=thread_id,
+            workspace_root=Path(settings.workspace_dir),
+        )
+        row = conn.execute(
+            "SELECT settings_json FROM threads"
+            " WHERE tenant_id = ? AND thread_id = ?",
+            (tenant_id, thread_id),
+        ).fetchone()
+        hint = ""
+        if row is not None and row["settings_json"]:
+            try:
+                parsed = json.loads(str(row["settings_json"]))
+            except ValueError:
+                parsed = {}
+            if isinstance(parsed, dict):
+                hint = str(parsed.get("model") or "")
+        resolved = Registry(
+            conn, tenant_id=tenant_id,
+            allow_fake_model=bool(getattr(settings, "allow_fake_model", False)),
+        ).resolve(hint or agent_ctx.model)
+    except Exception:  # noqa: BLE001 - fallback placeholder summary
+        return None
+
+    def summarize(prompt: str) -> str:
+        async def collect() -> str:
+            request_obj = gateway_types.ModelRequest(
+                model=resolved.model,
+                messages=(gateway_types.ChatMessage(
+                    role="user", content=prompt,
+                ),),
+                max_output_tokens=800,
+                temperature=0.2,
+                tenant_id=tenant_id,
+            )
+            parts: list[str] = []
+            async for delta in resolved.gateway.stream(request_obj):
+                if isinstance(delta, gateway_types.TextDelta):
+                    parts.append(delta.text)
+                elif isinstance(delta, gateway_types.FinishDelta):
+                    break
+            return "".join(parts)
+
+        try:
+            return asyncio.run(collect())
+        except Exception:  # noqa: BLE001 - trigger tiered fallback
+            return ""
+
+    return summarize
 
 
 def _thread_payload(
@@ -190,6 +260,74 @@ def get_thread_capabilities(
         tenant_id=user.tenant_id,
         thread_id=thread_id,
         workspace_root=request.app.state.settings.workspace_dir,
+    )
+
+
+@router.get("/{thread_id}/context")
+def get_thread_context(
+    thread_id: str,
+    request: Request,
+    user: User = Depends(require_permission("chat:read")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    service.ensure_access(
+        conn, tenant_id=user.tenant_id, thread_id=thread_id,
+        user_id=user.user_id, write=False,
+    )
+    settings = request.app.state.settings
+    return context_usage.context_usage(
+        conn,
+        tenant_id=user.tenant_id,
+        thread_id=thread_id,
+        data_dir=Path(settings.data_dir),
+        workspace_root=Path(settings.workspace_dir),
+    )
+
+
+@router.post("/{thread_id}/compact")
+def compact_thread(
+    thread_id: str,
+    request: Request,
+    body: CompactThreadBody | None = None,
+    user: User = Depends(require_permission("chat:write")),
+    conn: Connection = Depends(get_db),
+    store: EventStore = Depends(get_store),
+) -> dict[str, object]:
+    service.ensure_access(
+        conn, tenant_id=user.tenant_id, thread_id=thread_id,
+        user_id=user.user_id, write=True,
+    )
+    settings = request.app.state.settings
+    data_dir = Path(settings.data_dir)
+    workspace_root = Path(settings.workspace_dir)
+    usage, max_input, other_tokens, _recent, reserve = (
+        context_usage.compaction_inputs(
+            conn, tenant_id=user.tenant_id, thread_id=thread_id,
+            data_dir=data_dir, workspace_root=workspace_root,
+        )
+    )
+    turn_row = conn.execute(
+        "SELECT turn_id FROM turns WHERE tenant_id = ? AND thread_id = ?"
+        " ORDER BY id DESC LIMIT 1",
+        (user.tenant_id, thread_id),
+    ).fetchone()
+    turn_id = str(turn_row["turn_id"]) if turn_row is not None else ""
+    strategy = body.strategy if body is not None else "auto"
+    summarizer = _compaction_summarizer(
+        conn, request, tenant_id=user.tenant_id, thread_id=thread_id,
+    )
+    return compaction.compact_thread(
+        conn, store,
+        tenant_id=user.tenant_id,
+        thread_id=thread_id,
+        turn_id=turn_id,
+        max_input_tokens=max_input,
+        mode=strategy,
+        before_tokens=int(usage["used"]),
+        other_tokens=other_tokens,
+        output_reserve=reserve,
+        summarizer=summarizer,
+        data_dir=data_dir,
     )
 
 

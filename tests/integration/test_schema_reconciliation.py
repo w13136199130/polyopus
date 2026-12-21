@@ -26,8 +26,8 @@ def _tables(conn) -> set[str]:
 def test_repository_schema_reconciliation_passes() -> None:
     assert reconcile.check(ROOT) == []
     status = reconcile.load_status(ROOT)
-    assert len(status["planned_tables"]) == 21
-    assert len(status["runtime_extra_tables"]) == 16
+    assert len(status["planned_tables"]) == 20
+    assert len(status["runtime_extra_tables"]) == 17
     manifest = reconcile.load_manifest(ROOT)
     actual_tables, _ = reconcile.actual_schema(ROOT)
     assert "source_actors" in actual_tables
@@ -52,12 +52,14 @@ def test_upgrade_rehearsal_from_0089_to_latest_preserves_data_and_integrity(
         applied = m.apply(
             conn, [item for item in migrations if item.version > 89],
         )
-        assert [item.version for item in applied] == [90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100]
+        assert [item.version for item in applied] == [90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101]
         assert "source_actors" in _tables(conn)
         assert "rate_limit_buckets" in _tables(conn)
         assert "secrets" in _tables(conn)
         assert "plugin_revocations" in _tables(conn)
         assert "jobs" in _tables(conn)
+        assert "context_snapshots" in _tables(conn)
+        assert "context_calibrations" in _tables(conn)
         indexes = {
             str(row[0])
             for row in conn.execute(

@@ -24,6 +24,7 @@ interface Props {
   onBranch: (thread: Thread) => void;
   onDelete: (thread: Thread) => void;
   onOpenSessions: () => void;
+  onOpenContext?: () => void;
 }
 
 function initials(name: string | undefined): string {
@@ -37,7 +38,7 @@ function initials(name: string | undefined): string {
 export function ChatHeader({
   thread, fallbackTitle, agent, modelLabel, mode = "Act", dockOpen,
   onToggleDock, railOpen, onToggleRail, compact = false, onShare, onRename,
-  onPin, onBranch, onDelete, onOpenSessions,
+  onPin, onBranch, onDelete, onOpenSessions, onOpenContext,
 }: Props) {
   const agentName = agent?.name ?? "默认助手";
   const title = thread?.title || fallbackTitle || "新对话";
@@ -114,6 +115,18 @@ export function ChatHeader({
         threadId={thread?.threadId}
         compact
       />
+
+      {thread && onOpenContext ? (
+        <Button
+          size="sm"
+          variant="ghost"
+          data-testid="chat-context-open"
+          onClick={onOpenContext}
+          title="查看上下文预算与压缩"
+        >
+          上下文
+        </Button>
+      ) : null}
 
       <div className={styles.spacer} />
 

@@ -11,6 +11,7 @@ import json
 import secrets
 import sqlite3
 from dataclasses import replace
+from pathlib import Path
 from typing import cast
 
 from polyopus.domains import runtime as _domain_runtime
@@ -379,17 +380,67 @@ async def _run_turn(
             {"turn_id": turn_id, "citations": kb_citations},
             tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
         )
+    from polyopus.domains.conversations import compaction as context_compaction
+    from polyopus.domains.conversations import context_state, token_budget
+
+    context_settings = load_settings()
+    context_data_dir = Path(context_settings.data_dir)
+    calibration = token_budget.calibration_ratio(
+        conn, tenant_id=tenant_id, model=resolved.model,
+    )
+    system_prompt = _mode_prompt(agent_ctx.system_prompt, mode)
     history = context_svc.message_history(
-        conn, tenant_id=tenant_id, thread_id=thread_id
+        conn, tenant_id=tenant_id, thread_id=thread_id,
+        data_dir=context_data_dir,
+    )
+    history_tokens = token_budget.estimate_messages_tokens(
+        history, calibration=calibration,
+    )
+    rough_input = (
+        token_budget.estimate_tokens(system_prompt, calibration=calibration)
+        + token_budget.estimate_tokens(memory_block, calibration=calibration)
+        + token_budget.estimate_tokens(kb_context, calibration=calibration)
+        + history_tokens
+    )
+    if (
+        rough_input >= context_compaction.threshold_tokens(
+            resolved.caps.max_input_tokens
+        )
+        and len(history) > 2
+    ):
+        context_compaction.compact_thread(
+            conn, store,
+            tenant_id=tenant_id, thread_id=thread_id, turn_id=turn_id,
+            max_input_tokens=resolved.caps.max_input_tokens,
+            mode="auto", before_tokens=rough_input,
+            other_tokens=max(0, rough_input - history_tokens),
+            output_reserve=token_budget.output_reserve(resolved.caps),
+            summarizer=None, data_dir=context_data_dir,
+            calibration=calibration,
+        )
+        history = context_svc.message_history(
+            conn, tenant_id=tenant_id, thread_id=thread_id,
+            data_dir=context_data_dir,
+        )
+    context_snapshot = context_state.latest_snapshot(
+        conn, tenant_id=tenant_id, thread_id=thread_id,
+        data_dir=context_data_dir,
+    )
+    summary_text = (
+        str(context_snapshot.get("summary") or "")
+        if context_snapshot else ""
     )
     messages, context_stats = context_svc.assemble(
-        system_prompt=_mode_prompt(agent_ctx.system_prompt, mode),
+        system_prompt=system_prompt,
         agent_name=agent_ctx.name,
         memory=memory_block,
         knowledge=kb_context,
         history=history,
         current_user_content=user_content,
         max_input_tokens=resolved.caps.max_input_tokens,
+        output_reserve=token_budget.output_reserve(resolved.caps),
+        summary=summary_text,
+        calibration=calibration,
     )
     tlog.log(
         logger, 20, "turn.context",
@@ -772,6 +823,17 @@ async def _run_turn(
         input_tokens=state.input_tokens, output_tokens=state.output_tokens,
         cached_tokens=state.cached_tokens, first_token_ms=state.first_token_ms,
     )
+    if state.input_tokens > 0:
+        try:
+            from polyopus.domains.conversations import token_budget
+
+            token_budget.record_usage_calibration(
+                conn, tenant_id=tenant_id, model=resolved.model,
+                estimated_tokens=context_stats.estimated_tokens,
+                actual_tokens=state.input_tokens,
+            )
+        except Exception:  # noqa: BLE001 - calibration is advisory
+            pass
 
     _finish(conn, store, tenant_id=tenant_id, thread_id=thread_id,
             turn_id=turn_id, run_id=run_id, status="completed")

@@ -76,7 +76,7 @@ def _spec_payload(internal: str) -> dict[str, Any]:
 # plus file writes (still policy-gated); demo/plugin/MCP tools are opt-in.
 # `read_only` is exported for future expert presets.
 READ_ONLY_TOOLS: tuple[str, ...] = (
-    "fs.read", "fs.list", "fs.glob", "fs.grep", "time.now",
+    "artifact.read", "fs.read", "fs.list", "fs.glob", "fs.grep", "time.now",
 )
 WORKSPACE_WRITE_TOOLS: tuple[str, ...] = (
     *READ_ONLY_TOOLS, "fs.write", "fs.edit",

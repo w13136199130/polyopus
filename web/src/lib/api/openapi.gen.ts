@@ -33,6 +33,7 @@ export interface ChannelPatchBody { appId?: string | null; appSecret?: string | 
 export interface ChannelRouteItem { agentId: string; enabled?: boolean; matchType: string; pattern?: string; priority?: number }
 export interface ChannelRouteTestBody { actor?: string; mentions?: Array<string>; text: string; threadKey?: string }
 export interface ChannelRoutesBody { items: Array<ChannelRouteItem> }
+export interface CompactThreadBody { strategy?: "auto" | "clear" | "compress" }
 export interface ConflictResolveBody { keep: "new" | "old" }
 export interface CreateCronBody { name: string; schedule: string; text?: string; timezone?: string }
 export interface CreateInviteBody { email: string; expires_in_hours?: number; role?: string }
@@ -287,6 +288,7 @@ export const OPENAPI_ROUTES = {
   "GET /api/v1/teams/{team_id}": "get_team_api_v1_teams__team_id__get",
   "GET /api/v1/threads": "list_threads_api_v1_threads_get",
   "GET /api/v1/threads/{thread_id}/capabilities": "get_thread_capabilities_api_v1_threads__thread_id__capabilities_get",
+  "GET /api/v1/threads/{thread_id}/context": "get_thread_context_api_v1_threads__thread_id__context_get",
   "GET /api/v1/threads/{thread_id}/events": "replay_events_api_v1_threads__thread_id__events_get",
   "GET /api/v1/threads/{thread_id}/messages": "list_messages_api_v1_threads__thread_id__messages_get",
   "GET /api/v1/threads/{thread_id}/trace": "thread_trace_api_v1_threads__thread_id__trace_get",
@@ -445,6 +447,7 @@ export const OPENAPI_ROUTES = {
   "POST /api/v1/teams/{team_id}/stop": "stop_team_api_v1_teams__team_id__stop_post",
   "POST /api/v1/threads": "create_thread_api_v1_threads_post",
   "POST /api/v1/threads/{thread_id}/branch": "branch_thread_api_v1_threads__thread_id__branch_post",
+  "POST /api/v1/threads/{thread_id}/compact": "compact_thread_api_v1_threads__thread_id__compact_post",
   "POST /api/v1/threads/{thread_id}/turns": "post_turn_api_v1_threads__thread_id__turns_post",
   "POST /api/v1/threads/{thread_id}/turns/{turn_id}/edit": "edit_turn_api_v1_threads__thread_id__turns__turn_id__edit_post",
   "POST /api/v1/threads/{thread_id}/turns/{turn_id}/regenerate": "regenerate_turn_api_v1_threads__thread_id__turns__turn_id__regenerate_post",
@@ -1457,6 +1460,13 @@ export interface OpenApiOperations {
   };
   "GET /api/v1/threads/{thread_id}/capabilities": {
     operationId: "get_thread_capabilities_api_v1_threads__thread_id__capabilities_get";
+    responses: {
+    "200": Record<string, unknown>;
+    "422": HTTPValidationError;
+    };
+  };
+  "GET /api/v1/threads/{thread_id}/context": {
+    operationId: "get_thread_context_api_v1_threads__thread_id__context_get";
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2656,6 +2666,14 @@ export interface OpenApiOperations {
   requestBody: BranchThreadBody;
     responses: {
     "201": Record<string, unknown>;
+    "422": HTTPValidationError;
+    };
+  };
+  "POST /api/v1/threads/{thread_id}/compact": {
+    operationId: "compact_thread_api_v1_threads__thread_id__compact_post";
+  requestBody?: CompactThreadBody | null;
+    responses: {
+    "200": Record<string, unknown>;
     "422": HTTPValidationError;
     };
   };

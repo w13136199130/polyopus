@@ -51,6 +51,7 @@ import type { Message, Thread, ThreadSettings } from "@/lib/api/wire";
 import { useChatStream } from "@/features/chat/useChatStream";
 import { quotaMessage } from "@/features/usage/quotaMessage";
 import { ChatHeader } from "@/features/chat/components/ChatHeader";
+import { ContextBudgetDialog } from "@/features/chat/components/ContextBudgetDialog";
 import { Composer } from "@/features/chat/components/Composer";
 import { Dock, type DockTab } from "@/features/chat/components/Dock";
 import { TraceExplorer } from "@/features/chat/components/TraceExplorer";
@@ -241,6 +242,7 @@ export function ChatPage() {
   const [workspaceResizing, setWorkspaceResizing] = useState(false);
   const [rootWidth, setRootWidth] = useState(0);
   const [traceOpen, setTraceOpen] = useState(false);
+  const [contextOpen, setContextOpen] = useState(false);
   const [sessionsOpen, setSessionsOpen] = useState(false);
   const [dockTab, setDockTab] = useState<DockTab>(readTab);
   const [workspaceOpen, setWorkspaceOpen] = useState(false);
@@ -922,6 +924,7 @@ export function ChatPage() {
           onBranch={handleBranch}
           onDelete={setDeleteTarget}
           onOpenSessions={() => setSessionsOpen(true)}
+          onOpenContext={() => setContextOpen(true)}
         />
 
         <div className={styles.bodyRow}>
@@ -1232,6 +1235,15 @@ export function ChatPage() {
         threadTitle={activeThread?.title}
         trace={traceQuery.data?.items}
         loading={traceQuery.isLoading}
+      />
+
+      <ContextBudgetDialog
+        threadId={threadId}
+        open={contextOpen}
+        onOpenChange={setContextOpen}
+        canWrite={canWrite && !threadReadOnly}
+        onNotice={(message) => toast.success(message)}
+        onError={(message) => toast.error(message)}
       />
 
       <Dialog

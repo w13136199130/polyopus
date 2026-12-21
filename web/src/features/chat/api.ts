@@ -9,13 +9,16 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { models as modelsApi, threads, workspace } from "@/lib/api/endpoints";
-import type { Thread, ThreadListResponse, ThreadSettings } from "@/lib/api/wire";
+import type {
+  CompactResult, ContextUsage, Thread, ThreadListResponse, ThreadSettings,
+} from "@/lib/api/wire";
 import { attentionKeys } from "@/lib/api/hooks";
 
 export const chatKeys = {
   threads: ["threads"] as const,
   messages: (threadId: string) => ["messages", threadId] as const,
   trace: (threadId: string) => ["thread-trace", threadId] as const,
+  context: (threadId: string) => ["thread-context", threadId] as const,
   models: ["models"] as const,
   workspace: (path: string) => ["workspace-tree", path] as const,
   attentions: attentionKeys.all,
@@ -223,5 +226,38 @@ export function useWorkspaceTree(scope: string, enabled: boolean) {
     queryFn: () => workspace.tree(scope),
     enabled,
     staleTime: 5_000,
+  });
+}
+
+/** Context budget breakdown for the header context panel. */
+export function useThreadContext(threadId: string | null, enabled = true) {
+  return useQuery<ContextUsage>({
+    queryKey: chatKeys.context(threadId ?? "none"),
+    queryFn: () => threads.context(threadId as string),
+    enabled: enabled && threadId !== null,
+    staleTime: 2_000,
+  });
+}
+
+/** Manual context compaction (auto/clear/compress). */
+export function useCompactThread() {
+  const client = useQueryClient();
+  return useMutation<CompactResult, Error, {
+    threadId: string;
+    strategy?: "auto" | "clear" | "compress";
+  }>({
+    mutationFn: ({ threadId, strategy = "auto" }) =>
+      threads.compact(threadId, strategy),
+    onSuccess: (_result, input) => {
+      void client.invalidateQueries({
+        queryKey: chatKeys.context(input.threadId),
+      });
+      void client.invalidateQueries({
+        queryKey: chatKeys.messages(input.threadId),
+      });
+      void client.invalidateQueries({
+        queryKey: chatKeys.trace(input.threadId),
+      });
+    },
   });
 }

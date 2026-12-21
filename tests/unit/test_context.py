@@ -108,9 +108,15 @@ def test_assemble_puts_expert_prefix_first_and_keeps_user_last() -> None:
     )
     assert messages[0].role == "system"
     assert messages[0].content == "你是业务专家"
-    assert [m.content for m in messages[-3:]] == ["第一问", "第一答", "第二问"]
+    assert [m.content for m in messages[-3:-1]] == ["第一问", "第一答"]
+    assert messages[-1].content.startswith("第二问" + "\n\n")
+    assert "已知记忆：部署走 make deploy" in messages[-1].content
+    assert not any(
+        "已知记忆" in m.content for m in messages if m.role == "system"
+    )
     assert stats.dropped_history == 0
     assert stats.history_messages == 3
+    assert stats.memory_tokens > 0
 
 
 def test_assemble_drops_knowledge_before_history_and_memory() -> None:
@@ -130,7 +136,21 @@ def test_assemble_drops_knowledge_before_history_and_memory() -> None:
     )
     assert stats.dropped_knowledge is True
     assert not any("知识依据" in m.content for m in messages if m.role == "system")
-    assert messages[-1].content == "继续" * 20
+    assert messages[-1].content.startswith("继续" * 20)
+    assert stats.dropped_memory is False
+    assert "记忆" in messages[-1].content
+
+    messages_dropped, dropped = context.assemble(
+        system_prompt="专家提示",
+        agent_name=None,
+        memory="记忆" * 2_000,
+        knowledge="",
+        history=[ChatMessage(role="user", content="最新问题")],
+        current_user_content="最新问题",
+        max_input_tokens=1_200,
+    )
+    assert dropped.dropped_memory is True
+    assert messages_dropped[-1].content == "最新问题"
 
 
 def test_assemble_keeps_newest_user_and_reports_drops() -> None:

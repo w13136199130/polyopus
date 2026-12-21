@@ -11,6 +11,7 @@ import json
 import secrets
 import sqlite3
 from dataclasses import replace
+from pathlib import Path
 
 from polyopus.domains.agents import models as agents_registry
 from polyopus.domains.capabilities.manifest import capabilities_hash
@@ -351,16 +352,29 @@ def resume_after_approval(
     )
     # The final round must see the same expert prefix + history as the first
     # round; only the tool exchange is new.
+    from polyopus.config import load_settings
+    from polyopus.domains.conversations import context_state, token_budget
+
+    context_data_dir = Path(load_settings().data_dir)
+    snapshot_ctx = context_state.latest_snapshot(
+        conn, tenant_id=tenant_id, thread_id=thread_id,
+        data_dir=context_data_dir,
+    )
     base_messages, _stats = context_svc.assemble(
         system_prompt=_mode_prompt(agent_ctx.system_prompt, mode),
         agent_name=agent_ctx.name,
         memory="",
         knowledge="",
         history=context_svc.message_history(
-            conn, tenant_id=tenant_id, thread_id=thread_id
+            conn, tenant_id=tenant_id, thread_id=thread_id,
+            data_dir=context_data_dir,
         ),
         current_user_content=user_content,
         max_input_tokens=resolved.caps.max_input_tokens,
+        summary=str(snapshot_ctx.get("summary") or "") if snapshot_ctx else "",
+        calibration=token_budget.calibration_ratio(
+            conn, tenant_id=tenant_id, model=resolved.model,
+        ),
     )
     messages: list[gateway_types.ChatMessage] = [
         *base_messages,

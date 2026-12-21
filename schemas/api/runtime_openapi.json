@@ -984,6 +984,22 @@
         "title": "ChannelRoutesBody",
         "type": "object"
       },
+      "CompactThreadBody": {
+        "properties": {
+          "strategy": {
+            "default": "auto",
+            "enum": [
+              "auto",
+              "clear",
+              "compress"
+            ],
+            "title": "Strategy",
+            "type": "string"
+          }
+        },
+        "title": "CompactThreadBody",
+        "type": "object"
+      },
       "ConflictResolveBody": {
         "properties": {
           "keep": {
@@ -19300,6 +19316,111 @@
           }
         },
         "summary": "Get Thread Capabilities",
+        "tags": [
+          "threads"
+        ]
+      }
+    },
+    "/api/v1/threads/{thread_id}/compact": {
+      "post": {
+        "operationId": "compact_thread_api_v1_threads__thread_id__compact_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "thread_id",
+            "required": true,
+            "schema": {
+              "title": "Thread Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/CompactThreadBody"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Compact Thread Api V1 Threads  Thread Id  Compact Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Compact Thread",
+        "tags": [
+          "threads"
+        ]
+      }
+    },
+    "/api/v1/threads/{thread_id}/context": {
+      "get": {
+        "operationId": "get_thread_context_api_v1_threads__thread_id__context_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "thread_id",
+            "required": true,
+            "schema": {
+              "title": "Thread Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Thread Context Api V1 Threads  Thread Id  Context Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Thread Context",
         "tags": [
           "threads"
         ]

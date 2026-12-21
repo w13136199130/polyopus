@@ -340,11 +340,10 @@ export const CAPABILITIES: readonly Capability[] = [
     "id": "api-context-budget",
     "title": "上下文预算明细",
     "kind": "api",
-    "status": "planned",
-    "implemented": false,
+    "status": "implemented",
+    "implemented": true,
     "milestone": "v1.1",
     "owner": "be",
-    "reason": "context budget breakdown not exposed",
     "api": [
       {
         "method": "GET",
@@ -356,11 +355,10 @@ export const CAPABILITIES: readonly Capability[] = [
     "id": "api-context-compact",
     "title": "手动上下文压缩",
     "kind": "api",
-    "status": "planned",
-    "implemented": false,
+    "status": "implemented",
+    "implemented": true,
     "milestone": "v1.1",
     "owner": "be",
-    "reason": "manual context compaction not exposed",
     "api": [
       {
         "method": "POST",

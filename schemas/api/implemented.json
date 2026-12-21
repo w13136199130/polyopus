@@ -1,5 +1,5 @@
 {
-  "count": 342,
+  "count": 344,
   "ops": [
     {
       "method": "DELETE",
@@ -568,6 +568,10 @@
     {
       "method": "GET",
       "path": "/api/v1/threads/{thread_id}/capabilities"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/threads/{thread_id}/context"
     },
     {
       "method": "GET",
@@ -1200,6 +1204,10 @@
     {
       "method": "POST",
       "path": "/api/v1/threads/{thread_id}/branch"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/threads/{thread_id}/compact"
     },
     {
       "method": "POST",

@@ -1510,6 +1510,32 @@ export interface PluginMarketResponse {
   categories: string[];
 }
 
+export type ContextSegmentName =
+  | "system" | "tools" | "skills" | "memory" | "knowledge"
+  | "summary" | "recent" | "input" | "output";
+
+export interface ContextSegment {
+  name: ContextSegmentName;
+  tokens: number;
+  budget: number;
+}
+
+export interface ContextUsage {
+  threadId: string;
+  window: number;
+  used: number;
+  segments: ContextSegment[];
+  compactedAt?: number | null;
+}
+
+export interface CompactResult {
+  beforeTokens: number;
+  afterTokens: number;
+  strategy: string;
+  snapshotRef?: string;
+  probesPassed: boolean;
+}
+
 export interface ApiKeyRow {
   id: string;
   name: string;
