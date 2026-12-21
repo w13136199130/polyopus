@@ -14,18 +14,14 @@ import time
 from pathlib import Path
 from typing import Any, cast
 
+from polyopus.domains.agents import persona as mbti_persona
 from polyopus.domains.agents import workspace as agent_workspace
 from polyopus.domains.audit import service as audit
 from polyopus.domains.storage import service as storage_service
 from polyopus.platform.errors import AppError
 
 TENANT = "default"
-MBTI_CODES = {
-    "INTJ", "INTP", "ENTJ", "ENTP",
-    "INFJ", "INFP", "ENFJ", "ENFP",
-    "ISTJ", "ISFJ", "ESTJ", "ESFJ",
-    "ISTP", "ISFP", "ESTP", "ESFP",
-}
+MBTI_CODES = mbti_persona.MBTI_TYPES
 
 BUILTIN_TEMPLATES: tuple[dict[str, Any], ...] = (
     {

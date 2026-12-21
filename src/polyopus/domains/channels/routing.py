@@ -64,8 +64,9 @@ def list_routes(
     conn: sqlite3.Connection, *, tenant_id: str, channel_id: str,
 ) -> list[dict[str, Any]]:
     rows = conn.execute(
-        "SELECT * FROM channel_routes WHERE tenant_id = ? AND channel_id = ?"
-        " ORDER BY priority, id", (tenant_id, channel_id),
+        "SELECT route_id, channel_id, priority, match_type, pattern, agent_id,"
+        " enabled, created_at, updated_at FROM channel_routes"
+        " WHERE tenant_id = ? AND channel_id = ? ORDER BY priority, id", (tenant_id, channel_id),
     ).fetchall()
     return [
         {
@@ -221,8 +222,10 @@ def _command(text: str) -> str:
 
 def _rules(conn: sqlite3.Connection, tenant_id: str, channel_id: str) -> list[sqlite3.Row]:
     return conn.execute(
-        "SELECT * FROM channel_routes WHERE tenant_id = ? AND channel_id = ?"
-        " AND enabled = 1 ORDER BY priority, id",
+        "SELECT id, route_id, channel_id, priority, match_type, pattern, agent_id,"
+        " enabled, created_at, updated_at FROM channel_routes"
+        " WHERE tenant_id = ? AND channel_id = ? AND enabled = 1"
+        " ORDER BY priority, id",
         (tenant_id, channel_id),
     ).fetchall()
 

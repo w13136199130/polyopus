@@ -1,5 +1,5 @@
 {
-  "count": 328,
+  "count": 341,
   "ops": [
     {
       "method": "DELETE",
@@ -16,6 +16,10 @@
     {
       "method": "DELETE",
       "path": "/api/v1/admin/providers/{provider_id}"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/admin/source-actors/{actor_id}"
     },
     {
       "method": "DELETE",
@@ -175,6 +179,10 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/admin/memory-metrics"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/admin/model-services/{family}"
     },
     {
@@ -212,6 +220,10 @@
     {
       "method": "GET",
       "path": "/api/v1/admin/settings"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/admin/source-actors"
     },
     {
       "method": "GET",
@@ -379,6 +391,10 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/knowledge-bases/{kb_id}/embedding-jobs"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/knowledge-docs/{doc_id}"
     },
     {
@@ -412,6 +428,10 @@
     {
       "method": "GET",
       "path": "/api/v1/memories/export"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/memories/extraction-jobs"
     },
     {
       "method": "GET",
@@ -516,6 +536,10 @@
     {
       "method": "GET",
       "path": "/api/v1/skills/{skill_id}"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/skills/{skill_id}/usage"
     },
     {
       "method": "GET",
@@ -636,6 +660,10 @@
     {
       "method": "PATCH",
       "path": "/api/v1/admin/quotas/{quota_id}"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/admin/source-actors/{actor_id}"
     },
     {
       "method": "PATCH",
@@ -811,7 +839,15 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/admin/secrets/{secret_id}/rotate"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/admin/security/policy/rollback"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/admin/source-actors"
     },
     {
       "method": "POST",
@@ -935,6 +971,14 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/connectors/instances/{instance_id}/oauth/refresh"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/connectors/instances/{instance_id}/oauth/revoke"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/connectors/instances/{instance_id}/probe"
     },
     {
@@ -999,6 +1043,10 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/knowledge-bases/{kb_id}/embedding-jobs/{job_id}/retry"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/knowledge-bases/{kb_id}/reindex-all"
     },
     {
@@ -1024,6 +1072,10 @@
     {
       "method": "POST",
       "path": "/api/v1/memories/emotions"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/memories/extraction-jobs/{job_id}/retry"
     },
     {
       "method": "POST",

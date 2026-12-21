@@ -48,9 +48,9 @@ function parseApprovers(value: string): string[] {
 }
 
 const MORE_KINDS = [
-  ["企业微信", "群机器人 / 应用消息", "v1.1"],
-  ["钉钉", "群机器人与审批", "v1.1"],
-  ["Telegram", "Bot API", "v1.1"],
+  ["企业微信", "群机器人 / 应用消息", "未接入"],
+  ["钉钉", "群机器人与审批", "未接入"],
+  ["Telegram", "Bot API", "未接入"],
 ];
 
 /** 通道页：卡片网格 + 飞书配置抽屉 (docs/52 §10). */
@@ -71,6 +71,11 @@ export function ChannelsPage() {
   const { setNotice, setError } = useToastFeedback();
 
   const items = channelsQuery.data?.items ?? [];
+  const supported = channelsQuery.data?.supported ?? [];
+  const adapters = channelsQuery.data?.adapters ?? [];
+  const adapterNames = adapters.length
+    ? adapters.map((adapter) => adapter.displayName).join("、")
+    : supported.join("、");
 
   async function submitCreate(form: ChannelForm) {
     try {
@@ -112,7 +117,7 @@ export function ChannelsPage() {
   return (
     <PageShell
       title="通道"
-      subtitle="飞书消息进入任务中心，审批结果可回到飞书；其他通道随 v1.1 接入。"
+      subtitle="当前已接入飞书适配器：消息进入任务中心、审批结果可回传；其他通道需实现 ChannelAdapter 后开放。"
       actions={
         <>
           <Link to="/sources" className={styles.linkBtn}>Webhook 来源</Link>
@@ -132,8 +137,9 @@ export function ChannelsPage() {
       }
     >
       <div className={styles.page}>
-        <div className={styles.count}>
-          当前支持 <b>4</b> 个通道，已配置 <b>{items.length}</b> 个
+        <div className={styles.count} data-testid="channel-supported-summary">
+          已接入 <b>{supported.length || adapters.length}</b> 个通道适配器
+          {adapterNames ? `（${adapterNames}）` : ""}，已配置 <b>{items.length}</b> 个
         </div>
 
         {channelsQuery.isLoading ? (
@@ -234,7 +240,11 @@ export function ChannelsPage() {
             </button>
 
             {MORE_KINDS.map(([name, desc, tag]) => (
-              <article key={name} className={`${styles.card} ${styles.disabledCard}`}>
+              <article
+                key={name}
+                className={`${styles.card} ${styles.disabledCard}`}
+                data-testid="channel-unavailable-kind"
+              >
                 <header className={styles.cardHead}>
                   <span className={`${styles.avatar} ${styles.avatarMuted}`}>{name.slice(0, 1)}</span>
                   <div className={styles.identity}>
@@ -243,7 +253,7 @@ export function ChannelsPage() {
                   </div>
                   <StatusTag tone="neutral">{tag}</StatusTag>
                 </header>
-                <p className={styles.desc}>当前版本只接入飞书；该通道随 v1.1 提供。</p>
+                <p className={styles.desc}>尚未实现 ChannelAdapter，当前不可用；不会保存或启用该通道。</p>
                 <div className={styles.actions}>
                   <Button size="sm" variant="ghost" disabled>暂不可用</Button>
                 </div>

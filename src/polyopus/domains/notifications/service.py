@@ -83,6 +83,7 @@ def notify(
     dedupe_key: str | None = None,
     window_seconds: int = DEDUPE_WINDOW_SECONDS,
     now: int | None = None,
+    commit: bool = True,
 ) -> str | None:
     """Insert one notification; duplicate dedupe keys are silently ignored."""
     if kind not in KINDS or not user_id:
@@ -103,7 +104,8 @@ def notify(
             " ON CONFLICT(tenant_id, user_id, dedupe_key) DO NOTHING",
             (notification_id, tenant_id, user_id, kind, title, body, link, key, ts),
         )
-        conn.commit()
+        if commit:
+            conn.commit()
         row = conn.execute(
             "SELECT notification_id FROM notifications WHERE tenant_id = ?"
             " AND user_id = ? AND dedupe_key = ?", (tenant_id, user_id, key),

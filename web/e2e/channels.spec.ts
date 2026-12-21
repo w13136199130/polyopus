@@ -14,6 +14,9 @@ async function login(page: import("@playwright/test").Page) {
 test("channels: create, toggle and delete a Feishu channel", async ({ page }) => {
   await login(page);
   await page.goto("/channels");
+  await expect(page.getByTestId("channel-supported-summary")).toContainText("飞书");
+  await expect(page.getByTestId("channel-unavailable-kind").first())
+    .toContainText("未接入");
 
   const name = `E2E 飞书 ${Date.now()}`;
   await page.getByTestId("channel-new").click();

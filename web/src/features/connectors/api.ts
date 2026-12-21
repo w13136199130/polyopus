@@ -95,3 +95,36 @@ export function useDeleteConnector() {
 export function useStartOAuth() {
   return useMutation({ mutationFn: connectors.oauthStart });
 }
+
+export function useOAuthPending(stateId: string | null) {
+  return useQuery({
+    queryKey: ["connector-oauth-pending", stateId ?? ""],
+    queryFn: () => connectors.oauthPending(stateId as string),
+    enabled: Boolean(stateId),
+    refetchInterval: (query) => (
+      query.state.data?.status === "pending" ? 2_000 : false
+    ),
+  });
+}
+
+export function useRefreshConnectorOAuth() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: connectors.oauthRefresh,
+    onSuccess: (_data, instanceId) => {
+      void client.invalidateQueries({ queryKey: connectorKeys.instances });
+      void client.invalidateQueries({ queryKey: connectorKeys.tools(instanceId) });
+    },
+  });
+}
+
+export function useRevokeConnectorOAuth() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: connectors.oauthRevoke,
+    onSuccess: (_data, instanceId) => {
+      void client.invalidateQueries({ queryKey: connectorKeys.instances });
+      void client.invalidateQueries({ queryKey: connectorKeys.tools(instanceId) });
+    },
+  });
+}

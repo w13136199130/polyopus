@@ -1,13 +1,15 @@
 /**
- * 用户管理 page container: 8 Octop-style tabs. Users and roles are real;
- * groups and the five login-method tabs are honest "not integrated" panels
- * until their backend ships. 配额 stays reachable from the users toolbar.
+ * 用户管理 page container: 9 Octop-style tabs. Users, roles, groups and
+ * external identity mappings are real; the five login-method tabs are honest
+ * "not integrated" panels until their backend ships. 配额 stays reachable
+ * from the users toolbar.
  */
 
 import { AdminNotIntegratedPanel } from "./AdminNotIntegratedPanel";
 import { AdminGroupsPanel } from "./AdminGroupsPanel";
 import { AdminQuotasTab } from "./AdminQuotasTab";
 import { AdminRolesPanel } from "./AdminRolesPanel";
+import { AdminSourceActorsPanel } from "./AdminSourceActorsPanel";
 import { AdminUsersList } from "./AdminUsersList";
 import type { UserView } from "./AdminUserTabs";
 import styles from "./AdminUsers.module.css";
@@ -85,6 +87,16 @@ export function AdminUsersPage({
   if (sub === "groups") {
     return (
       <AdminGroupsPanel
+        canWrite={canWrite}
+        onNotice={onNotice}
+        onError={onError}
+      />
+    );
+  }
+
+  if (sub === "actors") {
+    return (
+      <AdminSourceActorsPanel
         canWrite={canWrite}
         onNotice={onNotice}
         onError={onError}

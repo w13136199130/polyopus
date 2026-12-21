@@ -12,6 +12,7 @@ from pydantic import AliasChoices, BaseModel, Field
 from polyopus.api.deps import get_db, require_permission
 from polyopus.domains.identity.service import User
 from polyopus.domains.plugins import service
+from polyopus.platform.errors import AppError
 
 router = APIRouter(prefix="/plugins", tags=["plugins"])
 
@@ -28,14 +29,23 @@ class ZipInstallBody(BaseModel):
         validation_alias=AliasChoices("contentBase64", "content_base64"),
     )
     overwrite: bool = False
+    signature: str | None = None
+    signer: str = "local"
 
 
 class PluginPatchBody(BaseModel):
-    enabled: bool
+    enabled: bool | None = None
+    revoked: bool | None = None
+    version: str = ""
+    reason: str = ""
 
 
 def _secret(request: Request) -> str:
     return str(request.app.state.settings.secret_key)
+
+
+def _trusted_keys(request: Request) -> str:
+    return str(getattr(request.app.state.settings, "plugin_trusted_keys", "") or "")
 
 
 def _plugins_dir(request: Request) -> Path:
@@ -82,6 +92,7 @@ def reload_plugins(
     return {
         "items": service.reload_plugins(
             conn, tenant_id=user.tenant_id, secret_key=_secret(request),
+            trusted_keys=_trusted_keys(request),
         ),
     }
 
@@ -99,6 +110,9 @@ def install_zip_plugin(
         secret_key=_secret(request),
         plugins_dir=_plugins_dir(request),
         overwrite=body.overwrite,
+        signature=body.signature,
+        signer=body.signer,
+        trusted_keys=_trusted_keys(request),
     )
 
 
@@ -140,7 +154,9 @@ def install_plugin(
         manifest["id"] = plugin_id
     return service.install_plugin(
         conn, tenant_id=user.tenant_id, manifest=manifest,
-        signature=body.signature, secret_key=_secret(request), signer=body.signer,
+        signature=body.signature, secret_key=_secret(request),
+        signer=body.signer, trusted_keys=_trusted_keys(request),
+        plugins_dir=_plugins_dir(request),
     )
 
 
@@ -151,10 +167,29 @@ def update_plugin(
     user: User = Depends(require_permission("admin:write")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
-    return service.set_enabled(
-        conn, tenant_id=user.tenant_id, plugin_id=plugin_id,
-        enabled=body.enabled,
-    )
+    if body.enabled is None and body.revoked is None:
+        raise AppError(
+            "VALIDATION_FAILED",
+            details={"fields": {"enabled": "enabled or revoked required"}},
+        )
+    result: dict[str, Any] | None = None
+    if body.revoked is True:
+        result = service.revoke_plugin(
+            conn, tenant_id=user.tenant_id, plugin_id=plugin_id,
+            version=body.version, reason=body.reason, by=user.user_id,
+        )
+    elif body.revoked is False:
+        result = service.unrevoke_plugin(
+            conn, tenant_id=user.tenant_id, plugin_id=plugin_id,
+            version=body.version, by=user.user_id,
+        )
+    if body.enabled is not None:
+        result = service.set_enabled(
+            conn, tenant_id=user.tenant_id, plugin_id=plugin_id,
+            enabled=body.enabled,
+        )
+    assert result is not None
+    return result
 
 
 @router.delete("/{plugin_id}")

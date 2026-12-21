@@ -154,6 +154,33 @@ def reindex_all(
     )
 
 
+@router.get("/knowledge-bases/{kb_id}/embedding-jobs")
+def list_embedding_jobs(
+    kb_id: str,
+    user: User = Depends(require_permission("knowledge:read")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    service.ensure_access(
+        conn, kb_id, tenant_id=user.tenant_id, user_id=user.user_id,
+    )
+    return service.list_embedding_jobs(conn, user.tenant_id, kb_id)
+
+
+@router.post("/knowledge-bases/{kb_id}/embedding-jobs/{job_id}/retry")
+def retry_embedding_job(
+    kb_id: str,
+    job_id: str,
+    user: User = Depends(require_permission("knowledge:write")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    service.ensure_access(
+        conn, kb_id, tenant_id=user.tenant_id, user_id=user.user_id, write=True,
+    )
+    return service.retry_embedding_job(
+        conn, user.tenant_id, kb_id, job_id,
+    )
+
+
 @router.post("/knowledge-bases/{kb_id}/search")
 def search(
     kb_id: str,

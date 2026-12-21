@@ -95,6 +95,8 @@ def test_business_tables_carry_tenant_id(env: tuple[Path, TestClient]) -> None:
         "connector_catalog",
         # plugin signature ledger: plugins carry the tenant scope
         "plugin_signatures",
+        # global worker-loop lease registry (P1-03): keyed by logical loop name
+        "worker_leases",
     }
     missing = []
     for table in tables:

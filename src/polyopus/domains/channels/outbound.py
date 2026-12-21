@@ -1,4 +1,4 @@
-"""Feishu outbound message/card queuing and reply helpers (P1-09 split)."""
+"""Outbound message/card queuing and reply helpers (P1-09 split, P2-10 adapter)."""
 
 from __future__ import annotations
 
@@ -7,14 +7,29 @@ import secrets
 import sqlite3
 from typing import Any, cast
 
-from polyopus.domains.channels import cards as cardkit
+from polyopus.domains.channels.adapters import get_adapter
+from polyopus.domains.channels.adapters.base import ChannelAdapter
 from polyopus.domains.channels.transport import (
     _channel,
-    _deliver,
     _now,
     _record_message,
 )
+from polyopus.domains.channels.transport import (
+    _deliver as _deliver,
+)
 from polyopus.platform.errors import AppError
+
+
+def _adapter_of(
+    conn: sqlite3.Connection, tenant_id: str, channel_id: str,
+) -> ChannelAdapter | None:
+    row = conn.execute(
+        "SELECT kind FROM channels WHERE tenant_id = ? AND channel_id = ?",
+        (tenant_id, channel_id),
+    ).fetchone()
+    if row is None:
+        return None
+    return get_adapter(str(row[0]))
 
 
 def send_text(
@@ -28,7 +43,10 @@ def send_text(
     thread_id: str | None = None,
 ) -> dict[str, Any]:
     row = _channel(conn, tenant_id, channel_id)
-    ok, message_id, error = _deliver(row, chat_id=chat_id, text=text)
+    delivery = get_adapter(str(row["kind"])).send(
+        row, chat_id=chat_id, text=text,
+    )
+    ok, message_id, error = delivery.ok, delivery.message_id, delivery.error
     _record_message(
         conn, tenant_id=tenant_id, channel_id=channel_id,
         direction="outbound",
@@ -182,10 +200,15 @@ def enqueue_approval_request(
     except ValueError:
         payload = {}
     label, tool_key, preview = _approval_parts(payload)
+    adapter = _adapter_of(
+        conn, str(inbound["tenant_id"]), str(inbound["channel_id"]),
+    )
+    if adapter is None:
+        return None
     title_row = conn.execute(
         "SELECT title FROM tickets WHERE ticket_id = ?", (ticket_id,),
     ).fetchone()
-    card = cardkit.approval_card(
+    card = adapter.approval_card(
         ticket_title=str(title_row[0] if title_row is not None else "任务"),
         tool_label=label,
         tool_key=tool_key,
@@ -242,10 +265,15 @@ def enqueue_ticket_reply(
     # (expired/denied/blocked/failed) use the short report summary instead of
     # dumping the follow-up assistant message into the chat.
     body = answer or summary
+    adapter = _adapter_of(
+        conn, str(inbound["tenant_id"]), str(inbound["channel_id"]),
+    )
+    if adapter is None:
+        return None
     title_row = conn.execute(
         "SELECT title FROM tickets WHERE ticket_id = ?", (ticket_id,),
     ).fetchone()
-    card = cardkit.result_card(
+    card = adapter.result_card(
         state=state, summary=body,
         ticket_title=str(title_row[0] if title_row is not None else ""),
         ticket_id=ticket_id,

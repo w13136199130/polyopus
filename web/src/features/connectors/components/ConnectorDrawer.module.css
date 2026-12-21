@@ -214,3 +214,10 @@
 }
 
 .toolToggle input { width: 13px; height: 13px; accent-color: var(--primary); }
+
+.oauth .oauthActions {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}

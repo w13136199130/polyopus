@@ -13,6 +13,7 @@ even after the library changes.
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import os
@@ -25,6 +26,8 @@ import time
 import zipfile
 from pathlib import Path
 from typing import Any
+
+import yaml  # type: ignore[import-untyped]
 
 from polyopus.domains.agents import files as agent_files
 from polyopus.domains.agents import workspace as agent_workspace
@@ -105,6 +108,167 @@ def _write_text(path: Path, content: str) -> None:
     finally:
         if os.path.exists(temp_name):
             os.unlink(temp_name)
+
+
+
+_WHEN_TO_USE_KEYS = {"when_to_use", "when-to-use", "whentouse", "use_when"}
+_WHEN_TO_USE_MAX_CHARS = 300
+
+
+def _frontmatter_and_body(content: str) -> tuple[dict[str, Any], str]:
+    """Best-effort SKILL.md frontmatter parse for the progressive index."""
+    if not content.startswith("---"):
+        return {}, content
+    lines = content.splitlines(keepends=True)
+    if not lines or lines[0].strip() != "---":
+        return {}, content
+    closing = next(
+        (index for index, line in enumerate(lines[1:], start=1)
+         if line.strip() == "---"),
+        None,
+    )
+    if closing is None:
+        return {}, content
+    try:
+        parsed = yaml.safe_load("".join(lines[1:closing]))
+    except yaml.YAMLError:
+        return {}, content
+    if not isinstance(parsed, dict):
+        return {}, content
+    return parsed, "".join(lines[closing + 1:]).lstrip("\n")
+
+
+def _metadata_value(mapping: dict[str, Any], keys: set[str]) -> str:
+    for key, raw in mapping.items():
+        normalized = str(key).strip().lower().replace("-", "_")
+        if normalized in keys:
+            if isinstance(raw, (str, int, float)):
+                return str(raw).strip()
+            if isinstance(raw, list):
+                return ", ".join(str(item).strip() for item in raw if str(item).strip())
+    return ""
+
+
+def _section_when_to_use(body: str) -> str:
+    heading = re.compile(
+        r"^#{1,3}\s*(?:什么时候用|适用场景|when\s+to\s+use)\s*$",
+        re.IGNORECASE | re.MULTILINE,
+    )
+    match = heading.search(body)
+    if match is None:
+        return ""
+    rest = body[match.end():]
+    next_heading = re.search(r"^#{1,3}\s+", rest, re.MULTILINE)
+    if next_heading is not None:
+        rest = rest[:next_heading.start()]
+    lines = [line.strip(" \t-*") for line in rest.splitlines() if line.strip()]
+    return " ".join(lines)
+
+
+_VERSION_KEYS = {"version"}
+_DEPENDENCY_KEYS = {"dependencies", "depends_on", "requires"}
+_ALLOWED_TOOLS_KEYS = {"allowed_tools", "allowedtools", "tools"}
+
+
+def _string_list(value: object) -> list[str]:
+    """Normalise a metadata list/string into stable dependency tokens."""
+    if isinstance(value, str):
+        raw_items: list[object] = re.split(r"[,，;；\n]+", value)
+    elif isinstance(value, (list, tuple, set)):
+        raw_items = list(value)
+    elif isinstance(value, dict):
+        raw_items = list(value.keys())
+    else:
+        return []
+    out: list[str] = []
+    for item in raw_items:
+        token = str(item).strip()[:160]
+        if token and token not in out:
+            out.append(token)
+    return out
+
+
+def _metadata_list(mapping: object, keys: set[str]) -> list[str]:
+    if not isinstance(mapping, dict):
+        return []
+    for key, raw in mapping.items():
+        normalized = str(key).strip().lower().replace("-", "_")
+        if normalized in keys:
+            values = _string_list(raw)
+            if values:
+                return values
+    return []
+
+
+def extract_when_to_use(
+    metadata: dict[str, Any] | None, content: str,
+) -> str:
+    """Read when_to_use from metadata/frontmatter, then a known heading."""
+    if isinstance(metadata, dict):
+        value = _metadata_value(metadata, _WHEN_TO_USE_KEYS)
+        if value:
+            return value[:_WHEN_TO_USE_MAX_CHARS]
+    frontmatter, body = _frontmatter_and_body(content)
+    value = _metadata_value(frontmatter, _WHEN_TO_USE_KEYS)
+    if not value:
+        nested = frontmatter.get("metadata")
+        if isinstance(nested, dict):
+            value = _metadata_value(nested, _WHEN_TO_USE_KEYS)
+    if not value:
+        value = _section_when_to_use(body)
+    return " ".join(value.split())[:_WHEN_TO_USE_MAX_CHARS]
+
+
+def skill_meta_fields(
+    data: dict[str, Any] | None,
+    metadata: dict[str, Any] | None,
+    content: str,
+) -> dict[str, Any]:
+    """Extract version/dependencies/allowed-tools/when_to_use for a skill."""
+    record = data if isinstance(data, dict) else {}
+    meta = metadata if isinstance(metadata, dict) else {}
+    frontmatter, _body = _frontmatter_and_body(content)
+    version = str(record.get("version") or "").strip()
+    if not version:
+        version = _metadata_value(meta, _VERSION_KEYS)
+    if not version:
+        version = _metadata_value(frontmatter, _VERSION_KEYS)
+    dependencies = _string_list(record.get("dependencies"))
+    if not dependencies:
+        dependencies = _metadata_list(meta, _DEPENDENCY_KEYS)
+    if not dependencies:
+        dependencies = _metadata_list(frontmatter, _DEPENDENCY_KEYS)
+    allowed_tools = _string_list(
+        record.get("allowedTools")
+        if record.get("allowedTools") is not None
+        else record.get("allowed_tools")
+    )
+    if not allowed_tools:
+        allowed_tools = _metadata_list(meta, _ALLOWED_TOOLS_KEYS)
+    if not allowed_tools:
+        allowed_tools = _metadata_list(frontmatter, _ALLOWED_TOOLS_KEYS)
+    return {
+        "version": (version or "1.0.0")[:40],
+        "dependencies": dependencies,
+        "allowedTools": allowed_tools,
+        "whenToUse": extract_when_to_use(meta, content),
+    }
+
+
+def content_hash(content: str) -> str:
+    return hashlib.sha256(content.encode("utf-8")).hexdigest()
+
+
+def skill_index_metadata(skill: dict[str, Any], content: str) -> dict[str, str]:
+    metadata = skill.get("metadata")
+    return {
+        "name": str(skill.get("name") or ""),
+        "description": str(skill.get("description") or ""),
+        "when_to_use": extract_when_to_use(
+            metadata if isinstance(metadata, dict) else None, content,
+        ),
+        "content_hash": content_hash(content),
+    }
 
 
 def _clean_display(value: dict[str, Any] | None) -> dict[str, Any]:
@@ -271,6 +435,12 @@ def delete_pack(
 def _skill_view(directory: Path, *, with_content: bool) -> dict[str, Any]:
     data = _read_json(directory / "skill.json")
     pack_data = _read_json(directory.parent.parent / "pack.json")
+    try:
+        content = (directory / "SKILL.md").read_text(encoding="utf-8")
+    except OSError:
+        content = ""
+    metadata = data.get("metadata") if isinstance(data.get("metadata"), dict) else {}
+    meta_fields = skill_meta_fields(data, metadata, content)
     name = str(data.get("name") or directory.name)
     view: dict[str, Any] = {
         "skillId": directory.name,
@@ -280,17 +450,18 @@ def _skill_view(directory: Path, *, with_content: bool) -> dict[str, Any]:
         "description": str(data.get("description") or ""),
         "emoji": str(data.get("emoji") or ""),
         "display": data.get("display") if isinstance(data.get("display"), dict) else {},
-        "metadata": data.get("metadata") if isinstance(data.get("metadata"), dict) else {},
+        "metadata": metadata,
+        "version": meta_fields["version"],
+        "dependencies": meta_fields["dependencies"],
+        "allowedTools": meta_fields["allowedTools"],
+        "whenToUse": meta_fields["whenToUse"],
         "updatedAt": int(data.get("updatedAt") or 0),
         "path": f"/skills/{name}/SKILL.md",
         "builtin": False,
         "source": str(pack_data.get("source") or "manual"),
     }
     if with_content:
-        try:
-            view["content"] = (directory / "SKILL.md").read_text(encoding="utf-8")
-        except OSError:
-            view["content"] = ""
+        view["content"] = content
     return view
 
 
@@ -320,6 +491,9 @@ def create_skill(
     description: str, emoji: str, content: str,
     display: dict[str, Any] | None = None,
     metadata: dict[str, Any] | None = None,
+    version: str | None = None,
+    dependencies: list[str] | None = None,
+    allowed_tools: list[str] | None = None,
 ) -> dict[str, Any]:
     get_pack(workspace_root, tenant_id=tenant_id, pack_id=pack_id)
     clean = name.strip()
@@ -331,13 +505,20 @@ def create_skill(
     directory = _skill_dir(workspace_root, tenant_id, pack_id, skill_id)
     directory.mkdir(parents=True)
     now = _now()
-    _write_json(directory / "skill.json", {
+    record: dict[str, Any] = {
         "skillId": skill_id, "packId": pack_id, "name": clean,
         "description": description.strip(), "emoji": emoji.strip(),
         "display": _clean_display(display),
         "metadata": _clean_metadata(metadata),
         "createdAt": now, "updatedAt": now,
-    })
+    }
+    if version is not None:
+        record["version"] = str(version).strip()[:40]
+    if dependencies is not None:
+        record["dependencies"] = _string_list(dependencies)
+    if allowed_tools is not None:
+        record["allowedTools"] = _string_list(allowed_tools)
+    _write_json(directory / "skill.json", record)
     _write_text(directory / "SKILL.md", content)
     return _skill_view(directory, with_content=True)
 
@@ -347,6 +528,9 @@ def update_skill(
     name: str | None, description: str | None, emoji: str | None,
     content: str | None, display: dict[str, Any] | None = None,
     metadata: dict[str, Any] | None = None,
+    version: str | None = None,
+    dependencies: list[str] | None = None,
+    allowed_tools: list[str] | None = None,
 ) -> dict[str, Any]:
     get_pack(workspace_root, tenant_id=tenant_id, pack_id=pack_id)
     directory = _skill_dir(workspace_root, tenant_id, pack_id, skill_id)
@@ -365,6 +549,12 @@ def update_skill(
         data["display"] = _clean_display(display)
     if metadata is not None:
         data["metadata"] = _clean_metadata(metadata)
+    if version is not None:
+        data["version"] = str(version).strip()[:40]
+    if dependencies is not None:
+        data["dependencies"] = _string_list(dependencies)
+    if allowed_tools is not None:
+        data["allowedTools"] = _string_list(allowed_tools)
     data["updatedAt"] = _now()
     _write_json(directory / "skill.json", data)
     if content is not None:
@@ -407,8 +597,166 @@ def all_skills(
                 "packName": pack["name"],
             }
     for skill in builtin.list_builtin_skills():
-        result[skill["skillId"]] = skill
+        result[skill["skillId"]] = {
+            "version": "1.0.0",
+            "dependencies": [],
+            "allowedTools": [],
+            "whenToUse": "",
+            **skill,
+        }
     return result
+
+
+def _known_tool_state(
+    conn: sqlite3.Connection | None,
+) -> dict[str, bool]:
+    from polyopus.kernel.tools import GATEWAY_SPECS
+
+    state: dict[str, bool] = {key: True for key in GATEWAY_SPECS}
+    if conn is not None:
+        try:
+            rows = conn.execute(
+                "SELECT tool_key, enabled_global FROM tools",
+            ).fetchall()
+        except sqlite3.Error:
+            rows = []
+        for row in rows:
+            state[str(row["tool_key"])] = bool(row["enabled_global"])
+    return state
+
+
+def _parse_dependency(token: str) -> tuple[str, str]:
+    clean = token.strip()
+    if ":" in clean:
+        prefix, target = clean.split(":", 1)
+        prefix = prefix.strip().lower()
+        target = target.strip()
+        if prefix == "skill":
+            return "skill", target
+        if prefix == "tool":
+            return "tool", target
+        return "unknown", clean
+    return "skill", clean
+
+
+def dependency_report(
+    workspace_root: Path,
+    *,
+    tenant_id: str,
+    skill_id: str,
+    conn: sqlite3.Connection | None = None,
+    library: dict[str, dict[str, Any]] | None = None,
+    disabled: set[str] | None = None,
+    bound_enabled: set[str] | None = None,
+    agent_id: str | None = None,
+) -> dict[str, Any]:
+    """Return dependency status for one skill (incl. transitive checks)."""
+    skills = library if library is not None else all_skills(
+        workspace_root, tenant_id=tenant_id,
+    )
+    disabled_set = (
+        disabled if disabled is not None else disabled_skills(workspace_root, tenant_id)
+    )
+    target = skills.get(skill_id)
+    if target is None:
+        return {
+            "ok": True, "dependencies": [],
+            "missingDependencies": [], "issues": [],
+        }
+    tool_state = _known_tool_state(conn)
+    issues: list[dict[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+
+    def add(raw: str, kind: str, dep_target: str, reason: str) -> None:
+        key = (raw, reason)
+        if key in seen:
+            return
+        seen.add(key)
+        issues.append({
+            "dependency": raw, "kind": kind,
+            "target": dep_target, "reason": reason,
+        })
+
+    def visit(current_id: str, stack: set[str]) -> None:
+        skill = skills.get(current_id)
+        if skill is None:
+            return
+        for raw in _string_list(skill.get("dependencies")):
+            kind, dep_target = _parse_dependency(raw)
+            if kind == "skill":
+                if not dep_target:
+                    add(raw, kind, dep_target, "invalid")
+                elif dep_target in stack:
+                    add(raw, kind, dep_target, "cycle")
+                elif dep_target not in skills:
+                    add(raw, kind, dep_target, "not_found")
+                elif dep_target in disabled_set:
+                    add(raw, kind, dep_target, "disabled")
+                elif bound_enabled is not None and dep_target not in bound_enabled:
+                    add(raw, kind, dep_target, "not_bound")
+                else:
+                    visit(dep_target, stack | {current_id})
+            elif kind == "tool":
+                if not dep_target:
+                    add(raw, kind, dep_target, "invalid")
+                elif dep_target not in tool_state:
+                    add(raw, kind, dep_target, "not_found")
+                elif not tool_state[dep_target]:
+                    add(raw, kind, dep_target, "disabled")
+                elif agent_id and conn is not None:
+                    row = conn.execute(
+                        "SELECT s.enabled FROM tools t"
+                        " LEFT JOIN tool_settings s ON s.tool_key = t.tool_key"
+                        " AND s.tenant_id = ? AND s.agent_id = ?"
+                        " WHERE t.tool_key = ?",
+                        (tenant_id, agent_id, dep_target),
+                    ).fetchone()
+                    if row is None or not bool(row["enabled"]):
+                        add(raw, kind, dep_target, "not_enabled")
+            else:
+                add(raw, kind, dep_target, "unsupported")
+
+    visit(skill_id, {skill_id})
+    missing: list[str] = []
+    for issue in issues:
+        dependency = issue["dependency"]
+        if dependency not in missing:
+            missing.append(dependency)
+    return {
+        "ok": not issues,
+        "dependencies": _string_list(target.get("dependencies")),
+        "missingDependencies": missing,
+        "issues": issues,
+    }
+
+
+def require_dependencies(
+    workspace_root: Path,
+    *,
+    tenant_id: str,
+    skill_id: str,
+    conn: sqlite3.Connection | None = None,
+    library: dict[str, dict[str, Any]] | None = None,
+    disabled: set[str] | None = None,
+    bound_enabled: set[str] | None = None,
+    agent_id: str | None = None,
+) -> dict[str, Any]:
+    report = dependency_report(
+        workspace_root, tenant_id=tenant_id, skill_id=skill_id, conn=conn,
+        library=library, disabled=disabled, bound_enabled=bound_enabled,
+        agent_id=agent_id,
+    )
+    if not report["ok"]:
+        raise AppError(
+            "SKILL_DEPENDENCY_MISSING",
+            details={
+                "skillId": skill_id,
+                "dependencies": report["dependencies"],
+                "missingDependencies": report["missingDependencies"],
+                "issues": report["issues"],
+            },
+        )
+    return report
 
 
 BUILTIN_DISABLED_KEY = "builtinSkillsDisabled"
@@ -435,14 +783,19 @@ def disabled_skills(
 
 def set_skill_enabled(
     workspace_root: Path, *, tenant_id: str, skill_id: str,
-    enabled: bool,
+    enabled: bool, conn: sqlite3.Connection | None = None,
 ) -> bool:
-    if skill_id not in all_skills(workspace_root, tenant_id=tenant_id):
+    library = all_skills(workspace_root, tenant_id=tenant_id)
+    if skill_id not in library:
         raise AppError("NOT_FOUND", details={"skillId": skill_id})
     path = _disabled_path(workspace_root, tenant_id)
     data = _read_json(path)
     disabled = disabled_skills(workspace_root, tenant_id)
     if enabled:
+        require_dependencies(
+            workspace_root, tenant_id=tenant_id, skill_id=skill_id,
+            conn=conn, library=library, disabled=disabled,
+        )
         disabled.discard(skill_id)
     else:
         disabled.add(skill_id)
@@ -469,7 +822,11 @@ def get_any_skill(
         if loaded is None:
             raise AppError("NOT_FOUND", details={"skillId": skill_id})
         content, _ = loaded
-        return {**skill, "content": content}
+        meta_fields = skill_meta_fields(
+            {}, skill.get("metadata") if isinstance(skill.get("metadata"), dict) else {},
+            content,
+        )
+        return {**skill, **meta_fields, "content": content}
     return get_skill(
         workspace_root, tenant_id=tenant_id,
         pack_id=str(skill["packId"]), skill_id=skill_id,
@@ -617,6 +974,18 @@ def set_agent_bindings(
         if skill_id not in clean:
             clean.append(skill_id)
     flags = enabled or {}
+    disabled = disabled_skills(workspace_root, tenant_id)
+    flag_on = {
+        skill_id for skill_id in clean if bool(flags.get(skill_id, True))
+    }
+    for skill_id in clean:
+        if skill_id not in flag_on:
+            continue
+        require_dependencies(
+            workspace_root, tenant_id=tenant_id, skill_id=skill_id,
+            conn=conn, library=library, disabled=disabled,
+            bound_enabled=flag_on, agent_id=agent_id,
+        )
     payload = json.dumps({
         "version": 2,
         "skills": [
@@ -628,7 +997,6 @@ def set_agent_bindings(
         conn, tenant_id=tenant_id, agent_id=agent_id, name=BINDINGS_FILE,
         content=payload, by=by, workspace_root=workspace_root,
     )
-    disabled = disabled_skills(workspace_root, tenant_id)
     items = [
         {
             **library[skill_id],
@@ -700,10 +1068,17 @@ def binding_files(
                 content = (directory / "SKILL.md").read_text(encoding="utf-8")
             except OSError:
                 continue
+        index = skill_index_metadata(skill, content)
         files[f"skills/{skill_id}/SKILL.md"] = content
         files[f"skills/{skill_id}/manifest.json"] = json.dumps({
+            "slug": skill_id,
             "name": skill["name"],
             "description": skill["description"],
+            "when_to_use": index["when_to_use"],
+            "content_hash": index["content_hash"],
+            "version": str(skill.get("version") or "1.0.0"),
+            "dependencies": list(skill.get("dependencies") or []),
+            "allowed_tools": list(skill.get("allowedTools") or []),
             "emoji": skill["emoji"],
             "enabled": True,
         }, ensure_ascii=False)
@@ -820,7 +1195,7 @@ def import_pack(
                 raise _zip_error("invalid_skill")
             if len(content.encode("utf-8")) > 200_000:
                 raise _zip_error("skill_too_large")
-            skills.append({
+            imported_skill: dict[str, Any] = {
                 "name": str(skill_meta.get("name") or parts[1]).strip()[:120],
                 "description": str(skill_meta.get("description") or "")[:1000],
                 "emoji": str(skill_meta.get("emoji") or "")[:16],
@@ -829,7 +1204,19 @@ def import_pack(
                 if isinstance(skill_meta.get("display"), dict) else {},
                 "metadata": skill_meta.get("metadata")
                 if isinstance(skill_meta.get("metadata"), dict) else {},
-            })
+            }
+            if isinstance(skill_meta.get("version"), str):
+                imported_skill["version"] = skill_meta["version"]
+            if skill_meta.get("dependencies") is not None:
+                imported_skill["dependencies"] = _string_list(
+                    skill_meta.get("dependencies"),
+                )
+            allowed_raw = skill_meta.get("allowedTools")
+            if allowed_raw is None:
+                allowed_raw = skill_meta.get("allowed_tools")
+            if allowed_raw is not None:
+                imported_skill["allowed_tools"] = _string_list(allowed_raw)
+            skills.append(imported_skill)
 
         pack_title = (
             (name or meta.get("name") or "").strip()

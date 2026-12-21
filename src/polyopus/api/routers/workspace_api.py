@@ -93,6 +93,22 @@ def _scope(
     request: Request, conn: Connection, user: User, scope: str,
 ) -> storage_scope.WorkspaceScope:
     raw = (scope or "user").strip()
+    if raw.startswith("ticket:"):
+        ticket_id = raw.split(":", 1)[1].strip()
+        from polyopus.domains.tickets import access as ticket_access
+        from polyopus.domains.tickets import service as ticket_service
+
+        ticket_access.check_access(
+            conn, tenant_id=user.tenant_id, ticket_id=ticket_id,
+            user_id=user.user_id, is_admin="*" in user.permissions,
+            mode="read",
+        )
+        thread_id = ticket_service.thread_of_ticket(conn, ticket_id)
+        return storage_scope.scope_for_thread(
+            conn, settings=request.app.state.settings,
+            tenant_id=user.tenant_id, thread_id=thread_id,
+            base=_workspace_root(request),
+        )
     agent_id: str | None = None
     if raw.startswith("agent:"):
         agent_id = raw.split(":", 1)[1].strip()

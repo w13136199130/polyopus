@@ -751,7 +751,11 @@ export function SettingsPage() {
                   <dt>模型</dt>
                   <dd>
                     {settings.modelName ?? "未配置"}
-                    {settings.modelConfigured ? " · provider 已配置" : " · 使用 FakeModel"}
+                    {settings.modelSource === "fake"
+                      ? " · 使用 FakeModel 模拟输出（仅开发/测试）"
+                      : settings.modelConfigured
+                        ? " · provider 已配置"
+                        : " · 未配置可用模型"}
                   </dd>
                   <dt>数据目录</dt><dd className={styles.mono}>{settings.dataDir ?? "仅管理员可见"}</dd>
                   <dt>工作区</dt><dd className={styles.mono}>{settings.workspaceDir ?? "仅管理员可见"}</dd>

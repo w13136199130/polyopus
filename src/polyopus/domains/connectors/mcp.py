@@ -12,23 +12,27 @@ asks before execution by default.
 
 from __future__ import annotations
 
+import fnmatch
 import hashlib
-import ipaddress
+import http.client
 import json
 import os
 import queue
 import re
 import shlex
+import shutil
 import signal
-import socket
 import subprocess
+import tempfile
 import threading
-import urllib.error
-import urllib.request
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
+
+from polyopus.platform.errors import AppError
+from polyopus.platform.security import egress
 
 PROTOCOL_VERSION = "2024-11-05"
 CLIENT_INFO = {"name": "polyopus", "version": "1.0.1"}
@@ -56,9 +60,14 @@ class McpServer:
     cwd: str = ""
     timeout_seconds: float = TIMEOUT_SECONDS
     isolate_env: bool = False
+    # P2-07 plugin baseline: dedicated temp HOME/TMP, strict env allowlist,
+    # capped request/response framing and best-effort POSIX rlimits.
+    sandbox: bool = False
     # SSRF protection: private/loopback/link-local targets require an explicit
     # admin opt-in on this server entry.
     allow_private_network: bool = False
+    # Optional host allowlist (used by plugin HTTP runtimes; empty = any).
+    allowed_hosts: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -105,51 +114,53 @@ def parse_servers(config: dict[str, Any]) -> list[McpServer]:
     return servers
 
 
-def _is_blocked_ip(address: str) -> bool:
-    try:
-        ip = ipaddress.ip_address(address.split("%", 1)[0])
-    except ValueError:
-        return True
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
-        ip = ip.ipv4_mapped
-    return bool(
-        ip.is_private
-        or ip.is_loopback
-        or ip.is_link_local
-        or ip.is_multicast
-        or ip.is_reserved
-        or ip.is_unspecified
-    )
+def _egress_error(server: McpServer, exc: AppError) -> McpError:
+    details = exc.details if isinstance(exc.details, dict) else {}
+    reason = str(details.get("reason") or "")
+    host = str(details.get("host") or "")
+    if reason == "private_target_blocked":
+        return McpError(
+            f"{server.name}: private/reserved network target is blocked "
+            f"({host}); set allowPrivateNetwork=true to opt in"
+        )
+    if reason == "cannot_resolve_host":
+        return McpError(
+            f"{server.name}: url resolve failed: "
+            f"{str(details.get('message') or '')[:160]}"
+        )
+    if reason == "https_required":
+        return McpError(f"{server.name}: https required for public targets")
+    if reason == "credentials in url are not allowed":
+        return McpError(f"{server.name}: credentials in url are not allowed")
+    if reason == "invalid port":
+        return McpError(f"{server.name}: invalid url port")
+    return McpError(f"{server.name}: http(s) url required")
 
 
 def _validate_http_url(server: McpServer, url: str) -> None:
     """Validate scheme, credentials and resolved address before any request."""
-    parts = urlsplit(url)
-    if parts.scheme not in ("http", "https") or not parts.hostname:
-        raise McpError(f"{server.name}: http(s) url required")
-    if parts.username or parts.password:
-        raise McpError(f"{server.name}: credentials in url are not allowed")
-    try:
-        port = parts.port or (443 if parts.scheme == "https" else 80)
-    except ValueError as exc:
-        raise McpError(f"{server.name}: invalid url port") from exc
-    if server.allow_private_network:
-        return
-    try:
-        infos = socket.getaddrinfo(
-            parts.hostname, port, type=socket.SOCK_STREAM,
-        )
-    except OSError as exc:
-        raise McpError(f"{server.name}: url resolve failed: {exc}") from exc
-    if not infos:
-        raise McpError(f"{server.name}: url resolve failed")
-    for info in infos:
-        address = info[4][0]
-        if _is_blocked_ip(str(address)):
+    if server.allowed_hosts:
+        host = (urlsplit(url).hostname or "").lower().rstrip(".")
+        if not any(
+            fnmatch.fnmatch(host, pattern.lower().rstrip("."))
+            for pattern in server.allowed_hosts
+        ):
             raise McpError(
-                f"{server.name}: private/reserved network target is blocked "
-                f"({parts.hostname}); set allowPrivateNetwork=true to opt in"
+                f"{server.name}: network host is not in the manifest allowlist "
+                f"({host or 'unknown'})"
             )
+    try:
+        egress.validate_url(
+            url,
+            field="url",
+            dev=False,
+            require_https=not server.allow_private_network,
+            allow_private=server.allow_private_network,
+            resolve=not server.allow_private_network,
+            fail_on_resolve_error=not server.allow_private_network,
+        )
+    except AppError as exc:
+        raise _egress_error(server, exc) from exc
 
 
 def _rpc_error(result: dict[str, Any]) -> None:
@@ -178,27 +189,12 @@ def _parse_body(content_type: str, body: str) -> dict[str, Any]:
     return value
 
 
-class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
-    def __init__(self, server: McpServer) -> None:
-        super().__init__()
-        self.server = server
-
-    def redirect_request(
-        self, req: Any, fp: Any, code: int, msg: Any, headers: Any, newurl: str,
-    ) -> Any:
-        _validate_http_url(self.server, newurl)
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
-
-
 class _HttpSession:
     def __init__(self, server: McpServer) -> None:
         _validate_http_url(server, server.url)
         self.server = server
         self.session_id: str | None = None
         self.next_id = 1
-        self._opener = urllib.request.build_opener(
-            _SafeRedirectHandler(server),
-        )
 
     def _post(self, payload: dict[str, Any]) -> dict[str, Any]:
         _validate_http_url(self.server, self.server.url)
@@ -209,26 +205,39 @@ class _HttpSession:
         }
         if self.session_id:
             headers["Mcp-Session-Id"] = self.session_id
-        request = urllib.request.Request(
-            self.server.url,
-            data=json.dumps(payload).encode("utf-8"),
-            headers=headers,
-            method="POST",
-        )
         try:
-            with self._opener.open(
-                request, timeout=self.server.timeout_seconds,
-            ) as response:
-                body = response.read().decode("utf-8", errors="replace")
-                session = response.headers.get("Mcp-Session-Id")
-                if session:
-                    self.session_id = session
-                content_type = response.headers.get("Content-Type", "")
-        except urllib.error.HTTPError as exc:
-            detail = exc.read().decode("utf-8", errors="replace")[:200]
-            raise McpError(f"{self.server.name}: HTTP {exc.code} {detail}") from exc
-        except OSError as exc:
+            response = egress.pinned_http_request(
+                "POST",
+                self.server.url,
+                json_body=payload,
+                headers=headers,
+                timeout=self.server.timeout_seconds,
+                field="url",
+                max_bytes=MAX_LINE_BYTES,
+                dev=False,
+                require_https=not self.server.allow_private_network,
+                allow_private=self.server.allow_private_network,
+            )
+        except AppError as exc:
+            raise _egress_error(self.server, exc) from exc
+        except (TimeoutError, OSError, http.client.HTTPException) as exc:
             raise McpError(f"{self.server.name}: {exc}") from exc
+        if response.truncated:
+            raise McpError(f"{self.server.name}: response too large")
+        if 300 <= response.status < 400:
+            raise McpError(
+                f"{self.server.name}: redirects are not allowed "
+                f"(HTTP {response.status})"
+            )
+        body = response.body.decode("utf-8", errors="replace")
+        if response.status >= 400:
+            raise McpError(
+                f"{self.server.name}: HTTP {response.status} {body[:200]}"
+            )
+        session = response.headers.get("mcp-session-id")
+        if session:
+            self.session_id = session
+        content_type = response.headers.get("content-type", "")
         result = _parse_body(content_type, body)
         _rpc_error(result)
         return result
@@ -296,6 +305,7 @@ class _StdioSession:
             args = shlex.split(server.command)
         if not args:
             raise McpError(f"{server.name}: empty command")
+        self._sandbox_dir: str | None = None
         if server.isolate_env:
             env = {
                 key: os.environ[key] for key in self._RUNTIME_ENV
@@ -308,6 +318,13 @@ class _StdioSession:
             env.update(server.env)
         else:
             env = {**os.environ, **server.env}
+        if server.sandbox:
+            try:
+                self._sandbox_dir = tempfile.mkdtemp(prefix="poly-plugin-")
+            except OSError as exc:
+                raise McpError(f"{server.name}: sandbox temp failed: {exc}") from exc
+            for key in ("HOME", "USERPROFILE", "TEMP", "TMP", "TMPDIR"):
+                env[key] = self._sandbox_dir
         popen_kwargs: dict[str, Any] = {}
         if os.name == "nt":
             popen_kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
@@ -322,43 +339,98 @@ class _StdioSession:
                 cwd=server.cwd or None, **popen_kwargs,
             )
         except OSError as exc:
+            self._cleanup_sandbox()
             raise McpError(f"{server.name}: {exc}") from exc
         self.server = server
         self.next_id = 1
         self.lines: queue.Queue[str | None] = queue.Queue()
+        self._oversize = False
+        if server.sandbox and os.name != "nt":
+            self._apply_posix_limits()
 
         def reader() -> None:
             assert self.process.stdout is not None
             try:
-                for line in self.process.stdout:
+                while True:
+                    line = self.process.stdout.readline(MAX_LINE_BYTES + 1)
+                    if not line:
+                        break
+                    if len(line) > MAX_LINE_BYTES:
+                        self._oversize = True
+                        try:
+                            self.process.kill()
+                        except OSError:
+                            pass
+                        break
                     self.lines.put(line)
             finally:
                 self.lines.put(None)
 
         threading.Thread(target=reader, daemon=True).start()
 
+    def _apply_posix_limits(self) -> None:
+        """Best-effort per-process limits (no OS user/FS namespace sandbox)."""
+        try:
+            import resource
+
+            cpu = max(2, int(self.server.timeout_seconds) + 1)
+            limits = [
+                (getattr(resource, "RLIMIT_CPU", None), (cpu, cpu + 1)),
+                (getattr(resource, "RLIMIT_CORE", None), (0, 0)),
+                (
+                    getattr(resource, "RLIMIT_FSIZE", None),
+                    (64 * 1024 * 1024, 64 * 1024 * 1024),
+                ),
+            ]
+            prlimit = getattr(resource, "prlimit", None)
+            if prlimit is None:
+                return
+            for kind, values in limits:
+                if kind is None:
+                    continue
+                try:
+                    prlimit(self.process.pid, kind, values)
+                except (OSError, ValueError):
+                    continue
+        except Exception:  # noqa: BLE001 - platform-specific best effort
+            return
+
+    def _cleanup_sandbox(self) -> None:
+        if self._sandbox_dir:
+            shutil.rmtree(self._sandbox_dir, ignore_errors=True)
+            self._sandbox_dir = None
+
     def _send(self, payload: dict[str, Any]) -> None:
         if self.process.stdin is None or self.process.poll() is not None:
             raise McpError(f"{self.server.name}: server exited")
-        self.process.stdin.write(json.dumps(payload) + "\n")
+        encoded = json.dumps(payload) + "\n"
+        if len(encoded.encode("utf-8")) > MAX_LINE_BYTES:
+            raise McpError(f"{self.server.name}: request too large")
+        self.process.stdin.write(encoded)
         self.process.stdin.flush()
 
     def _read(self) -> dict[str, Any]:
-        try:
-            line = self.lines.get(timeout=self.server.timeout_seconds)
-        except queue.Empty as exc:
-            raise McpError(f"{self.server.name}: response timeout") from exc
-        if line is None:
-            raise McpError(f"{self.server.name}: server closed stdout")
-        if len(line) > MAX_LINE_BYTES:
-            raise McpError(f"{self.server.name}: response line too large")
-        try:
-            value = json.loads(line)
-        except ValueError:
-            return self._read()  # log lines are allowed on stdout
-        if not isinstance(value, dict):
-            return self._read()
-        return value
+        deadline = time.monotonic() + self.server.timeout_seconds
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise McpError(f"{self.server.name}: response timeout")
+            try:
+                line = self.lines.get(timeout=remaining)
+            except queue.Empty as exc:
+                raise McpError(f"{self.server.name}: response timeout") from exc
+            if line is None:
+                if self._oversize:
+                    raise McpError(f"{self.server.name}: response line too large")
+                raise McpError(f"{self.server.name}: server closed stdout")
+            if len(line) > MAX_LINE_BYTES:
+                raise McpError(f"{self.server.name}: response line too large")
+            try:
+                value = json.loads(line)
+            except ValueError:
+                continue  # log lines are allowed on stdout
+            if isinstance(value, dict):
+                return value
 
     def initialize(self) -> None:
         self._send({
@@ -442,6 +514,7 @@ class _StdioSession:
                 self.process.terminate()
             except OSError:
                 pass
+        self._cleanup_sandbox()
 
 
 def _session(server: McpServer) -> _HttpSession | _StdioSession:

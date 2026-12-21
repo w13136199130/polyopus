@@ -23,6 +23,13 @@ def _now() -> int:
     return int(time.time())
 
 
+_ATOM_COLUMNS = (
+    "atom_id, tenant_id, agent_id, owner_id, scope, kind, text, confidence,"
+    " status, valid_from, valid_to, supersedes, source, evidence_json,"
+    " payload_json, embedding, created_at, updated_at"
+)
+
+
 def _iso(ts: int | None) -> str | None:
     if ts is None:
         return None
@@ -96,7 +103,7 @@ def list_atoms(
         where.append("owner_id = ?")
         params.append(owner_id)
     rows = conn.execute(
-        "SELECT * FROM memory_atoms WHERE " + " AND ".join(where)
+        f"SELECT {_ATOM_COLUMNS} FROM memory_atoms WHERE " + " AND ".join(where)
         + " ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?",
         (*params, limit + 1, offset),
     ).fetchall()
@@ -109,7 +116,7 @@ def get_atom(
     conn: sqlite3.Connection, tenant_id: str, atom_id: str,
     *, owner_id: str | None = None,
 ) -> dict[str, Any] | None:
-    sql = "SELECT * FROM memory_atoms WHERE tenant_id = ? AND atom_id = ?"
+    sql = f"SELECT {_ATOM_COLUMNS} FROM memory_atoms WHERE tenant_id = ? AND atom_id = ?"
     params: list[object] = [tenant_id, atom_id]
     if owner_id:
         sql += " AND owner_id = ?"
@@ -170,7 +177,7 @@ def update_atom(
     owner_id: str | None = None,
     by: str = "system",
 ) -> dict[str, Any] | None:
-    sql = "SELECT * FROM memory_atoms WHERE tenant_id = ? AND atom_id = ?"
+    sql = f"SELECT {_ATOM_COLUMNS} FROM memory_atoms WHERE tenant_id = ? AND atom_id = ?"
     params0: list[object] = [tenant_id, atom_id]
     if owner_id:
         sql += " AND owner_id = ?"
@@ -254,24 +261,48 @@ def search_atoms(
     conn: sqlite3.Connection, tenant_id: str, query: str, *,
     agent_id: str | None = None, owner_id: str | None = None, limit: int = 20,
 ) -> list[dict[str, Any]]:
-    needle = f"%{query.strip()}%"
-    clause = ""
-    params: list[Any] = [tenant_id, needle]
+    """Hybrid/keyword recall search with real, explainable scores (D-05)."""
+    from polyopus.domains.memory import service as memory_service
+
+    if not query.strip():
+        return []
+    retrieval = memory_service.retrieval_capabilities(
+        conn, tenant_id=tenant_id,
+    )
+    where = ["tenant_id = ?", "status IN ('active', 'pending_review')"]
+    params: list[Any] = [tenant_id]
+    if retrieval.get("mode") != "hybrid":
+        # Preserve the exact-substring lexical baseline when embeddings are
+        # unavailable; semantic recall takes over in hybrid mode.
+        where.append("text LIKE ?")
+        params.append(f"%{query.strip()}%")
     if agent_id:
-        clause += "AND (agent_id = ? OR agent_id = '*') "
+        where.append("(agent_id = ? OR agent_id = '*')")
         params.append(agent_id)
     if owner_id:
-        clause += "AND owner_id = ? "
+        where.append("owner_id = ?")
         params.append(owner_id)
-    params.append(limit)
     rows = conn.execute(
-        "SELECT * FROM memory_atoms WHERE tenant_id = ? "
-        "AND status IN ('active', 'pending_review') AND text LIKE ? "
-        + clause +
-        "ORDER BY updated_at DESC LIMIT ?",
+        f"SELECT {_ATOM_COLUMNS} FROM memory_atoms WHERE " + " AND ".join(where)
+        + " ORDER BY updated_at DESC, id DESC LIMIT 1000",
         tuple(params),
     ).fetchall()
-    return [{"atom": _row_to_atom(row), "score": 1.0} for row in rows]
+    ranked = memory_service.hybrid_rank(
+        conn, tenant_id, query, list(rows),
+    )
+    limit_n = max(1, min(limit, 50))
+    out: list[dict[str, Any]] = []
+    for item in ranked[:limit_n]:
+        atom = _row_to_atom(item["row"])
+        out.append({
+            "atom": atom,
+            "score": round(float(item["score"]), 4),
+            "retrievalMode": item["retrievalMode"],
+            "explanation": item["explanation"],
+            "source": atom["source"],
+            "evidence": atom["evidence"],
+        })
+    return out
 
 
 def export_atoms(
@@ -279,7 +310,7 @@ def export_atoms(
     owner_id: str | None = None,
 ) -> list[dict[str, Any]]:
     sql = (
-        "SELECT * FROM memory_atoms WHERE tenant_id = ? "
+        f"SELECT {_ATOM_COLUMNS} FROM memory_atoms WHERE tenant_id = ? "
         "AND status != 'candidate'"
     )
     params: list[object] = [tenant_id]
@@ -329,7 +360,7 @@ def summary(
             buckets[created] += 1
 
     recent_rows = conn.execute(
-        "SELECT * FROM memory_atoms WHERE " + clause
+        f"SELECT {_ATOM_COLUMNS} FROM memory_atoms WHERE " + clause
         + " ORDER BY updated_at DESC, id DESC LIMIT 6",
         tuple(params),
     ).fetchall()
@@ -358,6 +389,7 @@ def list_events(
     agent_id: str | None = None,
     owner_id: str | None = None,
     limit: int = 100,
+    offset: int = 0,
 ) -> list[dict[str, Any]]:
     where = ["e.tenant_id = ?"]
     params: list[Any] = [tenant_id]
@@ -367,7 +399,7 @@ def list_events(
     if owner_id:
         where.append("a.owner_id = ?")
         params.append(owner_id)
-    params.append(limit)
+    params.extend([max(1, min(limit, 200)), max(0, offset)])
     rows = conn.execute(
         "SELECT e.event_id, e.atom_id, e.kind, e.payload_json, e.created_at,"
         " a.text, a.kind AS atom_kind, a.agent_id"
@@ -375,7 +407,7 @@ def list_events(
         " JOIN memory_atoms a ON a.tenant_id = e.tenant_id"
         "  AND a.atom_id = e.atom_id"
         " WHERE " + " AND ".join(where)
-        + " ORDER BY e.created_at DESC, e.id DESC LIMIT ?",
+        + " ORDER BY e.created_at DESC, e.id DESC LIMIT ? OFFSET ?",
         tuple(params),
     ).fetchall()
     out: list[dict[str, Any]] = []
@@ -417,16 +449,18 @@ def list_emotions(
     *,
     agent_id: str | None = None,
     limit: int = 50,
+    offset: int = 0,
 ) -> list[dict[str, Any]]:
     where = ["tenant_id = ?", "user_id = ?"]
     params: list[Any] = [tenant_id, user_id]
     if agent_id:
         where.append("(agent_id = ? OR agent_id IS NULL)")
         params.append(agent_id)
-    params.append(limit)
+    params.extend([max(1, min(limit, 200)), max(0, offset)])
     rows = conn.execute(
-        "SELECT * FROM emotion_diaries WHERE " + " AND ".join(where)
-        + " ORDER BY created_at DESC, id DESC LIMIT ?",
+        "SELECT id, mood, note, agent_id, created_at FROM emotion_diaries WHERE "
+        + " AND ".join(where)
+        + " ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?",
         tuple(params),
     ).fetchall()
     return [_emotion_view(row) for row in rows]
@@ -623,7 +657,7 @@ def resolve_conflict(
             "VALIDATION_FAILED",
             details={"field": "keep", "reason": "keep_new_or_old"},
         )
-    sql = "SELECT * FROM memory_atoms WHERE tenant_id = ? AND atom_id = ?"
+    sql = f"SELECT {_ATOM_COLUMNS} FROM memory_atoms WHERE tenant_id = ? AND atom_id = ?"
     params: list[object] = [tenant_id, atom_id]
     if owner_id:
         sql += " AND owner_id = ?"

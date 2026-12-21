@@ -281,7 +281,10 @@ async def _harvest_memory(
     )
     if not pending:
         return
-    raw_items = [item for _, item in pending]
+    raw_items = [
+        {**item, "_event_id": event_id}
+        for event_id, item in pending
+    ]
     candidates = None
     model_hint = str(settings.get("extractorModel") or "").strip()
     if model_hint:
@@ -401,3 +404,72 @@ def _record_usage(
         tenant_id=tenant_id,
         turn_id=turn_id,
     )
+
+
+def _kb_evidence(
+    conn: sqlite3.Connection,
+    *,
+    tenant_id: str,
+    query: str,
+    kb_ids: object,
+) -> tuple[str | None, list[dict[str, object]]]:
+    """Prototype 知识库 chip: inject the top KB hits as grounded context.
+
+    Returns the system block plus citation metadata for the chat message
+    renderer (the same hits the model was shown). Only ready KBs contribute;
+    one that is still ingesting or abstains is skipped rather than failing
+    the turn."""
+    if not isinstance(kb_ids, list) or not kb_ids or not query.strip():
+        return None, []
+    from polyopus.domains.knowledge import service as kb_service
+
+    lines: list[str] = []
+    citations: list[dict[str, object]] = []
+    seen: set[tuple[str, str, str]] = set()
+    for kb_id in [str(x) for x in kb_ids][:8]:
+        try:
+            result = kb_service.search(
+                conn, kb_id, query, tenant_id=tenant_id, top_k=4
+            )
+        except AppError:
+            continue
+        if result.get("status") != "ok":
+            continue
+        kb_name = str((result.get("kb") or {}).get("name") or kb_id)
+        for hit in result.get("hits", []):
+            content = str(hit.get("content", "")).strip()
+            if not content:
+                continue
+            doc = str(hit.get("doc", ""))
+            heading = str(hit.get("heading") or "").strip()
+            where = " › ".join(x for x in (doc, heading) if x)
+            lines.append(f"- [{kb_name} · {where}] {content[:400]}")
+            key = (kb_name, doc, heading)
+            if key not in seen and len(citations) < 8:
+                seen.add(key)
+                citations.append({
+                    "kb": kb_name,
+                    "doc": doc,
+                    "heading": heading,
+                    "score": hit.get("score"),
+                })
+    if not lines:
+        return None, []
+    block = (
+        "会话已启用知识库，以下是与当前问题最相关的检索依据（回答时优先引用；"
+        "依据不足要明确说明）：\n" + "\n".join(lines)
+    )
+    return block, citations
+
+
+def _kb_context(
+    conn: sqlite3.Connection,
+    *,
+    tenant_id: str,
+    query: str,
+    kb_ids: object,
+) -> str | None:
+    """Back-compat wrapper used by tests; engine uses `_kb_evidence`."""
+    return _kb_evidence(
+        conn, tenant_id=tenant_id, query=query, kb_ids=kb_ids
+    )[0]

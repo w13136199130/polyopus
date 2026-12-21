@@ -1295,3 +1295,43 @@
 @media (max-width: 480px) {
   .backendOptions { grid-template-columns: 1fr; }
 }
+
+/* ---- external identity mappings (source_actors) ------------------------- */
+.filterSelect {
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--border-subtle, #dfe1e6);
+  border-radius: 7px;
+  background: var(--bg-primary, #fff);
+  color: inherit;
+  font: inherit;
+  font-size: 12.5px;
+}
+
+.actorTable {
+  min-width: 900px;
+}
+
+.actorIdentity {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.actorIdentity b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.actorIdentity small {
+  color: var(--text-tertiary, #8a8f98);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.actorActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
+}

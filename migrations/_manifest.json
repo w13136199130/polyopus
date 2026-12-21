@@ -731,9 +731,9 @@
       "sha256": "1edc0a2331eee437c227e4f2a7c7b679ba544516c83c0565b338391dce982d32"
     },
     "plugin_signatures": {
-      "ddl": "CREATE TABLE plugin_signatures (\n  plugin_id     TEXT NOT NULL,\n  version       TEXT NOT NULL,\n  sha256        TEXT NOT NULL,\n  signer        TEXT,\n  signed_at     INTEGER NOT NULL,\n  PRIMARY KEY (plugin_id, version)\n);",
+      "ddl": "CREATE TABLE plugin_signatures (\n  plugin_id     TEXT NOT NULL,\n  version       TEXT NOT NULL,\n  sha256        TEXT NOT NULL,\n  signer        TEXT,\n  public_key    TEXT NOT NULL DEFAULT '',\n  signed_at     INTEGER NOT NULL,\n  PRIMARY KEY (plugin_id, version)\n);",
       "indexes": [],
-      "sha256": "bc11a3665c5e93d6c41135d1a83c9371813429fa06cdd2a0313b094b4b2ab0b4"
+      "sha256": "5478d2e4051640514efb4dfe3f276117254ed378125503e942587f83f1bbcf06"
     },
     "plugin_tools": {
       "ddl": "CREATE TABLE plugin_tools (\n  id            INTEGER PRIMARY KEY AUTOINCREMENT,\n  tenant_id     TEXT NOT NULL,\n  plugin_id     TEXT NOT NULL,\n  tool_name     TEXT NOT NULL,\n  tool_key      TEXT NOT NULL UNIQUE,\n  wire_name     TEXT NOT NULL,\n  description   TEXT NOT NULL DEFAULT '',\n  input_schema_json TEXT NOT NULL DEFAULT '{}',\n  enabled       INTEGER NOT NULL DEFAULT 1,\n  discovered_at INTEGER NOT NULL,\n  updated_at    INTEGER NOT NULL,\n  UNIQUE (tenant_id, plugin_id, tool_name)\n);",
@@ -822,9 +822,9 @@
       "sha256": "fee573d53b325ec19087365a5493f43da09f68d04a3c7d554472e2f69b0ed1ad"
     },
     "secrets": {
-      "ddl": "CREATE TABLE secrets (\n  id            INTEGER PRIMARY KEY AUTOINCREMENT,\n  secret_id     TEXT NOT NULL UNIQUE,\n  tenant_id     TEXT NOT NULL,\n  name          TEXT NOT NULL,\n  ciphertext    TEXT NOT NULL,\n  version       INTEGER NOT NULL DEFAULT 1,\n  created_at    INTEGER NOT NULL,\n  rotated_at    INTEGER,\n  UNIQUE (tenant_id, name)\n);",
+      "ddl": "CREATE TABLE secrets (\n  id                  INTEGER PRIMARY KEY AUTOINCREMENT,\n  secret_id           TEXT NOT NULL UNIQUE,\n  tenant_id           TEXT NOT NULL,\n  name                TEXT NOT NULL,\n  ciphertext          TEXT NOT NULL,\n  version             INTEGER NOT NULL DEFAULT 1,\n  previous_ciphertext TEXT,\n  previous_version    INTEGER,\n  created_at          INTEGER NOT NULL,\n  rotated_at          INTEGER,\n  UNIQUE (tenant_id, name)\n);",
       "indexes": [],
-      "sha256": "0068e08a4305b8676c2d7a2f72e81f7cfc5acec7b56947dd9da1fd01e559cc78"
+      "sha256": "c3740bfbb27b0c54e9d65d169e9457aa1382f0c2541ccd12965b461432fb96fb"
     },
     "sessions": {
       "ddl": "CREATE TABLE sessions (\n  id            INTEGER PRIMARY KEY AUTOINCREMENT,\n  session_id    TEXT NOT NULL UNIQUE,\n  tenant_id     TEXT NOT NULL,\n  user_id       TEXT NOT NULL,\n  refresh_hash  TEXT NOT NULL,\n  user_agent    TEXT,\n  ip            TEXT,\n  expires_at    INTEGER NOT NULL,\n  revoked_at    INTEGER,\n  created_at    INTEGER NOT NULL\n);",
@@ -941,11 +941,11 @@
       "sha256": "a01bb17fdde6e53a565aff05c375d09a4ed8871d8740c764e74d4e687d3eb8fc"
     },
     "tool_calls": {
-      "ddl": "CREATE TABLE tool_calls (\n  id            INTEGER PRIMARY KEY AUTOINCREMENT,\n  tool_call_id  TEXT NOT NULL UNIQUE,\n  tenant_id     TEXT NOT NULL,\n  turn_id       TEXT NOT NULL,\n  run_id        TEXT,\n  tool_key      TEXT NOT NULL,\n  args_json     TEXT NOT NULL,\n  result_json   TEXT,\n  status        TEXT NOT NULL,               -- running|completed|failed|denied\n  risk          TEXT NOT NULL,\n  approval_id   TEXT,\n  started_at    INTEGER NOT NULL,\n  ended_at      INTEGER,\n  error_code    TEXT\n);",
+      "ddl": "CREATE TABLE tool_calls (\n  id            INTEGER PRIMARY KEY AUTOINCREMENT,\n  tool_call_id  TEXT NOT NULL UNIQUE,\n  tenant_id     TEXT NOT NULL,\n  turn_id       TEXT NOT NULL,\n  run_id        TEXT,\n  tool_key      TEXT NOT NULL,\n  args_json     TEXT NOT NULL,\n  result_json   TEXT,\n  status        TEXT NOT NULL,               -- running|completed|failed|denied\n  risk          TEXT NOT NULL,\n  approval_id   TEXT,\n  started_at    INTEGER NOT NULL,\n  ended_at      INTEGER,\n  error_code    TEXT,\n  executor_id   TEXT NOT NULL DEFAULT '',\n  heartbeat_at  INTEGER\n);",
       "indexes": [
         "idx_toolcall_turn"
       ],
-      "sha256": "a4fd3a123ea21e43625df53635e5f1fac04d7d4efa2ffb315ea59b8de28663a5"
+      "sha256": "75d443a0e1907146c8fa327aedd36062ceaafbf7a13f75b66052c04f8d2c38d7"
     },
     "tool_settings": {
       "ddl": "CREATE TABLE tool_settings (\n  id            INTEGER PRIMARY KEY AUTOINCREMENT,\n  tenant_id     TEXT NOT NULL,\n  agent_id      TEXT NOT NULL,\n  tool_key      TEXT NOT NULL REFERENCES tools(tool_key),\n  enabled       INTEGER NOT NULL DEFAULT 1,\n  config_json   TEXT,\n  updated_at    INTEGER NOT NULL,\n  UNIQUE (tenant_id, agent_id, tool_key)\n);",

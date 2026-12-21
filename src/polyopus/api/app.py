@@ -16,10 +16,13 @@ from polyopus.api.routers import (
     admin_audit,
     admin_backup,
     admin_data_jobs,
+    admin_memory_api,
     admin_model_services_api,
     admin_models_api,
     admin_overview_api,
+    admin_secrets,
     admin_security_api,
+    admin_source_actors,
     admin_storage_api,
     admin_users,
     agents_api,
@@ -81,6 +84,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     effective = settings or load_settings()
     validate_runtime_settings(effective)
+    from polyopus.domains.plugins import runtime as plugin_runtime
+    from polyopus.platform.security import secretbox
+    from polyopus.workers import async_tools
+
+    secretbox.configure_from_settings(effective)
+    async_tools.configure_limits(effective)
+    plugin_runtime.configure_sandbox_mode(effective.plugin_sandbox_mode)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -106,6 +116,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 recover_expired(
                     startup_conn, EventStore(startup_conn), owner="startup"
                 )
+                from polyopus.domains.knowledge import service as knowledge_service
+
+                knowledge_service.resume_pending_jobs(startup_conn)
+                knowledge_service.process_pending_jobs(startup_conn)
                 if effective.embedded_worker:
                     from polyopus.platform.db.worker_lease import is_active
 
@@ -175,6 +189,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             allow_headers=["*"],
         )
 
+    from polyopus.api.middleware.rate_limit import (
+        ApiRateLimitMiddleware,
+        MemorySlidingWindowStore,
+    )
+    from polyopus.api.middleware.security import SecurityMiddleware
+
+    rate_store = MemorySlidingWindowStore()
+    app.state.api_rate_limit_store = rate_store
+    # Middleware insertion order: later add_middleware wraps earlier ones, so
+    # trace (registered below) -> security headers/CSRF -> rate limit -> CORS.
+    app.add_middleware(
+        ApiRateLimitMiddleware, settings=effective, store=rate_store,
+    )
+    app.add_middleware(SecurityMiddleware, settings=effective)
+
     app.include_router(auth.router, prefix="/api/v1")
     app.include_router(agents_api.router, prefix="/api/v1")
     app.include_router(subagents_api.router, prefix="/api/v1")
@@ -205,12 +234,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(cron_api.router, prefix="/api/v1")
     app.include_router(me_api.router, prefix="/api/v1")
     app.include_router(admin_users.router, prefix="/api/v1")
+    app.include_router(admin_source_actors.router, prefix="/api/v1")
     app.include_router(admin_data_jobs.router, prefix="/api/v1")
+    app.include_router(admin_memory_api.router, prefix="/api/v1")
     app.include_router(admin_models_api.router, prefix="/api/v1")
     app.include_router(admin_model_services_api.router, prefix="/api/v1")
     app.include_router(admin_overview_api.router, prefix="/api/v1")
     app.include_router(admin_storage_api.router, prefix="/api/v1")
     app.include_router(admin_security_api.router, prefix="/api/v1")
+    app.include_router(admin_secrets.router, prefix="/api/v1")
     app.include_router(admin_app_api.router, prefix="/api/v1")
     app.include_router(admin_backup.router, prefix="/api/v1")
     app.include_router(roles_api.router, prefix="/api/v1")

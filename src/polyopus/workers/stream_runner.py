@@ -1,0 +1,225 @@
+"""Turn streaming and mode context helpers (P1-09 split from engine.py).
+
+Owns turn row/user content loading, ask/plan/system prompt composition and a
+single streamed model round with delta batching, cancellation and lease
+heartbeats. Re-exported by ``workers/engine.py`` for compatibility.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import sqlite3
+import time
+from typing import cast
+
+from polyopus.kernel.models import gateway as gateway_types
+from polyopus.platform.errors import AppError
+from polyopus.platform.events.store import EventStore
+from polyopus.platform.queue import lease
+from polyopus.workers.engine_common import (
+    _cancel_requested,
+    _Cancelled,
+    _traced_stream,
+)
+from polyopus.workers.turn_checkpoint import (
+    HEARTBEAT_INTERVAL_SECONDS,
+    LEASE_TTL_SECONDS,
+    _StreamState,
+)
+
+
+def _turn(conn: sqlite3.Connection, turn_id: str) -> sqlite3.Row:
+    row = conn.execute("SELECT * FROM turns WHERE turn_id = ?", (turn_id,)).fetchone()
+    if row is None:
+        raise AppError("TURN_NOT_FOUND", details={"turn_id": turn_id})
+    return cast(sqlite3.Row, row)
+
+
+def _user_content(conn: sqlite3.Connection, turn_id: str) -> str:
+    row = conn.execute(
+        "SELECT content FROM messages WHERE turn_id = ? AND role = 'user' "
+        "ORDER BY seq LIMIT 1",
+        (turn_id,),
+    ).fetchone()
+    return str(row[0]) if row else ""
+
+
+MODE_PROMPTS = {
+    "ask": (
+        "当前是 Ask 模式。不要执行任何工具，也不要修改工作区。"
+        "先用 1-3 个关键问题澄清需求；如果信息足够，直接给出简短确认清单。"
+        "需要提问时，在回答最后附一个 ```json 代码块，格式为 "
+        '{"questions":[{"id":"q1","question":"问题","options":["选项A","选项B"]}]}；'
+        "不要在该代码块外重复问题列表。等待用户回答后再进入执行。"
+    ),
+    "plan": (
+        "当前是 Plan 模式。不要执行任何工具，也不要修改工作区。"
+        "输出一份可执行计划：目标、步骤、涉及文件/工具、风险与验收标准。"
+        "明确等待用户确认计划后再执行。"
+    ),
+}
+
+
+def _mode_prompt(system_prompt: str, mode: str) -> str:
+    instruction = MODE_PROMPTS.get(mode)
+    return f"{system_prompt}\n\n{instruction}" if instruction else system_prompt
+
+
+async def _stream_round(
+    store: EventStore,
+    gateway: gateway_types.ModelGateway,
+    request: gateway_types.ModelRequest,
+    state: _StreamState,
+    *,
+    thread_id: str,
+    turn_id: str,
+    run_id: str,
+    tenant_id: str,
+    message_id: str,
+    conn: sqlite3.Connection | None = None,
+    owner: str | None = None,
+) -> list[gateway_types.ToolCallDelta]:
+    """Stream one model round into events; returns accumulated tool calls.
+
+    `conn` enables cooperative cancellation: a human stop flips the turn to
+    `cancel_requested` and the next delta check aborts the stream.
+    `owner` enables lease heartbeats during long model streams."""
+    calls: list[gateway_types.ToolCallDelta] = []
+    state.reasoning = ""  # reasoning belongs to this round's assistant message
+    seen = 0
+    last_heartbeat = time.monotonic()
+    last_flush = time.monotonic()
+    pending_text: list[str] = []
+
+    def flush_text() -> None:
+        if not pending_text:
+            return
+        text = "".join(pending_text)
+        pending_text.clear()
+        store.append(
+            thread_id,
+            "message.delta",
+            {"message_id": message_id, "index": state.index, "text": text},
+            tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
+        )
+        state.index += 1
+
+    queue: asyncio.Queue[tuple[str, object]] = asyncio.Queue(maxsize=64)
+
+    async def pump() -> None:
+        try:
+            async for delta in _traced_stream(
+                gateway, request, turn_id=turn_id, model=request.model,
+            ):
+                await queue.put(("delta", delta))
+        except asyncio.CancelledError:
+            raise
+        except BaseException as exc:  # noqa: BLE001 - relayed below
+            await queue.put(("error", exc))
+        else:
+            await queue.put(("done", None))
+
+    def heartbeat() -> None:
+        nonlocal last_heartbeat
+        if (
+            conn is not None and owner
+            and time.monotonic() - last_heartbeat >= HEARTBEAT_INTERVAL_SECONDS
+        ):
+            try:
+                lease.heartbeat(conn, run_id, owner, LEASE_TTL_SECONDS)
+            except sqlite3.Error:
+                pass
+            last_heartbeat = time.monotonic()
+
+    pump_task = asyncio.create_task(pump())
+    try:
+        while True:
+            if conn is not None and _cancel_requested(conn, turn_id):
+                raise _Cancelled
+            try:
+                kind, payload = await asyncio.wait_for(
+                    queue.get(), timeout=0.25,
+                )
+            except TimeoutError:
+                heartbeat()
+                continue
+            if kind == "done":
+                break
+            if kind == "error":
+                if isinstance(payload, BaseException):
+                    raise payload
+                raise RuntimeError("model stream failed")
+            delta = cast(gateway_types.ModelDelta, payload)
+            seen += 1
+            if seen % 16 == 0:
+                heartbeat()
+            if isinstance(delta, gateway_types.TextDelta):
+                if state.first_token_ms is None:
+                    state.first_token_ms = int(
+                        (time.monotonic() - state.started) * 1000,
+                    )
+                state.text += delta.text
+                pending_text.append(delta.text)
+                if len(pending_text) >= 4 or time.monotonic() - last_flush >= 0.08:
+                    flush_text()
+                    last_flush = time.monotonic()
+            elif isinstance(delta, gateway_types.ReasoningDelta):
+                # thinking models: stream it to the UI as a separate block, and
+                # keep it for the next model round (DeepSeek requires it back).
+                state.reasoning += delta.text
+                store.append(
+                    thread_id,
+                    "message.reasoning",
+                    {"message_id": message_id, "text": delta.text},
+                    tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
+                )
+            elif isinstance(delta, gateway_types.ToolCallDelta):
+                calls.append(delta)
+            elif isinstance(delta, gateway_types.UsageDelta):
+                state.input_tokens += delta.input_tokens
+                state.output_tokens += delta.output_tokens
+                state.cached_tokens += delta.cached_tokens
+    finally:
+        if not pump_task.done():
+            pump_task.cancel()
+        try:
+            await pump_task
+        except (asyncio.CancelledError, Exception):
+            pass
+    if pending_text:
+        # Short streams preserve at least two frames for incremental UI;
+        # long streams coalesce every 4 deltas / 80ms.
+        if state.index == 0 and len(pending_text) > 1:
+            for piece in pending_text:
+                store.append(
+                    thread_id,
+                    "message.delta",
+                    {"message_id": message_id, "index": state.index, "text": piece},
+                    tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
+                )
+                state.index += 1
+            pending_text.clear()
+        else:
+            flush_text()
+    return calls
+
+
+def _tool_messages_parts(
+    calls: list[gateway_types.ToolCallDelta], tool_round: int, reasoning: str = ""
+) -> gateway_types.ChatMessage:
+    return gateway_types.ChatMessage(
+        role="assistant",
+        content="",
+        reasoning_content=reasoning or None,
+        tool_calls=tuple(
+            gateway_types.ToolCallMessagePart(
+                id=c.id or f"tc_{tool_round}",
+                # Echo exactly the wire name the provider produced; MCP names
+                # are already sanitized and builtin names may use dots.
+                name=c.name,
+                arguments_json=c.arguments_json,
+            )
+            for c in calls
+        ),
+    )
+

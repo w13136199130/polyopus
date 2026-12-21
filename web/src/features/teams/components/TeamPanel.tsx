@@ -39,7 +39,7 @@ function TeamCard({
         <div className={styles.members}>
           {team.members.map((member) => (
             <span key={member.agentId} className={styles.member}>
-              {member.role === "lead" ? <i className={styles.lead}>协调者</i> : null}
+              {member.role === "lead" ? <i className={styles.lead}>负责人</i> : null}
               {member.name}
               <em className={styles.memberState}>
                 {member.status === "published" ? `v${member.version}` : "草稿"}
@@ -56,7 +56,7 @@ function TeamCard({
           title={team.memberCount === 0 ? "先给团队添加成员" : undefined}
           onClick={onRun}
         >
-          派工运行
+          并行派发
         </Button>
         <Button size="sm" variant="ghost" disabled={!canWrite} onClick={onStop}>
           停止
@@ -103,6 +103,11 @@ export function TeamPanel({ agents }: { agents: readonly AgentRow[] }) {
         </Button>
       </div>
 
+      <p className={styles.executionNote} data-testid="team-execution-note">
+        当前为并行派发：任务原样发送给所选成员，结束后确定性汇总结果；
+        尚未接入规划型协调者或成员间协商。
+      </p>
+
       {query.isLoading ? (
         <Loading label="载入团队…" />
       ) : query.isError ? (
@@ -110,7 +115,7 @@ export function TeamPanel({ agents }: { agents: readonly AgentRow[] }) {
       ) : items.length === 0 ? (
         <Empty
           title="还没有团队"
-          hint="创建一个团队并选入已发布专家，协调者会按成员拆分任务。"
+          hint="创建一个团队并选入已发布专家，运行时会并行派发同一任务并汇总结果。"
           action={canWrite ? { label: "新建团队", onClick: () => setCreateOpen(true) } : undefined}
         />
       ) : (
@@ -152,7 +157,7 @@ export function TeamPanel({ agents }: { agents: readonly AgentRow[] }) {
           if (!runTarget) return;
           const result = await runTeam.mutateAsync({ teamId: runTarget.teamId, task, memberIds });
           setRunTarget(null);
-          setNotice(`已派工 ${result.delegations.length} 名成员`);
+          setNotice(`已并行派发 ${result.delegations.length} 名成员（无规划型协调者）`);
           navigate(`/chat/${encodeURIComponent(result.roomThreadId)}`);
         }}
         onError={setError}
@@ -184,7 +189,7 @@ export function TeamPanel({ agents }: { agents: readonly AgentRow[] }) {
           </>
         }
       >
-        <p className={styles.stopNote}>正在执行的成员派工会收到停止请求；已产生的任务保留。</p>
+        <p className={styles.stopNote}>正在执行的成员并行派发会收到停止请求；已产生的任务保留。</p>
       </Dialog>
     </div>
   );
@@ -226,7 +231,7 @@ function CreateTeamDrawer({
       open={open}
       onOpenChange={(next) => { if (!next) reset(); onOpenChange(next); }}
       title="新建团队"
-      description="协调者负责拆分任务；成员需为已发布专家。"
+      description="成员需为已发布专家；运行时并行派发同一任务并确定性汇总，当前没有自动规划型协调者。"
       footer={
         <>
           <Button variant="ghost" onClick={() => onOpenChange(false)}>取消</Button>
@@ -271,7 +276,7 @@ function CreateTeamDrawer({
             onChange={(event) => setDescription(event.target.value)} />
         </label>
         <label className={styles.field}>
-          <span>协调者</span>
+          <span>负责人（仅展示，不参与自动派发）</span>
           <select data-testid="team-lead" value={leadId} onChange={(event) => setLeadId(event.target.value)}>
             <option value="">（暂不指定）</option>
             {agents.map((agent) => (
@@ -335,7 +340,7 @@ function RunTeamDrawer({
     <Drawer
       open={team !== null}
       onOpenChange={(open) => { if (!open) onClose(); }}
-      title="派工运行"
+      title="并行派发"
       description={team?.name}
       footer={
         <>
@@ -361,10 +366,14 @@ function RunTeamDrawer({
             task.trim(),
             selected.size ? [...selected] : workers.map((member) => member.agentId),
           ).catch((err: unknown) => {
-            onError(err instanceof Error ? err.message : "派工失败");
+            onError(err instanceof Error ? err.message : "并行派发失败");
           });
         }}
       >
+        <p className={styles.runNote} data-testid="team-parallel-note">
+          当前为并行派发：同一任务会原样发送给所选成员，结束后汇总各自结果；
+          没有协调者自动拆解或协商。
+        </p>
         <label className={styles.field}>
           <span>任务内容 *</span>
           <textarea

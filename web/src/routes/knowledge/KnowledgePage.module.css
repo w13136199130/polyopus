@@ -303,3 +303,37 @@
   .searchRow input { min-width: 100%; }
   .modeSelect { width: 100%; }
 }
+
+.localHashNote {
+  margin: 12px 0 0;
+  padding: 9px 11px;
+  border: 1px solid var(--amber-border);
+  border-radius: 8px;
+  background: var(--amber-soft);
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.retrievalGate {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-2, transparent);
+}
+
+.gateOk {
+  color: var(--green, #1f8f52);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.gateWarn {
+  color: var(--amber, #b26a00);
+  font-size: 12px;
+  font-weight: 600;
+}

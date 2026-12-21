@@ -57,6 +57,7 @@ function isEnabled(plugin: PluginRow): boolean {
 }
 
 function statusText(plugin: PluginRow): string {
+  if (plugin.revoked) return "已撤销";
   if (plugin.status === "failed") return "加载失败";
   if (!isEnabled(plugin)) return "已停用";
   return plugin.runtimeReady ? "已加载" : "已登记";
@@ -149,6 +150,12 @@ export function AdminPluginsTab({
   const [deleting, setDeleting] = useState<PluginRow | null>(null);
   const [marketSearch, setMarketSearch] = useState("");
   const [category, setCategory] = useState("全部");
+  const [zipPending, setZipPending] = useState<{
+    filename: string;
+    contentBase64: string;
+  } | null>(null);
+  const [zipSigner, setZipSigner] = useState("local");
+  const [zipSignature, setZipSignature] = useState("");
   const zipInputRef = useRef<HTMLInputElement | null>(null);
 
   const plugins = useMemo(
@@ -229,16 +236,9 @@ export function AdminPluginsTab({
         onError("读取 ZIP 文件失败");
         return;
       }
-      installZip.mutate(
-        { filename: file.name, contentBase64: encoded, overwrite },
-        {
-          onSuccess: (plugin) => {
-            onNotice(`已从 ZIP 安装插件「${plugin.name}」`);
-            setView("installed");
-          },
-          onError: (error) => onError(messageOf(error)),
-        },
-      );
+      setZipSigner("local");
+      setZipSignature("");
+      setZipPending({ filename: file.name, contentBase64: encoded });
     };
     reader.onerror = () => onError("读取 ZIP 文件失败");
     reader.readAsDataURL(file);
@@ -321,8 +321,10 @@ export function AdminPluginsTab({
                 <div>
                   <b>3. 从 ZIP 安装</b>
                   <p>
-                    ZIP 最大 8 MB、解压后不超过 30 MB。安装时会实际启动运行时并发现工具；
-                    发现失败不会保存插件。相对 cwd 会以解压后的插件目录为基准。
+                    ZIP 最大 8 MB、解压后不超过 30 MB。安装前会用 Ed25519 公钥校验
+                    manifest 签名（本地签名或 POLY_PLUGIN_TRUSTED_KEYS 配置的信任公钥），
+                    未签名或不受信任的插件会被拒绝。安装时会实际启动运行时并发现工具，
+                    相对 cwd 会以解压后的插件目录为基准。
                   </p>
                 </div>
               </div>
@@ -810,10 +812,20 @@ export function AdminPluginsTab({
                 </div>
                 <div>
                   <dt>签名</dt>
-                  <dd>
-                    {selectedPlugin.signed
-                      ? "本地签名（安装时由本机生成，非发布者签名）"
-                      : "未签名"}
+                  <dd data-testid="admin-plugin-trust">
+                    {selectedPlugin.signatureVerified
+                      ? `Ed25519 公钥验签通过 · 签名者：${selectedPlugin.signer || "local"}`
+                      : selectedPlugin.signed
+                        ? "签名无效或不受信任（已拒绝执行）"
+                        : "未签名（已拒绝执行）"}
+                  </dd>
+                </div>
+                <div>
+                  <dt>运行时隔离</dt>
+                  <dd data-testid="admin-plugin-sandbox">
+                    {selectedPlugin.revoked
+                      ? `已撤销：${selectedPlugin.revocationReason || "策略撤销"}`
+                      : `${selectedPlugin.isolationLevel || "process"} 隔离 · sandboxMode=${selectedPlugin.sandboxMode || "process"} · 进程隔离基线（环境变量白名单、包目录 cwd、超时/进程树终止、输出上限）；尚未启用 OS 级只读文件系统/独立用户（归 P3-04/D-09）`}
                   </dd>
                 </div>
                 <div>
@@ -865,6 +877,14 @@ export function AdminPluginsTab({
               <p className={styles.muted}>
                 network 对 HTTP 运行时强制校验；stdio 子进程尚未启用 OS 级网络/文件沙箱，请只安装可信插件。
               </p>
+              {selectedPlugin.networkAllowlist?.length ? (
+                <p className={styles.muted}>
+                  网络域名白名单：{selectedPlugin.networkAllowlist.join("、")}
+                </p>
+              ) : null}
+              {selectedPlugin.permissionSummary?.fsWorkspaceWrite ? (
+                <p className={styles.muted}>允许显式任务工作区读写。</p>
+              ) : null}
               {selectedPlugin.runtimeEnvVars?.length ? (
                 <p className={styles.muted}>
                   可读取应用环境变量：{selectedPlugin.runtimeEnvVars.join("、")}
@@ -882,6 +902,75 @@ export function AdminPluginsTab({
           </div>
         ) : null}
       </Drawer>
+
+      <Dialog
+        open={zipPending !== null}
+        onOpenChange={(open) => { if (!open) setZipPending(null); }}
+        title="从 ZIP 安装已签名插件"
+        description={zipPending ? zipPending.filename : undefined}
+        width={520}
+        footer={(
+          <>
+            <Button variant="secondary" onClick={() => setZipPending(null)}>
+              取消
+            </Button>
+            <Button
+              data-testid="admin-plugin-zip-confirm"
+              loading={installZip.isPending}
+              disabled={!zipSignature.trim()}
+              onClick={() => {
+                if (!zipPending) return;
+                installZip.mutate(
+                  {
+                    filename: zipPending.filename,
+                    contentBase64: zipPending.contentBase64,
+                    overwrite,
+                    signature: zipSignature.trim(),
+                    signer: zipSigner.trim() || "local",
+                  },
+                  {
+                    onSuccess: (plugin) => {
+                      setZipPending(null);
+                      onNotice(`已从 ZIP 安装插件「${plugin.name}」`);
+                      setView("installed");
+                    },
+                    onError: (error) => onError(messageOf(error)),
+                  },
+                );
+              }}
+            >
+              校验签名并安装
+            </Button>
+          </>
+        )}
+      >
+        <div className={styles.form}>
+          <label className={styles.field}>
+            <span>签名者（signer）</span>
+            <input
+              data-testid="admin-plugin-zip-signer"
+              value={zipSigner}
+              maxLength={64}
+              onChange={(event) => setZipSigner(event.target.value)}
+              placeholder="local 或已配置信任公钥的发布者名"
+            />
+          </label>
+          <label className={styles.field}>
+            <span>Ed25519 签名（base64）*</span>
+            <textarea
+              data-testid="admin-plugin-zip-signature"
+              rows={3}
+              value={zipSignature}
+              onChange={(event) => setZipSignature(event.target.value)}
+              placeholder="由发布者离线对 manifest 签名；未签名或签名不匹配将被拒绝"
+            />
+          </label>
+          <p className={styles.muted}>
+            本地签名由实例 secret 派生的 Ed25519 密钥生成；外部发布者需在
+            POLY_PLUGIN_TRUSTED_KEYS 中配置对应的公钥。
+          </p>
+        </div>
+      </Dialog>
 
       <Dialog
         open={deleting !== null}

@@ -8,7 +8,6 @@ import type {
   SecurityCommandRule,
   SecurityRule,
   SecuritySettingsPayload,
-  SecurityToolRow,
 } from "@/lib/api/wire";
 import {
   usePublishPolicy,
@@ -16,6 +15,7 @@ import {
   useSaveSecuritySettings,
   useSecuritySnapshot,
 } from "@/features/admin/api";
+import { TOOL_LABELS, toolDisplay } from "@/features/tools/meta";
 import { AdminAuditTab } from "./AdminAuditTab";
 import styles from "./AdminSecurity.module.css";
 
@@ -29,19 +29,6 @@ const SUB_TABS: ReadonlyArray<readonly [SubTab, string]> = [
   ["skill", "技能扫描"],
   ["audit", "审计日志"],
 ];
-
-const TOOL_LABELS: Record<string, string> = {
-  "fs.read": "读取文件",
-  "fs.write": "写入文件",
-  "fs.edit": "编辑文件",
-  "fs.list": "列出目录",
-  "fs.glob": "查找文件",
-  "fs.grep": "搜索内容",
-  "web.search": "联网搜索",
-  "time.now": "当前时间",
-  "demo.sleep": "演示等待",
-  subagent: "子智能体任务",
-};
 
 const RULE_ACTION_LABELS: Record<string, string> = {
   warn: "仅记录警告",
@@ -69,21 +56,6 @@ function Icon({ path, size = 16 }: { path: string; size?: number }) {
       <path d={path} />
     </svg>
   );
-}
-
-function toolDisplay(tool: SecurityToolRow): { label: string; id: string } {
-  const known = TOOL_LABELS[tool.toolKey];
-  if (known) return { label: known, id: tool.toolKey };
-  if (tool.toolKey.startsWith("plugin.")) {
-    const parts = tool.toolKey.split(".");
-    const plugin = parts[1] || "plugin";
-    const action = parts.slice(2).join(".") || "tool";
-    return { label: `插件工具 · ${plugin}`, id: action };
-  }
-  return {
-    label: tool.description || tool.toolKey,
-    id: tool.toolKey,
-  };
 }
 
 function ruleLabel(rule: SecurityRule): string {

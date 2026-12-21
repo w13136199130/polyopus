@@ -13,6 +13,7 @@ import { workspace } from "@/lib/api/endpoints";
 import type { WorkspaceDoc, WorkspaceEntry } from "@/lib/api/wire";
 import { MarkdownView } from "@/components/markdown/MarkdownView";
 import { FilePreview } from "@/features/chat/components/Dock";
+import { useWorkspaceDocs } from "@/features/workspace/api";
 import styles from "./WorkspacePage.module.css";
 
 const SOURCE_LABELS: Record<WorkspaceDoc["source"], string> = {
@@ -137,10 +138,7 @@ export function WorkspacePage({
     queryKey: ["workspace-page-tree", scope],
     queryFn: () => workspace.tree(scope),
   });
-  const docsQuery = useQuery({
-    queryKey: ["workspace-page-docs", scope],
-    queryFn: () => workspace.docs(scope),
-  });
+  const docsQuery = useWorkspaceDocs(scope);
   const [dirPath, setDirPath] = useState("");
   const [preview, setPreview] = useState<string | null>(null);
   const [doc, setDoc] = useState<WorkspaceDoc | null>(null);

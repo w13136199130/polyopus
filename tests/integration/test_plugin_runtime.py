@@ -16,6 +16,7 @@ from polyopus.config import Settings
 from polyopus.domains.agents import service as agents
 from polyopus.domains.plugins import runtime
 from polyopus.domains.plugins import service as plugins
+from polyopus.domains.plugins import trust as plugin_trust
 from polyopus.platform.db import migrator as m
 from polyopus.platform.db.seed import ensure_admin
 from polyopus.platform.errors import AppError
@@ -78,11 +79,14 @@ def world(tmp_path: Path) -> Iterator[World]:
         conn.close()
 
 
-def _install(world: World, manifest: dict | None = None) -> dict:
+def _install(
+    world: World, manifest: dict | None = None, *, overwrite: bool = False,
+) -> dict:
     manifest = manifest or _manifest()
     return plugins.install_plugin(
         world.conn, tenant_id=TENANT, manifest=manifest,
         signature=plugins.sign_manifest(manifest, SECRET), secret_key=SECRET,
+        overwrite=overwrite,
     )
 
 
@@ -159,6 +163,243 @@ def test_disabled_plugin_refuses_calls_and_disappears(world: World) -> None:
     ).get(key) is None
 
 
+def test_ed25519_public_key_trust_and_default_reject_unsigned(
+    world: World,
+) -> None:
+    # External publishers without a strong sandbox backend are tested on the
+    # manifest-only path here; executable third-party runtimes are rejected
+    # unless container/wasm is available (see LV1-06A sandbox tests).
+    manifest = _manifest(apiVersion="1.0")
+    with pytest.raises(AppError) as unsigned:
+        plugins.install_plugin(
+            world.conn, tenant_id=TENANT, manifest=manifest,
+            signature=None, secret_key=SECRET,
+        )
+    assert unsigned.value.code == "PLUGIN_SIGNATURE_INVALID"
+    assert unsigned.value.details["reason"] == "unsigned"
+
+    private_key, public_key = plugin_trust.generate_signing_keypair()
+    signed = plugin_trust.sign_manifest(
+        manifest, private_key, signer="publisher",
+    )
+    with pytest.raises(AppError) as untrusted:
+        plugins.install_plugin(
+            world.conn, tenant_id=TENANT, manifest=manifest,
+            signature=signed, secret_key=SECRET, signer="publisher",
+        )
+    assert untrusted.value.code == "PLUGIN_SIGNATURE_INVALID"
+    assert untrusted.value.details["reason"] == "untrusted_signer"
+
+    view = plugins.install_plugin(
+        world.conn, tenant_id=TENANT, manifest=manifest,
+        signature=signed, secret_key=SECRET, signer="publisher",
+        trusted_keys={"publisher": public_key},
+    )
+    assert view["signatureVerified"] is True
+    assert view["trustState"] == "verified"
+    assert view["signatureAlgorithm"] == "ed25519"
+    assert view["signer"] == "publisher"
+
+    tampered = _manifest(apiVersion="1.0", name="Tampered")
+    with pytest.raises(AppError) as rejected:
+        plugins.install_plugin(
+            world.conn, tenant_id=TENANT, manifest=tampered,
+            signature=signed, secret_key=SECRET, signer="publisher",
+            trusted_keys={"publisher": public_key}, overwrite=True,
+        )
+    assert rejected.value.code == "PLUGIN_SIGNATURE_INVALID"
+    assert rejected.value.details["reason"] == "bad_signature"
+
+
+def test_legacy_signature_fails_closed_and_reload_reverifies(
+    world: World,
+) -> None:
+    _install(world)
+    key = f"plugin.{PLUGIN_ID}.echo"
+    _enable_for_expert(world, key)
+    world.conn.execute(
+        "UPDATE plugins SET signature = ? WHERE plugin_id = ?",
+        ("a" * 64, PLUGIN_ID),
+    )
+    world.conn.commit()
+    view = next(
+        item for item in plugins.list_plugins(world.conn, tenant_id=TENANT)
+        if item["pluginId"] == PLUGIN_ID
+    )
+    assert view["trustState"] == "untrusted"
+    assert view["signatureVerified"] is False
+    with pytest.raises(AppError) as legacy:
+        runtime.call_tool(
+            world.conn, tenant_id=TENANT, plugin_id=PLUGIN_ID,
+            tool_name="echo", arguments={"text": "x"},
+        )
+    assert legacy.value.code == "PLUGIN_SIGNATURE_INVALID"
+    assert runtime.bindings(world.conn, tenant_id=TENANT) == []
+
+    # Re-install a valid plugin, then tamper the stored manifest and reload.
+    _install(world, overwrite=True)
+    world.conn.execute(
+        "UPDATE plugins SET manifest_json = json_set(manifest_json,"
+        " '$.name', 'Tampered') WHERE plugin_id = ?", (PLUGIN_ID,),
+    )
+    world.conn.commit()
+    plugins.reload_plugins(
+        world.conn, tenant_id=TENANT, secret_key=SECRET,
+    )
+    reloaded = next(
+        item for item in plugins.list_plugins(world.conn, tenant_id=TENANT)
+        if item["pluginId"] == PLUGIN_ID
+    )
+    assert reloaded["status"] == "failed"
+    assert reloaded["lastError"].startswith("signature_invalid:")
+    assert reloaded["signatureVerified"] is False
+    tool = world.conn.execute(
+        "SELECT enabled_global FROM tools WHERE tool_key = ?", (key,),
+    ).fetchone()
+    assert tool is not None and int(tool["enabled_global"]) == 0
+
+
+def test_runtime_path_env_and_timeout_limits(
+    world: World, tmp_path: Path,
+) -> None:
+    package = tmp_path / "plugin-package"
+    package.mkdir()
+    base = {
+        "transport": "stdio",
+        "command": sys.executable,
+        "args": ["-m", "polyopus.domains.plugins.example_mcp"],
+        "timeoutSeconds": 15,
+    }
+    escaped = _manifest(
+        packagePath=str(package),
+        runtime={**base, "cwd": ".."},
+    )
+    with pytest.raises(AppError) as cwd_escape:
+        runtime.server_of(PLUGIN_ID, escaped)
+    assert cwd_escape.value.code == "PLUGIN_RUNTIME_UNAVAILABLE"
+    assert cwd_escape.value.details["reason"] == "unsafe_runtime_cwd"
+
+    resolved = runtime.server_of(
+        PLUGIN_ID, _manifest(
+            packagePath=str(package), runtime={**base, "cwd": "."},
+        ),
+    )
+    assert resolved.cwd == str(package.resolve())
+    assert resolved.sandbox is True
+
+    dangerous = _manifest(
+        runtime={**base, "env": {"LD_PRELOAD": "/tmp/evil.so"}},
+    )
+    with pytest.raises(AppError) as env_denied:
+        runtime.server_of(PLUGIN_ID, dangerous)
+    assert env_denied.value.code == "PLUGIN_RUNTIME_UNAVAILABLE"
+    assert env_denied.value.details["reason"] == "dangerous_env_name"
+
+    bad_timeout = _manifest(runtime={**base, "timeoutSeconds": float("nan")})
+    with pytest.raises(AppError) as timeout_denied:
+        runtime.server_of(PLUGIN_ID, bad_timeout)
+    assert timeout_denied.value.code == "PLUGIN_RUNTIME_UNAVAILABLE"
+    assert timeout_denied.value.details["reason"] == "invalid_timeout"
+
+    with pytest.raises(AppError) as invalid_install:
+        plugins.install_plugin(
+            world.conn, tenant_id=TENANT,
+            manifest=_manifest(
+                runtime={**base, "timeoutSeconds": 999},
+            ),
+            signature=plugins.sign_manifest(
+                _manifest(runtime={**base, "timeoutSeconds": 999}), SECRET,
+            ),
+            secret_key=SECRET,
+        )
+    assert invalid_install.value.code == "PLUGIN_INVALID_ARCHIVE"
+    assert invalid_install.value.details["reason"] == "out_of_range"
+
+
+_SLOW_SERVER = """import json
+import os
+import sys
+import time
+
+def emit(request_id, result):
+    sys.stdout.write(json.dumps({
+        "jsonrpc": "2.0", "id": request_id, "result": result,
+    }) + "\\n")
+    sys.stdout.flush()
+
+for line in sys.stdin:
+    try:
+        msg = json.loads(line)
+    except ValueError:
+        continue
+    method = msg.get("method")
+    rid = msg.get("id")
+    if method == "initialize":
+        emit(rid, {
+            "protocolVersion": "2024-11-05",
+            "capabilities": {"tools": {}},
+            "serverInfo": {"name": "slow", "version": "1.0.0"},
+        })
+    elif method == "tools/list":
+        emit(rid, {"tools": [{
+            "name": "env",
+            "description": "return home or sleep",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"mode": {"type": "string"}},
+            },
+        }]})
+    elif method == "tools/call":
+        args = (msg.get("params") or {}).get("arguments") or {}
+        if args.get("mode") == "sleep":
+            time.sleep(5)
+        emit(rid, {"content": [{
+            "type": "text", "text": str(os.environ.get("HOME", "")),
+        }]})
+    elif rid is not None:
+        emit(rid, {"content": []})
+"""
+
+
+def test_plugin_sandbox_home_and_timeout(
+    world: World, tmp_path: Path,
+) -> None:
+    package = tmp_path / "slow-pkg"
+    package.mkdir()
+    (package / "server.py").write_text(_SLOW_SERVER, encoding="utf-8")
+    manifest = _manifest(
+        id="example.slow",
+        name="Slow",
+        packagePath=str(package),
+        runtime={
+            "transport": "stdio",
+            "command": sys.executable,
+            "args": ["server.py"],
+            "cwd": ".",
+            "timeoutSeconds": 1,
+        },
+        tools=["env"],
+    )
+    installed = plugins.install_plugin(
+        world.conn, tenant_id=TENANT, manifest=manifest,
+        signature=plugins.sign_manifest(manifest, SECRET),
+        secret_key=SECRET,
+    )
+    assert installed["status"] == "ready"
+    home = runtime.call_tool(
+        world.conn, tenant_id=TENANT, plugin_id="example.slow",
+        tool_name="env", arguments={},
+    )
+    assert "poly-plugin-" in home["content"][0]["text"]
+    with pytest.raises(AppError) as timed_out:
+        runtime.call_tool(
+            world.conn, tenant_id=TENANT, plugin_id="example.slow",
+            tool_name="env", arguments={"mode": "sleep"},
+        )
+    assert timed_out.value.code == "PLUGIN_CALL_FAILED"
+    assert "timeout" in str(timed_out.value.details.get("message", "")).lower()
+
+
 def test_bad_signature_and_broken_runtime_are_rejected(world: World) -> None:
     manifest = _manifest()
     with pytest.raises(AppError) as signed:
@@ -231,6 +472,7 @@ def test_runtime_env_is_allowlisted_and_permissions_are_enforced() -> None:
         "timeoutSeconds": 15,
     }
     manifest = _manifest(
+        permissions=["tools:call", "env:PUBLIC_FLAG"],
         runtime={**base_runtime, "envVars": ["PUBLIC_FLAG"]},
     )
     server = runtime.server_of(
@@ -239,6 +481,7 @@ def test_runtime_env_is_allowlisted_and_permissions_are_enforced() -> None:
     )
     assert server.env["PUBLIC_FLAG"] == "on"
     assert "STORED_SECRET" not in server.env
+    assert server.sandbox is True
 
     # Without an explicit envVars allowlist no tenant variable is injected.
     plain = runtime.server_of(

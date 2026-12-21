@@ -3,33 +3,80 @@
 A channel owns a hidden backing source (`kind=channel_feishu`), so inbound
 messages reuse the Gate, dedupe, ticket and subscription machinery instead of
 creating a parallel task path.
+
+P1-09 split: command/card handling lives in ``commands.py`` and Feishu event
+ingress in ``events.py``. Their names are re-exported here so existing
+callers and tests keep using ``channels.service`` as the facade.
 """
 
 from __future__ import annotations
 
-import base64
-import hashlib
-import hmac
 import json
-import re
 import secrets
 import sqlite3
-from collections.abc import Callable
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 import httpx  # noqa: F401 - re-exported for tests patching channels.httpx
-from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
-from polyopus.domains import runtime as domain_runtime
 from polyopus.domains.audit import service as audit
-from polyopus.domains.channels import cards as cardkit
-from polyopus.domains.channels import routing as channel_routing
-from polyopus.domains.channels.outbound import (
-    _approval_parts,
-    _db_file,
-    _origin_inbound,
-    _ticket_url,
+from polyopus.domains.channels.adapters import (
+    adapter_capabilities as adapter_capabilities,
+)
+from polyopus.domains.channels.adapters import (
+    get_adapter,
+    supported_kinds,
+)
+from polyopus.domains.channels.commands import (
+    _approval_state as _approval_state,
+)
+from polyopus.domains.channels.commands import (
+    _approver_check as _approver_check,
+)
+from polyopus.domains.channels.commands import (
+    _handle_card_action as _handle_card_action,
+)
+from polyopus.domains.channels.commands import (
+    _handle_command as _handle_command,
+)
+from polyopus.domains.channels.commands import (
+    _handle_retry_action as _handle_retry_action,
+)
+from polyopus.domains.channels.commands import (
+    _handle_stop_action as _handle_stop_action,
+)
+from polyopus.domains.channels.commands import (
+    _latest_ticket_for_chat as _latest_ticket_for_chat,
+)
+from polyopus.domains.channels.commands import (
+    _parse_command as _parse_command,
+)
+from polyopus.domains.channels.commands import (
+    _resume_after_card as _resume_after_card,
+)
+from polyopus.domains.channels.commands import (
+    _ticket_creator as _ticket_creator,
+)
+from polyopus.domains.channels.events import (
+    EVENT_MAX_AGE_SECONDS as EVENT_MAX_AGE_SECONDS,
+)
+from polyopus.domains.channels.events import (
+    _clean_text as _clean_text,
+)
+from polyopus.domains.channels.events import (
+    _decrypt_event as _decrypt_event,
+)
+from polyopus.domains.channels.events import (
+    _event_token as _event_token,
+)
+from polyopus.domains.channels.events import (
+    _source_of as _source_of,
+)
+from polyopus.domains.channels.events import (
+    _stale_event as _stale_event,
+)
+from polyopus.domains.channels.events import (
+    handle_event as handle_event,
 )
 from polyopus.domains.channels.outbound import (
     enqueue_approval_request as enqueue_approval_request,
@@ -50,34 +97,35 @@ from polyopus.domains.channels.transport import (
     _channel,
     _config,
     _decrypt,
-    _deliver,
     _emit_channel_event,
     _encrypt,
     _fail_outbound,
     _normalize_approvers,
     _now,
-    _record_message,
-    _tenant_token,
-    _update_card,
     _view,
 )
-from polyopus.domains.intake import service as intake
+from polyopus.domains.channels.transport import (
+    _deliver as _deliver,
+)
+from polyopus.domains.channels.transport import (
+    _tenant_token as _tenant_token,
+)
+from polyopus.domains.channels.transport import (
+    _update_card as _update_card,
+)
 from polyopus.platform.errors import AppError
-from polyopus.platform.events.store import EventStore
 from polyopus.platform.telemetry import log as tlog
 
 logger = tlog.get_logger("polyopus.channels")
 
 TENANT = "default"
-SUPPORTED_KINDS = ("feishu",)
+SUPPORTED_KINDS = supported_kinds()
 SOURCE_KIND = "channel_feishu"
 # Outbound delivery: bounded retries with backoff (CHAN-003). Dead-lettered
 # rows stay `failed` with error_code so operators can see what was lost.
 MAX_DELIVERY_ATTEMPTS = 3
 RETRY_BASE_SECONDS = 30
 RETRY_MAX_SECONDS = 300
-# Feishu event callbacks older than this are rejected (replay window).
-EVENT_MAX_AGE_SECONDS = 600
 
 
 
@@ -131,7 +179,9 @@ def list_channels(
     offset: int = 0,
 ) -> list[dict[str, Any]]:
     rows = conn.execute(
-        "SELECT * FROM channels WHERE tenant_id = ?"
+        "SELECT channel_id, kind, display_name, status, config_json,"
+        " credential_ref, last_error, created_by, visibility, created_at,"
+        " updated_at FROM channels WHERE tenant_id = ?"
         " ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?",
         (tenant_id, max(1, min(limit, 500)), max(0, offset)),
     ).fetchall()
@@ -157,7 +207,10 @@ def list_agent_channels(
     """Channels plus whether each one routes to this expert."""
     rows = conn.execute(
         """
-        SELECT c.*, ac.agent_id AS bound_agent_id,
+        SELECT c.channel_id, c.kind, c.display_name, c.status, c.config_json,
+               c.credential_ref, c.last_error, c.created_by, c.visibility,
+               c.created_at, c.updated_at,
+               ac.agent_id AS bound_agent_id,
                COALESCE(a.name, '') AS bound_agent_name
         FROM channels c
         LEFT JOIN agent_channels ac
@@ -261,40 +314,30 @@ def create_channel(
     approvers: list[str] | None = None,
     by: str = "system",
 ) -> dict[str, Any]:
-    if kind not in SUPPORTED_KINDS:
-        raise AppError(
-            "VALIDATION_FAILED",
-            details={"field": "kind", "reason": "unsupported channel"},
-        )
+    adapter = get_adapter(kind)
     name = display_name.strip()
-    if not name or not app_id.strip() or not app_secret.strip():
+    if not name:
         raise AppError(
             "VALIDATION_FAILED",
-            details={"field": "appId/appSecret", "reason": "required"},
+            details={"field": "displayName", "reason": "required"},
         )
-    verification_clean = (verification_token or "").strip()
-    if not verification_clean:
-        from polyopus.config import is_dev_env, load_settings
-
-        if not is_dev_env(load_settings().env):
-            raise AppError(
-                "VALIDATION_FAILED",
-                details={"field": "verificationToken", "reason": "required"},
-            )
+    adapter.validate_create(
+        app_id=app_id, app_secret=app_secret,
+        verification_token=verification_token or "",
+    )
     channel_id = "ch_" + secrets.token_hex(8)
     source_id = "src_" + secrets.token_hex(8)
     now = _now()
-    credentials = {
-        "app_secret": app_secret.strip(),
-        "verification_token": (verification_token or "").strip(),
-        "encrypt_key": (encrypt_key or "").strip(),
-    }
-    source_name = f"飞书 · {name}"
-    config = {
-        "app_id": app_id.strip(),
-        "source_id": source_id,
-        "approvers": _normalize_approvers(approvers),
-    }
+    credentials = adapter.build_credentials(
+        app_secret=app_secret.strip(),
+        verification_token=(verification_token or "").strip(),
+        encrypt_key=(encrypt_key or "").strip(),
+    )
+    source_name = adapter.source_name(name)
+    config = adapter.build_config(
+        app_id=app_id.strip(), source_id=source_id,
+        approvers=_normalize_approvers(approvers),
+    )
     try:
         conn.execute(
             "INSERT INTO channels"
@@ -312,7 +355,7 @@ def create_channel(
             "  created_by, created_at, updated_at)"
             " VALUES (?, ?, ?, ?, ?, 'active', ?, ?, ?)",
             (
-                tenant_id, source_id, SOURCE_KIND, source_name,
+                tenant_id, source_id, adapter.source_kind, source_name,
                 json.dumps({
                     "allow_actors": [],
                     "explicit_patterns": [],
@@ -351,6 +394,7 @@ def update_channel(
     by: str = "system",
 ) -> dict[str, Any]:
     row = _channel(conn, tenant_id, channel_id)
+    adapter = get_adapter(str(row["kind"]))
     cfg = _config(row)
     if approvers is not None:
         cfg["approvers"] = _normalize_approvers(approvers)
@@ -367,7 +411,7 @@ def update_channel(
         if source_id:
             conn.execute(
                 "UPDATE sources SET name = ?, updated_at = ? WHERE source_id = ?",
-                (f"飞书 · {name}", _now(), source_id),
+                (adapter.source_name(name), _now(), source_id),
             )
     if config:
         cfg.update(config)
@@ -439,12 +483,8 @@ def probe(
     conn: sqlite3.Connection, *, tenant_id: str, channel_id: str,
 ) -> dict[str, Any]:
     row = _channel(conn, tenant_id, channel_id)
-    try:
-        token = _tenant_token(row)
-        ok = bool(token)
-        error = None if ok else "empty tenant_access_token"
-    except AppError as exc:
-        ok, error = False, str(exc)
+    delivery = get_adapter(str(row["kind"])).probe(row)
+    ok, error = delivery.ok, delivery.error
     status = "active" if ok else "error"
     conn.execute(
         "UPDATE channels SET status = ?, last_error = ?, updated_at = ?"
@@ -530,6 +570,11 @@ def deliver_queued(conn: sqlite3.Connection, *, limit: int = 10) -> int:
             )
             continue
         try:
+            adapter = get_adapter(str(channel["kind"]))
+        except AppError as exc:
+            _fail_outbound(conn, queued, str(exc))
+            continue
+        try:
             payload = json.loads(str(queued["payload_json"] or "{}"))
         except ValueError:
             payload = {}
@@ -540,7 +585,10 @@ def deliver_queued(conn: sqlite3.Connection, *, limit: int = 10) -> int:
         target = str(payload.get("update_message_id") or "")
         if target and card is not None:
             try:
-                ok, error = _update_card(channel, message_id=target, card=card)
+                updated = adapter.update_card(
+                    channel, message_id=target, card=card,
+                )
+                ok, error = updated.ok, updated.error
             except Exception as exc:  # noqa: BLE001 - token/transport failures
                 ok, error = False, str(exc)
             if ok:
@@ -583,9 +631,10 @@ def deliver_queued(conn: sqlite3.Connection, *, limit: int = 10) -> int:
             _fail_outbound(conn, queued, "missing chat_id/text")
             continue
         try:
-            ok, message_id, error = _deliver(
+            sent = adapter.send(
                 channel, chat_id=chat_id, text=text, card=card,
             )
+            ok, message_id, error = sent.ok, sent.message_id, sent.error
         except Exception as exc:  # noqa: BLE001 - token/transport failures
             ok, message_id, error = False, "", str(exc)
         if ok:
@@ -627,760 +676,9 @@ def deliver_queued(conn: sqlite3.Connection, *, limit: int = 10) -> int:
 
 
 
-def _source_of(
-    conn: sqlite3.Connection, tenant_id: str, row: sqlite3.Row,
-) -> sqlite3.Row:
-    source_id = str(_config(row).get("source_id") or "")
-    source = conn.execute(
-        "SELECT * FROM sources WHERE tenant_id = ? AND source_id = ?",
-        (tenant_id, source_id),
-    ).fetchone()
-    if source is None:
-        raise AppError("CHANNEL_NOT_CONFIGURED", details={"reason": "source"})
-    return cast(sqlite3.Row, source)
-
-
-def _event_token(body: dict[str, Any]) -> str:
-    return str(
-        body.get("token")
-        or (body.get("header") or {}).get("token")
-        or ""
-    )
-
-
-def _decrypt_event(body: dict[str, Any], encrypt_key: str) -> dict[str, Any]:
-    """Feishu encrypt-key callback: AES-256-CBC, SHA256(key) as key."""
-    raw = str(body.get("encrypt") or "")
-    try:
-        blob = base64.b64decode(raw.encode("ascii"))
-        if len(blob) <= 16 or len(blob) % 16 != 0:
-            raise ValueError("bad ciphertext")
-        key = hashlib.sha256(encrypt_key.encode()).digest()
-        iv, data = blob[:16], blob[16:]
-        decryptor = Cipher(algorithms.AES(key), modes.CBC(iv)).decryptor()
-        padded = decryptor.update(data) + decryptor.finalize()
-        pad = padded[-1]
-        if not 1 <= pad <= 16 or padded[-pad:] != bytes([pad]) * pad:
-            raise ValueError("bad padding")
-        value = json.loads(padded[:-pad].decode("utf-8"))
-    except (ValueError, UnicodeDecodeError) as exc:
-        raise AppError("UNAUTHORIZED", details={"reason": "encrypt"}) from exc
-    if not isinstance(value, dict):
-        raise AppError("UNAUTHORIZED", details={"reason": "encrypt"})
-    return value
 
 
 def _workspace() -> Path:
     from polyopus.config import load_settings
 
     return load_settings().workspace_dir
-
-
-def _clean_text(text: str) -> str:
-    """Strip Feishu mention placeholders (`@_user_1`) before building titles."""
-    return re.sub(r"\s+", " ", re.sub(r"@_user_\d+", " ", text)).strip()
-
-
-def _parse_command(text: str) -> tuple[str, str | None] | None:
-    cleaned = re.sub(r"^(?:@\S+\s+)+", "", text.strip())
-    parts = cleaned.split()
-    if not parts:
-        return None
-    decision = {
-        "/approve": "approved",
-        "/reject": "denied",
-        "/批准": "approved",
-        "/拒绝": "denied",
-    }.get(parts[0].lower())
-    if decision is None:
-        return None
-    return decision, parts[1] if len(parts) > 1 else None
-
-
-def _latest_ticket_for_chat(
-    conn: sqlite3.Connection, *, tenant_id: str, channel_id: str, chat_id: str,
-) -> sqlite3.Row | None:
-    return cast(sqlite3.Row | None, conn.execute(
-        """
-        SELECT ticket_id, thread_id FROM channel_messages
-        WHERE tenant_id = ? AND channel_id = ? AND direction = 'inbound'
-          AND ticket_id IS NOT NULL
-          AND json_extract(payload_json, '$.event.message.chat_id') = ?
-        ORDER BY id DESC LIMIT 1
-        """,
-        (tenant_id, channel_id, chat_id),
-    ).fetchone())
-
-
-def _ticket_creator(conn: sqlite3.Connection, ticket_id: str) -> str | None:
-    """Open id of the sender whose message opened the ticket."""
-    row = conn.execute(
-        "SELECT actor_id FROM channel_messages"
-        " WHERE direction = 'inbound' AND ticket_id = ?"
-        " ORDER BY id ASC LIMIT 1",
-        (ticket_id,),
-    ).fetchone()
-    value = str(row["actor_id"] or "") if row is not None else ""
-    return value or None
-
-
-def _approver_check(
-    conn: sqlite3.Connection, row: sqlite3.Row, ticket_id: str, actor: str,
-) -> tuple[bool, str | None]:
-    configured = _config(row).get("approvers")
-    approvers = set(_normalize_approvers(
-        configured if isinstance(configured, list) else None
-    ))
-    creator = _ticket_creator(conn, ticket_id)
-    allowed = actor not in ("", "unknown") and (
-        actor in approvers or actor == creator
-    )
-    return allowed, creator
-
-
-def _handle_command(
-    conn: sqlite3.Connection,
-    store: EventStore,
-    row: sqlite3.Row,
-    *,
-    tenant_id: str,
-    channel_id: str,
-    chat_id: str,
-    actor: str,
-    text: str,
-    body: dict[str, Any],
-    external_id: str,
-) -> dict[str, Any]:
-    parsed = _parse_command(text)
-    assert parsed is not None
-    decision, target = parsed
-    inserted = _record_message(
-        conn, tenant_id=tenant_id, channel_id=channel_id,
-        direction="inbound", external_id=external_id,
-        thread_id=None, ticket_id=None, actor_id=actor, actor_kind="user",
-        payload=body, status="command",
-    )
-    if not inserted:
-        return {"duplicate": True, "externalId": external_id}
-
-    found = _latest_ticket_for_chat(
-        conn, tenant_id=tenant_id, channel_id=channel_id, chat_id=chat_id,
-    )
-    if found is None:
-        enqueue_text(
-            conn, tenant_id=tenant_id, channel_id=channel_id, chat_id=chat_id,
-            text="当前没有待处理审批。",
-        )
-        return {"ignored": "no_ticket"}
-
-    ticket_id = str(found["ticket_id"])
-    thread_id = str(found["thread_id"] or "")
-    allowed, creator = _approver_check(conn, row, ticket_id, actor)
-    if not allowed:
-        audit.record(
-            conn, tenant_id=tenant_id, action="channel.approval_denied",
-            result="denied", actor_id=actor, resource_type="ticket",
-            resource_id=ticket_id,
-            detail={"channelId": channel_id, "creator": creator},
-        )
-        enqueue_text(
-            conn, tenant_id=tenant_id, channel_id=channel_id, chat_id=chat_id,
-            text="你没有审批权限：只有任务创建人或通道审批人可以处理该审批。",
-            ticket_id=ticket_id, thread_id=thread_id or None,
-        )
-        return {"denied": "not_approver", "ticketId": ticket_id}
-    pending = conn.execute(
-        "SELECT attention_id, source_id, turn_id FROM attentions"
-        " WHERE tenant_id = ? AND ticket_id = ? AND status = 'pending'"
-        " AND source_type = 'approval' ORDER BY id DESC",
-        (tenant_id, ticket_id),
-    ).fetchall()
-    attention = None
-    if target:
-        attention = next(
-            (item for item in pending if str(item["attention_id"]) == target), None,
-        )
-    elif pending:
-        attention = pending[0]
-    if attention is None:
-        enqueue_text(
-            conn, tenant_id=tenant_id, channel_id=channel_id, chat_id=chat_id,
-            text=f"没有匹配的待处理审批{f'：{target}' if target else '。'}",
-            ticket_id=ticket_id, thread_id=thread_id or None,
-        )
-        return {"ignored": "no_attention", "ticketId": ticket_id}
-
-    from polyopus.domains.attention import service as attention_svc
-    from polyopus.domains.tickets import service as tickets
-
-    effective_decision = decision
-    try:
-        effective_decision = attention_svc.resolve(
-            conn, store, tenant_id=tenant_id, thread_id=thread_id,
-            approval_id=str(attention["source_id"]), decision=decision,
-            by=actor,
-        )
-        status = domain_runtime.resume_after_approval(
-            conn, store, str(attention["turn_id"]), owner="channel",
-            decision=effective_decision,
-            config=domain_runtime.engine_config(_workspace()),
-        )
-        expired = effective_decision == "denied" and decision == "approved"
-        if expired:
-            ack = "审批已过期，已按拒绝处理。"
-        elif effective_decision.startswith("approved") and status == "waiting_approval":
-            ack = "已批准，还有一个审批待处理。"
-        elif effective_decision.startswith("approved"):
-            ack = "已批准，任务继续。"
-        else:
-            ack = "已拒绝，任务结束。"
-        enqueue_text(
-            conn, tenant_id=tenant_id, channel_id=channel_id, chat_id=chat_id,
-            text=ack, ticket_id=ticket_id, thread_id=thread_id or None,
-        )
-        if status != "waiting_approval":
-            tickets.finish_after_attention(
-                conn, store, ticket_id, decision=effective_decision,
-                expired=expired,
-            )
-    except Exception as exc:  # noqa: BLE001 - reply with a readable failure
-        enqueue_text(
-            conn, tenant_id=tenant_id, channel_id=channel_id, chat_id=chat_id,
-            text=f"审批处理失败：{exc}", ticket_id=ticket_id,
-            thread_id=thread_id or None,
-        )
-    return {
-        "ticketId": ticket_id,
-        "attentionId": attention["attention_id"],
-        "decision": effective_decision,
-    }
-
-
-def _resume_after_card(
-    db_path: str | None, tenant_id: str, turn_id: str,
-    decision: str, ticket_id: str, *, expired: bool = False,
-) -> None:
-    """Continue the paused turn after a card decision (runs post-response)."""
-    from polyopus.config import load_settings
-    from polyopus.domains.tickets import service as tickets
-    from polyopus.platform.db.migrator import connect
-
-    conn = None
-    try:
-        target = Path(db_path) if db_path else load_settings().resolved_db_path()
-        conn = connect(target)
-        store = EventStore(conn)
-        status = domain_runtime.resume_after_approval(
-            conn, store, turn_id, owner="channel-card", decision=decision,
-            config=domain_runtime.engine_config(_workspace()),
-        )
-        if status != "waiting_approval":
-            tickets.finish_after_attention(
-                conn, store, ticket_id, decision=decision, expired=expired,
-            )
-    except Exception as exc:  # noqa: BLE001 - card ack already returned
-        tlog.log(
-            logger, 40, "channel.card_resume_failed",
-            tenant_id=tenant_id, ticket_id=ticket_id, error=str(exc),
-        )
-    finally:
-        if conn is not None:
-            conn.close()
-
-
-def _approval_state(
-    conn: sqlite3.Connection, tenant_id: str, approval_id: str,
-) -> str:
-    """Terminal card state for an approval row: approved/denied/expired/closed."""
-    row = conn.execute(
-        "SELECT status FROM approvals WHERE tenant_id = ? AND approval_id = ?",
-        (tenant_id, approval_id),
-    ).fetchone()
-    if row is None:
-        return "closed"
-    state = str(row["status"])
-    if state in ("approved", "approved_session"):
-        return state
-    if state == "denied":
-        return "denied"
-    return "expired" if state == "expired" else "closed"
-
-
-def _handle_retry_action(
-    conn: sqlite3.Connection,
-    store: EventStore,
-    row: sqlite3.Row,
-    *,
-    tenant_id: str,
-    channel_id: str,
-    event: dict[str, Any],
-    value: dict[str, Any],
-) -> dict[str, Any]:
-    """Re-queue a blocked/failed ticket from its result card."""
-    operator = str(((event.get("operator") or {}).get("open_id")) or "unknown")
-    ticket_id = str(value.get("ticketId") or "")
-    if not ticket_id:
-        return {"toast": {"type": "error", "content": "无法识别的任务操作"}}
-    ticket = conn.execute(
-        "SELECT title, state FROM tickets WHERE tenant_id = ? AND ticket_id = ?",
-        (tenant_id, ticket_id),
-    ).fetchone()
-    if ticket is None:
-        return {"toast": {"type": "error", "content": "任务不存在或已删除"}}
-    ticket_title = str(ticket["title"] or "")
-    if str(ticket["state"]) != "open":
-        return {"toast": {"type": "info", "content": "任务已结束。"}}
-
-    allowed, creator = _approver_check(conn, row, ticket_id, operator)
-    if not allowed:
-        audit.record(
-            conn, tenant_id=tenant_id, action="channel.retry_denied",
-            result="denied", actor_id=operator, resource_type="ticket",
-            resource_id=ticket_id,
-            detail={"channelId": channel_id, "creator": creator, "via": "card"},
-        )
-        return {"toast": {"type": "error", "content": "你没有权限重新运行该任务"}}
-
-    from polyopus.domains.attention import service as attention
-    from polyopus.domains.tickets import service as tickets
-
-    try:
-        thread_id = tickets.thread_of_ticket(conn, ticket_id)
-        # reassign refuses while an attention is pending: the blocker that
-        # produced this card must be closed first.
-        attention.dismiss_for_ticket(
-            conn, store, tenant_id=tenant_id, thread_id=thread_id,
-            ticket_id=ticket_id, by=operator,
-        )
-        tickets.reassign(conn, store, ticket_id, by=operator, tenant_id=tenant_id)
-    except Exception as exc:  # noqa: BLE001 - report a readable toast
-        tlog.log(
-            logger, 30, "channel.retry_failed",
-            ticket_id=ticket_id, error=str(exc),
-        )
-        return {"toast": {"type": "error", "content": "重新运行失败，请到任务页处理"}}
-
-    return {
-        "toast": {"type": "success", "content": "已重新排队，任务将继续执行。"},
-        "card": {
-            "type": "raw",
-            "data": cardkit.result_card(
-                state="queued",
-                summary="已按你的操作重新排队。",
-                ticket_title=ticket_title,
-                ticket_url=_ticket_url(ticket_id),
-            ),
-        },
-    }
-
-
-def _handle_stop_action(
-    conn: sqlite3.Connection,
-    store: EventStore,
-    row: sqlite3.Row,
-    *,
-    tenant_id: str,
-    channel_id: str,
-    event: dict[str, Any],
-    value: dict[str, Any],
-) -> dict[str, Any]:
-    """Stop a blocked/failed ticket from its result card (confirm on client)."""
-    operator = str(((event.get("operator") or {}).get("open_id")) or "unknown")
-    ticket_id = str(value.get("ticketId") or "")
-    if not ticket_id:
-        return {"toast": {"type": "error", "content": "无法识别的任务操作"}}
-    ticket = conn.execute(
-        "SELECT title, state FROM tickets WHERE tenant_id = ? AND ticket_id = ?",
-        (tenant_id, ticket_id),
-    ).fetchone()
-    if ticket is None:
-        return {"toast": {"type": "error", "content": "任务不存在或已删除"}}
-    ticket_title = str(ticket["title"] or "")
-    if str(ticket["state"]) != "open":
-        return {"toast": {"type": "info", "content": "任务已结束。"}}
-
-    allowed, creator = _approver_check(conn, row, ticket_id, operator)
-    if not allowed:
-        audit.record(
-            conn, tenant_id=tenant_id, action="channel.stop_denied",
-            result="denied", actor_id=operator, resource_type="ticket",
-            resource_id=ticket_id,
-            detail={"channelId": channel_id, "creator": creator, "via": "card"},
-        )
-        return {"toast": {"type": "error", "content": "你没有权限停止该任务"}}
-
-    from polyopus.domains.tickets import service as tickets
-
-    try:
-        tickets.stop(conn, store, ticket_id, by=operator, tenant_id=tenant_id)
-    except Exception as exc:  # noqa: BLE001 - report a readable toast
-        tlog.log(
-            logger, 30, "channel.stop_failed",
-            ticket_id=ticket_id, error=str(exc),
-        )
-        return {"toast": {"type": "error", "content": "停止任务失败"}}
-
-    return {
-        "toast": {"type": "success", "content": "任务已停止。"},
-        "card": {
-            "type": "raw",
-            "data": cardkit.result_card(
-                state="cancelled",
-                summary="已按你的操作停止任务。",
-                ticket_title=ticket_title,
-                ticket_url=_ticket_url(ticket_id),
-            ),
-        },
-    }
-
-
-def _handle_card_action(
-    conn: sqlite3.Connection,
-    store: EventStore,
-    row: sqlite3.Row,
-    *,
-    tenant_id: str,
-    channel_id: str,
-    event: dict[str, Any],
-    schedule: Callable[..., None] | None,
-) -> dict[str, Any]:
-    """Approve/deny from an interactive card button."""
-    operator = str(((event.get("operator") or {}).get("open_id")) or "unknown")
-    raw_value = (event.get("action") or {}).get("value")
-    value = raw_value if isinstance(raw_value, dict) else {}
-    action = str(value.get("action") or "")
-    if action == "stop":
-        return _handle_stop_action(
-            conn, store, row,
-            tenant_id=tenant_id, channel_id=channel_id, event=event, value=value,
-        )
-    if action == "retry":
-        return _handle_retry_action(
-            conn, store, row,
-            tenant_id=tenant_id, channel_id=channel_id, event=event, value=value,
-        )
-    decision = str(value.get("decision") or "")
-    attention_id = str(value.get("attentionId") or "")
-    if decision not in ("approved", "approved_session", "denied") or not attention_id:
-        return {"toast": {"type": "error", "content": "无法识别的审批操作"}}
-
-    attention = conn.execute(
-        "SELECT attention_id, ticket_id, turn_id, source_id, status, payload_json"
-        " FROM attentions WHERE tenant_id = ? AND attention_id = ?"
-        " AND source_type = 'approval' ORDER BY id DESC LIMIT 1",
-        (tenant_id, attention_id),
-    ).fetchone()
-    if attention is None:
-        return {"toast": {"type": "error", "content": "无法识别的审批操作"}}
-
-    ticket_id = str(attention["ticket_id"] or "")
-    title_row = conn.execute(
-        "SELECT title FROM tickets WHERE ticket_id = ?", (ticket_id,),
-    ).fetchone()
-    ticket_title = str(title_row[0] if title_row is not None else "")
-    try:
-        payload_value = json.loads(str(attention["payload_json"] or "{}"))
-    except ValueError:
-        payload_value = {}
-    label, tool_key, preview = _approval_parts(
-        payload_value if isinstance(payload_value, dict) else {}
-    )
-
-    def response(state: str, toast_type: str, content: str) -> dict[str, Any]:
-        return {
-            "toast": {"type": toast_type, "content": content},
-            # card.action.trigger must reply with {"type": "raw", "data": card},
-            # otherwise Feishu reports 200673 and the card is never refreshed.
-            "card": {
-                "type": "raw",
-                "data": cardkit.closed_card(
-                    ticket_title=ticket_title, state=state,
-                    tool_label=label, tool_key=tool_key, args_preview=preview,
-                ),
-            },
-        }
-
-    attention_status = str(attention["status"])
-    if attention_status != "pending":
-        ticket = conn.execute(
-            "SELECT state FROM tickets WHERE ticket_id = ?", (ticket_id,),
-        ).fetchone()
-        ended = ticket is not None and str(ticket["state"]) == "ended"
-        if attention_status == "dismissed" and ended:
-            # A human stop closed the ticket and dismissed the approval; the
-            # card still shows buttons only when the click was late.
-            return {
-                "toast": {"type": "info", "content": "任务已停止。"},
-                "card": {
-                    "type": "raw",
-                    "data": cardkit.result_card(
-                        state="cancelled",
-                        summary="任务已停止。",
-                        ticket_title=ticket_title,
-                        ticket_url=_ticket_url(ticket_id),
-                    ),
-                },
-            }
-        state = (
-            "expired" if attention_status == "expired"
-            else _approval_state(conn, tenant_id, str(attention["source_id"]))
-        )
-        if state == "expired":
-            return response("expired", "warning", "该审批已过期，已按拒绝处理。")
-        if ended:
-            # The result card may already own this message; never downgrade it
-            # back to a decision card, the toast is enough.
-            return {"toast": {"type": "info", "content": "该审批已处理。"}}
-        return response(state, "info", "该审批已处理。")
-
-    inbound = _origin_inbound(conn, ticket_id) if ticket_id else None
-    thread_id = str(inbound["thread_id"] or "") if inbound is not None else ""
-    allowed, creator = _approver_check(conn, row, ticket_id, operator)
-    if not allowed:
-        audit.record(
-            conn, tenant_id=tenant_id, action="channel.approval_denied",
-            result="denied", actor_id=operator, resource_type="ticket",
-            resource_id=ticket_id,
-            detail={"channelId": channel_id, "creator": creator, "via": "card"},
-        )
-        return {"toast": {"type": "error", "content": "你没有审批权限"}}
-
-    from polyopus.domains.attention import service as attention_svc
-
-    try:
-        effective = attention_svc.resolve(
-            conn, store, tenant_id=tenant_id, thread_id=thread_id,
-            approval_id=str(attention["source_id"]), decision=decision,
-            by=operator,
-        )
-    except AppError as exc:
-        if exc.normalized_code() == "ATTENTION_ALREADY_RESOLVED":
-            return response(
-                _approval_state(conn, tenant_id, str(attention["source_id"])),
-                "info", "该审批已处理。",
-            )
-        tlog.log(
-            logger, 30, "channel.card_resolve_failed",
-            attention_id=attention_id, error=str(exc),
-        )
-        return {"toast": {"type": "error", "content": "审批处理失败"}}
-    except Exception as exc:  # noqa: BLE001 - report a readable toast
-        tlog.log(
-            logger, 30, "channel.card_resolve_failed",
-            attention_id=attention_id, error=str(exc),
-        )
-        return {"toast": {"type": "error", "content": "审批处理失败"}}
-
-    # A pending approval past its deadline resolves to `denied` even when the
-    # button said approve; resume and report must follow the actual decision.
-    expired = effective == "denied" and decision != "denied"
-    db_path = _db_file(conn)
-    if schedule is None:
-        _resume_after_card(
-            db_path, tenant_id, str(attention["turn_id"]), effective, ticket_id,
-            expired=expired,
-        )
-    else:
-        schedule(
-            _resume_after_card,
-            db_path, tenant_id, str(attention["turn_id"]), effective, ticket_id,
-            expired=expired,
-        )
-    if expired:
-        return response("expired", "warning", "审批已过期，已按拒绝处理。")
-    if effective == "approved_session":
-        return response(
-            "approved_session", "success", "已允许，本会话内不再询问该工具。",
-        )
-    if effective.startswith("approved"):
-        return response("approved", "success", "已批准，任务继续。")
-    return response("denied", "success", "已拒绝，任务结束。")
-
-
-def _stale_event(header: dict[str, Any], *, now: int | None = None) -> bool:
-    """True when Feishu's create_time is outside the replay window.
-
-    Feishu puts millisecond timestamps on every v2 event; a request that old
-    is either a replay or a retry from a long-dead connection. Events without
-    a parseable create_time are accepted (older payload shapes / tests).
-    """
-    raw = header.get("create_time")
-    try:
-        created_ms = int(str(raw))
-    except (TypeError, ValueError):
-        return False
-    if created_ms <= 0:
-        return False
-    ts = created_ms // 1000
-    return ts < (now if now is not None else _now()) - EVENT_MAX_AGE_SECONDS
-
-
-def handle_event(
-    conn: sqlite3.Connection,
-    store: EventStore,
-    *,
-    tenant_id: str,
-    channel_id: str,
-    body: dict[str, Any],
-    schedule: Callable[..., None] | None = None,
-) -> dict[str, Any]:
-    """Feishu event subscription entrypoint (challenge + message receive)."""
-    row = _channel(conn, tenant_id, channel_id)
-    if str(row["status"]) != "active":
-        raise AppError("CHANNEL_DISABLED")
-    tlog.log(
-        logger, 20, "channel.event_in",
-        channel_id=channel_id,
-        keys=",".join(sorted(body.keys()))[:120],
-        encrypted="encrypt" in body,
-    )
-    creds = _decrypt(str(row["credential_ref"] or ""))
-    encrypt_key = str(creds.get("encrypt_key") or "")
-    if "encrypt" in body:
-        if not encrypt_key:
-            tlog.log(logger, 30, "channel.decrypt_failed",
-                     channel_id=channel_id, reason="no_key")
-            raise AppError("UNAUTHORIZED", details={"reason": "encrypt"})
-        try:
-            body = _decrypt_event(body, encrypt_key)
-        except AppError:
-            tlog.log(logger, 30, "channel.decrypt_failed",
-                     channel_id=channel_id, reason="bad_ciphertext")
-            raise
-    expected = str(creds.get("verification_token") or "")
-    token = _event_token(body)
-    if expected:
-        if not hmac.compare_digest(token, expected):
-            tlog.log(logger, 30, "channel.token_mismatch",
-                     channel_id=channel_id, has_token=bool(token))
-            raise AppError("UNAUTHORIZED")
-    else:
-        from polyopus.config import is_dev_env, load_settings
-
-        if not is_dev_env(load_settings().env):
-            tlog.log(logger, 30, "channel.token_missing",
-                     channel_id=channel_id)
-            raise AppError("UNAUTHORIZED", details={"reason": "token_required"})
-    if body.get("type") == "url_verification":
-        tlog.log(logger, 20, "channel.challenge_ok", channel_id=channel_id)
-        return {"challenge": str(body.get("challenge") or "")}
-
-    header = body.get("header") or {}
-    event_type = str(header.get("event_type") or body.get("type") or "")
-    if event_type == "card.action.trigger" and _stale_event(header):
-        # Only state-mutating clicks need the freshness window: inbound
-        # messages are idempotent by message_id and a retry after downtime
-        # must not be dropped.
-        tlog.log(
-            logger, 30, "channel.stale_event",
-            channel_id=channel_id,
-            event_type=event_type,
-            create_time=str(header.get("create_time") or ""),
-        )
-        raise AppError("UNAUTHORIZED", details={"reason": "stale_event"})
-    if event_type == "card.action.trigger":
-        return _handle_card_action(
-            conn, store, row,
-            tenant_id=tenant_id, channel_id=channel_id,
-            event=body.get("event") or {}, schedule=schedule,
-        )
-    if event_type != "im.message.receive_v1":
-        return {"ignored": "unsupported_event", "eventType": event_type}
-    event = body.get("event") or {}
-    message = event.get("message") or {}
-    if str(message.get("message_type") or "") != "text":
-        return {"ignored": "unsupported_message"}
-    chat_id = str(message.get("chat_id") or "")
-    external_id = str(message.get("message_id") or "")
-    actor = str(
-        ((event.get("sender") or {}).get("sender_id") or {}).get("open_id")
-        or "unknown"
-    )
-    try:
-        content = json.loads(str(message.get("content") or "{}"))
-    except ValueError:
-        content = {}
-    text = _clean_text(str(content.get("text") or ""))
-    if not text or not chat_id or not external_id:
-        return {"ignored": "empty_message"}
-    chat_type = str(message.get("chat_type") or "p2p")
-    mentions = message.get("mentions") or []
-    if chat_type != "p2p" and not mentions:
-        _record_message(
-            conn, tenant_id=tenant_id, channel_id=channel_id,
-            direction="inbound", external_id=external_id,
-            thread_id=None, ticket_id=None, actor_id=actor, actor_kind="user",
-            payload=body, status="ignored", error_code="no_mention",
-        )
-        return {"ignored": "no_mention"}
-
-    if _parse_command(text) is not None:
-        return _handle_command(
-            conn, store, row,
-            tenant_id=tenant_id, channel_id=channel_id, chat_id=chat_id,
-            actor=actor, text=text, body=body, external_id=external_id,
-        )
-
-    inserted = _record_message(
-        conn, tenant_id=tenant_id, channel_id=channel_id,
-        direction="inbound", external_id=external_id,
-        thread_id=None, ticket_id=None, actor_id=actor, actor_kind="user",
-        payload=body, status="received",
-    )
-    if not inserted:
-        return {"duplicate": True, "externalId": external_id}
-
-    mention_values: list[str] = []
-    for item in mentions:
-        if not isinstance(item, dict):
-            continue
-        name = str(item.get("name") or "").strip()
-        if name:
-            mention_values.append(name)
-        identity = item.get("id") if isinstance(item.get("id"), dict) else {}
-        for key in ("open_id", "user_id", "union_id"):
-            value = str((identity or {}).get(key) or "").strip()
-            if value:
-                mention_values.append(value)
-    route = channel_routing.resolve(
-        conn, tenant_id=tenant_id, channel_id=channel_id,
-        thread_key=chat_id, text=text, actor=actor,
-        mentions=tuple(mention_values),
-    )
-
-    source = _source_of(conn, tenant_id, row)
-    trigger_body = {
-        "kind": "feishu.message",
-        "external_id": external_id,
-        "thread_key": chat_id,
-        "actor": {"id": actor, "kind": "user"},
-        "text": text,
-        "raw": body,
-        "routing": route.to_dict(),
-    }
-    trigger_id, _key, duplicate = intake.receive(
-        conn, store, source, trigger_body, headers_actor=actor,
-    )
-    if duplicate:
-        return {"duplicate": True, "triggerId": trigger_id}
-    ticket_id = intake.process(conn, store, source, trigger_id)
-    thread_id = None
-    if ticket_id:
-        from polyopus.domains.tickets import service as tickets
-
-        try:
-            thread_id = tickets.thread_of_ticket(conn, ticket_id)
-        except AppError:
-            thread_id = None
-        conn.execute(
-            "UPDATE channel_messages SET ticket_id = ?, thread_id = ?"
-            " WHERE tenant_id = ? AND channel_id = ? AND external_id = ?",
-            (ticket_id, thread_id, tenant_id, channel_id, external_id),
-        )
-        conn.commit()
-    return {
-        "triggerId": trigger_id,
-        "ticketId": ticket_id,
-        "threadId": thread_id,
-        "duplicate": False,
-    }

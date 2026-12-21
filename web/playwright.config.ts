@@ -44,6 +44,7 @@ export default defineConfig({
         POLY_MODEL_BASE_URL: "",
         POLY_MODEL_API_KEY: "",
         POLY_MODEL_NAME: "",
+        POLY_ALLOW_FAKE_MODEL: "1",
         POLY_SKILL_MARKET_MODE: "hub",
         POLY_SKILL_MARKET_ORIGIN: "http://127.0.0.1:8902",
         POLY_SKILL_HUB_TIMEOUT_SECONDS: "5",

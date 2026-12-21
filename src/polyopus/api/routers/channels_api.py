@@ -110,6 +110,7 @@ def list_channels(
             limit=limit, offset=offset,
         ),
         "supported": list(service.SUPPORTED_KINDS),
+        "adapters": service.adapter_capabilities(),
     }
 
 

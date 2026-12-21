@@ -50,8 +50,18 @@ def test_snapshot_and_env_var_crud(env: tuple[TestClient, Path]) -> None:
     body = snapshot.json()
     assert body["envVars"] == []
     assert body["observability"]["enabled"] is False
+    assert body["observability"]["effective"] is False
+    assert body["observability"]["traceExport"] is False
+    assert body["observability"]["reason"] == "langfuse_trace_export_not_integrated"
     assert body["captcha"]["provider"] == "default"
+    assert body["captcha"]["effective"] is False
+    assert body["captcha"]["reason"] == "captcha_not_integrated"
     assert body["passkeys"]["loginEnabled"] is False
+    assert body["passkeys"]["effective"] is False
+    assert body["passkeys"]["reason"] == "webauthn_not_integrated"
+    assert body["update"]["mode"] == "not_integrated"
+    assert body["update"]["latestVersion"] == ""
+    assert body["update"]["checked"] is False
     assert body["config"]["readOnly"] is False
     assert body["config"]["raw"]["bind_host"] == "127.0.0.1"
     assert body["config"]["deployment"]["env"] == "dev"
@@ -146,6 +156,8 @@ def test_observability_captcha_passkeys_https_and_update(
     captcha = client.put("/api/v1/admin/app/captcha", json={"provider": "turnstile"})
     assert captcha.status_code == 200, captcha.text
     assert captcha.json()["captcha"]["provider"] == "turnstile"
+    assert captcha.json()["captcha"]["effective"] is False
+    assert "不会生效" in captcha.json()["captcha"]["note"]
 
     bad_passkey = client.put("/api/v1/admin/app/passkeys", json={
         "loginEnabled": True, "rpId": "", "origins": [],
@@ -157,6 +169,8 @@ def test_observability_captcha_passkeys_https_and_update(
     })
     assert passkeys.status_code == 200, passkeys.text
     assert passkeys.json()["passkeys"]["origins"] == ["https://example.com"]
+    assert passkeys.json()["passkeys"]["effective"] is False
+    assert "不会生效" in passkeys.json()["passkeys"]["note"]
 
     https = client.post("/api/v1/admin/app/https/check", json={
         "domain": "example.com", "staging": False,
@@ -164,11 +178,39 @@ def test_observability_captcha_passkeys_https_and_update(
     assert https.status_code == 200, https.text
     assert len(https.json()["steps"]) == 6
     assert "Let's Encrypt" in https.json()["message"]
+    assert https.json()["mode"] == "local_configuration_check"
+    assert https.json()["acmeIntegrated"] is False
+    assert https.json()["certificateIssued"] is False
+    assert https.json()["stagingRequested"] is False
 
     update = client.get("/api/v1/admin/app/update")
     assert update.status_code == 200, update.text
     assert update.json()["currentVersion"]
+    assert update.json()["latestVersion"] == ""
     assert update.json()["updateAvailable"] is False
+    assert update.json()["mode"] == "not_integrated"
+    assert update.json()["checked"] is False
+    assert "未接入" in update.json()["note"]
+
+
+def test_security_posture_reflects_real_state(
+    env: tuple[TestClient, Path],
+) -> None:
+    client, _db = env
+    before = client.get("/api/v1/admin/security")
+    assert before.status_code == 200, before.text
+    posture = before.json()["posture"]
+    assert isinstance(posture["workspaceJail"], bool)
+    assert posture["pluginSignature"] == "no_plugins"
+    assert posture["mfa"] == "totp_available"
+    assert posture["mfaTotalUsers"] >= 1
+    assert posture["mfaEnrolledUsers"] == 0
+
+    installed = client.post("/api/v1/plugins/market/unit-convert/install")
+    assert installed.status_code == 200, installed.text
+    after = client.get("/api/v1/admin/security").json()["posture"]
+    assert after["pluginSignature"] == "verified"
+    client.delete("/api/v1/plugins/unit-convert")
 
 
 def test_app_config_save_validate_and_overlay(

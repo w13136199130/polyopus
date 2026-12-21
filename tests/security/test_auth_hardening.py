@@ -157,6 +157,7 @@ def test_production_refuses_default_secret_key(tmp_path: Path) -> None:
         env="prod",
         db_path=tmp_path / "prod.db",
         secret_key=DEFAULT_INSECURE_SECRET,
+        allow_fake_model=False,
         embedded_worker=False,
     )
     with pytest.raises(RuntimeError, match="POLY_SECRET_KEY"):
@@ -165,6 +166,7 @@ def test_production_refuses_default_secret_key(tmp_path: Path) -> None:
         env="prod",
         db_path=tmp_path / "prod.db",
         secret_key="a-long-random-production-secret",
+        allow_fake_model=False,
         embedded_worker=False,
     )
     app = create_app(secure)

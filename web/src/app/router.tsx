@@ -4,6 +4,7 @@ import { PageLoading } from "@/components/ui";
 import { AppShell } from "@/layouts/AppShell";
 import { LoginPage } from "@/routes/auth/LoginPage";
 import { ComingSoonPage } from "@/routes/ComingSoonPage";
+import { CAPABILITIES } from "@/lib/capabilities.gen";
 import { NotFoundPage } from "@/routes/NotFoundPage";
 import { ChatPage } from "@/routes/chat/ChatPage";
 import { RouteError } from "./route-error";
@@ -73,6 +74,29 @@ function load(node: ReactNode): ReactNode {
   );
 }
 
+/** ComingSoon pages are generated from contracts/capabilities.json. */
+const plannedPageRoutes: RouteObject[] = CAPABILITIES.flatMap((capability) => {
+  if (
+    capability.kind !== "page" ||
+    capability.status !== "planned" ||
+    !capability.route
+  ) {
+    return [];
+  }
+  return [
+    {
+      path: capability.route.replace(/^\//, ""),
+      element: (
+        <ComingSoonPage
+          title={capability.title}
+          milestone={capability.milestone}
+          note={capability.note}
+        />
+      ),
+    },
+  ];
+});
+
 /**
  * Four-group / 21-entry navigation (docs/04 §2.2, docs/52 §2). Pages whose
  * backend domain has not shipped yet are explicit ComingSoon placeholders, so
@@ -107,11 +131,8 @@ export const appRoutes: RouteObject[] = [
       { path: "sources", element: <RequirePermission permission="source:read">{load(<SourcesPage />)}</RequirePermission> },
       { path: "skills", element: <RequirePermission permission="agent:read">{load(<SkillsPage />)}</RequirePermission> },
       { path: "personalization", element: <RequirePermission permission="settings:read">{load(<PersonalizationPage />)}</RequirePermission> },
-      { path: "bridge", element: <ComingSoonPage title="云端协同" milestone="v1.1" note="跨实例共享专家与会话需要控制器和端到端鉴权，随 v1.1 提供。" /> },
-      { path: "remote", element: <ComingSoonPage title="远程桌面" milestone="v1.1" note="服务器/手机远程控制需要配对与串流通道，随 v1.1 提供。" /> },
-      { path: "acp", element: <ComingSoonPage title="智能体协作" milestone="v1.1" note="外部 ACP Runner 的注册、权限与委派随 v1.1 提供。" /> },
+      ...plannedPageRoutes,
       { path: "extensions", element: <RequirePermission permission="admin:write">{load(<ExtensionsPage />)}</RequirePermission> },
-      { path: "workbench", element: <ComingSoonPage title="工作台" milestone="v1.1" /> },
       { path: "settings", element: <RequirePermission permission="settings:read">{load(<SettingsPage />)}</RequirePermission> },
       { path: "notifications", element: load(<NotificationsPage />) },
       { path: "admin", element: <RequirePermission anyOf={["user:read", "admin:write", "audit:read"]}>{load(<AdminPage />)}</RequirePermission> },

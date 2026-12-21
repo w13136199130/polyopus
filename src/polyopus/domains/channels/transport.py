@@ -41,13 +41,14 @@ def _secret_key() -> str:
 
 def _encrypt(credentials: dict[str, Any]) -> str:
     return secretbox.encrypt(
-        json.dumps(credentials, ensure_ascii=False), _secret_key()
+        json.dumps(credentials, ensure_ascii=False), _secret_key(),
+        purpose="channel",
     )
 
 
 def _decrypt(token: str) -> dict[str, Any]:
     try:
-        value = json.loads(secretbox.decrypt(token, _secret_key()))
+        value = json.loads(secretbox.decrypt(token, _secret_key(), purpose="channel"))
     except (ValueError, TypeError):
         return {}
     return value if isinstance(value, dict) else {}

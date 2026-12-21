@@ -205,7 +205,7 @@ test("chat: composer KB/approval/attachment/@// menus work and persist", async (
   await page.getByTestId("workspace-search").fill("笔记.txt");
   await expect(dock.getByRole("button", { name: "笔记.txt" }).first()).toBeVisible();
   await dock.getByRole("button", { name: "笔记.txt" }).first().click();
-  await expect(page.getByText("附件里的内容")).toBeVisible();
+  await expect(dock.getByText("附件里的内容")).toBeVisible();
   await expect(page.getByRole("link", { name: "下载" })).toBeVisible();
   await page.getByRole("button", { name: "关闭预览" }).click();
   await page.getByRole("button", { name: "关闭 Dock" }).click();

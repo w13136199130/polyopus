@@ -75,7 +75,8 @@ def list_env_vars(
     conn: sqlite3.Connection, *, tenant_id: str, secret_key: str,
 ) -> list[dict[str, Any]]:
     rows = conn.execute(
-        "SELECT * FROM app_env_vars WHERE tenant_id = ? ORDER BY name COLLATE NOCASE",
+        "SELECT name, value_enc, is_secret, created_at, updated_at"
+        " FROM app_env_vars WHERE tenant_id = ? ORDER BY name COLLATE NOCASE LIMIT 500",
         (tenant_id,),
     ).fetchall()
     out: list[dict[str, Any]] = []
@@ -84,7 +85,7 @@ def list_env_vars(
         value = ""
         if not secret:
             try:
-                value = secretbox.decrypt(str(row["value_enc"]), secret_key)
+                value = secretbox.decrypt(str(row["value_enc"]), secret_key, purpose="settings")
             except Exception:  # noqa: BLE001 - rotated key shows as unreadable
                 value = ""
         out.append({
@@ -134,7 +135,7 @@ def save_env_var(
         " ON CONFLICT(tenant_id, name) DO UPDATE SET"
         " value_enc = excluded.value_enc, is_secret = excluded.is_secret,"
         " updated_at = excluded.updated_at",
-        (tenant_id, clean_name, secretbox.encrypt(value, secret_key),
+        (tenant_id, clean_name, secretbox.encrypt(value, secret_key, purpose="settings"),
          int(secret), now, now),
     )
     conn.commit()
@@ -167,9 +168,19 @@ def reveal_env_var(
     if row is None:
         raise AppError("NOT_FOUND", details={"name": name})
     try:
-        return secretbox.decrypt(str(row[0]), secret_key)
+        plain, migrated = secretbox.decrypt_migrate(
+            str(row[0]), secret_key, purpose="settings",
+        )
     except Exception as exc:  # noqa: BLE001
         raise AppError("VALIDATION_FAILED", details={"reason": "decrypt_failed"}) from exc
+    if migrated is not None:
+        conn.execute(
+            "UPDATE app_env_vars SET value_enc = ?, updated_at = ?"
+            " WHERE tenant_id = ? AND name = ?",
+            (migrated, _now(), tenant_id, name),
+        )
+        conn.commit()
+    return plain
 
 
 def runtime_env(conn: sqlite3.Connection, tenant_id: str, secret_key: str) -> dict[str, str]:
@@ -181,9 +192,20 @@ def runtime_env(conn: sqlite3.Connection, tenant_id: str, secret_key: str) -> di
     env: dict[str, str] = {}
     for row in rows:
         try:
-            env[str(row["name"])] = secretbox.decrypt(str(row["value_enc"]), secret_key)
+            plain, migrated = secretbox.decrypt_migrate(
+                str(row["value_enc"]), secret_key, purpose="settings",
+            )
         except Exception:  # noqa: BLE001 - one corrupted value must not break tools
             continue
+        env[str(row["name"])] = plain
+        if migrated is not None:
+            conn.execute(
+                "UPDATE app_env_vars SET value_enc = ?, updated_at = ?"
+                " WHERE tenant_id = ? AND name = ?",
+                (migrated, _now(), tenant_id, str(row["name"])),
+            )
+    if env:
+        conn.commit()
     return env
 
 
@@ -212,15 +234,34 @@ def snapshot(
             "baseUrl": str(obs_raw.get("baseUrl") or ""),
             "publicKey": str(obs_raw.get("publicKey") or ""),
             "hasSecretKey": bool(obs_raw.get("secretKeyEnc")),
+            "effective": False,
+            "traceExport": False,
+            "connectionTestAvailable": True,
+            "reason": "langfuse_trace_export_not_integrated",
+            "note": (
+                "仅保存 Langfuse 连接配置并支持连接测试；当前不会实际导出对话 trace，"
+                "启用后不会生效。"
+            ),
         },
         "captcha": {
             "provider": provider,
+            "effective": False,
+            "reason": "captcha_not_integrated",
+            "note": (
+                "仅保存提供商配置；登录页验证码与厂商校验尚未接入，当前不会生效。"
+            ),
         },
         "passkeys": {
             "loginEnabled": bool(passkey_raw.get("loginEnabled", False)),
             "rpId": str(passkey_raw.get("rpId") or ""),
             "rpName": str(passkey_raw.get("rpName") or "PolyOpus"),
             "origins": [str(item) for item in origins if str(item).strip()],
+            "effective": False,
+            "reason": "webauthn_not_integrated",
+            "note": (
+                "仅保存 WebAuthn Relying Party 配置；实例级通行密钥注册/登录尚未接入，"
+                "当前不会生效。"
+            ),
         },
     }
 
@@ -259,7 +300,7 @@ def save_observability(
     encrypted = "" if clear_secret else str(previous.get("secretKeyEnc") or "")
     candidate_secret = (secret_key_value or "").strip()
     if candidate_secret:
-        encrypted = secretbox.encrypt(candidate_secret, secret_key)
+        encrypted = secretbox.encrypt(candidate_secret, secret_key, purpose="settings")
     if enabled:
         if not clean_url or not clean_public or not encrypted:
             raise AppError(
@@ -293,7 +334,7 @@ def reveal_observability_key(
     if not token:
         return ""
     try:
-        return secretbox.decrypt(token, secret_key)
+        return secretbox.decrypt(token, secret_key, purpose="settings")
     except Exception as exc:  # noqa: BLE001
         raise AppError("VALIDATION_FAILED", details={"reason": "decrypt_failed"}) from exc
 
@@ -315,7 +356,7 @@ def test_observability(
     secret = (secret_key_value or "").strip()
     if not secret and token:
         try:
-            secret = secretbox.decrypt(str(token), secret_key)
+            secret = secretbox.decrypt(str(token), secret_key, purpose="settings")
         except Exception:  # noqa: BLE001
             secret = ""
     public = (public_key or "").strip() or "pk-lf"
@@ -329,19 +370,16 @@ def test_observability(
     try:
         from polyopus.platform.security import egress
 
-        status, _ = egress.pinned_http_request(
+        response = egress.pinned_http_request(
             "GET", url, headers=headers, timeout=6, field="baseUrl",
+            max_bytes=1,
         )
+        status = response.status
         latency = int((time.monotonic() - started) * 1000)
         if 200 <= status < 300:
             return {"ok": True, "message": f"连接成功（HTTP {status}）",
                     "latencyMs": latency}
-        return {"ok": False,
-                "message": f"Langfuse 返回 HTTP {status}",
-                "latencyMs": latency}
-    except urllib.error.HTTPError as exc:
-        latency = int((time.monotonic() - started) * 1000)
-        message = "认证失败" if exc.code in (401, 403) else f"HTTP {exc.code}"
+        message = "认证失败" if status in (401, 403) else f"Langfuse 返回 HTTP {status}"
         return {"ok": False, "message": message, "latencyMs": latency}
     except Exception as exc:  # noqa: BLE001 - connection failures are data
         latency = int((time.monotonic() - started) * 1000)

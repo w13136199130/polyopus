@@ -20,6 +20,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from . import capabilities, schema_reconciliation
 from .generate import ROOT, build
 
 SCHEMAS = ROOT / "schemas"
@@ -350,6 +351,65 @@ def check_implementation_alignment() -> list[str]:
     return errors
 
 
+def check_capabilities() -> list[str]:
+    """Capability manifest must drive planned endpoints and frontend metadata."""
+    manifest_path = ROOT / "contracts" / "capabilities.json"
+    if not manifest_path.is_file():
+        return ["contracts/capabilities.json missing"]
+    try:
+        doc = capabilities.load(ROOT)
+    except (OSError, ValueError) as exc:
+        return [f"contracts/capabilities.json invalid: {exc}"]
+    errors = capabilities.validate_manifest(doc)
+    if errors:
+        return errors
+    errors.extend(capabilities.check_outputs(doc, ROOT))
+
+    openapi_path = SCHEMAS / "api" / "openapi.json"
+    implemented_path = SCHEMAS / "api" / "implemented.json"
+    if not openapi_path.is_file() or not implemented_path.is_file():
+        errors.append("OpenAPI or implemented.json missing; cannot cross-check capabilities")
+        return errors
+    openapi = load(openapi_path)
+    openapi_ops = {
+        (method.upper(), _norm_endpoint_path(path))
+        for path, methods in openapi.get("paths", {}).items()
+        for method in methods
+        if method.upper() in {"GET", "POST", "PUT", "PATCH", "DELETE"}
+    }
+    implemented = {
+        (str(op["method"]).upper(), _norm_endpoint_path(str(op["path"])))
+        for op in load(implemented_path).get("ops", [])
+    }
+    for cap in doc.get("capabilities", []):
+        if cap.get("kind") != "api":
+            continue
+        status = cap.get("status")
+        for endpoint in cap.get("api", []):
+            method = str(endpoint.get("method", "")).upper()
+            path = str(endpoint.get("path", ""))
+            key = (method, _norm_endpoint_path(path))
+            if key not in openapi_ops:
+                errors.append(
+                    f"capability {cap.get('id')}: endpoint not in OpenAPI: {method} {path}"
+                )
+            if status == "planned" and key in implemented:
+                errors.append(
+                    f"capability {cap.get('id')}: planned endpoint is implemented: {method} {path}"
+                )
+            if status == "implemented" and key not in implemented:
+                errors.append(
+                    f"capability {cap.get('id')}: implemented endpoint missing from implemented.json: "
+                    f"{method} {path}"
+                )
+    return errors
+
+
+def check_schema_reconciliation() -> list[str]:
+    """Docs/31 tables, migrations, and SQL references must agree (D-01)."""
+    return schema_reconciliation.check(ROOT)
+
+
 def check_generated() -> list[str]:
     errors: list[str] = []
     for rel in ("generated/py/poly_contracts/events.py", "generated/py/poly_contracts/api_models.py"):
@@ -379,6 +439,8 @@ def main() -> int:
         ("examples", check_examples),
         ("openapi", check_openapi),
         ("implementation alignment", check_implementation_alignment),
+        ("capabilities", check_capabilities),
+        ("schema reconciliation", check_schema_reconciliation),
         ("generated code", check_generated),
     ]
     failed = 0

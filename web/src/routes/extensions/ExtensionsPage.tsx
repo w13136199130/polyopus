@@ -2,7 +2,7 @@
  * plus the global tool registry and per-expert tool bindings. */
 
 import { useEffect, useState } from "react";
-import { useSearchParams } from "react-router";
+import { Navigate, useSearchParams } from "react-router";
 import { Button, Empty, ErrorState, Loading, Switch, Tabs, useToastFeedback } from "@/components/ui";
 import { PageShell } from "@/layouts/PageShell";
 import { useCan } from "@/lib/auth/permissions";
@@ -17,7 +17,7 @@ import {
 import { AdminPluginsTab } from "@/routes/admin/AdminPluginsTab";
 import styles from "./ExtensionsPage.module.css";
 
-type Tab = "plugins" | "skills" | "tools" | "agent";
+type Tab = "plugins" | "tools" | "agent";
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : "操作失败";
@@ -111,7 +111,7 @@ export function ExtensionsPage() {
 
   const [params, setParams] = useSearchParams();
   const tabParam = params.get("tab");
-  const tab: Tab = (["plugins", "skills", "tools", "agent"] as const).includes(tabParam as never)
+  const tab: Tab = (["plugins", "tools", "agent"] as const).includes(tabParam as never)
     ? (tabParam as Tab)
     : "plugins";
   const setTab = (next: Tab) => {
@@ -122,6 +122,7 @@ export function ExtensionsPage() {
   };
 
   const tools = toolsQuery.data?.items ?? [];
+  if (tabParam === "skills") return <Navigate to="/skills" replace />;
 
   return (
     <PageShell
@@ -134,7 +135,6 @@ export function ExtensionsPage() {
           onChange={setTab}
           items={[
             { key: "plugins", label: "插件", testId: "ext-tab-plugins" },
-            { key: "skills", label: "技能包", testId: "ext-tab-skills" },
             { key: "tools", label: "工具", testId: "ext-tab-tools" },
             { key: "agent", label: "专家工具", testId: "ext-tab-agent" },
           ]}
@@ -144,19 +144,6 @@ export function ExtensionsPage() {
       <div className={styles.page}>
         {tab === "plugins" ? (
           <AdminPluginsTab onNotice={setNotice} onError={setError} />
-        ) : null}
-
-        {tab === "skills" ? (
-          <section className={styles.panel}>
-            <div className={styles.head}>
-              <h2>技能包</h2>
-              <span>导入 / 启用 / 版本管理随 v1.1 接入</span>
-            </div>
-            <Empty
-              title="技能包运行时尚未开放"
-              hint="当前可用的能力装配在「插件」和「工具」；技能包不会伪造入口。"
-            />
-          </section>
         ) : null}
 
         {tab === "tools" ? (

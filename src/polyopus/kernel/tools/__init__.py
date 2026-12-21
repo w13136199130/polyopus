@@ -24,6 +24,7 @@ from polyopus.kernel.tools.policy import (
     ToolRuntime,
     default_rules,
 )
+from polyopus.kernel.tools.skill_read import SKILL_READ_SPEC, SKILL_READ_TOOL
 from polyopus.kernel.tools.subagent import (
     SUBAGENT_SPEC,
     SUBAGENT_TOOL,
@@ -51,6 +52,7 @@ WIRE_NAMES = {
     "time_now": TIME_NOW_SPEC.name,
     "demo_sleep": DEMO_SLEEP_SPEC.name,
     "web_search": WEB_SEARCH_SPEC.name,
+    "skill_read": SKILL_READ_TOOL,
     SUBAGENT_WIRE: SUBAGENT_TOOL,
 }
 
@@ -65,6 +67,7 @@ GATEWAY_SPECS = {
     TIME_NOW_SPEC.name: TIME_NOW_SPEC,
     DEMO_SLEEP_SPEC.name: DEMO_SLEEP_SPEC,
     WEB_SEARCH_SPEC.name: WEB_SEARCH_SPEC,
+    SKILL_READ_TOOL: SKILL_READ_SPEC,
 }
 
 # policy specs keyed by internal name (docs/09 §8.2 capability matrix).
@@ -84,6 +87,7 @@ POLICY_SPECS = {
     TIME_NOW_SPEC.name: ToolPolicySpec(TIME_NOW_SPEC.name, "low", False),
     DEMO_SLEEP_SPEC.name: ToolPolicySpec(DEMO_SLEEP_SPEC.name, "low", False),
     WEB_SEARCH_SPEC.name: ToolPolicySpec(WEB_SEARCH_SPEC.name, "low", False),
+    SKILL_READ_TOOL: ToolPolicySpec(SKILL_READ_TOOL, "low", False, source="skill"),
     # Delegation itself is read-only: the child only gets fs.read. It is only
     # advertised when the thread selected at least one published subagent.
     SUBAGENT_TOOL: ToolPolicySpec(SUBAGENT_TOOL, "low", False),
@@ -137,6 +141,8 @@ __all__ = [
     "FS_GREP_SPEC",
     "FS_LIST_SPEC",
     "FS_READ_SPEC",
+    "SKILL_READ_SPEC",
+    "SKILL_READ_TOOL",
     "FS_WRITE_SPEC",
     "TIME_NOW_SPEC",
     "WEB_SEARCH_SPEC",

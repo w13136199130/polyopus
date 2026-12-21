@@ -46,8 +46,12 @@ def test_families_catalog_settings_and_preset_configuration(client: TestClient) 
         "defaultServiceId": None, "config": {},
     }
     items = {item["providerKey"]: item for item in body["items"]}
-    assert set(items) == {"onnx", "siliconflow", "dashscope"}
+    assert set(items) == {"onnx", "fastembed", "siliconflow", "dashscope"}
     assert items["onnx"]["configured"] is True
+    assert items["onnx"]["embeddingStrategy"] == "local-hash"
+    assert items["onnx"]["semantic"] is False
+    assert items["fastembed"]["embeddingStrategy"] == "local-onnx"
+    assert items["fastembed"]["semantic"] is True
     assert items["onnx"]["builtin"] is True
     assert items["siliconflow"]["configured"] is False
 

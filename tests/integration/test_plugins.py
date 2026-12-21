@@ -17,6 +17,7 @@ from polyopus.api.app import create_app
 from polyopus.config import Settings
 from polyopus.domains.plugins import runtime
 from polyopus.domains.plugins import service as plugins
+from polyopus.domains.plugins import trust as plugin_trust
 from polyopus.platform.db import migrator as m
 from polyopus.platform.db.seed import ensure_admin
 
@@ -153,11 +154,19 @@ def test_invalid_signature_and_api_version_rejected(
         "id": "example.bad", "name": "Bad", "version": "1.0.0",
         "apiVersion": "1.0", "permissions": [], "tools": [],
     }
+    unsigned = client.post("/api/v1/plugins/example.bad/install", json={
+        "manifest": manifest, "signer": "local",
+    })
+    assert unsigned.status_code == 403
+    assert unsigned.json()["error"]["code"] == "PLUGIN_SIGNATURE_INVALID"
+    assert unsigned.json()["error"]["details"]["reason"] == "unsigned"
+
     bad = client.post("/api/v1/plugins/example.bad/install", json={
         "manifest": manifest, "signature": "deadbeef", "signer": "local",
     })
     assert bad.status_code == 403
     assert bad.json()["error"]["code"] == "PLUGIN_SIGNATURE_INVALID"
+    assert bad.json()["error"]["details"]["reason"] == "malformed_signature"
 
     future = dict(manifest, apiVersion="3.0")
     future_sig = plugins.sign_manifest(future, secret)
@@ -183,6 +192,39 @@ def test_invalid_signature_and_api_version_rejected(
         "manifest": unknown_signer, "signature": sig, "signer": "remote",
     })
     assert untrusted.status_code == 403
+
+
+def test_external_ed25519_public_key_trust_and_tamper_rejection(
+    env: tuple[TestClient, str],
+) -> None:
+    client, _secret = env
+    private_key, public_key = plugin_trust.generate_signing_keypair()
+    client.app.state.settings.plugin_trusted_keys = json.dumps({
+        "acme": public_key,
+    })
+    manifest = {
+        "id": "acme.tool", "name": "Acme Tool", "version": "1.0.0",
+        "apiVersion": "1.0", "permissions": [], "tools": [],
+    }
+    signature = plugin_trust.sign_manifest(manifest, private_key, signer="acme")
+    installed = client.post("/api/v1/plugins/acme.tool/install", json={
+        "manifest": manifest, "signature": signature, "signer": "acme",
+    })
+    assert installed.status_code == 200, installed.text
+    view = installed.json()
+    assert view["signatureVerified"] is True
+    assert view["trustState"] == "verified"
+    assert view["signatureAlgorithm"] == "ed25519"
+    assert view["signer"] == "acme"
+
+    tampered = dict(manifest, name="Tampered Tool")
+    rejected = client.post("/api/v1/plugins/acme.tool/install", json={
+        "manifest": tampered, "signature": signature, "signer": "acme",
+        "overwrite": True,
+    })
+    assert rejected.status_code == 403
+    assert rejected.json()["error"]["code"] == "PLUGIN_SIGNATURE_INVALID"
+    assert rejected.json()["error"]["details"]["reason"] == "bad_signature"
 
 
 _ZIP_SERVER = '''import json
@@ -235,7 +277,7 @@ for line in sys.stdin:
 
 
 def test_install_zip_package_with_runtime(env: tuple[TestClient, str]) -> None:
-    client, _secret = env
+    client, secret = env
     manifest = {
         "id": "zip-test",
         "name": "ZIP 测试插件",
@@ -260,15 +302,28 @@ def test_install_zip_package_with_runtime(env: tuple[TestClient, str]) -> None:
         archive.writestr("package/readme.txt", "hello")
     payload = base64.b64encode(buffer.getvalue()).decode("ascii")
 
+    unsigned = client.post("/api/v1/plugins/install-zip", json={
+        "filename": "zip-test.zip",
+        "contentBase64": payload,
+    })
+    assert unsigned.status_code == 403, unsigned.text
+    assert unsigned.json()["error"]["code"] == "PLUGIN_SIGNATURE_INVALID"
+    assert unsigned.json()["error"]["details"]["reason"] == "unsigned"
+
     installed = client.post("/api/v1/plugins/install-zip", json={
         "filename": "zip-test.zip",
         "contentBase64": payload,
+        "signature": plugins.sign_manifest(manifest, secret),
+        "signer": "local",
     })
     assert installed.status_code == 200, installed.text
     view = installed.json()
     assert view["pluginId"] == "zip-test"
     assert view["source"] == "zip"
     assert view["status"] == "ready"
+    assert view["signatureVerified"] is True
+    assert view["trustState"] == "verified"
+    assert view["signatureAlgorithm"] == "ed25519"
     assert view["tools"] == ["plugin.zip-test.echo"]
     package = Path(view["packagePath"])
     assert (package / "server.py").is_file()
@@ -341,7 +396,7 @@ def test_plugin_permissions_are_whitelisted_and_runtime_scoped(
 def test_zip_rejects_runtime_cwd_outside_package(
     env: tuple[TestClient, str],
 ) -> None:
-    client, _secret = env
+    client, secret = env
     manifest = {
         "id": "unsafe-cwd",
         "name": "Unsafe CWD",
@@ -363,7 +418,44 @@ def test_zip_rejects_runtime_cwd_outside_package(
     response = client.post("/api/v1/plugins/install-zip", json={
         "filename": "unsafe-cwd.zip",
         "contentBase64": base64.b64encode(buffer.getvalue()).decode("ascii"),
+        "signature": plugins.sign_manifest(manifest, secret),
+        "signer": "local",
     })
     assert response.status_code == 400, response.text
     assert response.json()["error"]["details"]["reason"] == "unsafe_runtime_cwd"
     assert client.get("/api/v1/plugins").json()["items"] == []
+
+
+def test_reload_reverifies_signature_and_fails_closed(
+    env: tuple[TestClient, str],
+) -> None:
+    client, _secret = env
+    installed = client.post("/api/v1/plugins/market/unit-convert/install")
+    assert installed.status_code == 200, installed.text
+    assert installed.json()["signatureVerified"] is True
+
+    conn = _db_conn(client)
+    try:
+        conn.execute(
+            "UPDATE plugins SET manifest_json = json_set("
+            "manifest_json, '$.description', 'tampered')"
+            " WHERE plugin_id = 'unit-convert'"
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    reloaded = client.post("/api/v1/plugins/reload")
+    assert reloaded.status_code == 200, reloaded.text
+    item = next(
+        row for row in reloaded.json()["items"]
+        if row["pluginId"] == "unit-convert"
+    )
+    assert item["status"] == "failed"
+    assert item["lastError"].startswith("signature_invalid:")
+    assert item["signatureVerified"] is False
+    tools = {
+        row["toolKey"]: row
+        for row in client.get("/api/v1/tools").json()["items"]
+    }
+    assert tools["plugin.unit-convert.convert"]["enabledGlobal"] is False
+    client.delete("/api/v1/plugins/unit-convert")

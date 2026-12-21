@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { memories } from "@/lib/api/endpoints";
 import type { MemoryAtom } from "@/lib/api/wire";
+import { workspaceKeys } from "@/features/workspace/api";
 
 export const memoryKeys = {
   list: (filters: {
@@ -12,6 +13,8 @@ export const memoryKeys = {
      filters.source ?? "", filters.agentId ?? ""] as const,
   pause: ["memories", "pause"] as const,
   search: (query: string) => ["memories", "search", query] as const,
+  extractionJobs: (status?: string) =>
+    ["memories", "extraction-jobs", status ?? ""] as const,
   summary: (agentId?: string) => ["memories", "summary", agentId ?? ""] as const,
   events: (agentId?: string) => ["memories", "events", agentId ?? ""] as const,
   emotions: (agentId?: string) => ["memories", "emotions", agentId ?? ""] as const,
@@ -115,6 +118,7 @@ export function useResolveConflict() {
       memories.resolve(input.atomId, input.keep),
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: ["memories"] });
+      void client.invalidateQueries({ queryKey: workspaceKeys.docs("user") });
     },
   });
 }
@@ -164,7 +168,10 @@ export function useCreateMemory() {
       kind: string; text: string; confidence?: number;
       evidence?: Record<string, unknown>; agentId?: string;
     }) => memories.create(body),
-    onSuccess: () => void client.invalidateQueries({ queryKey: ["memories"] }),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ["memories"] });
+      void client.invalidateQueries({ queryKey: workspaceKeys.docs("user") });
+    },
   });
 }
 
@@ -177,7 +184,10 @@ export function useUpdateMemory() {
         ...(input.status !== undefined ? { status: input.status } : {}),
         ...(input.reason !== undefined ? { reason: input.reason } : {}),
       }),
-    onSuccess: () => void client.invalidateQueries({ queryKey: ["memories"] }),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ["memories"] });
+      void client.invalidateQueries({ queryKey: workspaceKeys.docs("user") });
+    },
   });
 }
 
@@ -185,13 +195,37 @@ export function useDeleteMemory() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (atomId: string) => memories.remove(atomId),
-    onSuccess: () => void client.invalidateQueries({ queryKey: ["memories"] }),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ["memories"] });
+      void client.invalidateQueries({ queryKey: workspaceKeys.docs("user") });
+    },
   });
 }
 
 export function useSearchMemories() {
   return useMutation({
-    mutationFn: (query: string) => memories.search(query),
+    mutationFn: (input: string | { query: string; agentId?: string }) => {
+      if (typeof input === "string") return memories.search(input);
+      return memories.search(input.query, 20, input.agentId);
+    },
+  });
+}
+
+export function useExtractionJobs(status?: string) {
+  return useQuery({
+    queryKey: memoryKeys.extractionJobs(status),
+    queryFn: () => memories.extractionJobs(status),
+  });
+}
+
+export function useRetryExtractionJob() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (jobId: string) => memories.retryExtractionJob(jobId),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ["memories"] });
+      void client.invalidateQueries({ queryKey: workspaceKeys.docs("user") });
+    },
   });
 }
 

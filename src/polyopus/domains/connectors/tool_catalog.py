@@ -8,9 +8,9 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
-from polyopus.domains.connectors import mcp, webhook
+from polyopus.domains.audit import service as audit
+from polyopus.domains.connectors import adapters, mcp, tokens, webhook
 from polyopus.platform.errors import AppError
-from polyopus.platform.security import secretbox
 
 
 @dataclass(frozen=True)
@@ -38,15 +38,33 @@ def _instance(conn: sqlite3.Connection, tenant_id: str, instance_id: str) -> sql
 def _config(conn: sqlite3.Connection, tenant_id: str, instance_id: str,
             secret_key: str) -> tuple[sqlite3.Row, dict[str, Any]]:
     row = _instance(conn, tenant_id, instance_id)
-    try:
-        config = json.loads(secretbox.decrypt(str(row["config_enc"]), secret_key))
-    except (ValueError, TypeError, json.JSONDecodeError):
-        config = {}
-    return row, config if isinstance(config, dict) else {}
+    kind = str(row["kind"])
+    adapter = adapters.get_adapter(kind)
+    if adapter is not None:
+        config, _refreshed = tokens.ensure_fresh_config(
+            conn, tenant_id=tenant_id, instance_id=instance_id,
+            secret_key=secret_key,
+        )
+        return _instance(conn, tenant_id, instance_id), config
+    return row, tokens.load_config(row, secret_key, conn=conn)
 
 
-def _tool_key(instance_id: str, server: str, tool: str) -> str:
-    return f"mcp.{instance_id}.{server}.{tool}"
+def _tool_key(
+    instance_id: str, server: str, tool: str, *, kind: str = "mcp",
+) -> str:
+    if kind in ("mcp", "webhook"):
+        return f"mcp.{instance_id}.{server}.{tool}"
+    return f"{kind}.{instance_id}.{tool}"
+
+
+def _wire_name(tool_key: str, server: str, tool: str, *, kind: str = "mcp") -> str:
+    if kind == "mcp":
+        return mcp.wire_name(tool_key, server, tool)
+    import re
+
+    base = re.sub(r"[^a-zA-Z0-9_-]", "_", f"{kind}_{server}_{tool}")[:48]
+    digest = __import__("hashlib").sha256(tool_key.encode("utf-8")).hexdigest()[:8]
+    return f"{base}_{digest}"
 
 
 def _save_tool(
@@ -59,9 +77,10 @@ def _save_tool(
     description: str,
     input_schema: dict[str, Any],
     now: int,
+    kind: str = "mcp",
 ) -> dict[str, Any]:
-    key = _tool_key(instance_id, server, tool_name)
-    wire = mcp.wire_name(key, server, tool_name)
+    key = _tool_key(instance_id, server, tool_name, kind=kind)
+    wire = _wire_name(key, server, tool_name, kind=kind)
     conn.execute(
         """
         INSERT INTO connector_tools
@@ -97,13 +116,78 @@ def discover_instance(
     tenant_id: str,
     instance_id: str,
     secret_key: str,
+    actor_id: str | None = None,
 ) -> dict[str, Any]:
-    row, config = _config(conn, tenant_id, instance_id, secret_key)
+    row = _instance(conn, tenant_id, instance_id)
     kind = str(row["kind"])
+    adapter = adapters.get_adapter(kind)
+    config = tokens.load_config(row, secret_key, conn=conn) if adapter is None else {}
     now = int(time.time())
     tools: list[dict[str, Any]] = []
     errors: list[dict[str, str]] = []
-    if kind == "mcp":
+    if adapter is not None:
+        try:
+            config, _refreshed = tokens.ensure_fresh_config(
+                conn, tenant_id=tenant_id, instance_id=instance_id,
+                secret_key=secret_key,
+            )
+            discovery = adapter.discover(config)
+        except AppError as exc:
+            reason = str(exc.details.get("reason") or "")
+            status = (
+                "expired"
+                if exc.code == "CONNECTOR_INVALID_CREDENTIALS"
+                and reason == "token_expired" else "error"
+            )
+            message = exc.message or exc.code
+            conn.execute(
+                "UPDATE connector_instances SET status = ?, last_error = ?,"
+                " last_discover_at = ?, updated_at = ?"
+                " WHERE tenant_id = ? AND instance_id = ?",
+                (status, message[:500], now, now, tenant_id, instance_id),
+            )
+            conn.commit()
+            audit.record(
+                conn, action="connector.discover", result="error",
+                tenant_id=tenant_id, actor_id=actor_id,
+                resource_type="connector", resource_id=instance_id,
+                detail={"kind": kind, "errorCode": exc.code,
+                        "error": message[:200]},
+            )
+            conn.commit()
+            return {
+                "items": [],
+                "errors": [{
+                    "server": kind, "code": exc.normalized_code(),
+                    "error": message,
+                }],
+                "remoteChecked": True,
+            }
+        for tool_spec in discovery.tools:
+            tools.append(_save_tool(
+                conn, tenant_id=tenant_id, instance_id=instance_id,
+                server=kind, tool_name=tool_spec.name,
+                description=tool_spec.description,
+                input_schema=tool_spec.input_schema, now=now, kind=kind,
+            ))
+        current_status = str(row["status"] or "")
+        next_status = "disabled" if current_status == "disabled" else "active"
+        account = discovery.account or str(row["auth_account"] or "")
+        conn.execute(
+            "UPDATE connector_instances SET status = ?, last_error = '',"
+            " last_discover_at = ?, auth_account = ?, updated_at = ?"
+            " WHERE tenant_id = ? AND instance_id = ?",
+            (next_status, now, account[:200], now, tenant_id, instance_id),
+        )
+        audit.record(
+            conn, action="connector.discover", result="ok",
+            tenant_id=tenant_id, actor_id=actor_id,
+            resource_type="connector", resource_id=instance_id,
+            detail={"kind": kind, "tools": len(tools),
+                    "latencyMs": discovery.latency_ms},
+        )
+        errors = []
+    elif kind == "mcp":
         servers = mcp.parse_servers(config)
         if not servers:
             raise AppError("VALIDATION_FAILED", details={"reason": "no_servers"})
@@ -119,6 +203,7 @@ def discover_instance(
                     server=server.name, tool_name=tool.name,
                     description=tool.description,
                     input_schema=tool.input_schema, now=now,
+                    kind=kind,
                 ))
     elif kind == "webhook":
         problems = webhook.validate_config(config)
@@ -134,7 +219,7 @@ def discover_instance(
                     server="webhook", tool_name=str(spec["name"]),
                     description=str(spec.get("description") or ""),
                     input_schema=dict(spec.get("input_schema") or {}),
-                    now=now,
+                    now=now, kind=kind,
                 ))
     else:
         raise AppError(
@@ -157,7 +242,14 @@ def discover_instance(
         (len(tools), now, tenant_id, instance_id),
     )
     conn.commit()
-    return {"items": tools, "errors": errors}
+    result: dict[str, Any] = {"items": tools, "errors": errors}
+    if adapter is not None:
+        result.update({
+            "remoteChecked": True,
+            "account": discovery.account,
+            "latencyMs": discovery.latency_ms,
+        })
+    return result
 
 
 def list_instance_tools(
@@ -197,7 +289,7 @@ def bindings(
         "WHERE tenant_id = ?", (tenant_id,),
     ).fetchall()
     selected = set(selected_instance_ids or [])
-    active = [row for row in rows if str(row["status"]) != "expired"]
+    active = [row for row in rows if str(row["status"]) == "active"]
     if selected:
         ids = {str(row["instance_id"]) for row in active
                if str(row["instance_id"]) in selected}
@@ -284,19 +376,96 @@ def call_tool(
         raise AppError("TOOL_DISABLED", details={
             "server": server, "tool": tool_name,
         })
-    row, config = _config(conn, tenant_id, instance_id, secret_key)
+    row = _instance(conn, tenant_id, instance_id)
     kind = str(row["kind"])
-    if kind == "webhook":
-        return webhook.send(config, tool_name, arguments)
-    if kind != "mcp":
-        raise AppError(
-            "VALIDATION_FAILED",
-            details={"reason": "execution_not_supported", "kind": kind},
-        )
-    servers = {item.name: item for item in mcp.parse_servers(config)}
-    target = servers.get(server)
-    if target is None:
-        raise AppError("NOT_FOUND", details={
-            "reason": "mcp_server_missing", "server": server,
+    status = str(row["status"] or "")
+    if status != "active":
+        raise AppError("TOOL_DISABLED", details={
+            "reason": "connector_inactive", "status": status,
         })
-    return mcp.call(target, tool_name, arguments)
+    try:
+        row, config = _config(conn, tenant_id, instance_id, secret_key)
+    except AppError as exc:
+        audit.record(
+            conn, action="connector.tool_call", result="error",
+            tenant_id=tenant_id, resource_type="connector",
+            resource_id=instance_id,
+            detail={"kind": kind, "tool": tool_name, "errorCode": exc.code},
+        )
+        conn.commit()
+        raise
+    adapter = adapters.get_adapter(kind)
+    if adapter is not None:
+        from polyopus.domains.connectors.adapters import http as connector_http
+
+        connector_http.check_rate_limit(
+            conn,
+            f"tool:{instance_id}",
+            adapter.rate_limit(config),
+            tenant_id=tenant_id,
+        )
+        try:
+            output = adapter.call_tool(config, tool_name, arguments)
+        except AppError as exc:
+            conn.execute(
+                "UPDATE connector_instances SET last_error = ?, updated_at = ?"
+                " WHERE tenant_id = ? AND instance_id = ?",
+                (
+                    (exc.message or exc.code)[:500], int(time.time()),
+                    tenant_id, instance_id,
+                ),
+            )
+            audit.record(
+                conn, action="connector.tool_call", result="error",
+                tenant_id=tenant_id, resource_type="connector",
+                resource_id=instance_id,
+                detail={
+                    "kind": kind, "server": server, "tool": tool_name,
+                    "errorCode": exc.code,
+                    "providerStatus": exc.details.get("statusCode"),
+                },
+            )
+            conn.commit()
+            raise
+        audit.record(
+            conn, action="connector.tool_call", result="ok",
+            tenant_id=tenant_id, resource_type="connector",
+            resource_id=instance_id,
+            detail={"kind": kind, "server": server, "tool": tool_name},
+        )
+        conn.commit()
+        return output
+    try:
+        if kind == "webhook":
+            output = webhook.send(config, tool_name, arguments)
+        elif kind == "mcp":
+            servers = {item.name: item for item in mcp.parse_servers(config)}
+            target = servers.get(server)
+            if target is None:
+                raise AppError("NOT_FOUND", details={
+                    "reason": "mcp_server_missing", "server": server,
+                })
+            output = mcp.call(target, tool_name, arguments)
+        else:
+            raise AppError(
+                "VALIDATION_FAILED",
+                details={"reason": "execution_not_supported", "kind": kind},
+            )
+    except AppError as exc:
+        audit.record(
+            conn, action="connector.tool_call", result="error",
+            tenant_id=tenant_id, resource_type="connector",
+            resource_id=instance_id,
+            detail={"kind": kind, "server": server, "tool": tool_name,
+                    "errorCode": exc.code},
+        )
+        conn.commit()
+        raise
+    audit.record(
+        conn, action="connector.tool_call", result="ok",
+        tenant_id=tenant_id, resource_type="connector",
+        resource_id=instance_id,
+        detail={"kind": kind, "server": server, "tool": tool_name},
+    )
+    conn.commit()
+    return output

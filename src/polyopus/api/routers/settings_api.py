@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, Request
 
 from polyopus import __version__
 from polyopus.api.deps import get_db, require_permission
+from polyopus.config import is_dev_env
 from polyopus.domains.identity.service import User
 
 router = APIRouter(prefix="/admin/settings", tags=["admin"])
@@ -30,15 +31,25 @@ def get_settings(
         (user.tenant_id,),
     ).fetchone()
     model_name = settings.model_name or None
-    model_configured = bool(settings.model_base_url and settings.model_api_key)
     if row is not None:
         model_name = str(row["name"])
-        model_configured = True
+        model_source = "registry"
+    elif settings.model_base_url:
+        model_source = "env"
+    elif settings.allow_fake_model and is_dev_env(settings.env):
+        model_source = "fake"
+    else:
+        model_source = "none"
+    model_configured = model_source == "registry" or (
+        model_source == "env"
+        and bool(settings.model_base_url and settings.model_api_key)
+    )
     payload: dict[str, object] = {
         "environment": settings.env,
         "version": __version__,
         "modelName": model_name,
         "modelConfigured": model_configured,
+        "modelSource": model_source,
         "readOnly": True,
     }
     if admin:

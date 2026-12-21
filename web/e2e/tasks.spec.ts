@@ -258,13 +258,11 @@ test("tasks: add budget from inline detail", async ({ page }) => {
   const [ticket] = await seedTickets(page, [
     "/polyopus 请用 fs.write 工具把内容 'budget-e2e' 写入 budget-e2e.txt",
   ]);
-  await expect(page.getByTestId("bucket-attention")).toContainText("1", {
-    timeout: 30_000,
-  });
   await page.getByTestId("bucket-attention").click();
   const card = page.locator(
     `[data-testid="ticket-row"][data-ticket-id="${ticket}"]`,
   );
+  await expect(card).toBeVisible({ timeout: 30_000 });
   await card.click();
   const detail = page.getByTestId("ticket-detail");
   await expect(detail).toContainText(ticket!);

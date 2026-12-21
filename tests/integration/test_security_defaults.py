@@ -21,9 +21,11 @@ def test_validate_runtime_settings_rejects_weak_production_secret() -> None:
     with pytest.raises(RuntimeError, match="POLY_SECRET_KEY"):
         validate_runtime_settings(Settings(
             env="production", secret_key=DEFAULT_INSECURE_SECRET,
+            allow_fake_model=False,
         ))
     validate_runtime_settings(Settings(
         env="production", secret_key="a-real-production-secret",
+        allow_fake_model=False,
     ))
     assert is_dev_env("dev") and not is_dev_env("production")
 
@@ -40,7 +42,7 @@ def test_read_config_file_rejects_corrupt_json(tmp_path: Path) -> None:
 
 def test_secretbox_v2_roundtrip_and_legacy_decrypt() -> None:
     token = secretbox.encrypt("secret-value", "key-1")
-    assert token.startswith("v2:")
+    assert token.startswith("v3:")
     assert secretbox.decrypt(token, "key-1") == "secret-value"
     with pytest.raises(ValueError):
         secretbox.decrypt(token, "key-2")
@@ -61,7 +63,7 @@ def test_cookie_secure_in_production_or_tls(tmp_path: Path) -> None:
 
     dev = Settings(env="dev", secret_key="s", tls_enabled=False)
     prod = Settings(env="production", secret_key="a-real-production-secret",
-                    tls_enabled=False)
+                    tls_enabled=False, allow_fake_model=False)
     tls_dev = Settings(env="dev", secret_key="s", tls_enabled=True)
     assert _cookie_secure(Req(dev)) is False  # type: ignore[arg-type]
     assert _cookie_secure(Req(prod)) is True  # type: ignore[arg-type]
@@ -86,14 +88,14 @@ def test_mfa_does_not_store_plaintext_secret(tmp_path: Path) -> None:
             "SELECT secret_enc, recovery_codes_enc, credential_json FROM user_mfa"
             " WHERE user_id = 'u1'"
         ).fetchone()
-        assert row["secret_enc"].startswith("v2:")
+        assert row["secret_enc"].startswith("v3:")
         assert secret not in row["secret_enc"]
         code = mfa.totp_at(secret, int(time.time()))
         codes = mfa.confirm_enrollment(conn, user, code, secret_key="k")
         row = conn.execute(
             "SELECT recovery_codes_enc FROM user_mfa WHERE user_id = 'u1'"
         ).fetchone()
-        assert row["recovery_codes_enc"].startswith("v2:")
+        assert row["recovery_codes_enc"].startswith("v3:")
         assert codes[0] not in row["recovery_codes_enc"]
         # TOTP replay of the confirmed step is rejected after first use.
         now = int(time.time())

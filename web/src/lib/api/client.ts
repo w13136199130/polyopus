@@ -74,17 +74,32 @@ export interface ApiFetchOptions extends RequestInit {
   skipUnauthorized?: boolean;
 }
 
+const UNSAFE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
+/** Read the non-HttpOnly double-submit CSRF cookie set by login/refresh. */
+export function readCsrfToken(): string {
+  if (typeof document === "undefined") return "";
+  const part = document.cookie
+    .split(";")
+    .map((item) => item.trim())
+    .find((item) => item.startsWith("poly_csrf="));
+  return part ? decodeURIComponent(part.slice("poly_csrf=".length)) : "";
+}
+
 export async function apiFetch<T>(
   path: string,
   options: ApiFetchOptions = {},
 ): Promise<T> {
   const { skipUnauthorized, headers, ...init } = options;
+  const method = (init.method ?? "GET").toUpperCase();
+  const csrf = UNSAFE_METHODS.has(method) ? readCsrfToken() : "";
   const response = await fetch(`${BASE}${path}`, {
     ...init,
     credentials: "include",
     headers: {
       "Content-Type": "application/json",
       "X-Trace-Id": newTraceId(),
+      ...(csrf ? { "X-CSRF-Token": csrf } : {}),
       ...(headers as Record<string, string> | undefined),
     },
   });

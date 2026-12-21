@@ -13,6 +13,7 @@ import sqlite3
 from typing import Any
 
 from polyopus.domains.agents.models import Registry
+from polyopus.domains.memory import extraction_jobs
 from polyopus.domains.memory.service import (
     Candidate,
     screen_ephemeral,
@@ -24,6 +25,10 @@ from polyopus.kernel.models.gateway import (
     ModelRequest,
     TextDelta,
 )
+from polyopus.platform.errors import AppError
+from polyopus.platform.telemetry import log as tlog
+
+logger = tlog.get_logger("polyopus.memory.extractor")
 
 KINDS = {"fact", "preference", "episode", "profile", "skill"}
 MAX_ITEMS = 20
@@ -70,6 +75,58 @@ def _parse(text: str) -> list[dict[str, Any]] | None:
     return [item for item in items if isinstance(item, dict)]
 
 
+def _record_fallback(
+    conn: sqlite3.Connection | None,
+    raw_items: list[dict[str, Any]],
+    *,
+    tenant_id: str,
+    model_hint: str,
+    reason: str,
+    detail: str = "",
+) -> None:
+    """Make a model-extraction fallback observable (log + audit row)."""
+    thread_id = ""
+    for item in raw_items:
+        if isinstance(item, dict) and item.get("thread_id"):
+            thread_id = str(item["thread_id"])
+            break
+    tlog.log(
+        logger, 30, "memory.extract_fallback",
+        tenant_id=tenant_id, thread_id=thread_id,
+        model=model_hint, reason=reason, detail=detail[:200],
+    )
+    if conn is None:
+        return
+    try:
+        extraction_jobs.record_failure(
+            conn, tenant_id, raw_items, model=model_hint,
+            error_code=reason,
+            error_detail=detail or reason,
+        )
+    except Exception:  # noqa: BLE001 - failure persistence must not block turn
+        pass
+    try:
+        from polyopus.domains.audit import service as audit
+
+        audit.record(
+            conn,
+            tenant_id=tenant_id,
+            action="memory.extract_fallback",
+            result="failed",
+            actor_id="system",
+            resource_type="memory",
+            resource_id=thread_id or model_hint,
+            detail={
+                "model": model_hint,
+                "reason": reason,
+                "threadId": thread_id,
+                "detail": detail[:200],
+            },
+        )
+    except Exception:  # noqa: BLE001 - observability must never block extraction
+        pass
+
+
 async def extract_with_model(
     conn: sqlite3.Connection,
     raw_items: list[dict[str, Any]],
@@ -77,15 +134,41 @@ async def extract_with_model(
     model_hint: str,
     tenant_id: str = "default",
 ) -> list[Candidate] | None:
-    """Return candidates, or None when the model is unavailable/invalid."""
+    """Return candidates, or None when the model is unavailable/invalid.
+
+    Every fallback to the rule extractor is logged and recorded in the audit
+    log (action `memory.extract_fallback`) with a stable reason.
+    """
     hint = model_hint.strip()
     if not hint:
         return None
     prompt = _prompt(raw_items)
     if not prompt:
         return []
-    resolved = Registry(conn, tenant_id=tenant_id).resolve(hint)
+    try:
+        resolved = Registry(conn, tenant_id=tenant_id).resolve(hint)
+    except AppError as exc:
+        reason = (
+            "model_not_configured"
+            if getattr(exc, "code", "") == "MODEL_NOT_CONFIGURED"
+            else "model_unavailable"
+        )
+        _record_fallback(
+            conn, raw_items, tenant_id=tenant_id, model_hint=hint,
+            reason=reason, detail=str(exc),
+        )
+        return None
+    except Exception as exc:  # noqa: BLE001 - extraction is best-effort
+        _record_fallback(
+            conn, raw_items, tenant_id=tenant_id, model_hint=hint,
+            reason="model_unavailable", detail=str(exc),
+        )
+        return None
     if resolved.fake:
+        _record_fallback(
+            conn, raw_items, tenant_id=tenant_id, model_hint=hint,
+            reason="fake_model_unsupported",
+        )
         return None
     messages = (
         ChatMessage(role="system", content=SYSTEM_PROMPT),
@@ -105,11 +188,23 @@ async def extract_with_model(
             if isinstance(delta, TextDelta):
                 text += delta.text
             elif isinstance(delta, FinishDelta) and delta.reason == "error":
+                _record_fallback(
+                    conn, raw_items, tenant_id=tenant_id, model_hint=hint,
+                    reason="provider_error", detail="finish_reason=error",
+                )
                 return None
-    except Exception:  # noqa: BLE001 - extraction must never break a turn
+    except Exception as exc:  # noqa: BLE001 - extraction must never break a turn
+        _record_fallback(
+            conn, raw_items, tenant_id=tenant_id, model_hint=hint,
+            reason="provider_error", detail=f"{type(exc).__name__}: {exc}",
+        )
         return None
     rows = _parse(text)
     if rows is None:
+        _record_fallback(
+            conn, raw_items, tenant_id=tenant_id, model_hint=hint,
+            reason="invalid_json", detail=f"response_len={len(text)}",
+        )
         return None
 
     out: list[Candidate] = []
@@ -136,4 +231,76 @@ async def extract_with_model(
             source="model_inferred",
             evidence={"rule": "model_extractor", "model": resolved.model},
         ))
+    extraction_jobs.record_success(
+        conn, tenant_id, raw_items, model=hint,
+    )
     return out
+
+async def retry_extraction_job(
+    conn: sqlite3.Connection,
+    tenant_id: str,
+    job_id: str,
+    *,
+    owner_id: str | None = None,
+) -> dict[str, Any]:
+    """Retry one failed extraction job idempotently (D-05)."""
+    from polyopus.domains.memory import service as memory_service
+
+    try:
+        job, raw_items = extraction_jobs.job_payload(conn, tenant_id, job_id)
+    except KeyError as exc:
+        raise AppError("MEMORY_NOT_FOUND", details={"jobId": job_id}) from exc
+    if owner_id and job["ownerId"] and job["ownerId"] != owner_id:
+        raise AppError("MEMORY_NOT_FOUND", details={"jobId": job_id})
+    if job["status"] == "done" or job["status"] == "running":
+        return job
+    model_hint = str(job["model"] or "").strip()
+    if not model_hint:
+        failed = extraction_jobs.mark_failed(
+            conn, tenant_id, job_id, error_code="model_not_configured",
+            error_detail="job has no extractor model",
+        )
+        return failed or job
+    running = extraction_jobs.mark_running(conn, tenant_id, job_id)
+    if running is None:
+        return job
+    if running["status"] != "running":
+        return running
+    ids = list(job.get("rawEventIds") or [])
+    # Restore event ids onto raw items (stored payloads may omit them).
+    for index, item in enumerate(raw_items):
+        if index < len(ids) and not item.get("_event_id"):
+            item["_event_id"] = ids[index]
+    candidates = await extract_with_model(
+        conn, raw_items, model_hint=model_hint, tenant_id=tenant_id,
+    )
+    if candidates is None:
+        return extraction_jobs.get_job(conn, tenant_id, job_id) or running
+
+    thread_id = str(job["threadId"] or "")
+    thread = None
+    if thread_id:
+        thread = conn.execute(
+            "SELECT owner_id, COALESCE(agent_id, '') AS agent_id"
+            " FROM threads WHERE tenant_id = ? AND thread_id = ?",
+            (tenant_id, thread_id),
+        ).fetchone()
+    owner = str(job["ownerId"] or "")
+    if not owner and thread is not None:
+        candidate_owner = str(thread["owner_id"] or "")
+        owner = candidate_owner if candidate_owner != "system" else ""
+    agent_id = (
+        str(thread["agent_id"]) if thread is not None and thread["agent_id"]
+        else "agent:default"
+    )
+    if candidates:
+        memory_service.stage_candidates(
+            conn, tenant_id, agent_id, candidates, owner_id=owner or None,
+        )
+        memory_service.promote(
+            conn, tenant_id, agent_id, owner_id=owner or None,
+        )
+    if ids:
+        memory_service.mark_raw_processed(conn, tenant_id, ids)
+    return extraction_jobs.mark_done(conn, tenant_id, job_id) or running
+

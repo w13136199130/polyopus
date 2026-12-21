@@ -1,4 +1,4 @@
-"""Knowledge domain (SQLite lexical path; embeddings arrive in a later batch)."""
+"""Knowledge domain: chunking, lexical/vector retrieval and embedding jobs."""
 
 from polyopus.domains.knowledge.service import (
     chunk_markdown,
@@ -6,7 +6,11 @@ from polyopus.domains.knowledge.service import (
     estimate_tokens,
     ingest_document,
     ingest_markdown,
+    list_embedding_jobs,
+    process_pending_jobs,
     resume_pending_jobs,
+    retrieval_capabilities,
+    retry_embedding_job,
     search,
 )
 
@@ -16,6 +20,10 @@ __all__ = [
     "estimate_tokens",
     "ingest_document",
     "ingest_markdown",
+    "list_embedding_jobs",
+    "process_pending_jobs",
     "resume_pending_jobs",
+    "retrieval_capabilities",
+    "retry_embedding_job",
     "search",
 ]

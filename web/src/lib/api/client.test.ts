@@ -5,6 +5,7 @@ import {
   apiFetch,
   errorIntent,
   newTraceId,
+  readCsrfToken,
   resetUnauthorizedLatch,
 } from "./client";
 
@@ -18,6 +19,7 @@ function jsonResponse(status: number, body: unknown, headers?: Record<string, st
 afterEach(() => {
   vi.unstubAllGlobals();
   resetUnauthorizedLatch();
+  document.cookie = "poly_csrf=; Max-Age=0; path=/";
 });
 
 describe("apiFetch", () => {
@@ -39,6 +41,26 @@ describe("apiFetch", () => {
     const headers = init?.headers as Record<string, string>;
     expect(headers["Content-Type"]).toBe("application/json");
     expect(headers["X-Trace-Id"]).toMatch(/^tr_fe_[0-9a-f]{16}$/);
+    expect(headers["X-CSRF-Token"]).toBeUndefined();
+  });
+
+  it("echoes the double-submit CSRF cookie on unsafe methods", async () => {
+    document.cookie = "poly_csrf=csrf-token-123; path=/";
+    expect(readCsrfToken()).toBe("csrf-token-123");
+    const fetchMock = vi.fn(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        void input;
+        void init;
+        return jsonResponse(200, { ok: true });
+      },
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await apiFetch("/threads", { method: "POST", body: "{}" });
+
+    const [, init] = fetchMock.mock.calls[0]!;
+    const headers = init?.headers as Record<string, string>;
+    expect(headers["X-CSRF-Token"]).toBe("csrf-token-123");
   });
 
   it("maps the error envelope into ApiError (code + traceId)", async () => {

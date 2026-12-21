@@ -75,6 +75,9 @@ export interface Thread {
   settings?: ThreadSettings;
   ownerId?: string;
   visibility?: "owner" | "groups" | "all" | string;
+  /** Real entry source derived by the server (web/channel/ticket/branch/system). */
+  source?: string;
+  sourceLabel?: string;
   /** Server-computed: true for an explicitly shared conversation. */
   readOnly?: boolean;
 }
@@ -87,7 +90,7 @@ export interface ModelRow {
 }
 
 export interface ModelListResponse {
-  source: "env" | "registry" | "fake";
+  source: "env" | "registry" | "fake" | "none";
   defaultModel: string;
   items: ModelRow[];
 }
@@ -166,6 +169,8 @@ export interface Message {
   content: string;
   /** Structured blocks (text + reasoning); older rows only have content. */
   blocks?: MessageBlock[];
+  /** D-06: skills read during this turn (assistant rows only). */
+  usedSkills?: SkillUsageEntry[];
   status: string;
   seq: number;
   createdAt: number;
@@ -274,9 +279,25 @@ export interface ChannelRow {
   updatedAt: number;
 }
 
+export interface ChannelAdapterCapability {
+  kind: string;
+  displayName: string;
+  sourceKind: string;
+  implemented: boolean;
+  supportsEventVerification: boolean;
+  supportsReplies: boolean;
+  supportsCards: boolean;
+  supportsCardUpdate: boolean;
+  supportsTyping: boolean;
+  credentialFields: string[];
+  webhookPathTemplate: string;
+  eventReplayWindowSeconds: number;
+}
+
 export interface ChannelListResponse {
   items: ChannelRow[];
   supported: string[];
+  adapters?: ChannelAdapterCapability[];
 }
 
 export interface ChannelRoute {
@@ -569,6 +590,8 @@ export interface ModelServiceRow {
   name: string;
   kind: string;
   description: string;
+  embeddingStrategy?: "local-hash" | "remote" | string | null;
+  semantic?: boolean;
   baseUrl: string;
   configured: boolean;
   hasKey: boolean;
@@ -781,6 +804,8 @@ export interface SecuritySnapshot {
     auditRetentionDays: number;
     pluginSignature: string;
     mfa: string;
+    mfaEnrolledUsers?: number;
+    mfaTotalUsers?: number;
     commandGuard: string;
     sensitiveInfoScan: string;
     skillScan: string;
@@ -910,6 +935,26 @@ export interface GroupMemberRow {
 
 export interface GroupListResponse {
   items: GroupRow[];
+}
+
+export interface SourceActorRow {
+  id: string;
+  actorId: string;
+  sourceKind: string;
+  externalId: string;
+  displayName: string | null;
+  kind: "human" | "bot" | "system" | string;
+  linkedUserId: string | null;
+  linkedUsername?: string | null;
+  linkedDisplayName?: string | null;
+  status: "active" | "merged" | "deleted" | string;
+  metadata?: Record<string, unknown>;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface SourceActorListResponse {
+  items: SourceActorRow[];
 }
 
 export interface GroupOptionRow {
@@ -1196,7 +1241,14 @@ export interface TeamMemberRow {
 }
 
 /** v1.1 orchestration slice 1: persisted team roster (read-only in the UI). */
-export interface TeamRow {
+export interface TeamExecutionMeta {
+  mode: "parallel_fanout";
+  planner: "none" | "caller";
+  summaryMode: "deterministic";
+  negotiation: boolean;
+}
+
+export interface TeamRow extends TeamExecutionMeta {
   id: string;
   teamId: string;
   name: string;
@@ -1213,7 +1265,7 @@ export interface TeamListResponse {
   items: TeamRow[];
 }
 
-export interface TeamRunResult {
+export interface TeamRunResult extends TeamExecutionMeta {
   parentRunId: string;
   roomThreadId: string;
   task: string;
@@ -1249,6 +1301,9 @@ export interface KnowledgeBaseRow {
   ownerId?: string;
   docCount: number;
   chunkCount: number;
+  embeddingModel?: string | null;
+  embeddingDim?: number | null;
+  embeddingVersion?: string | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -1285,12 +1340,38 @@ export interface KnowledgeSearchResult {
     provider: string;
     serviceId: string;
     model: string;
+    strategy?: "local-hash" | "remote" | "local-onnx" | string;
+    semantic?: boolean;
+    dimension?: number;
   };
+  vectorBackend?: string | null;
   components?: { lexical: number; embedding: number };
 }
 
+export interface KnowledgeRetrievalCheck {
+  id: string;
+  ok: boolean;
+  detail: string;
+}
+
+export interface KnowledgeVectorBackend {
+  engine: string;
+  available: boolean;
+  version?: string | null;
+  detail?: string | null;
+}
+
 export interface KnowledgeRetrievalCapabilities {
+  featureEnabled?: boolean;
+  prerequisitesOk?: boolean;
+  checks?: KnowledgeRetrievalCheck[];
+  reason?: string | null;
   embeddingConfigured: boolean;
+  embeddingStrategy?: "local-hash" | "remote" | "local-onnx" | string | null;
+  embeddingSemantic?: boolean;
+  embeddingProvider?: string | null;
+  embeddingModel?: string | null;
+  vectorBackend?: KnowledgeVectorBackend;
   modes: string[];
   defaultMode: string;
   notes?: Record<string, string>;
@@ -1304,6 +1385,11 @@ export interface ConnectorCatalogRow {
   category: string | null;
   capability?: string;
   executionSupported?: boolean;
+  executionReady?: boolean;
+  toolExecutionSupported?: boolean;
+  credentialOnly?: boolean;
+  executionReason?: string | null;
+  probeMode?: string;
   note?: string;
 }
 
@@ -1321,7 +1407,21 @@ export interface ConnectorInstanceRow {
   configured: boolean;
   capability?: string;
   executionSupported?: boolean;
+  executionReady?: boolean;
+  toolExecutionSupported?: boolean;
+  credentialOnly?: boolean;
+  executionReason?: string | null;
+  probeMode?: string;
   capabilityNote?: string;
+  authorized?: boolean;
+  oauthStatus?: string;
+  tokenExpiresAt?: number | null;
+  tokenExpired?: boolean;
+  scopes?: string[];
+  providerAccount?: string | null;
+  lastError?: string | null;
+  lastRefreshAt?: number | null;
+  lastDiscoverAt?: number | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -1365,6 +1465,23 @@ export interface PluginRow {
   discoveredAt?: number | null;
   lastError?: string | null;
   signed: boolean;
+  signatureAlgorithm?: "ed25519" | "legacy" | "none" | string;
+  signer?: string;
+  signatureVerified?: boolean;
+  trustState?: "verified" | "untrusted" | "unsigned" | string;
+  runtimeTimeoutSeconds?: number | null;
+  sandboxMode?: string;
+  sandboxRequestedMode?: string;
+  sandboxBlockedReason?: string;
+  isolationLevel?: string;
+  osSandboxed?: boolean;
+  revoked?: boolean;
+  revokedAt?: number | null;
+  revocationReason?: string;
+  revocationVersion?: string;
+  permissionSummary?: Record<string, unknown>;
+  networkAllowlist?: string[];
+  dependencies?: Record<string, string>;
   installedAt: number;
 }
 
@@ -1407,6 +1524,7 @@ export interface AdminSettings {
   version: string;
   modelName: string | null;
   modelConfigured: boolean;
+  modelSource: "env" | "registry" | "fake" | "none";
   dataDir: string | null;
   workspaceDir: string | null;
   publicBaseUrl: string | null;
@@ -1430,10 +1548,18 @@ export interface AppObservabilitySettings {
   baseUrl: string;
   publicKey: string;
   hasSecretKey: boolean;
+  effective?: boolean;
+  traceExport?: boolean;
+  connectionTestAvailable?: boolean;
+  reason?: string;
+  note?: string;
 }
 
 export interface AppCaptchaSettings {
   provider: string;
+  effective?: boolean;
+  reason?: string;
+  note?: string;
 }
 
 export interface AppPasskeySettings {
@@ -1441,6 +1567,9 @@ export interface AppPasskeySettings {
   rpId: string;
   rpName: string;
   origins: string[];
+  effective?: boolean;
+  reason?: string;
+  note?: string;
 }
 
 export interface AppConfigFile {
@@ -1489,6 +1618,7 @@ export interface AppConfigSnapshot {
     embeddedWorker: boolean;
     capabilityShadowEnabled: boolean;
     capabilitySnapshotRead: boolean;
+    skillPromptMode?: string;
     skillMarketMode: string;
     databasePath: string;
   };
@@ -1499,7 +1629,10 @@ export interface AppUpdateInfo {
   latestVersion: string;
   updateAvailable: boolean;
   channel: string;
-  checkedAt?: number;
+  mode?: string;
+  checked?: boolean;
+  autoCheck?: boolean;
+  checkedAt?: number | null;
   note: string;
 }
 
@@ -1521,6 +1654,10 @@ export interface HttpsCheckStep {
 
 export interface HttpsCheckResult {
   ok: boolean;
+  mode?: string;
+  acmeIntegrated?: boolean;
+  certificateIssued?: boolean;
+  stagingRequested?: boolean;
   steps: HttpsCheckStep[];
   message: string;
 }
@@ -1662,14 +1799,104 @@ export interface MemoryTopicListResponse {
   items: MemoryTopic[];
 }
 
+export interface MemoryRetrievalWeights {
+  lexical: number;
+  vector: number;
+  recency: number;
+  confidence: number;
+}
+
+export interface MemoryExplanation {
+  mode: "keyword" | "hybrid" | string;
+  weights: MemoryRetrievalWeights;
+  components: {
+    lexical: {
+      score: number;
+      overlap?: number;
+      bm25?: number;
+      kindMatch?: boolean;
+      weight?: number;
+    };
+    vector: {
+      score: number;
+      raw?: number | null;
+      weight?: number;
+      available?: boolean;
+      model?: string | null;
+      error?: string | null;
+    };
+    recency: {
+      score: number;
+      ageDays?: number;
+      weight?: number;
+    };
+    confidence: {
+      score: number;
+      weight?: number;
+    };
+  };
+  total: number;
+}
+
 export interface MemoryHit {
   atom: MemoryAtom;
   score: number;
+  retrievalMode?: "keyword" | "hybrid" | string;
+  explanation?: MemoryExplanation;
+  source?: string;
+  evidence?: Record<string, unknown>;
+}
+
+export interface MemoryRetrievalInfo {
+  mode: "keyword" | "hybrid" | string;
+  label: string;
+  semantic: boolean;
+  vector: boolean;
+  bm25?: boolean;
+  hybrid?: boolean;
+  description: string;
+  scoring: string;
+  weights?: MemoryRetrievalWeights;
+  embedding?: {
+    provider?: string;
+    serviceId?: string;
+    model?: string;
+    strategy?: string;
+    semantic?: boolean;
+  };
+  fallbackReason?: string;
 }
 
 export interface MemorySearchResult {
   query: string;
+  retrieval?: MemoryRetrievalInfo;
   items: MemoryHit[];
+}
+
+export interface MemoryExtractionJob {
+  jobId: string;
+  ownerId: string;
+  threadId: string;
+  model: string;
+  status: "failed" | "running" | "done" | string;
+  attempts: number;
+  errorCode?: string | null;
+  error?: string | null;
+  rawEventIds: string[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface MemoryExtractionJobStats {
+  failed: number;
+  running: number;
+  done: number;
+  total: number;
+}
+
+export interface MemoryExtractionJobListResponse {
+  items: MemoryExtractionJob[];
+  stats: MemoryExtractionJobStats;
 }
 
 export interface MemorySummary {
@@ -1682,6 +1909,7 @@ export interface MemorySummary {
   growth: Array<{ date: string; count: number }>;
   newLast7Days: number;
   recent: MemoryAtom[];
+  retrieval?: MemoryRetrievalInfo;
 }
 
 export interface MemoryEvent {
@@ -1821,6 +2049,41 @@ export interface SkillDisplay {
   en?: SkillDisplayLocale;
 }
 
+export interface SkillDependencyIssue {
+  dependency: string;
+  kind: "skill" | "tool" | "unknown";
+  target: string;
+  reason:
+    | "not_found" | "disabled" | "not_bound" | "not_enabled"
+    | "cycle" | "invalid" | "unsupported";
+}
+
+export interface SkillDependencyStatus {
+  ok: boolean;
+  missingDependencies: string[];
+  issues: SkillDependencyIssue[];
+}
+
+export interface SkillUsageEntry {
+  usageId: number;
+  skillId: string;
+  skillName: string;
+  contentHash: string;
+  threadId: string;
+  turnId: string;
+  runId: string;
+  agentId: string;
+  reason: string;
+  createdAt: number;
+}
+
+export interface SkillUsageList {
+  skillId: string;
+  total: number;
+  lastUsedAt?: number | null;
+  items: SkillUsageEntry[];
+}
+
 export interface Skill {
   skillId: string;
   packId: string;
@@ -1830,6 +2093,11 @@ export interface Skill {
   emoji: string;
   display?: SkillDisplay;
   metadata?: Record<string, string>;
+  version?: string;
+  dependencies?: string[];
+  allowedTools?: string[];
+  whenToUse?: string;
+  dependencyStatus?: SkillDependencyStatus;
   updatedAt: number;
   path: string;
   builtin?: boolean;

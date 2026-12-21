@@ -1,11 +1,17 @@
 import { useEffect, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { Button, Dialog, Drawer } from "@/components/ui";
 import {
+  connectorKeys,
   useConnectorTools,
   useCreateConnector,
   useDeleteConnector,
   useDiscoverConnector,
+  useOAuthPending,
   useProbeConnector,
+  useRefreshConnectorOAuth,
+  useRevokeConnectorOAuth,
+  useStartOAuth,
   useUpdateConnector,
   useUpdateConnectorTool,
 } from "@/features/connectors/api";
@@ -52,11 +58,30 @@ function authText(value: string): string {
   return value;
 }
 
-function statusText(value: string, probed: boolean): string {
-  if (value === "active") return probed ? "配置有效（本地校验）" : "待校验";
-  if (value === "expired") return "已过期";
+function statusText(
+  value: string,
+  probed: boolean,
+  executionSupported: boolean,
+  authKind: string,
+  authorized: boolean,
+): string {
+  if (value === "pending") {
+    return authKind === "oauth" && !authorized ? "待授权" : "待探测";
+  }
+  if (value === "active") {
+    if (!executionSupported) {
+      return probed ? "本地校验通过（仅保存凭证）" : "仅保存凭证";
+    }
+    if (authKind === "oauth" && !authorized) return "待授权";
+    return probed ? "已连接（远端校验通过）" : "已连接";
+  }
+  if (value === "expired") {
+    return authKind === "oauth" ? "已过期（需重新授权）" : "已过期";
+  }
   if (value === "disabled") return "已停用";
-  if (value === "error") return "配置不完整";
+  if (value === "error") {
+    return executionSupported ? "连接失败" : "配置不完整";
+  }
   return value;
 }
 
@@ -97,12 +122,16 @@ function serverConfig(servers: McpServer[]): Record<string, unknown> {
 export function ConnectorDrawer({
   open, instance, initialKind, initialTransport, catalog, onClose, onNotice, onError,
 }: Props) {
+  const queryClient = useQueryClient();
   const create = useCreateConnector();
   const update = useUpdateConnector();
   const remove = useDeleteConnector();
   const probe = useProbeConnector();
   const discover = useDiscoverConnector();
   const toggleTool = useUpdateConnectorTool();
+  const startOAuth = useStartOAuth();
+  const refreshOAuth = useRefreshConnectorOAuth();
+  const revokeOAuth = useRevokeConnectorOAuth();
   const toolsQuery = useConnectorTools(
     instance && (instance.kind === "mcp" || instance.executionSupported)
       ? instance.instanceId : null,
@@ -119,6 +148,10 @@ export function ConnectorDrawer({
   ]);
   const [configText, setConfigText] = useState(MCP_TEMPLATE);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [oauthLink, setOauthLink] = useState<
+    { stateId: string; authorizeUrl: string } | null
+  >(null);
+  const oauthPendingQuery = useOAuthPending(oauthLink?.stateId ?? null);
 
   useEffect(() => {
     if (!open) return;
@@ -144,7 +177,29 @@ export function ConnectorDrawer({
     );
     setConfigText(editing ? "" : kind === "mcp" ? MCP_TEMPLATE : "");
     setConfirmDelete(false);
+    setOauthLink(null);
   }, [open, instance, initialKind, initialTransport]);
+
+  useEffect(() => {
+    if (!oauthLink || !oauthPendingQuery.data) return;
+    const status = oauthPendingQuery.data.status;
+    if (status === "pending") return;
+    if (status === "authorized") {
+      onNotice("OAuth 授权成功，工具列表已刷新");
+      void queryClient.invalidateQueries({ queryKey: connectorKeys.instances });
+      if (instance) {
+        void queryClient.invalidateQueries({
+          queryKey: connectorKeys.tools(instance.instanceId),
+        });
+      }
+    } else {
+      onError(`OAuth 授权未完成：${status}`);
+    }
+    setOauthLink(null);
+  }, [
+    oauthLink, oauthPendingQuery.data, onNotice, onError,
+    queryClient, instance,
+  ]);
 
   const effectiveKind = instance?.kind ?? kind;
   const catalogRow = catalog.find((row) => row.kind === effectiveKind);
@@ -152,6 +207,8 @@ export function ConnectorDrawer({
   const executionSupported = isMcp || Boolean(
     instance?.executionSupported ?? catalogRow?.executionSupported,
   );
+  const probeMode = catalogRow?.probeMode ?? instance?.probeMode ?? "local_validation";
+  const probeLabel = probeMode === "remote_probe" ? "测试连接" : "校验配置";
 
   function switchToJson() {
     if (servers.some((server) => server.name.trim())) {
@@ -269,7 +326,11 @@ export function ConnectorDrawer({
     probe.mutate(instance.instanceId, {
       onSuccess: (result) =>
         result.ok
-          ? onNotice(`${instance.displayName} 配置有效（仅本地校验，未连接远端）`)
+          ? onNotice(
+            `${instance.displayName} ${
+              result.message ?? "本地配置校验通过；未发起远端连接或认证"
+            }`,
+          )
           : onError(`${instance.displayName}: ${result.error ?? "配置不完整"}`),
       onError: (err) => onError(messageOf(err)),
     });
@@ -287,6 +348,44 @@ export function ConnectorDrawer({
             : `发现 ${result.items.length} 个工具`);
         }
       },
+      onError: (err) => onError(messageOf(err)),
+    });
+  }
+
+  function startOAuthFlow() {
+    if (!instance) return;
+    startOAuth.mutate(
+      { kind: effectiveKind, instanceId: instance.instanceId },
+      {
+        onSuccess: (started) => {
+          setOauthLink({
+            stateId: started.stateId,
+            authorizeUrl: started.authorizeUrl,
+          });
+          onNotice("已打开 OAuth 授权页，请在浏览器中完成授权");
+          try {
+            window.open(started.authorizeUrl, "_blank", "noopener,noreferrer");
+          } catch {
+            // Popup blocked: the link below remains available.
+          }
+        },
+        onError: (err) => onError(messageOf(err)),
+      },
+    );
+  }
+
+  function refreshOAuthFlow() {
+    if (!instance) return;
+    refreshOAuth.mutate(instance.instanceId, {
+      onSuccess: () => onNotice(`已刷新 ${instance.displayName} 的访问令牌`),
+      onError: (err) => onError(messageOf(err)),
+    });
+  }
+
+  function revokeOAuthFlow() {
+    if (!instance) return;
+    revokeOAuth.mutate(instance.instanceId, {
+      onSuccess: () => onNotice(`已撤销 ${instance.displayName} 的授权`),
       onError: (err) => onError(messageOf(err)),
     });
   }
@@ -313,7 +412,9 @@ export function ConnectorDrawer({
             ? `${catalogRow?.name ?? instance.kind} · ${authText(instance.authKind)} · ${
               executionSupported ? `${instance.toolsCount} 个工具` : "仅保存凭证"
             }`
-            : "凭证加密保存且只写不读；校验配置只检查必填字段与 JSON 形状，不发起远端连接。"
+            : probeMode === "remote_probe"
+              ? "凭证加密保存且只写不读；连接测试会校验远端授权并发现工具。"
+              : "凭证加密保存且只写不读；校验配置只检查必填字段与 JSON 形状，不发起远端连接。"
         }
         width={600}
         footer={
@@ -321,7 +422,7 @@ export function ConnectorDrawer({
             {instance ? (
               <>
                 <Button variant="ghost" size="sm" onClick={test} loading={probe.isPending}>
-                  校验配置
+                  {probeLabel}
                 </Button>
                 <Button
                   variant="ghost"
@@ -378,7 +479,13 @@ export function ConnectorDrawer({
               </div>
               <div>
                 <span>状态</span>
-                <b>{statusText(instance.status, instance.lastProbeAt !== null)}</b>
+                <b>
+                  {statusText(
+                    instance.status, instance.lastProbeAt !== null,
+                    executionSupported, instance.authKind,
+                    Boolean(instance.authorized),
+                  )}
+                </b>
               </div>
               <div>
                 <span>工具</span>
@@ -653,12 +760,75 @@ export function ConnectorDrawer({
           ) : null}
 
           {instance?.authKind === "oauth" ? (
-            <div className={styles.oauth}>
+            <div className={styles.oauth} data-testid="connector-oauth">
               <div>
-                <b>OAuth 授权</b>
-                <span>真实 provider 授权随 v1.1 接入；当前不会打开占位地址。</span>
+                <b>
+                  {instance.authorized ? "OAuth 已授权" : "OAuth 尚未授权"}
+                </b>
+                <span data-testid="connector-oauth-status">
+                  {instance.authorized
+                    ? `账号 ${instance.providerAccount || "—"} · 令牌到期 ${
+                      instance.tokenExpiresAt
+                        ? new Date(instance.tokenExpiresAt * 1000).toLocaleString("zh-CN")
+                        : "未知"
+                    } · scopes ${
+                      (instance.scopes ?? []).join(" ") || "—"
+                    }${
+                      instance.tokenExpired ? " · 令牌已过期" : ""
+                    }`
+                    : "使用 OAuth2 + PKCE 授权；完成后自动加密保存令牌并发现工具。"}
+                  {instance.lastError ? ` · 最近错误：${instance.lastError}` : ""}
+                </span>
+                {oauthLink ? (
+                  <a
+                    href={oauthLink.authorizeUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    data-testid="connector-oauth-link"
+                  >
+                    在新窗口打开授权页
+                  </a>
+                ) : null}
+                {oauthPendingQuery.data ? (
+                  <span data-testid="connector-oauth-pending">
+                    授权状态：{oauthPendingQuery.data.status}
+                  </span>
+                ) : null}
               </div>
-              <span className={styles.hint}>v1.1</span>
+              <div className={styles.oauthActions}>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  data-testid="connector-oauth-start"
+                  loading={startOAuth.isPending}
+                  onClick={startOAuthFlow}
+                >
+                  {instance.authorized ? "重新授权" : "OAuth 授权"}
+                </Button>
+                {instance.authorized ? (
+                  <>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      data-testid="connector-oauth-refresh"
+                      loading={refreshOAuth.isPending}
+                      onClick={refreshOAuthFlow}
+                    >
+                      刷新令牌
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className={styles.danger}
+                      data-testid="connector-oauth-revoke"
+                      loading={revokeOAuth.isPending}
+                      onClick={revokeOAuthFlow}
+                    >
+                      撤销授权
+                    </Button>
+                  </>
+                ) : null}
+              </div>
             </div>
           ) : null}
         </div>

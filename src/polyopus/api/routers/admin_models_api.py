@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, Request
 from pydantic import AliasChoices, BaseModel, Field
 
 from polyopus.api.deps import get_db, require_permission
+from polyopus.config import is_dev_env
 from polyopus.domains.identity.service import User
 from polyopus.domains.models import service
 
@@ -132,8 +133,12 @@ def list_providers(
         note = "已配置数据库供应商，优先于环境变量 provider 生效"
     elif env_configured:
         note = "环境变量 provider 作为兜底生效；配置并启用数据库供应商后将优先使用"
+    elif db_usable:
+        note = "数据库 provider 生效"
+    elif settings.allow_fake_model and is_dev_env(settings.env):
+        note = "未配置任何 provider；当前使用 FakeModel 模拟输出（仅开发/测试）"
     else:
-        note = "未设置环境变量 provider，数据库 provider 生效"
+        note = "未配置可用 provider；调用模型会返回 MODEL_NOT_CONFIGURED"
     return {
         "env": {
             "configured": env_configured,

@@ -22,6 +22,7 @@ from polyopus.config import Settings
 from polyopus.kernel.tools import DEMO_SLEEP_SPEC, GATEWAY_SPECS
 from polyopus.platform.db import migrator as m
 from polyopus.platform.db.seed import ensure_admin
+from polyopus.platform.errors import AppError
 from polyopus.platform.events.store import EventStore
 from polyopus.workers import async_tools
 from polyopus.workers.worker_loop import run_worker_loop
@@ -187,3 +188,257 @@ def test_async_cancel_is_observable_and_terminal(
         turn_id,
     )
     assert [str(e["type"]) for e in events] == ["tool.async_cancelled"]
+
+
+# ---- LV1-05: bounded execution, quotas, process cleanup, restart recovery ----
+
+
+def _async_call(
+    db: Path,
+    workspace: Path,
+    *,
+    turn_id: str,
+    thread_id: str,
+    seconds: float,
+    timeout_seconds: float = 5.0,
+) -> tuple[dict, str]:
+    conn = m.connect(db)
+    try:
+        handle = async_tools.start_async_call(
+            conn, EventStore(conn),
+            internal="demo.sleep",
+            arguments_json=json.dumps({"seconds": seconds}),
+            risk="low",
+            workspace=workspace,
+            timeout_seconds=timeout_seconds,
+            tenant_id="default",
+            thread_id=thread_id,
+            turn_id=turn_id,
+            run_id="run_async_test",
+        )
+        return handle, str(handle["tool_call_id"])
+    finally:
+        conn.close()
+
+
+def _wait_until(predicate, timeout: float = 5.0) -> None:
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if predicate():
+            return
+        time.sleep(0.05)
+    raise AssertionError("condition not reached before timeout")
+
+
+def _cancel_call(db: Path, tool_call_id: str) -> None:
+    conn = m.connect(db)
+    try:
+        async_tools.cancel_async(conn, EventStore(conn), tool_call_id)
+    finally:
+        conn.close()
+
+
+def test_async_concurrency_quota_scopes_return_clear_error(
+    env: tuple[Path, Path, TestClient],
+) -> None:
+    db, workspace, client = env
+    thread = client.post("/api/v1/threads", json={"title": "quota"}).json()["threadId"]
+    turn_a = _post_turn(client, thread, "a")
+    turn_b = _post_turn(client, thread, "b")
+    try:
+        async_tools.configure_limits(async_tools.AsyncToolLimits(
+            max_workers=8, max_per_tenant=4, max_per_turn=1,
+        ))
+        _, first = _async_call(
+            db, workspace, turn_id=turn_a, thread_id=thread, seconds=5,
+        )
+        with pytest.raises(AppError) as turn_limited:
+            _async_call(
+                db, workspace, turn_id=turn_a, thread_id=thread, seconds=5,
+            )
+        assert turn_limited.value.code == "RATE_LIMITED"
+        assert turn_limited.value.details["reason"] == "async_tool_concurrency_limit"
+        assert turn_limited.value.details["scope"] == "turn"
+        _cancel_call(db, first)
+        _wait_event(db, turn_a, "tool.async_cancelled")
+        _wait_until(lambda: async_tools.active_job_count() == 0)
+
+        async_tools.configure_limits(async_tools.AsyncToolLimits(
+            max_workers=8, max_per_tenant=1, max_per_turn=4,
+        ))
+        _, first = _async_call(
+            db, workspace, turn_id=turn_a, thread_id=thread, seconds=5,
+        )
+        with pytest.raises(AppError) as tenant_limited:
+            _async_call(
+                db, workspace, turn_id=turn_b, thread_id=thread, seconds=5,
+            )
+        assert tenant_limited.value.details["scope"] == "tenant"
+        _cancel_call(db, first)
+        _wait_event(db, turn_a, "tool.async_cancelled")
+        _wait_until(lambda: async_tools.active_job_count() == 0)
+
+        async_tools.configure_limits(async_tools.AsyncToolLimits(
+            max_workers=1, max_per_tenant=4, max_per_turn=4,
+        ))
+        _, first = _async_call(
+            db, workspace, turn_id=turn_a, thread_id=thread, seconds=5,
+        )
+        with pytest.raises(AppError) as global_limited:
+            _async_call(
+                db, workspace, turn_id=turn_b, thread_id=thread, seconds=5,
+            )
+        assert global_limited.value.details["scope"] == "global"
+        _cancel_call(db, first)
+        _wait_event(db, turn_a, "tool.async_cancelled")
+        _wait_until(lambda: async_tools.active_job_count() == 0)
+
+        rows = _rows(
+            db,
+            "SELECT status, error_code FROM tool_calls WHERE error_code = 'concurrency_limit'",
+        )
+        assert len(rows) == 3
+        assert all(row["status"] == "failed" for row in rows)
+        events = _rows(
+            db,
+            "SELECT payload_json FROM events WHERE type = 'tool.failed'"
+            " AND payload_json LIKE '%concurrency_limit%'",
+        )
+        assert len(events) == 3
+    finally:
+        async_tools.configure_limits(Settings())
+
+
+def test_timeout_kills_child_process_and_leaves_no_worker(
+    env: tuple[Path, Path, TestClient], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    db, workspace, client = env
+    thread = client.post("/api/v1/threads", json={"title": "kill"}).json()["threadId"]
+    turn_id = _post_turn(client, thread, "timeout")
+    spawned: list[object] = []
+    original = async_tools._spawn_child
+
+    def recording_spawn(**kwargs: object):
+        proc = original(**kwargs)  # type: ignore[arg-type]
+        spawned.append(proc)
+        return proc
+
+    monkeypatch.setattr(async_tools, "_spawn_child", recording_spawn)
+    async_tools.configure_limits(async_tools.AsyncToolLimits(
+        max_workers=4, max_per_tenant=4, max_per_turn=4,
+    ))
+    try:
+        _async_call(
+            db, workspace, turn_id=turn_id, thread_id=thread,
+            seconds=5, timeout_seconds=0.3,
+        )
+        payload = _wait_event(db, turn_id, "tool.failed", timeout=5.0)
+        assert payload["code"] == "timeout"
+        assert spawned
+        proc = spawned[0]
+        assert proc.poll() is not None  # type: ignore[attr-defined]
+        _wait_until(lambda: async_tools.active_job_count() == 0)
+    finally:
+        async_tools.configure_limits(Settings())
+
+
+def test_cancel_kills_child_process_and_leaves_no_worker(
+    env: tuple[Path, Path, TestClient], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    db, workspace, client = env
+    thread = client.post("/api/v1/threads", json={"title": "cancel-kill"}).json()["threadId"]
+    turn_id = _post_turn(client, thread, "cancel")
+    spawned: list[object] = []
+    original = async_tools._spawn_child
+
+    def recording_spawn(**kwargs: object):
+        proc = original(**kwargs)  # type: ignore[arg-type]
+        spawned.append(proc)
+        return proc
+
+    monkeypatch.setattr(async_tools, "_spawn_child", recording_spawn)
+    async_tools.configure_limits(async_tools.AsyncToolLimits(
+        max_workers=4, max_per_tenant=4, max_per_turn=4,
+    ))
+    try:
+        handle, tool_call_id = _async_call(
+            db, workspace, turn_id=turn_id, thread_id=thread, seconds=5,
+        )
+        _wait_until(lambda: bool(spawned))
+        _cancel_call(db, tool_call_id)
+        payload = _wait_event(db, turn_id, "tool.async_cancelled", timeout=5.0)
+        assert payload["reason"] == "cancelled by user"
+        proc = spawned[0]
+        _wait_until(
+            lambda: proc.poll() is not None  # type: ignore[attr-defined]
+            and async_tools.active_job_count() == 0,
+        )
+        assert handle["status"] == "running"
+    finally:
+        async_tools.configure_limits(Settings())
+
+
+def test_restart_recovery_marks_orphaned_async_call_failed(
+    env: tuple[Path, Path, TestClient],
+) -> None:
+    from polyopus.workers.recovery import recover_expired
+
+    db, _workspace, client = env
+    thread = client.post("/api/v1/threads", json={"title": "recover"}).json()["threadId"]
+    turn_id = _post_turn(client, thread, "orphan")
+    now = int(time.time())
+    conn = m.connect(db)
+    try:
+        conn.execute(
+            "INSERT INTO tool_calls"
+            " (tool_call_id, tenant_id, turn_id, run_id, tool_key, args_json,"
+            "  status, risk, started_at, executor_id, heartbeat_at)"
+            " VALUES ('tc_orphan', 'default', ?, 'run_old', 'demo.sleep',"
+            " '{\"seconds\": 5}', 'running', 'low', ?, 'old-host:999999:dead', ?)",
+            (turn_id, now, now - 1000),
+        )
+        conn.commit()
+        assert recover_expired(
+            conn, EventStore(conn), owner="restart-test", now=now,
+        ) == []
+    finally:
+        conn.close()
+    row = _rows(
+        db, "SELECT status, error_code FROM tool_calls WHERE tool_call_id = 'tc_orphan'",
+    )[0]
+    assert (row["status"], row["error_code"]) == ("failed", "interrupted")
+    payload = _wait_event(db, turn_id, "tool.failed", timeout=2.0)
+    assert payload["code"] == "interrupted"
+    assert payload["retryable"] is True
+
+
+def test_recovery_skips_live_local_async_call(
+    env: tuple[Path, Path, TestClient],
+) -> None:
+    from polyopus.domains.tools.async_control import recover_orphaned_async_calls
+
+    db, workspace, client = env
+    thread = client.post("/api/v1/threads", json={"title": "live"}).json()["threadId"]
+    turn_id = _post_turn(client, thread, "live")
+    async_tools.configure_limits(async_tools.AsyncToolLimits(
+        max_workers=4, max_per_tenant=4, max_per_turn=4,
+    ))
+    try:
+        _handle, live_id = _async_call(
+            db, workspace, turn_id=turn_id, thread_id=thread, seconds=5,
+        )
+        conn = m.connect(db)
+        try:
+            recovered = recover_orphaned_async_calls(conn, EventStore(conn))
+        finally:
+            conn.close()
+        assert live_id not in recovered
+        row = _rows(
+            db, "SELECT status FROM tool_calls WHERE tool_call_id = ?", live_id,
+        )[0]
+        assert row["status"] == "running"
+        _cancel_call(db, live_id)
+        _wait_event(db, turn_id, "tool.async_cancelled")
+        _wait_until(lambda: async_tools.active_job_count() == 0)
+    finally:
+        async_tools.configure_limits(Settings())

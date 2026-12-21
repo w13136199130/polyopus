@@ -46,6 +46,9 @@ test("skills: packs, skills, and expert assembly", async ({ page }) => {
   await card.getByTestId("skill-view").click();
   const view = page.getByRole("dialog", { name: "查看技能" });
   await expect(view).toContainText("线上报错");
+  await expect(view.getByTestId("skill-detail-version")).toContainText("1.0.0");
+  await expect(view.getByTestId("skill-detail-dependencies")).toContainText("无");
+  await expect(view.getByTestId("skill-detail-usage")).toContainText("尚未使用");
   await view.getByTestId("skill-edit").click();
   const edit = page.getByRole("dialog", { name: "编辑技能" });
   await expect(edit.getByTestId("skill-content")).toHaveValue(/线上报错/);

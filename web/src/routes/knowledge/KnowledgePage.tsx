@@ -71,6 +71,13 @@ export function KnowledgePage() {
   const kbs = kbsQuery.data?.items ?? [];
   const retrieval = kbsQuery.data?.retrieval;
   const embeddingConfigured = retrieval?.embeddingConfigured ?? false;
+  const embeddingStrategy = retrieval?.embeddingStrategy ?? null;
+  const embeddingSemantic = retrieval?.embeddingSemantic ?? false;
+  const featureEnabled = retrieval?.featureEnabled ?? embeddingConfigured;
+  const prerequisitesOk = retrieval?.prerequisitesOk ?? embeddingConfigured;
+  const retrievalChecks = retrieval?.checks ?? [];
+  const vectorBackend = retrieval?.vectorBackend;
+  const semanticReady = embeddingConfigured && prerequisitesOk;
   const kbId = activeKb
     ?? kbs.find((row) => row.ownerId === userId)?.kbId
     ?? kbs[0]?.kbId
@@ -185,7 +192,7 @@ export function KnowledgePage() {
     if (!kbId || !query.trim()) return;
     setError(null);
     const started = performance.now();
-    const effectiveMode = embeddingConfigured ? mode : "lexical";
+    const effectiveMode = semanticReady ? mode : "lexical";
     try {
       const found = await search.mutateAsync({
         query: query.trim(), mode: effectiveMode,
@@ -330,9 +337,15 @@ export function KnowledgePage() {
                   active={active}
                   query={query}
                   onQuery={setQuery}
-                  mode={embeddingConfigured ? mode : "lexical"}
+                  mode={semanticReady ? mode : "lexical"}
                   onMode={setMode}
                   embeddingConfigured={embeddingConfigured}
+                  embeddingStrategy={embeddingStrategy}
+                  embeddingSemantic={embeddingSemantic}
+                  featureEnabled={featureEnabled}
+                  prerequisitesOk={prerequisitesOk}
+                  checks={retrievalChecks}
+                  vectorBackend={vectorBackend}
                   running={search.isPending}
                   onSearch={(event) => void runSearch(event)}
                   result={result}

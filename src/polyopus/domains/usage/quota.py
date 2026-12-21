@@ -239,8 +239,13 @@ def list_limits(
     *,
     scope: str | None = None,
     subject_id: str | None = None,
+    limit: int = 500,
+    offset: int = 0,
 ) -> list[dict[str, Any]]:
-    sql = "SELECT * FROM quota_limits WHERE tenant_id = ?"
+    sql = (
+        "SELECT quota_id, scope, scope_id, subject_id, metric, limit_value, window"
+        " FROM quota_limits WHERE tenant_id = ?"
+    )
     params: list[object] = [tenant_id]
     if scope is not None:
         sql += " AND scope = ?"
@@ -248,7 +253,8 @@ def list_limits(
     if subject_id is not None:
         sql += " AND subject_id = ?"
         params.append(subject_id)
-    rows = conn.execute(sql + " ORDER BY id", params).fetchall()
+    params.extend([max(1, min(limit, 500)), max(0, offset)])
+    rows = conn.execute(sql + " ORDER BY id LIMIT ? OFFSET ?", params).fetchall()
     return [
         {
             "quotaId": row["quota_id"],

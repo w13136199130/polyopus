@@ -18,6 +18,7 @@ from polyopus.api.deps import (
     require_step_up,
 )
 from polyopus.config import is_dev_env
+from polyopus.domains.agents.persona import MBTI_TYPES
 from polyopus.domains.identity import lockout, mfa, rbac
 from polyopus.domains.identity.service import (
     Session,
@@ -30,6 +31,11 @@ from polyopus.domains.identity.service import (
 )
 from polyopus.platform.errors import AppError
 from polyopus.platform.security import tokens
+from polyopus.platform.security.csrf import (
+    CSRF_COOKIE,
+    CSRF_MAX_AGE,
+    new_csrf_token,
+)
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -94,7 +100,7 @@ def _cookie_secure(request: Request) -> bool:
 
 def _set_cookies(
     response: Response, *, access: str, refresh: str, access_ttl: int,
-    secure: bool = False,
+    csrf: str, secure: bool = False,
 ) -> None:
     response.set_cookie(
         COOKIE_NAME, access, httponly=True, samesite="lax", max_age=access_ttl,
@@ -103,6 +109,11 @@ def _set_cookies(
     response.set_cookie(
         REFRESH_COOKIE, refresh, httponly=True, samesite="lax",
         max_age=30 * 86400, path="/api/v1/auth", secure=secure,
+    )
+    # Double-submit token: readable by the SPA, echoed in X-CSRF-Token.
+    response.set_cookie(
+        CSRF_COOKIE, csrf, httponly=False, samesite="lax",
+        max_age=CSRF_MAX_AGE, path="/", secure=secure,
     )
 
 
@@ -192,7 +203,8 @@ def login(
     access = _issue_access(request, session_id, user)
     _set_cookies(
         response, access=access, refresh=refresh,
-        access_ttl=settings.access_ttl_seconds, secure=_cookie_secure(request),
+        access_ttl=settings.access_ttl_seconds, csrf=new_csrf_token(),
+        secure=_cookie_secure(request),
     )
     return {
         "accessToken": access,
@@ -223,7 +235,8 @@ def refresh(
     access = _issue_access(request, session_id, user)
     _set_cookies(
         response, access=access, refresh=new_refresh,
-        access_ttl=settings.access_ttl_seconds, secure=_cookie_secure(request),
+        access_ttl=settings.access_ttl_seconds, csrf=new_csrf_token(),
+        secure=_cookie_secure(request),
     )
     return {
         "accessToken": access,
@@ -256,6 +269,10 @@ def reauth(
         COOKIE_NAME, access, httponly=True, samesite="lax",
         max_age=request.app.state.settings.access_ttl_seconds,
         secure=_cookie_secure(request),
+    )
+    response.set_cookie(
+        CSRF_COOKIE, new_csrf_token(), httponly=False, samesite="lax",
+        max_age=CSRF_MAX_AGE, path="/", secure=_cookie_secure(request),
     )
     return {
         "accessToken": access,
@@ -371,15 +388,8 @@ def logout(
         revoke_session(conn, session.session_id)
     response.delete_cookie(COOKIE_NAME)
     response.delete_cookie(REFRESH_COOKIE, path="/api/v1/auth")
+    response.delete_cookie(CSRF_COOKIE, path="/")
     return {"ok": True}
-
-
-MBTI_TYPES = frozenset({
-    "INTJ", "INTP", "ENTJ", "ENTP",
-    "INFJ", "INFP", "ENFJ", "ENFP",
-    "ISTJ", "ISFJ", "ESTJ", "ESFJ",
-    "ISTP", "ISFP", "ESTP", "ESFP",
-})
 
 
 class PersonalityBody(BaseModel):

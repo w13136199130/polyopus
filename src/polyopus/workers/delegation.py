@@ -280,10 +280,12 @@ def _child_tool_specs(
                 tool_key=key,
             )
         )
+    # Child subagents run only workspace tools; skill.read needs the parent
+    # turn's skill allowlist and is intentionally not exposed to children.
     return tuple(
         GATEWAY_SPECS[key]
         for key in sorted(GATEWAY_SPECS)
-        if key in allowed_tools
+        if key in allowed_tools and key != "skill.read"
     )
 
 

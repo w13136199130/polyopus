@@ -69,7 +69,9 @@ def list_keys(
     if not include_revoked:
         where += " AND revoked_at IS NULL"
     rows = conn.execute(
-        f"SELECT * FROM api_keys WHERE {where} ORDER BY id DESC LIMIT 500",
+        "SELECT api_key_id, name, prefix, scopes_json, last_used_at, expires_at,"
+        f" revoked_at, created_at FROM api_keys WHERE {where}"
+        " ORDER BY id DESC LIMIT 500",
         (user.tenant_id, user.user_id),
     ).fetchall()
     return [

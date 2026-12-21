@@ -24,22 +24,42 @@ FAMILIES = (
 CATALOG: dict[str, tuple[dict[str, Any], ...]] = {
     "embedding": (
         {
-            "key": "onnx", "name": "ONNX (Local)", "kind": "local",
-            "description": "本地 ONNX 向量模型，不依赖外部密钥。",
+            "key": "onnx", "name": "Local Hash（本地哈希 · 非语义）",
+            "kind": "local",
+            "description": (
+                "本地 token 哈希向量（256 维，local-hash），只做词面哈希、"
+                "不具备语义理解；仅用于离线/开发测试。"
+            ),
             "requiresKey": False, "builtin": True,
             "baseUrl": "", "models": ["bge-m3"],
+            "embeddingStrategy": "local-hash", "semantic": False,
+        },
+        {
+            "key": "fastembed", "name": "Local ONNX（fastembed）",
+            "kind": "fastembed",
+            "description": (
+                "本地真实 ONNX 语义向量（可选依赖 fastembed）；未安装依赖时门禁不通过，"
+                "不会回退为非语义结果。"
+            ),
+            "requiresKey": False, "builtin": True,
+            "baseUrl": "", "models": ["BAAI/bge-small-zh-v1.5"],
+            "embeddingStrategy": "local-onnx", "semantic": True,
         },
         {
             "key": "siliconflow", "name": "SiliconFlow", "kind": "openai_compat",
-            "description": "OpenAI 兼容向量接口。", "requiresKey": True,
+            "description": "OpenAI 兼容语义向量接口（remote embedding）。",
+            "requiresKey": True,
             "baseUrl": "https://api.siliconflow.cn/v1",
             "models": ["BAAI/bge-m3"],
+            "embeddingStrategy": "remote", "semantic": True,
         },
         {
             "key": "dashscope", "name": "DashScope", "kind": "openai_compat",
-            "description": "通义千问向量模型服务。", "requiresKey": True,
+            "description": "通义千问语义向量模型服务（remote embedding）。",
+            "requiresKey": True,
             "baseUrl": "https://dashscope.aliyuncs.com/compatible-mode/v1",
             "models": ["text-embedding-v4"],
+            "embeddingStrategy": "remote", "semantic": True,
         },
     ),
     "generation": (
@@ -355,13 +375,26 @@ def _service_view(
             "capabilities": [str(item) for item in capabilities],
             "note": str(setting.get("note") or ""),
         })
+    kind = str(row["kind"] if row is not None else meta.get("kind", "custom"))
+    if family == "embedding":
+        strategy = str(meta.get("embeddingStrategy") or (
+            "local-hash" if kind in ("local", "onnx")
+            else "local-onnx" if kind in ("fastembed", "onnx_local")
+            else "remote"
+        ))
+        semantic = bool(meta.get("semantic", strategy == "remote"))
+    else:
+        strategy = ""
+        semantic = False
     return {
         "serviceId": service_id,
         "family": family,
         "providerKey": provider_key,
         "name": str(row["name"] if row is not None else meta.get("name", provider_key)),
-        "kind": str(row["kind"] if row is not None else meta.get("kind", "custom")),
+        "kind": kind,
         "description": str(meta.get("description") or ""),
+        "embeddingStrategy": strategy or None,
+        "semantic": semantic,
         "baseUrl": str(
             (row["base_url"] if row is not None and row["base_url"] else None)
             or meta.get("baseUrl") or ""
@@ -459,7 +492,7 @@ def _write_service(
     existing = _row(conn, tenant_id, service_id)
     encrypted = None
     if api_key:
-        encrypted = secretbox.encrypt(api_key, secret_key)
+        encrypted = secretbox.encrypt(api_key, secret_key, purpose="provider")
     if existing is None:
         conn.execute(
             "INSERT INTO model_services"
@@ -752,7 +785,16 @@ def reveal_api_key(
     if not raw:
         return {"serviceId": service_id, "apiKey": ""}
     try:
-        key = secretbox.decrypt(raw, secret_key)
+        key, migrated = secretbox.decrypt_migrate(
+            raw, secret_key, purpose="provider",
+        )
+        if migrated is not None:
+            conn.execute(
+                "UPDATE model_services SET api_key_enc = ?, updated_at = ?"
+                " WHERE tenant_id = ? AND service_id = ?",
+                (migrated, _now(), tenant_id, service_id),
+            )
+            conn.commit()
     except (ValueError, TypeError):
         key = raw
     return {"serviceId": service_id, "apiKey": key}
@@ -783,7 +825,7 @@ def fetch_models(
             ).rstrip("/")
         if not key and row is not None and row["api_key_enc"]:
             try:
-                key = secretbox.decrypt(str(row["api_key_enc"]), secret_key)
+                key = secretbox.decrypt(str(row["api_key_enc"]), secret_key, purpose="provider")
             except (ValueError, TypeError):
                 key = str(row["api_key_enc"])
     from polyopus.domains.models.service import fetch_models_from_url

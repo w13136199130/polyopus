@@ -54,6 +54,13 @@ class ToolToggleBody(BaseModel):
 
 class OAuthStartBody(BaseModel):
     kind: str = Field(min_length=1)
+    instance_id: str | None = Field(
+        default=None, validation_alias=AliasChoices("instanceId", "instance_id"),
+    )
+    redirect_uri: str | None = Field(
+        default=None, validation_alias=AliasChoices("redirectUri", "redirect_uri"),
+    )
+    scopes: list[str] | None = None
 
 
 def _secret(request: Request) -> str:
@@ -139,7 +146,7 @@ def discover_instance_tools(
     )
     return tool_catalog.discover_instance(
         conn, tenant_id=user.tenant_id, instance_id=instance_id,
-        secret_key=_secret(request),
+        secret_key=_secret(request), actor_id=user.user_id,
     )
 
 
@@ -199,7 +206,7 @@ def update_instance(
         conn, tenant_id=user.tenant_id, instance_id=instance_id,
         display_name=body.display_name, config=body.config, shared=body.shared,
         default_open=body.default_open, status=body.status,
-        secret_key=_secret(request),
+        secret_key=_secret(request), actor_id=user.user_id,
     )
 
 
@@ -238,7 +245,7 @@ def probe_instance(
     )
     return service.probe(
         conn, tenant_id=user.tenant_id, instance_id=instance_id,
-        secret_key=_secret(request),
+        secret_key=_secret(request), actor_id=user.user_id,
     )
 
 
@@ -249,9 +256,19 @@ def oauth_start(
     user: User = Depends(require_permission("connector:write")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
+    if body.instance_id:
+        service.ensure_access(
+            conn, tenant_id=user.tenant_id, instance_id=body.instance_id,
+            user_id=user.user_id, write=True,
+        )
+    settings = request.app.state.settings
+    redirect = body.redirect_uri or (
+        f"{settings.public_base_url.rstrip('/')}/api/v1/connectors/oauth/callback"
+    )
     return service.oauth_start(
         conn, tenant_id=user.tenant_id, kind=body.kind,
-        secret_key=_secret(request),
+        secret_key=_secret(request), instance_id=body.instance_id,
+        scopes=body.scopes, redirect_uri=redirect, owner_id=user.user_id,
     )
 
 
@@ -268,11 +285,48 @@ def oauth_pending(
 
 @router.get("/oauth/callback")
 def oauth_callback(
+    request: Request,
     state: str = Query(min_length=1),
-    code: str = Query(min_length=1),
+    code: str = Query(default=""),
+    error: str | None = Query(default=None),
     user: User = Depends(require_permission("connector:read")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     return service.oauth_callback(
-        conn, tenant_id=user.tenant_id, state_id=state, code=code
+        conn, tenant_id=user.tenant_id, state_id=state, code=code,
+        error=error, secret_key=_secret(request), actor_id=user.user_id,
+    )
+
+
+@router.post("/instances/{instance_id}/oauth/refresh")
+def oauth_refresh(
+    instance_id: str,
+    request: Request,
+    user: User = Depends(require_permission("connector:write")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    service.ensure_access(
+        conn, tenant_id=user.tenant_id, instance_id=instance_id,
+        user_id=user.user_id, write=True,
+    )
+    return service.oauth_refresh(
+        conn, tenant_id=user.tenant_id, instance_id=instance_id,
+        secret_key=_secret(request), actor_id=user.user_id,
+    )
+
+
+@router.post("/instances/{instance_id}/oauth/revoke")
+def oauth_revoke(
+    instance_id: str,
+    request: Request,
+    user: User = Depends(require_permission("connector:write")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    service.ensure_access(
+        conn, tenant_id=user.tenant_id, instance_id=instance_id,
+        user_id=user.user_id, write=True,
+    )
+    return service.oauth_revoke(
+        conn, tenant_id=user.tenant_id, instance_id=instance_id,
+        secret_key=_secret(request), actor_id=user.user_id,
     )

@@ -6,11 +6,23 @@ only ever sees `ModelRequest`/`ModelDelta`/`ModelUsage`.
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 from typing import Any, ClassVar, Literal, Protocol
 
 type FinishReason = Literal["stop", "length", "tool_calls", "error", "cancelled"]
+
+
+@dataclass(frozen=True)
+class ModelMetricsHooks:
+    """Callbacks injected by the platform layer for observability.
+
+    The kernel stays independent of ``platform``; production wiring passes the
+    Prometheus metrics adapter while tests may omit it or supply a spy.
+    """
+
+    on_request: Callable[[str, str, float, float | None], None] | None = None
+    on_retry: Callable[[str, str], None] | None = None
 
 
 @dataclass(frozen=True)
@@ -130,9 +142,27 @@ class ModelGateway(Protocol):
 
 
 class ModelUnavailableError(RuntimeError):
-    """Provider/network/auth failure; carries a stable error code."""
+    """Provider/network/auth failure; carries a stable error code.
 
-    def __init__(self, code: str, message: str, retryable: bool = False) -> None:
+    ``failure_kind`` is a coarse classification used by health routing and
+    metrics: rate_limit / auth / timeout / network / upstream / content /
+    client / unknown. ``status_code`` and ``retry_after`` are optional
+    provider hints; existing callers may omit them.
+    """
+
+    def __init__(
+        self,
+        code: str,
+        message: str,
+        retryable: bool = False,
+        *,
+        failure_kind: str = "unknown",
+        status_code: int | None = None,
+        retry_after: float | None = None,
+    ) -> None:
         super().__init__(f"{code}: {message}")
         self.code = code
         self.retryable = retryable
+        self.failure_kind = failure_kind
+        self.status_code = status_code
+        self.retry_after = retry_after

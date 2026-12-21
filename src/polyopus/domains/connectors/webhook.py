@@ -2,26 +2,25 @@
 
 The connector is credential-only no longer: configuration is encrypted by the
 connector service and this module exposes one high-risk tool (`send`) that
-POSTs a JSON envelope to the configured URL. SSRF rules mirror the MCP client:
-loopback/private/link-local targets are blocked unless the connector explicitly
-sets `allowPrivateNetwork`, redirects are disabled, and responses are bounded.
+POSTs a JSON envelope to the configured URL. Outbound calls reuse the shared
+``platform.security.egress`` pinned transport: loopback/private/link-local
+targets are blocked unless the connector explicitly sets
+`allowPrivateNetwork`, redirects are disabled, and responses are bounded.
 """
 
 from __future__ import annotations
 
 import hashlib
 import hmac
-import ipaddress
+import http.client
 import json
 import secrets
-import socket
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
 from typing import Any
 
 from polyopus.platform.errors import AppError
+from polyopus.platform.security import egress
 
 MAX_RESPONSE_BYTES = 64 * 1024
 MAX_OUTPUT_CHARS = 2000
@@ -79,76 +78,47 @@ def validate_config(config: dict[str, Any]) -> list[str]:
     return errors
 
 
-def _blocked_ip(address: str) -> bool:
-    try:
-        ip = ipaddress.ip_address(address.split("%", 1)[0])
-    except ValueError:
-        return True
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
-        ip = ip.ipv4_mapped
-    return bool(
-        ip.is_private
-        or ip.is_loopback
-        or ip.is_link_local
-        or ip.is_multicast
-        or ip.is_reserved
-        or ip.is_unspecified
-    )
-
-
-def _validate_target(url: str, *, allow_private: bool) -> str:
-    parsed = urllib.parse.urlsplit(url)
-    if parsed.scheme not in ("http", "https") or not parsed.hostname:
-        raise AppError(
-            "VALIDATION_FAILED",
-            details={"field": "url", "reason": "http(s) url required"},
+def _map_egress_error(exc: AppError) -> AppError:
+    if exc.code != "VALIDATION_FAILED":
+        return exc
+    details = exc.details if isinstance(exc.details, dict) else {}
+    reason = str(details.get("reason") or "")
+    host = str(details.get("host") or "")
+    if reason == "private_target_blocked":
+        return AppError(
+            "CONNECTOR_NETWORK_BLOCKED",
+            details={
+                "host": host or "target",
+                "reason": "private_or_reserved_target",
+            },
         )
-    if parsed.username or parsed.password:
-        raise AppError(
-            "VALIDATION_FAILED",
-            details={"field": "url", "reason": "credentials in url are not allowed"},
+    if reason == "cannot_resolve_host":
+        return AppError(
+            "CONNECTOR_EXECUTION_FAILED",
+            details={
+                "reason": "url_resolve_failed",
+                "message": str(details.get("message") or "")[:160],
+            },
         )
-    try:
-        port = parsed.port or (443 if parsed.scheme == "https" else 80)
-    except ValueError as exc:
-        raise AppError(
+    if reason == "https_required":
+        return AppError(
+            "VALIDATION_FAILED",
+            details={"field": "url", "reason": "https required"},
+        )
+    if reason == "credentials in url are not allowed":
+        return AppError(
+            "VALIDATION_FAILED",
+            details={"field": "url", "reason": reason},
+        )
+    if reason == "invalid port":
+        return AppError(
             "VALIDATION_FAILED",
             details={"field": "url", "reason": "invalid port"},
-        ) from exc
-    if allow_private:
-        return url
-    try:
-        infos = socket.getaddrinfo(
-            parsed.hostname, port, type=socket.SOCK_STREAM,
         )
-    except OSError as exc:
-        raise AppError(
-            "CONNECTOR_EXECUTION_FAILED",
-            details={"reason": "url_resolve_failed", "message": str(exc)[:160]},
-        ) from exc
-    if not infos:
-        raise AppError(
-            "CONNECTOR_EXECUTION_FAILED",
-            details={"reason": "url_resolve_failed"},
-        )
-    for info in infos:
-        if _blocked_ip(str(info[4][0])):
-            raise AppError(
-                "CONNECTOR_NETWORK_BLOCKED",
-                details={
-                    "host": parsed.hostname,
-                    "reason": "private_or_reserved_target",
-                },
-            )
-    return url
-
-
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(
-        self, req: urllib.request.Request, fp: Any, code: int, msg: str,
-        headers: Any, newurl: str,
-    ) -> None:
-        return None
+    return AppError(
+        "VALIDATION_FAILED",
+        details={"field": "url", "reason": "http(s) url required"},
+    )
 
 
 def send(
@@ -163,12 +133,10 @@ def send(
             "VALIDATION_FAILED",
             details={"field": "config", "errors": problems},
         )
-    url = _validate_target(
-        str(config.get("url") or "").strip(),
-        allow_private=bool(
-            config.get("allowPrivateNetwork")
-            or config.get("allow_private_network")
-        ),
+    url = str(config.get("url") or "").strip()
+    allow_private = bool(
+        config.get("allowPrivateNetwork")
+        or config.get("allow_private_network")
     )
     event = str(arguments.get("event") or "connector.webhook").strip()[:120]
     if not event:
@@ -216,48 +184,53 @@ def send(
     except (TypeError, ValueError):
         timeout = DEFAULT_TIMEOUT_SECONDS
     timeout = max(MIN_TIMEOUT_SECONDS, min(timeout, MAX_TIMEOUT_SECONDS))
-    request = urllib.request.Request(url, data=body, headers=headers, method="POST")
-    opener = urllib.request.build_opener(_NoRedirect)
     started = time.monotonic()
     try:
-        with opener.open(request, timeout=timeout) as response:
-            raw = response.read(MAX_RESPONSE_BYTES + 1)
-            status = int(response.status)
-            content_type = str(response.headers.get("Content-Type") or "")
-    except urllib.error.HTTPError as exc:
-        excerpt = ""
-        try:
-            excerpt = exc.read(MAX_OUTPUT_CHARS).decode("utf-8", errors="replace")
-        except Exception:  # noqa: BLE001 - error body is best-effort
-            excerpt = ""
+        response = egress.pinned_http_request(
+            "POST",
+            url,
+            body=body,
+            headers=headers,
+            timeout=timeout,
+            field="url",
+            max_bytes=MAX_RESPONSE_BYTES,
+            dev=False,
+            require_https=not allow_private,
+            allow_private=allow_private,
+        )
+    except AppError as exc:
+        raise _map_egress_error(exc) from exc
+    except (TimeoutError, OSError, http.client.HTTPException, ValueError) as exc:
         raise AppError(
             "CONNECTOR_EXECUTION_FAILED",
-            message=f"webhook returned HTTP {exc.code}",
-            details={
-                "reason": "http_error",
-                "statusCode": int(exc.code),
-                "response": excerpt[:MAX_OUTPUT_CHARS],
-            },
-        ) from exc
-    except (urllib.error.URLError, OSError, ValueError) as exc:
-        reason = getattr(exc, "reason", exc)
-        raise AppError(
-            "CONNECTOR_EXECUTION_FAILED",
-            message=f"webhook request failed: {reason}",
+            message=f"webhook request failed: {exc}",
             details={"reason": "network_error"},
         ) from exc
+    if response.status >= 300:
+        excerpt = response.body.decode(
+            "utf-8", errors="replace",
+        )[:MAX_OUTPUT_CHARS]
+        raise AppError(
+            "CONNECTOR_EXECUTION_FAILED",
+            message=f"webhook returned HTTP {response.status}",
+            details={
+                "reason": "http_error",
+                "statusCode": int(response.status),
+                "response": excerpt,
+            },
+        )
     latency_ms = int((time.monotonic() - started) * 1000)
-    truncated = len(raw) > MAX_RESPONSE_BYTES
-    text = raw[:MAX_RESPONSE_BYTES].decode("utf-8", errors="replace")
+    text = response.body.decode("utf-8", errors="replace")
+    content_type = str(response.headers.get("content-type") or "")
     output: dict[str, Any] = {
-        "ok": 200 <= status < 300,
-        "statusCode": status,
+        "ok": 200 <= response.status < 300,
+        "statusCode": response.status,
         "event": event,
         "idempotencyKey": idempotency,
         "signed": bool(token),
         "latencyMs": latency_ms,
         "response": text[:MAX_OUTPUT_CHARS],
-        "truncated": truncated or len(text) > MAX_OUTPUT_CHARS,
+        "truncated": response.truncated or len(text) > MAX_OUTPUT_CHARS,
         "contentType": content_type[:120],
     }
     if "json" in content_type.lower() and len(text) <= MAX_OUTPUT_CHARS:

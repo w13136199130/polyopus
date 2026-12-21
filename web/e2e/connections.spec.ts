@@ -27,7 +27,8 @@ test("connections: connector create and probe", async ({ page }) => {
   const row = page.getByTestId("connector-row").filter({ hasText: name });
   await expect(row).toBeVisible();
   await row.getByTestId("connector-probe").click();
-  await expect(page.getByText(`${name} 配置有效（仅本地校验）`)).toBeVisible();
+  await expect(page.getByText(`${name} 本地配置校验通过；未发起远端连接或认证`))
+    .toBeVisible();
 
   // instance drawer: default-open switch persists through save
   await row.getByTestId("connector-open").click();
@@ -73,5 +74,37 @@ test("connections: custom MCP visual/JSON drawer", async ({ page }) => {
 
   const row = page.getByTestId("connector-row").filter({ hasText: name });
   await row.getByTestId("connector-probe").click();
-  await expect(page.getByText(`${name} 配置有效（仅本地校验）`)).toBeVisible();
+  await expect(page.getByText(`${name} 本地配置校验通过；未发起远端连接或认证`))
+    .toBeVisible();
+});
+
+test("connections: oauth connector requires authorization and exposes OAuth controls", async ({ page }) => {
+  await login(page);
+  await page.goto("/connections");
+  const name = `E2E GitHub OAuth ${Date.now()}`;
+  await page.getByTestId("connector-new").click();
+  const drawer = page.getByRole("dialog", { name: /添加/ });
+  await drawer.getByTestId("connector-kind").selectOption("github");
+  await drawer.getByTestId("connector-name").fill(name);
+  await drawer.getByLabel("Client ID").fill("client-id");
+  await drawer.getByLabel("Client Secret").fill("client-secret");
+  await drawer.getByTestId("connector-save").click();
+  await expect(page.getByText(`已创建连接 ${name}`)).toBeVisible();
+
+  const row = page.getByTestId("connector-row").filter({ hasText: name });
+  await expect(row.getByTestId("connector-card-mode")).toHaveText("0 工具");
+  await expect(row).toContainText("待授权");
+  await row.getByTestId("connector-probe").click();
+  await expect(page.getByText(`${name}: 连接器尚未完成 OAuth 授权`)).toBeVisible();
+  await row.getByTestId("connector-open").click();
+  const config = page.getByRole("dialog", { name });
+  await expect(config.getByTestId("connector-oauth")).toContainText("OAuth 尚未授权");
+  await expect(config.getByTestId("connector-oauth-start")).toBeVisible();
+  await expect(config.getByTestId("connector-credential-only")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+
+  await row.getByTestId("connector-delete").click();
+  await page.getByRole("dialog", { name: "删除连接器" })
+    .getByRole("button", { name: "确认删除" }).click();
+  await expect(page.getByText(`已删除 ${name}`)).toBeVisible();
 });

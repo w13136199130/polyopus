@@ -14,7 +14,7 @@ export function ComingSoonPage({ title, milestone, note }: Props) {
       <div className={styles.box}>
         <span className={styles.badge}>{milestone}</span>
         <p className={styles.text}>
-          {note ?? "此页面不在 v0.5 范围内，将在后续版本提供。"}
+          {note ?? "此能力尚未实现，将在后续版本提供。"}
         </p>
       </div>
     </PageShell>

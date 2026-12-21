@@ -1,4 +1,4 @@
-/** 用户管理 page tabs (Octop layout): 8 tabs, users as the queryless default. */
+/** 用户管理 page tabs (Octop layout): 9 tabs, users as the queryless default. */
 
 import { Tabs } from "@/components/ui";
 
@@ -6,6 +6,7 @@ export type UserSubTab =
   | "users"
   | "roles"
   | "groups"
+  | "actors"
   | "feishu"
   | "wecom"
   | "dingtalk"
@@ -19,6 +20,7 @@ const SUB_TABS: ReadonlyArray<{ key: UserSubTab; label: string }> = [
   { key: "users", label: "用户管理" },
   { key: "roles", label: "角色管理" },
   { key: "groups", label: "用户分组" },
+  { key: "actors", label: "外部身份" },
   { key: "feishu", label: "飞书登录" },
   { key: "wecom", label: "企微登录" },
   { key: "dingtalk", label: "钉钉登录" },

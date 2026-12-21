@@ -74,7 +74,15 @@ export function EmbeddingModelsPanel({
         </div>
         <p className={styles.poolDesc}>
           知识库与检索使用下列向量模型；配置向量服务后可在服务卡片中指定当前服务。
+          Local Hash 仅为本地 token 哈希（local-hash，非语义），dense / hybrid 不具备语义理解。
         </p>
+        {items.some((item) =>
+          item.serviceId === currentId && item.embeddingStrategy === "local-hash") ? (
+          <p className={`${styles.poolDesc}`} data-testid="embedding-local-hash-note">
+            当前启用的是 Local Hash（local-hash，非语义）：只做词面哈希，
+            不建议作为生产语义检索方案。
+          </p>
+        ) : null}
         {groups.length === 0 ? (
           <p className={styles.poolEmpty}>暂无可用的向量模型配置。</p>
         ) : (
@@ -106,7 +114,10 @@ export function EmbeddingModelsPanel({
         <div className={styles.sectionHeader}>
           <div>
             <h2>向量服务</h2>
-            <p>管理知识库使用的 embedding 服务；支持 OpenAI 兼容接口和本地 ONNX。</p>
+            <p>
+              管理知识库使用的 embedding 服务；支持 OpenAI 兼容语义向量服务，
+              以及本地 local-hash 哈希向量（非语义，仅开发/测试）。
+            </p>
           </div>
         </div>
         <div className={styles.providerGrid}>

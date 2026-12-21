@@ -1,0 +1,422 @@
+"""Ticket assignment runner: claim, drive a turn, report and open attentions.
+
+P1-09 split from ``tickets/service.py``; re-exported there for compatibility.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import secrets
+import sqlite3
+from typing import Any
+
+from polyopus.domains import conversations
+from polyopus.domains import runtime as domain_runtime
+from polyopus.domains.tickets.budget import Budget, _budget_exceeded, _budget_summary
+from polyopus.domains.tickets.common import (
+    EXECUTOR,
+    TENANT,
+    _latest_human_message,
+    _now,
+    _release_subscriptions,
+    _tenant_of_ticket,
+    _ticket,
+    _usage_of_thread,
+)
+from polyopus.domains.tickets.lifecycle import thread_of_ticket
+from polyopus.platform.db.tx import transaction
+from polyopus.platform.errors import AppError
+from polyopus.platform.events.store import EventStore
+
+
+def assign(conn: sqlite3.Connection, store: EventStore, ticket_id: str) -> str:
+    """Create the next assignment; UNIQUE(ticket, attempt) arbitrates races.
+
+    Two workers claiming the same queued ticket compute the same next
+    attempt number; exactly one INSERT succeeds (docs/48 V05-07) — the loser
+    sees sqlite3.IntegrityError and skips.
+    """
+    ticket = _ticket(conn, ticket_id)
+    tenant = str(ticket["tenant_id"] or TENANT)
+    if str(ticket["state"]) != "open":
+        # stop() may win the race after the loop claimed the ticket; never
+        # move an ended ticket back to running.
+        raise AppError("CONFLICT", details={
+            "reason": "ticket_ended", "ticketId": ticket_id,
+        })
+    thread_id = thread_of_ticket(conn, ticket_id)
+    assignment_id = "as_" + secrets.token_hex(8)
+    now = _now()
+    attempt = 0
+    with transaction(conn):
+        claimed = conn.execute(
+            "UPDATE tickets SET bucket = 'running', summary = '执行中',"
+            " updated_at = ? WHERE ticket_id = ? AND state = 'open'",
+            (now, ticket_id),
+        )
+        if claimed.rowcount != 1:
+            raise AppError("CONFLICT", details={
+                "reason": "ticket_ended", "ticketId": ticket_id,
+            })
+        attempt = int(
+            conn.execute(
+                "SELECT COALESCE(MAX(attempt), 0) + 1 FROM assignments "
+                "WHERE ticket_id = ?", (ticket_id,),
+            ).fetchone()[0]
+        )
+        conn.execute(
+            """
+            INSERT INTO assignments
+              (tenant_id, assignment_id, ticket_id, executor, state, attempt,
+               started_at)
+            VALUES (?, ?, ?, ?, 'pending', ?, ?)
+            """,
+            (tenant, assignment_id, ticket_id, EXECUTOR, attempt, now),
+        )
+    store.append(
+        thread_id,
+        "assignment.started",
+        {"assignment_id": assignment_id, "ticket_id": ticket_id,
+         "executor_kind": EXECUTOR, "attempt": attempt},
+        tenant_id=tenant,
+    )
+    return assignment_id
+
+
+def _default_engine_config() -> object:
+    """Ticket turns get the same workspace/tool wiring as chat turns."""
+    from pathlib import Path
+
+    from polyopus.config import load_settings
+
+    path = Path(load_settings().workspace_dir)
+    path.mkdir(parents=True, exist_ok=True)
+    return domain_runtime.engine_config(path)
+
+
+def run_assignment(
+    conn: sqlite3.Connection,
+    store: EventStore,
+    ticket_id: str,
+    *,
+    content: str | None = None,
+    engine_config: object | None = None,
+) -> str:
+    """Drive one assignment to a Report. Returns the report state."""
+    ticket = _ticket(conn, ticket_id)
+    tenant = str(ticket["tenant_id"] or TENANT)
+    thread_id = thread_of_ticket(conn, ticket_id)
+    budget = Budget.of(ticket)
+    assignment_id = assign(conn, store, ticket_id)
+
+    conn.execute(
+        "UPDATE assignments SET state = 'running', heartbeat_at = ? "
+        "WHERE assignment_id = ?",
+        (_now(), assignment_id),
+    )
+    conn.commit()
+
+    # V05-18 source/day + V1-05/CAP-22a tenant/user/expert quotas are
+    # pre-checked before this assignment starts; then no turn is launched.
+    status = "blocked"
+    from polyopus.domains.usage import quota as quota_svc
+
+    actor = json.loads(ticket["actor_json"] or "{}").get("id")
+    quota_subject = quota_svc.subject_for_actor(
+        conn, tenant_id=tenant, actor_id=str(actor) if actor else None,
+    )
+    thread_agent = conn.execute(
+        "SELECT agent_id FROM threads WHERE thread_id = ?", (thread_id,),
+    ).fetchone()
+    quota_agent = (
+        str(thread_agent[0]) if thread_agent is not None and thread_agent[0]
+        else None
+    )
+    quota_violation = quota_svc.check(
+        conn, tenant_id=tenant, user_id=quota_subject, agent_id=quota_agent,
+        model=quota_svc.default_model(conn, tenant_id=tenant),
+    )
+    if quota_violation is not None:
+        pre_exceeded = True
+        pre_reason = (
+            "expert_access_denied" if quota_violation.denied
+            else "quota_exceeded"
+        )
+    else:
+        pre_exceeded, pre_reason = _budget_exceeded(conn, ticket, budget)
+    if not pre_exceeded:
+        # S8 人消息优先：a resumed ticket is driven by the latest human
+        # instruction, not the original webhook title (which may just loop back
+        # into the same approval pause)
+        text = content or _latest_human_message(conn, ticket_id) or str(ticket["title"])
+        turn_id, _ = conversations.post_turn(
+            conn, store,
+            tenant_id=tenant, owner_id="system", thread_id=thread_id,
+            content=text, status="running",
+            quota_user_id=quota_subject,
+        )
+        try:
+            config = engine_config or _default_engine_config()
+            result = asyncio.run(
+                domain_runtime.run_turn(
+                    conn, store, turn_id, owner=f"as:{assignment_id}",
+                    config=config,
+                )
+            )
+            status = result if result in ("completed", "waiting_approval") else "failed"
+        except AppError as exc:
+            if exc.normalized_code() == "THREAD_TURN_ACTIVE":
+                status = "waiting_approval"
+            else:
+                raise
+
+    total_tokens = _usage_of_thread(conn, thread_id)
+    if pre_exceeded:
+        exceeded, budget_reason = True, pre_reason
+    else:
+        exceeded, budget_reason = _budget_exceeded(conn, ticket, budget)
+    if exceeded:
+        state = "blocked"
+    elif status == "completed":
+        state = "ready"
+    else:
+        state = "waiting" if status == "waiting_approval" else "failed"
+
+    from polyopus.domains.usage import service as usage_svc
+
+    ticket_cost = usage_svc.ticket_cost_micros(conn, ticket_id, tenant_id=tenant)
+    if quota_violation is not None:
+        if quota_violation.denied:
+            summary = (
+                "无权调用该专家："
+                f"用户 {quota_violation.subject_id} 的额度为 0"
+                f"（{quota_violation.scope}/{quota_violation.window}）"
+            )
+        else:
+            summary = (
+                f"配额超限：{quota_violation.metric} 已用 {quota_violation.used} "
+                f">= 上限 {quota_violation.limit}"
+                f"（{quota_violation.scope}/{quota_violation.window}）"
+            )
+    elif exceeded:
+        summary = _budget_summary(conn, ticket, budget, budget_reason, total_tokens)
+    else:
+        summary = f"执行 {status}（{total_tokens} tokens / {ticket_cost} micros）"
+    report_id = _record_report(conn, store, ticket_id, assignment_id, thread_id,
+                               state, summary,
+                               facts={"total_tokens": total_tokens,
+                                      "cost_micros": ticket_cost})
+    from polyopus.domains.notifications import service as notifications
+
+    notify_title = {
+        "ready": "任务完成", "blocked": "任务阻塞", "failed": "任务失败",
+    }.get(state)
+    if notify_title:
+        notifications.notify_ticket(
+            conn, ticket_id=ticket_id, kind="task", title=notify_title,
+            body=summary[:500], dedupe_key=f"ticket:{ticket_id}:{state}",
+        )
+
+    now = _now()
+    conn.execute(
+        "UPDATE assignments SET state = 'ended', ended_at = ? WHERE assignment_id = ?",
+        (now, assignment_id),
+    )
+    conn.commit()
+    store.append(
+        thread_id,
+        "assignment.ended",
+        {"assignment_id": assignment_id, "state": "ended", "reason": state},
+        tenant_id=tenant,
+    )
+
+    # V05-09 停止后不再接新事件: when a human stop already ended the ticket,
+    # the Report still lands (audit) but nothing else may mutate the ticket —
+    # no bucket change, no attention, no outbound reply.
+    effects = True
+    if exceeded:
+        effects = _open_attention(
+            conn, store, ticket_id=ticket_id, thread_id=thread_id, kind="blocked",
+            reason=("quota_exceeded" if quota_violation is not None
+                    else "budget_exceeded"),
+            next_action="调整配额/预算后重派，或停止工单",
+            summary=summary, report_id=report_id,
+        )
+    elif state == "ready":
+        ended = conn.execute(
+            "UPDATE tickets SET state = 'ended', bucket = 'done', summary = ?,"
+            " ended_at = ?, updated_at = ? "
+            "WHERE ticket_id = ? AND state = 'open'",
+            (summary, now, now, ticket_id),
+        ).rowcount
+        if ended:
+            conn.commit()
+            _release_subscriptions(conn, ticket_id)
+            store.append(
+                thread_id,
+                "ticket.ended",
+                {"ticket_id": ticket_id, "reason": "completed", "summary": summary},
+                tenant_id=tenant,
+            )
+        else:
+            effects = False
+    elif state == "failed":
+        effects = _open_attention(
+            conn, store, ticket_id=ticket_id, thread_id=thread_id, kind="failed",
+            reason="report_failed", next_action="查看报告后重派，或停止工单",
+            summary=summary, report_id=report_id,
+        )
+    else:  # waiting: the approval attention already owns the inbox (P0-1)
+        conn.execute(
+            "UPDATE tickets SET bucket = 'attention', summary = ?, updated_at = ? "
+            "WHERE ticket_id = ? AND state = 'open'",
+            (summary, _now(), ticket_id),
+        )
+        conn.commit()
+        try:
+            from polyopus.domains.channels import outbound as channels
+
+            channels.enqueue_approval_request(conn, ticket_id=ticket_id)
+        except Exception:  # noqa: BLE001 - IM delivery is advisory
+            pass
+
+    if effects and state in ("ready", "blocked", "failed"):
+        _enqueue_reply(conn, ticket_id, report_id, state, summary)
+    return state
+
+
+def _enqueue_reply(
+    conn: sqlite3.Connection,
+    ticket_id: str,
+    report_id: str,
+    state: str,
+    summary: str,
+) -> None:
+    """Queue the outbound reply after all ticket state is committed. A broken
+    outbound must never fail the turn that produced the report (V05-08 risk
+    note: outbox 异步，绝不阻塞 turn)."""
+    from polyopus.platform.telemetry import log as tlog
+
+    try:
+        from polyopus.domains.outbound import service as outbound
+
+        outbound.on_report(conn, ticket_id, report_id, state, summary)
+    except Exception as exc:  # noqa: BLE001 - log and move on
+        tlog.log(tlog.get_logger("polyopus.tickets"), 30, "outbound.enqueue_failed",
+                 ticket_id=ticket_id, report_id=report_id, error=str(exc))
+    try:
+        from polyopus.domains.channels import outbound as channels
+
+        channels.enqueue_ticket_reply(
+            conn, ticket_id=ticket_id, state=state, summary=summary,
+        )
+    except Exception as exc:  # noqa: BLE001 - IM delivery is advisory
+        tlog.log(tlog.get_logger("polyopus.tickets"), 30, "channel.reply_failed",
+                 ticket_id=ticket_id, error=str(exc))
+
+
+def _record_report(
+    conn: sqlite3.Connection,
+    store: EventStore,
+    ticket_id: str,
+    assignment_id: str,
+    thread_id: str,
+    state: str,
+    summary: str,
+    *,
+    facts: dict[str, Any] | None = None,
+) -> str:
+    report_id = "rp_" + secrets.token_hex(8)
+    tenant = _tenant_of_ticket(conn, ticket_id)
+    conn.execute(
+        """
+        INSERT INTO reports
+          (report_id, tenant_id, ticket_id, assignment_id, state, summary,
+           progress, facts_json, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (report_id, tenant, ticket_id, assignment_id, state, summary,
+         1.0 if state == "ready" else 0.0,
+         json.dumps(facts or {}, ensure_ascii=False), _now()),
+    )
+    conn.commit()
+    store.append(
+        thread_id,
+        "assignment.reported",
+        {
+            "assignment_id": assignment_id,
+            "state": state,
+            "summary": summary,
+            "facts": facts or {},
+        },
+        tenant_id=tenant,
+    )
+    return report_id
+
+
+def _open_attention(
+    conn: sqlite3.Connection,
+    store: EventStore,
+    *,
+    ticket_id: str,
+    thread_id: str,
+    kind: str,  # blocked | failed
+    reason: str,
+    next_action: str,
+    summary: str,
+    report_id: str,
+) -> bool:
+    """V05-09: structured Attention for blocked/failed Reports.
+
+    Payload carries only structured fields — reason/next_action/report_id —
+    per docs/46 P0-1 (attention is never inferred from free text; `summary`
+    stays as the human rendering the inbox already shows). Returns False
+    when the ticket is no longer open (human stop won the race): 停止后
+    不再接新事件.
+    """
+    row = conn.execute(
+        "SELECT state FROM tickets WHERE ticket_id = ?", (ticket_id,)
+    ).fetchone()
+    if row is None or str(row["state"]) != "open":
+        return False
+    tenant = _tenant_of_ticket(conn, ticket_id)
+    attention_id = "at_" + secrets.token_hex(8)
+    now = _now()
+    expires = now + 24 * 3600
+    conn.execute(
+        """
+        INSERT INTO attentions
+          (tenant_id, attention_id, ticket_id, turn_id, kind, source_type,
+           source_id, payload_json, status, expires_at, created_at)
+        VALUES (?, ?, ?, NULL, ?, 'ticket', ?, ?, 'pending', ?, ?)
+        """,
+        (tenant, attention_id, ticket_id, kind, ticket_id,
+         json.dumps({"reason": reason, "next_action": next_action,
+                     "summary": summary, "report_id": report_id},
+                    ensure_ascii=False),
+         expires, now),
+    )
+    conn.execute(
+        "UPDATE tickets SET bucket = 'attention', summary = ?, updated_at = ? "
+        "WHERE ticket_id = ? AND state = 'open'",
+        (summary, now, ticket_id),
+    )
+    conn.commit()
+    store.append(
+        thread_id,
+        "attention.requested",
+        {
+            "attention_id": attention_id,
+            "ticket_id": ticket_id,
+            "kind": kind,
+            "reason": reason,
+            "question": summary,
+            "expires_at": expires,
+        },
+        tenant_id=tenant,
+    )
+    return True
+
+
+# ---- card 6: human stop + watchdog ------------------------------------------

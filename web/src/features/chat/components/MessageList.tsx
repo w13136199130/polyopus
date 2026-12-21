@@ -1,8 +1,11 @@
 import { memo, useMemo, useState } from "react";
+import { Link } from "react-router";
 import type { ChatStreamSnapshot } from "../streamStore";
 import { mergeHistory } from "../merge-history";
 import { summarizeTrace, traceFor, type TurnTrace } from "../message-trace";
-import type { AttentionItem, Message, TraceEvent } from "@/lib/api/wire";
+import type {
+  AttentionItem, Message, SkillUsageEntry, TraceEvent,
+} from "@/lib/api/wire";
 import { ApprovalCard } from "@/components/attention/ApprovalCard";
 import { ChatTaskCard } from "./ChatTaskCard";
 import { MarkdownView } from "@/components/markdown/MarkdownView";
@@ -10,6 +13,7 @@ import { workspaceDownloadUrl } from "@/lib/api/endpoints";
 import icons, { type IconName } from "@/layouts/icons";
 import { formatAnswers, parseAskContent, type AskQuestion } from "../ask-format";
 import { followUpPrompts } from "./nextPrompts";
+import { skillUsageReasonLabel } from "@/features/skills/display";
 import styles from "./MessageList.module.css";
 
 interface Props {
@@ -75,6 +79,7 @@ interface Bubble {
   turnId?: string | null;
   createdAt?: number;
   reasoning?: string;
+  usedSkills?: SkillUsageEntry[];
 }
 
 function buildBubbles(
@@ -102,6 +107,7 @@ function buildBubbles(
         ?.filter((block) => block.type === "reasoning")
         .map((block) => block.text ?? "")
         .join(""),
+      usedSkills: message.usedSkills ?? [],
     }));
 
   // optimistic user bubble until the projection confirms it
@@ -332,6 +338,26 @@ function FileCard({
             </a>
           ) : null}
         </div>
+      ))}
+    </div>
+  );
+}
+
+function SkillUsage({ skills }: { skills?: SkillUsageEntry[] }) {
+  if (!skills?.length) return null;
+  return (
+    <div className={styles.skillUsage} data-testid="message-skills">
+      <span className={styles.hint}>本轮技能</span>
+      {skills.map((skill) => (
+        <Link
+          key={skill.skillId}
+          className={styles.skillChip}
+          to={`/personalization?tab=skills&skill=${encodeURIComponent(skill.skillId)}`}
+          title={`${skill.skillName} · ${skillUsageReasonLabel(skill.reason)}`}
+          data-testid="message-skill-chip"
+        >
+          ✧ {skill.skillName}
+        </Link>
       ))}
     </div>
   );
@@ -658,6 +684,7 @@ const AssistantRow = memo(function AssistantRow({
           onPreview={onPreviewFile}
         />
         <Citations trace={trace} />
+        <SkillUsage skills={bubble.usedSkills} />
         {taskCard && bubble.turnId && onCreateTask && onOpenTicket ? (
           <ChatTaskCard
             ticketId={taskCard.ticketId}

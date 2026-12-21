@@ -1,9 +1,13 @@
 /**
  * Navigation model (docs/04 §2.2, prototype v7): four groups / 21 entries.
+ * Planned ("soon") entries are derived from contracts/capabilities.json via
+ * the generated capabilities module; do not hand-maintain `soon: true`.
  *
  * Settings (/settings) is deliberately absent: the personal settings page is
  * reached from the account menu, exactly like prototype/app.js RAIL_GROUPS.
  */
+
+import { PLANNED_ROUTES } from "@/lib/capabilities.gen";
 
 export type NavGroup = "main" | "setup" | "control" | "admin";
 
@@ -18,7 +22,7 @@ export interface NavItem {
   group: NavGroup;
   /** Required permission for the nav entry; undefined = signed-in only. */
   permission?: string;
-  /** Dedicated page is not built yet: show a "规划中" tag. */
+  /** Derived from the capability manifest: show a "规划中" tag. */
   soon?: boolean;
   /** Which attention counter this entry displays. */
   badge?: "inbox";
@@ -44,10 +48,11 @@ const adminTab = (tab: string) => (pathname: string, search: string) =>
   pathname === "/admin" && tabOf(search) === tab;
 
 function item(
-  value: Omit<NavItem, "match"> & { match?: NavItem["match"] },
+  value: Omit<NavItem, "match" | "soon"> & { match?: NavItem["match"] },
 ): NavItem {
   return {
     ...value,
+    soon: PLANNED_ROUTES.has(value.path) || undefined,
     match: value.match ?? ((pathname) => under(pathname, value.path)),
   };
 }
@@ -153,7 +158,6 @@ export const NAV_ITEMS: readonly NavItem[] = [
     icon: "cloud",
     milestone: "v1.1",
     group: "setup",
-    soon: true,
   }),
 
   item({
@@ -162,7 +166,6 @@ export const NAV_ITEMS: readonly NavItem[] = [
     icon: "monitor",
     milestone: "v1.1",
     group: "control",
-    soon: true,
   }),
   item({
     path: "/remote",
@@ -170,7 +173,6 @@ export const NAV_ITEMS: readonly NavItem[] = [
     icon: "terminal",
     milestone: "v1.1",
     group: "control",
-    soon: true,
   }),
   item({
     path: "/acp",
@@ -178,7 +180,6 @@ export const NAV_ITEMS: readonly NavItem[] = [
     icon: "cpu",
     milestone: "v1.1",
     group: "control",
-    soon: true,
   }),
 
   item({

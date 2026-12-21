@@ -10,13 +10,6 @@ import { useCan } from "@/lib/auth/permissions";
 import { useSession } from "@/lib/auth/session";
 import { GroupGrantPicker } from "@/features/grants/GroupGrantPicker";
 import {
-  useChannels,
-  useCreateChannel,
-  useDeleteChannel,
-  useProbeChannel,
-  useUpdateChannel,
-} from "@/features/channels/api";
-import {
   sendTestWebhook,
   useCreateCronJob,
   useCreateSource,
@@ -28,15 +21,11 @@ import {
   useToggleCronJob,
   useToggleSource,
 } from "@/features/sources/api";
-import type { ChannelRow, SourceView } from "@/lib/api/wire";
+import type { SourceView } from "@/lib/api/wire";
 import styles from "./SourcesTab.module.css";
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : "操作失败";
-}
-
-function parseApprovers(value: string): string[] {
-  return value.split(/[,，\s]+/).map((item) => item.trim()).filter(Boolean);
 }
 
 function fmtTime(ts: number | null): string {
@@ -49,12 +38,10 @@ type PendingDelete =
   | { kind: "cron"; id: string; name: string }
   | null;
 
-export function SourcesTab({ mode = "all" }: { mode?: "all" | "sources" }) {
+export function SourcesTab() {
   const { user } = useSession();
   const userId = user?.userId ?? "";
-  const canChannels = useCan("channel:read");
   const canSourceWrite = useCan("source:write");
-  const canChannelWrite = useCan("channel:write");
   const canCronWrite = useCan("cron:write");
   const sourcesQuery = useSources();
   const jobsQuery = useCronJobs();
@@ -65,24 +52,6 @@ export function SourcesTab({ mode = "all" }: { mode?: "all" | "sources" }) {
   const createJob = useCreateCronJob();
   const toggleJob = useToggleCronJob();
   const deleteJob = useDeleteCronJob();
-  const channelsQuery = useChannels(canChannels);
-  const createChannel = useCreateChannel();
-  const updateChannel = useUpdateChannel();
-  const probeChannel = useProbeChannel();
-  const deleteChannel = useDeleteChannel();
-
-  const [channelOpen, setChannelOpen] = useState(false);
-  const [channelForm, setChannelForm] = useState({
-    displayName: "", appId: "", appSecret: "", verificationToken: "",
-    encryptKey: "", approvers: "",
-  });
-  const [editingChannel, setEditingChannel] = useState<ChannelRow | null>(null);
-  const [editForm, setEditForm] = useState({
-    displayName: "", appId: "", appSecret: "", verificationToken: "",
-    encryptKey: "", approvers: "",
-  });
-  const [pendingChannelDelete, setPendingChannelDelete] = useState<ChannelRow | null>(null);
-
   const [name, setName] = useState("");
   const [actor, setActor] = useState("alice");
   const [pattern, setPattern] = useState("/polyopus");
@@ -189,105 +158,6 @@ export function SourcesTab({ mode = "all" }: { mode?: "all" | "sources" }) {
     }
   }
 
-  async function submitChannel(event: React.FormEvent) {
-    event.preventDefault();
-    resetError();
-    setNotice(null);
-    try {
-      const created = await createChannel.mutateAsync({
-        kind: "feishu",
-        displayName: channelForm.displayName.trim(),
-        appId: channelForm.appId.trim(),
-        appSecret: channelForm.appSecret,
-        verificationToken: channelForm.verificationToken.trim() || undefined,
-        encryptKey: channelForm.encryptKey.trim() || undefined,
-        approvers: parseApprovers(channelForm.approvers),
-      });
-      setNotice(`已创建飞书通道「${created.displayName}」`);
-      setChannelForm({
-        displayName: "", appId: "", appSecret: "",
-        verificationToken: "", encryptKey: "", approvers: "",
-      });
-      setChannelOpen(false);
-    } catch (err) {
-      setError(messageOf(err));
-    }
-  }
-
-  function startEditChannel(row: ChannelRow) {
-    setEditingChannel(row);
-    setEditForm({
-      displayName: row.displayName,
-      appId: row.appId ?? "",
-      appSecret: "",
-      verificationToken: "",
-      encryptKey: "",
-      approvers: row.approvers.join(", "),
-    });
-    setNotice(null);
-    setError(null);
-  }
-
-  async function submitEditChannel(event: React.FormEvent) {
-    event.preventDefault();
-    if (!editingChannel) return;
-    resetError();
-    setNotice(null);
-    try {
-      const updated = await updateChannel.mutateAsync({
-        channelId: editingChannel.channelId,
-        displayName: editForm.displayName.trim(),
-        appId: editForm.appId.trim() || undefined,
-        approvers: parseApprovers(editForm.approvers),
-        // 凭证留空表示保持原值，只有填写才覆盖
-        ...(editForm.appSecret ? { appSecret: editForm.appSecret } : {}),
-        ...(editForm.verificationToken
-          ? { verificationToken: editForm.verificationToken }
-          : {}),
-        ...(editForm.encryptKey ? { encryptKey: editForm.encryptKey } : {}),
-      });
-      setNotice(`已更新通道「${updated.displayName}」`);
-      setEditingChannel(null);
-    } catch (err) {
-      setError(messageOf(err));
-    }
-  }
-
-  async function toggleChannel(row: ChannelRow) {
-    resetError();
-    try {
-      await updateChannel.mutateAsync({
-        channelId: row.channelId,
-        status: row.status === "active" ? "disabled" : "active",
-      });
-      setNotice(row.status === "active" ? "通道已停用" : "通道已启用");
-    } catch (err) {
-      setError(messageOf(err));
-    }
-  }
-
-  function probeChannelRow(row: ChannelRow) {
-    resetError();
-    probeChannel.mutate(row.channelId, {
-      onSuccess: (result) =>
-        result.ok
-          ? setNotice(`${row.displayName} 授权正常`)
-          : setError(`${row.displayName}: ${result.error ?? "授权失败"}`),
-      onError: (err) => setError(messageOf(err)),
-    });
-  }
-
-  function copyWebhook(row: ChannelRow) {
-    const url = `${window.location.origin}${row.webhookPath}`;
-    if (!navigator.clipboard) {
-      setNotice(url);
-      return;
-    }
-    void navigator.clipboard.writeText(url)
-      .then(() => setNotice("回调地址已复制"))
-      .catch(() => setNotice(url));
-  }
-
   function confirmDelete() {
     if (!pendingDelete) return;
     const action = pendingDelete;
@@ -317,110 +187,6 @@ export function SourcesTab({ mode = "all" }: { mode?: "all" | "sources" }) {
             </Button>
           </div>
         ) : null}
-        {mode !== "sources" && canChannels ? (
-        <section className={styles.panel} data-testid="channel-panel">
-          <div className={styles.panelHead}>
-            <h2>飞书通道</h2>
-            <span className={styles.hint}>
-              飞书消息进入 Gate 建单；回执地址与会话能力见各通道。
-            </span>
-            <span className={styles.spacer} />
-            <Button
-              size="sm"
-              data-testid="channel-new"
-              disabled={!canChannelWrite}
-              onClick={() => {
-                setChannelOpen(true);
-                setNotice(null);
-                setError(null);
-              }}
-            >
-              ＋ 添加飞书通道
-            </Button>
-          </div>
-          {channelsQuery.isLoading ? (
-            <Loading label="载入通道…" />
-          ) : channelsQuery.isError ? (
-            <ErrorState
-              message="通道加载失败"
-              onRetry={() => void channelsQuery.refetch()}
-            />
-          ) : (channelsQuery.data?.items ?? []).length === 0 ? (
-            <Empty
-              title="还没有飞书通道"
-              hint="添加飞书应用后，群消息会自动进入任务中心，审批结果可回到飞书。"
-              action={{ label: "添加飞书通道", onClick: () => setChannelOpen(true) }}
-            />
-          ) : (
-            <div className={styles.channelGrid}>
-              {(channelsQuery.data?.items ?? []).map((row) => (
-                <article key={row.channelId} className={styles.channelCard} data-testid="channel-row">
-                  <div className={styles.channelHead}>
-                    <span className={styles.channelAvatar}>飞</span>
-                    <div>
-                      <b>{row.displayName}</b>
-                      <span>{row.appId ?? row.kind} · {row.channelId}</span>
-                    </div>
-                    <span className={`${styles.channelTag} ${
-                      row.status === "active" ? styles.channelOk
-                        : row.status === "error" ? styles.channelBad : styles.channelIdle
-                    }`}>
-                      {row.status === "active" ? "已启用"
-                        : row.status === "error" ? "异常" : "已停用"}
-                    </span>
-                  </div>
-                  <div className={styles.channelMeta} data-testid="channel-approvers-view">
-                    审批人：
-                    {row.approvers.length > 0
-                      ? row.approvers.join("、")
-                      : "仅任务创建人"}
-                  </div>
-                  <div className={styles.channelUrl}>
-                    <code title={`${window.location.origin}${row.webhookPath}`}>
-                      {window.location.origin}{row.webhookPath}
-                    </code>
-                    <Button size="sm" variant="ghost" onClick={() => copyWebhook(row)}>
-                      复制
-                    </Button>
-                  </div>
-                  {row.lastError ? <p className={styles.channelError}>{row.lastError}</p> : null}
-                  <div className={styles.channelActions}>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      data-testid="channel-edit"
-                      onClick={() => startEditChannel(row)}
-                    >
-                      编辑
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      loading={probeChannel.isPending}
-                      onClick={() => probeChannelRow(row)}
-                    >
-                      探测
-                    </Button>
-                    <Button size="sm" variant="ghost" onClick={() => void toggleChannel(row)}>
-                      {row.status === "active" ? "停用" : "启用"}
-                    </Button>
-                    <span className={styles.spacer} />
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className={styles.dangerText}
-                      onClick={() => setPendingChannelDelete(row)}
-                    >
-                      删除
-                    </Button>
-                  </div>
-                </article>
-              ))}
-            </div>
-          )}
-        </section>
-        ) : null}
-
         <section className={styles.panel}>
           <div className={styles.panelHead}>
             <h2>Webhook 来源</h2>
@@ -727,235 +493,6 @@ export function SourcesTab({ mode = "all" }: { mode?: "all" | "sources" }) {
             </ul>
           )}
         </section>
-
-      <Dialog
-        open={channelOpen}
-        onOpenChange={setChannelOpen}
-        title="添加飞书通道"
-        description="凭证加密保存且只写不读；回调地址由系统生成。"
-        width={560}
-        footer={
-          <>
-            <Button variant="secondary" onClick={() => setChannelOpen(false)}>取消</Button>
-            <Button
-              type="submit"
-              form="channel-create-form"
-              data-testid="channel-create"
-              loading={createChannel.isPending}
-            >
-              添加
-            </Button>
-          </>
-        }
-      >
-        <form id="channel-create-form" className={styles.form} onSubmit={(event) => void submitChannel(event)}>
-          <label>
-            显示名称
-            <input
-              data-testid="channel-name"
-              required
-              value={channelForm.displayName}
-              onChange={(event) => setChannelForm({ ...channelForm, displayName: event.target.value })}
-              placeholder="研发群飞书"
-            />
-          </label>
-          <label>
-            App ID
-            <input
-              data-testid="channel-app-id"
-              required
-              value={channelForm.appId}
-              onChange={(event) => setChannelForm({ ...channelForm, appId: event.target.value })}
-              placeholder="cli_xxx"
-            />
-          </label>
-          <label>
-            App Secret
-            <input
-              data-testid="channel-app-secret"
-              required
-              type="password"
-              autoComplete="new-password"
-              data-lpignore="true"
-              data-1p-ignore="true"
-              value={channelForm.appSecret}
-              onChange={(event) => setChannelForm({ ...channelForm, appSecret: event.target.value })}
-            />
-          </label>
-          <label>
-            Verification Token（可选）
-            <input
-              data-testid="channel-verification"
-              autoComplete="off"
-              data-lpignore="true"
-              data-1p-ignore="true"
-              value={channelForm.verificationToken}
-              onChange={(event) => setChannelForm({ ...channelForm, verificationToken: event.target.value })}
-            />
-          </label>
-          <label>
-            Encrypt Key（可选，飞书开启加密回调时填写）
-            <input
-              data-testid="channel-encrypt-key"
-              type="password"
-              autoComplete="new-password"
-              data-lpignore="true"
-              data-1p-ignore="true"
-              value={channelForm.encryptKey}
-              onChange={(event) => setChannelForm({ ...channelForm, encryptKey: event.target.value })}
-            />
-          </label>
-          <label>
-            审批人 open_id（可选，逗号分隔）
-            <input
-              data-testid="channel-approvers"
-              value={channelForm.approvers}
-              onChange={(event) => setChannelForm({ ...channelForm, approvers: event.target.value })}
-              placeholder="ou_xxx, ou_yyy；留空则仅任务创建人可审批"
-            />
-          </label>
-        </form>
-      </Dialog>
-
-      <Dialog
-        open={editingChannel !== null}
-        onOpenChange={(open) => { if (!open) setEditingChannel(null); }}
-        title="编辑飞书通道"
-        description="凭证加密保存且只写不读；留空的凭证字段保持原值。"
-        width={560}
-        footer={
-          <>
-            <Button variant="secondary" onClick={() => setEditingChannel(null)}>取消</Button>
-            <Button
-              type="submit"
-              form="channel-edit-form"
-              data-testid="channel-edit-save"
-              loading={updateChannel.isPending}
-            >
-              保存
-            </Button>
-          </>
-        }
-      >
-        <form
-          id="channel-edit-form"
-          className={styles.form}
-          onSubmit={(event) => void submitEditChannel(event)}
-        >
-          <label>
-            显示名称
-            <input
-              data-testid="channel-edit-name"
-              required
-              value={editForm.displayName}
-              onChange={(event) => setEditForm({ ...editForm, displayName: event.target.value })}
-            />
-          </label>
-          <label>
-            App ID
-            <input
-              data-testid="channel-edit-app-id"
-              value={editForm.appId}
-              onChange={(event) => setEditForm({ ...editForm, appId: event.target.value })}
-              placeholder="cli_xxx"
-            />
-          </label>
-          <label>
-            {editingChannel?.credentialsSet?.appSecret
-              ? "App Secret（已配置，留空保持不变）"
-              : "App Secret（未配置）"}
-            <input
-              data-testid="channel-edit-app-secret"
-              type="password"
-              autoComplete="new-password"
-              data-lpignore="true"
-              data-1p-ignore="true"
-              value={editForm.appSecret}
-              onChange={(event) => setEditForm({ ...editForm, appSecret: event.target.value })}
-              placeholder={
-                editingChannel?.credentialsSet?.appSecret ? "已配置，留空保持不变" : "未配置"
-              }
-            />
-          </label>
-          <label>
-            {editingChannel?.credentialsSet?.verificationToken
-              ? "Verification Token（已配置，留空保持不变）"
-              : "Verification Token（未配置）"}
-            <input
-              data-testid="channel-edit-verification"
-              autoComplete="off"
-              data-lpignore="true"
-              data-1p-ignore="true"
-              value={editForm.verificationToken}
-              onChange={(event) => setEditForm({ ...editForm, verificationToken: event.target.value })}
-              placeholder={
-                editingChannel?.credentialsSet?.verificationToken
-                  ? "已配置，留空保持不变"
-                  : "未配置"
-              }
-            />
-          </label>
-          <label>
-            {editingChannel?.credentialsSet?.encryptKey
-              ? "Encrypt Key（已配置，留空保持不变）"
-              : "Encrypt Key（未配置，按明文校验）"}
-            <input
-              data-testid="channel-edit-encrypt-key"
-              type="password"
-              autoComplete="new-password"
-              data-lpignore="true"
-              data-1p-ignore="true"
-              value={editForm.encryptKey}
-              onChange={(event) => setEditForm({ ...editForm, encryptKey: event.target.value })}
-              placeholder={
-                editingChannel?.credentialsSet?.encryptKey
-                  ? "已配置，留空保持不变"
-                  : "未配置"
-              }
-            />
-          </label>
-          <label>
-            审批人 open_id（逗号分隔）
-            <input
-              data-testid="channel-edit-approvers"
-              value={editForm.approvers}
-              onChange={(event) => setEditForm({ ...editForm, approvers: event.target.value })}
-              placeholder="ou_xxx, ou_yyy；留空则仅任务创建人可审批"
-            />
-          </label>
-        </form>
-      </Dialog>
-
-      <Dialog
-        open={pendingChannelDelete !== null}
-        onOpenChange={(open) => { if (!open) setPendingChannelDelete(null); }}
-        title="删除飞书通道"
-        description="删除后该通道不再接收消息；历史任务与消息记录保留。"
-        footer={
-          <>
-            <Button variant="secondary" onClick={() => setPendingChannelDelete(null)}>取消</Button>
-            <Button
-              variant="danger"
-              data-testid="channel-delete-confirm"
-              loading={deleteChannel.isPending}
-              onClick={() => {
-                if (!pendingChannelDelete) return;
-                deleteChannel.mutate(pendingChannelDelete.channelId, {
-                  onSuccess: () => {
-                    setNotice(`已删除通道「${pendingChannelDelete.displayName}」`);
-                    setPendingChannelDelete(null);
-                  },
-                  onError: (err) => setError(messageOf(err)),
-                });
-              }}
-            >
-              删除
-            </Button>
-          </>
-        }
-      >
-        <p>确定删除「{pendingChannelDelete?.displayName}」？</p>
-      </Dialog>
 
       <Drawer
         open={shareTarget !== null}

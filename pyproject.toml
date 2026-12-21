@@ -16,6 +16,8 @@ dependencies = [
     "cryptography>=42",
     "pyyaml>=6.0",
     "boto3>=1.34",
+    "httpx>=0.27",
+    "sqlite-vec",
 ]
 
 [project.scripts]

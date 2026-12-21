@@ -17,7 +17,7 @@ from polyopus.domains.agents import service as agents_service
 from polyopus.domains.agents.models import Registry
 from polyopus.domains.identity import grants as grant_service
 from polyopus.domains.identity.service import User
-from polyopus.domains.skills import hub, market, service
+from polyopus.domains.skills import hub, market, service, usage
 from polyopus.kernel.models.gateway import (
     ChatMessage,
     ModelRequest,
@@ -69,6 +69,12 @@ class SkillCreateBody(BaseModel):
     content: str = Field(min_length=1, max_length=200_000)
     display: dict[str, dict[str, str]] | None = None
     metadata: dict[str, str] | None = None
+    version: str | None = Field(default=None, max_length=40)
+    dependencies: list[str] | None = None
+    allowed_tools: list[str] | None = Field(
+        default=None,
+        validation_alias=AliasChoices("allowedTools", "allowed_tools"),
+    )
 
 
 class SkillPatchBody(BaseModel):
@@ -78,6 +84,12 @@ class SkillPatchBody(BaseModel):
     content: str | None = Field(default=None, max_length=200_000)
     display: dict[str, dict[str, str]] | None = None
     metadata: dict[str, str] | None = None
+    version: str | None = Field(default=None, max_length=40)
+    dependencies: list[str] | None = None
+    allowed_tools: list[str] | None = Field(
+        default=None,
+        validation_alias=AliasChoices("allowedTools", "allowed_tools"),
+    )
 
 
 class SkillPolishBody(BaseModel):
@@ -229,6 +241,8 @@ def create_skill(
         pack_id=pack_id, name=body.name, description=body.description,
         emoji=body.emoji, content=body.content,
         display=body.display, metadata=body.metadata,
+        version=body.version, dependencies=body.dependencies,
+        allowed_tools=body.allowed_tools,
     )
 
 
@@ -307,10 +321,30 @@ def get_skill(
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     _pack_access(request, conn, user, pack_id, write=False)
-    return service.get_skill(
-        request.app.state.settings.workspace_dir, tenant_id=user.tenant_id,
+    workspace = request.app.state.settings.workspace_dir
+    skill = service.get_skill(
+        workspace, tenant_id=user.tenant_id,
         pack_id=pack_id, skill_id=skill_id,
     )
+    granted_ids = grant_service.viewable_keys(
+        conn, tenant_id=user.tenant_id, resource_type="skill_pack",
+        user_id=user.user_id,
+    )
+    library = service.all_skills(
+        workspace, tenant_id=user.tenant_id, viewer_id=user.user_id,
+        granted_ids=granted_ids,
+    )
+    disabled = service.disabled_skills(workspace, user.tenant_id)
+    report = service.dependency_report(
+        workspace, tenant_id=user.tenant_id, skill_id=skill_id,
+        conn=conn, library=library, disabled=disabled,
+    )
+    skill["dependencyStatus"] = {
+        "ok": report["ok"],
+        "missingDependencies": report["missingDependencies"],
+        "issues": report["issues"],
+    }
+    return skill
 
 
 @router.put("/{pack_id}/skills/{skill_id}")
@@ -328,6 +362,8 @@ def update_skill(
         pack_id=pack_id, skill_id=skill_id, name=body.name,
         description=body.description, emoji=body.emoji, content=body.content,
         display=body.display, metadata=body.metadata,
+        version=body.version, dependencies=body.dependencies,
+        allowed_tools=body.allowed_tools,
     )
 
 
@@ -361,11 +397,21 @@ def list_all_skills(
             user_id=user.user_id,
         ),
     ).values())
-    disabled = service.disabled_skills(
-        request.app.state.settings.workspace_dir, user.tenant_id,
-    )
+    workspace = request.app.state.settings.workspace_dir
+    disabled = service.disabled_skills(workspace, user.tenant_id)
+    library = {str(item["skillId"]): item for item in items}
     for item in items:
-        item["enabled"] = str(item["skillId"]) not in disabled
+        skill_id = str(item["skillId"])
+        item["enabled"] = skill_id not in disabled
+        report = service.dependency_report(
+            workspace, tenant_id=user.tenant_id, skill_id=skill_id,
+            conn=conn, library=library, disabled=disabled,
+        )
+        item["dependencyStatus"] = {
+            "ok": report["ok"],
+            "missingDependencies": report["missingDependencies"],
+            "issues": report["issues"],
+        }
     return {"items": items}
 
 
@@ -470,18 +516,57 @@ def get_catalog_skill(
     user: User = Depends(require_permission("agent:read")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
+    workspace = request.app.state.settings.workspace_dir
+    granted_ids = grant_service.viewable_keys(
+        conn, tenant_id=user.tenant_id, resource_type="skill_pack",
+        user_id=user.user_id,
+    )
     skill = service.get_any_skill(
-        request.app.state.settings.workspace_dir, tenant_id=user.tenant_id,
+        workspace, tenant_id=user.tenant_id,
         skill_id=skill_id, viewer_id=user.user_id,
+        granted_ids=granted_ids,
+    )
+    disabled = service.disabled_skills(workspace, user.tenant_id)
+    skill["enabled"] = skill_id not in disabled
+    library = service.all_skills(
+        workspace, tenant_id=user.tenant_id, viewer_id=user.user_id,
+        granted_ids=granted_ids,
+    )
+    report = service.dependency_report(
+        workspace, tenant_id=user.tenant_id, skill_id=skill_id,
+        conn=conn, library=library, disabled=disabled,
+    )
+    skill["dependencyStatus"] = {
+        "ok": report["ok"],
+        "missingDependencies": report["missingDependencies"],
+        "issues": report["issues"],
+    }
+    return skill
+
+
+@catalog_router.get("/{skill_id}/usage")
+def get_skill_usage(
+    skill_id: str,
+    request: Request,
+    limit: int = 20,
+    user: User = Depends(require_permission("agent:read")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    workspace = request.app.state.settings.workspace_dir
+    # Access check: raises NOT_FOUND for packs the caller cannot see.
+    service.get_any_skill(
+        workspace, tenant_id=user.tenant_id, skill_id=skill_id,
+        viewer_id=user.user_id,
         granted_ids=grant_service.viewable_keys(
             conn, tenant_id=user.tenant_id, resource_type="skill_pack",
             user_id=user.user_id,
         ),
     )
-    skill["enabled"] = skill_id not in service.disabled_skills(
-        request.app.state.settings.workspace_dir, user.tenant_id,
+    result = usage.list_for_skill(
+        conn, tenant_id=user.tenant_id, skill_id=skill_id,
+        limit=max(1, min(limit, 100)),
     )
-    return skill
+    return result
 
 
 class SkillEnabledBody(BaseModel):
@@ -494,9 +579,11 @@ def set_skill_enabled(
     body: SkillEnabledBody,
     request: Request,
     user: User = Depends(require_permission("admin:write")),
+    conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     enabled = service.set_skill_enabled(
         request.app.state.settings.workspace_dir,
         tenant_id=user.tenant_id, skill_id=skill_id, enabled=body.enabled,
+        conn=conn,
     )
     return {"skillId": skill_id, "enabled": enabled}

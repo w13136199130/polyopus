@@ -238,6 +238,16 @@ def receive(
     key = dedupe_key(event)
     trigger_id = "tr_" + secrets.token_hex(8)
     now = int(time.time())
+    from polyopus.domains.identity import source_actors as actor_service
+
+    source_kind = str(source["kind"] or "webhook").strip().lower()
+    if source_kind.startswith("channel_"):
+        source_kind = source_kind[len("channel_"):]
+    actor = actor_service.ensure_actor(
+        conn, tenant_id=tenant, source_kind=source_kind or "webhook",
+        external_id=event["actor_id"], kind=event["actor_kind"], commit=False,
+    )
+    event["actor_id"] = str(actor["actorId"])
 
     stored_payload = json.dumps({**event, "raw": body}, ensure_ascii=False)
     if len(stored_payload.encode("utf-8")) > MAX_WEBHOOK_PAYLOAD_BYTES:
@@ -385,6 +395,7 @@ def _warn_invalid_binding(
             ),
             link="/channels",
             dedupe_key=f"channel-agent-missing:{resource_id}",
+            commit=False,
         )
 
 

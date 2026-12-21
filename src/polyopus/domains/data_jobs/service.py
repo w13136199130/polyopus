@@ -140,7 +140,9 @@ def list_jobs(
 ) -> list[dict[str, Any]]:
     """P2-7 admin console: most recent export/purge jobs."""
     rows = conn.execute(
-        "SELECT * FROM data_jobs WHERE tenant_id = ? ORDER BY id DESC LIMIT ?",
+        "SELECT job_id, kind, status, progress, storage_ref, error, created_at,"
+        " finished_at FROM data_jobs WHERE tenant_id = ?"
+        " ORDER BY id DESC LIMIT ?",
         (tenant_id, max(1, min(limit, 200))),
     ).fetchall()
     return [_view(row) for row in rows]
@@ -650,14 +652,16 @@ def _purge_tenant(
         existing = {
             str(row[0]) for row in conn.execute(
                 "SELECT name FROM sqlite_master WHERE type = 'table'"
-                " AND name LIKE 'kb_chunks_fts_%'"
+                " AND (name LIKE 'kb_chunks_fts_%' OR name LIKE 'kb_vec_%')"
             ).fetchall()
         }
         for kb_id in kb_ids:
-            table = f"kb_chunks_fts_{kb_id}"
-            if table in existing:
-                quoted = table.replace('"', '""')
-                conn.execute(f'DROP TABLE IF EXISTS "{quoted}"')
+            for table in (
+                f"kb_chunks_fts_{kb_id}", f"kb_vec_{kb_id}",
+            ):
+                if table in existing:
+                    quoted = table.replace('"', '""')
+                    conn.execute(f'DROP TABLE IF EXISTS "{quoted}"')
     for plugin_id in plugin_ids:
         keys = [
             str(row[0]) for row in conn.execute(

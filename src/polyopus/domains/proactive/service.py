@@ -142,16 +142,18 @@ def list_events(
     *,
     agent_id: str = "",
     limit: int = 50,
+    offset: int = 0,
 ) -> list[dict[str, Any]]:
     where = ["tenant_id = ?", "user_id = ?"]
     params: list[Any] = [tenant_id, user_id]
     if agent_id:
         where.append("agent_id = ?")
         params.append(agent_id)
-    params.append(limit)
+    params.extend([max(1, min(limit, 200)), max(0, offset)])
     rows = conn.execute(
-        "SELECT * FROM proactive_events WHERE " + " AND ".join(where)
-        + " ORDER BY created_at DESC, id DESC LIMIT ?",
+        "SELECT event_id, trigger_kind, status, thread_id, message_id, message,"
+        " reason, created_at FROM proactive_events WHERE " + " AND ".join(where)
+        + " ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?",
         tuple(params),
     ).fetchall()
     return [_event_view(row) for row in rows]

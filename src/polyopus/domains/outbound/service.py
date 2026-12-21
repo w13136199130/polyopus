@@ -297,6 +297,7 @@ def list_outbox(
     status: str | None = None,
     topic: str | None = None,
     limit: int = 50,
+    offset: int = 0,
     tenant_id: str = TENANT,
     owner_id: str | None = None,
 ) -> list[dict[str, Any]]:
@@ -311,13 +312,13 @@ def list_outbox(
     if topic:
         where.append("o.topic = ?")
         params.append(topic)
-    params.append(limit)
+    params.extend([max(1, min(limit, 200)), max(0, offset)])
     rows = conn.execute(
         "SELECT o.event_id, o.topic, o.status, o.attempts, o.next_retry_at,"
         " o.created_at, json_extract(o.payload_json, '$.ticketId') AS ticket_id "
         "FROM outbox o LEFT JOIN sources s"
         " ON s.source_id = json_extract(o.payload_json, '$.sourceId') "
-        f"WHERE {' AND '.join(where)} ORDER BY o.id DESC LIMIT ?",
+        f"WHERE {' AND '.join(where)} ORDER BY o.id DESC LIMIT ? OFFSET ?",
         params,
     ).fetchall()
     return [

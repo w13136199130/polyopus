@@ -79,12 +79,12 @@ def otpauth_url(secret: str, *, user: str, issuer: str = "PolyOpus") -> str:
 def _seal(plain: str, secret_key: str) -> str:
     if not secret_key:
         return plain
-    return secretbox.encrypt(plain, secret_key)
+    return secretbox.encrypt(plain, secret_key, purpose="mfa")
 
 
 def _open_secret(stored: str, secret_key: str) -> str:
-    if stored.startswith("v2:"):
-        return secretbox.decrypt(stored, secret_key)
+    if secretbox.is_sealed(stored):
+        return secretbox.decrypt(stored, secret_key, purpose="mfa")
     return stored  # legacy plaintext row
 
 
@@ -196,8 +196,8 @@ def verify_code(
         return True
     try:
         stored = str(row["recovery_codes_enc"] or "[]")
-        if stored.startswith("v2:"):
-            stored = secretbox.decrypt(stored, secret_key)
+        if secretbox.is_sealed(stored):
+            stored = secretbox.decrypt(stored, secret_key, purpose="mfa")
         codes = [str(c) for c in json.loads(stored)]
     except (ValueError, TypeError):
         return False

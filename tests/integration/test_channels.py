@@ -16,11 +16,12 @@ from fastapi.testclient import TestClient
 
 from polyopus.api.app import create_app
 from polyopus.config import Settings
-from polyopus.domains.channels import cards
+from polyopus.domains.channels import adapters, cards
 from polyopus.domains.channels import service as channels
 from polyopus.domains.tickets import service as tickets
 from polyopus.platform.db import migrator as m
 from polyopus.platform.db.seed import ensure_admin
+from polyopus.platform.errors import AppError
 from polyopus.platform.events.store import EventStore
 from polyopus.workers import engine
 
@@ -99,6 +100,50 @@ def _message_body(token: str = "verify-me", *, message_id: str = "om_1",
             },
         },
     }
+
+
+def test_channel_adapter_registry_is_honest_and_extensible(
+    env: tuple[Path, TestClient],
+) -> None:
+    _db, client = env
+    assert adapters.supported_kinds() == ("feishu",)
+    adapter = adapters.get_adapter("feishu")
+    caps = adapter.capabilities()
+    assert caps["kind"] == "feishu"
+    assert caps["displayName"] == "飞书"
+    assert caps["sourceKind"] == "channel_feishu"
+    assert caps["implemented"] is True
+    assert caps["supportsEventVerification"] is True
+    assert caps["supportsReplies"] is True
+    assert caps["supportsCards"] is True
+    assert caps["supportsCardUpdate"] is True
+    assert caps["webhookPathTemplate"] == "/api/v1/channels/feishu/{channelId}/events"
+    assert caps["eventReplayWindowSeconds"] == channels.EVENT_MAX_AGE_SECONDS
+
+    with pytest.raises(AppError) as unsupported_adapter:
+        adapters.get_adapter("dingtalk")
+    assert unsupported_adapter.value.code == "VALIDATION_FAILED"
+    assert unsupported_adapter.value.details["reason"] == "unsupported channel"
+    assert unsupported_adapter.value.details["supported"] == ["feishu"]
+
+    listed = client.get("/api/v1/channels")
+    assert listed.status_code == 200, listed.text
+    body = listed.json()
+    assert body["supported"] == ["feishu"]
+    assert [item["kind"] for item in body["adapters"]] == ["feishu"]
+    assert body["adapters"][0]["supportsCards"] is True
+
+    unsupported = client.post("/api/v1/channels", json={
+        "kind": "dingtalk", "displayName": "钉钉", "appId": "a", "appSecret": "b",
+    })
+    assert unsupported.status_code == 400, unsupported.text
+    assert unsupported.json()["error"]["details"]["reason"] == "unsupported channel"
+    assert unsupported.json()["error"]["details"]["supported"] == ["feishu"]
+
+    missing_kind = client.post(
+        "/api/v1/channels/dingtalk/ch_missing/events", json={},
+    )
+    assert missing_kind.status_code == 404
 
 
 def test_channel_create_hides_credentials_and_backs_a_source(
@@ -239,6 +284,38 @@ def test_inbound_message_opens_ticket_and_dedupes(
     ).fetchone()[0]
     assert tickets == 1
     conn.close()
+
+
+def test_inbound_message_records_source_actor_reference(
+    env: tuple[Path, TestClient],
+) -> None:
+    db, client = env
+    created = _create(client)
+    response = client.post(
+        f"/api/v1/channels/feishu/{created['channelId']}/events",
+        json=_message_body(message_id="om_actor"),
+    )
+    assert response.status_code == 200, response.text
+    conn = sqlite3.connect(str(db))
+    conn.row_factory = sqlite3.Row
+    try:
+        actor = conn.execute(
+            "SELECT actor_id, source_kind, external_id, status"
+            " FROM source_actors WHERE source_kind = 'feishu'"
+            " AND external_id = 'ou_alice'",
+        ).fetchone()
+        assert actor is not None and actor["status"] == "active"
+        message = conn.execute(
+            "SELECT actor_id FROM channel_messages WHERE external_id = 'om_actor'",
+        ).fetchone()
+        trigger = conn.execute(
+            "SELECT actor_id FROM triggers WHERE trigger_id = ?",
+            (response.json()["triggerId"],),
+        ).fetchone()
+        assert message["actor_id"] == actor["actor_id"]
+        assert trigger["actor_id"] == actor["actor_id"]
+    finally:
+        conn.close()
 
 
 def test_group_message_without_mention_is_ignored(

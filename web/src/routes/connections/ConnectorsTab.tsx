@@ -34,19 +34,19 @@ const KIND_META: Record<
   feishu: {
     label: "飞书",
     category: "办公协作",
-    desc: "仅保存应用凭证；消息/文档/日程执行尚未接入",
+    desc: "OAuth2 授权后读取用户信息并发送文本消息",
     tone: "blue",
   },
   github: {
     label: "GitHub",
     category: "开发协作",
-    desc: "仅保存 OAuth 应用凭证；仓库/Issue/PR 工具尚未接入",
+    desc: "OAuth2 授权后读取用户/仓库/Issue 信息",
     tone: "slate",
   },
   imap: {
     label: "邮箱",
     category: "通讯与效率",
-    desc: "仅保存邮箱连接凭证；收发信执行尚未接入",
+    desc: "连接 IMAP 邮箱后读取文件夹与最近邮件",
     tone: "amber",
   },
   webhook: {
@@ -123,18 +123,49 @@ function credentialLabel(authKind: string): string {
 }
 
 function instanceDesc(row: ConnectorInstanceRow): string {
-  if (!row.configured) return "凭证未配置；校验只检查本地必填项";
+  if (!row.configured) return "凭证未配置；请先填写配置";
   if (row.kind === "mcp") return "自定义 MCP · HTTP / Stdio · 校验仅本地配置";
+  if (row.status === "pending") {
+    return row.authKind === "oauth"
+      ? "等待 OAuth 授权与工具发现"
+      : "等待连接探测与工具发现";
+  }
+  if (row.status === "error") return row.lastError || "连接探测失败";
+  if (row.executionSupported === false) return `${kindMeta(row.kind).desc} · 仅保存凭证`;
+  if (row.providerAccount) {
+    return `${kindMeta(row.kind).desc} · 已连接 ${row.providerAccount}`;
+  }
   return `${kindMeta(row.kind).desc} · ${authLabel(row.authKind)}`;
 }
 
 function instanceStatus(row: ConnectorInstanceRow): { label: string; cls: string } {
   if (!row.configured) return { label: "待配置", cls: styles.tagAmber };
-  if (row.status === "error") return { label: "配置不完整", cls: styles.tagRed };
-  if (row.status === "expired") return { label: "已过期", cls: styles.tagAmber };
+  if (row.status === "pending") {
+    return {
+      label: row.authKind === "oauth" ? "待授权" : "待探测",
+      cls: styles.tagAmber,
+    };
+  }
+  if (row.status === "error") return { label: "连接失败", cls: styles.tagRed };
+  if (row.status === "expired") {
+    return {
+      label: row.authKind === "oauth" ? "已过期（需重新授权）" : "已过期",
+      cls: styles.tagAmber,
+    };
+  }
   if (row.status === "disabled") return { label: "已停用", cls: styles.tagNeutral };
-  if (!row.lastProbeAt) return { label: "待校验", cls: styles.tagNeutral };
-  return { label: "配置有效", cls: styles.tagGreen };
+  const credentialOnly = row.executionSupported === false || row.credentialOnly === true;
+  if (credentialOnly) {
+    return !row.lastProbeAt
+      ? { label: "仅保存凭证", cls: styles.tagNeutral }
+      : { label: "本地校验通过 · 仅凭证", cls: styles.tagNeutral };
+  }
+  if (!row.lastProbeAt) return { label: "待测试", cls: styles.tagNeutral };
+  return { label: "已连接", cls: styles.tagGreen };
+}
+
+function probeLabel(row: ConnectorInstanceRow): string {
+  return row.probeMode === "remote_probe" ? "测试连接" : "校验配置";
 }
 
 function AddCard({
@@ -252,7 +283,11 @@ export function ConnectorsTab({
     probe.mutate(row.instanceId, {
       onSuccess: (data) =>
         data.ok
-          ? setNotice(`${row.displayName} 配置有效（仅本地校验）`)
+          ? setNotice(
+            `${row.displayName} ${
+              data.message ?? "本地配置校验通过；未发起远端连接或认证"
+            }`,
+          )
           : setError(`${row.displayName}: ${data.error ?? "配置不完整"}`),
       onError: (err) => setError(messageOf(err)),
     });
@@ -330,7 +365,9 @@ export function ConnectorsTab({
             </div>
             <span className={styles.desc}>{instanceDesc(row)}</span>
           </div>
-          <span className={styles.tools}>{row.toolsCount} 工具</span>
+          <span className={styles.tools} data-testid="connector-card-mode">
+            {row.executionSupported === false ? "仅保存凭证" : `${row.toolsCount} 工具`}
+          </span>
         </div>
         <div className={styles.metaRow}>
           {row.defaultOpen ? (
@@ -362,7 +399,7 @@ export function ConnectorsTab({
             disabled={!manageable}
             onClick={() => probeRow(row)}
           >
-            校验配置
+            {probeLabel(row)}
           </Button>
           <span className={styles.spacer} />
           <Button
@@ -487,7 +524,7 @@ export function ConnectorsTab({
               <Glyph name="plug" size={26} />
             </span>
             <b>还没有连接器</b>
-            <p>Webhook 可调用 webhook.send 真实投递事件，自定义 MCP 可发现并调用工具；GitHub/飞书/邮箱当前仅保存加密凭证。</p>
+            <p>Webhook 可投递事件，自定义 MCP 可发现并调用工具；GitHub/飞书支持 OAuth2 授权，邮箱支持 IMAP 探测与邮件读取。</p>
             <div className={styles.emptyActions}>
               <Button
                 data-testid="connector-new"

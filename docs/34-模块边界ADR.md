@@ -433,8 +433,8 @@ CAP-07 只做到“插件只登记、不执行”。如果为插件另造 RPC/�
 2. **复用 MCP 客户端**：安装时 `tools/list` 发现并缓存；执行走同一个 `tools/call`、超时和错误模型。
 3. **复用治理链**：插件工具注册为 `source='plugin'`、risk=high、sideEffects=True；审批/审计/usage 与连接器一致。
 4. **按专家授权**：工具进入 `tool_settings`，默认拒绝；安装/全局启用不等于专家可用。
-5. **签名覆盖 runtime**：防止安装后替换 command/env；只接受本地可信 signer。
-6. **隔离基线**：不继承进程环境变量（仅最小运行时变量 + 声明 env）、显式 cwd、进程组 kill、输出上限、1–120s 超时。
+5. **Ed25519 公钥信任链**：签名覆盖 runtime 与 manifest 内容且绑定 signer；`local` 公钥由实例 secret 派生，外部发布者公钥通过 `POLY_PLUGIN_TRUSTED_KEYS` 配置；默认拒绝未签名/旧版 HMAC 自签/篡改包，`reload` 重新验签并失败关闭。
+6. **隔离基线（P2-07 最低门槛）**：不继承进程环境变量（仅最小运行时变量 + 声明/白名单 env，拒绝危险 env 名）、包目录 cwd/相对命令限制、独立临时 HOME/TMP、进程组 kill、输入/输出上限、总读取 deadline、1–120s 超时、POSIX best-effort rlimit；OS 级独立用户/只读 FS/网络命名空间强沙箱仍归 P3-04/D-09，UI 明示 `osSandboxed=false`。
 7. **v1 兼容**：无 runtime 的旧 manifest 继续登记，`runtimeReady=false`，UI 不提供可执行开关。
 
 **Consequences**
@@ -467,6 +467,26 @@ CAP-07 只做到“插件只登记、不执行”。如果为插件另造 RPC/�
 - 同一群可以多专家协作，但每个专家有独立上下文；用户需显式切换。
 - 旧 ticket 可能长期 open；产品需要“结束话题/清理”操作，后续可加自动归档策略。
 - 路由规则是通道配置，不影响其他通道；规则变更审计。
+
+---
+
+## ADR-020 · 渠道适配器抽象（P2-10）
+
+**Context**
+
+飞书通道的验签/解密、消息解析、出站发送、卡片更新与探测逻辑原先散落在 events/outbound/service/commands 中；新增 IM 渠道若继续复制这些链路会导致路由、审批、工单出现多套实现，且前端容易把未接入渠道展示成可用。
+
+**Decision**
+
+1. **ChannelAdapter 契约**：`domains/channels/adapters/base.py` 定义能力声明、入站事件解析、发送/卡片更新、探测、创建校验与卡片 payload 构建；数据类 `InboundEvent/InboundMessage/ChannelDelivery` 作为边界模型。
+2. **注册表单一真相源**：`adapters/__init__.py` 注册 `FeishuAdapter`，`SUPPORTED_KINDS`、`/channels` 的 `supported/adapters` 从注册表派生；未知 kind 在创建与回调入口拒绝。
+3. **飞书实现独立**：`adapters/feishu.py` 封装飞书事件验签/解密/重放窗、消息解析、token 探测、发送与卡片 payload；通道持久化/路由/审批/工单不感知具体 IM。
+4. **未接入渠道不伪造**：前端按真实 supported 数量展示，未实现适配器的渠道置灰标“未接入”，不可保存/启用/回调。
+
+**Consequences**
+
+- 新渠道只需实现并注册 `ChannelAdapter`，复用现有隐藏 source、Gate/Ticket、路由、审批与出站重试/死信机制。
+- 既有飞书行为与 monkeypatch 兼容面保持（service facade 继续导出原 helper/常量）。
 
 ---
 

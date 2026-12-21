@@ -25,7 +25,7 @@ class SlowGateway:
     async def stream(self, req: gt.ModelRequest) -> AsyncIterator[gt.ModelDelta]:
         for index in range(80):
             yield gt.TextDelta(text=f"块{index} ")
-            await asyncio.sleep(0.01)
+            await asyncio.sleep(0.05)
         yield gt.FinishDelta(reason="stop")
 
 
@@ -77,4 +77,57 @@ def test_cancel_requested_aborts_stream(tmp_path: Path) -> None:
         (turn_id,),
     ).fetchone()[0]
     assert failed >= 1
+    conn.close()
+
+class BlockedGateway:
+    def capabilities(self, model: str) -> gt.ModelCaps:
+        return gt.ModelCaps()
+
+    async def stream(self, req: gt.ModelRequest) -> AsyncIterator[gt.ModelDelta]:
+        await asyncio.Event().wait()
+        yield gt.TextDelta(text="unreachable")
+
+
+def test_cancel_requested_aborts_stalled_stream(tmp_path: Path) -> None:
+    db = tmp_path / "cancel-stalled.db"
+    conn = m.connect(db)
+    m.apply(conn, m.discover(MIGRATIONS))
+    thread = conversations.create_thread(
+        conn, tenant_id="default", owner_id="u", title="阻塞停止测试"
+    )
+    turn_id, _ = conversations.post_turn(
+        conn, EventStore(conn), tenant_id="default", owner_id="u",
+        thread_id=thread.thread_id, content="等待很慢的模型",
+    )
+
+    result: list[str] = []
+
+    def run() -> None:
+        result.append(
+            asyncio.run(
+                engine.run_turn(
+                    conn, EventStore(conn), turn_id, owner="test",
+                    model=BlockedGateway(),  # type: ignore[arg-type]
+                )
+            )
+        )
+
+    worker = threading.Thread(target=run)
+    worker.start()
+    time.sleep(0.07)
+
+    other = m.connect(db)
+    other.execute(
+        "UPDATE turns SET status = 'cancel_requested' WHERE turn_id = ?",
+        (turn_id,),
+    )
+    other.commit()
+    other.close()
+    worker.join(timeout=1.5)
+    assert not worker.is_alive()
+    assert result == ["cancelled"]
+    row = conn.execute(
+        "SELECT status FROM turns WHERE turn_id = ?", (turn_id,)
+    ).fetchone()
+    assert row[0] == "cancelled"
     conn.close()

@@ -6,10 +6,15 @@ from __future__ import annotations
 
 import base64
 import io
+import json
 import sqlite3
+import threading
 import zipfile
 from collections.abc import Iterator
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -175,16 +180,25 @@ def test_golden_set_recall_at_5(conn: sqlite3.Connection) -> None:
     kb.ingest_markdown(conn, kb_id, "manual.md", GOLDEN_DOC)
 
     hits = 0
+    reciprocal = 0.0
     misses: list[str] = []
     for query, expected in GOLDEN:
         result = kb.search(conn, kb_id, query, top_k=5)
         top5 = result.get("hits", [])
-        if any(expected in h["content"] for h in top5):
+        rank = next(
+            (index for index, hit in enumerate(top5, start=1)
+             if expected in hit["content"]),
+            None,
+        )
+        if rank is not None:
             hits += 1
+            reciprocal += 1.0 / rank
         else:
             misses.append(f"{query} -> expected {expected}")
     recall = hits / len(GOLDEN)
+    mrr = reciprocal / len(GOLDEN)
     assert recall >= 0.8, f"recall@5 {recall:.2f} < 0.80; misses: {misses}"
+    assert mrr >= 0.6, f"MRR {mrr:.2f} < 0.60; misses: {misses}"
 
 
 def _minimal_pdf(content: bytes) -> bytes:
@@ -394,3 +408,322 @@ def test_knowledge_api_crud_upload_preview_search(tmp_path: Path) -> None:
         assert client.get(f"/api/v1/knowledge-bases/{kb_id}/docs").json()["items"] == []
         assert client.delete(f"/api/v1/knowledge-bases/{kb_id}").status_code == 200
         assert client.get("/api/v1/knowledge-bases").json()["items"] == []
+
+
+# ---- D-04: real semantic retrieval, vector index, job queue ------------------
+
+
+def _semantic_vector(text: str, dimension: int = 3) -> list[float]:
+    vector = [0.0] * max(1, dimension)
+    if any(token in text for token in ("备份", "保留", "数据保护", "备份策略")):
+        vector[0] = 1.0
+    elif any(token in text for token in ("升级", "迁移", "migrate")):
+        vector[min(1, len(vector) - 1)] = 1.0
+    elif any(token in text for token in ("权限", "可见", "授权")):
+        vector[min(2, len(vector) - 1)] = 1.0
+    else:
+        vector[-1] = 1.0
+    return vector
+
+
+class _EmbeddingStub(BaseHTTPRequestHandler):
+    state: dict[str, Any] = {}
+
+    def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+        return
+
+    def do_POST(self) -> None:  # noqa: N802
+        length = int(self.headers.get("Content-Length", "0"))
+        raw = self.rfile.read(length) if length else b""
+        if not self.path.endswith("/embeddings"):
+            self.send_response(404)
+            self.end_headers()
+            return
+        if self.state.get("fail"):
+            body = b"embedding provider unavailable"
+            self.send_response(500)
+            self.send_header("Content-Type", "text/plain")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        try:
+            payload = json.loads(raw.decode("utf-8"))
+            inputs = payload.get("input") or []
+        except (ValueError, UnicodeDecodeError):
+            inputs = []
+        dimension = int(self.state.get("dimension", 3))
+        data = [
+            {
+                "index": index,
+                "embedding": _semantic_vector(str(text), dimension),
+            }
+            for index, text in enumerate(inputs)
+        ]
+        body = json.dumps({"data": data}).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+@contextmanager
+def _embedding_server(state: dict[str, Any]) -> Iterator[str]:
+    handler = type("Handler", (_EmbeddingStub,), {"state": state})
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_address[1]}/v1"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+@contextmanager
+def _knowledge_client(tmp_path: Path) -> Iterator[tuple[TestClient, Path]]:
+    db = tmp_path / "kb-semantic.db"
+    conn = m.connect(db)
+    m.apply(conn, m.discover(MIGRATIONS))
+    ensure_admin(conn, password="p")
+    conn.close()
+    settings = Settings(
+        db_path=db, secret_key="s", access_ttl_seconds=3600,
+        session_ttl_seconds=86400, embedded_worker=False,
+        workspace_dir=tmp_path / "ws",
+    )
+    with TestClient(create_app(settings)) as client:
+        login = client.post(
+            "/api/v1/auth/login", json={"username": "admin", "password": "p"},
+        )
+        assert login.status_code == 200, login.text
+        yield client, db
+
+
+def _configure_remote_embedding(client: TestClient, base_url: str) -> None:
+    configured = client.patch(
+        "/api/v1/admin/model-services/ms_embedding_siliconflow",
+        json={"apiKey": "sk-test", "baseUrl": base_url},
+    )
+    assert configured.status_code == 200, configured.text
+    saved = client.put("/api/v1/admin/model-services/embedding/settings", json={
+        "enabled": True,
+        "defaultServiceId": "ms_embedding_siliconflow",
+    })
+    assert saved.status_code == 200, saved.text
+
+
+def test_dense_and_hybrid_semantic_hits_use_sqlite_vec(tmp_path: Path) -> None:
+    state: dict[str, Any] = {"fail": False, "dimension": 3}
+    with _embedding_server(state) as base_url, _knowledge_client(tmp_path) as (client, db):
+        _configure_remote_embedding(client, base_url)
+        kb_id = client.post("/api/v1/knowledge-bases", json={
+            "name": "语义库",
+        }).json()["kbId"]
+        upload = client.post(f"/api/v1/knowledge-bases/{kb_id}/docs", json={
+            "filename": "semantic.md",
+            "content": (
+                "# 运维\n## 备份策略\n每天全量备份，保留最近七份。\n"
+                "## 升级流程\n升级前执行 poly migrate --check。\n"
+            ),
+        })
+        assert upload.status_code == 201, upload.text
+
+        capabilities = client.get("/api/v1/knowledge-bases").json()["retrieval"]
+        assert capabilities["featureEnabled"] is True
+        assert capabilities["prerequisitesOk"] is True
+        assert capabilities["embeddingSemantic"] is True
+        assert capabilities["vectorBackend"]["engine"] == "sqlite-vec"
+        assert capabilities["vectorBackend"]["available"] is True
+        assert {"lexical", "dense", "hybrid"} <= set(capabilities["modes"])
+        assert all(check["ok"] for check in capabilities["checks"])
+
+        kb_row = next(
+            item for item in client.get("/api/v1/knowledge-bases").json()["items"]
+            if item["kbId"] == kb_id
+        )
+        assert kb_row["embeddingDim"] == 3
+        assert kb_row["embeddingModel"] == "BAAI/bge-m3"
+
+        # Purely semantic query: no lexical bigram overlap with the backup chunk.
+        lexical = client.post(f"/api/v1/knowledge-bases/{kb_id}/search", json={
+            "query": "数据保护", "mode": "lexical",
+        })
+        assert lexical.status_code == 200, lexical.text
+        assert lexical.json()["status"] == "abstain"
+
+        dense = client.post(f"/api/v1/knowledge-bases/{kb_id}/search", json={
+            "query": "数据保护", "mode": "dense",
+        })
+        assert dense.status_code == 200, dense.text
+        dense_body = dense.json()
+        assert dense_body["status"] == "ok"
+        assert dense_body["mode"] == "embedding"
+        assert dense_body["vectorBackend"] == "sqlite-vec"
+        assert dense_body["embedding"]["semantic"] is True
+        assert dense_body["embedding"]["dimension"] == 3
+        assert dense_body["hits"][0]["doc"] == "semantic.md"
+        assert "七份" in dense_body["hits"][0]["content"]
+
+        hybrid = client.post(f"/api/v1/knowledge-bases/{kb_id}/search", json={
+            "query": "数据保护", "mode": "hybrid",
+        })
+        assert hybrid.status_code == 200, hybrid.text
+        hybrid_body = hybrid.json()
+        assert hybrid_body["status"] == "ok"
+        assert hybrid_body["mode"] == "hybrid"
+        assert hybrid_body["components"]["embedding"] >= 1
+        assert hybrid_body["vectorBackend"] == "sqlite-vec"
+        assert hybrid_body["hits"][0]["doc"] == "semantic.md"
+
+        conn = sqlite3.connect(str(db))
+        try:
+            table = conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"
+                " AND name LIKE 'kb_vec_%' ORDER BY name",
+            ).fetchone()
+            assert table is not None and str(table[0]).startswith("kb_vec_")
+            jobs = conn.execute(
+                "SELECT status, kind FROM knowledge_embedding_jobs",
+            ).fetchall()
+            assert ("done", "embed") in jobs
+        finally:
+            conn.close()
+
+
+def test_embedding_dimension_mismatch_is_recorded_and_rejected(tmp_path: Path) -> None:
+    state: dict[str, Any] = {"fail": False, "dimension": 3}
+    with _embedding_server(state) as base_url, _knowledge_client(tmp_path) as (client, _db):
+        _configure_remote_embedding(client, base_url)
+        kb_id = client.post("/api/v1/knowledge-bases", json={
+            "name": "维度库",
+        }).json()["kbId"]
+        upload = client.post(f"/api/v1/knowledge-bases/{kb_id}/docs", json={
+            "filename": "dim.md",
+            "content": "# 备份\n每天备份，保留七份。\n",
+        })
+        assert upload.status_code == 201, upload.text
+        doc_id = upload.json()["docId"]
+
+        state["dimension"] = 2
+        dense = client.post(f"/api/v1/knowledge-bases/{kb_id}/search", json={
+            "query": "备份保留几份", "mode": "dense",
+        })
+        assert dense.status_code == 503, dense.text
+        error = dense.json()["error"]
+        assert error["code"] == "KB_PREREQUISITES_FAILED"
+        assert error["details"]["reason"] == "embedding_dimension_mismatch"
+        assert error["details"]["expected"] == 3
+        assert error["details"]["actual"] == 2
+
+        reindex_doc = client.post(f"/api/v1/knowledge-docs/{doc_id}/reindex")
+        assert reindex_doc.status_code == 200, reindex_doc.text
+        jobs = client.get(
+            f"/api/v1/knowledge-bases/{kb_id}/embedding-jobs",
+        ).json()
+        doc_job = next(
+            job for job in jobs["items"]
+            if job["docId"] == doc_id and job["kind"] == "embed"
+        )
+        assert doc_job["status"] == "dead"
+        assert doc_job["attempts"] == 3
+        assert doc_job["errorCode"] == "KB_PREREQUISITES_FAILED"
+        assert "embedding_dimension_mismatch" in str(doc_job["error"])
+        assert jobs["stats"]["dead"] >= 1
+
+        # Full rebuild is the explicit dimension migration path.
+        reindex_all = client.post(f"/api/v1/knowledge-bases/{kb_id}/reindex-all")
+        assert reindex_all.status_code == 200, reindex_all.text
+        assert reindex_all.json()["embeddingDim"] == 2
+        dense_ok = client.post(f"/api/v1/knowledge-bases/{kb_id}/search", json={
+            "query": "备份保留几份", "mode": "dense",
+        })
+        assert dense_ok.status_code == 200, dense_ok.text
+        assert dense_ok.json()["embedding"]["dimension"] == 2
+
+
+def test_embedding_failure_dead_letters_and_retry_recovers(tmp_path: Path) -> None:
+    state: dict[str, Any] = {"fail": True, "dimension": 3}
+    with _embedding_server(state) as base_url, _knowledge_client(tmp_path) as (client, _db):
+        _configure_remote_embedding(client, base_url)
+        kb_id = client.post("/api/v1/knowledge-bases", json={
+            "name": "失败恢复库",
+        }).json()["kbId"]
+        upload = client.post(f"/api/v1/knowledge-bases/{kb_id}/docs", json={
+            "filename": "recover.md",
+            "content": "# 备份\n每天备份，保留七份。\n",
+        })
+        assert upload.status_code == 201, upload.text
+
+        # Lexical search remains available while embedding is in the DLQ.
+        lexical = client.post(f"/api/v1/knowledge-bases/{kb_id}/search", json={
+            "query": "备份保留几份", "mode": "lexical",
+        })
+        assert lexical.status_code == 200, lexical.text
+        assert lexical.json()["status"] == "ok"
+
+        listing = client.get(
+            f"/api/v1/knowledge-bases/{kb_id}/embedding-jobs",
+        ).json()
+        job = next(item for item in listing["items"] if item["kind"] == "embed")
+        assert job["status"] == "dead"
+        assert job["attempts"] == 3
+        assert job["errorCode"] == "MODEL_NOT_AVAILABLE"
+        assert listing["stats"]["dead"] == 1
+
+        state["fail"] = False
+        retried = client.post(
+            f"/api/v1/knowledge-bases/{kb_id}/embedding-jobs/{job['jobId']}/retry",
+        )
+        assert retried.status_code == 200, retried.text
+        assert retried.json()["status"] == "done"
+        assert retried.json()["attempts"] == 1
+        dense = client.post(f"/api/v1/knowledge-bases/{kb_id}/search", json={
+            "query": "备份保留几份", "mode": "dense",
+        })
+        assert dense.status_code == 200, dense.text
+        assert dense.json()["status"] == "ok"
+
+
+def test_embedding_queue_single_runner_and_resume(conn: sqlite3.Connection) -> None:
+    from polyopus.domains.knowledge import jobs
+
+    kb_id = kb.create_kb(conn, "队列库")
+    first_id = jobs.enqueue(
+        conn, tenant_id="default", kb_id=kb_id, doc_id="kd_1", kind="embed",
+    )
+    second_id = jobs.enqueue(
+        conn, tenant_id="default", kb_id=kb_id, doc_id="kd_2", kind="embed",
+    )
+    claimed = jobs.claim_next(conn)
+    assert claimed is not None and claimed["jobId"] == first_id
+    assert claimed["status"] == "running"
+    assert claimed["attempts"] == 1
+    # Concurrency cap: a second runner cannot claim while one is running.
+    assert jobs.claim_next(conn) is None
+    # Startup recovery moves interrupted running jobs back to pending.
+    assert jobs.resume_running(conn) == 1
+    assert jobs.get_job(conn, "default", first_id)["status"] == "pending"
+    again = jobs.claim_next(conn)
+    assert again is not None and again["jobId"] == first_id
+    jobs.mark_done(conn, again)
+    third = jobs.claim_next(conn)
+    assert third is not None and third["jobId"] == second_id
+    jobs.mark_done(conn, third)
+    stats = jobs.queue_stats(conn, "default", kb_id=kb_id)
+    assert stats["done"] == 2 and stats["pending"] == 0 and stats["running"] == 0
+
+
+def test_retrieval_capabilities_report_gate_checks(conn: sqlite3.Connection) -> None:
+    caps = kb.retrieval_capabilities(conn)
+    assert caps["featureEnabled"] is False
+    assert caps["prerequisitesOk"] is False
+    assert caps["embeddingConfigured"] is False
+    assert caps["modes"] == ["lexical"]
+    checks = {item["id"]: item for item in caps["checks"]}
+    assert checks["feature_enabled"]["ok"] is False
+    assert checks["embedding_service"]["ok"] is False
+    assert checks["vector_backend"]["ok"] is True
+    assert caps["vectorBackend"]["engine"] == "sqlite-vec"
+

@@ -23,6 +23,7 @@ async function openTools(page: import("@playwright/test").Page) {
 
 test("chat: first message titles an empty new conversation", async ({ page }) => {
   await login(page);
+  await expect(page.getByTestId("model-simulated")).toContainText("模拟输出");
   await page.getByTestId("new-chat").click();
   await page.waitForURL(/threadId=/);
   const threadId = new URL(page.url()).searchParams.get("threadId")!;

@@ -14,6 +14,8 @@ import math
 import re
 import secrets
 import sqlite3
+import threading
+import time
 from dataclasses import dataclass
 from typing import Any
 from urllib.error import HTTPError, URLError
@@ -54,7 +56,17 @@ def _decrypt_key(conn: sqlite3.Connection, tenant_id: str, service_id: str) -> s
     try:
         from polyopus.config import load_settings
 
-        return secretbox.decrypt(raw, load_settings().secret_key)
+        plain, migrated = secretbox.decrypt_migrate(
+            raw, load_settings().secret_key, purpose="provider",
+        )
+        if migrated is not None:
+            conn.execute(
+                "UPDATE model_services SET api_key_enc = ?, updated_at = ?"
+                " WHERE tenant_id = ? AND service_id = ?",
+                (migrated, int(time.time()), tenant_id, service_id),
+            )
+            conn.commit()
+        return plain
     except (ValueError, TypeError):
         return raw
 
@@ -241,8 +253,134 @@ def _tokens(text: str) -> list[str]:
     return tokens
 
 
+def embedding_strategy(service: ResolvedService) -> str:
+    """How an embedding service computes vectors (P2-02 / D-04 honesty)."""
+    if service.kind in ("local", "onnx"):
+        return "local-hash"
+    if service.kind in ("fastembed", "onnx_local"):
+        return "local-onnx"
+    if service.kind == "openai_compat":
+        return "remote"
+    return "unknown"
+
+
+def embedding_semantic(service: ResolvedService) -> bool:
+    return embedding_strategy(service) in ("remote", "local-onnx")
+
+
+def embedding_feature_state(
+    conn: sqlite3.Connection, tenant_id: str,
+) -> dict[str, Any]:
+    """Separate the family feature switch from resolved provider readiness."""
+    payload = families.list_services(conn, tenant_id, "embedding")
+    settings = payload["settings"]
+    feature_enabled = bool(settings.get("enabled"))
+    service = (
+        resolve_service(conn, tenant_id, "embedding")
+        if feature_enabled else None
+    )
+    if not feature_enabled:
+        reason = "feature_disabled"
+    elif service is None:
+        reason = "service_not_configured"
+    else:
+        reason = None
+    return {
+        "featureEnabled": feature_enabled,
+        "service": service,
+        "selectedServiceId": settings.get("defaultServiceId"),
+        "reason": reason,
+    }
+
+
+def embedding_prerequisites(service: ResolvedService) -> list[dict[str, Any]]:
+    """Provider/model/dependency checks returned by retrieval capabilities."""
+    checks: list[dict[str, Any]] = []
+    model_ok = bool(service.model.strip())
+    checks.append({
+        "id": "embedding_model",
+        "ok": model_ok,
+        "detail": service.model or "embedding 模型未配置",
+    })
+    strategy = embedding_strategy(service)
+    if service.kind == "openai_compat":
+        checks.append({
+            "id": "provider_base_url",
+            "ok": bool(service.base_url),
+            "detail": service.base_url or "base_url 未配置",
+        })
+    elif service.kind in ("fastembed", "onnx_local"):
+        ok, detail = _fastembed_available()
+        checks.append({
+            "id": "fastembed",
+            "ok": ok,
+            "detail": detail,
+        })
+    elif strategy == "local-hash":
+        checks.append({
+            "id": "local_hash",
+            "ok": True,
+            "detail": "local-hash 非语义向量（仅开发/测试）",
+        })
+    else:
+        checks.append({
+            "id": "embedding_provider",
+            "ok": False,
+            "detail": f"不支持的向量服务类型：{service.kind}",
+        })
+    return checks
+
+
+_FASTEMBED_LOCK = threading.Lock()
+_FASTEMBED_MODELS: dict[str, Any] = {}
+
+
+def _fastembed_available() -> tuple[bool, str]:
+    try:
+        import fastembed  # type: ignore[import-not-found]  # noqa: F401
+    except ImportError:
+        return False, "fastembed 未安装（可选依赖：pip install fastembed）"
+    return True, "fastembed 本地 ONNX 就绪"
+
+
+def _fastembed_embeddings(
+    service: ResolvedService, texts: list[str],
+) -> list[list[float]]:
+    try:
+        from fastembed import TextEmbedding
+    except ImportError as exc:
+        raise _fail(service, "fastembed 未安装（可选依赖：pip install fastembed）") from exc
+    model_name = service.model or "BAAI/bge-small-zh-v1.5"
+    with _FASTEMBED_LOCK:
+        model = _FASTEMBED_MODELS.get(model_name)
+        if model is None:
+            try:
+                model = TextEmbedding(model_name=model_name)
+            except Exception as exc:  # noqa: BLE001 - provider dependency failure
+                raise _fail(service, f"fastembed 模型加载失败：{exc}") from exc
+            _FASTEMBED_MODELS[model_name] = model
+    try:
+        vectors = [[float(value) for value in vector] for vector in model.embed(texts)]
+    except Exception as exc:  # noqa: BLE001 - optional local runtime failure
+        raise _fail(service, f"fastembed 推理失败：{exc}") from exc
+    _validate_vectors(service, vectors)
+    return vectors
+
+
+def _validate_vectors(
+    service: ResolvedService, vectors: list[list[float]],
+) -> None:
+    if not vectors:
+        return
+    dimensions = {len(vector) for vector in vectors}
+    if 0 in dimensions:
+        raise _fail(service, "embedding 向量为空")
+    if len(dimensions) != 1:
+        raise _fail(service, f"embedding 维度不一致：{sorted(dimensions)}")
+
+
 def _local_embedding(text: str, dim: int = 256) -> list[float]:
-    """Deterministic local hashing embedding for the builtin local preset."""
+    """Deterministic local token-hash embedding (local-hash, non-semantic)."""
     vector = [0.0] * dim
     for token in _tokens(text):
         digest = hashlib.sha256(token.encode("utf-8")).digest()
@@ -286,6 +424,7 @@ def _remote_embeddings(
         vectors.append([float(value) for value in vector])
     if len(vectors) != len(texts):
         raise _fail(service, f"embedding 数量不匹配：{len(vectors)} != {len(texts)}")
+    _validate_vectors(service, vectors)
     return vectors
 
 
@@ -307,6 +446,8 @@ def embed_texts(
         return [], service
     if service.kind in ("local", "onnx"):
         return [_local_embedding(text) for text in texts], service
+    if service.kind in ("fastembed", "onnx_local"):
+        return _fastembed_embeddings(service, texts), service
     if service.kind != "openai_compat":
         raise _fail(service, f"不支持的向量服务类型：{service.kind}")
     return _remote_embeddings(service, texts), service
@@ -1013,10 +1154,19 @@ def test_service(
             }
         if service.kind in ("local", "onnx"):
             vectors = [_local_embedding(input_text)]
+        elif service.kind in ("fastembed", "onnx_local"):
+            vectors = _fastembed_embeddings(service, [input_text])
         elif service.kind == "openai_compat":
             vectors = _remote_embeddings(service, [input_text])
         else:
             raise _fail(service, f"不支持的向量服务类型：{service.kind}")
+        strategy = embedding_strategy(service)
+        semantic = embedding_semantic(service)
+        detail_suffix = (
+            " · local-hash（非语义）" if strategy == "local-hash"
+            else " · local-onnx（语义）" if strategy == "local-onnx"
+            else ""
+        )
         return {
             "ok": True,
             "family": family,
@@ -1024,7 +1174,12 @@ def test_service(
             "serviceId": service.service_id,
             "model": service.model,
             "dimension": len(vectors[0]) if vectors else 0,
-            "detail": f"{service.model} · {len(vectors[0]) if vectors else 0} 维",
+            "embeddingStrategy": strategy,
+            "semantic": semantic,
+            "detail": (
+                f"{service.model} · {len(vectors[0]) if vectors else 0} 维"
+                f"{detail_suffix}"
+            ),
         }
     except AppError as exc:
         return {
@@ -1040,6 +1195,10 @@ __all__ = [
     "decision_filter_settings",
     "decision_scores",
     "embed_texts",
+    "embedding_feature_state",
+    "embedding_prerequisites",
+    "embedding_semantic",
+    "embedding_strategy",
     "filter_decision_candidates",
     "generate_media",
     "resolve_service",

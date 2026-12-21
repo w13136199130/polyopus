@@ -294,7 +294,7 @@ def create_provider(
     default = _clean_default_model(default_model, clean_models)
     provider_id = "pv_" + secrets.token_hex(8)
     now = _now()
-    encrypted = secretbox.encrypt(api_key, secret_key) if api_key else None
+    encrypted = secretbox.encrypt(api_key, secret_key, purpose="provider") if api_key else None
     try:
         conn.execute(
             "INSERT INTO providers (tenant_id, provider_id, name, kind, base_url,"
@@ -354,7 +354,7 @@ def update_provider(
         updates.extend(["api_key_enc = NULL", "status = 'unconfigured'"])
     elif api_key:  # empty means "keep the stored key"
         updates.append("api_key_enc = ?")
-        params.append(secretbox.encrypt(api_key, secret_key))
+        params.append(secretbox.encrypt(api_key, secret_key, purpose="provider"))
     if status is not None and not clear_api_key:
         if status not in ("unconfigured", "authorized", "error"):
             raise AppError("VALIDATION_FAILED", details={"status": status})
@@ -516,7 +516,28 @@ def reveal_api_key(
     secret_key: str | None = None,
 ) -> dict[str, Any]:
     row = _row(conn, provider_id, tenant_id)
-    return {"providerId": provider_id, "apiKey": _api_key(row, secret_key)}
+    raw = str(row["api_key_enc"] or "")
+    if not raw:
+        return {"providerId": provider_id, "apiKey": ""}
+    key = secret_key
+    if not key:
+        from polyopus.config import load_settings
+
+        key = load_settings().secret_key
+    try:
+        plain, migrated = secretbox.decrypt_migrate(
+            raw, key, purpose="provider",
+        )
+    except (ValueError, TypeError):
+        return {"providerId": provider_id, "apiKey": raw}
+    if migrated is not None:
+        conn.execute(
+            "UPDATE providers SET api_key_enc = ?, updated_at = ?"
+            " WHERE tenant_id = ? AND provider_id = ?",
+            (migrated, _now(), tenant_id, provider_id),
+        )
+        conn.commit()
+    return {"providerId": provider_id, "apiKey": plain}
 
 
 def _api_key(row: sqlite3.Row, secret_key: str | None = None) -> str:
@@ -529,7 +550,7 @@ def _api_key(row: sqlite3.Row, secret_key: str | None = None) -> str:
             from polyopus.config import load_settings
 
             key = load_settings().secret_key
-        return secretbox.decrypt(raw, key)
+        return secretbox.decrypt(raw, key, purpose="provider")
     except (ValueError, TypeError):
         return raw  # legacy plaintext row
 
@@ -544,8 +565,11 @@ def _ping(base_url: str, key: str, model: str) -> tuple[bool, str]:
         OpenAICompatProvider,
         ProviderConfig,
     )
+    from polyopus.platform.observability.metrics import MODEL_METRICS
 
-    provider = OpenAICompatProvider(ProviderConfig(base_url=base_url, api_key=key))
+    provider = OpenAICompatProvider(
+        ProviderConfig(base_url=base_url, api_key=key), hooks=MODEL_METRICS,
+    )
 
     async def ping() -> None:
         async for _delta in provider.stream(

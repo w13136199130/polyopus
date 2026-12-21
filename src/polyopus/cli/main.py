@@ -513,7 +513,7 @@ def cmd_backup(args: argparse.Namespace) -> int:
             conn, db_path=settings.resolved_db_path(),
             data_dir=Path(settings.data_dir),
             workspace_dir=Path(settings.workspace_dir), includes=includes,
-            auto=args.auto,
+            auto=args.auto, secret_key=settings.secret_key,
         )
         print(_json.dumps(result, ensure_ascii=False, indent=2))
         return 0
@@ -534,9 +534,56 @@ def cmd_restore(args: argparse.Namespace) -> int:
         result = backup.restore_backup(
             conn, args.backup_id, workspace_dir=Path(settings.workspace_dir),
             data_dir=Path(settings.data_dir),
+            secret_key=settings.secret_key,
         )
         print(_json.dumps(result, ensure_ascii=False, indent=2))
         return 0
+    finally:
+        conn.close()
+
+
+def cmd_secrets(args: argparse.Namespace) -> int:
+    """`poly secrets rotate|verify`: keyring batch migration and validation."""
+    import json as _json
+
+    from polyopus.domains.audit import service as audit
+    from polyopus.platform.security.keyring_rotation import (
+        rotate_database_secrets,
+        verify_database_secrets,
+    )
+
+    settings = load_settings()
+    conn = connect(settings.resolved_db_path())
+    try:
+        apply(conn, discover(MIGRATIONS_DIR))
+        if args.secrets_action == "rotate":
+            report = rotate_database_secrets(
+                conn, settings.secret_key, dry_run=bool(args.dry_run),
+            )
+            if not args.dry_run:
+                audit.record(
+                    conn,
+                    action="secret.rotated",
+                    result="ok" if not report["errors"] else "error",
+                    tenant_id="default",
+                    actor_id="cli",
+                    resource_type="secret",
+                    resource_id="all",
+                    detail={
+                        "scope": "all",
+                        "activeKeyId": report["activeKeyId"],
+                        "activeKeyVersion": report["activeKeyVersion"],
+                        "scanned": report["scanned"],
+                        "rotated": report["rotated"],
+                        "skipped": report["skipped"],
+                        "errorCount": len(report["errors"]),
+                    },
+                )
+                conn.commit()
+        else:
+            report = verify_database_secrets(conn, settings.secret_key)
+        print(_json.dumps(report, ensure_ascii=False, indent=2))
+        return 0 if not report["errors"] else 1
     finally:
         conn.close()
 
@@ -613,6 +660,18 @@ def build_parser() -> argparse.ArgumentParser:
     restore = sub.add_parser("restore", help="restore a backup by id")
     restore.add_argument("backup_id", help="bk_... id from `poly backup`")
     restore.set_defaults(func=cmd_restore)
+
+    secrets = sub.add_parser("secrets", help="keyring rotation/verification")
+    secrets_sub = secrets.add_subparsers(dest="secrets_action", required=True)
+    secrets_rotate = secrets_sub.add_parser(
+        "rotate", help="re-encrypt stored secrets with the active key",
+    )
+    secrets_rotate.add_argument("--dry-run", action="store_true")
+    secrets_rotate.set_defaults(func=cmd_secrets)
+    secrets_verify = secrets_sub.add_parser(
+        "verify", help="verify all stored secrets decrypt with the keyring",
+    )
+    secrets_verify.set_defaults(func=cmd_secrets)
 
     return parser
 

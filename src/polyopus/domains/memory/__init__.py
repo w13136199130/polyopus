@@ -3,12 +3,15 @@
 from polyopus.domains.memory.service import (
     capture_raw,
     extract_candidates,
+    hybrid_rank,
     load_raw,
     mark_raw_processed,
     owner_of_thread,
     pending_raw,
     promote,
+    quality_metrics,
     recall,
+    retrieval_capabilities,
     screen_sensitive,
     stage_candidates,
 )
@@ -20,8 +23,11 @@ __all__ = [
     "mark_raw_processed",
     "owner_of_thread",
     "pending_raw",
+    "hybrid_rank",
     "promote",
+    "quality_metrics",
     "recall",
+    "retrieval_capabilities",
     "screen_sensitive",
     "stage_candidates",
 ]

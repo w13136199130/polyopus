@@ -427,7 +427,7 @@ test("agents: MBTI, memory and channels open as module dialogs", async ({ page }
   await expect(card).toBeVisible();
 
   for (const [menu, title] of [
-    ["agent-manage-mbti", "MBTI 人格选择"],
+    ["agent-manage-mbti", "MBTI 风格偏好"],
     ["agent-manage-memory", "记忆"],
     ["agent-manage-channels", "通道"],
   ] as const) {

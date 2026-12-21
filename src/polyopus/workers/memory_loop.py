@@ -31,7 +31,10 @@ def _candidates(
     setting: sqlite3.Row,
     tenant_id: str,
 ) -> list[Candidate]:
-    raw_items = [payload for _, payload in events]
+    raw_items = [
+        {**payload, "_event_id": event_id}
+        for event_id, payload in events
+    ]
     hint = str(setting["extractor_model"] or "").strip()
     if hint:
         result = asyncio.run(memory_extractor.extract_with_model(

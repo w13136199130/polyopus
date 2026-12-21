@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import sqlite3
+import tarfile
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -17,6 +19,7 @@ from polyopus.domains.backup import service as backup
 from polyopus.platform.db import migrator as m
 from polyopus.platform.db.seed import ensure_admin
 from polyopus.platform.errors import AppError
+from polyopus.platform.security import secretbox
 
 ROOT = Path(__file__).resolve().parents[2]
 MIGRATIONS = ROOT / "migrations"
@@ -76,6 +79,7 @@ def test_backup_delete_restore_keeps_events_and_reports(
     try:
         made = backup.create_backup(
             conn, db_path=db, data_dir=data_dir, workspace_dir=workspace,
+            secret_key="backup-test-key",
         )
     finally:
         conn.close()
@@ -83,9 +87,17 @@ def test_backup_delete_restore_keeps_events_and_reports(
     assert made["manifest"]["schemaVersion"] == max(
         migration.version for migration in m.discover(MIGRATIONS)
     )
+    encryption = made["manifest"]["encryption"]
+    assert encryption["algorithm"] == "AES-256-GCM"
+    assert encryption["purpose"] == "backup"
+    assert encryption["keyId"].startswith("k_")
+    assert encryption["keyVersion"] == 1
     root = Path(str(made["storageRef"]))
-    assert (root / "db.sqlite").is_file()
-    assert (root / "workspace.tar.gz").is_file()
+    assert (root / "db.sqlite.enc").is_file()
+    assert (root / "workspace.tar.gz.enc").is_file()
+    assert not (root / "db.sqlite").exists()
+    assert not (root / "workspace.tar.gz").exists()
+    assert b"SQLite format 3" not in (root / "db.sqlite.enc").read_bytes()
 
     for suffix in ("", "-wal", "-shm"):
         path = Path(str(db) + suffix)
@@ -99,7 +111,7 @@ def test_backup_delete_restore_keeps_events_and_reports(
     try:
         restored = backup.restore_backup(
             restored_conn, str(made["backupId"]), workspace_dir=workspace,
-            data_dir=data_dir,
+            data_dir=data_dir, secret_key="backup-test-key",
         )
         assert restored["status"] == "restored"
         seqs = [
@@ -131,29 +143,50 @@ def test_restore_rejects_checksum_and_schema_mismatch(
     try:
         made = backup.create_backup(
             conn, db_path=db, data_dir=data_dir, workspace_dir=workspace,
+            secret_key="backup-test-key",
         )
-        snapshot = Path(str(made["storageRef"])) / "db.sqlite"
+        root = Path(str(made["storageRef"]))
+        snapshot = root / "db.sqlite.enc"
         original = snapshot.read_bytes()
         snapshot.write_bytes(original + b"corrupt")
         with pytest.raises(AppError) as bad_checksum:
-            backup.restore_backup(conn, str(made["backupId"]))
+            backup.restore_backup(
+                conn, str(made["backupId"]), secret_key="backup-test-key",
+            )
         assert bad_checksum.value.details["reason"] == "checksum_mismatch"
 
         snapshot.write_bytes(original)
-        source = sqlite3.connect(str(snapshot))
+        plain = secretbox.decrypt_bytes(
+            original, "backup-test-key", purpose="backup",
+        )
+        tmp = root.parent / "tmp_snapshot.sqlite"
+        tmp.write_bytes(plain)
+        source = sqlite3.connect(str(tmp))
         try:
             source.execute("PRAGMA user_version = 1")
             source.commit()
         finally:
             source.close()
-        digest = hashlib.sha256(snapshot.read_bytes()).hexdigest()
+        changed = tmp.read_bytes()
+        tmp.unlink()
+        new_blob = secretbox.encrypt_bytes(
+            changed, "backup-test-key", purpose="backup",
+        )
+        snapshot.write_bytes(new_blob)
+        digest = hashlib.sha256(changed).hexdigest()
+        cipher_digest = hashlib.sha256(new_blob).hexdigest()
+        manifest = made["manifest"]
+        manifest["dbSha256"] = digest
+        manifest["encryption"]["cipherSha256"]["db"] = cipher_digest
         conn.execute(
-            "UPDATE backups SET checksum = ? WHERE backup_id = ?",
-            (digest, made["backupId"]),
+            "UPDATE backups SET checksum = ?, manifest_json = ? WHERE backup_id = ?",
+            (digest, json.dumps(manifest, ensure_ascii=False), made["backupId"]),
         )
         conn.commit()
         with pytest.raises(AppError) as bad_schema:
-            backup.restore_backup(conn, str(made["backupId"]))
+            backup.restore_backup(
+                conn, str(made["backupId"]), secret_key="backup-test-key",
+            )
         assert bad_schema.value.details["reason"] == "schema_version_mismatch"
     finally:
         conn.close()
@@ -199,3 +232,122 @@ def test_backup_api_lists_and_deletes(env: tuple[Path, Path, Path]) -> None:
             for row in client.get("/api/v1/admin/backup").json()["items"]
         )
         assert not storage.exists()
+
+
+def test_backup_encryption_requires_matching_key_and_supports_previous_key(
+    env: tuple[Path, Path, Path],
+) -> None:
+    db, data_dir, workspace = env
+    conn = m.connect(db)
+    try:
+        made = backup.create_backup(
+            conn, db_path=db, data_dir=data_dir, workspace_dir=workspace,
+            secret_key="old-backup-key",
+        )
+        with pytest.raises(AppError) as wrong:
+            backup.restore_backup(
+                conn, str(made["backupId"]), secret_key="wrong-key",
+            )
+        assert wrong.value.details["reason"] == "backup_decrypt_failed"
+
+        keyring = secretbox.Keyring(
+            secretbox.KeyEntry("k_new", "new-backup-key", 1),
+            (secretbox.KeyEntry(
+                secretbox.default_kid("old-backup-key"),
+                "old-backup-key", 1,
+            ),),
+        )
+        restored = backup.restore_backup(
+            conn, str(made["backupId"]), secret_key=keyring,
+        )
+        assert restored["status"] == "restored"
+    finally:
+        conn.close()
+
+
+def test_restore_integrity_check_runs_before_touching_live_db(
+    env: tuple[Path, Path, Path],
+) -> None:
+    db, data_dir, workspace = env
+    conn = m.connect(db)
+    try:
+        made = backup.create_backup(
+            conn, db_path=db, data_dir=data_dir, workspace_dir=workspace,
+            secret_key="backup-test-key",
+        )
+        root = Path(str(made["storageRef"]))
+        enc_path = root / "db.sqlite.enc"
+        plain = secretbox.decrypt_bytes(
+            enc_path.read_bytes(), "backup-test-key", purpose="backup",
+        )
+        corrupt = b"not a sqlite database" + plain[22:]
+        blob = secretbox.encrypt_bytes(
+            corrupt, "backup-test-key", purpose="backup",
+        )
+        enc_path.write_bytes(blob)
+        manifest = made["manifest"]
+        manifest["dbSha256"] = hashlib.sha256(corrupt).hexdigest()
+        manifest["encryption"]["cipherSha256"]["db"] = hashlib.sha256(blob).hexdigest()
+        conn.execute(
+            "UPDATE backups SET checksum = ?, manifest_json = ? WHERE backup_id = ?",
+            (manifest["dbSha256"], json.dumps(manifest, ensure_ascii=False),
+             made["backupId"]),
+        )
+        conn.commit()
+        with pytest.raises(AppError) as bad:
+            backup.restore_backup(
+                conn, str(made["backupId"]), secret_key="backup-test-key",
+            )
+        assert bad.value.details["reason"] == "restore_integrity_failed"
+        count = conn.execute(
+            "SELECT count(*) FROM tickets WHERE ticket_id = 'tk_bk'"
+        ).fetchone()[0]
+        assert count == 1
+    finally:
+        conn.close()
+
+
+def test_restore_failure_rolls_back_live_db_from_safety_copy(
+    env: tuple[Path, Path, Path],
+) -> None:
+    db, data_dir, workspace = env
+    conn = m.connect(db)
+    try:
+        made = backup.create_backup(
+            conn, db_path=db, data_dir=data_dir, workspace_dir=workspace,
+            secret_key="backup-test-key",
+        )
+        now = int(time.time())
+        conn.execute(
+            "INSERT INTO threads (tenant_id, thread_id, owner_id, title, status,"
+            " created_at, updated_at) VALUES ('default', 'th_after', 'system',"
+            " 'after backup', 'active', ?, ?)", (now, now),
+        )
+        conn.commit()
+        root = Path(str(made["storageRef"]))
+        ws_enc = root / "workspace.tar.gz.enc"
+        ws_plain = b"not a gzip archive"
+        ws_blob = secretbox.encrypt_bytes(
+            ws_plain, "backup-test-key", purpose="backup",
+        )
+        ws_enc.write_bytes(ws_blob)
+        manifest = made["manifest"]
+        manifest["encryption"]["cipherSha256"]["workspace"] = hashlib.sha256(
+            ws_blob
+        ).hexdigest()
+        conn.execute(
+            "UPDATE backups SET manifest_json = ? WHERE backup_id = ?",
+            (json.dumps(manifest, ensure_ascii=False), made["backupId"]),
+        )
+        conn.commit()
+        with pytest.raises((tarfile.TarError, OSError, AppError)):
+            backup.restore_backup(
+                conn, str(made["backupId"]), workspace_dir=workspace,
+                secret_key="backup-test-key",
+            )
+        marker = conn.execute(
+            "SELECT title FROM threads WHERE thread_id = 'th_after'"
+        ).fetchone()
+        assert marker is not None and marker[0] == "after backup"
+    finally:
+        conn.close()

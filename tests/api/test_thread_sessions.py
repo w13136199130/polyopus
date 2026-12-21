@@ -3,6 +3,8 @@ model catalog, workspace browser and the Dock trace tail."""
 
 from __future__ import annotations
 
+import sqlite3
+import time
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -344,6 +346,75 @@ def test_thread_list_carries_latest_message_preview(client: TestClient) -> None:
         if item["threadId"] == empty_id
     )
     assert empty["preview"] is None
+
+
+
+
+def test_thread_list_reports_real_source(client: TestClient) -> None:
+    ui_id = _create(client, "网页会话")
+    branch = client.post(f"/api/v1/threads/{ui_id}/branch", json={})
+    assert branch.status_code == 201
+    branch_id = branch.json()["threadId"]
+    channel_id = _create(client, "飞书会话")
+    ticket_id = _create(client, "来源任务会话")
+    conn = sqlite3.connect(str(client.app.state.settings.resolved_db_path()))
+    conn.row_factory = sqlite3.Row
+    try:
+        now = int(time.time())
+        conn.execute(
+            "INSERT INTO channels"
+            " (channel_id, tenant_id, kind, display_name, config_json,"
+            "  credential_ref, status, created_by, created_at, updated_at)"
+            " VALUES ('ch_source', 'default', 'feishu', '研发群', '{}', NULL,"
+            "  'active', '', ?, ?)",
+            (now, now),
+        )
+        conn.execute(
+            "INSERT INTO channel_messages"
+            " (message_id, tenant_id, channel_id, direction, external_id,"
+            "  thread_id, payload_json, status, created_at)"
+            " VALUES ('msg_source', 'default', 'ch_source', 'inbound', 'ext_1',"
+            "  ?, '{}', 'received', ?)",
+            (channel_id, now),
+        )
+        conn.execute(
+            "INSERT INTO sources"
+            " (tenant_id, source_id, kind, name, config_json, status,"
+            "  created_by, created_at, updated_at)"
+            " VALUES ('default', 'src_source', 'webhook', 'CI 通知', '{}',"
+            "  'active', '', ?, ?)",
+            (now, now),
+        )
+        conn.execute(
+            "INSERT INTO tickets"
+            " (tenant_id, ticket_id, title, state, bucket, source_id, strength,"
+            "  policy_version, scope_json, created_at, updated_at)"
+            " VALUES ('default', 'tk_source', '来源任务', 'open', 'queued',"
+            "  'src_source', 'explicit', 1, '[]', ?, ?)",
+            (now, now),
+        )
+        conn.execute(
+            "INSERT INTO timeline_events"
+            " (event_id, tenant_id, ticket_id, kind, title, payload_json, created_at)"
+            " VALUES ('tl_source', 'default', 'tk_source', 'execution_thread',"
+            "  '执行线程已关联', ?, ?)",
+            ('{"thread_id": "' + ticket_id + '"}', now),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    by_id = {
+        item["threadId"]: item
+        for item in client.get("/api/v1/threads").json()["items"]
+    }
+    assert by_id[ui_id]["source"] == "web"
+    assert by_id[ui_id]["sourceLabel"] == "网页对话"
+    assert by_id[branch_id]["source"] == "branch"
+    assert by_id[branch_id]["sourceLabel"] == "会话分支"
+    assert by_id[channel_id]["source"] == "channel"
+    assert by_id[channel_id]["sourceLabel"] == "飞书 · 研发群"
+    assert by_id[ticket_id]["source"] == "ticket"
+    assert by_id[ticket_id]["sourceLabel"] == "任务 · CI 通知"
 
 
 def test_thread_preview_strips_markdown(client: TestClient) -> None:

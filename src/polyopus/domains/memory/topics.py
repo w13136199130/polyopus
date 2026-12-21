@@ -14,7 +14,7 @@ import sqlite3
 import time
 from typing import Any
 
-from polyopus.domains.memory.api import _iso, _row_to_atom
+from polyopus.domains.memory.api import _ATOM_COLUMNS, _iso, _row_to_atom
 from polyopus.platform.errors import AppError
 
 KIND_TOPICS = {
@@ -97,7 +97,7 @@ def _scope_atoms(
 ) -> list[sqlite3.Row]:
     if agent_id:
         return list(conn.execute(
-            "SELECT * FROM memory_atoms WHERE tenant_id = ?"
+            f"SELECT {_ATOM_COLUMNS} FROM memory_atoms WHERE tenant_id = ?"
             " AND (agent_id = ? OR agent_id = '*')"
             " AND owner_id = ?"
             " AND status = 'active'"
@@ -105,7 +105,7 @@ def _scope_atoms(
             (tenant_id, agent_id, owner_id),
         ).fetchall())
     return list(conn.execute(
-        "SELECT * FROM memory_atoms WHERE tenant_id = ?"
+        f"SELECT {_ATOM_COLUMNS} FROM memory_atoms WHERE tenant_id = ?"
         " AND owner_id = ?"
         " AND status = 'active'"
         " ORDER BY updated_at DESC, id DESC",
@@ -204,13 +204,16 @@ def list_topics(
     *,
     owner_id: str,
     agent_id: str | None = None,
+    limit: int = 500,
+    offset: int = 0,
 ) -> list[dict[str, Any]]:
     scope = _scope(agent_id)
     rows = conn.execute(
-        "SELECT * FROM memory_topics WHERE tenant_id = ? AND owner_id = ?"
+        "SELECT topic_id, title, summary, kind, atom_count, confidence, built_at"
+        " FROM memory_topics WHERE tenant_id = ? AND owner_id = ?"
         " AND agent_id = ? AND status = 'active'"
-        " ORDER BY atom_count DESC, built_at DESC, title",
-        (tenant_id, owner_id, scope),
+        " ORDER BY atom_count DESC, built_at DESC, title LIMIT ? OFFSET ?",
+        (tenant_id, owner_id, scope, max(1, min(limit, 500)), max(0, offset)),
     ).fetchall()
     return [
         view for row in rows

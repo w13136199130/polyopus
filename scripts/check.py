@@ -40,10 +40,12 @@ def build_steps() -> list[tuple[str, list[str] | None, str | None]]:
         ("imports", imports, None if imports else "lint-imports not installed"),
         ("test", [PY, "-m", "pytest"], None),
         ("schema", [PY, "tools/extract_ddl.py", "--check"], None),
+        ("schema-reconcile", [PY, "tools/reconcile_schema.py", "--check"], None),
         ("pg-migrations", [PY, "tools/generate_pg_migrations.py", "--check"], None),
         ("errors", [PY, "tools/extract_errors.py", "--check"], None),
         ("implemented", [PY, "tools/export_implemented.py", "--check"], None),
         ("openapi-ts", [PY, "tools/generate_openapi_ts.py", "--check"], None),
+        ("capabilities", [PY, "tools/generate_capabilities.py", "--check"], None),
         ("contracts", [PY, "-m", "contracts.check"], None),
         ("coverage", [PY, "contracts/coverage_check.py"], None),
         # frontend: build to src/polyopus/web, then require the committed

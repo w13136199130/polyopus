@@ -291,16 +291,22 @@ export function ChatPage() {
     );
   }, [newRequested, canWrite, params, setParams, createThread]);
   const activeModels = modelsQuery.data?.items ?? [];
-  const modelLabel = modelsQuery.data && modelsQuery.data.source !== "fake"
-    ? modelsQuery.data.defaultModel
-    : canReadSettings && settingsQuery.data
-      ? (settingsQuery.data.modelName ?? "FakeModel")
-      : "";
-  // FakeModel is intentional for demos/e2e. Only an env provider with a
-  // missing key is genuinely unusable; registry models are already filtered.
+  const modelSource = modelsQuery.data?.source;
+  const simulated = modelSource === "fake";
+  const modelLabel = modelSource === "fake"
+    ? "FakeModel（模拟输出）"
+    : modelSource !== "none"
+      ? (modelsQuery.data?.defaultModel || (canReadSettings
+        && settingsQuery.data?.modelName) || "")
+      : canReadSettings && settingsQuery.data
+        ? (settingsQuery.data.modelName ?? "")
+        : "";
+  // P2-01: a missing provider or a malformed env provider is unusable;
+  // FakeModel is only available through the explicit dev/test switch.
   const modelUnavailable =
-    modelsQuery.data?.source === "env"
-    && !modelsQuery.data.items.some((model) => model.configured);
+    modelSource === "none"
+    || (modelSource === "env"
+      && !modelsQuery.data?.items.some((model) => model.configured));
 
   // The transcript decorates messages with tool steps/citations, and the
   // Dock reuses the same tail; one poller for both.
@@ -1037,11 +1043,25 @@ export function ChatPage() {
               </button>
             ) : null}
 
+            {simulated ? (
+              <div className={styles.modelAlert} role="status" data-testid="model-simulated">
+                <span>
+                  <b>模拟输出（FakeModel）</b>
+                  <span>当前未接入真实模型，仅用于开发/测试；回复不会调用任何外部模型。</span>
+                </span>
+                <Link to="/admin?tab=models">配置模型</Link>
+              </div>
+            ) : null}
+
             {modelUnavailable ? (
               <div className={styles.modelAlert} role="alert" data-testid="model-missing">
                 <span>
                   <b>尚未配置可用模型</b>
-                  <span>环境变量缺少 API Key；当前无法发送消息。</span>
+                  <span>
+                    {modelSource === "none"
+                      ? "请先在管理端配置 provider 或设置环境变量；当前无法调用模型。"
+                      : "环境变量缺少 API Key；当前无法发送消息。"}
+                  </span>
                 </span>
                 <Link to="/admin?tab=models">配置模型</Link>
               </div>

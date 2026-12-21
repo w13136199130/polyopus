@@ -1,7 +1,7 @@
 /** 个性化 · 技能：已安装 / 内置 / 市场 / 技能包（Octop 式子页）。 */
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { Link } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import {
   Button, Dialog, Drawer, Empty, ErrorState, Loading, StatusTag, Switch, Table,
   Tabs, Toast, ViewToggle, type Column, type ToastTone, type ViewMode,
@@ -19,10 +19,13 @@ import {
   useSkillPacks,
 } from "@/features/skills/api";
 import { useAgents } from "@/features/agents/api";
+import { ApiError } from "@/lib/api/client";
 import { MarkdownView } from "@/components/markdown/MarkdownView";
 import { useDebouncedValue } from "@/lib/useDebouncedValue";
 import icons from "@/layouts/icons";
 import { SkillIcon } from "@/features/skills/SkillIcon";
+import { MarketSkillCard } from "@/features/skills/MarketSkillCard";
+import { SkillDetailMeta } from "@/features/skills/SkillDetailMeta";
 import {
   skillDisplayDescription, skillDisplayName,
 } from "@/features/skills/display";
@@ -71,6 +74,17 @@ function ReadonlyField({
       </div>
     </div>
   );
+}
+
+function skillActionError(cause: unknown): string {
+  if (cause instanceof ApiError && cause.code === "SKILL_DEPENDENCY_MISSING") {
+    const raw = cause.details.missingDependencies;
+    const missing = Array.isArray(raw)
+      ? raw.map((item) => String(item)).filter(Boolean)
+      : [];
+    if (missing.length) return `依赖缺失：${missing.join("、")}`;
+  }
+  return cause instanceof Error ? `操作失败：${cause.message}` : "操作失败";
 }
 
 function SkillCard({
@@ -243,12 +257,27 @@ export function SkillsPanel({
     message: string;
     tone: ToastTone;
   } | null>(null);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const skillParam = embedded ? null : searchParams.get("skill");
   const [viewingId, setViewingId] = useState<string | null>(null);
   const [viewTab, setViewTab] = useState<"preview" | "source">("preview");
   const [displayLocale, setDisplayLocale] = useState<"zh" | "en">("zh");
   const [skillView, setSkillView] = useState<ViewMode>("card");
   const [uninstallTarget, setUninstallTarget] = useState<Skill | null>(null);
   const detailQuery = useCatalogSkill(viewingId);
+
+  useEffect(() => {
+    if (skillParam) setViewingId(skillParam);
+  }, [skillParam]);
+
+  function closeDetail() {
+    setViewingId(null);
+    if (!embedded && searchParams.has("skill")) {
+      const next = new URLSearchParams(searchParams);
+      next.delete("skill");
+      setSearchParams(next, { replace: true });
+    }
+  }
 
   function expertItems(): Array<{ skillId: string; enabled: boolean }> {
     return (agentSkillsQuery.data?.items ?? []).map((item) => ({
@@ -293,7 +322,7 @@ export function SkillsPanel({
             tone: enabled ? "success" : "warning",
           }),
           onError: (cause) => setNotice({
-            message: cause instanceof Error ? `操作失败：${cause.message}` : "操作失败",
+            message: skillActionError(cause),
             tone: "error",
           }),
         },
@@ -306,7 +335,7 @@ export function SkillsPanel({
         tone: enabled ? "success" : "warning",
       }),
       onError: (cause) => setNotice({
-        message: cause instanceof Error ? `操作失败：${cause.message}` : "操作失败",
+        message: skillActionError(cause),
         tone: "error",
       }),
     });
@@ -356,7 +385,9 @@ export function SkillsPanel({
       });
     } catch (cause) {
       setNotice({
-        message: cause instanceof Error ? `保存失败：${cause.message}` : "保存失败",
+        message: cause instanceof Error
+          ? `保存失败：${skillActionError(cause).replace(/^操作失败：/, "")}`
+          : "保存失败",
         tone: "error",
       });
     }
@@ -621,44 +652,17 @@ export function SkillsPanel({
 
   function marketCard(entry: SkillMarketEntry, compact = false) {
     return (
-      <article
+      <MarketSkillCard
         key={entry.entryId}
-        className={`${styles.miniCard} ${styles.marketEntryCard} ${
-          compact ? styles.marketImportCard : ""
-        }`}
-        data-testid="personal-market-card"
-      >
-        <div className={styles.miniHead}>
-          <SkillIcon name={entry.name} emoji={entry.emoji} size={30} />
-          <b>{entry.name}</b>
-          <span className={styles.spacer} />
-          <StatusTag tone={entry.source === "hub" ? "blue" : "neutral"}>
-            {entry.source === "hub" ? "SkillHub" : "本地"}
-          </StatusTag>
-          <StatusTag tone="neutral">{entry.skillCount} 个技能</StatusTag>
-        </div>
-        <span className={styles.miniMeta}>
-          {entry.author} · v{entry.version}
-          {entry.downloads > 0 ? ` · ${entry.downloads.toLocaleString()} 次下载` : ""}
-        </span>
-        <p className={styles.miniDesc}>{entry.description || "暂无描述"}</p>
-        {entry.skills.length ? (
-          <span className={styles.miniMeta}>包含：{entry.skills.join("、")}</span>
-        ) : null}
-        <div className={styles.marketCardFoot}>
-          <span className={styles.miniMeta}>安装后可在已安装技能中启停/卸载</span>
-          <Button
-            size="sm"
-            data-testid="personal-market-install"
-            loading={installing === entry.entryId}
-            disabled={!selectedExpertId}
-            title={selectedExpertId ? undefined : "请先选择专家"}
-            onClick={() => void install(entry, compact)}
-          >
-            安装
-          </Button>
-        </div>
-      </article>
+        entry={entry}
+        testId="personal-market-card"
+        installTestId="personal-market-install"
+        installing={installing === entry.entryId}
+        disabled={!selectedExpertId}
+        disabledTitle="请先选择专家"
+        compact={compact}
+        onInstall={() => void install(entry, compact)}
+      />
     );
   }
 
@@ -955,7 +959,7 @@ export function SkillsPanel({
       <Drawer
         open={viewingId !== null}
         onOpenChange={(open) => {
-          if (!open) setViewingId(null);
+          if (!open) closeDetail();
         }}
         title="查看技能"
         width={720}
@@ -971,7 +975,7 @@ export function SkillsPanel({
               size="sm"
               variant="secondary"
               data-testid="skill-detail-close"
-              onClick={() => setViewingId(null)}
+              onClick={closeDetail}
             >
               关闭
             </Button>
@@ -1035,6 +1039,7 @@ export function SkillsPanel({
               testId="skill-detail-description"
               multiline
             />
+            <SkillDetailMeta skill={detailQuery.data} />
             <section className={styles.skillDisplayBox}>
               <div className={styles.skillDisplayHead}>
                 <div>

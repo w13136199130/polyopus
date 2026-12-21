@@ -81,7 +81,7 @@ READ_ONLY_TOOLS: tuple[str, ...] = (
 WORKSPACE_WRITE_TOOLS: tuple[str, ...] = (
     *READ_ONLY_TOOLS, "fs.write", "fs.edit",
 )
-BASELINE_TOOLS = frozenset(WORKSPACE_WRITE_TOOLS)
+BASELINE_TOOLS = frozenset((*WORKSPACE_WRITE_TOOLS, "skill.read"))
 
 
 def ensure_builtin_tools(

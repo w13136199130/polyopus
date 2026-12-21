@@ -37,6 +37,7 @@ def maybe_run(
         return None
     return backup.run_auto(
         conn, db_path=db_path, data_dir=data_dir, workspace_dir=workspace_dir,
+        secret_key=getattr(settings, "secret_key", None),
     )
 
 

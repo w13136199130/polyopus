@@ -213,6 +213,11 @@ test("admin: model family services persist configuration from cards", async ({ p
   await page.getByTestId("decision-filter-tools").check();
   await page.getByTestId("decision-save").click();
   await expect(page.getByTestId("toast")).toContainText("已保存决策模型设置");
+
+  // restore so later specs (chat/subagents) run without the local filter
+  await page.getByTestId("decision-enabled").uncheck();
+  await page.getByTestId("decision-save").click();
+  await expect(page.getByTestId("toast")).toContainText("已保存决策模型设置");
 });
 
 test("admin: storage backends and auto-backup settings", async ({ page }) => {
@@ -346,7 +351,10 @@ test("admin: plugin marketplace installs a real plugin and opens details", async
   await expect(installedCard).toContainText("已停用");
   await installedCard.getByTestId("admin-plugin-detail").click();
   const detailDrawer = page.getByRole("dialog", { name: "单位换算" });
-  await expect(detailDrawer).toContainText("本地签名（安装时由本机生成，非发布者签名）");
+  await expect(detailDrawer.getByTestId("admin-plugin-trust"))
+    .toContainText("Ed25519 公钥验签通过");
+  await expect(detailDrawer.getByTestId("admin-plugin-sandbox"))
+    .toContainText("P3-04/D-09");
   await detailDrawer.getByTestId("admin-plugin-detail-remove").click();
   const confirm = page.getByRole("dialog", { name: "卸载插件" });
   await expect(confirm).toBeVisible();
@@ -381,19 +389,29 @@ test("admin: app settings tabs, env vars and update info", async ({ page }) => {
   await expect(page.getByTestId("toast")).toContainText(`已删除环境变量 ${varName}`);
 
   await page.getByTestId("admin-subtab-observability").click();
+  await expect(page.getByTestId("app-observability-not-effective"))
+    .toContainText("不会实际导出对话 trace");
   await page.getByTestId("app-observability-enabled").check();
   await expect(page.getByTestId("app-langfuse-url")).toBeVisible();
   await expect(page.getByTestId("app-observability-test")).toBeVisible();
 
   await page.getByTestId("admin-subtab-https").click();
+  await expect(page.getByTestId("app-https-local-only"))
+    .toContainText("不会 DNS 验证、不会申请证书");
   await page.getByTestId("app-https-check").click();
   await expect(page.getByTestId("toast")).toContainText("HTTPS 检查");
 
   await page.getByTestId("admin-subtab-captcha").click();
+  await expect(page.getByTestId("app-captcha-not-effective")).toContainText("不会生效");
   await expect(page.getByTestId("app-captcha-provider")).toBeVisible();
+  await expect(page.getByTestId("app-captcha-provider")).toBeDisabled();
+  await expect(page.getByTestId("app-captcha-save")).toBeDisabled();
 
   await page.getByTestId("admin-subtab-passkeys").click();
+  await expect(page.getByTestId("app-passkey-not-effective")).toContainText("当前不会生效");
   await expect(page.getByTestId("app-passkey-fill-site")).toBeVisible();
+  await expect(page.getByTestId("app-passkey-enabled")).toBeDisabled();
+  await expect(page.getByTestId("app-passkey-save")).toBeDisabled();
 
   await page.getByTestId("admin-subtab-appconfig").click();
   await expect(page.getByTestId("app-config-editor")).toBeVisible();
@@ -403,6 +421,8 @@ test("admin: app settings tabs, env vars and update info", async ({ page }) => {
   await expect(page.getByText("修改写入文件后，需要重启服务才会生效。")).toBeVisible();
 
   await page.getByTestId("admin-subtab-updates").click();
+  await expect(page.getByTestId("app-update-not-integrated")).toContainText("在线检查更新");
+  await expect(page.getByTestId("app-update-stable-only")).toBeDisabled();
   await page.getByTestId("app-update-check").click();
   await expect(page.getByTestId("toast")).toContainText("当前版本");
 });

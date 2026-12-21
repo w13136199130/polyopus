@@ -210,8 +210,8 @@
 | `CONNECTOR_ALREADY_BOUND` | 409 | 已绑定 |
 | `CONNECTOR_MCP_URL_INVALID` | 400 | MCP URL 非法 |
 | `CONNECTOR_MCP_LOAD_FAILED` | 502 | MCP 加载失败 |
-| `CONNECTOR_NETWORK_BLOCKED` | 400 | Webhook 目标为回环/私网/保留地址且未显式允许 |
-| `CONNECTOR_EXECUTION_FAILED` | 502 | Webhook/连接器远端执行失败或超时 |
+| `CONNECTOR_NETWORK_BLOCKED` | 400 | Webhook/连接器目标为回环/私网/保留地址且未显式允许 |
+| `CONNECTOR_EXECUTION_FAILED` | 502 | Webhook/连接器远端执行失败或超时；探测失败不能启用时 details.reason=probe_failed |
 | `CONNECTOR_REFERENCED` | 409 | 被专家引用，不能删 |
 | `PLUGIN_INVALID_ARCHIVE` | 400 | 插件包/manifest 损坏或缺少 runtime |
 | `PLUGIN_ALREADY_EXISTS` | 409 | 已安装 |
@@ -219,8 +219,12 @@
 | `PLUGIN_RUNTIME_UNAVAILABLE` | 503 | 插件运行时未就绪 |
 | `PLUGIN_CALL_FAILED` | 502 | 插件工具调用失败 |
 | `PLUGIN_SIGNATURE_INVALID` | 403 | 签名校验失败 |
+| `PLUGIN_REVOKED` | 403 | 插件/版本已被撤销 |
+| `PLUGIN_DEPENDENCY_MISSING` | 409 | 插件依赖缺失或版本不满足 |
 | `SKILL_ALREADY_EXISTS` | 409 | 技能已存在 |
 | `SKILL_IMPORT_FAILED` | 400 | 技能导入失败 |
+| `SKILL_DISABLED` | 403 | 技能已禁用，不可读取或使用 |
+| `SKILL_DEPENDENCY_MISSING` | 409 | 技能依赖缺失、被禁用或未随专家装配，details 带 missingDependencies/issues |
 | `SKILL_PACKAGE_NOT_FOUND` | 404 | 技能包不存在 |
 | `SKILL_PACKAGE_LOCKED` | 409 | 被引用不可删 |
 | `SKILL_HUB_UPSTREAM_FAILED` | 502 | SkillHub 上游请求失败 |
@@ -364,12 +368,16 @@
 | DELETE | `/groups/{groupId}` | 删除分组 | `user:write` |
 | GET | `/groups/{groupId}/members` | 分组成员用户信息 | `user:read` |
 | POST | `/groups/{groupId}/members` | 替换成员集合 | `user:write` |
+| GET | `/admin/source-actors` | 外部身份映射列表（`q/sourceKind/status/limit/offset`） | `user:read` |
+| POST | `/admin/source-actors` | 新建外部身份映射（`sourceKind/externalId/displayName/kind/linkedUserId/status`） | `user:write` |
+| PATCH | `/admin/source-actors/{actorId}` | 修改显示名/关联用户/类型/状态/metadata | `user:write` |
+| DELETE | `/admin/source-actors/{actorId}` | 软删除映射（`status=deleted`，历史引用保留） | `user:write` |
 
 ### 3.2 对话 / 事件
 
 | Method | Path | 说明 |
 |---|---|---|
-| GET | `/threads` | 会话列表，`q/sort/cursor` |
+| GET | `/threads` | 会话列表，`q/sort/cursor`；含真实来源 `source/sourceLabel`（网页/渠道/任务/分支） |
 | POST | `/threads` | 新建会话 |
 | GET | `/threads/{id}` | 会话详情 |
 | PATCH | `/threads/{id}` | 重命名/置顶 |
@@ -403,7 +411,7 @@
 | POST | `/tickets/{id}/budget` | 调预算 |
 | POST | `/tickets/{id}/merge` | 合并 |
 | GET | `/tickets/{id}/reports` | 报告 |
-| GET | `/tickets/{id}/timeline` | 时间线 |
+| GET | `/tickets/{id}/timeline` | 时间线（仅持久化 trigger/timeline/event 记录，无 synthetic Gate/Eval 假事件） |
 | GET | `/attentions` | 待决列表（`includeSnoozed` 可选）；`includeResolved=1` 返回待决 + 已处理历史（含 `resolvedAt`、`decision`、`threadId`），`limit` 默认 100、最大 300 |
 | POST | `/attentions/{id}/read` | 单条已读 |
 | POST | `/attentions/read-all` | 全部已读 |
@@ -434,10 +442,11 @@
 | GET | `/agents/{id}/files` | 配置文件列表 |
 | GET/PUT/DELETE | `/agents/{id}/files/{name}` | 配置文件读写删 |
 | POST | `/agents/{id}/files/{name}/rename` | 配置文件重命名（`{to}`） |
-| GET/PUT | `/agents/{id}/skills` | 专家装配的技能列表 / 覆盖装配（`{skillIds}` 或 `{items:[{skillId,enabled}]}`；启用状态按专家） |
+| GET/PUT | `/agents/{id}/skills` | 专家装配的技能列表 / 覆盖装配（`{skillIds}` 或 `{items:[{skillId,enabled}]}`；启用状态按专家；启用项校验技能/工具依赖） |
 | GET | `/skills` | 全租户技能目录（跨包） |
-| GET | `/skills/{skill_id}` | 技能详情（技能包或内置技能，含 SKILL.md 内容） |
-| PUT | `/skills/{skill_id}/enabled` | 启用/停用技能（内置或技能包，租户级设置） |
+| GET | `/skills/{skill_id}` | 技能详情（技能包或内置技能，含 SKILL.md 内容、version/dependencies/allowedTools/whenToUse 与 dependencyStatus） |
+| PUT | `/skills/{skill_id}/enabled` | 启用/停用技能（内置或技能包，租户级设置；启用前校验依赖，缺失返回 `SKILL_DEPENDENCY_MISSING`） |
+| GET | `/skills/{skill_id}/usage` | 技能使用记录（最近使用轮次/线程/运行 ID/命中原因；`limit` 可选） |
 | GET | `/skill-market` | 技能市场搜索/榜单（默认 SkillHub；`category`/`q` 可选；`local` 模式为显式离线） |
 | POST | `/skill-market/{entry_id}/install` | 安装 SkillHub `hub:<slug>` 或本地条目；`name` 覆盖展示名，`agent_id` 安装并装配到指定专家 |
 | GET | `/expert-market` | 专家包目录（Octop 兼容 `/api/market/experts`；`q`/`scene` 可选） |
@@ -470,8 +479,6 @@
 | DELETE | `/workspace/uploads?scope=&path=` | 删除作用域内的上传文件 |
 | POST | `/workspace/tidy-root?scope=` | 作用域根文件整理到 `outputs/`，同步 artifact ref |
 | POST | `/agents/{id}/publish` | 发布版本 |
-| GET | `/experts` | 专家模板库 |
-| POST | `/agents/from-template` | 从模板创建 |
 | GET | `/agents/{id}/versions` | 版本列表 |
 | GET | `/agents/{id}/versions/{version}` | 版本快照 |
 | POST | `/agents/{id}/rollback` | 回滚到草稿 |
@@ -486,36 +493,35 @@
 
 | Method | Path | 说明 |
 |---|---|---|
-| GET | `/connectors/catalog` | 目录，`q/category`；返回能力 `mcp_tools` / `builtin_tools` / `credential_record` 与 `executionSupported` |
-| GET | `/connectors/instances` | 实例列表 |
-| POST | `/connectors/instances` | 创建实例；Webhook 自动注册 `webhook.send` 工具 |
-| PATCH | `/connectors/instances/{id}` | 修改；配置变化会清空旧工具/校验状态并重新注册内置工具 |
+| GET | `/connectors/catalog` | 目录，`q/category`；返回能力 `mcp_tools` / `builtin_tools` / `connector_tools` 与 `executionSupported/executionReady/toolExecutionSupported/credentialOnly/executionReason/probeMode`；GitHub/飞书/IMAP 为 `remote_probe`，Webhook/MCP 为 `local_validation` |
+| GET | `/connectors/instances` | 实例列表（含能力、授权状态、令牌到期、providerAccount、lastError 等元数据，不返回任何凭证/令牌） |
+| POST | `/connectors/instances` | 创建实例；Webhook 自动注册 `webhook.send` 工具；GitHub/飞书/IMAP 初始 `status=pending`，需授权/探测后启用 |
+| PATCH | `/connectors/instances/{id}` | 修改；配置变化保留已有 OAuth 令牌（client/app 标识变化时清除）、清空旧工具与校验状态；对原生适配器设为 `active` 会先执行远端探测，失败返回 502 `probe_failed` 且保持 `error` |
 | DELETE | `/connectors/instances/{id}` | 删除 |
-| POST | `/connectors/instances/{id}/discover` | 发现/刷新工具：MCP 调用 `tools/list`；Webhook 注册静态 `send` 工具 |
+| POST | `/connectors/instances/{id}/discover` | 发现/刷新工具：MCP 调用 `tools/list`；Webhook 注册静态 `send`；GitHub/飞书/IMAP 校验远端授权并注册静态工具（成功置 `active`，失败置 `error` 且不暴露工具） |
 | GET/PATCH | `/connectors/instances/{id}/tools` | 列出/启停实例工具 |
-| POST | `/connectors/instances/{id}/probe` | 仅本地配置校验（必填字段/JSON 形状），返回 `mode=local_validation`、`remoteChecked=false`，不发起远端连接 |
-| POST | `/connectors/oauth/start` | 发起 OAuth（真实 provider 授权尚未接入，返回 503 `oauth_not_implemented`） |
-| GET | `/connectors/oauth/pending/{state}` | 轮询历史 OAuth state |
-| GET | `/connectors/oauth/callback` | 回调（尚未接入，返回 503 `oauth_not_implemented`，不会签发授权） |
-| GET | `/plugins` | 已安装插件列表（含来源/路径/工具/运行时状态） |
+| POST | `/connectors/instances/{id}/probe` | 原生适配器执行远端授权校验 + 工具发现，返回 `mode=remote_probe`、`remoteChecked=true`；Webhook/MCP 保持本地校验（`mode=local_validation`、`remoteChecked=false`）；探测失败不会置为 `active` |
+| POST | `/connectors/oauth/start` | 发起真实 OAuth2 + PKCE（state/verifier 加密保存、scope 最小化）：`{kind,instanceId?,redirectUri?,scopes?}`；无 `instanceId` 时使用该 kind 最近实例；返回 `stateId/authorizeUrl/expiresAt/scopes/redirectUri` |
+| GET | `/connectors/oauth/pending/{state}` | 轮询 OAuth state（`pending/authorized/denied/expired/error`，过期自动标记） |
+| GET | `/connectors/oauth/callback` | OAuth 回调：校验 state/过期/归属，用 PKCE verifier 交换令牌并加密写入实例，随后自动发现工具；state 重放返回 400 `CONNECTOR_OAUTH_STATE_INVALID`，用户拒绝返回 403 `CONNECTOR_OAUTH_DENIED` |
+| POST | `/connectors/instances/{id}/oauth/refresh` | 强制刷新 OAuth access token（使用 refresh_token，更新加密配置与到期元数据，写脱敏审计） |
+| POST | `/connectors/instances/{id}/oauth/revoke` | 调用 provider revoke（若支持）并清除本地加密令牌/工具，实例置 `expired`（需重新授权）；写脱敏审计 |
+| GET | `/plugins` | 已安装插件列表（含来源/路径/工具/运行时状态、isolationLevel/sandboxMode、签名/权限与撤销状态） |
 | GET | `/plugins/market` | 插件市场目录（22 个可执行 MCP 插件 + 分类） |
 | POST | `/plugins/market/{id}/install` | 从市场安装真实插件（`overwrite=true` 覆盖重装） |
-| POST | `/plugins/reload` | 重新发现所有运行时插件工具 |
-| POST | `/plugins/install-zip` | 从 base64 ZIP 包安装（`manifest.json` + runtime） |
+| POST | `/plugins/reload` | 重新验签并发现所有运行时插件工具；验签失败置 failed 并停用工具 |
+| POST | `/plugins/install-zip` | 从 base64 ZIP 包安装（`manifest.json` + runtime + 必填 `signature`/`signer`，Ed25519 公钥验签） |
 | POST | `/plugins/examples/install` | 兼容入口：安装 3 个市场起步插件 |
 | POST | `/plugins/examples/install-runtime` | 兼容入口：安装最小 MCP 运行时示例 |
-| POST | `/plugins/{id}/install` | 安装签名 manifest（v1/v2） |
-| PATCH | `/plugins/{id}` | 启停 |
+| POST | `/plugins/{id}/install` | 安装 Ed25519 签名 manifest（v1/v2）；默认拒绝未签名/未知 signer |
+| PATCH | `/plugins/{id}` | 启停 / 撤销与解除撤销（`revoked`、`version`、`reason`） |
 | DELETE | `/plugins/{id}` | 卸载并清理 `data/plugins/<id>` |
-| GET | `/skill-packages` | 技能包 |
-| POST | `/skill-packages/{id}/install` | 安装 |
-| PATCH | `/skill-packages/{id}` | 更新/启停 |
 
 ### 3.6 知识库
 
 | Method | Path | 说明 |
 |---|---|---|
-| GET | `/knowledge-bases` | 列表 |
+| GET | `/knowledge-bases` | 列表；返回 `retrieval` 能力说明（`featureEnabled/prerequisitesOk/checks/vectorBackend`、embedding 配置与 local-hash 标注） |
 | POST | `/knowledge-bases` | 创建 |
 | PATCH | `/knowledge-bases/{id}` | 设置 |
 | DELETE | `/knowledge-bases/{id}` | 删除 |
@@ -526,8 +532,9 @@
 | POST | `/knowledge-docs/{id}/reindex` | 重建 |
 | POST | `/knowledge-bases/{id}/reindex-all` | 全量重建 |
 | DELETE | `/knowledge-docs/{id}` | 删除 |
-| POST | `/knowledge-docs/batch` | 批量重建/删除 |
-| POST | `/knowledge-bases/{id}/search` | 检索测试；`mode=auto|lexical|dense|hybrid`，dense 在 embedding 未配置时返回 503 `KB_PREREQUISITES_FAILED`，hybrid 未配置时降级 lexical 并返回 `fallback`；`GET /knowledge-bases` 返回 `retrieval` 能力说明 |
+| POST | `/knowledge-bases/{id}/search` | 检索测试；`mode=auto|lexical|dense|hybrid`；dense/hybrid 需 `featureEnabled && prerequisitesOk`（embedding 服务/模型/可选依赖/sqlite-vec），未就绪返回 503 `KB_PREREQUISITES_FAILED`（缺什么见 `checks`），hybrid 未配置时降级 lexical 并返回 `fallback`；向量命中经 sqlite-vec MATCH |
+| GET | `/knowledge-bases/{kb_id}/embedding-jobs` | embedding/重建索引进度（任务列表与 pending/running/done/dead 计数） |
+| POST | `/knowledge-bases/{kb_id}/embedding-jobs/{job_id}/retry` | 重试失败/死信 embedding 任务（重置次数并立即处理） |
 
 ### 3.7 用量 / 管理 / 运维
 
@@ -560,13 +567,14 @@
 | POST | `/admin/model-services/{serviceId}/test` | 测试模型服务（当前支持 Embedding 向量化探测） |
 | POST | `/admin/model-services/{serviceId}/reveal-key` | 查看已保存模型服务 API Key（仅管理员） |
 | GET | `/admin/storage` | 存储数据地图（实例本地快照） |
+| GET | `/admin/settings` | 个人设置页读取的实例设置摘要 |
 | GET | `/admin/storage/backends` | 存储后端列表 |
 | POST | `/admin/storage/backends` | 新增存储后端（保存前探测） |
 | PATCH | `/admin/storage/backends/{backendId}` | 修改存储后端 |
 | DELETE | `/admin/storage/backends/{backendId}` | 删除后端绑定（不删底层数据） |
 | POST | `/admin/storage/backends/{backendId}/probe` | 探测存储后端 |
 | GET | `/storage/backends` | 专家可绑定的存储后端选项 |
-| GET | `/admin/security` | 安全姿态、工具列表、策略版本与安全设置快照 |
+| GET | `/admin/security` | 安全姿态（`workspaceJail` 探针、`pluginSignature=no_plugins\|verified\|unverified_present`、真实 MFA 用户计数）、工具列表、策略版本与安全设置快照 |
 | PUT | `/admin/security/settings` | 保存全部安全设置（工具审批/文件路径/敏感信息/命令防护/技能扫描） |
 | PUT | `/admin/security/policy` | 发布策略规则新版本 |
 | POST | `/admin/security/policy/rollback` | 回滚到历史策略版本 |
@@ -574,20 +582,19 @@
 | GET | `/admin/audit/export` | 审计导出 CSV/JSONL/JSON |
 | GET/POST | `/admin/sso-providers` | SSO provider 列表/创建（含 allowlist/首登角色） |
 | PATCH | `/admin/sso-providers/{providerId}` | 修改 SSO provider |
-| GET/PUT | `/admin/settings` | 个人设置页读取的实例设置摘要 |
-| GET | `/admin/app` | 应用设置快照（环境变量、可观测、验证码、通行密钥、只读配置、更新信息） |
+| GET | `/admin/app` | 应用设置快照（环境变量、可观测/验证码/通行密钥含 `effective=false/reason/note`、只读配置、更新 `mode=not_integrated`） |
 | POST | `/admin/app/env-vars` | 新增环境变量（值加密保存） |
 | PATCH | `/admin/app/env-vars/{name}` | 修改环境变量（留空保持原值） |
 | DELETE | `/admin/app/env-vars/{name}` | 删除环境变量 |
 | POST | `/admin/app/env-vars/{name}/reveal` | 查看环境变量明文（仅管理员） |
 | PUT | `/admin/app/config` | 保存 config.json（校验字段并提示重启生效） |
-| PUT | `/admin/app/observability` | 保存 Langfuse 配置（Secret Key 加密） |
-| POST | `/admin/app/observability/test` | 测试 Langfuse 连通性 |
+| PUT | `/admin/app/observability` | 保存 Langfuse 配置（Secret Key 加密；仅保存配置+连接测试，trace 导出未接入 `effective=false`） |
+| POST | `/admin/app/observability/test` | 真实请求 Langfuse 健康检查端点测试连通性 |
 | POST | `/admin/app/observability/reveal-key` | 查看 Langfuse Secret Key |
-| PUT | `/admin/app/captcha` | 保存登录验证码提供商配置 |
-| PUT | `/admin/app/passkeys` | 保存 WebAuthn Relying Party 配置 |
-| POST | `/admin/app/https/check` | HTTPS 域名与配置检查 |
-| GET | `/admin/app/update` | 检查应用版本与升级说明 |
+| PUT | `/admin/app/captcha` | 保存登录验证码提供商配置（仅保存，登录不生效 `effective=false`） |
+| PUT | `/admin/app/passkeys` | 保存 WebAuthn Relying Party 配置（仅保存，实例 WebAuthn 未接入 `effective=false`） |
+| POST | `/admin/app/https/check` | 仅本地 HTTPS 配置检查（`mode=local_configuration_check`、`acmeIntegrated=false`，不申请/安装证书） |
+| GET | `/admin/app/update` | 应用版本信息（在线检查未接入：`mode=not_integrated`、`checked=false`、`latestVersion` 为空） |
 | GET | `/admin/backup` | 备份列表 |
 | GET | `/admin/backup/status` | 是否有备份/恢复进行中 |
 | GET | `/admin/backup/auto` | 自动备份设置 |
@@ -625,7 +632,9 @@
 |---|---|---|
 | GET | `/memories` | 列表，`kind/status/source/cursor` |
 | POST | `/memories` | 显式写入（白名单来源） |
-| GET | `/memories/search` | 检索，`q/limit` |
+| GET | `/memories/search` | 混合/关键词检索，`q/limit`；返回 `retrieval` 能力、每条命中 `score`、`retrievalMode`、`explanation`（词面/向量/新鲜度/置信度分解）、`source` 与 `evidence` |
+| GET | `/memories/extraction-jobs` | 记忆提取失败/运行/完成队列（`status=failed|running|done`），含 `stats` 与原始事件 ID |
+| POST | `/memories/extraction-jobs/{jobId}/retry` | 幂等重试失败的记忆提取任务，成功后标记原始事件已处理 |
 | GET | `/memories/summary` | 记忆概览：状态/类型计数、近 7 天增长、最近更新（`agentId` 可选） |
 | GET | `/memories/events` | 记忆整理记录（采纳/忽略/删除等事件，`agentId` 可选） |
 | GET/POST | `/memories/emotions` | 情绪日记列表 / 新增（`mood/note/agentId`） |
@@ -647,14 +656,14 @@
 | DELETE | `/memories/{memoryId}` | 删除（审计） |
 | GET | `/threads/{threadId}/context` | 上下文预算构成 |
 | POST | `/threads/{threadId}/compact` | 触发压缩，返回前后 token |
-| GET | `/admin/memory-metrics` | 命中率/矛盾率/陈旧率/污染率 |
+| GET | `/admin/memory-metrics` | 记忆质量探针（`agentId` 可选；`probe=query|expected` 可重复）：命中率/矛盾率/陈旧率/污染率与当前召回能力 |
 
 ### 3.9 渠道（v1.1）
 
 | Method | Path | 说明 |
 |---|---|---|
-| GET | `/channels` | 账号列表，`kind/status` |
-| POST | `/channels` | 创建账号（凭证加密） |
+| GET | `/channels` | 账号列表，`kind/status`；返回 `supported` 与 `adapters` 能力元数据（当前仅 `feishu`，含验签/回复/卡片能力声明） |
+| POST | `/channels` | 创建账号（凭证加密；未知 kind 返回 `VALIDATION_FAILED`，details 带 `supported`） |
 | PATCH | `/channels/{channelId}` | 修改配置/启停 |
 | DELETE | `/channels/{channelId}` | 删除 |
 | POST | `/channels/{channelId}/probe` | 探测并返回缺失凭证 |
@@ -685,13 +694,13 @@
 | Method | Path | 说明 |
 |---|---|---|
 | GET | `/teams` | 团队列表，`status/q` |
-| POST | `/teams` | 创建团队（协调者 + 成员） |
+| POST | `/teams` | 创建团队（负责人 `lead` + 成员；`lead` 仅展示） |
 | GET | `/teams/{teamId}` | 团队详情（含成员与忙碌态） |
 | PATCH | `/teams/{teamId}` | 修改设置 |
 | DELETE | `/teams/{teamId}` | 删除团队 |
 | POST | `/teams/{teamId}/members` | 添加成员 |
 | DELETE | `/teams/{teamId}/members/{agentId}` | 移除成员 |
-| POST | `/teams/{teamId}/stop` | `{scope: coordinator\|room}` |
+| POST | `/teams/{teamId}/stop` | `{scope: coordinator\|room}`（`coordinator` 为兼容名：仅停止待派发） |
 | GET | `/delegations` | 派工列表，`teamId/state/memberAgentId` |
 | POST | `/delegations` | 派工（dedupe_key 幂等） |
 | POST | `/delegations/{delegationId}/retry` | 失败/死信重派 |
@@ -764,6 +773,27 @@
 > 站内为真相；Web Push 只是投递通道。通知与 Attention 分开：通知只告知，Attention 需要人决策。
 
 ---
+
+### 3.17 运行时补充端点（P1-06 对齐）
+
+| Method | Path | 说明 |
+|---|---|---|
+| DELETE | `/admin/providers/{id}` | 删除供应商 |
+| DELETE | `/tickets/{id}` | 删除已结束工单（保留线程审计） |
+| GET | `/admin/data-jobs` | 导出/清理任务列表 |
+| GET | `/admin/security/policy/raw` | 策略规则原文快照 |
+| GET | `/me/export/{jobId}/download` | 下载个人数据导出包 |
+| GET | `/models` | 当前用户可见模型列表 |
+| GET | `/readyz` | 就绪探针（DB + 迁移版本） |
+| PATCH | `/auth/me` | 更新当前用户资料 |
+| PATCH | `/tickets/{id}` | 更新工单标题/说明 |
+| POST | `/channels/{kind}/{channelId}/events` | 通道公网回调入口（飞书事件） |
+| POST | `/teams/{id}/runs` | 团队并行派发（同任务分发 + 确定性汇总；`plan` 可选手动拆分；返回 `mode/planner/summaryMode/negotiation`） |
+| POST | `/threads/{id}/branch` | 从会话分支创建新线程 |
+| POST | `/tickets` | 创建手动工单 |
+| POST | `/tickets/watchdog/run` | 手动触发工单 watchdog 扫描 |
+| POST | `/tickets/{id}/rerun` | 重新运行已结束工单 |
+| POST | `/webhooks/{sourceId}` | 来源 Webhook 回调入口 |
 
 ## 4. 分页 / 排序 / 搜索
 
@@ -890,7 +920,7 @@ data: {"seq":124,"type":"message.delta","threadId":"th_...","turnId":"tn_...","d
 
 ## 10. 生成与校验
 
-当前契约覆盖（2026-12）：OpenAPI 共 **206 条路径 / 264 个操作 / 318 个 schema**；后端已实现操作以 `schemas/api/implemented.json` 为准（当前 327 个），未实现的契约操作在 `contracts/planned_endpoints.json` 明列原因与里程碑，`contracts.check` 会阻止“契约有、实现无且未登记计划”的漂移。
+当前契约覆盖（2026-12-18）：OpenAPI 共 **311 条路径 / 392 个操作 / 319 个 schema**；后端已实现操作以 `schemas/api/implemented.json` 为准（当前 328 个）。未实现的契约操作与 ComingSoon 页面统一登记在 `contracts/capabilities.json`（单一能力源），由其生成 `contracts/planned_endpoints.json` 与 `web/src/lib/capabilities.gen.ts`；`contracts.check` 校验清单 ↔ OpenAPI ↔ implemented ↔ 生成物一致，阻止“契约有、实现无且未登记计划”的漂移。
 Tags：`auth` `agents` `threads` `turns` `attachments` `sources` `health` `memory` `channels` `tools` `teams` `control` `cron` `users` `invites` `roles` `groups` `cloud` `notifications` `admin` `audit` `tickets` `attentions`。
 `docs/29` 中其余未进契约的端点仍由 `contracts/coverage_allowlist.json` 明列（连接器/知识库/管理端等）；新增或修改契约端点必须先改 spec，再重生成并跑 `contracts.check`。
 

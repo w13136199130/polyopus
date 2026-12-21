@@ -1,10 +1,12 @@
 """Teams, rosters and delegation runs (v1.1 orchestration).
 
-A team is a tenant-scoped roster of existing experts (`agent_id`) with a
-coordinator role (`lead`) and zero or more `member`s. Slice 1 persists the
-roster; slice 2 adds `delegations`: a team run fans a task out to members,
-each member works in their own child thread, and the room thread receives
-`delegation.started/ended` events plus a deterministic summary.
+A team is a tenant-scoped roster of existing experts (`agent_id`) with an
+optional lead label (`role=lead`, display only) and zero or more `member`s.
+Slice 1 persists the roster; slice 2 adds `delegations`: a team run is an
+explicit parallel fan-out (the same task goes to every selected member unless
+the caller supplies a manual plan), each member works in their own child
+thread, and the room thread receives `delegation.started/ended` events plus a
+deterministic summary. There is no autonomous planner/negotiation loop yet.
 
 Delegation execution is split across two workers: this module claims pending
 rows and posts one child turn per member; the existing turn worker runs the
@@ -25,10 +27,22 @@ from polyopus.platform.errors import AppError
 
 DELEGATION_MAX_ATTEMPTS = 3
 DELEGATION_LEASE_SECONDS = 120
+TEAM_RUN_MODE = "parallel_fanout"
+TEAM_SUMMARY_MODE = "deterministic"
 
 ROLES = ("lead", "member")
 _NAME_MAX = 100
 _DESCRIPTION_MAX = 500
+
+
+def _execution_meta(*, planner: str = "none") -> dict[str, Any]:
+    """Honest capability metadata: fan-out + deterministic summary only."""
+    return {
+        "mode": TEAM_RUN_MODE,
+        "planner": planner,
+        "summaryMode": TEAM_SUMMARY_MODE,
+        "negotiation": False,
+    }
 
 
 def _now() -> int:
@@ -111,6 +125,7 @@ def _view(
         "createdAt": int(row["created_at"]),
         "updatedAt": int(row["updated_at"]),
         "version": int(row["version"]),
+        **_execution_meta(),
     }
 
 
@@ -520,9 +535,10 @@ def start_team_run(
 ) -> dict[str, Any]:
     """Create a room thread and one pending delegation per member.
 
-    `plan` is the coordinator's explicit split (`memberAgentId` + `task`);
-    without it every selected member receives the same task (deterministic
-    fallback until the model-driven planner lands).
+    This is a parallel fan-out: without an explicit caller-provided `plan`,
+    every selected member receives the same task. `plan` allows the caller to
+    supply a manual split (`memberAgentId` + `task`); no model planner or
+    negotiation loop is involved.
     """
     from polyopus.domains.conversations import service as conversations
 
@@ -573,6 +589,7 @@ def start_team_run(
         )
         for agent_id, sub_task in items
     ]
+    planner = "caller" if plan else "none"
     audit.record(
         conn, tenant_id=tenant_id, action="team.run", result="ok",
         actor_id=by, resource_type="team", resource_id=str(team["team_id"]),
@@ -580,6 +597,8 @@ def start_team_run(
             "parentRunId": parent_run_id,
             "members": len(delegations),
             "roomThreadId": room.thread_id,
+            "mode": TEAM_RUN_MODE,
+            "planner": planner,
         },
     )
     return {
@@ -587,6 +606,7 @@ def start_team_run(
         "roomThreadId": room.thread_id,
         "task": clean_task,
         "delegations": delegations,
+        **_execution_meta(planner=planner),
     }
 
 
@@ -596,8 +616,14 @@ def list_delegations(
     state: str | None = None,
     parent_run_id: str | None = None,
     limit: int = 100,
+    offset: int = 0,
 ) -> list[dict[str, Any]]:
-    sql = "SELECT * FROM delegations WHERE tenant_id = ?"
+    sql = (
+        "SELECT delegation_id, tenant_id, team_id, parent_ticket_id,"
+        " parent_run_id, member_agent_id, child_thread_id, dedupe_key, state,"
+        " payload_json, attempts, max_attempts, lease_until, last_heartbeat_at,"
+        " next_retry_at, created_at, ended_at FROM delegations WHERE tenant_id = ?"
+    )
     params: list[object] = [tenant_id]
     if team_id:
         sql += " AND team_id = ?"
@@ -608,8 +634,8 @@ def list_delegations(
     if parent_run_id:
         sql += " AND parent_run_id = ?"
         params.append(parent_run_id)
-    sql += " ORDER BY id DESC LIMIT ?"
-    params.append(max(1, min(limit, 200)))
+    sql += " ORDER BY id DESC LIMIT ? OFFSET ?"
+    params.extend([max(1, min(limit, 200)), max(0, offset)])
     return [
         _delegation_view(conn, row)
         for row in conn.execute(sql, params).fetchall()
@@ -647,7 +673,7 @@ def stop_team(
     conn: sqlite3.Connection, store: Any, *,
     tenant_id: str, team_id: str, scope: str, by: str = "system",
 ) -> dict[str, Any]:
-    """Stop the coordinator (pending only) or the whole room (pending+running)."""
+    """Stop pending dispatches (`coordinator`, legacy scope name) or the room."""
     if scope not in ("coordinator", "room"):
         raise AppError("VALIDATION_FAILED", details={"field": "scope"})
     _team_row(conn, tenant_id, team_id)

@@ -42,6 +42,8 @@ export function useInstallZipPlugin() {
       filename: string;
       contentBase64: string;
       overwrite?: boolean;
+      signature: string;
+      signer?: string;
     }) => plugins.installZip(input),
     onSuccess: invalidate,
   });

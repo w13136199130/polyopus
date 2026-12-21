@@ -108,6 +108,8 @@ def _thread_payload(
         "preview": thread.preview,
         "ownerId": thread.owner_id,
         "visibility": thread.visibility,
+        "source": thread.source,
+        "sourceLabel": thread.source_label,
     }
     if viewer_id is not None:
         payload["readOnly"] = thread.owner_id != viewer_id
@@ -278,7 +280,11 @@ def list_messages(
         conn, tenant_id=user.tenant_id, thread_id=thread_id,
         user_id=user.user_id, write=False,
     )
-    return {"items": service.list_messages(conn, thread_id=thread_id)}
+    return {
+        "items": service.list_messages(
+            conn, thread_id=thread_id, tenant_id=user.tenant_id,
+        )
+    }
 
 
 @router.post("/{thread_id}/turns", status_code=202)

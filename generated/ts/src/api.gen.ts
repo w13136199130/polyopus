@@ -656,6 +656,39 @@ export interface SkillDisplay {
   en?: SkillDisplayLocale;
 }
 
+export interface SkillDependencyIssue {
+  dependency: string;
+  kind: "skill" | "tool" | "unknown";
+  target: string;
+  reason: "not_found" | "disabled" | "not_bound" | "not_enabled" | "cycle" | "invalid" | "unsupported";
+}
+
+export interface SkillDependencyStatus {
+  ok: boolean;
+  missingDependencies: string[];
+  issues: SkillDependencyIssue[];
+}
+
+export interface SkillUsageEntry {
+  usageId: number;
+  skillId: string;
+  skillName: string;
+  contentHash: string;
+  threadId: string;
+  turnId: string;
+  runId: string;
+  agentId: string;
+  reason: string;
+  createdAt: string;
+}
+
+export interface SkillUsageList {
+  skillId: string;
+  total: number;
+  lastUsedAt?: string;
+  items: SkillUsageEntry[];
+}
+
 export interface Skill {
   skillId: string;
   packId: string;
@@ -665,6 +698,11 @@ export interface Skill {
   emoji: string;
   display?: SkillDisplay;
   metadata?: Record<string, unknown>;
+  version?: string;
+  dependencies?: string[];
+  allowedTools?: string[];
+  whenToUse?: string;
+  dependencyStatus?: SkillDependencyStatus;
   updatedAt: string;
   path: string;
   builtin?: boolean;
@@ -684,6 +722,9 @@ export interface SkillCreate {
   content: string;
   display?: SkillDisplay;
   metadata?: Record<string, unknown>;
+  version?: string;
+  dependencies?: string[];
+  allowedTools?: string[];
 }
 
 export interface SkillPatch {
@@ -693,6 +734,9 @@ export interface SkillPatch {
   content?: string;
   display?: SkillDisplay;
   metadata?: Record<string, unknown>;
+  version?: string;
+  dependencies?: string[];
+  allowedTools?: string[];
 }
 
 export interface SkillPolishRequest {
@@ -1066,14 +1110,59 @@ export interface MemoryPatch {
   reason?: string;
 }
 
+export interface MemoryRetrieval {
+  mode: "keyword" | "hybrid";
+  label: string;
+  semantic: boolean;
+  vector: boolean;
+  bm25: boolean;
+  hybrid: boolean;
+  description: string;
+  scoring: string;
+  weights?: Record<string, unknown>;
+  embedding?: Record<string, unknown>;
+  fallbackReason?: string;
+}
+
 export interface MemoryHit {
   atom: MemoryAtom;
   score: number;
+  retrievalMode?: "keyword" | "hybrid";
+  explanation?: Record<string, unknown>;
+  source?: "explicit_user" | "assistant_inferred" | "import" | "migration";
+  evidence?: Record<string, unknown>;
 }
 
 export interface MemorySearchResult {
   query: string;
   items: MemoryHit[];
+  retrieval?: MemoryRetrieval;
+}
+
+export interface MemoryExtractionJob {
+  jobId: string;
+  ownerId: string;
+  threadId: string;
+  model: string;
+  status: "failed" | "running" | "done";
+  attempts: number;
+  errorCode?: string;
+  error?: string;
+  rawEventIds: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MemoryExtractionJobStats {
+  failed: number;
+  running: number;
+  done: number;
+  total: number;
+}
+
+export interface MemoryExtractionJobList {
+  items: MemoryExtractionJob[];
+  stats: MemoryExtractionJobStats;
 }
 
 export interface MemoryExport {
@@ -1093,12 +1182,16 @@ export interface MemoryPauseState {
 }
 
 export interface MemoryMetrics {
-  writeAccuracy?: number;
-  recallAt8?: number;
-  contradictionRate?: number;
-  staleRate?: number;
-  poisonedRate?: number;
-  evaluatedAt: string;
+  total: number;
+  active: number;
+  conflictCount: number;
+  conflictRate: number;
+  staleCount: number;
+  staleRate: number;
+  pollutionCount: number;
+  pollutionRate: number;
+  retrieval: MemoryRetrieval;
+  probe?: Record<string, unknown>;
 }
 
 export interface ContextSegment {
@@ -2201,4 +2294,6 @@ export interface SecretInfo {
   rotatedAt?: string;
   previousVersionKept: boolean;
 }
+
+export type JsonValue = Record<string, unknown>;
 

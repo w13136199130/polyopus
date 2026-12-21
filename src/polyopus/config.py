@@ -29,6 +29,11 @@ def validate_runtime_settings(settings: Settings) -> None:
             "POLY_SECRET_KEY must be set to a strong private value before "
             f"starting with POLY_ENV={settings.env!r}"
         )
+    if env not in _DEV_ENVS and settings.allow_fake_model:
+        raise RuntimeError(
+            "POLY_ALLOW_FAKE_MODEL is only allowed in dev/test environments "
+            f"(POLY_ENV={settings.env!r}); configure a real model provider"
+        )
 
 
 class Settings(BaseSettings):
@@ -45,9 +50,20 @@ class Settings(BaseSettings):
     data_dir: Path = Path("data")
     db_path: Path = Path("data/polyopus.db")
     secret_key: str = DEFAULT_INSECURE_SECRET
+    # LV1-03 keyring: stable id/version for the active master key and a JSON
+    # map (or kid=secret list) of previous keys kept for decrypt/migration.
+    secret_key_id: str = ""
+    secret_key_version: int = 1
+    secret_keyring: str = ""
+    # P2-07: JSON map (or signer=key list) of trusted external Ed25519 public
+    # keys for plugin manifest signatures. The built-in "local" signer key is
+    # derived from secret_key; external signers must be explicitly configured.
+    plugin_trusted_keys: str = ""
     model_base_url: str = ""
     model_api_key: str = ""
     model_name: str = ""
+    # P2-01: FakeModel is opt-in for dev/test only; production fail-fast.
+    allow_fake_model: bool = False
     workspace_dir: Path = Path("data/workspace")
     # Skill market: SkillHub remote by default. `local` is an explicit offline
     # mode for development/tests; remote failures never fall back silently.
@@ -67,6 +83,9 @@ class Settings(BaseSettings):
     # CAP-10: pinned threads read model/tools/subagents from the published
     # capabilities_json. Disable to fall back to the live tables.
     capability_snapshot_read: bool = True
+    # D-06: progressive skill disclosure default. `full` restores the legacy
+    # prompt that injected complete SKILL.md bodies (migration fallback only).
+    skill_prompt_mode: Literal["index", "full"] = "index"
     access_ttl_seconds: int = 8 * 3600
     session_ttl_seconds: int = 30 * 86400
     # absolute link base for outbound replies (V05-08); the reply payload's
@@ -86,6 +105,15 @@ class Settings(BaseSettings):
     log_level: str = "info"
     max_upload_mb: int = 10
     cors_origins: list[str] = []
+    # LV1-02 global API rate limit (sliding window per identity + route); 0 disables.
+    api_rate_limit_per_minute: int = 600
+    api_rate_limit_window_seconds: int = 60
+    # LV1-05 bounded async tool execution quotas (per process / tenant / turn).
+    async_tool_max_workers: int = 8
+    async_tool_max_per_tenant: int = 4
+    async_tool_max_per_turn: int = 2
+    # LV1-06A plugin sandbox mode: auto|process|container|wasm.
+    plugin_sandbox_mode: Literal["auto", "process", "container", "wasm"] = "auto"
     login_max_attempts: int = 5
     login_lockout_seconds: int = 900
     enable_dashboard: bool = True
@@ -132,6 +160,7 @@ def app_config_json(settings: Settings) -> dict[str, Any]:
         "approval_ttl_seconds": settings.approval_ttl_seconds,
         "audit_retention_days": settings.audit_retention_days,
         "daily_cost_budget_micros": settings.daily_cost_budget_micros,
+        "skill_prompt_mode": settings.skill_prompt_mode,
         "login_max_attempts": settings.login_max_attempts,
         "login_lockout_seconds": settings.login_lockout_seconds,
         "enable_dashboard": settings.enable_dashboard,
@@ -218,6 +247,11 @@ def normalize_app_config(
     if log_level == "warn":
         log_level = "warning"
     cors_origins = _str_list(merged.get("cors_origins"), "cors_origins")
+    skill_prompt_mode = _str(
+        merged.get("skill_prompt_mode", "index"), "skill_prompt_mode",
+    ).lower()
+    if skill_prompt_mode not in ("index", "full"):
+        raise ValueError("skill_prompt_mode must be index|full")
     for origin in cors_origins:
         if not origin.startswith(("http://", "https://")):
             raise ValueError("cors_origins must contain http(s) origins")
@@ -242,6 +276,7 @@ def normalize_app_config(
         "daily_cost_budget_micros": _int(
             merged.get("daily_cost_budget_micros"), "daily_cost_budget_micros",
         ),
+        "skill_prompt_mode": skill_prompt_mode,
         "login_max_attempts": _int(
             merged.get("login_max_attempts"), "login_max_attempts", low=1, high=100,
         ),
@@ -274,6 +309,7 @@ def normalize_app_config(
         "approval_ttl_seconds": normalized["approval_ttl_seconds"],
         "audit_retention_days": normalized["audit_retention_days"],
         "daily_cost_budget_micros": normalized["daily_cost_budget_micros"],
+        "skill_prompt_mode": normalized["skill_prompt_mode"],
         "login_max_attempts": normalized["login_max_attempts"],
         "login_lockout_seconds": normalized["login_lockout_seconds"],
         "enable_dashboard": normalized["enable_dashboard"],
@@ -332,16 +368,23 @@ def current_app_config(settings: Settings) -> dict[str, Any]:
     return normalized
 
 
+def _configure_secretbox(settings: Settings) -> Settings:
+    from polyopus.platform.security import secretbox
+
+    secretbox.configure_from_settings(settings)
+    return settings
+
+
 def load_settings() -> Settings:
     base = Settings()
     path = resolved_config_path(base)
     raw = read_config_file(path)
     if raw is None:
-        return base
+        return _configure_secretbox(base)
     try:
         _normalized, updates = normalize_app_config(raw, base=base)
     except ValueError as exc:
         raise RuntimeError(
             f"CONFIG_INVALID: {path}: {exc}"
         ) from exc
-    return base.model_copy(update=updates)
+    return _configure_secretbox(base.model_copy(update=updates))

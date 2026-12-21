@@ -57,6 +57,8 @@ import type {
   MemoryExport,
   MemoryPauseState,
   MemorySearchResult,
+  MemoryExtractionJob,
+  MemoryExtractionJobListResponse,
   MemorySettings,
   MemorySummary,
   MemoryTopic,
@@ -102,6 +104,8 @@ import type {
   KnowledgeRetrievalCapabilities,
   KnowledgeSearchResult,
   RoleRow,
+  SourceActorListResponse,
+  SourceActorRow,
   SourceListResponse,
   SourceView,
   StorageBackendCreate,
@@ -133,6 +137,7 @@ import type {
   SkillPack,
   SkillPackList,
   SkillDisplay,
+  SkillUsageList,
   Personality,
   SkillMarketList,
   ExpertMarketList,
@@ -614,6 +619,51 @@ export const roles = {
     )),
 };
 
+export const sourceActors = {
+  list: op("GET", "/admin/source-actors", (params?: {
+    q?: string; sourceKind?: string; status?: string;
+    limit?: number; offset?: number;
+  }) => {
+    const query = new URLSearchParams();
+    if (params?.q) query.set("q", params.q);
+    if (params?.sourceKind) query.set("sourceKind", params.sourceKind);
+    if (params?.status) query.set("status", params.status);
+    if (params?.limit !== undefined) query.set("limit", String(params.limit));
+    if (params?.offset !== undefined) query.set("offset", String(params.offset));
+    const suffix = query.size ? `?${query.toString()}` : "";
+    return apiFetch<SourceActorListResponse>(`/admin/source-actors${suffix}`);
+  }),
+  create: op("POST", "/admin/source-actors", (body: {
+    sourceKind: string;
+    externalId: string;
+    displayName?: string | null;
+    kind?: "human" | "bot" | "system";
+    linkedUserId?: string | null;
+    actorId?: string;
+    status?: "active" | "merged" | "deleted";
+  }) => apiFetch<SourceActorRow>("/admin/source-actors", {
+    method: "POST", body: JSON.stringify(body),
+  })),
+  update: op("PATCH", "/admin/source-actors/{actor_id}", (
+    actorId: string,
+    body: {
+      displayName?: string | null;
+      linkedUserId?: string | null;
+      kind?: "human" | "bot" | "system";
+      status?: "active" | "merged" | "deleted";
+      metadata?: Record<string, unknown>;
+    },
+  ) => apiFetch<SourceActorRow>(
+    `/admin/source-actors/${encodeURIComponent(actorId)}`,
+    { method: "PATCH", body: JSON.stringify(body) },
+  )),
+  remove: op("DELETE", "/admin/source-actors/{actor_id}", (actorId: string) =>
+    apiFetch<{ actorId: string; deleted: boolean; status: string }>(
+      `/admin/source-actors/${encodeURIComponent(actorId)}`,
+      { method: "DELETE" },
+    )),
+};
+
 export const groups = {
   list: op("GET", "/groups", () => apiFetch<GroupListResponse>("/groups")),
   options: op("GET", "/groups/options", () =>
@@ -835,13 +885,22 @@ export const connectors = {
       `/connectors/instances/${encodeURIComponent(instanceId)}/discover`,
       { method: "POST" },
     )),
-  oauthStart: op("POST", "/connectors/oauth/start", (kind: string) =>
-    apiFetch<{ stateId: string; authorizeUrl: string; status: string }>(
-      "/connectors/oauth/start",
-      { method: "POST", body: JSON.stringify({ kind }) },
-    )),
+  oauthStart: op("POST", "/connectors/oauth/start", (input: {
+    kind: string; instanceId?: string; redirectUri?: string; scopes?: string[];
+  }) => apiFetch<{
+    stateId: string; authorizeUrl: string; status: string;
+    kind?: string; instanceId?: string; expiresAt?: number;
+    redirectUri?: string; scopes?: string[];
+  }>(
+    "/connectors/oauth/start",
+    { method: "POST", body: JSON.stringify(input) },
+  )),
   oauthPending: op("GET", "/connectors/oauth/pending/{state_id}", (stateId: string) =>
-    apiFetch<{ stateId: string; kind: string; status: string }>(
+    apiFetch<{
+      stateId: string; kind: string; status: string;
+      instanceId?: string; expiresAt?: number;
+      redirectUri?: string; scopes?: string[];
+    }>(
       `/connectors/oauth/pending/${encodeURIComponent(stateId)}`,
     )),
   oauthCallback: op("GET", "/connectors/oauth/callback", (
@@ -852,6 +911,20 @@ export const connectors = {
       `/connectors/oauth/callback?${params.toString()}`,
     );
   }),
+  oauthRefresh: op("POST", "/connectors/instances/{instance_id}/oauth/refresh", (
+    instanceId: string,
+  ) => apiFetch<ConnectorInstanceRow & { refreshed: boolean; expiresAt?: number }>(
+    `/connectors/instances/${encodeURIComponent(instanceId)}/oauth/refresh`,
+    { method: "POST" },
+  )),
+  oauthRevoke: op("POST", "/connectors/instances/{instance_id}/oauth/revoke", (
+    instanceId: string,
+  ) => apiFetch<ConnectorInstanceRow & {
+    revoked: boolean; remoteRevoked: boolean;
+  }>(
+    `/connectors/instances/${encodeURIComponent(instanceId)}/oauth/revoke`,
+    { method: "POST" },
+  )),
 };
 
 /** P2-7 admin console: quotas, audit, backup, data jobs. */
@@ -1066,6 +1139,8 @@ export const plugins = {
     filename: string;
     contentBase64: string;
     overwrite?: boolean;
+    signature: string;
+    signer?: string;
   }) => apiFetch<PluginRow>("/plugins/install-zip", {
     method: "POST", body: JSON.stringify(body),
   })),
@@ -1502,6 +1577,12 @@ export const skills = {
     `/skills/${encodeURIComponent(skillId)}/enabled`,
     { method: "PUT", body: JSON.stringify({ enabled }) },
   )),
+  usage: op("GET", "/skills/{skill_id}/usage", (
+    skillId: string, limit?: number,
+  ) => apiFetch<SkillUsageList>(
+    `/skills/${encodeURIComponent(skillId)}/usage`
+    + (limit ? `?limit=${limit}` : ""),
+  )),
   listPacks: op("GET", "/skill-packs", () => apiFetch<SkillPackList>("/skill-packs")),
   createPack: op("POST", "/skill-packs", (body: {
     name: string; description?: string; shared?: boolean;
@@ -1529,6 +1610,7 @@ export const skills = {
     packId: string, body: {
       name: string; description?: string; emoji?: string; content: string;
       display?: SkillDisplay; metadata?: Record<string, string>;
+      version?: string; dependencies?: string[]; allowedTools?: string[];
     },
   ) => apiFetch<Skill>(`/skill-packs/${encodeURIComponent(packId)}/skills`, {
     method: "POST", body: JSON.stringify(body),
@@ -1552,6 +1634,7 @@ export const skills = {
     packId: string, skillId: string, body: {
       name?: string; description?: string; emoji?: string; content?: string;
       display?: SkillDisplay; metadata?: Record<string, string>;
+      version?: string; dependencies?: string[]; allowedTools?: string[];
     },
   ) => apiFetch<Skill>(
     `/skill-packs/${encodeURIComponent(packId)}/skills/${encodeURIComponent(skillId)}`,
@@ -1896,6 +1979,23 @@ export const memories = {
     if (agentId) query.set("agentId", agentId);
     return apiFetch<MemorySearchResult>(`/memories/search?${query.toString()}`);
   }),
+  extractionJobs: op("GET", "/memories/extraction-jobs", (
+    status?: string, limit?: number,
+  ) => {
+    const query = new URLSearchParams();
+    if (status) query.set("status", status);
+    if (limit) query.set("limit", String(limit));
+    const suffix = query.toString();
+    return apiFetch<MemoryExtractionJobListResponse>(
+      `/memories/extraction-jobs${suffix ? `?${suffix}` : ""}`,
+    );
+  }),
+  retryExtractionJob: op("POST", "/memories/extraction-jobs/{job_id}/retry", (
+    jobId: string,
+  ) => apiFetch<MemoryExtractionJob>(
+    `/memories/extraction-jobs/${encodeURIComponent(jobId)}/retry`,
+    { method: "POST" },
+  )),
   summary: op("GET", "/memories/summary", (agentId?: string) => {
     const query = new URLSearchParams();
     if (agentId) query.set("agentId", agentId);
@@ -2043,7 +2143,7 @@ export const storageApi = {
 
 export const ENDPOINT_GROUPS = [
   auth, threads, attentions, sources, channels, cronJobs, tickets, usage,
-  users, roles, groups, resourceGrants, invites, notifications, agents, teams,
+  users, roles, groups, sourceActors, resourceGrants, invites, notifications, agents, teams,
   tools, knowledge, modelServices,
   connectors, plugins, settings, adminOps, models, workspace, memories, proactive,
   skills,

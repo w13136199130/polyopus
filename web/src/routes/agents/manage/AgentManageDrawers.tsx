@@ -16,6 +16,9 @@ import {
   useAgentChannels, useSetAgentChannels,
 } from "@/features/channels/api";
 import { useAgentTools, useSetAgentTools, useTools } from "@/features/tools/api";
+import {
+  categoryRank, toolMeta, toolOrderRank,
+} from "@/features/tools/meta";
 import { SkillsPanel } from "@/routes/personalization/SkillsPanel";
 import { SubagentsPanel } from "@/routes/personalization/SubagentsPanel";
 import { MbtiPanel } from "@/routes/personalization/MbtiPanel";
@@ -51,7 +54,7 @@ function MbtiManagePanel({ agent, onClose }: PanelProps) {
     <AgentModuleDialog
       open
       onOpenChange={(next) => { if (!next) onClose(); }}
-      title="MBTI 人格选择"
+      title="MBTI 风格偏好"
     >
       <MbtiPanel agent={agent} />
     </AgentModuleDialog>
@@ -84,38 +87,6 @@ function SubagentsManagePanel({ agent, onClose }: PanelProps) {
 
 type ToolTab = "builtin" | "plugin" | "collab";
 
-const TOOL_CATEGORY_ORDER = [
-  "文件与终端", "规划与子智能体", "用户交互", "网页与浏览器",
-  "媒体生成", "记忆", "定时任务", "系统", "插件工具", "其他",
-];
-
-const TOOL_ORDER = [
-  "fs.list", "fs.read", "fs.write", "fs.edit", "fs.glob", "fs.grep",
-  "time.now", "demo.sleep",
-];
-
-const TOOL_META: Record<string, { label: string; icon: string; category: string }> = {
-  "fs.list": { label: "列出目录", icon: "📂", category: "文件与终端" },
-  "fs.read": { label: "读取文件", icon: "📄", category: "文件与终端" },
-  "fs.write": { label: "写入文件", icon: "✏️", category: "文件与终端" },
-  "fs.edit": { label: "编辑文件", icon: "📝", category: "文件与终端" },
-  "fs.glob": { label: "查找文件", icon: "🔍", category: "文件与终端" },
-  "fs.grep": { label: "搜索内容", icon: "🔎", category: "文件与终端" },
-  "time.now": { label: "当前时间", icon: "🕒", category: "系统" },
-  "demo_sleep": { label: "演示等待", icon: "⏱️", category: "系统" },
-  "demo.sleep": { label: "演示等待", icon: "⏱️", category: "系统" },
-  "subagent": { label: "子智能体任务", icon: "👥", category: "规划与子智能体" },
-};
-
-function toolMeta(toolKey: string, source: string) {
-  const known = TOOL_META[toolKey];
-  return known ?? {
-    label: toolKey,
-    icon: source === "builtin" ? "🔧" : "🧩",
-    category: source === "builtin" ? "其他" : "插件工具",
-  };
-}
-
 function ToolsPanel({ agent, onClose, onNotice, onError }: PanelProps) {
   const canWrite = useCan("agent:write");
   const toolsQuery = useAgentTools(agent.agentId);
@@ -145,14 +116,10 @@ function ToolsPanel({ agent, onClose, onNotice, onError }: PanelProps) {
       description: meta?.description ?? "",
       ...toolMeta(binding.toolKey, meta?.source ?? "builtin"),
     };
-  }).sort((left, right) => {
-    const rank = (key: string) => {
-      const index = TOOL_ORDER.indexOf(key);
-      return index < 0 ? TOOL_ORDER.length : index;
-    };
-    return rank(left.toolKey) - rank(right.toolKey)
-      || left.toolKey.localeCompare(right.toolKey);
-  });
+  }).sort((left, right) => (
+    toolOrderRank(left.toolKey) - toolOrderRank(right.toolKey)
+    || left.toolKey.localeCompare(right.toolKey)
+  ));
   const builtin = rows.filter((row) => row.source === "builtin");
   const plugin = rows.filter((row) => row.source !== "builtin");
   const collab = rows.filter((row) => row.toolKey === "subagent");
@@ -161,13 +128,9 @@ function ToolsPanel({ agent, onClose, onNotice, onError }: PanelProps) {
   for (const row of active) {
     groups.set(row.category, [...(groups.get(row.category) ?? []), row]);
   }
-  const groupEntries = [...groups.entries()].sort(([left], [right]) => {
-    const rank = (name: string) => {
-      const index = TOOL_CATEGORY_ORDER.indexOf(name);
-      return index < 0 ? TOOL_CATEGORY_ORDER.length : index;
-    };
-    return rank(left) - rank(right);
-  });
+  const groupEntries = [...groups.entries()].sort(
+    ([left], [right]) => categoryRank(left) - categoryRank(right),
+  );
 
   const busy = saving || save.isPending;
 

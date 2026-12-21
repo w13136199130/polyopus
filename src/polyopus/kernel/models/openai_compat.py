@@ -1,23 +1,27 @@
-"""OpenAI-compatible streaming client (stdlib only).
+"""OpenAI-compatible async streaming client.
 
-Works with DeepSeek / OpenAI / vLLM / Ollama's /v1 endpoints. Reads the key
-from settings or the providers table; never logs it.
+Works with DeepSeek / OpenAI / vLLM / Ollama's /v1 endpoints. Uses
+``httpx.AsyncClient`` so slow providers never block the event loop; retries use
+awaited backoff and cancellation closes the underlying stream.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 from collections.abc import AsyncIterator, Iterator
 from dataclasses import dataclass
-from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
+from typing import Any
+
+import httpx
 
 from polyopus.kernel.models import gateway as gt
 from polyopus.kernel.models.gateway import (
     FinishDelta,
     ModelCaps,
     ModelDelta,
+    ModelMetricsHooks,
     ModelRequest,
     ModelUnavailableError,
     ReasoningDelta,
@@ -26,9 +30,10 @@ from polyopus.kernel.models.gateway import (
     UsageDelta,
 )
 
-RETRYABLE_STATUS = {408, 409, 429, 500, 502, 503, 504}
+RETRYABLE_STATUS = frozenset({408, 409, 429, 500, 502, 503, 504})
 MAX_RETRIES = 3
 BACKOFF = (0.5, 1.0, 2.0)
+MAX_RETRY_DELAY_SECONDS = 5.0
 
 
 @dataclass
@@ -39,12 +44,61 @@ class ProviderConfig:
     extra_headers: dict[str, str] | None = None
 
 
+def _retry_after(headers: httpx.Headers) -> float | None:
+    raw = headers.get("retry-after")
+    if not raw:
+        return None
+    try:
+        value = float(raw)
+    except ValueError:
+        return None
+    if value < 0:
+        return None
+    return min(value, MAX_RETRY_DELAY_SECONDS)
+
+
+def _status_error(
+    status_code: int, detail: str, headers: httpx.Headers,
+) -> ModelUnavailableError:
+    retryable = status_code in RETRYABLE_STATUS
+    if status_code == 429:
+        failure_kind = "rate_limit"
+    elif status_code in (408, 504):
+        failure_kind = "timeout"
+    elif status_code >= 500:
+        failure_kind = "upstream"
+    elif status_code in (401, 403):
+        failure_kind = "auth"
+    elif status_code in (400, 413, 422):
+        failure_kind = "content"
+    else:
+        failure_kind = "client"
+    return ModelUnavailableError(
+        "MODEL_NOT_AVAILABLE" if retryable else "PROVIDER_AUTH_FAILED",
+        f"HTTP {status_code}: {detail}",
+        retryable=retryable,
+        failure_kind=failure_kind,
+        status_code=status_code,
+        retry_after=_retry_after(headers),
+    )
+
+
 class OpenAICompatProvider:
     """Implements the ModelGateway protocol over POST /chat/completions."""
 
-    def __init__(self, config: ProviderConfig) -> None:
+    def __init__(
+        self,
+        config: ProviderConfig,
+        *,
+        transport: httpx.AsyncBaseTransport | None = None,
+        max_retries: int = MAX_RETRIES,
+        hooks: ModelMetricsHooks | None = None,
+    ) -> None:
         self._config = config
+        self._hooks = hooks
         self._caps: dict[str, ModelCaps] = {}
+        self._transport = transport
+        self._max_retries = max(0, max_retries)
 
     def capabilities(self, model: str) -> ModelCaps:
         return self._caps.get(model, ModelCaps())
@@ -53,6 +107,129 @@ class OpenAICompatProvider:
         self._caps[model] = caps
 
     async def stream(self, req: ModelRequest) -> AsyncIterator[ModelDelta]:
+        payload = self._payload(req)
+        body = json.dumps(payload).encode("utf-8")
+        headers = {"Content-Type": "application/json"}
+        if self._config.api_key:
+            headers["Authorization"] = f"Bearer {self._config.api_key}"
+        if self._config.extra_headers:
+            headers.update(self._config.extra_headers)
+
+        url = self._config.base_url.rstrip("/") + "/chat/completions"
+        started = time.perf_counter()
+        first_token_at: float | None = None
+        result_label = "error"
+        try:
+            async with httpx.AsyncClient(
+                timeout=httpx.Timeout(self._config.timeout_seconds),
+                transport=self._transport,
+            ) as client:
+                for attempt in range(self._max_retries + 1):
+                    try:
+                        async with client.stream(
+                            "POST", url, content=body, headers=headers,
+                        ) as response:
+                            if response.status_code >= 400:
+                                raw = await response.aread()
+                                detail = raw.decode(
+                                    "utf-8", errors="replace",
+                                )[:300]
+                                raise _status_error(
+                                    response.status_code, detail, response.headers,
+                                )
+                            calls: dict[int, dict[str, str]] = {}
+                            async for raw_line in response.aiter_lines():
+                                line = raw_line.strip()
+                                if not line.startswith("data:"):
+                                    continue
+                                data = line[len("data:"):].strip()
+                                if data == "[DONE]":
+                                    break
+                                try:
+                                    chunk = json.loads(data)
+                                except json.JSONDecodeError:
+                                    continue
+                                for delta in self._parse_chunk(chunk, calls):
+                                    if (
+                                        first_token_at is None
+                                        and isinstance(
+                                            delta, (TextDelta, ReasoningDelta),
+                                        )
+                                    ):
+                                        first_token_at = time.perf_counter()
+                                    yield delta
+                            for index in sorted(calls):
+                                frag = calls[index]
+                                if first_token_at is None:
+                                    first_token_at = time.perf_counter()
+                                yield ToolCallDelta(
+                                    id=frag.get("id") or f"tc_{index}",
+                                    name=frag.get("name", ""),
+                                    arguments_json=frag.get("arguments", ""),
+                                )
+                        result_label = "ok"
+                        return
+                    except ModelUnavailableError as exc:
+                        result_label = exc.failure_kind or "error"
+                        if not exc.retryable or attempt >= self._max_retries:
+                            raise
+                        delay = (
+                            exc.retry_after
+                            if exc.retry_after is not None
+                            else BACKOFF[min(attempt, len(BACKOFF) - 1)]
+                        )
+                        self._record_retry(req.model, result_label)
+                        await asyncio.sleep(
+                            max(0.0, min(delay, MAX_RETRY_DELAY_SECONDS)),
+                        )
+                    except httpx.TimeoutException as exc:
+                        result_label = "timeout"
+                        if attempt >= self._max_retries:
+                            raise ModelUnavailableError(
+                                "MODEL_NOT_AVAILABLE",
+                                str(exc) or "model request timed out",
+                                retryable=True,
+                                failure_kind="timeout",
+                            ) from exc
+                        self._record_retry(req.model, "timeout")
+                        await asyncio.sleep(
+                            BACKOFF[min(attempt, len(BACKOFF) - 1)],
+                        )
+                    except httpx.RequestError as exc:
+                        result_label = "network"
+                        if attempt >= self._max_retries:
+                            raise ModelUnavailableError(
+                                "MODEL_NOT_AVAILABLE",
+                                str(exc) or "model network error",
+                                retryable=True,
+                                failure_kind="network",
+                            ) from exc
+                        self._record_retry(req.model, "network")
+                        await asyncio.sleep(
+                            BACKOFF[min(attempt, len(BACKOFF) - 1)],
+                        )
+        except asyncio.CancelledError:
+            result_label = "cancelled"
+            raise
+        except GeneratorExit:
+            result_label = "cancelled"
+            raise
+        finally:
+            elapsed = max(0.0, time.perf_counter() - started)
+            first_seconds = (
+                max(0.0, first_token_at - started)
+                if first_token_at is not None else None
+            )
+            if self._hooks is not None and self._hooks.on_request is not None:
+                self._hooks.on_request(
+                    req.model, result_label, elapsed, first_seconds,
+                )
+
+    def _record_retry(self, model: str, result: str) -> None:
+        if self._hooks is not None and self._hooks.on_retry is not None:
+            self._hooks.on_retry(model, result)
+
+    def _payload(self, req: ModelRequest) -> dict[str, Any]:
         def to_wire(m: gt.ChatMessage) -> dict[str, object]:
             body: dict[str, object] = {"role": m.role, "content": m.content}
             if m.tool_calls:
@@ -60,8 +237,10 @@ class OpenAICompatProvider:
                     {
                         "id": c.id,
                         "type": "function",
-                        "function": {"name": c.name.replace(".", "_"),
-                                     "arguments": c.arguments_json},
+                        "function": {
+                            "name": c.name.replace(".", "_"),
+                            "arguments": c.arguments_json,
+                        },
                     }
                     for c in m.tool_calls
                 ]
@@ -72,7 +251,7 @@ class OpenAICompatProvider:
                 body["reasoning_content"] = m.reasoning_content
             return body
 
-        payload = {
+        payload: dict[str, Any] = {
             "model": req.model,
             "messages": [to_wire(m) for m in req.messages],
             "temperature": req.temperature,
@@ -92,75 +271,15 @@ class OpenAICompatProvider:
                     "function": {
                         "name": t.name.replace(".", "_"),
                         "description": t.description,
-                        **({"parameters": t.parameters_json_schema}
-                           if t.parameters_json_schema else {}),
+                        **(
+                            {"parameters": t.parameters_json_schema}
+                            if t.parameters_json_schema else {}
+                        ),
                     },
                 }
                 for t in req.tools
             ]
-
-        body = json.dumps(payload).encode("utf-8")
-        headers = {"Content-Type": "application/json"}
-        if self._config.api_key:
-            headers["Authorization"] = f"Bearer {self._config.api_key}"
-        if self._config.extra_headers:
-            headers.update(self._config.extra_headers)
-
-        url = self._config.base_url.rstrip("/") + "/chat/completions"
-        last_error: ModelUnavailableError | None = None
-        for attempt in range(MAX_RETRIES + 1):
-            try:
-                for delta in self._connect(url, body, headers):
-                    yield delta
-                return
-            except ModelUnavailableError as exc:
-                last_error = exc
-                if not exc.retryable or attempt == MAX_RETRIES:
-                    raise
-                time.sleep(BACKOFF[min(attempt, len(BACKOFF) - 1)])
-        assert last_error is not None
-        raise last_error
-
-    def _connect(
-        self, url: str, body: bytes, headers: dict[str, str]
-    ) -> Iterator[ModelDelta]:
-        request = Request(url, data=body, headers=headers, method="POST")
-        try:
-            response = urlopen(request, timeout=self._config.timeout_seconds)
-        except HTTPError as exc:
-            retryable = exc.code in RETRYABLE_STATUS
-            detail = exc.read().decode("utf-8", errors="replace")[:300]
-            raise ModelUnavailableError(
-                "MODEL_NOT_AVAILABLE" if retryable else "PROVIDER_AUTH_FAILED",
-                f"HTTP {exc.code}: {detail}",
-                retryable=retryable,
-            ) from exc
-        except (URLError, OSError) as exc:
-            raise ModelUnavailableError(
-                "MODEL_NOT_AVAILABLE", str(exc), retryable=True
-            ) from exc
-
-        calls: dict[int, dict[str, str]] = {}
-        with response:
-            for raw_line in response:
-                line = raw_line.decode("utf-8", errors="replace").strip()
-                if not line.startswith("data:"):
-                    continue
-                data = line[len("data:") :].strip()
-                if data == "[DONE]":
-                    break
-                try:
-                    chunk = json.loads(data)
-                except json.JSONDecodeError:
-                    continue
-                yield from self._parse_chunk(chunk, calls)
-            for index in sorted(calls):
-                frag = calls[index]
-                yield ToolCallDelta(
-                    id=frag.get("id") or f"tc_{index}",
-                    name=frag.get("name", ""),
-                    arguments_json=frag.get("arguments", ""),
-                )
+        return payload
 
     def _parse_chunk(
         self, chunk: dict[str, object], calls: dict[int, dict[str, str]]

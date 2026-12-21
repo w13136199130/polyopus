@@ -72,6 +72,10 @@ def test_team_crud_and_roster(env: tuple[Path, TestClient]) -> None:
     ]
     assert team["members"][0]["name"] == "协调者"
     assert team["members"][0]["status"] == "draft"
+    assert team["mode"] == "parallel_fanout"
+    assert team["planner"] == "none"
+    assert team["summaryMode"] == "deterministic"
+    assert team["negotiation"] is False
 
     listed = client.get("/api/v1/teams").json()["items"]
     assert [item["teamId"] for item in listed] == [team["teamId"]]

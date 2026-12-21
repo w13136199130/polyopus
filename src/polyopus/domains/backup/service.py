@@ -13,11 +13,13 @@ import json
 import shutil
 import sqlite3
 import tarfile
+import tempfile
 import time
 from pathlib import Path
 from typing import Any, cast
 
 from polyopus.platform.errors import AppError
+from polyopus.platform.security import secretbox
 
 SYSTEM = "system"
 DEFAULT_INCLUDES = {"db": True, "workspace": True, "artifacts": True}
@@ -33,6 +35,45 @@ def _sha256(path: Path) -> str:
         for chunk in iter(lambda: handle.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def _secret(secret_key: secretbox.SecretKey | None) -> secretbox.SecretKey:
+    if secret_key is not None:
+        return secret_key
+    from polyopus.config import load_settings
+
+    return load_settings().secret_key
+
+
+def _write_encrypted(
+    src: Path, dest: Path, secret_key: secretbox.SecretKey,
+) -> str:
+    """Encrypt one plaintext artifact into ``dest``; return cipher sha256."""
+    blob = secretbox.encrypt_bytes(
+        src.read_bytes(), secret_key, purpose="backup",
+    )
+    dest.write_bytes(blob)
+    return hashlib.sha256(blob).hexdigest()
+
+
+def _read_encrypted(
+    path: Path, secret_key: secretbox.SecretKey,
+) -> bytes:
+    try:
+        blob = path.read_bytes()
+    except OSError as exc:
+        raise AppError(
+            "NOT_FOUND", details={"file": path.name},
+        ) from exc
+    try:
+        return secretbox.decrypt_bytes(
+            blob, secret_key, purpose="backup",
+        )
+    except ValueError as exc:
+        raise AppError(
+            "VALIDATION_FAILED",
+            details={"reason": "backup_decrypt_failed", "file": path.name},
+        ) from exc
 
 
 def _expected_schema_version() -> int:
@@ -92,7 +133,9 @@ def list_backups(
         where += " AND backup_id < ?"
         params.append(cursor)
     rows = conn.execute(
-        f"SELECT * FROM backups WHERE {where} ORDER BY id DESC LIMIT ?",
+        "SELECT backup_id, kind, manifest_json, checksum, size_bytes, auto,"
+        f" status, storage_ref, created_at, restored_at FROM backups WHERE {where}"
+        " ORDER BY id DESC LIMIT ?",
         [*params, max(1, min(limit, 200))],
     ).fetchall()
     return {
@@ -125,16 +168,18 @@ def create_backup(
     includes: dict[str, Any] | None = None,
     auto: bool = False,
     kind: str = "full",
+    secret_key: secretbox.SecretKey | None = None,
 ) -> dict[str, Any]:
     if get_status(conn)["busy"]:
         raise AppError("CONFLICT", details={"reason": "backup_in_progress"})
     wanted = _includes(includes)
+    key = _secret(secret_key)
+    keyring = secretbox.resolve_keyring(key)
     backup_id = "bk_" + hashlib.sha256(
         f"{time.time_ns()}:{db_path}".encode()
     ).hexdigest()[:16]
     root = Path(data_dir) / "backups" / backup_id
     root.mkdir(parents=True, exist_ok=True)
-    snapshot = root / "db.sqlite"
     conn.execute(
         "INSERT INTO backups (backup_id, tenant_id, kind, storage_ref,"
         " schema_version, manifest_json, checksum, size_bytes, auto, status,"
@@ -143,49 +188,77 @@ def create_backup(
     )
     conn.commit()
     try:
-        # SQLite backup API handles WAL; the checkpoint just keeps the
-        # snapshot small when the DB is idle.
         try:
             conn.execute("PRAGMA wal_checkpoint(FULL)")
         except sqlite3.Error:
             pass
-        target = sqlite3.connect(str(snapshot))
-        try:
-            conn.backup(target)
-        finally:
-            target.close()
-        schema_version = int(
-            conn.execute("PRAGMA user_version").fetchone()[0]
-        )
-        db_sha = _sha256(snapshot)
-        artifacts_count = 0
-        if wanted["artifacts"]:
-            rows = conn.execute("SELECT * FROM artifacts").fetchall()
-            artifacts_count = len(rows)
-            with (root / "artifacts.jsonl").open("w", encoding="utf-8") as handle:
-                for row in rows:
-                    handle.write(json.dumps(dict(row), ensure_ascii=False,
-                                            separators=(",", ":")) + "\n")
-        workspace_sha = ""
-        if wanted["workspace"] and workspace_dir and Path(workspace_dir).is_dir():
-            archive = root / "workspace.tar.gz"
-            with tarfile.open(archive, "w:gz") as tar:
-                tar.add(str(workspace_dir), arcname="workspace")
-            workspace_sha = _sha256(archive)
-        manifest = {
-            "schemaVersion": schema_version,
-            "includes": wanted,
-            "dbSha256": db_sha,
-            "workspaceSha256": workspace_sha,
-            "artifactsCount": artifacts_count,
-            "createdAt": _now(),
-            "kind": kind,
-        }
-        (root / "manifest.json").write_text(
-            json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
-            encoding="utf-8",
-        )
-        size = sum(path.stat().st_size for path in root.iterdir() if path.is_file())
+        with tempfile.TemporaryDirectory(prefix="polyopus-backup-") as tmp:
+            tmp_root = Path(tmp)
+            snapshot = tmp_root / "db.sqlite"
+            target = sqlite3.connect(str(snapshot))
+            try:
+                conn.backup(target)
+            finally:
+                target.close()
+            schema_version = int(
+                conn.execute("PRAGMA user_version").fetchone()[0]
+            )
+            db_sha = _sha256(snapshot)
+            db_blob = secretbox.encrypt_bytes(
+                snapshot.read_bytes(), key, purpose="backup",
+            )
+            (root / "db.sqlite.enc").write_bytes(db_blob)
+            cipher_sha = {"db": hashlib.sha256(db_blob).hexdigest()}
+            files = {"db": "db.sqlite.enc"}
+            artifacts_count = 0
+            if wanted["artifacts"]:
+                rows = conn.execute("SELECT * FROM artifacts").fetchall()
+                artifacts_count = len(rows)
+                plain_artifacts = tmp_root / "artifacts.jsonl"
+                with plain_artifacts.open("w", encoding="utf-8") as handle:
+                    for row in rows:
+                        handle.write(json.dumps(
+                            dict(row), ensure_ascii=False, separators=(",", ":"),
+                        ) + "\n")
+                files["artifacts"] = "artifacts.jsonl.enc"
+                cipher_sha["artifacts"] = _write_encrypted(
+                    plain_artifacts, root / "artifacts.jsonl.enc", key,
+                )
+            workspace_sha = ""
+            if wanted["workspace"] and workspace_dir and Path(workspace_dir).is_dir():
+                archive = tmp_root / "workspace.tar.gz"
+                with tarfile.open(archive, "w:gz") as tar:
+                    tar.add(str(workspace_dir), arcname="workspace")
+                workspace_sha = _sha256(archive)
+                files["workspace"] = "workspace.tar.gz.enc"
+                cipher_sha["workspace"] = _write_encrypted(
+                    archive, root / "workspace.tar.gz.enc", key,
+                )
+            manifest = {
+                "schemaVersion": schema_version,
+                "includes": wanted,
+                "dbSha256": db_sha,
+                "workspaceSha256": workspace_sha,
+                "artifactsCount": artifacts_count,
+                "createdAt": _now(),
+                "kind": kind,
+                "encryption": {
+                    "algorithm": "AES-256-GCM",
+                    "envelope": "POLYBOX1",
+                    "purpose": "backup",
+                    "keyId": keyring.active.kid,
+                    "keyVersion": keyring.active.version,
+                    "files": files,
+                    "cipherSha256": cipher_sha,
+                },
+            }
+            (root / "manifest.json").write_text(
+                json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8",
+            )
+            size = sum(
+                path.stat().st_size for path in root.iterdir() if path.is_file()
+            )
         conn.execute(
             "UPDATE backups SET schema_version = ?, manifest_json = ?,"
             " checksum = ?, size_bytes = ?, status = 'ready' WHERE backup_id = ?",
@@ -202,7 +275,6 @@ def create_backup(
         conn.commit()
         raise
     return _view(_get(conn, backup_id))
-
 
 def delete_backup(
     conn: sqlite3.Connection, backup_id: str, *, data_dir: Path,
@@ -225,11 +297,14 @@ def restore_backup(
     conn: sqlite3.Connection, backup_id: str, *,
     workspace_dir: Path | None = None,
     data_dir: Path | None = None,
+    secret_key: secretbox.SecretKey | None = None,
 ) -> dict[str, Any]:
     """Restore by catalog row, or straight from `data_dir/backups/<id>`.
 
-    The latter is what `poly restore` needs after the DB itself was lost:
-    the catalog lives in the DB, so the on-disk manifest is the fallback.
+    Encrypted backups are verified (cipher hash + plaintext sha256), decrypted
+    into a temporary directory, integrity-checked (`PRAGMA integrity_check`)
+    and schema-checked before the live DB is touched. A pre-restore safety
+    snapshot is restored automatically if the post-restore check fails.
     """
     row: sqlite3.Row | None
     try:
@@ -257,85 +332,157 @@ def restore_backup(
             path.stat().st_size for path in root.iterdir() if path.is_file()
         )
 
-    snapshot = root / "db.sqlite"
-    if not snapshot.is_file():
-        raise AppError("NOT_FOUND", details={"backupId": backup_id, "file": "db"})
-    checksum = _sha256(snapshot)
-    if not expected_checksum or checksum != expected_checksum:
-        raise AppError(
-            "VALIDATION_FAILED",
-            details={"reason": "checksum_mismatch", "expected": expected_checksum,
-                     "actual": checksum},
-        )
-    source = sqlite3.connect(str(snapshot))
-    try:
-        version = int(source.execute("PRAGMA user_version").fetchone()[0])
-        expected = _expected_schema_version()
-        if version != expected:
+    key = _secret(secret_key)
+    encryption = manifest.get("encryption")
+    encryption = encryption if isinstance(encryption, dict) else {}
+    enc_files = encryption.get("files")
+    enc_files = enc_files if isinstance(enc_files, dict) else {}
+    cipher_hashes = encryption.get("cipherSha256")
+    cipher_hashes = cipher_hashes if isinstance(cipher_hashes, dict) else {}
+    restored_at = _now()
+    with tempfile.TemporaryDirectory(prefix="polyopus-restore-") as tmp:
+        tmp_root = Path(tmp)
+        if encryption:
+            db_name = str(enc_files.get("db") or "db.sqlite.enc")
+            enc_path = root / db_name
+            if not enc_path.is_file():
+                raise AppError(
+                    "NOT_FOUND",
+                    details={"backupId": backup_id, "file": "db"},
+                )
+            expected_cipher = str(cipher_hashes.get("db") or "")
+            if expected_cipher:
+                actual_cipher = _sha256(enc_path)
+                if actual_cipher != expected_cipher:
+                    raise AppError(
+                        "VALIDATION_FAILED",
+                        details={
+                            "reason": "checksum_mismatch",
+                            "expected": expected_cipher,
+                            "actual": actual_cipher,
+                        },
+                    )
+            plain = _read_encrypted(enc_path, key)
+            snapshot = tmp_root / "db.sqlite"
+            snapshot.write_bytes(plain)
+        else:
+            snapshot = root / "db.sqlite"
+            if not snapshot.is_file():
+                raise AppError(
+                    "NOT_FOUND",
+                    details={"backupId": backup_id, "file": "db"},
+                )
+        checksum = _sha256(snapshot)
+        if not expected_checksum or checksum != expected_checksum:
             raise AppError(
                 "VALIDATION_FAILED",
-                details={"reason": "schema_version_mismatch",
-                         "expected": expected, "actual": version},
+                details={"reason": "checksum_mismatch",
+                         "expected": expected_checksum, "actual": checksum},
             )
-        if row is not None:
-            conn.execute(
-                "UPDATE backups SET status = 'restoring' WHERE backup_id = ?",
-                (backup_id,),
-            )
-            conn.commit()
+        source = sqlite3.connect(str(snapshot))
         try:
-            conn.execute("PRAGMA wal_checkpoint(FULL)")
-        except sqlite3.Error:
-            pass
-        # P0-08: keep a safety copy of the live DB and verify integrity after
-        # the restore; put the safety copy back on failure instead of leaving
-        # a half-restored database.
-        safety_path = root / f"pre_restore_{_now()}.sqlite"
-        safety = sqlite3.connect(str(safety_path))
-        try:
-            conn.backup(safety)
-        finally:
-            safety.close()
-        source.backup(conn)
-        try:
-            integrity = str(
-                conn.execute("PRAGMA integrity_check").fetchone()[0]
-            ).lower()
-            if integrity != "ok":
+            try:
+                version = int(source.execute("PRAGMA user_version").fetchone()[0])
+                integrity_before = str(
+                    source.execute("PRAGMA integrity_check").fetchone()[0]
+                ).lower()
+            except sqlite3.DatabaseError as exc:
                 raise AppError(
                     "VALIDATION_FAILED",
                     details={"reason": "restore_integrity_failed",
-                             "integrity": integrity[:200]},
+                             "integrity": str(exc)[:200]},
+                ) from exc
+            if integrity_before != "ok":
+                raise AppError(
+                    "VALIDATION_FAILED",
+                    details={"reason": "restore_integrity_failed",
+                             "integrity": integrity_before[:200]},
                 )
-        except Exception:
-            undo = sqlite3.connect(str(safety_path))
+            expected = _expected_schema_version()
+            if version != expected:
+                raise AppError(
+                    "VALIDATION_FAILED",
+                    details={"reason": "schema_version_mismatch",
+                             "expected": expected, "actual": version},
+                )
+            if row is not None:
+                conn.execute(
+                    "UPDATE backups SET status = 'restoring' WHERE backup_id = ?",
+                    (backup_id,),
+                )
+                conn.commit()
             try:
-                undo.backup(conn)
+                conn.execute("PRAGMA wal_checkpoint(FULL)")
+            except sqlite3.Error:
+                pass
+            safety_path = tmp_root / f"pre_restore_{_now()}.sqlite"
+            safety = sqlite3.connect(str(safety_path))
+            try:
+                conn.backup(safety)
             finally:
-                undo.close()
-            raise
-        conn.execute("PRAGMA foreign_keys=ON")
-        if workspace_dir and manifest.get("includes", {}).get("workspace"):
-            archive = root / "workspace.tar.gz"
-            if archive.is_file():
-                target = Path(workspace_dir)
-                target.parent.mkdir(parents=True, exist_ok=True)
-                with tarfile.open(archive, "r:gz") as tar:
-                    tar.extractall(target.parent, filter="data")
-        restored_at = _now()
-        try:
-            conn.execute(
-                "UPDATE backups SET status = 'restored', checksum = ?,"
-                " manifest_json = ?, size_bytes = ?, schema_version = ?,"
-                " restored_at = ? WHERE backup_id = ?",
-                (checksum, json.dumps(manifest, ensure_ascii=False), size_bytes,
-                 version, restored_at, backup_id),
-            )
-            conn.commit()
-        except sqlite3.OperationalError:
-            pass  # imported DB without a catalog row
-    finally:
-        source.close()
+                safety.close()
+            source.backup(conn)
+            try:
+                integrity = str(
+                    conn.execute("PRAGMA integrity_check").fetchone()[0]
+                ).lower()
+                if integrity != "ok":
+                    raise AppError(
+                        "VALIDATION_FAILED",
+                        details={"reason": "restore_integrity_failed",
+                                 "integrity": integrity[:200]},
+                    )
+                conn.execute("PRAGMA foreign_keys=ON")
+                if workspace_dir and manifest.get("includes", {}).get("workspace"):
+                    archive: Path
+                    if encryption:
+                        ws_name = str(
+                            enc_files.get("workspace") or "workspace.tar.gz.enc"
+                        )
+                        enc_archive = root / ws_name
+                        if enc_archive.is_file():
+                            expected_ws = str(cipher_hashes.get("workspace") or "")
+                            if expected_ws and _sha256(enc_archive) != expected_ws:
+                                raise AppError(
+                                    "VALIDATION_FAILED",
+                                    details={
+                                        "reason": "checksum_mismatch",
+                                        "expected": expected_ws,
+                                        "actual": _sha256(enc_archive),
+                                    },
+                                )
+                            archive = tmp_root / "workspace.tar.gz"
+                            archive.write_bytes(_read_encrypted(enc_archive, key))
+                        else:
+                            archive = tmp_root / "missing-workspace"
+                    else:
+                        archive = root / "workspace.tar.gz"
+                    if archive.is_file():
+                        target_ws = Path(workspace_dir)
+                        target_ws.parent.mkdir(parents=True, exist_ok=True)
+                        with tarfile.open(archive, "r:gz") as tar:
+                            tar.extractall(target_ws.parent, filter="data")
+            except Exception:
+                undo = sqlite3.connect(str(safety_path))
+                try:
+                    undo.backup(conn)
+                finally:
+                    undo.close()
+                raise
+            restored_at = _now()
+            try:
+                conn.execute(
+                    "UPDATE backups SET status = 'restored', checksum = ?,"
+                    " manifest_json = ?, size_bytes = ?, schema_version = ?,"
+                    " restored_at = ? WHERE backup_id = ?",
+                    (checksum, json.dumps(manifest, ensure_ascii=False),
+                     size_bytes, version, restored_at, backup_id),
+                )
+                conn.commit()
+            except sqlite3.OperationalError:
+                pass  # imported DB without a catalog row
+        finally:
+            source.close()
     try:
         return _view(_get(conn, backup_id))
     except (AppError, sqlite3.OperationalError):
@@ -346,7 +493,6 @@ def restore_backup(
             "storageRef": str(root), "createdAt": manifest.get("createdAt"),
             "restoredAt": restored_at,
         }
-
 
 def get_auto(conn: sqlite3.Connection) -> dict[str, Any]:
     row = conn.execute(
@@ -403,11 +549,12 @@ def run_auto(
     db_path: Path,
     data_dir: Path,
     workspace_dir: Path | None = None,
+    secret_key: secretbox.SecretKey | None = None,
 ) -> dict[str, Any]:
     settings = get_auto(conn)
     backup = create_backup(
         conn, db_path=db_path, data_dir=data_dir, workspace_dir=workspace_dir,
-        includes=settings["includes"], auto=True,
+        includes=settings["includes"], auto=True, secret_key=secret_key,
     )
     _prune_auto(conn, data_dir, int(settings["retentionCount"]))
     return backup
@@ -428,6 +575,7 @@ def _prune_auto(conn: sqlite3.Connection, data_dir: Path, keep: int) -> None:
 
 def import_backup(
     conn: sqlite3.Connection, *, content_base64: str, data_dir: Path,
+    secret_key: secretbox.SecretKey | None = None,
 ) -> dict[str, Any]:
     try:
         raw = base64.b64decode(content_base64, validate=True)
@@ -435,38 +583,56 @@ def import_backup(
         raise AppError("VALIDATION_FAILED", details={"contentBase64": "invalid"}) from exc
     if not raw.startswith(b"SQLite format 3\x00"):
         raise AppError("VALIDATION_FAILED", details={"contentBase64": "not sqlite"})
+    key = _secret(secret_key)
+    keyring = secretbox.resolve_keyring(key)
     backup_id = "bk_" + hashlib.sha256(raw).hexdigest()[:16]
     root = Path(data_dir) / "backups" / backup_id
     root.mkdir(parents=True, exist_ok=True)
-    snapshot = root / "db.sqlite"
-    snapshot.write_bytes(raw)
-    source = sqlite3.connect(str(snapshot))
-    try:
-        version = int(source.execute("PRAGMA user_version").fetchone()[0])
-    finally:
-        source.close()
-    expected = _expected_schema_version()
-    if version != expected:
-        shutil.rmtree(root, ignore_errors=True)
-        raise AppError(
-            "VALIDATION_FAILED",
-            details={"reason": "schema_version_mismatch", "expected": expected,
-                     "actual": version},
+    with tempfile.TemporaryDirectory(prefix="polyopus-import-") as tmp:
+        tmp_root = Path(tmp)
+        snapshot = tmp_root / "db.sqlite"
+        snapshot.write_bytes(raw)
+        source = sqlite3.connect(str(snapshot))
+        try:
+            version = int(source.execute("PRAGMA user_version").fetchone()[0])
+        finally:
+            source.close()
+        expected = _expected_schema_version()
+        if version != expected:
+            shutil.rmtree(root, ignore_errors=True)
+            raise AppError(
+                "VALIDATION_FAILED",
+                details={"reason": "schema_version_mismatch", "expected": expected,
+                         "actual": version},
+            )
+        checksum = _sha256(snapshot)
+        db_blob = secretbox.encrypt_bytes(raw, key, purpose="backup")
+        (root / "db.sqlite.enc").write_bytes(db_blob)
+        manifest = {
+            "schemaVersion": version,
+            "includes": dict(DEFAULT_INCLUDES),
+            "dbSha256": checksum,
+            "workspaceSha256": "",
+            "artifactsCount": 0,
+            "createdAt": _now(),
+            "kind": "full",
+            "imported": True,
+            "encryption": {
+                "algorithm": "AES-256-GCM",
+                "envelope": "POLYBOX1",
+                "purpose": "backup",
+                "keyId": keyring.active.kid,
+                "keyVersion": keyring.active.version,
+                "files": {"db": "db.sqlite.enc"},
+                "cipherSha256": {
+                    "db": hashlib.sha256(db_blob).hexdigest(),
+                },
+            },
+        }
+        (root / "manifest.json").write_text(
+            json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
         )
-    manifest = {
-        "schemaVersion": version,
-        "includes": dict(DEFAULT_INCLUDES),
-        "dbSha256": _sha256(snapshot),
-        "workspaceSha256": "",
-        "artifactsCount": 0,
-        "createdAt": _now(),
-        "kind": "full",
-        "imported": True,
-    }
-    (root / "manifest.json").write_text(
-        json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
-    )
-    checksum = _sha256(snapshot)
     size = sum(path.stat().st_size for path in root.iterdir() if path.is_file())
     conn.execute(
         "INSERT INTO backups (backup_id, tenant_id, kind, storage_ref,"

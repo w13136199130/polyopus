@@ -84,6 +84,10 @@ def test_team_run_executes_member_and_summarizes(
 
     run = _start(client, team_id)
     assert run["parentRunId"].startswith("rn_")
+    assert run["mode"] == "parallel_fanout"
+    assert run["planner"] == "none"
+    assert run["summaryMode"] == "deterministic"
+    assert run["negotiation"] is False
     assert len(run["delegations"]) == 1
     delegation = run["delegations"][0]
     assert delegation["memberAgentId"] == member
@@ -147,6 +151,43 @@ def test_team_run_executes_member_and_summarizes(
         assert listed[0]["speaker"] == "执行者"
     finally:
         conn.close()
+
+
+def test_team_run_fans_out_same_task_and_marks_caller_plan(
+    env: tuple[Path, TestClient],
+) -> None:
+    _db, client = env
+    lead = _agent(client, "负责人")
+    first = _agent(client, "成员甲")
+    second = _agent(client, "成员乙")
+    created = client.post("/api/v1/teams", json={
+        "name": "并行派发组", "leadId": lead, "memberIds": [first, second],
+    })
+    assert created.status_code == 201, created.text
+    team_id = str(created.json()["teamId"])
+
+    fanout = _start(client, team_id, task="同一任务")
+    assert fanout["mode"] == "parallel_fanout"
+    assert fanout["planner"] == "none"
+    assert fanout["summaryMode"] == "deterministic"
+    assert fanout["negotiation"] is False
+    assert [d["memberAgentId"] for d in fanout["delegations"]] == [first, second]
+    assert [d["task"] for d in fanout["delegations"]] == ["同一任务", "同一任务"]
+
+    planned = client.post(f"/api/v1/teams/{team_id}/runs", json={
+        "task": "总任务",
+        "plan": [
+            {"memberAgentId": first, "task": "子任务甲"},
+            {"memberAgentId": second, "task": "子任务乙"},
+        ],
+    })
+    assert planned.status_code == 201, planned.text
+    body = planned.json()
+    assert body["mode"] == "parallel_fanout"
+    assert body["planner"] == "caller"
+    assert body["summaryMode"] == "deterministic"
+    assert body["negotiation"] is False
+    assert [d["task"] for d in body["delegations"]] == ["子任务甲", "子任务乙"]
 
 
 def test_delegation_freezes_member_version_before_publish(

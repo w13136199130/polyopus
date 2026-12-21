@@ -82,6 +82,20 @@ def recover_expired(
     ts = lease._now(conn, now)
     out: list[Recovered] = []
 
+    from polyopus.domains.tools import async_control
+
+    try:
+        recovered_async = async_control.recover_orphaned_async_calls(
+            conn, store, now=ts,
+        )
+        if recovered_async:
+            tlog.log(
+                logger, logging.WARNING, "async_tools.interrupted",
+                count=len(recovered_async),
+            )
+    except Exception as exc:  # noqa: BLE001 - legacy DBs / best effort
+        tlog.log(logger, 30, "async_tool_recovery_failed", error=str(exc))
+
     for run in lease.expired(conn, now):
         turn_id = str(run["turn_id"])
         old_run_id = str(run["run_id"])

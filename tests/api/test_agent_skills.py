@@ -136,7 +136,10 @@ def test_expert_assembly_survives_publish_and_injects_prompt(
             workspace_root=tmp_path / "workspace",
         )
     assert "## Skills" in ctx.system_prompt
-    assert "发布前先跑回归测试。" in ctx.system_prompt
+    assert "发布手册" in ctx.system_prompt
+    assert f"slug: {skill_id}" in ctx.system_prompt
+    assert "skill.read" in ctx.system_prompt
+    assert "发布前先跑回归测试。" not in ctx.system_prompt
     assert "🚀" not in ctx.system_prompt
 
 

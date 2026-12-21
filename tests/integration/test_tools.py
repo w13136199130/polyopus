@@ -5,9 +5,10 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator
 from pathlib import Path
 
+import httpx
 import pytest
 
 from polyopus.kernel.models import gateway as gt
@@ -55,8 +56,7 @@ def test_execute_fs_read_bad_json(tmp_path: Path) -> None:
 # ---------- provider tool_calls parsing ----------
 
 
-def test_provider_accumulates_tool_call_fragments(monkeypatch: pytest.MonkeyPatch) -> None:
-    provider = OpenAICompatProvider(ProviderConfig(base_url="http://x/v1"))
+def test_provider_accumulates_tool_call_fragments() -> None:
     sse = "\n".join(
         [
             'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"tc_1",'
@@ -66,20 +66,18 @@ def test_provider_accumulates_tool_call_fragments(monkeypatch: pytest.MonkeyPatc
             'data: {"choices":[{"finish_reason":"tool_calls"}]}',
             "data: [DONE]",
         ]
-    )
+    ) + "\n"
 
-    class FakeResponse:
-        def __iter__(self) -> Iterator[bytes]:
-            return iter((line + "\n").encode("utf-8") for line in sse.split("\n"))
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            content=sse.encode("utf-8"),
+        )
 
-        def __enter__(self) -> FakeResponse:
-            return self
-
-        def __exit__(self, *args: object) -> None:
-            pass
-
-    monkeypatch.setattr(
-        "polyopus.kernel.models.openai_compat.urlopen", lambda *a, **k: FakeResponse()
+    provider = OpenAICompatProvider(
+        ProviderConfig(base_url="http://x/v1"),
+        transport=httpx.MockTransport(handler),
     )
 
     async def collect() -> list[gt.ModelDelta]:

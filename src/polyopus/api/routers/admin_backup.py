@@ -95,7 +95,8 @@ def run_auto(
 ) -> dict[str, object]:
     db, data_dir, workspace = _paths(request)
     return service.run_auto(
-        conn, db_path=db, data_dir=data_dir, workspace_dir=workspace
+        conn, db_path=db, data_dir=data_dir, workspace_dir=workspace,
+        secret_key=request.app.state.settings.secret_key,
     )
 
 
@@ -110,6 +111,7 @@ def create_backup(
     return service.create_backup(
         conn, db_path=db, data_dir=data_dir, workspace_dir=workspace,
         includes=body.includes,
+        secret_key=request.app.state.settings.secret_key,
     )
 
 
@@ -122,7 +124,8 @@ def import_backup(
 ) -> dict[str, object]:
     _db, data_dir, _workspace = _paths(request)
     return service.import_backup(
-        conn, content_base64=body.content_base64, data_dir=data_dir
+        conn, content_base64=body.content_base64, data_dir=data_dir,
+        secret_key=request.app.state.settings.secret_key,
     )
 
 
@@ -147,5 +150,6 @@ def restore_backup(
 ) -> dict[str, object]:
     _db, data_dir, workspace = _paths(request)
     return service.restore_backup(
-        conn, backup_id, workspace_dir=workspace, data_dir=data_dir
+        conn, backup_id, workspace_dir=workspace, data_dir=data_dir,
+        secret_key=request.app.state.settings.secret_key,
     )

@@ -1,11 +1,8 @@
-"""Turn engine: stream -> policy-gated tool loop -> approval pause/resume.
+"""Turn orchestration: entry, checkpointed tool loop and runtime hooks.
 
-Pipeline step 6 is real now: every model tool call passes the policy engine
-(allow executes, ask pauses the turn with the actual tool+args on the
-approval card, deny/policy-error refuses and tells the model why). Resume
-executes the approved tool, feeds the result back, and runs one final
-model round. Kernel rule (ADR-007) is bent deliberately: the engine lives
-in workers/ and only talks to domains via services; it never imports api.
+P1-09 split: streaming in ``stream_runner``, tools in ``tool_loop``, approval
+resume in ``approval``, finalization in ``turn_finalize``; original names are
+re-exported here for compatibility.
 """
 
 from __future__ import annotations
@@ -13,9 +10,7 @@ from __future__ import annotations
 import json
 import secrets
 import sqlite3
-import time
 from dataclasses import replace
-from pathlib import Path
 from typing import cast
 
 from polyopus.domains import runtime as _domain_runtime
@@ -23,17 +18,15 @@ from polyopus.domains.agents import models as agents_registry
 from polyopus.domains.attention import service as attention
 from polyopus.domains.capabilities.manifest import capabilities_hash
 from polyopus.domains.capabilities.snapshot import (
-    manifest_for_snapshot,
+    manifest_for_snapshot as manifest_for_snapshot,
 )
-from polyopus.kernel.models import FakeModel
+from polyopus.kernel.models import FakeModel as FakeModel
 from polyopus.kernel.models import gateway as gateway_types
 from polyopus.kernel.tools import (
     SUBAGENT_TOOL,
     Decision,
     PolicyEngine,
-    ToolError,
     ToolRuntime,
-    dispatch,
     internal_name,
 )
 from polyopus.platform.errors import AppError
@@ -43,6 +36,9 @@ from polyopus.platform.queue import lease
 from polyopus.platform.telemetry import log as tlog
 from polyopus.platform.telemetry import tracing
 from polyopus.workers import async_tools
+from polyopus.workers.approval import (
+    resume_after_approval as resume_after_approval,
+)
 from polyopus.workers.delegation import (
     _execute_delegation as _execute_delegation,
 )
@@ -54,19 +50,18 @@ from polyopus.workers.engine_common import (
 )
 from polyopus.workers.engine_common import (
     _args_of,
-    _cancel_requested,
     _Cancelled,
     _DelegationPaused,
-    _record_file_artifact,
+    _now,
     _refuse_call,
     _set_turn_status,
     _thread_settings,
-    _traced_stream,
 )
 from polyopus.workers.engine_context import (
     _agent_of,
     _effective_kb_ids,
     _harvest_memory,
+    _kb_evidence,
     _open_ask_attention,
     _record_usage,
     _scoped_workspace,
@@ -75,18 +70,29 @@ from polyopus.workers.engine_context import (
     _thread_snapshot,
     _workspace_default,
 )
+from polyopus.workers.engine_context import (
+    _kb_context as _kb_context,
+)
+from polyopus.workers.stream_runner import (
+    _mode_prompt,
+    _stream_round,
+    _tool_messages_parts,
+    _turn,
+    _user_content,
+)
+from polyopus.workers.tool_loop import (
+    _decision_filter_runtime,
+    _execute_call,
+)
 from polyopus.workers.tool_runtime import (
     _auto_approve_of,
     _gate_rules,
-    _redact_args_preview,
     _runtime_tools,
-    _RuntimeTool,
     _scope_covers,
     _security_decision,
     _security_options,
 )
 from polyopus.workers.turn_checkpoint import (
-    HEARTBEAT_INTERVAL_SECONDS,
     LEASE_TTL_SECONDS,
     _cleanup_streaming_messages,
     _clear_checkpoints,
@@ -99,379 +105,12 @@ from polyopus.workers.turn_checkpoint import (
     _StreamState,
     fail_turn,
 )
+from polyopus.workers.turn_finalize import (
+    _cancel_turn,
+    _finish,
+)
 
 logger = tlog.get_logger("polyopus.engine")
-
-
-
-
-
-
-
-
-
-
-def _now() -> int:
-    return int(time.time())
-
-
-def _turn(conn: sqlite3.Connection, turn_id: str) -> sqlite3.Row:
-    row = conn.execute("SELECT * FROM turns WHERE turn_id = ?", (turn_id,)).fetchone()
-    if row is None:
-        raise AppError("TURN_NOT_FOUND", details={"turn_id": turn_id})
-    return cast(sqlite3.Row, row)
-
-
-def _user_content(conn: sqlite3.Connection, turn_id: str) -> str:
-    row = conn.execute(
-        "SELECT content FROM messages WHERE turn_id = ? AND role = 'user' "
-        "ORDER BY seq LIMIT 1",
-        (turn_id,),
-    ).fetchone()
-    return str(row[0]) if row else ""
-
-
-MODE_PROMPTS = {
-    "ask": (
-        "当前是 Ask 模式。不要执行任何工具，也不要修改工作区。"
-        "先用 1-3 个关键问题澄清需求；如果信息足够，直接给出简短确认清单。"
-        "需要提问时，在回答最后附一个 ```json 代码块，格式为 "
-        '{"questions":[{"id":"q1","question":"问题","options":["选项A","选项B"]}]}；'
-        "不要在该代码块外重复问题列表。等待用户回答后再进入执行。"
-    ),
-    "plan": (
-        "当前是 Plan 模式。不要执行任何工具，也不要修改工作区。"
-        "输出一份可执行计划：目标、步骤、涉及文件/工具、风险与验收标准。"
-        "明确等待用户确认计划后再执行。"
-    ),
-}
-
-
-def _mode_prompt(system_prompt: str, mode: str) -> str:
-    instruction = MODE_PROMPTS.get(mode)
-    return f"{system_prompt}\n\n{instruction}" if instruction else system_prompt
-
-
-
-
-def _kb_evidence(
-    conn: sqlite3.Connection,
-    *,
-    tenant_id: str,
-    query: str,
-    kb_ids: object,
-) -> tuple[str | None, list[dict[str, object]]]:
-    """Prototype 知识库 chip: inject the top KB hits as grounded context.
-
-    Returns the system block plus citation metadata for the chat message
-    renderer (the same hits the model was shown). Only ready KBs contribute;
-    one that is still ingesting or abstains is skipped rather than failing
-    the turn."""
-    if not isinstance(kb_ids, list) or not kb_ids or not query.strip():
-        return None, []
-    from polyopus.domains.knowledge import service as kb_service
-
-    lines: list[str] = []
-    citations: list[dict[str, object]] = []
-    seen: set[tuple[str, str, str]] = set()
-    for kb_id in [str(x) for x in kb_ids][:8]:
-        try:
-            result = kb_service.search(
-                conn, kb_id, query, tenant_id=tenant_id, top_k=4
-            )
-        except AppError:
-            continue
-        if result.get("status") != "ok":
-            continue
-        kb_name = str((result.get("kb") or {}).get("name") or kb_id)
-        for hit in result.get("hits", []):
-            content = str(hit.get("content", "")).strip()
-            if not content:
-                continue
-            doc = str(hit.get("doc", ""))
-            heading = str(hit.get("heading") or "").strip()
-            where = " › ".join(x for x in (doc, heading) if x)
-            lines.append(f"- [{kb_name} · {where}] {content[:400]}")
-            key = (kb_name, doc, heading)
-            if key not in seen and len(citations) < 8:
-                seen.add(key)
-                citations.append({
-                    "kb": kb_name,
-                    "doc": doc,
-                    "heading": heading,
-                    "score": hit.get("score"),
-                })
-    if not lines:
-        return None, []
-    block = (
-        "会话已启用知识库，以下是与当前问题最相关的检索依据（回答时优先引用；"
-        "依据不足要明确说明）：\n" + "\n".join(lines)
-    )
-    return block, citations
-
-
-def _kb_context(
-    conn: sqlite3.Connection,
-    *,
-    tenant_id: str,
-    query: str,
-    kb_ids: object,
-) -> str | None:
-    """Back-compat wrapper used by tests; engine uses `_kb_evidence`."""
-    return _kb_evidence(
-        conn, tenant_id=tenant_id, query=query, kb_ids=kb_ids
-    )[0]
-
-
-
-
-
-
-async def _stream_round(
-    store: EventStore,
-    gateway: gateway_types.ModelGateway,
-    request: gateway_types.ModelRequest,
-    state: _StreamState,
-    *,
-    thread_id: str,
-    turn_id: str,
-    run_id: str,
-    tenant_id: str,
-    message_id: str,
-    conn: sqlite3.Connection | None = None,
-    owner: str | None = None,
-) -> list[gateway_types.ToolCallDelta]:
-    """Stream one model round into events; returns accumulated tool calls.
-
-    `conn` enables cooperative cancellation: a human stop flips the turn to
-    `cancel_requested` and the next delta check aborts the stream.
-    `owner` enables lease heartbeats during long model streams."""
-    calls: list[gateway_types.ToolCallDelta] = []
-    state.reasoning = ""  # reasoning belongs to this round's assistant message
-    seen = 0
-    last_heartbeat = time.monotonic()
-    last_flush = time.monotonic()
-    pending_text: list[str] = []
-
-    def flush_text() -> None:
-        if not pending_text:
-            return
-        text = "".join(pending_text)
-        pending_text.clear()
-        store.append(
-            thread_id,
-            "message.delta",
-            {"message_id": message_id, "index": state.index, "text": text},
-            tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
-        )
-        state.index += 1
-
-    async for delta in _traced_stream(
-        gateway, request, turn_id=turn_id, model=request.model,
-    ):
-        seen += 1
-        if (
-            conn is not None and owner and seen % 16 == 0
-            and time.monotonic() - last_heartbeat >= HEARTBEAT_INTERVAL_SECONDS
-        ):
-            try:
-                lease.heartbeat(conn, run_id, owner, LEASE_TTL_SECONDS)
-            except sqlite3.Error:
-                pass
-            last_heartbeat = time.monotonic()
-        if conn is not None and seen % 8 == 0 and _cancel_requested(conn, turn_id):
-            raise _Cancelled
-        if isinstance(delta, gateway_types.TextDelta):
-            if state.first_token_ms is None:
-                state.first_token_ms = int((time.monotonic() - state.started) * 1000)
-            state.text += delta.text
-            pending_text.append(delta.text)
-            if len(pending_text) >= 4 or time.monotonic() - last_flush >= 0.08:
-                flush_text()
-                last_flush = time.monotonic()
-        elif isinstance(delta, gateway_types.ReasoningDelta):
-            # thinking models: stream it to the UI as a separate block, and
-            # keep it for the next model round (DeepSeek requires it back).
-            state.reasoning += delta.text
-            store.append(
-                thread_id,
-                "message.reasoning",
-                {"message_id": message_id, "text": delta.text},
-                tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
-            )
-        elif isinstance(delta, gateway_types.ToolCallDelta):
-            calls.append(delta)
-        elif isinstance(delta, gateway_types.UsageDelta):
-            state.input_tokens += delta.input_tokens
-            state.output_tokens += delta.output_tokens
-            state.cached_tokens += delta.cached_tokens
-    if pending_text:
-        # Short streams preserve at least two frames for incremental UI;
-        # long streams coalesce every 4 deltas / 80ms.
-        if state.index == 0 and len(pending_text) > 1:
-            for piece in pending_text:
-                store.append(
-                    thread_id,
-                    "message.delta",
-                    {"message_id": message_id, "index": state.index, "text": piece},
-                    tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
-                )
-                state.index += 1
-            pending_text.clear()
-        else:
-            flush_text()
-    return calls
-
-
-def _tool_messages_parts(
-    calls: list[gateway_types.ToolCallDelta], tool_round: int, reasoning: str = ""
-) -> gateway_types.ChatMessage:
-    return gateway_types.ChatMessage(
-        role="assistant",
-        content="",
-        reasoning_content=reasoning or None,
-        tool_calls=tuple(
-            gateway_types.ToolCallMessagePart(
-                id=c.id or f"tc_{tool_round}",
-                # Echo exactly the wire name the provider produced; MCP names
-                # are already sanitized and builtin names may use dots.
-                name=c.name,
-                arguments_json=c.arguments_json,
-            )
-            for c in calls
-        ),
-    )
-
-
-
-
-
-
-
-
-
-
-def _decision_filter_runtime(
-    conn: sqlite3.Connection,
-    *,
-    tenant_id: str,
-    thread_id: str,
-    query: str,
-    agent_ctx: object,
-    runtime_tools: dict[str, _RuntimeTool],
-) -> tuple[object, dict[str, _RuntimeTool]]:
-    """Apply the configured decision model to tools, skills and members.
-
-    Fail-open: any routing error keeps the unfiltered capabilities so a broken
-    decision service never blocks a chat turn. Built-in tools are retained.
-    """
-    try:
-        from polyopus.domains.models import runtime as model_runtime
-
-        settings = model_runtime.decision_filter_settings(conn, tenant_id)
-        if settings is None:
-            return agent_ctx, runtime_tools
-        tool_candidates: list[dict[str, str]] = []
-        for key, tool in runtime_tools.items():
-            if key == SUBAGENT_TOOL:
-                continue
-            if tool.connector is None and tool.plugin is None:
-                continue
-            tool_candidates.append({
-                "id": key, "name": key,
-                "description": tool.gateway.description[:400],
-            })
-        sub_tool = runtime_tools.get(SUBAGENT_TOOL)
-        member_entries: list[tuple[str, str]] = []
-        member_lines: list[str] = []
-        prefix_lines: list[str] = []
-        if sub_tool is not None:
-            desc = sub_tool.gateway.description
-            for line in desc.splitlines():
-                if line.startswith("- ") and "（" in line and "）：" in line:
-                    head, rest = line[2:].split("）：", 1)
-                    if "（" in head:
-                        name, sub_id = head.rsplit("（", 1)
-                        member_entries.append((sub_id, name))
-                        member_lines.append(line)
-                        continue
-                prefix_lines.append(line)
-        member_candidates = [
-            {"id": sub_id, "name": name, "description": ""}
-            for sub_id, name in member_entries
-        ]
-        skill_slugs = tuple(
-            str(item) for item in getattr(agent_ctx, "skills", ()) or ()
-        )
-        skill_candidates = [
-            {"id": slug, "name": slug, "description": ""}
-            for slug in skill_slugs
-        ]
-        kept = model_runtime.filter_decision_candidates(
-            conn, tenant_id, query=query,
-            tools=tool_candidates,
-            skills=skill_candidates,
-            members=member_candidates,
-        )
-        if kept is None:
-            return agent_ctx, runtime_tools
-        filtered: dict[str, _RuntimeTool] = {}
-        for key, tool in runtime_tools.items():
-            if key == SUBAGENT_TOOL:
-                continue
-            if (
-                settings["filterTools"]
-                and (tool.connector is not None or tool.plugin is not None)
-                and key not in kept["tools"]
-            ):
-                continue
-            filtered[key] = tool
-        if sub_tool is not None:
-            if not settings["filterMembers"] or not member_entries:
-                filtered[SUBAGENT_TOOL] = sub_tool
-            else:
-                selected_ids = {
-                    sub_id for sub_id, _ in member_entries
-                    if sub_id in kept["members"]
-                }
-                if selected_ids:
-                    selected_lines = [
-                        line for line in member_lines
-                        if any(f"（{sub_id}）" in line for sub_id in selected_ids)
-                    ]
-                    new_desc = "\n".join([*prefix_lines, *selected_lines])
-                    schema = sub_tool.gateway.parameters_json_schema
-                    props = dict(schema.get("properties") or {})
-                    agent_prop = dict(props.get("agent_id") or {})
-                    agent_prop["enum"] = [
-                        sub_id for sub_id, _ in member_entries
-                        if sub_id in selected_ids
-                    ]
-                    props["agent_id"] = agent_prop
-                    new_schema = {**schema, "properties": props}
-                    new_spec = replace(
-                        sub_tool.gateway,
-                        description=new_desc,
-                        parameters_json_schema=new_schema,
-                    )
-                    filtered[SUBAGENT_TOOL] = _RuntimeTool(
-                        SUBAGENT_TOOL, new_spec, sub_tool.policy,
-                    )
-        new_ctx = agent_ctx
-        if settings["filterSkills"] and skill_candidates:
-            kept_skills = {slug for slug in skill_slugs if slug in kept["skills"]}
-            if kept_skills != set(skill_slugs):
-                from polyopus.config import load_settings
-                from polyopus.domains.conversations import context as context_svc
-
-                new_ctx = context_svc.agent_context(
-                    conn, tenant_id=tenant_id, thread_id=thread_id,
-                    workspace_root=load_settings().workspace_dir,
-                    allowed_skills=kept_skills,
-                )
-        return new_ctx, filtered
-    except Exception:  # noqa: BLE001 - routing is an optimization, fail open
-        return agent_ctx, runtime_tools
 
 
 async def run_turn(
@@ -575,10 +214,11 @@ async def _run_turn(
     if resolved.fake:
         from polyopus.config import is_dev_env, load_settings
 
-        if not is_dev_env(load_settings().env):
+        settings = load_settings()
+        if not (is_dev_env(settings.env) and settings.allow_fake_model):
             raise AppError(
                 "MODEL_NOT_CONFIGURED",
-                details={"reason": "no model configured (production)"},
+                details={"reason": "no model configured"},
             )
 
     # V1-05 defense in depth: post_turn already rejects over-quota requests,
@@ -690,6 +330,7 @@ async def _run_turn(
         allowed_tools=snapshot.tools,
         allowed_subagents=snapshot.subagents,
         subagent_specs=snapshot.subagent_specs,
+        allowed_skills=frozenset(agent_ctx.skills),
     )
     decision_ctx, runtime_tools = _decision_filter_runtime(
         conn, tenant_id=tenant_id, thread_id=thread_id,
@@ -1004,21 +645,30 @@ async def _run_turn(
                     and gateway_spec.execution == "async"
                 ):
                     assert cfg.workspace is not None  # async builtin tools need it
-                    output_json = json.dumps(
-                        async_tools.start_async_call(
-                            conn, store,
-                            internal=internal,
-                            arguments_json=call.arguments_json,
-                            risk=risk,
-                            workspace=cfg.workspace,
-                            timeout_seconds=gateway_spec.timeout_seconds,
-                            tenant_id=tenant_id,
-                            thread_id=thread_id,
-                            turn_id=turn_id,
-                            run_id=run_id,
-                        ),
-                        ensure_ascii=False,
-                    )
+                    try:
+                        output_json = json.dumps(
+                            async_tools.start_async_call(
+                                conn, store,
+                                internal=internal,
+                                arguments_json=call.arguments_json,
+                                risk=risk,
+                                workspace=cfg.workspace,
+                                timeout_seconds=gateway_spec.timeout_seconds,
+                                tenant_id=tenant_id,
+                                thread_id=thread_id,
+                                turn_id=turn_id,
+                                run_id=run_id,
+                            ),
+                            ensure_ascii=False,
+                        )
+                    except AppError as exc:
+                        if exc.details.get("reason") != "async_tool_concurrency_limit":
+                            raise
+                        output_json = json.dumps({
+                            "error": exc.code,
+                            "message": exc.message or str(exc),
+                            "details": dict(exc.details),
+                        }, ensure_ascii=False)
                 else:
                     with tracing.span(
                         "tool.call", tool=internal, turn_id=turn_id,
@@ -1033,6 +683,7 @@ async def _run_turn(
                             workspace=cfg.workspace,
                             runtime_tool=runtime_tool,
                             display_name=tool_label,
+                            allowed_skills=agent_ctx.skills,
                         )
             elif spec is not None and decision.effect == "ask":
                 # pipeline step 6: pause with the REAL tool and args
@@ -1127,601 +778,6 @@ async def _run_turn(
     await _harvest_memory(conn, tenant_id=tenant_id, thread_id=thread_id,
                           turn_id=turn_id)
     return "completed"
-
-
-def resume_after_approval(
-    conn: sqlite3.Connection,
-    store: EventStore,
-    turn_id: str,
-    *,
-    owner: str = "engine",
-    decision: str,
-    registry: agents_registry.Registry | None = None,
-    config: EngineConfig | None = None,
-) -> str:
-    """Execute (or refuse) the approved tool, then run one final model round."""
-    import asyncio
-
-    cfg = config or EngineConfig()
-    turn = _turn(conn, turn_id)
-    thread_id = str(turn["thread_id"])
-    tenant_id = str(turn["tenant_id"])
-    if registry is None:
-        registry = agents_registry.Registry(conn, tenant_id=tenant_id)
-    if cfg.workspace_scoped:
-        cfg = replace(cfg, workspace=_scoped_workspace(
-            conn, tenant_id=tenant_id, thread_id=thread_id,
-            base=cfg.workspace or _workspace_default(),
-        ), workspace_scoped=False)
-    mode = str(turn["mode"] or "act")
-    if mode not in ("act", "ask", "plan"):
-        mode = "act"
-    session = _thread_settings(conn, thread_id)
-    from polyopus.config import load_settings
-    from polyopus.domains.conversations import context as context_svc
-
-    agent_ctx = context_svc.agent_context(
-        conn, tenant_id=tenant_id, thread_id=thread_id,
-        workspace_root=load_settings().workspace_dir,
-    )
-    snapshot = _thread_snapshot(
-        conn, tenant_id=tenant_id, thread_id=thread_id,
-    )
-    run_capabilities_hash = capabilities_hash(manifest_for_snapshot(
-        conn, tenant_id=tenant_id, snapshot=snapshot, settings=session,
-        workspace_root=load_settings().workspace_dir,
-    ))
-    session = _session_with_snapshot(session, snapshot)
-    model_hint = (
-        cfg.model_hint
-        or (str(session["model"]) if session.get("model") else None)
-        or snapshot.model
-        or agent_ctx.model
-    )
-    resolved = registry.resolve(model_hint)
-    if resolved.fake:
-        from polyopus.config import is_dev_env, load_settings
-
-        if not is_dev_env(load_settings().env):
-            raise AppError(
-                "MODEL_NOT_CONFIGURED",
-                details={"reason": "no model configured (production)"},
-            )
-    run_row = conn.execute(
-        "SELECT * FROM runs WHERE turn_id = ? ORDER BY attempt DESC LIMIT 1", (turn_id,)
-    ).fetchone()
-    if run_row is None:
-        raise AppError("TURN_NOT_FOUND", details={"turn_id": turn_id})
-    run_id = str(run_row["run_id"])
-    conn.execute(
-        "UPDATE runs SET capabilities_hash = COALESCE(capabilities_hash, ?)"
-        " WHERE run_id = ?",
-        (run_capabilities_hash, run_id),
-    )
-    conn.commit()
-    lease.claim(conn, run_id, owner, 60)
-    _set_turn_status(conn, turn_id, "running")
-
-    approval = conn.execute(
-        "SELECT * FROM approvals WHERE turn_id = ? ORDER BY id DESC LIMIT 1",
-        (turn_id,),
-    ).fetchone()
-    if approval is None:
-        raise AppError("ATTENTION_NOT_FOUND")
-    request_data = json.loads(approval["request_json"])
-    action = (request_data.get("actions") or [{}])[0]
-    internal = str(action.get("tool", ""))
-    arguments_json = str(action.get("args_json", "") or action.get("args_preview", ""))
-    risk = str(action.get("risk", "high"))
-
-    store.append(
-        thread_id,
-        "turn.resumed",
-        {"turn_id": turn_id, "run_id": run_id, "from_step": 1, "reason": "approval"},
-        tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
-    )
-
-    workspace = cfg.workspace or _workspace_default()
-    call_id = f"tc_ap_{approval['approval_id'][-6:]}"
-    user_content = _user_content(conn, turn_id)
-    wire_name = internal
-    runtime_tools = _runtime_tools(
-        conn, tenant_id=tenant_id,
-        workspace=workspace, agent_id=_agent_of(conn, thread_id),
-        session=session,
-        allowed_tools=snapshot.tools,
-        allowed_subagents=snapshot.subagents,
-        subagent_specs=snapshot.subagent_specs,
-    )
-    if mode == "act":
-        _shadow_capabilities(
-            conn,
-            tenant_id=tenant_id,
-            thread_id=thread_id,
-            agent_id=_agent_of(conn, thread_id),
-            session=session,
-            runtime_tools=set(runtime_tools),
-            model=model_hint,
-            skills=agent_ctx.skills,
-            workspace_root=load_settings().workspace_dir,
-        )
-
-    # A child write paused the parent turn. Resume the child state machine
-    # first; its result becomes the delegate tool's output.
-    delegation_row = conn.execute(
-        "SELECT * FROM subagent_runs WHERE tenant_id = ? AND approval_id = ?"
-        " AND status = 'waiting_approval' LIMIT 1",
-        (tenant_id, str(approval["approval_id"])),
-    ).fetchone()
-    delegation_output: str | None = None
-    if delegation_row is not None:
-        try:
-            child_output = _resume_child_delegation(
-                conn, store, delegation_row,
-                decision=decision, owner=owner,
-                registry=registry, cfg=cfg,
-            )
-        except (ToolError, AppError, OSError, RuntimeError) as exc:
-            code = exc.code if isinstance(exc, (ToolError, AppError)) else "SUBAGENT_FAILED"
-            child_output = None
-            output = {"error": code, "message": str(exc)}
-            delegation_output = json.dumps(output, ensure_ascii=False)
-            store.append(
-                thread_id, "tool.failed",
-                {"tool_call_id": str(delegation_row["parent_call_id"]),
-                 "code": code, "message": str(exc), "retryable": False,
-                 "source": "subagent"},
-                tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
-            )
-            store.append(
-                thread_id, "subagent.failed",
-                {"tool_call_id": str(delegation_row["parent_call_id"]),
-                 "agent_id": str(delegation_row["agent_id"]),
-                 "code": code, "message": str(exc)},
-                tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
-            )
-        if delegation_output is None and child_output is None:
-            # The child paused again: a new approval is now pending and the
-            # parent turn is parked in waiting_approval.
-            return "waiting_approval"
-        if delegation_output is None and child_output is not None:
-            delegation_output = json.dumps(child_output, ensure_ascii=False)
-            store.append(
-                thread_id, "tool.completed",
-                {"tool_call_id": str(delegation_row["parent_call_id"]),
-                 "output": child_output, "source": "subagent"},
-                tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
-            )
-        call_id = str(delegation_row["parent_call_id"])
-        arguments_json = str(delegation_row["parent_args_json"])
-        wire_name = SUBAGENT_TOOL
-        request_data = {}
-
-    if delegation_output is not None:
-        output_json = delegation_output
-    elif decision in ("approved", "approved_session"):
-        # execution-time re-evaluation (ADR-011); deny still wins over approval.
-        # V05-12: the re-check runs against the CURRENT active bundle — an
-        # approval granted minutes ago must not survive a stricter publish.
-        runtime_tool = runtime_tools.get(internal)
-        spec = runtime_tool.policy if runtime_tool is not None else None
-        if runtime_tool is not None:
-            wire_name = runtime_tool.gateway.name
-        from polyopus.domains.policy import service as policy_service
-
-        policy = PolicyEngine(
-            list(cfg.policy_rules)
-            if cfg.policy_rules
-            else list(policy_service.resolve_rules(conn, tenant_id)[0]),
-            **_security_options(conn, tenant_id),
-        )
-        verdict = (
-            _security_decision(
-                conn, tenant_id, policy.evaluate(spec, _args_of(arguments_json)),
-                internal=internal, args=_args_of(arguments_json),
-                workspace=workspace,
-            )
-            if spec
-            else Decision("deny", (), "unknown tool")
-        )
-        if spec is None or verdict.effect == "deny":
-            output_json = _refuse_call(
-                conn, store, call_id=call_id, internal=internal,
-                code="policy_denied" if spec else "tool_not_found",
-                message=f"规则变更后拒绝：{verdict.reason}", risk=risk,
-                run_id=run_id, thread_id=thread_id, turn_id=turn_id,
-                tenant_id=tenant_id, tool_round=99,
-                arguments_json=arguments_json,
-            )
-        else:
-            gateway_spec = runtime_tool.gateway if runtime_tool else None
-            if internal == SUBAGENT_TOOL:
-                output_json, _ok = asyncio.run(_execute_delegation(
-                    conn, store,
-                    tenant_id=tenant_id, thread_id=thread_id,
-                    turn_id=turn_id, run_id=run_id,
-                    call_id=call_id, tool_round=99,
-                    arguments_json=arguments_json,
-                    parent_user=user_content,
-                    parent_agent_id=_agent_of(conn, thread_id),
-                    workspace=workspace, registry=registry, cfg=cfg,
-                    owner=owner,
-                    ticket_id=str(turn["ticket_id"]) if turn["ticket_id"] else None,
-                ))
-            elif (
-                runtime_tool is not None
-                and runtime_tool.connector is None
-                and gateway_spec is not None
-                and gateway_spec.execution == "async"
-            ):
-                output_json = json.dumps(
-                    async_tools.start_async_call(
-                        conn, store,
-                        internal=internal,
-                        arguments_json=arguments_json,
-                        risk=risk,
-                        workspace=workspace,
-                        timeout_seconds=gateway_spec.timeout_seconds,
-                        tenant_id=tenant_id,
-                        thread_id=thread_id,
-                        turn_id=turn_id,
-                        run_id=run_id,
-                    ),
-                    ensure_ascii=False,
-                )
-            else:
-                with tracing.span("tool.call", tool=internal, turn_id=turn_id):
-                    output_json, _ok = _execute_call(
-                        conn, store,
-                        internal=internal, arguments_json=arguments_json,
-                        call_id=call_id, risk=risk, run_id=run_id,
-                        thread_id=thread_id, turn_id=turn_id,
-                        tenant_id=tenant_id, tool_round=99,
-                        workspace=workspace, runtime_tool=runtime_tool,
-                    )
-    else:
-        output_json = _refuse_call(
-            conn, store, call_id=call_id, internal=internal,
-            code="approval_denied", message="用户拒绝了该操作", risk=risk,
-            run_id=run_id, thread_id=thread_id, turn_id=turn_id,
-            tenant_id=tenant_id, tool_round=99, arguments_json=arguments_json,
-        )
-
-    # final model round with the tool outcome, streamed into a fresh message
-    state = _StreamState()
-    message_id = "msg_" + secrets.token_hex(8)
-    projection.apply(
-        conn,
-        store.append(
-            thread_id,
-            "message.started",
-            {"message_id": message_id, "role": "assistant", "index": 0},
-            tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
-        ),
-    )
-    # The final round must see the same expert prefix + history as the first
-    # round; only the tool exchange is new.
-    base_messages, _stats = context_svc.assemble(
-        system_prompt=_mode_prompt(agent_ctx.system_prompt, mode),
-        agent_name=agent_ctx.name,
-        memory="",
-        knowledge="",
-        history=context_svc.message_history(
-            conn, tenant_id=tenant_id, thread_id=thread_id
-        ),
-        current_user_content=user_content,
-        max_input_tokens=resolved.caps.max_input_tokens,
-    )
-    messages: list[gateway_types.ChatMessage] = [
-        *base_messages,
-        gateway_types.ChatMessage(
-            role="assistant", content="",
-            reasoning_content=str(request_data.get("reasoning_content") or "") or None,
-            tool_calls=(
-                gateway_types.ToolCallMessagePart(
-                    id=call_id, name=wire_name, arguments_json=arguments_json
-                ),
-            ),
-        ),
-        gateway_types.ChatMessage(
-            role="tool", content=output_json[:4000], tool_call_id=call_id
-        ),
-    ]
-    source: gateway_types.ModelGateway
-    if resolved.fake:
-        source = FakeModel(chunk_words=cfg.chunk_words, delay_seconds=cfg.delay_seconds)
-    else:
-        source = resolved.gateway
-    request = gateway_types.ModelRequest(
-        model=resolved.model, messages=tuple(messages), max_output_tokens=2048,
-        tools=(), tenant_id=tenant_id,
-    )
-    try:
-        asyncio.run(
-            _stream_round(
-                store, source, request, state,
-                thread_id=thread_id, turn_id=turn_id, run_id=run_id,
-                tenant_id=tenant_id, message_id=message_id, conn=conn,
-            )
-        )
-    except _Cancelled:
-        _cancel_turn(
-            conn, store, tenant_id=tenant_id, thread_id=thread_id,
-            turn_id=turn_id, run_id=run_id, state=state,
-            message_id=message_id, model=resolved.model,
-        )
-        return "cancelled"
-    projection.apply(
-        conn,
-        store.append(
-            thread_id,
-            "message.completed",
-            {
-                "message_id": message_id,
-                "blocks": _message_blocks(state),
-                "finish_reason": "stop",
-            },
-            tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
-        ),
-    )
-    conn.commit()
-    if mode == "ask":
-        _open_ask_attention(
-            conn, store, tenant_id=tenant_id, thread_id=thread_id,
-            turn_id=turn_id, text=state.text,
-        )
-    _record_usage(
-        conn, store,
-        tenant_id=tenant_id, thread_id=thread_id, turn_id=turn_id,
-        model=resolved.model,
-        input_tokens=state.input_tokens, output_tokens=state.output_tokens,
-        cached_tokens=state.cached_tokens, first_token_ms=state.first_token_ms,
-    )
-    _finish(conn, store, tenant_id=tenant_id, thread_id=thread_id,
-            turn_id=turn_id, run_id=run_id, status="completed",
-            note=f"approval {decision}")
-    asyncio.run(_harvest_memory(
-        conn, tenant_id=tenant_id, thread_id=thread_id, turn_id=turn_id,
-    ))
-    return "completed"
-
-
-def _execute_call(
-    conn: sqlite3.Connection,
-    store: EventStore,
-    *,
-    internal: str,
-    arguments_json: str,
-    call_id: str,
-    risk: str,
-    run_id: str,
-    thread_id: str,
-    turn_id: str,
-    tenant_id: str,
-    tool_round: int,
-    workspace: Path | None,
-    runtime_tool: _RuntimeTool | None = None,
-    display_name: str | None = None,
-) -> tuple[str, bool]:
-    """Run one allowed builtin, MCP or plugin tool; returns (output_json, ok)."""
-    connector = runtime_tool.connector if runtime_tool is not None else None
-    plugin = runtime_tool.plugin if runtime_tool is not None else None
-    source = "plugin" if plugin is not None else (
-        "mcp" if connector is not None else "builtin"
-    )
-    if display_name is None:
-        if plugin is not None:
-            display_name = f"{plugin.tool_name} · {plugin.plugin_name}"
-        elif connector is not None:
-            display_name = f"{connector.tool_name} · {connector.instance_name}"
-        else:
-            display_name = internal
-    store.append(
-        thread_id,
-        "tool.started",
-        {
-            "tool_call_id": call_id,
-            "name": display_name,
-            "tool_key": internal,
-            "source": source,
-            "risk": risk,
-            "args_digest": str(len(arguments_json)),
-            "args_preview": _redact_args_preview(
-                conn, tenant_id, arguments_json,
-            ),
-        },
-        tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
-    )
-    now_tool = _now()
-    try:
-        output: dict[str, object]
-        if plugin is not None:
-            from polyopus.domains.plugins import runtime as plugin_runtime
-
-            output = plugin_runtime.call_tool(
-                conn, tenant_id=tenant_id, plugin_id=plugin.plugin_id,
-                tool_name=plugin.tool_name,
-                arguments=_args_of(arguments_json),
-            )
-        elif connector is not None:
-            from polyopus.config import load_settings
-            from polyopus.domains.connectors import tool_catalog
-
-            output = tool_catalog.call_tool(
-                conn,
-                tenant_id=tenant_id,
-                instance_id=connector.instance_id,
-                server=connector.server,
-                tool_name=connector.tool_name,
-                arguments=_args_of(arguments_json),
-                secret_key=str(load_settings().secret_key),
-            )
-        else:
-            if workspace is None and internal != "web.search":
-                raise ToolError("TOOL_WORKSPACE", "工作区未配置，无法执行内置工具")
-            result = dispatch(
-                internal, workspace or Path("."), arguments_json,
-                conn=conn, tenant_id=tenant_id,
-            )
-            output = result.output
-            if internal == "fs.write":
-                rel_path = str(output.get("path") or "")
-                if rel_path:
-                    assert workspace is not None
-                    _record_file_artifact(
-                        conn, tenant_id=tenant_id, thread_id=thread_id,
-                        turn_id=turn_id, run_id=run_id, workspace=workspace,
-                        rel_path=rel_path,
-                    )
-                    from polyopus.config import load_settings
-                    from polyopus.domains.storage import scope as storage_scope
-
-                    storage_scope.sync_path_for_thread(
-                        conn, settings=load_settings(), tenant_id=tenant_id,
-                        thread_id=thread_id, rel=rel_path,
-                    )
-        from polyopus.domains.security import service as security_service
-
-        output, redaction_mode = security_service.redact_tool_output(
-            conn, tenant_id, output,
-        )
-        if redaction_mode == "block":
-            raise ToolError(
-                "SENSITIVE_BLOCKED", "工具输出包含疑似 API Key，已阻断",
-            )
-        output_json = json.dumps(output, ensure_ascii=False)
-        store.append(
-            thread_id,
-            "tool.completed",
-            {"tool_call_id": call_id, "output": output, "source": source},
-            tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
-        )
-        ok = True
-    except (ToolError, AppError, OSError, RuntimeError) as exc:
-        code = exc.code if isinstance(exc, (ToolError, AppError)) else "TOOL_FAILED"
-        message = str(exc)
-        output_json = json.dumps({"error": code, "message": message})
-        store.append(
-            thread_id,
-            "tool.failed",
-            {"tool_call_id": call_id, "code": code, "message": message,
-             "retryable": False, "source": source},
-            tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
-        )
-        ok = False
-    if plugin is not None:
-        store.append(
-            thread_id,
-            "plugin.call",
-            {
-                "plugin_id": plugin.plugin_id,
-                "tool_key": plugin.tool_key,
-                "tool": plugin.tool_name,
-                "ok": ok,
-            },
-            tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
-        )
-    conn.execute(
-        """
-        INSERT OR REPLACE INTO steps
-          (tenant_id, step_id, run_id, idx, kind, status, input_json,
-           output_json, started_at, finished_at)
-        VALUES (?, ?, ?, ?, 'tool', 'completed', ?, ?, ?, ?)
-        """,
-        (tenant_id, f"st_{run_id}_tool{tool_round}_{call_id[-6:]}", run_id,
-         tool_round, arguments_json[:500], output_json[:4000], now_tool, _now()),
-    )
-    conn.commit()
-    from polyopus.platform.observability import metrics
-
-    metrics.tool_call(display_name, "ok" if ok else "failed")
-    return output_json, ok
-
-
-def _cancel_turn(
-    conn: sqlite3.Connection,
-    store: EventStore,
-    *,
-    tenant_id: str,
-    thread_id: str,
-    turn_id: str,
-    run_id: str,
-    state: _StreamState,
-    message_id: str,
-    model: str,
-) -> None:
-    """Close a turn that was cancelled while streaming or delegating."""
-    projection.apply(
-        conn,
-        store.append(
-            thread_id,
-            "message.failed",
-            {
-                "message_id": message_id,
-                "blocks": _message_blocks(state),
-                "reason": "cancelled",
-            },
-            tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
-        ),
-    )
-    _record_usage(
-        conn, store, tenant_id=tenant_id, thread_id=thread_id,
-        turn_id=turn_id, model=model,
-        input_tokens=state.input_tokens, output_tokens=state.output_tokens,
-        cached_tokens=state.cached_tokens,
-        first_token_ms=state.first_token_ms,
-    )
-    _finish(
-        conn, store, tenant_id=tenant_id, thread_id=thread_id,
-        turn_id=turn_id, run_id=run_id, status="cancelled",
-        note="cancelled_by_human",
-    )
-
-
-def _finish(
-    conn: sqlite3.Connection,
-    store: EventStore,
-    *,
-    tenant_id: str,
-    thread_id: str,
-    turn_id: str,
-    run_id: str,
-    status: str,
-    note: str | None = None,
-) -> None:
-    now = _now()
-    # events are the truth: append turn.finished BEFORE flipping row status,
-    # so no reader can observe status=completed without the terminal event.
-    store.append(
-        thread_id,
-        "turn.finished",
-        {
-            "turn_id": turn_id,
-            "run_id": run_id,
-            "status": status,
-            "duration_ms": 0,
-            "finish_reason": "cancelled" if status == "cancelled" else "stop",
-        },
-        tenant_id=tenant_id,
-        turn_id=turn_id,
-        run_id=run_id,
-    )
-    conn.execute(
-        "UPDATE runs SET status = ?, finished_at = ?, lease_owner = NULL, "
-        "lease_until = NULL WHERE run_id = ?",
-        (status, now, run_id),
-    )
-    _set_turn_status(conn, turn_id, status, now)
-    _clear_checkpoints(conn, turn_id)
-    _ = note  # reserved for richer finish payloads
-    if status == "completed":
-        # V05-11 (S8): a completed HUMAN-message turn on a parked ticket's
-        # execution thread re-queues the ticket. Auto/approval turns are
-        # filtered out inside (re-running them would loop into the same
-        # pause); plain chat threads no-op; the wake itself never raises.
-        from polyopus.domains.tickets import service as tickets
-
-        tickets.wake_thread_ticket(conn, store, thread_id, turn_id)
 
 
 async def _domain_run_turn(

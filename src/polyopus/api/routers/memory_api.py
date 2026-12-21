@@ -11,6 +11,9 @@ from pydantic import AliasChoices, BaseModel, Field
 from polyopus.api.deps import get_db, require_permission
 from polyopus.domains.identity.service import User
 from polyopus.domains.memory import api as service
+from polyopus.domains.memory import extraction_jobs
+from polyopus.domains.memory import extractor as memory_extractor
+from polyopus.domains.memory import service as memory_service
 from polyopus.domains.memory import topics as topic_service
 from polyopus.platform.errors import AppError
 
@@ -130,9 +133,16 @@ def search_memories(
     user: User = Depends(require_permission("memory:read")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
-    return {"query": q, "items": service.search_atoms(
-        conn, user.tenant_id, q, agent_id=agent_id, owner_id=user.user_id, limit=limit,
-    )}
+    return {
+        "query": q,
+        "retrieval": memory_service.retrieval_capabilities(
+            conn, tenant_id=user.tenant_id,
+        ),
+        "items": service.search_atoms(
+            conn, user.tenant_id, q, agent_id=agent_id,
+            owner_id=user.user_id, limit=limit,
+        ),
+    }
 
 
 @router.get("/export")
@@ -169,21 +179,27 @@ def memory_summary(
     user: User = Depends(require_permission("memory:read")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
-    return service.summary(
+    summary = service.summary(
         conn, user.tenant_id, agent_id=agent_id, owner_id=user.user_id,
     )
+    summary["retrieval"] = memory_service.retrieval_capabilities(
+        conn, tenant_id=user.tenant_id,
+    )
+    return summary
 
 
 @router.get("/events")
 def memory_events(
     agent_id: str | None = Query(default=None, alias="agentId"),
     limit: int = Query(default=100, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
     user: User = Depends(require_permission("memory:read")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     return {
         "items": service.list_events(
-            conn, user.tenant_id, agent_id=agent_id, owner_id=user.user_id, limit=limit,
+            conn, user.tenant_id, agent_id=agent_id, owner_id=user.user_id,
+            limit=limit, offset=offset,
         )
     }
 
@@ -191,12 +207,15 @@ def memory_events(
 @router.get("/emotions")
 def list_emotions(
     agent_id: str | None = Query(default=None, alias="agentId"),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
     user: User = Depends(require_permission("memory:read")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     return {
         "items": service.list_emotions(
             conn, user.tenant_id, user.user_id, agent_id=agent_id,
+            limit=limit, offset=offset,
         )
     }
 
@@ -257,12 +276,15 @@ def set_memory_settings(
 @router.get("/topics")
 def list_memory_topics(
     agent_id: str | None = Query(default=None, alias="agentId"),
+    limit: int = Query(default=100, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
     user: User = Depends(require_permission("memory:read")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     return {
         "items": topic_service.list_topics(
             conn, user.tenant_id, owner_id=user.user_id, agent_id=agent_id,
+            limit=limit, offset=offset,
         ),
     }
 
@@ -308,6 +330,40 @@ def delete_memory_topic(
     ):
         raise AppError("MEMORY_NOT_FOUND", details={"topicId": topic_id})
     return {"ok": True, "topicId": topic_id}
+
+
+@router.get("/extraction-jobs")
+def list_extraction_jobs(
+    status: str | None = Query(default=None),
+    limit: int = Query(default=100, ge=1, le=200),
+    user: User = Depends(require_permission("memory:read")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    if status is not None and status not in extraction_jobs.STATUSES:
+        raise AppError(
+            "VALIDATION_FAILED",
+            details={"field": "status", "allowed": list(extraction_jobs.STATUSES)},
+        )
+    return {
+        "items": extraction_jobs.list_jobs(
+            conn, user.tenant_id, owner_id=user.user_id,
+            status=status, limit=limit,
+        ),
+        "stats": extraction_jobs.stats(
+            conn, user.tenant_id, owner_id=user.user_id,
+        ),
+    }
+
+
+@router.post("/extraction-jobs/{job_id}/retry")
+async def retry_extraction_job(
+    job_id: str,
+    user: User = Depends(require_permission("memory:write")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    return await memory_extractor.retry_extraction_job(
+        conn, user.tenant_id, job_id, owner_id=user.user_id,
+    )
 
 
 @router.get("/{memory_id}")

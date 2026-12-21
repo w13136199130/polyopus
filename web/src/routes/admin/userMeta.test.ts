@@ -58,6 +58,7 @@ describe("admin user metadata", () => {
     expect(parseUserSub(null)).toBe("users");
     expect(parseUserSub("roles")).toBe("roles");
     expect(parseUserSub("quotas")).toBe("quotas");
+    expect(parseUserSub("actors")).toBe("actors");
     expect(parseUserSub("unknown")).toBe("users");
   });
 

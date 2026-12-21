@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from sqlite3 import Connection
 from typing import Any
 
@@ -10,10 +11,12 @@ from pydantic import BaseModel, Field
 
 from polyopus.api.deps import get_db, require_permission
 from polyopus.domains.identity.service import User
+from polyopus.domains.plugins import trust as plugin_trust
 from polyopus.domains.policy import service as policy
 from polyopus.domains.security import service as security_service
 from polyopus.domains.tools import service as tools
 from polyopus.kernel.tools import POLICY_SPECS
+from polyopus.kernel.tools.fs_paths import resolve_workspace_path
 from polyopus.kernel.tools.policy import Rule
 from polyopus.platform.errors import AppError
 
@@ -60,12 +63,57 @@ def _history(conn: Connection, tenant_id: str) -> list[dict[str, Any]]:
     ]
 
 
+def _workspace_jail_enforced(workspace_dir: str) -> bool:
+    """Probe the real workspace path guard instead of hardcoding posture."""
+    try:
+        resolve_workspace_path(Path(workspace_dir), "../__polyopus_jail_probe__")
+    except Exception:  # noqa: BLE001 - any rejection proves the jail is active
+        return True
+    return False
+
+
+def _plugin_signature_posture(conn: Connection, tenant_id: str) -> str:
+    rows = conn.execute(
+        "SELECT p.signature, ps.signer FROM plugins p"
+        " LEFT JOIN plugin_signatures ps"
+        "  ON ps.plugin_id = p.plugin_id AND ps.version = p.version"
+        " WHERE p.tenant_id = ?",
+        (tenant_id,),
+    ).fetchall()
+    if not rows:
+        return "no_plugins"
+    if all(
+        plugin_trust.is_trusted_stored_signature(row["signature"])
+        and bool(row["signer"])
+        for row in rows
+    ):
+        return "verified"
+    return "unverified_present"
+
+
+def _mfa_posture(conn: Connection, tenant_id: str) -> dict[str, int]:
+    total = conn.execute(
+        "SELECT COUNT(*) FROM users WHERE tenant_id = ?", (tenant_id,),
+    ).fetchone()
+    enrolled = conn.execute(
+        "SELECT COUNT(DISTINCT m.user_id) FROM user_mfa m"
+        " JOIN users u ON u.user_id = m.user_id AND u.tenant_id = ?"
+        " WHERE m.enabled = 1",
+        (tenant_id,),
+    ).fetchone()
+    return {
+        "mfaEnrolledUsers": int(enrolled[0] if enrolled is not None else 0),
+        "mfaTotalUsers": int(total[0] if total is not None else 0),
+    }
+
+
 def _snapshot(conn: Connection, request: Request, user: User) -> dict[str, Any]:
     rules, version, source = policy.resolve_rules(conn, user.tenant_id)
     settings = request.app.state.settings
     tool_rows = tools.list_tools(conn, limit=200)
     security_cfg = security_service.effective_config(conn, user.tenant_id)
     security = security_service.snapshot_config(conn, user.tenant_id, tool_rows)
+    mfa_counts = _mfa_posture(conn, user.tenant_id)
     return {
         "policy": {
             "version": version,
@@ -89,13 +137,14 @@ def _snapshot(conn: Connection, request: Request, user: User) -> dict[str, Any]:
         "security": security,
         "posture": {
             "workspaceDir": str(settings.workspace_dir),
-            "workspaceJail": True,
+            "workspaceJail": _workspace_jail_enforced(str(settings.workspace_dir)),
             "fileWriteApproval": (
                 "ask" if security_cfg["toolApproval"]["enabled"] else "allow"
             ),
             "auditRetentionDays": settings.audit_retention_days,
-            "pluginSignature": "required",
-            "mfa": "optional",
+            "pluginSignature": _plugin_signature_posture(conn, user.tenant_id),
+            "mfa": "totp_available",
+            **mfa_counts,
             "commandGuard": (
                 security_cfg["commandGuard"]["mode"]
                 if security_cfg["commandGuard"]["enabled"] else "disabled"

@@ -17,6 +17,22 @@
   margin-right: auto;
 }
 
+.executionNote,
+.runNote {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.runNote {
+  margin-bottom: 2px;
+}
+
 .notice,
 .error {
   padding: 7px 10px;

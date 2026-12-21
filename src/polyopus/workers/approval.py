@@ -1,0 +1,436 @@
+"""Approval resume flow: execute/refuse the approved tool and finish the turn.
+
+Extracted from ``workers/engine.py`` (P1-09) without behavior changes; the
+engine facade re-exports ``resume_after_approval`` for existing callers.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import secrets
+import sqlite3
+from dataclasses import replace
+
+from polyopus.domains.agents import models as agents_registry
+from polyopus.domains.capabilities.manifest import capabilities_hash
+from polyopus.domains.capabilities.snapshot import manifest_for_snapshot
+from polyopus.kernel.models import FakeModel
+from polyopus.kernel.models import gateway as gateway_types
+from polyopus.kernel.tools import (
+    SUBAGENT_TOOL,
+    Decision,
+    PolicyEngine,
+    ToolError,
+)
+from polyopus.platform.errors import AppError
+from polyopus.platform.events import projection
+from polyopus.platform.events.store import EventStore
+from polyopus.platform.queue import lease
+from polyopus.platform.telemetry import tracing
+from polyopus.workers import async_tools
+from polyopus.workers.delegation import (
+    _execute_delegation,
+    _resume_child_delegation,
+)
+from polyopus.workers.engine_common import (
+    EngineConfig,
+    _args_of,
+    _Cancelled,
+    _refuse_call,
+    _set_turn_status,
+    _thread_settings,
+)
+from polyopus.workers.engine_context import (
+    _agent_of,
+    _harvest_memory,
+    _open_ask_attention,
+    _record_usage,
+    _scoped_workspace,
+    _session_with_snapshot,
+    _shadow_capabilities,
+    _thread_snapshot,
+    _workspace_default,
+)
+from polyopus.workers.stream_runner import (
+    _mode_prompt,
+    _stream_round,
+    _turn,
+    _user_content,
+)
+from polyopus.workers.tool_loop import _execute_call
+from polyopus.workers.tool_runtime import (
+    _runtime_tools,
+    _security_decision,
+    _security_options,
+)
+from polyopus.workers.turn_checkpoint import _message_blocks, _StreamState
+from polyopus.workers.turn_finalize import _cancel_turn, _finish
+
+
+def resume_after_approval(
+    conn: sqlite3.Connection,
+    store: EventStore,
+    turn_id: str,
+    *,
+    owner: str = "engine",
+    decision: str,
+    registry: agents_registry.Registry | None = None,
+    config: EngineConfig | None = None,
+) -> str:
+    """Execute (or refuse) the approved tool, then run one final model round."""
+
+    cfg = config or EngineConfig()
+    turn = _turn(conn, turn_id)
+    thread_id = str(turn["thread_id"])
+    tenant_id = str(turn["tenant_id"])
+    if registry is None:
+        registry = agents_registry.Registry(conn, tenant_id=tenant_id)
+    if cfg.workspace_scoped:
+        cfg = replace(cfg, workspace=_scoped_workspace(
+            conn, tenant_id=tenant_id, thread_id=thread_id,
+            base=cfg.workspace or _workspace_default(),
+        ), workspace_scoped=False)
+    mode = str(turn["mode"] or "act")
+    if mode not in ("act", "ask", "plan"):
+        mode = "act"
+    session = _thread_settings(conn, thread_id)
+    from polyopus.config import load_settings
+    from polyopus.domains.conversations import context as context_svc
+
+    agent_ctx = context_svc.agent_context(
+        conn, tenant_id=tenant_id, thread_id=thread_id,
+        workspace_root=load_settings().workspace_dir,
+    )
+    snapshot = _thread_snapshot(
+        conn, tenant_id=tenant_id, thread_id=thread_id,
+    )
+    run_capabilities_hash = capabilities_hash(manifest_for_snapshot(
+        conn, tenant_id=tenant_id, snapshot=snapshot, settings=session,
+        workspace_root=load_settings().workspace_dir,
+    ))
+    session = _session_with_snapshot(session, snapshot)
+    model_hint = (
+        cfg.model_hint
+        or (str(session["model"]) if session.get("model") else None)
+        or snapshot.model
+        or agent_ctx.model
+    )
+    resolved = registry.resolve(model_hint)
+    if resolved.fake:
+        from polyopus.config import is_dev_env, load_settings
+
+        settings = load_settings()
+        if not (is_dev_env(settings.env) and settings.allow_fake_model):
+            raise AppError(
+                "MODEL_NOT_CONFIGURED",
+                details={"reason": "no model configured"},
+            )
+    run_row = conn.execute(
+        "SELECT * FROM runs WHERE turn_id = ? ORDER BY attempt DESC LIMIT 1", (turn_id,)
+    ).fetchone()
+    if run_row is None:
+        raise AppError("TURN_NOT_FOUND", details={"turn_id": turn_id})
+    run_id = str(run_row["run_id"])
+    conn.execute(
+        "UPDATE runs SET capabilities_hash = COALESCE(capabilities_hash, ?)"
+        " WHERE run_id = ?",
+        (run_capabilities_hash, run_id),
+    )
+    conn.commit()
+    lease.claim(conn, run_id, owner, 60)
+    _set_turn_status(conn, turn_id, "running")
+
+    approval = conn.execute(
+        "SELECT * FROM approvals WHERE turn_id = ? ORDER BY id DESC LIMIT 1",
+        (turn_id,),
+    ).fetchone()
+    if approval is None:
+        raise AppError("ATTENTION_NOT_FOUND")
+    request_data = json.loads(approval["request_json"])
+    action = (request_data.get("actions") or [{}])[0]
+    internal = str(action.get("tool", ""))
+    arguments_json = str(action.get("args_json", "") or action.get("args_preview", ""))
+    risk = str(action.get("risk", "high"))
+
+    store.append(
+        thread_id,
+        "turn.resumed",
+        {"turn_id": turn_id, "run_id": run_id, "from_step": 1, "reason": "approval"},
+        tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
+    )
+
+    workspace = cfg.workspace or _workspace_default()
+    call_id = f"tc_ap_{approval['approval_id'][-6:]}"
+    user_content = _user_content(conn, turn_id)
+    wire_name = internal
+    runtime_tools = _runtime_tools(
+        conn, tenant_id=tenant_id,
+        workspace=workspace, agent_id=_agent_of(conn, thread_id),
+        session=session,
+        allowed_tools=snapshot.tools,
+        allowed_subagents=snapshot.subagents,
+        subagent_specs=snapshot.subagent_specs,
+        allowed_skills=frozenset(agent_ctx.skills),
+    )
+    if mode == "act":
+        _shadow_capabilities(
+            conn,
+            tenant_id=tenant_id,
+            thread_id=thread_id,
+            agent_id=_agent_of(conn, thread_id),
+            session=session,
+            runtime_tools=set(runtime_tools),
+            model=model_hint,
+            skills=agent_ctx.skills,
+            workspace_root=load_settings().workspace_dir,
+        )
+
+    # A child write paused the parent turn. Resume the child state machine
+    # first; its result becomes the delegate tool's output.
+    delegation_row = conn.execute(
+        "SELECT * FROM subagent_runs WHERE tenant_id = ? AND approval_id = ?"
+        " AND status = 'waiting_approval' LIMIT 1",
+        (tenant_id, str(approval["approval_id"])),
+    ).fetchone()
+    delegation_output: str | None = None
+    if delegation_row is not None:
+        try:
+            child_output = _resume_child_delegation(
+                conn, store, delegation_row,
+                decision=decision, owner=owner,
+                registry=registry, cfg=cfg,
+            )
+        except (ToolError, AppError, OSError, RuntimeError) as exc:
+            code = exc.code if isinstance(exc, (ToolError, AppError)) else "SUBAGENT_FAILED"
+            child_output = None
+            output = {"error": code, "message": str(exc)}
+            delegation_output = json.dumps(output, ensure_ascii=False)
+            store.append(
+                thread_id, "tool.failed",
+                {"tool_call_id": str(delegation_row["parent_call_id"]),
+                 "code": code, "message": str(exc), "retryable": False,
+                 "source": "subagent"},
+                tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
+            )
+            store.append(
+                thread_id, "subagent.failed",
+                {"tool_call_id": str(delegation_row["parent_call_id"]),
+                 "agent_id": str(delegation_row["agent_id"]),
+                 "code": code, "message": str(exc)},
+                tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
+            )
+        if delegation_output is None and child_output is None:
+            # The child paused again: a new approval is now pending and the
+            # parent turn is parked in waiting_approval.
+            return "waiting_approval"
+        if delegation_output is None and child_output is not None:
+            delegation_output = json.dumps(child_output, ensure_ascii=False)
+            store.append(
+                thread_id, "tool.completed",
+                {"tool_call_id": str(delegation_row["parent_call_id"]),
+                 "output": child_output, "source": "subagent"},
+                tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
+            )
+        call_id = str(delegation_row["parent_call_id"])
+        arguments_json = str(delegation_row["parent_args_json"])
+        wire_name = SUBAGENT_TOOL
+        request_data = {}
+
+    if delegation_output is not None:
+        output_json = delegation_output
+    elif decision in ("approved", "approved_session"):
+        # execution-time re-evaluation (ADR-011); deny still wins over approval.
+        # V05-12: the re-check runs against the CURRENT active bundle — an
+        # approval granted minutes ago must not survive a stricter publish.
+        runtime_tool = runtime_tools.get(internal)
+        spec = runtime_tool.policy if runtime_tool is not None else None
+        if runtime_tool is not None:
+            wire_name = runtime_tool.gateway.name
+        from polyopus.domains.policy import service as policy_service
+
+        policy = PolicyEngine(
+            list(cfg.policy_rules)
+            if cfg.policy_rules
+            else list(policy_service.resolve_rules(conn, tenant_id)[0]),
+            **_security_options(conn, tenant_id),
+        )
+        verdict = (
+            _security_decision(
+                conn, tenant_id, policy.evaluate(spec, _args_of(arguments_json)),
+                internal=internal, args=_args_of(arguments_json),
+                workspace=workspace,
+            )
+            if spec
+            else Decision("deny", (), "unknown tool")
+        )
+        if spec is None or verdict.effect == "deny":
+            output_json = _refuse_call(
+                conn, store, call_id=call_id, internal=internal,
+                code="policy_denied" if spec else "tool_not_found",
+                message=f"规则变更后拒绝：{verdict.reason}", risk=risk,
+                run_id=run_id, thread_id=thread_id, turn_id=turn_id,
+                tenant_id=tenant_id, tool_round=99,
+                arguments_json=arguments_json,
+            )
+        else:
+            gateway_spec = runtime_tool.gateway if runtime_tool else None
+            if internal == SUBAGENT_TOOL:
+                output_json, _ok = asyncio.run(_execute_delegation(
+                    conn, store,
+                    tenant_id=tenant_id, thread_id=thread_id,
+                    turn_id=turn_id, run_id=run_id,
+                    call_id=call_id, tool_round=99,
+                    arguments_json=arguments_json,
+                    parent_user=user_content,
+                    parent_agent_id=_agent_of(conn, thread_id),
+                    workspace=workspace, registry=registry, cfg=cfg,
+                    owner=owner,
+                    ticket_id=str(turn["ticket_id"]) if turn["ticket_id"] else None,
+                ))
+            elif (
+                runtime_tool is not None
+                and runtime_tool.connector is None
+                and gateway_spec is not None
+                and gateway_spec.execution == "async"
+            ):
+                try:
+                    output_json = json.dumps(
+                        async_tools.start_async_call(
+                            conn, store,
+                            internal=internal,
+                            arguments_json=arguments_json,
+                            risk=risk,
+                            workspace=workspace,
+                            timeout_seconds=gateway_spec.timeout_seconds,
+                            tenant_id=tenant_id,
+                            thread_id=thread_id,
+                            turn_id=turn_id,
+                            run_id=run_id,
+                        ),
+                        ensure_ascii=False,
+                    )
+                except AppError as exc:
+                    if exc.details.get("reason") != "async_tool_concurrency_limit":
+                        raise
+                    output_json = json.dumps({
+                        "error": exc.code,
+                        "message": exc.message or str(exc),
+                        "details": dict(exc.details),
+                    }, ensure_ascii=False)
+            else:
+                with tracing.span("tool.call", tool=internal, turn_id=turn_id):
+                    output_json, _ok = _execute_call(
+                        conn, store,
+                        internal=internal, arguments_json=arguments_json,
+                        call_id=call_id, risk=risk, run_id=run_id,
+                        thread_id=thread_id, turn_id=turn_id,
+                        tenant_id=tenant_id, tool_round=99,
+                        workspace=workspace, runtime_tool=runtime_tool,
+                        allowed_skills=agent_ctx.skills,
+                    )
+    else:
+        output_json = _refuse_call(
+            conn, store, call_id=call_id, internal=internal,
+            code="approval_denied", message="用户拒绝了该操作", risk=risk,
+            run_id=run_id, thread_id=thread_id, turn_id=turn_id,
+            tenant_id=tenant_id, tool_round=99, arguments_json=arguments_json,
+        )
+
+    # final model round with the tool outcome, streamed into a fresh message
+    state = _StreamState()
+    message_id = "msg_" + secrets.token_hex(8)
+    projection.apply(
+        conn,
+        store.append(
+            thread_id,
+            "message.started",
+            {"message_id": message_id, "role": "assistant", "index": 0},
+            tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
+        ),
+    )
+    # The final round must see the same expert prefix + history as the first
+    # round; only the tool exchange is new.
+    base_messages, _stats = context_svc.assemble(
+        system_prompt=_mode_prompt(agent_ctx.system_prompt, mode),
+        agent_name=agent_ctx.name,
+        memory="",
+        knowledge="",
+        history=context_svc.message_history(
+            conn, tenant_id=tenant_id, thread_id=thread_id
+        ),
+        current_user_content=user_content,
+        max_input_tokens=resolved.caps.max_input_tokens,
+    )
+    messages: list[gateway_types.ChatMessage] = [
+        *base_messages,
+        gateway_types.ChatMessage(
+            role="assistant", content="",
+            reasoning_content=str(request_data.get("reasoning_content") or "") or None,
+            tool_calls=(
+                gateway_types.ToolCallMessagePart(
+                    id=call_id, name=wire_name, arguments_json=arguments_json
+                ),
+            ),
+        ),
+        gateway_types.ChatMessage(
+            role="tool", content=output_json[:4000], tool_call_id=call_id
+        ),
+    ]
+    source: gateway_types.ModelGateway
+    if resolved.fake:
+        source = FakeModel(chunk_words=cfg.chunk_words, delay_seconds=cfg.delay_seconds)
+    else:
+        source = resolved.gateway
+    request = gateway_types.ModelRequest(
+        model=resolved.model, messages=tuple(messages), max_output_tokens=2048,
+        tools=(), tenant_id=tenant_id,
+    )
+    try:
+        asyncio.run(
+            _stream_round(
+                store, source, request, state,
+                thread_id=thread_id, turn_id=turn_id, run_id=run_id,
+                tenant_id=tenant_id, message_id=message_id, conn=conn,
+            )
+        )
+    except _Cancelled:
+        _cancel_turn(
+            conn, store, tenant_id=tenant_id, thread_id=thread_id,
+            turn_id=turn_id, run_id=run_id, state=state,
+            message_id=message_id, model=resolved.model,
+        )
+        return "cancelled"
+    projection.apply(
+        conn,
+        store.append(
+            thread_id,
+            "message.completed",
+            {
+                "message_id": message_id,
+                "blocks": _message_blocks(state),
+                "finish_reason": "stop",
+            },
+            tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
+        ),
+    )
+    conn.commit()
+    if mode == "ask":
+        _open_ask_attention(
+            conn, store, tenant_id=tenant_id, thread_id=thread_id,
+            turn_id=turn_id, text=state.text,
+        )
+    _record_usage(
+        conn, store,
+        tenant_id=tenant_id, thread_id=thread_id, turn_id=turn_id,
+        model=resolved.model,
+        input_tokens=state.input_tokens, output_tokens=state.output_tokens,
+        cached_tokens=state.cached_tokens, first_token_ms=state.first_token_ms,
+    )
+    _finish(conn, store, tenant_id=tenant_id, thread_id=thread_id,
+            turn_id=turn_id, run_id=run_id, status="completed",
+            note=f"approval {decision}")
+    asyncio.run(_harvest_memory(
+        conn, tenant_id=tenant_id, thread_id=thread_id, turn_id=turn_id,
+    ))
+    return "completed"

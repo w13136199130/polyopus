@@ -3,12 +3,14 @@
 Resolution order:
 1. the enabled `providers`/`models` rows configured in the admin console;
 2. env-provided default (`POLY_MODEL_BASE_URL`) as fallback;
-3. FakeModel fallback when nothing is configured (dev/demo).
+3. explicit dev/test FakeModel only when `POLY_ALLOW_FAKE_MODEL=1` (P2-01);
+   otherwise resolution fails with `MODEL_NOT_CONFIGURED`.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 from dataclasses import dataclass
 
@@ -20,6 +22,8 @@ from polyopus.kernel.models.gateway import (
     ModelRequest,
 )
 from polyopus.kernel.models.openai_compat import OpenAICompatProvider, ProviderConfig
+from polyopus.platform.errors import AppError
+from polyopus.platform.observability.metrics import MODEL_METRICS
 
 
 @dataclass(frozen=True)
@@ -34,15 +38,26 @@ class Resolved:
 class Registry:
     def __init__(self, conn: sqlite3.Connection | None = None, env_base_url: str | None = None,
                  env_api_key: str | None = None, env_model: str | None = None,
-                 tenant_id: str = "default") -> None:
+                 tenant_id: str = "default",
+                 allow_fake_model: bool | None = None) -> None:
         # default to instance settings so every caller (engine, doctor) sees
         # the same provider without threading env through each call site
-        if env_base_url is None or env_api_key is None or env_model is None:
+        from polyopus.config import is_dev_env
+        if (
+            allow_fake_model is None
+            or env_base_url is None or env_api_key is None or env_model is None
+        ):
             from polyopus.config import load_settings
             settings = load_settings()
             env_base_url = settings.model_base_url if env_base_url is None else env_base_url
             env_api_key = settings.model_api_key if env_api_key is None else env_api_key
             env_model = settings.model_name if env_model is None else env_model
+            if allow_fake_model is None:
+                allow_fake_model = settings.allow_fake_model
+            env_name = settings.env
+        else:
+            env_name = os.environ.get("POLY_ENV", "dev")
+        self._allow_fake_model = bool(allow_fake_model) and is_dev_env(env_name)
         self._conn = conn
         self._tenant_id = (tenant_id or "default").strip() or "default"
         self._env_base_url = env_base_url.rstrip("/")
@@ -50,7 +65,8 @@ class Registry:
         self._env_model = env_model
         self._env_provider = (
             OpenAICompatProvider(
-                ProviderConfig(base_url=self._env_base_url, api_key=self._env_api_key)
+                ProviderConfig(base_url=self._env_base_url, api_key=self._env_api_key),
+                hooks=MODEL_METRICS,
             )
             if self._env_base_url
             else None
@@ -88,7 +104,8 @@ class Registry:
                         from polyopus.platform.security import secretbox
 
                         api_key = secretbox.decrypt(
-                            api_key, load_settings().secret_key
+                            api_key, load_settings().secret_key,
+                            purpose="provider",
                         )
                     except (ValueError, TypeError):
                         # legacy plaintext row: keep as-is
@@ -97,7 +114,8 @@ class Registry:
                     ProviderConfig(
                         base_url=str(row["base_url"] or ""),
                         api_key=api_key,
-                    )
+                    ),
+                    hooks=MODEL_METRICS,
                 )
                 caps = ModelCaps()
                 if row["caps_json"]:
@@ -119,12 +137,17 @@ class Registry:
                 provider_id="env",
                 fake=False,
             )
-        return Resolved(
-            gateway=FakeModel(),
-            model=model_hint or "fake",
-            caps=ModelCaps(),
-            provider_id="fake",
-            fake=True,
+        if self._allow_fake_model:
+            return Resolved(
+                gateway=FakeModel(),
+                model=model_hint or "fake",
+                caps=ModelCaps(),
+                provider_id="fake",
+                fake=True,
+            )
+        raise AppError(
+            "MODEL_NOT_CONFIGURED",
+            details={"reason": "no_model_configured"},
         )
 
     def probe(self, model_hint: str | None = None) -> tuple[str, str]:
@@ -138,10 +161,15 @@ class Registry:
                 (self._tenant_id,),
             ).fetchone()
             if not int(row[0]):
+                if not self._allow_fake_model:
+                    return "FAIL", "MODEL_NOT_CONFIGURED (no model provider configured)"
                 return "WARN", "no models configured; FakeModel will be used"
-        resolved = self.resolve(model_hint)
+        try:
+            resolved = self.resolve(model_hint)
+        except AppError as exc:
+            return "FAIL", f"MODEL_NOT_CONFIGURED: {exc.message or exc}"
         if resolved.fake:
-            return "WARN", "FakeModel (no provider configured)"
+            return "WARN", "FakeModel (dev/test simulated output)"
         try:
             import asyncio
 

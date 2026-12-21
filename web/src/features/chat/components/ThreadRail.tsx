@@ -175,7 +175,7 @@ export function ThreadRail({
           data-testid="rail-team-open"
           onClick={() => onOpenTeam?.()}
         >
-          {selectedTeamRow ? `打开「${selectedTeamRow.name}」派工` : "打开团队页"}
+          {selectedTeamRow ? `打开「${selectedTeamRow.name}」并行派发` : "打开团队页"}
         </Button>
       );
     }
@@ -455,7 +455,7 @@ export function ThreadRail({
           teamsLoading ? <Loading label="载入团队…" /> : teams.length === 0 ? (
             <Empty
               title="还没有团队"
-              hint="在专家页创建团队；团队任务从专家页派工，会话栏展示团队入口。"
+              hint="在专家页创建团队；团队任务从专家页并行派发，会话栏展示团队入口。"
             />
           ) : (
             teams.map((team) => {

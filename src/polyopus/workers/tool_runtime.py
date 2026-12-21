@@ -18,6 +18,7 @@ from polyopus.kernel.models import gateway as gateway_types
 from polyopus.kernel.tools import (
     GATEWAY_SPECS,
     POLICY_SPECS,
+    SKILL_READ_TOOL,
     SUBAGENT_TOOL,
     Decision,
     Rule,
@@ -57,6 +58,7 @@ def _runtime_tools(
     allowed_tools: frozenset[str] | None = None,
     allowed_subagents: frozenset[str] | None = None,
     subagent_specs: Mapping[str, Mapping[str, object]] | None = None,
+    allowed_skills: frozenset[str] | None = None,
 ) -> dict[str, _RuntimeTool]:
     """Builtin + enabled MCP tools for this turn.
 
@@ -70,6 +72,13 @@ def _runtime_tools(
 
     out: dict[str, _RuntimeTool] = {}
     for key, spec in GATEWAY_SPECS.items():
+        if key == SKILL_READ_TOOL:
+            # Progressive disclosure: expose skill.read whenever the turn has
+            # an allowlisted skill index, even for snapshots published before
+            # the tool existed. The global kill switch still applies.
+            if allowed_skills and _global_tool_enabled(conn, key):
+                out[key] = _RuntimeTool(key, spec, POLICY_SPECS[key])
+            continue
         if workspace is None and key != "web.search":
             continue
         if allowed_tools is not None:

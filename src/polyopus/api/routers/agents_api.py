@@ -140,7 +140,9 @@ def _decorate_storage_many(
     except AppError:
         default_row = None
     backend_rows = conn.execute(
-        "SELECT * FROM storage_backends WHERE tenant_id = ?",
+        "SELECT backend_id, tenant_id, name, kind, config_json, status,"
+        " is_default, created_at, updated_at FROM storage_backends"
+        " WHERE tenant_id = ?",
         (user.tenant_id,),
     ).fetchall()
     by_id = {str(row["backend_id"]): row for row in backend_rows}

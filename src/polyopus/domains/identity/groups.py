@@ -100,8 +100,9 @@ def list_groups(
     conn: sqlite3.Connection, tenant_id: str,
 ) -> list[dict[str, Any]]:
     rows = conn.execute(
-        "SELECT * FROM groups WHERE tenant_id = ?"
-        " ORDER BY updated_at DESC, id DESC",
+        "SELECT group_id, name, description, created_at, updated_at"
+        " FROM groups WHERE tenant_id = ?"
+        " ORDER BY updated_at DESC, id DESC LIMIT 500",
         (tenant_id,),
     ).fetchall()
     return [_view(conn, row) for row in rows]

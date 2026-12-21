@@ -4,9 +4,12 @@ import { useEffect, useState } from "react";
 import { Button, ErrorState, Loading, Switch } from "@/components/ui";
 import type { MemorySettings } from "@/lib/api/wire";
 import {
+  useExtractionJobs,
   useMemoryExport,
   useMemoryPause,
   useMemorySettings,
+  useMemorySummary,
+  useRetryExtractionJob,
   useSetMemoryPause,
   useSetMemorySettings,
 } from "@/features/memory/api";
@@ -36,6 +39,9 @@ export function MemorySettingsTab({
   const setPause = useSetMemoryPause();
   const exportMemory = useMemoryExport();
   const modelsQuery = useModels();
+  const summaryQuery = useMemorySummary(agentId);
+  const extractionJobsQuery = useExtractionJobs();
+  const retryExtraction = useRetryExtractionJob();
   const [draft, setDraft] = useState<MemorySettings>(DEFAULTS);
 
   useEffect(() => {
@@ -55,6 +61,11 @@ export function MemorySettingsTab({
   const paused = pauseQuery.data?.paused ?? false;
   const extractorModels = (modelsQuery.data?.items ?? []).filter(
     (model) => model.configured,
+  );
+  const retrieval = summaryQuery.data?.retrieval;
+  const extractionStats = extractionJobsQuery.data?.stats;
+  const failedJobs = (extractionJobsQuery.data?.items ?? []).filter(
+    (job) => job.status === "failed",
   );
 
   function save() {
@@ -88,6 +99,29 @@ export function MemorySettingsTab({
           <p>控制当前专家是否使用记忆，以及对话内容何时被整理成长记忆。</p>
         </div>
       </header>
+
+      <div className={styles.infoBanner} data-testid="memory-retrieval-note">
+        <b>
+          召回方式：{retrieval?.label ?? "关键词召回"}
+        </b>
+        <span>
+          {retrieval
+            ? `${retrieval.description}；${retrieval.scoring}`
+            : "字符/二元组重合 + 类型提示 + 置信度加权；配置语义 embedding 后自动升级为混合召回。"}
+        </span>
+        {retrieval?.embedding?.model ? (
+          <span data-testid="memory-retrieval-embedding">
+            语义 embedding：{retrieval.embedding.provider ?? retrieval.embedding.serviceId}
+            {" / "}{retrieval.embedding.model}
+            {" ("}{retrieval.embedding.strategy ?? "remote"}{")"}
+          </span>
+        ) : null}
+        {retrieval?.fallbackReason ? (
+          <span data-testid="memory-retrieval-fallback">
+            当前降级原因：{retrieval.fallbackReason}
+          </span>
+        ) : null}
+      </div>
 
       <section className={styles.settingsList}>
         <div className={styles.settingsRow}>
@@ -197,7 +231,7 @@ export function MemorySettingsTab({
             </div>
             <div className={styles.infoBanner}>
               空闲时间只决定何时开始提炼；请求超时或临时服务错误会按设置重试，
-              模型不可用时自动回退规则提取，不会阻塞对话。
+              模型不可用时自动回退规则提取，不会阻塞对话；失败原因会记录到审计日志（memory.extract_fallback）。
             </div>
           </div>
         </div>
@@ -228,6 +262,78 @@ export function MemorySettingsTab({
                 </option>
               ))}
             </select>
+          </div>
+        </div>
+
+        <div className={styles.rowDivider} />
+
+        <div className={styles.settingsRow}>
+          <span className={styles.rowIcon}>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d={icons.inbox} />
+            </svg>
+          </span>
+          <div className={styles.rowBody} data-testid="memory-extraction-jobs">
+            <h3>提取失败队列</h3>
+            <p>
+              模型抽取失败时保留原始素材与错误原因，可修正模型配置后幂等重试；
+              同一批素材重复失败只更新同一条任务。
+            </p>
+            <span className={styles.cardHint} data-testid="memory-extraction-stats">
+              失败 {extractionStats?.failed ?? 0} · 运行中 {extractionStats?.running ?? 0}
+              {" "}· 已完成 {extractionStats?.done ?? 0}
+            </span>
+            {extractionJobsQuery.isLoading ? (
+              <Loading label="读取提取失败队列…" />
+            ) : extractionJobsQuery.isError ? (
+              <ErrorState
+                message="提取失败队列加载失败"
+                onRetry={() => void extractionJobsQuery.refetch()}
+              />
+            ) : failedJobs.length === 0 ? (
+              <span className={styles.cardHint} data-testid="memory-extraction-empty">
+                暂无失败任务
+              </span>
+            ) : (
+              <div className={styles.extractionList}>
+                {failedJobs.map((job) => (
+                  <div
+                    key={job.jobId}
+                    className={styles.extractionJob}
+                    data-testid="memory-extraction-job"
+                  >
+                    <div className={styles.extractionBody}>
+                      <b>{job.error || job.errorCode || "未知错误"}</b>
+                      <span>
+                        模型 {job.model || "规则提取"} · 线程 {job.threadId || "—"}
+                        {" "}· 原始事件 {job.rawEventIds.length} · 已尝试 {job.attempts} 次
+                      </span>
+                      {job.errorCode ? (
+                        <small>错误码：{job.errorCode}</small>
+                      ) : null}
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      data-testid="memory-extraction-retry"
+                      loading={retryExtraction.isPending}
+                      onClick={() => retryExtraction.mutate(job.jobId, {
+                        onSuccess: (result) => onNotice(
+                          result.status === "done"
+                            ? "已重试记忆提取"
+                            : "重试后仍未提取成功",
+                        ),
+                        onError: (err) => onError(
+                          err instanceof Error ? err.message : "重试失败",
+                        ),
+                      })}
+                    >
+                      重试
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
 

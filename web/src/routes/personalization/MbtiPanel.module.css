@@ -35,26 +35,6 @@
   flex-wrap: wrap;
 }
 
-.quizButton {
-  background: var(--primary) !important;
-  border-color: var(--primary) !important;
-  color: #fff !important;
-}
-
-.quizButton:hover:not(:disabled) {
-  background: var(--primary-hover) !important;
-  border-color: var(--primary-hover) !important;
-}
-
-.notice {
-  margin: 0;
-  padding: 8px 12px;
-  border-radius: 8px;
-  background: color-mix(in srgb, #059669 10%, var(--surface));
-  color: #059669;
-  font-size: 12.5px;
-}
-
 .lead {
   margin: 0 0 2px;
   color: var(--muted);
@@ -203,89 +183,19 @@
   overflow: hidden;
 }
 
-.axes {
+.traits {
   display: flex;
-  flex-direction: column;
+  flex-wrap: wrap;
   gap: 5px;
   margin-top: auto;
 }
 
-.axis {
-  display: grid;
-  grid-template-columns: 56px minmax(40px, 1fr) 76px;
-  align-items: center;
-  gap: 6px;
-}
-
-.axisLabel {
-  color: var(--muted);
-  font-size: 10.5px;
-  line-height: 1.4;
-  white-space: nowrap;
-}
-
-.axisRight {
-  text-align: right;
-}
-
-.axisStrong {
-  color: var(--text);
-  font-weight: 600;
-}
-
-.track {
-  position: relative;
-  height: 5px;
+.trait {
+  padding: 2px 7px;
   border-radius: 999px;
-  background: var(--surface-3, var(--surface-2));
-}
-
-.track i {
-  position: absolute;
-  top: 50%;
-  width: 9px;
-  height: 9px;
-  margin-left: -4.5px;
-  transform: translateY(-50%);
-  border: 1.5px solid var(--surface);
-  border-radius: 50%;
-  background: var(--type-color);
-  box-sizing: content-box;
-}
-
-.quiz {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.quizProgress {
-  color: var(--muted);
-  font-size: 11.5px;
-}
-
-.quizQuestion {
-  margin: 0 0 4px;
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 1.5;
-}
-
-.quizOption {
-  width: 100%;
-  padding: 11px 13px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--surface);
+  background: color-mix(in srgb, var(--type-color) 9%, var(--surface));
   color: var(--text);
-  font: inherit;
-  font-size: 13px;
+  font-size: 10.5px;
   line-height: 1.5;
-  text-align: left;
-  cursor: pointer;
-}
-
-.quizOption:hover {
-  border-color: var(--primary);
-  background: color-mix(in srgb, var(--primary) 5%, var(--surface));
+  white-space: nowrap;
 }

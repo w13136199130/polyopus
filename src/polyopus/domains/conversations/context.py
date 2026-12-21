@@ -23,6 +23,7 @@ import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
 
+from polyopus.domains.agents import persona as mbti_persona
 from polyopus.domains.agents import workspace as agent_workspace
 from polyopus.domains.skills import service as skill_service
 from polyopus.kernel.models.gateway import ChatMessage
@@ -44,26 +45,20 @@ class AgentContext:
     name: str | None = None
     # Materialised skill ids from the pinned/draft files (CAP-03 shadow).
     skills: tuple[str, ...] = ()
+    # D-06 transition switch: "index" (default) or legacy "full".
+    skill_prompt_mode: str = "index"
 
 
 PROMPT_FILES = ("SOUL.md", "IDENTITY.md", "AGENTS.md", "TOOLS.md")
 MAX_FILE_PROMPT_CHARS = 32_000
 
 MBTI_LABELS = {
-    "INTJ": "建筑师", "INTP": "逻辑学家", "ENTJ": "指挥官", "ENTP": "辩论家",
-    "INFJ": "提倡者", "INFP": "调停者", "ENFJ": "主人公", "ENFP": "竞选者",
-    "ISTJ": "物流师", "ISFJ": "守卫者", "ESTJ": "总经理", "ESFJ": "执政官",
-    "ISTP": "鉴赏家", "ISFP": "探险家", "ESTP": "企业家", "ESFP": "表演者",
+    code: profile.name for code, profile in mbti_persona.PROFILES.items()
 }
 
 
 def _mbti_block(value: str, *, subject: str) -> str:
-    if value not in MBTI_LABELS:
-        return ""
-    return (
-        f"## Personality\n\n{subject} MBTI {value}（{MBTI_LABELS[value]}）。"
-        "在不改变事实、安全和任务目标的前提下，采用该类型的沟通偏好组织表达。"
-    )
+    return mbti_persona.render_mbti_prompt(value, subject=subject)
 
 
 def _personality_block(
@@ -95,12 +90,15 @@ def _personality_block(
 def _compose_prompt(
     base: str, files: dict[str, str],
     allowed_skills: set[str] | None = None,
+    disabled_skills: set[str] | None = None,
+    prompt_mode: str = "index",
 ) -> str:
-    """Legacy systemPrompt, expert config files, then enabled skills.
+    """Legacy systemPrompt, expert config files, then skills.
 
-    USER.md / MEMORY.md stay user-scoped and are handled by the memory
-    pipeline; skills live under config/skills/<slug>/ and are injected only
-    when their manifest does not disable them."""
+    Default (``index``) keeps progressive disclosure: only name, description
+    and when_to_use enter the stable prompt; full bodies are fetched on demand
+    via ``skill.read(slug)``. ``full`` is the D-06 compatibility switch that
+    restores complete SKILL.md bodies for one rollout."""
     parts = [base.strip()] if base.strip() else []
     for name in PROMPT_FILES:
         content = str(files.get(name) or "").strip()
@@ -112,9 +110,12 @@ def _compose_prompt(
         for key in files
         if key.startswith("skills/") and key.count("/") >= 1
     }
-    skills: list[tuple[str, str]] = []
+    index_lines: list[str] = []
+    full_sections: list[str] = []
     for slug in sorted(slugs):
         if allowed_skills is not None and slug not in allowed_skills:
+            continue
+        if disabled_skills is not None and slug in disabled_skills:
             continue
         manifest: dict[str, object] = {}
         raw = files.get(f"skills/{slug}/manifest.json")
@@ -127,14 +128,40 @@ def _compose_prompt(
                 manifest = {}
         if manifest.get("enabled") is False:
             continue
-        body = str(files.get(f"skills/{slug}/SKILL.md") or "").strip()
-        if not body:
+        body = str(files.get(f"skills/{slug}/SKILL.md") or "")
+        if not body.strip() and not manifest:
             continue
-        skills.append((str(manifest.get("name") or slug), body))
-    if skills:
-        parts.append("## Skills")
-        for name, body in skills:
-            parts.append(f"### {name}\n\n{body}")
+        name = str(manifest.get("name") or slug).strip() or slug
+        description = " ".join(str(manifest.get("description") or "").split())
+        when = " ".join(str(manifest.get("when_to_use") or "").split())
+        if not when:
+            when = skill_service.extract_when_to_use({}, body)
+        if prompt_mode == "full":
+            section = f"### {name}（slug: {slug}）"
+            if description:
+                section += f"\n\n{description[:300]}"
+            if when:
+                section += f"\n\n什么时候用：{when[:300]}"
+            content = body.strip()
+            if content:
+                section += f"\n\n{content}"
+            full_sections.append(section)
+            continue
+        line = f"- {name}（slug: {slug}）"
+        if description:
+            line += f"：{description[:300]}"
+        if when:
+            line += f"｜什么时候用：{when[:300]}"
+        index_lines.append(line)
+    if full_sections:
+        parts.append("## Skills\n\n" + "\n\n".join(full_sections))
+    elif index_lines:
+        parts.append(
+            "## Skills\n\n"
+            "技能正文未加载；需要时调用 `skill.read` 工具，参数 `slug` 从下列"
+            "索引选择。索引包含 name / description / when_to_use：\n\n"
+            + "\n".join(index_lines)
+        )
     return "\n\n".join(parts)[:MAX_FILE_PROMPT_CHARS]
 
 
@@ -155,10 +182,64 @@ def _draft_files(
     return {str(row["name"]): str(row["content"]) for row in rows}
 
 
+def thread_skill_files(
+    conn: sqlite3.Connection, *, tenant_id: str, thread_id: str,
+    workspace_root: Path | None = None,
+) -> dict[str, str]:
+    """The same pinned file snapshot `agent_context` builds (for skill.read)."""
+    row = conn.execute(
+        "SELECT agent_id, agent_version_id FROM threads"
+        " WHERE tenant_id = ? AND thread_id = ?",
+        (tenant_id, thread_id),
+    ).fetchone()
+    if row is None or not row["agent_id"]:
+        return {}
+    agent_id = str(row["agent_id"])
+    version = conn.execute(
+        """
+        SELECT files_json, version FROM agent_versions
+        WHERE tenant_id = ? AND agent_id = ?
+          AND (? IS NULL OR CAST(id AS TEXT) = ?)
+        ORDER BY is_current DESC, version DESC LIMIT 1
+        """,
+        (tenant_id, agent_id, row["agent_version_id"], row["agent_version_id"]),
+    ).fetchone()
+    files: dict[str, str] = {}
+    version_no = 0
+    if version is not None:
+        version_no = int(version["version"] or 0)
+        if version["files_json"]:
+            try:
+                parsed_files = json.loads(str(version["files_json"]))
+            except ValueError:
+                parsed_files = {}
+            if isinstance(parsed_files, dict):
+                files = {str(key): str(value) for key, value in parsed_files.items()}
+    if version_no == 0:
+        files = _draft_files(
+            conn, tenant_id=tenant_id, agent_id=agent_id,
+            workspace_root=workspace_root,
+        )
+        if workspace_root is not None:
+            files.update(skill_service.binding_files(
+                conn, tenant_id=tenant_id, agent_id=agent_id,
+                workspace_root=workspace_root,
+            ))
+    elif workspace_root is not None:
+        on_disk = agent_workspace.read_version_files(
+            workspace_root, tenant_id=tenant_id, agent_id=agent_id,
+            version=version_no,
+        )
+        if on_disk:
+            files = on_disk
+    return files
+
+
 def agent_context(
     conn: sqlite3.Connection, *, tenant_id: str, thread_id: str,
     workspace_root: Path | None = None,
     allowed_skills: set[str] | None = None,
+    prompt_mode: str | None = None,
 ) -> AgentContext:
     """The expert config pinned at thread creation (never the live draft)."""
     row = conn.execute(
@@ -223,7 +304,18 @@ def agent_context(
             files = on_disk
 
     base_prompt = str(config.get("systemPrompt") or "")
-    prompt = _compose_prompt(base_prompt, files, allowed_skills)
+    disabled = (
+        skill_service.disabled_skills(workspace_root, tenant_id)
+        if workspace_root is not None else set()
+    )
+    mode = (prompt_mode or "").strip().lower()
+    if mode not in ("index", "full"):
+        from polyopus.config import load_settings
+
+        mode = load_settings().skill_prompt_mode
+    prompt = _compose_prompt(
+        base_prompt, files, allowed_skills, disabled, mode,
+    )
     personality = _personality_block(
         conn, tenant_id=tenant_id, owner_id=str(row["owner_id"] or "") or None,
         agent_mbti=str(config.get("mbti") or ""),
@@ -235,12 +327,14 @@ def agent_context(
         for key in files
         if (parts := key.split("/")) and len(parts) >= 3 and parts[0] == "skills"
         and (allowed_skills is None or parts[1] in allowed_skills)
+        and parts[1] not in disabled
     }))
     return AgentContext(
         system_prompt=prompt,
         model=str(config.get("model") or "").strip() or None,
         name=str(row["name"]) if row["name"] else None,
         skills=skills,
+        skill_prompt_mode=mode,
     )
 
 

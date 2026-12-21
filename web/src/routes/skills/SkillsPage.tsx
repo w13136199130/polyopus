@@ -23,6 +23,8 @@ import { useDebouncedValue } from "@/lib/useDebouncedValue";
 import type { Skill, SkillMarketEntry, SkillPack } from "@/lib/api/wire";
 import { skillPackExportUrl } from "@/lib/api/endpoints";
 import { SkillIcon } from "@/features/skills/SkillIcon";
+import { MarketSkillCard } from "@/features/skills/MarketSkillCard";
+import { SkillDetailMeta } from "@/features/skills/SkillDetailMeta";
 import {
   skillDisplayDescription, skillDisplayName,
 } from "@/features/skills/display";
@@ -50,6 +52,8 @@ interface SkillForm {
   description: string;
   emoji: string;
   content: string;
+  version: string;
+  dependencies: string;
   displayNameZh: string;
   displayDescriptionZh: string;
   displayNameEn: string;
@@ -59,10 +63,18 @@ interface SkillForm {
 
 const EMPTY_SKILL: SkillForm = {
   name: "", description: "", emoji: "", content: "",
+  version: "", dependencies: "",
   displayNameZh: "", displayDescriptionZh: "",
   displayNameEn: "", displayDescriptionEn: "",
   metadata: [],
 };
+
+function dependencyTokens(value: string): string[] {
+  return value
+    .split(/[,，;；\n]+/)
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
 
 const SKILL_EMOJIS = [
   "🧠", "🔧", "📊", "📝", "🔍", "🚀", "🛡️", "🌐", "⚙️", "📦", "💡", "🤖",
@@ -242,6 +254,8 @@ export function SkillsPage() {
       description: skill.description,
       emoji: skill.emoji,
       content: skill.content ?? "",
+      version: skill.version ?? "",
+      dependencies: (skill.dependencies ?? []).join("\n"),
       displayNameZh: skill.display?.zh?.name ?? "",
       displayDescriptionZh: skill.display?.zh?.description ?? "",
       displayNameEn: skill.display?.en?.name ?? "",
@@ -273,6 +287,8 @@ export function SkillsPage() {
         .map((row) => [row.key.trim(), row.value.trim()] as const)
         .filter(([key]) => key),
     );
+    const version = form.version.trim() || undefined;
+    const dependencies = dependencyTokens(form.dependencies);
     if (editingSkill) {
       updateSkill.mutate({
         skillId: editingSkill.skillId,
@@ -280,6 +296,8 @@ export function SkillsPage() {
         description: form.description,
         emoji: form.emoji,
         content: form.content,
+        version: version ?? "",
+        dependencies,
         display: displayBody,
         metadata,
       }, { onSuccess: () => setFormOpen(false) });
@@ -289,6 +307,8 @@ export function SkillsPage() {
         description: form.description,
         emoji: form.emoji,
         content: form.content,
+        version,
+        dependencies,
         display: displayBody,
         metadata,
       }, { onSuccess: () => setFormOpen(false) });
@@ -974,6 +994,38 @@ export function SkillsPage() {
           </section>
 
           <section className={styles.formSection}>
+            <div className={styles.sectionHead}>
+              <b>版本与依赖</b>
+              <span>
+                依赖支持技能（skill:sk_xxx 或裸技能 ID）与工具（tool:web.search）；
+                依赖缺失或被禁用时不可启用或装配。
+              </span>
+            </div>
+            <label className={styles.field}>
+              版本
+              <input
+                data-testid="skill-version"
+                value={form.version}
+                placeholder="1.0.0"
+                onChange={(event) => setForm({ ...form, version: event.target.value })}
+              />
+            </label>
+            <label className={styles.field}>
+              依赖
+              <textarea
+                data-testid="skill-dependencies"
+                rows={3}
+                className={styles.mono}
+                value={form.dependencies}
+                placeholder="skill:sk_xxx\ntool:web.search"
+                onChange={(event) => setForm({
+                  ...form, dependencies: event.target.value,
+                })}
+              />
+            </label>
+          </section>
+
+          <section className={styles.formSection}>
             <div className={styles.sectionHeadRow}>
               <b>Metadata</b>
               <Button
@@ -1075,6 +1127,7 @@ export function SkillsPage() {
               <span>来源：{viewingDetail.packName}</span>
               <StatusTag tone="neutral">可在专家页装配</StatusTag>
             </div>
+            <SkillDetailMeta skill={viewingDetail} />
             <div className={styles.viewHead}>
               <b>技能实现内容</b>
               <span className={styles.spacer} />
@@ -1170,41 +1223,16 @@ export function SkillsPage() {
           ) : (
             <div className={styles.marketGrid} data-testid="market-grid">
               {marketEntries.map((entry) => (
-                <article
+                <MarketSkillCard
                   key={entry.entryId}
-                  className={styles.marketCard}
-                  data-testid="market-card"
-                >
-                  <div className={styles.marketHead}>
-                    <SkillIcon name={entry.name} emoji={entry.emoji} size={38} />
-                    <div className={styles.marketTitle}>
-                      <b>{entry.name}</b>
-                      <small>{entry.author} · v{entry.version}</small>
-                    </div>
-                    <StatusTag tone={entry.source === "hub" ? "blue" : "neutral"}>
-                      {entry.source === "hub" ? "SkillHub" : "本地"}
-                    </StatusTag>
-                    <StatusTag tone="neutral">{entry.skillCount} 个技能</StatusTag>
-                  </div>
-                  <p>{entry.description || "暂无描述"}</p>
-                  {entry.skills.length ? (
-                    <div className={styles.marketSkills}>
-                      包含：{entry.skills.join("、")}
-                    </div>
-                  ) : null}
-                  <div className={styles.marketFoot}>
-                    <span>安装后可在已安装技能中启停/卸载</span>
-                    <Button
-                      size="sm"
-                      data-testid="market-install"
-                      loading={installingId === entry.entryId}
-                      disabled={!canWrite}
-                      onClick={() => void installEntry(entry)}
-                    >
-                      安装
-                    </Button>
-                  </div>
-                </article>
+                  entry={entry}
+                  testId="market-card"
+                  installTestId="market-install"
+                  installing={installingId === entry.entryId}
+                  disabled={!canWrite}
+                  compact
+                  onInstall={() => void installEntry(entry)}
+                />
               ))}
             </div>
           )}

@@ -15,7 +15,7 @@ export function SourcesPage() {
         ? <Link to="/channels" className={styles.linkBtn}>返回通道</Link>
         : undefined}
     >
-      <SourcesTab mode="sources" />
+      <SourcesTab />
     </PageShell>
   );
 }

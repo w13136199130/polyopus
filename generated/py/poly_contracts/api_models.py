@@ -670,6 +670,39 @@ class SkillDisplay(BaseModel):
     zh: SkillDisplayLocale | None = None
     en: SkillDisplayLocale | None = None
 
+class SkillDependencyIssue(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    dependency: str
+    kind: Literal["skill", "tool", "unknown"]
+    target: str
+    reason: Literal["not_found", "disabled", "not_bound", "not_enabled", "cycle", "invalid", "unsupported"]
+
+class SkillDependencyStatus(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    ok: bool
+    missingDependencies: list[str]
+    issues: list[SkillDependencyIssue]
+
+class SkillUsageEntry(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    usageId: int
+    skillId: str
+    skillName: str
+    contentHash: str
+    threadId: str
+    turnId: str
+    runId: str
+    agentId: str
+    reason: str
+    createdAt: datetime
+
+class SkillUsageList(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    skillId: str
+    total: int
+    lastUsedAt: datetime | None = None
+    items: list[SkillUsageEntry]
+
 class Skill(BaseModel):
     model_config = ConfigDict(extra="forbid")
     skillId: str
@@ -680,6 +713,11 @@ class Skill(BaseModel):
     emoji: str
     display: SkillDisplay | None = None
     metadata: dict[str, Any] | None = None
+    version: str | None = None
+    dependencies: list[str] | None = None
+    allowedTools: list[str] | None = None
+    whenToUse: str | None = None
+    dependencyStatus: SkillDependencyStatus | None = None
     updatedAt: datetime
     path: str
     builtin: bool | None = None
@@ -699,6 +737,9 @@ class SkillCreate(BaseModel):
     content: str
     display: SkillDisplay | None = None
     metadata: dict[str, Any] | None = None
+    version: str | None = None
+    dependencies: list[str] | None = None
+    allowedTools: list[str] | None = None
 
 class SkillPatch(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -708,6 +749,9 @@ class SkillPatch(BaseModel):
     content: str | None = None
     display: SkillDisplay | None = None
     metadata: dict[str, Any] | None = None
+    version: str | None = None
+    dependencies: list[str] | None = None
+    allowedTools: list[str] | None = None
 
 class SkillPolishRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -1080,15 +1124,60 @@ class MemoryPatch(BaseModel):
     status: Literal["active", "retired", "pending_review"] | None = None
     reason: str | None = None
 
+class MemoryRetrieval(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    mode: Literal["keyword", "hybrid"]
+    label: str
+    semantic: bool
+    vector: bool
+    bm25: bool
+    hybrid: bool
+    description: str
+    scoring: str
+    weights: dict[str, Any] | None = None
+    embedding: dict[str, Any] | None = None
+    fallbackReason: str | None = None
+
 class MemoryHit(BaseModel):
     model_config = ConfigDict(extra="forbid")
     atom: MemoryAtom
     score: float
+    retrievalMode: Literal["keyword", "hybrid"] | None = None
+    explanation: dict[str, Any] | None = None
+    source: Literal["explicit_user", "assistant_inferred", "import", "migration"] | None = None
+    evidence: dict[str, Any] | None = None
 
 class MemorySearchResult(BaseModel):
     model_config = ConfigDict(extra="forbid")
     query: str
     items: list[MemoryHit]
+    retrieval: MemoryRetrieval | None = None
+
+class MemoryExtractionJob(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    jobId: str
+    ownerId: str
+    threadId: str
+    model: str
+    status: Literal["failed", "running", "done"]
+    attempts: int
+    errorCode: str | None = None
+    error: str | None = None
+    rawEventIds: list[str]
+    createdAt: datetime
+    updatedAt: datetime
+
+class MemoryExtractionJobStats(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    failed: int
+    running: int
+    done: int
+    total: int
+
+class MemoryExtractionJobList(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    items: list[MemoryExtractionJob]
+    stats: MemoryExtractionJobStats
 
 class MemoryExport(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -1108,12 +1197,16 @@ class MemoryPauseState(BaseModel):
 
 class MemoryMetrics(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    writeAccuracy: float | None = None
-    recallAt8: float | None = None
-    contradictionRate: float | None = None
-    staleRate: float | None = None
-    poisonedRate: float | None = None
-    evaluatedAt: datetime
+    total: int
+    active: int
+    conflictCount: int
+    conflictRate: float
+    staleCount: int
+    staleRate: float
+    pollutionCount: int
+    pollutionRate: float
+    retrieval: MemoryRetrieval
+    probe: dict[str, Any] | None = None
 
 class ContextSegment(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -2215,3 +2308,6 @@ class SecretInfo(BaseModel):
     version: int
     rotatedAt: datetime | None = None
     previousVersionKept: bool
+
+class JsonValue(BaseModel):
+    model_config = ConfigDict(extra="allow")

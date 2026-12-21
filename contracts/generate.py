@@ -382,6 +382,12 @@ def pydantic_api() -> str:
     out = [PY_HEADER.format(source="api.py")]
     out.append("\n# ---- models ---------------------------------------------------------\n")
     for m in topo_models(api_spec.MODELS):
+        if m.name == "JsonValue":
+            out.append(
+                "\nclass JsonValue(BaseModel):\n"
+                "    model_config = ConfigDict(extra=\"allow\")\n"
+            )
+            continue
         body = py_fields(m.fields)
         desc = f"    \"\"\"{m.desc}\"\"\"\n" if m.desc else ""
         out.append(f"\nclass {m.name}(BaseModel):\n{desc}    model_config = ConfigDict(extra=\"forbid\")\n{body}\n")
@@ -465,6 +471,9 @@ def ts_events() -> str:
 def ts_api() -> str:
     out = [TS_HEADER.format(source="api.py")]
     for m in topo_models(api_spec.MODELS):
+        if m.name == "JsonValue":
+            out.append("export type JsonValue = Record<string, unknown>;\n\n")
+            continue
         out.append(ts_interface(m.name, m.fields) + "\n\n")
     return "".join(out)
 
@@ -476,7 +485,10 @@ def ts_api() -> str:
 def openapi_doc() -> dict[str, Any]:
     schemas: dict[str, Any] = {}
     for m in api_spec.MODELS:
-        s = fields_schema(m.fields, ref_prefix="#/components/schemas")
+        if m.name == "JsonValue":
+            s: dict[str, Any] = {"type": "object", "additionalProperties": True}
+        else:
+            s = fields_schema(m.fields, ref_prefix="#/components/schemas")
         if m.desc:
             s["description"] = m.desc
         schemas[m.name] = s

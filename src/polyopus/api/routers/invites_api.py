@@ -18,6 +18,11 @@ from polyopus.config import is_dev_env
 from polyopus.domains.identity import admin, rbac
 from polyopus.domains.identity.service import User, create_session
 from polyopus.platform.security import tokens
+from polyopus.platform.security.csrf import (
+    CSRF_COOKIE,
+    CSRF_MAX_AGE,
+    new_csrf_token,
+)
 
 router = APIRouter(prefix="/invites", tags=["invites"])
 
@@ -119,6 +124,10 @@ def accept_invite(
     response.set_cookie(
         REFRESH_COOKIE, refresh, httponly=True, samesite="lax",
         max_age=30 * 86400, path="/api/v1/auth", secure=secure,
+    )
+    response.set_cookie(
+        CSRF_COOKIE, new_csrf_token(), httponly=False, samesite="lax",
+        max_age=CSRF_MAX_AGE, path="/", secure=secure,
     )
     return {
         "accessToken": access,

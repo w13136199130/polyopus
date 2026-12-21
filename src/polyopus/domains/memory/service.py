@@ -12,12 +12,15 @@ from __future__ import annotations
 
 import difflib
 import json
+import math
 import re
 import secrets
 import sqlite3
 import time
 from dataclasses import dataclass
 from typing import Any
+
+from polyopus.platform.errors import AppError
 
 RAW_MIN_CHARS = 12
 DEDUPE_RATIO = 0.92
@@ -26,6 +29,7 @@ RECALL_BUDGET_CHARS = 1500
 RECALL_TOP_N = 8
 
 DEFAULT_AGENT = "agent:default"
+TENANT = "default"
 
 SENSITIVE_PATTERNS = (
     (re.compile(r"(sk-[A-Za-z0-9]{16,}|Bearer\s+[A-Za-z0-9._-]{16,})"), "api_key"),
@@ -426,11 +430,104 @@ def _find_conflict(
     return None
 
 
-# ---- read path (keyword scoring; vectors arrive with the KB batch) -----------
+# ---- read path: explainable hybrid recall (D-05) -----------------------------
+
+RETRIEVAL_MODE = "keyword"
+LEXICAL_WEIGHT = 0.45
+VECTOR_WEIGHT = 0.35
+RECENCY_WEIGHT = 0.10
+CONFIDENCE_WEIGHT = 0.10
+FALLBACK_LEXICAL_WEIGHT = 0.70
+FALLBACK_RECENCY_WEIGHT = 0.15
+FALLBACK_CONFIDENCE_WEIGHT = 0.15
+VECTOR_MIN_SIMILARITY = 0.15
+RECENCY_DECAY_DAYS = 30.0
 
 
-# queries that name a concept map to the atom kinds that hold it (CJK lexical
-# baseline until the embedding batch lands)
+def retrieval_info() -> dict[str, Any]:
+    """Keyword fallback description (kept for callers without embeddings)."""
+    return {
+        "mode": RETRIEVAL_MODE,
+        "label": "关键词召回",
+        "semantic": False,
+        "vector": False,
+        "bm25": False,
+        "hybrid": False,
+        "description": (
+            "关键词召回：字符/二元组重合度 + 记忆类型提示 + 置信度加权，"
+            "不是语义向量检索（BM25/向量混合尚未接入）"
+        ),
+        "scoring": (
+            "相关性 = max(字符重合度, 二元组重合度)；命中类型提示 +0.3；"
+            "仅类型命中保底 0.1；最终分 = 相关性 + 置信度×0.2"
+        ),
+    }
+
+
+def _hybrid_info(service: Any) -> dict[str, Any]:
+    from polyopus.domains.models import runtime
+
+    return {
+        "mode": "hybrid",
+        "label": "混合召回",
+        "semantic": True,
+        "vector": True,
+        "bm25": True,
+        "hybrid": True,
+        "description": "混合召回：BM25 词面相关 + 语义向量 + 时间新鲜度 + 置信度加权",
+        "scoring": (
+            "score = 0.45*lexical（字符/二元组 0.6 + BM25 0.4 + 类型提示）"
+            " + 0.35*cosine + 0.10*recency(30 天衰减) + 0.10*confidence；"
+            "向量不可用时降级为关键词 + 新鲜度 + 置信度（0.70/0.15/0.15）"
+        ),
+        "weights": {
+            "lexical": LEXICAL_WEIGHT,
+            "vector": VECTOR_WEIGHT,
+            "recency": RECENCY_WEIGHT,
+            "confidence": CONFIDENCE_WEIGHT,
+        },
+        "embedding": {
+            "provider": service.name,
+            "serviceId": service.service_id,
+            "model": service.model,
+            "strategy": runtime.embedding_strategy(service),
+            "semantic": runtime.embedding_semantic(service),
+        },
+    }
+
+
+def _memory_retrieval_state(
+    conn: sqlite3.Connection, tenant_id: str,
+) -> tuple[Any | None, str, dict[str, Any]]:
+    from polyopus.domains.models import runtime
+
+    state = runtime.embedding_feature_state(conn, tenant_id)
+    service = state["service"]
+    if service is None:
+        info = retrieval_info()
+        info["fallbackReason"] = state.get("reason") or "embedding_not_configured"
+        return None, "keyword", info
+    if not runtime.embedding_semantic(service):
+        info = retrieval_info()
+        info["fallbackReason"] = "non_semantic_embedding"
+        return service, "keyword", info
+    checks = runtime.embedding_prerequisites(service)
+    if not all(bool(check.get("ok")) for check in checks):
+        info = retrieval_info()
+        info["fallbackReason"] = "prerequisites_failed"
+        return service, "keyword", info
+    return service, "hybrid", _hybrid_info(service)
+
+
+def retrieval_capabilities(
+    conn: sqlite3.Connection, *, tenant_id: str = TENANT,
+) -> dict[str, Any]:
+    """Return the actual memory retrieval mode/weights for this tenant."""
+    _service, _mode, info = _memory_retrieval_state(conn, tenant_id)
+    return info
+
+
+# queries that name a concept map to the atom kinds that hold it
 KIND_QUERY_HINTS = (
     (re.compile(r"(偏好|喜欢|风格|以后|尽量|习惯)"), "preference"),
     (re.compile(r"(位置|在哪|部署|技术栈|框架|约定|窗口|节奏)"), "fact"),
@@ -442,18 +539,314 @@ def _bigrams(text: str) -> set[str]:
     return {normalized[i : i + 2] for i in range(len(normalized) - 1)}
 
 
-def recall(
-    conn: sqlite3.Connection, tenant_id: str, agent_id: str, query: str,
-    *, owner_id: str | None = None, top_n: int = RECALL_TOP_N,
-) -> list[dict[str, str]]:
-    """Budgeted top-N active atoms; CJK bigram overlap + kind hints + recency."""
+def keyword_score(
+    query: str, text: str, *, confidence: float = 1.0,
+) -> float:
+    """Lexical overlap score (0 when no overlap); includes confidence bonus."""
+    query_chars = set(_normalize(query))
+    if not query_chars:
+        return 0.0
     query_bigrams = _bigrams(query)
+    chars = set(_normalize(text))
+    char_overlap = len(query_chars & chars) / len(query_chars)
+    bigram_overlap = (
+        len(query_bigrams & _bigrams(text)) / len(query_bigrams)
+        if query_bigrams else 0.0
+    )
+    relevance = max(char_overlap, bigram_overlap)
+    if relevance <= 0:
+        return 0.0
+    return round(relevance + float(confidence) * 0.2, 4)
+
+
+def _memory_tokens(text: str) -> list[str]:
+    tokens: list[str] = []
+    for run in re.findall(r"[一-鿿]+|[A-Za-z0-9_.\-/]+", text):
+        if re.match(r"[一-鿿]", run):
+            if len(run) == 1:
+                tokens.append(run)
+            tokens.extend(run[i : i + 2] for i in range(len(run) - 1))
+        else:
+            tokens.append(run.lower())
+    return tokens
+
+
+def _bm25_scores(
+    query: str, rows: list[sqlite3.Row],
+) -> dict[str, float]:
+    docs: list[tuple[str, list[str]]] = [
+        (str(row["atom_id"]), _memory_tokens(str(row["text"]))) for row in rows
+    ]
+    query_tokens = _memory_tokens(query)
+    if not docs or not query_tokens:
+        return {}
+    total = len(docs)
+    avgdl = sum(len(tokens) for _, tokens in docs) / max(1, total)
+    df: dict[str, int] = {}
+    for _row_id, tokens in docs:
+        for token in set(tokens):
+            df[token] = df.get(token, 0) + 1
+    idf: dict[str, float] = {}
+    for token in set(query_tokens):
+        freq = df.get(token, 0)
+        idf[token] = math.log(1.0 + (total - freq + 0.5) / (freq + 0.5))
+    k1 = 1.5
+    b = 0.75
+    raw: dict[str, float] = {}
+    for row_id, tokens in docs:
+        if not tokens:
+            continue
+        dl = len(tokens)
+        tf: dict[str, int] = {}
+        for token in tokens:
+            tf[token] = tf.get(token, 0) + 1
+        score = 0.0
+        for token in query_tokens:
+            freq = tf.get(token, 0)
+            if not freq:
+                continue
+            denom = freq + k1 * (1 - b + b * dl / max(avgdl, 1e-9))
+            score += idf[token] * (freq * (k1 + 1)) / denom
+        if score > 0:
+            raw[row_id] = score
+    best = max(raw.values(), default=0.0)
+    if best <= 0:
+        return {}
+    return {row_id: round(score / best, 4) for row_id, score in raw.items()}
+
+
+def _cosine_similarity(left: list[float], right: list[float]) -> float:
+    if not left or not right or len(left) != len(right):
+        return 0.0
+    dot = sum(a * b for a, b in zip(left, right, strict=True))
+    left_norm = sum(a * a for a in left) ** 0.5
+    right_norm = sum(b * b for b in right) ** 0.5
+    if left_norm == 0 or right_norm == 0:
+        return 0.0
+    return float(dot / (left_norm * right_norm))
+
+
+def _decode_embedding(raw: object) -> list[float] | None:
+    if raw is None:
+        return None
+    try:
+        if isinstance(raw, memoryview):
+            raw = raw.tobytes()
+        if isinstance(raw, bytes):
+            raw = raw.decode("utf-8")
+        value = json.loads(str(raw))
+    except (TypeError, ValueError, UnicodeDecodeError):
+        return None
+    if not isinstance(value, list) or not value:
+        return None
+    try:
+        return [float(item) for item in value]
+    except (TypeError, ValueError):
+        return None
+
+
+def _atom_vector_scores(
+    conn: sqlite3.Connection,
+    tenant_id: str,
+    query: str,
+    rows: list[sqlite3.Row],
+) -> tuple[dict[str, float], Any | None, str | None]:
+    from polyopus.domains.models import runtime
+
+    if not rows:
+        return {}, None, None
+    try:
+        result = runtime.embed_texts(conn, tenant_id, [query])
+    except AppError:
+        return {}, None, "embedding_failed"
+    if result is None:
+        return {}, None, "embedding_not_configured"
+    vectors, service = result
+    if not vectors:
+        return {}, service, "embedding_failed"
+    query_vector = vectors[0]
+    dimension = len(query_vector)
+    scores: dict[str, float] = {}
+    missing: list[sqlite3.Row] = []
+    for row in rows:
+        vector = _decode_embedding(row["embedding"])
+        if vector is None or len(vector) != dimension:
+            missing.append(row)
+            continue
+        scores[str(row["atom_id"])] = _cosine_similarity(query_vector, vector)
+    if not missing:
+        return scores, service, None
+    try:
+        embedded = runtime.embed_texts(
+            conn, tenant_id, [str(row["text"]) for row in missing],
+        )
+    except AppError:
+        embedded = None
+    if embedded is None or not embedded[0] or len(embedded[0]) != len(missing):
+        return scores, service, "embedding_failed"
+    for row, vector in zip(missing, embedded[0], strict=True):
+        if len(vector) != dimension:
+            continue
+        conn.execute(
+            "UPDATE memory_atoms SET embedding = ? WHERE atom_id = ?",
+            (json.dumps(vector).encode("utf-8"), str(row["atom_id"])),
+        )
+        scores[str(row["atom_id"])] = _cosine_similarity(query_vector, vector)
+    conn.commit()
+    return scores, service, None
+
+
+def _recency_score(row: sqlite3.Row, now: int) -> tuple[float, float]:
+    stamp = int(row["updated_at"] or row["created_at"] or now)
+    age_days = max(0.0, (now - stamp) / 86400.0)
+    return round(math.exp(-age_days / RECENCY_DECAY_DAYS), 4), round(age_days, 2)
+
+
+def _rank_atoms(
+    conn: sqlite3.Connection,
+    tenant_id: str,
+    query: str,
+    rows: list[sqlite3.Row],
+    *,
+    now: int | None = None,
+) -> list[dict[str, Any]]:
+    if not query.strip() or not rows:
+        return []
     query_chars = set(_normalize(query))
     if not query_chars:
         return []
     wanted_kinds = {
         kind for pattern, kind in KIND_QUERY_HINTS if pattern.search(query)
     }
+    bm25 = _bm25_scores(query, rows)
+    service, planned_mode, info = _memory_retrieval_state(conn, tenant_id)
+    vector_scores: dict[str, float] = {}
+    vector_error: str | None = None
+    vector_active = False
+    if planned_mode == "hybrid" and service is not None:
+        vector_scores, actual_service, vector_error = _atom_vector_scores(
+            conn, tenant_id, query, rows,
+        )
+        if actual_service is not None:
+            service = actual_service
+        vector_active = bool(vector_scores)
+        if not vector_active:
+            planned_mode = "keyword"
+    ts = now or _now()
+    ranked: list[dict[str, Any]] = []
+    for row in rows:
+        row_id = str(row["atom_id"])
+        text = str(row["text"])
+        kind = str(row["kind"])
+        old_overlap = keyword_score(query, text, confidence=0.0)
+        bm25_score = bm25.get(row_id, 0.0)
+        kind_match = kind in wanted_kinds
+        lexical = min(
+            1.0,
+            old_overlap * 0.6 + bm25_score * 0.4
+            + (0.3 if kind_match else 0.0),
+        )
+        if old_overlap <= 0 and bm25_score <= 0 and not kind_match:
+            lexical = 0.0
+        raw_vector = vector_scores.get(row_id) if vector_active else None
+        vector_ok = raw_vector is not None and raw_vector >= VECTOR_MIN_SIMILARITY
+        if lexical <= 0 and not vector_ok:
+            continue
+        confidence = max(0.0, min(1.0, float(row["confidence"])))
+        recency, age_days = _recency_score(row, ts)
+        if vector_active:
+            weights = {
+                "lexical": LEXICAL_WEIGHT,
+                "vector": VECTOR_WEIGHT,
+                "recency": RECENCY_WEIGHT,
+                "confidence": CONFIDENCE_WEIGHT,
+            }
+            vector_component = max(0.0, float(raw_vector or 0.0))
+            total = (
+                weights["lexical"] * lexical
+                + weights["vector"] * vector_component
+                + weights["recency"] * recency
+                + weights["confidence"] * confidence
+            )
+            mode = "hybrid"
+        else:
+            weights = {
+                "lexical": FALLBACK_LEXICAL_WEIGHT,
+                "vector": 0.0,
+                "recency": FALLBACK_RECENCY_WEIGHT,
+                "confidence": FALLBACK_CONFIDENCE_WEIGHT,
+            }
+            vector_component = 0.0
+            total = (
+                weights["lexical"] * lexical
+                + weights["recency"] * recency
+                + weights["confidence"] * confidence
+            )
+            mode = "keyword"
+        explanation: dict[str, Any] = {
+            "mode": mode,
+            "weights": weights,
+            "components": {
+                "lexical": {
+                    "score": round(lexical, 4),
+                    "overlap": round(old_overlap, 4),
+                    "bm25": round(bm25_score, 4),
+                    "kindMatch": kind_match,
+                    "weight": weights["lexical"],
+                },
+                "vector": {
+                    "score": round(vector_component, 4),
+                    "raw": round(raw_vector, 4) if raw_vector is not None else None,
+                    "weight": weights["vector"],
+                    "available": vector_active,
+                    "model": service.model if service is not None else None,
+                    "error": vector_error if not vector_active else None,
+                },
+                "recency": {
+                    "score": recency,
+                    "ageDays": age_days,
+                    "weight": weights["recency"],
+                },
+                "confidence": {
+                    "score": round(confidence, 4),
+                    "weight": weights["confidence"],
+                },
+            },
+            "total": round(total, 4),
+        }
+        ranked.append({
+            "row": row,
+            "score": round(total, 4),
+            "explanation": explanation,
+            "retrievalMode": mode,
+        })
+    ranked.sort(
+        key=lambda item: (
+            -float(item["score"]),
+            -int(item["row"]["updated_at"] or item["row"]["created_at"] or 0),
+            str(item["row"]["atom_id"]),
+        ),
+    )
+    return ranked
+
+
+def hybrid_rank(
+    conn: sqlite3.Connection,
+    tenant_id: str,
+    query: str,
+    rows: list[sqlite3.Row],
+) -> list[dict[str, Any]]:
+    """Public wrapper used by the memory search API (returns rows + scores)."""
+    return _rank_atoms(conn, tenant_id, query, rows)
+
+
+def recall(
+    conn: sqlite3.Connection, tenant_id: str, agent_id: str, query: str,
+    *, owner_id: str | None = None, top_n: int = RECALL_TOP_N,
+) -> list[dict[str, Any]]:
+    """Budgeted top-N active atoms; keyword or hybrid with explainable scores."""
+    if not query.strip():
+        return []
     sql = (
         "SELECT * FROM memory_atoms WHERE tenant_id = ? "
         "AND agent_id IN (?, '*') "
@@ -463,32 +856,85 @@ def recall(
     if owner_id:
         sql += " AND owner_id = ?"
         params.append(owner_id)
-    scored: list[tuple[float, int, sqlite3.Row]] = []
-    for row in conn.execute(sql, tuple(params)).fetchall():
-        text = str(row["text"])
-        chars = set(_normalize(text))
-        char_overlap = len(query_chars & chars) / len(query_chars)
-        bigram_overlap = (
-            len(query_bigrams & _bigrams(text)) / len(query_bigrams)
-            if query_bigrams else 0.0
-        )
-        relevance = max(char_overlap, bigram_overlap)
-        kind_match = str(row["kind"]) in wanted_kinds
-        if relevance <= 0 and not kind_match:
-            continue
-        # kind-only matches rank below any lexical hit (floor 0.1)
-        score = relevance + (0.3 if kind_match else 0.0)
-        if relevance <= 0:
-            score = 0.1
-        scored.append((score + float(row["confidence"]) * 0.2,
-                       int(row["created_at"]), row))
-    scored.sort(key=lambda item: (-item[0], -item[1]))
-    out: list[dict[str, str]] = []
+    rows = list(conn.execute(sql, tuple(params)).fetchall())
+    ranked = _rank_atoms(conn, tenant_id, query, rows)
+    out: list[dict[str, Any]] = []
     used = 0
-    for _score, _ts, row in scored[:top_n]:
+    for item in ranked[:top_n]:
+        row = item["row"]
         if used + len(str(row["text"])) > RECALL_BUDGET_CHARS:
             break
-        out.append({"atomId": str(row["atom_id"]), "kind": str(row["kind"]),
-                    "text": str(row["text"]), "source": str(row["source"])})
+        out.append({
+            "atomId": str(row["atom_id"]),
+            "kind": str(row["kind"]),
+            "text": str(row["text"]),
+            "source": str(row["source"]),
+            "score": round(float(item["score"]), 4),
+            "retrievalMode": item["retrievalMode"],
+            "explanation": item["explanation"],
+        })
         used += len(str(row["text"]))
     return out
+
+
+def quality_metrics(
+    conn: sqlite3.Connection,
+    tenant_id: str,
+    *,
+    owner_id: str | None = None,
+    agent_id: str | None = None,
+    probes: list[tuple[str, str]] | None = None,
+) -> dict[str, Any]:
+    """D-05 probe metrics: hit rate, conflict rate, stale rate, pollution rate."""
+    where = ["tenant_id = ?", "status != 'candidate'"]
+    params: list[object] = [tenant_id]
+    if owner_id:
+        where.append("owner_id = ?")
+        params.append(owner_id)
+    if agent_id:
+        where.append("(agent_id = ? OR agent_id = '*')")
+        params.append(agent_id)
+    rows = list(conn.execute(
+        "SELECT * FROM memory_atoms WHERE " + " AND ".join(where),
+        tuple(params),
+    ).fetchall())
+    active = [row for row in rows if str(row["status"]) == "active"]
+    pending = [row for row in rows if str(row["status"]) == "pending_review"]
+    now = _now()
+    stale = [
+        row for row in active
+        if (
+            row["valid_to"] is not None and int(row["valid_to"]) <= now
+        ) or int(row["updated_at"] or row["created_at"] or 0) < now - 90 * 86400
+    ]
+    polluted = [
+        row for row in active
+        if screen_sensitive(str(row["text"])) is not None
+    ]
+    total = len(rows)
+    result: dict[str, Any] = {
+        "total": total,
+        "active": len(active),
+        "conflictCount": len(pending),
+        "conflictRate": round(len(pending) / max(1, total), 4),
+        "staleCount": len(stale),
+        "staleRate": round(len(stale) / max(1, len(active)), 4),
+        "pollutionCount": len(polluted),
+        "pollutionRate": round(len(polluted) / max(1, len(active)), 4),
+        "retrieval": retrieval_capabilities(conn, tenant_id=tenant_id),
+    }
+    if probes is not None and probes:
+        hits = 0
+        for query, expected in probes:
+            found = recall(
+                conn, tenant_id, agent_id or DEFAULT_AGENT, query,
+                owner_id=owner_id, top_n=5,
+            )
+            if any(expected in item["text"] for item in found):
+                hits += 1
+        result["probe"] = {
+            "total": len(probes),
+            "hits": hits,
+            "hitRate": round(hits / len(probes), 4),
+        }
+    return result

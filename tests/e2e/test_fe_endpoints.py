@@ -116,6 +116,9 @@ def test_timeline_is_ascending_and_whitelisted(env: tuple[Path, TestClient]) -> 
     assert timestamps == sorted(timestamps)
     kinds = {item["kind"] for item in items}
     assert {"trigger", "ticket", "assignment", "report", "attention"} <= kinds
+    assert all(":synthetic" not in str(item["id"]) for item in items)
+    assert all(item["title"] not in ("准入通过", "显式请求") for item in items)
+    assert "gate" not in kinds and "eval" not in kinds
     for item in items:
         assert set(item) <= {
             "id", "at", "kind", "title", "description", "actor", "tone", "link",

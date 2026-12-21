@@ -218,10 +218,13 @@ def _ask_model(
     if gw is None:
         from polyopus.domains.agents import models as agents_registry
 
-        resolved = agents_registry.Registry(
-            conn,
-            tenant_id=str(source["tenant_id"] or TENANT),
-        ).resolve()
+        try:
+            resolved = agents_registry.Registry(
+                conn,
+                tenant_id=str(source["tenant_id"] or TENANT),
+            ).resolve()
+        except Exception:  # noqa: BLE001 - assessment degrades to unavailable
+            return None, "", "model_not_configured"
         gw, model = resolved.gateway, resolved.model
     prompt = build_prompt(conn, source, trigger, cfg)
     for attempt in (1, 2):  # one JSON-only retry (docs/09 §4.3)

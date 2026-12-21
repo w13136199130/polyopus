@@ -48,10 +48,16 @@ class QuotaCsvBody(BaseModel):
 
 @router.get("")
 def list_quotas(
+    limit: int = Query(default=200, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
     user: User = Depends(require_permission("usage:read")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
-    return {"items": quota.list_limits(conn, user.tenant_id)}
+    return {
+        "items": quota.list_limits(
+            conn, user.tenant_id, limit=limit, offset=offset,
+        )
+    }
 
 
 @router.post("", status_code=201)

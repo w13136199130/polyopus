@@ -123,8 +123,10 @@ export function TicketDetailPanel({ ticketId, onBack, onDeleted }: Props) {
   const [yuan, setYuan] = useState("1");
   const [previewArtifact, setPreviewArtifact] = useState<TicketArtifact | null>(null);
   const previewQuery = useQuery({
-    queryKey: ["workspace-file", previewArtifact?.ref ?? ""],
-    queryFn: () => workspace.file("auto", previewArtifact?.ref ?? ""),
+    queryKey: ["workspace-file", ticketId, previewArtifact?.ref ?? ""],
+    queryFn: () => workspace.file(
+      `ticket:${ticketId}`, previewArtifact?.ref ?? "",
+    ),
     enabled: previewArtifact !== null && previewArtifact.kind === "file",
   });
 
@@ -452,7 +454,7 @@ export function TicketDetailPanel({ ticketId, onBack, onDeleted }: Props) {
         <div className={styles.panelHead}>
           <b>任务线</b>
           <span className={styles.panelSub}>
-            Trigger → Eval → Ticket → Assign → Report → Attention
+            Trigger → Ticket → Assign → Report → Attention
           </span>
         </div>
         {timeline.isLoading ? (

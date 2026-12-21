@@ -42,11 +42,12 @@ def list_outbox(
     status: Literal["pending", "sent", "failed"] | None = None,
     topic: str | None = None,
     limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
     user: User = Depends(require_permission("source:read")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     return {"items": service.list_outbox(
-        conn, status=status, topic=topic, limit=limit,
+        conn, status=status, topic=topic, limit=limit, offset=offset,
         tenant_id=user.tenant_id, owner_id=user.user_id,
     )}
 

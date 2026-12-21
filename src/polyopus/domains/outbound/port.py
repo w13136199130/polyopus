@@ -1,9 +1,9 @@
-"""Outbound reply transport port (v0.5 card V05-08).
+"""Outbound reply transport port (v0.5 card V05-08 / LV1-04).
 
 The outbox loop owns WHEN a reply is delivered; this port owns HOW. The
-default adapter is stdlib urllib — same choice as the engine's
-openai_compat client and the e2e API client: no new runtime dependency,
-and ProxyHandler({}) keeps loopback callbacks off any ambient HTTP_PROXY.
+default adapter uses the shared ``platform.security.egress`` pinned transport:
+one DNS resolution validated against SSRF rules, no redirects, bounded body
+and explicit retry-after extraction.
 """
 
 from __future__ import annotations
@@ -41,18 +41,25 @@ class UrllibTransport:
         from polyopus.platform.security import egress
 
         try:
-            status, raw = egress.pinned_http_request(
+            response = egress.pinned_http_request(
                 "POST", url, body=body, headers=headers, timeout=timeout,
+                max_bytes=1,
             )
         except AppError as exc:
             return DeliveryResult(status_code=None, ok=False, error=str(exc))
         except Exception as exc:  # noqa: BLE001 - network/timeout/refused
             return DeliveryResult(status_code=None, ok=False, error=str(exc))
+        status = response.status
         ok = 200 <= status < 300
         error = None if ok else f"HTTP {status}"
         retry_after: float | None = None
         if status == 429:
-            retry_after = None
+            raw_retry = response.headers.get("retry-after")
+            if raw_retry:
+                try:
+                    retry_after = max(0.0, min(float(raw_retry), 5.0))
+                except ValueError:
+                    retry_after = None
         return DeliveryResult(
             status_code=status, ok=ok, error=error, retry_after=retry_after,
         )

@@ -27,7 +27,7 @@ const META: Record<Tab, { title: string; subtitle: string }> = {
   users: {
     title: "用户管理",
     subtitle:
-      "管理内置账号、角色与用户分组；当前支持密码登录，OIDC / 飞书 / 企微 / 钉钉随 v1.1 接入。",
+      "管理内置账号、角色、用户分组与外部身份映射；当前支持密码登录，OIDC / 飞书 / 企微 / 钉钉随 v1.1 接入。",
   },
   models: {
     title: "模型配置",

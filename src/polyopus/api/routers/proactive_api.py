@@ -89,13 +89,14 @@ def set_settings(
 def list_events(
     agent_id: str | None = Query(default=None, alias="agentId"),
     limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
     user: User = Depends(require_permission("memory:read")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     return {
         "items": service.list_events(
             conn, user.tenant_id, user.user_id,
-            agent_id=agent_id or "", limit=limit,
+            agent_id=agent_id or "", limit=limit, offset=offset,
         ),
     }
 

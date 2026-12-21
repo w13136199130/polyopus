@@ -92,6 +92,7 @@ d("live server: resume from last_seq with no duplicates", () => {
           POLY_MODEL_BASE_URL: "",
           POLY_MODEL_API_KEY: "",
           POLY_MODEL_NAME: "",
+          POLY_ALLOW_FAKE_MODEL: "1",
           POLY_EMBEDDED_WORKER: "true",
         } as NodeJS.ProcessEnv,
       },

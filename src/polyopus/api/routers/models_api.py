@@ -12,6 +12,7 @@ from sqlite3 import Connection
 from fastapi import APIRouter, Depends, Request
 
 from polyopus.api.deps import get_db, require_permission
+from polyopus.config import is_dev_env
 from polyopus.domains.identity.service import User
 
 router = APIRouter(tags=["models"])
@@ -71,8 +72,14 @@ def list_models(
                 "configured": bool(settings.model_api_key),
             }],
         }
+    if settings.allow_fake_model and is_dev_env(settings.env):
+        return {
+            "source": "fake",
+            "defaultModel": "fake",
+            "items": [],
+        }
     return {
-        "source": "fake",
-        "defaultModel": "fake",
+        "source": "none",
+        "defaultModel": "",
         "items": [],
     }

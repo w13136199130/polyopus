@@ -12,6 +12,7 @@ export const skillKeys = {
   skill: (packId: string, skillId: string) =>
     ["pack-skill", packId, skillId] as const,
   catalogSkill: (skillId: string) => ["catalog-skill", skillId] as const,
+  usage: (skillId: string) => ["skill-usage", skillId] as const,
   agent: (agentId: string) => ["agent-skills", agentId] as const,
 };
 
@@ -130,6 +131,14 @@ export function useCatalogSkill(skillId: string | null) {
   });
 }
 
+export function useSkillUsage(skillId: string | null, enabled = true) {
+  return useQuery({
+    queryKey: skillKeys.usage(skillId ?? "none"),
+    queryFn: () => skills.usage(skillId as string, 20),
+    enabled: skillId !== null && enabled,
+  });
+}
+
 export function usePackSkill(packId: string | null, skillId: string | null) {
   return useQuery({
     queryKey: skillKeys.skill(packId ?? "none", skillId ?? "none"),
@@ -190,6 +199,7 @@ export function useCreateSkill(packId: string) {
     mutationFn: (body: {
       name: string; description?: string; emoji?: string; content: string;
       display?: SkillDisplay; metadata?: Record<string, string>;
+      version?: string; dependencies?: string[]; allowedTools?: string[];
     }) => skills.createSkill(packId, body),
     onSuccess: () => {
       invalidateLibrary(client);
@@ -205,6 +215,7 @@ export function useUpdateSkill(packId: string) {
       skillId: string; name?: string; description?: string;
       emoji?: string; content?: string;
       display?: SkillDisplay; metadata?: Record<string, string>;
+      version?: string; dependencies?: string[]; allowedTools?: string[];
     }) => skills.updateSkill(packId, input.skillId, {
       name: input.name,
       description: input.description,
@@ -212,6 +223,11 @@ export function useUpdateSkill(packId: string) {
       content: input.content,
       display: input.display,
       metadata: input.metadata,
+      ...(input.version !== undefined ? { version: input.version } : {}),
+      ...(input.dependencies !== undefined
+        ? { dependencies: input.dependencies } : {}),
+      ...(input.allowedTools !== undefined
+        ? { allowedTools: input.allowedTools } : {}),
     }),
     onSuccess: (_data, input) => {
       invalidateLibrary(client);

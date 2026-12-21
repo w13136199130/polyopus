@@ -4,7 +4,6 @@ read-only runtime config and update metadata."""
 from __future__ import annotations
 
 import re
-import time
 from sqlite3 import Connection
 
 from fastapi import APIRouter, Depends, Request
@@ -125,16 +124,23 @@ def _snapshot(request: Request, user: User, conn: Connection) -> dict[str, objec
                 "embeddedWorker": settings.embedded_worker,
                 "capabilityShadowEnabled": settings.capability_shadow_enabled,
                 "capabilitySnapshotRead": settings.capability_snapshot_read,
+                "skillPromptMode": settings.skill_prompt_mode,
                 "skillMarketMode": settings.skill_market_mode,
                 "databasePath": str(settings.resolved_db_path()),
             },
         },
         "update": {
             "currentVersion": __version__,
-            "latestVersion": __version__,
+            "latestVersion": "",
             "updateAvailable": False,
             "channel": "stable",
-            "note": "当前版本通过更新代码或重新安装后重启升级；在线检查更新尚未接入。",
+            "mode": "not_integrated",
+            "checked": False,
+            "autoCheck": False,
+            "note": (
+                "在线检查更新与一键升级尚未接入；当前版本通过更新代码或重新安装后"
+                "重启升级。"
+            ),
         },
     }
 
@@ -364,20 +370,21 @@ def check_https(
             "id": "dns",
             "label": "挑战",
             "status": "pending",
-            "detail": "内置 ACME HTTP-01 挑战尚未接入",
+            "detail": "未执行 DNS 查询或 ACME HTTP-01 挑战（内置 ACME 未接入）",
         },
         {
             "id": "issue",
             "label": "签发",
             "status": "pending",
-            "detail": "请使用 Nginx / Caddy 等反向代理申请证书",
+            "detail": "不会在本实例签发证书；请使用 Nginx / Caddy 等反向代理申请",
         },
         {
             "id": "install",
             "label": "安装",
             "status": "ok" if public_https else "warn",
             "detail": (
-                f"当前 PUBLIC_BASE_URL 已使用 HTTPS：{public}"
+                f"PUBLIC_BASE_URL 已配置为 HTTPS：{public}（实例 TLS enabled="
+                f"{bool(settings.tls_enabled)}）"
                 if public_https else "当前 PUBLIC_BASE_URL 不是 HTTPS"
             ),
         },
@@ -385,7 +392,7 @@ def check_https(
             "id": "restart",
             "label": "重启",
             "status": "pending",
-            "detail": "修改代理配置后重启反向代理",
+            "detail": "修改代理/DNS 配置后需由部署流程重启反向代理（本检查不会重启）",
         },
         {
             "id": "active",
@@ -400,8 +407,15 @@ def check_https(
     ]
     return {
         "ok": valid_domain and public_https and (not public_host or public_host == domain),
+        "mode": "local_configuration_check",
+        "acmeIntegrated": False,
+        "certificateIssued": False,
+        "stagingRequested": bool(body.staging),
         "steps": checks,
-        "message": "内置 Let's Encrypt 证书申请尚未接入；请由反向代理终结 TLS，并在部署环境设置 PUBLIC_BASE_URL。",
+        "message": (
+            "仅检查本地域名格式与 PUBLIC_BASE_URL 配置，不会申请或安装 Let's Encrypt "
+            "证书；请由反向代理终结 TLS，并在部署环境设置 PUBLIC_BASE_URL。"
+        ),
     }
 
 
@@ -411,9 +425,15 @@ def check_update(
 ) -> dict[str, object]:
     return {
         "currentVersion": __version__,
-        "latestVersion": __version__,
+        "latestVersion": "",
         "updateAvailable": False,
         "channel": "stable",
-        "checkedAt": int(time.time()),
-        "note": "当前版本通过更新代码或重新安装后重启升级；在线一键升级尚未接入。",
+        "mode": "not_integrated",
+        "checked": False,
+        "autoCheck": False,
+        "checkedAt": None,
+        "note": (
+            "在线检查更新与一键升级尚未接入；当前版本通过更新代码或重新安装后"
+            "重启升级。"
+        ),
     }

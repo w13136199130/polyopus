@@ -1,14 +1,17 @@
 # PolyOpus Contracts
 
-可执行的接口契约：**61 类事件** + **264 个契约操作**（OpenAPI；其中未实现的能力显式登记在 `planned_endpoints.json`，由 `contracts.check` 强制校验与后端实现的对应关系）。
+可执行的接口契约：**61 类事件** + **392 个契约操作**（OpenAPI；其中未实现的能力与 ComingSoon 页面统一登记在 `contracts/capabilities.json`，由其生成 `planned_endpoints.json` 与前端 `capabilities.gen.ts`，由 `contracts.check` 强制校验清单 ↔ OpenAPI ↔ 实现 ↔ 生成物一致）。
 
 ```
 contracts/
 ├─ spec/
 │  ├─ events.py          # 作者源：61 个事件与共享对象
-│  └─ api.py             # 作者源：API 模型与 264 个操作
+│  └─ api.py             # 作者源：API 模型与 392 个操作
 ├─ generate.py           # 生成器（纯 stdlib）
 ├─ check.py              # 校验器（纯 stdlib）
+├─ capabilities.json     # 单一能力源：planned API + ComingSoon 页面
+├─ capabilities.py       # 能力清单校验与生成（纯 stdlib）
+├─ planned_endpoints.json # 生成物：planned 端点（implemented:false）
 ├─ runtime_check.py      # Pydantic 运行时校验（需 pydantic）
 ├─ examples/             # 手写样例，CI 用它验证契约
 └─ README.md
@@ -24,7 +27,7 @@ schemas/                 # 生成物（对外发布的 JSON Schema）
 │  ├─ user/*.schema.json
 │  └─ sys/*.schema.json
 └─ api/
-   └─ openapi.json       # OpenAPI 3.1（206 paths / 264 ops / 318 schemas）
+   └─ openapi.json       # OpenAPI 3.1（311 paths / 392 ops / 319 schemas）
 
 generated/
 ├─ py/poly_contracts/    # Pydantic v2 模型
@@ -46,8 +49,10 @@ generated/
 ## 命令
 
 ```bash
-python -m contracts.generate          # 写生成物
-python -m contracts.check             # 生成物是否同步 + schema/示例/OpenAPI 校验
+python -m contracts.generate          # 写 spec 生成物
+python tools/generate_capabilities.py # 由 capabilities.json 生成 planned_endpoints + 前端能力元数据
+python tools/generate_capabilities.py --check  # 能力清单与生成物漂移校验
+python -m contracts.check             # 生成物是否同步 + schema/示例/OpenAPI/能力清单校验
 python -m contracts.coverage_check    # 需求→契约→表/事件覆盖门禁（报告）
 python -m contracts.coverage_check --strict  # 有硬缺口即失败
 python -m contracts.coverage_check --write-allowlist  # 记录当前 docs/29 backlog
@@ -58,9 +63,12 @@ python -m contracts.runtime_check     # 用真实 Pydantic 解析示例
 **覆盖门禁**：`contracts/coverage_allowlist.json` 记录“docs/29 已列、契约尚未实现”的端点与需求。
 新增缺口会报 `HARD`；只有 allowlist 里的旧缺口进 `ALLOWED`。实现后请从 allowlist 删除，避免永久豁免。
 
-**实现对齐门禁**：`contracts/planned_endpoints.json` 记录 OpenAPI 中已规划但后端尚未实现的操作及原因。
+**实现对齐门禁**：编辑 `contracts/capabilities.json` 后运行 `python tools/generate_capabilities.py`，生成：
+`contracts/planned_endpoints.json`（OpenAPI 中已规划但后端尚未实现的操作及原因）与
+`web/src/lib/capabilities.gen.ts`（前端能力状态/ComingSoon 页面元数据，未实现项 `implemented:false`）。
 `python -m contracts.check` 要求每个 OpenAPI 操作要么存在于 `schemas/api/implemented.json`，要么在 planned 清单中；
-若 planned 条目已被实现或已从 OpenAPI 移除，也会失败，避免“文档有、接口 404”或计划清单漂移。
+若 planned 条目已被实现或已从 OpenAPI 移除，也会失败，避免“文档有、接口 404”或计划清单漂移。前端
+`nav.ts` 的“规划中”徽标与 `router.tsx` 的 ComingSoon 路由均从生成清单派生，不得手工维护第二份。
 
 Windows（PowerShell）运行 runtime check 需要把生成目录加入路径：
 

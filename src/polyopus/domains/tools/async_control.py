@@ -6,6 +6,8 @@ async tools without importing ``polyopus.workers.async_tools``.
 
 from __future__ import annotations
 
+import os
+import socket
 import sqlite3
 import threading
 import time
@@ -91,10 +93,106 @@ def cancel_for_thread(
     return sum(cancel_async(conn, store, str(r[0])) for r in rows)
 
 
+def active_async_count() -> int:
+    with _CANCEL_LOCK:
+        return len(_CANCEL)
+
+
+def _pid_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
+def _executor_alive(
+    executor_id: str, heartbeat_at: int, *, ttl_seconds: int, now: int,
+) -> bool:
+    if not executor_id or not heartbeat_at:
+        return False
+    if now - heartbeat_at > ttl_seconds:
+        return False
+    parts = executor_id.split(":")
+    if len(parts) < 2:
+        return False
+    host = parts[0]
+    try:
+        pid = int(parts[1])
+    except ValueError:
+        return False
+    if host != socket.gethostname():
+        return True  # remote host: rely on fresh heartbeat
+    return _pid_alive(pid)
+
+
+def recover_orphaned_async_calls(
+    conn: sqlite3.Connection,
+    store: EventStore,
+    *,
+    ttl_seconds: int = 300,
+    now: int | None = None,
+) -> list[str]:
+    """Mark running async tool rows whose supervisor is gone as interrupted."""
+    ts = int(now if now is not None else time.time())
+    rows = conn.execute(
+        "SELECT tc.tool_call_id, tc.tenant_id, tc.turn_id, tc.run_id,"
+        " tc.executor_id, tc.heartbeat_at, t.thread_id"
+        " FROM tool_calls tc LEFT JOIN turns t ON t.turn_id = tc.turn_id"
+        " WHERE tc.status = 'running'",
+    ).fetchall()
+    with _CANCEL_LOCK:
+        local = set(_CANCEL)
+    recovered: list[str] = []
+    for row in rows:
+        tool_call_id = str(row["tool_call_id"])
+        if tool_call_id in local:
+            continue
+        executor_id = str(row["executor_id"] or "")
+        heartbeat_at = int(row["heartbeat_at"] or 0)
+        if _executor_alive(
+            executor_id, heartbeat_at, ttl_seconds=ttl_seconds, now=ts,
+        ):
+            continue
+        changed = conn.execute(
+            "UPDATE tool_calls SET status = 'failed', error_code = 'interrupted',"
+            " ended_at = ? WHERE tool_call_id = ? AND status = 'running'",
+            (ts, tool_call_id),
+        ).rowcount
+        conn.commit()
+        if not changed:
+            continue
+        thread_id = str(row["thread_id"] or "")
+        if thread_id:
+            store.append(
+                thread_id,
+                "tool.failed",
+                {
+                    "tool_call_id": tool_call_id,
+                    "code": "interrupted",
+                    "message": "async tool interrupted by process restart",
+                    "retryable": True,
+                },
+                tenant_id=str(row["tenant_id"]),
+                turn_id=str(row["turn_id"]),
+                run_id=str(row["run_id"]) if row["run_id"] else None,
+            )
+        recovered.append(tool_call_id)
+    return recovered
+
+
 __all__ = [
+    "active_async_count",
     "cancel_async",
     "cancel_for_thread",
     "cancel_for_turn",
     "drop_cancel_event",
     "make_cancel_event",
+    "recover_orphaned_async_calls",
 ]

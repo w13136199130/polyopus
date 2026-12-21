@@ -62,6 +62,9 @@ class Thread:
     settings: dict[str, Any] = field(default_factory=dict)
     # Session rail preview: the latest visible message, one line (list only).
     preview: str | None = None
+    # Real entry source derived from channel/ticket/branch evidence (P2-12).
+    source: str = "web"
+    source_label: str = "网页对话"
     # ``owner`` is private; ``groups``/``all`` are explicit read-only sharing.
     visibility: str = "owner"
 
@@ -613,6 +616,91 @@ def _preview_of(content: str) -> str:
     return " ".join(text.split())[:PREVIEW_CHARS]
 
 
+_CHANNEL_SOURCE_LABELS = {
+    "feishu": "飞书",
+    "dingtalk": "钉钉",
+    "wecom": "企业微信",
+    "telegram": "Telegram",
+    "discord": "Discord",
+}
+
+
+def _thread_sources(
+    conn: sqlite3.Connection,
+    *,
+    tenant_id: str,
+    threads: list[Thread],
+) -> dict[str, tuple[str, str]]:
+    """Derive real entry sources for listed threads (P2-12).
+
+    Channel messages own the thread link, ticket execution threads are linked
+    through timeline_events, branches carry an explicit marker, and ordinary
+    user-created conversations are web sessions.
+    """
+    ids = [thread.thread_id for thread in threads]
+    if not ids:
+        return {}
+    marks = ",".join("?" for _ in ids)
+    found: dict[str, tuple[str, str]] = {}
+
+    channel_rows = conn.execute(
+        "SELECT cm.thread_id, c.kind, c.display_name"
+        " FROM channel_messages cm"
+        " JOIN channels c ON c.tenant_id = cm.tenant_id"
+        "   AND c.channel_id = cm.channel_id"
+        f" WHERE cm.tenant_id = ? AND cm.thread_id IN ({marks})"
+        " ORDER BY cm.id DESC",
+        (tenant_id, *ids),
+    ).fetchall()
+    for row in channel_rows:
+        thread_id = str(row["thread_id"] or "")
+        if not thread_id or thread_id in found:
+            continue
+        kind = str(row["kind"] or "channel")
+        name = str(row["display_name"] or "").strip()
+        kind_label = _CHANNEL_SOURCE_LABELS.get(kind, kind)
+        label = f"{kind_label} · {name}" if name else kind_label
+        found[thread_id] = ("channel", label)
+
+    ticket_rows = conn.execute(
+        "SELECT json_extract(te.payload_json, '$.thread_id') AS thread_id,"
+        " s.name AS source_name, s.kind AS source_kind"
+        " FROM timeline_events te"
+        " JOIN tickets t ON t.tenant_id = te.tenant_id"
+        "   AND t.ticket_id = te.ticket_id"
+        " LEFT JOIN sources s ON s.tenant_id = t.tenant_id"
+        "   AND s.source_id = t.source_id"
+        " WHERE te.tenant_id = ? AND te.kind = 'execution_thread'"
+        f"   AND json_extract(te.payload_json, '$.thread_id') IN ({marks})"
+        " ORDER BY te.id DESC",
+        (tenant_id, *ids),
+    ).fetchall()
+    for row in ticket_rows:
+        thread_id = str(row["thread_id"] or "")
+        if not thread_id or thread_id in found:
+            continue
+        source_name = str(row["source_name"] or "").strip()
+        source_kind = str(row["source_kind"] or "").strip()
+        if source_name:
+            label = f"任务 · {source_name}"
+        elif source_kind == "schedule":
+            label = "定时任务"
+        else:
+            label = "任务工单"
+        found[thread_id] = ("ticket", label)
+
+    for thread in threads:
+        if thread.thread_id in found:
+            continue
+        if thread.branch_of:
+            found[thread.thread_id] = ("branch", "会话分支")
+        elif thread.owner_id == "system":
+            found[thread.thread_id] = ("system", "系统任务")
+        else:
+            found[thread.thread_id] = ("web", "网页对话")
+    return found
+
+
 def list_threads(
     conn: sqlite3.Connection,
     *,
@@ -663,8 +751,14 @@ def list_threads(
             ids,
         ).fetchall()
     }
+    sources = _thread_sources(conn, tenant_id=tenant_id, threads=threads)
     return [
-        replace(thread, preview=previews.get(thread.thread_id) or None)
+        replace(
+            thread,
+            preview=previews.get(thread.thread_id) or None,
+            source=sources[thread.thread_id][0],
+            source_label=sources[thread.thread_id][1],
+        )
         for thread in threads
     ]
 
@@ -1028,7 +1122,8 @@ def requeue_turn(
 
 
 def list_messages(
-    conn: sqlite3.Connection, *, thread_id: str, limit: int = 100
+    conn: sqlite3.Connection, *, thread_id: str, limit: int = 100,
+    tenant_id: str | None = None,
 ) -> list[dict[str, object]]:
     rows = conn.execute(
         "SELECT message_id, turn_id, role, content, content_json, status, seq,"
@@ -1036,6 +1131,20 @@ def list_messages(
         "WHERE thread_id = ? AND deleted_at IS NULL ORDER BY seq LIMIT ?",
         (thread_id, limit),
     ).fetchall()
+    tenant = tenant_id
+    if not tenant:
+        thread_row = conn.execute(
+            "SELECT tenant_id FROM threads WHERE thread_id = ?",
+            (thread_id,),
+        ).fetchone()
+        tenant = str(thread_row["tenant_id"]) if thread_row is not None else ""
+    used_by_turn: dict[str, list[dict[str, Any]]] = {}
+    if tenant:
+        from polyopus.domains.skills import usage as skill_usage
+
+        used_by_turn = skill_usage.for_thread(
+            conn, tenant_id=tenant, thread_id=thread_id,
+        )
     out: list[dict[str, object]] = []
     for row in rows:
         blocks: list[object] = []
@@ -1046,12 +1155,17 @@ def list_messages(
                 parsed = []
             if isinstance(parsed, list):
                 blocks = parsed
+        turn_id = str(row["turn_id"] or "")
+        used_skills = (
+            used_by_turn.get(turn_id, []) if row["role"] == "assistant" else []
+        )
         out.append({
             "messageId": row["message_id"],
             "turnId": row["turn_id"],
             "role": row["role"],
             "content": row["content"],
             "blocks": blocks,
+            "usedSkills": used_skills,
             "status": row["status"],
             "seq": row["seq"],
             "createdAt": row["created_at"],

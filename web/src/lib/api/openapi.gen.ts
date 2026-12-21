@@ -74,7 +74,7 @@ export interface MemorySettingsBody { agentId?: string | null; captureMode?: "tu
 export interface MfaCodeBody { code: string }
 export interface ModelPatchBody { caps?: Record<string, unknown> | null; displayName?: string | null; enabled?: boolean | null; isDefault?: boolean | null }
 export interface ModelsEnabledBody { enabled: boolean }
-export interface OAuthStartBody { kind: string }
+export interface OAuthStartBody { instanceId?: string | null; kind: string; redirectUri?: string | null; scopes?: Array<string> | null }
 export interface ObservabilityBody { baseUrl?: string; clearSecret?: boolean; enabled?: boolean; publicKey?: string; secretKey?: string | null }
 export interface ObservabilityTestBody { baseUrl?: string; publicKey?: string; secretKey?: string | null }
 export interface PackCreateBody { description?: string; name: string; shared?: boolean }
@@ -84,7 +84,7 @@ export interface PasskeyBody { loginEnabled?: boolean; origins?: Array<string>; 
 export interface PatchCronBody { enabled?: boolean | null; name?: string | null; schedule?: string | null; text?: string | null; timezone?: string | null }
 export interface PatchThreadBody { pinned?: boolean | null; settings?: Record<string, unknown> | null; title?: string | null }
 export interface PersonalityBody { mbti?: string | null }
-export interface PluginPatchBody { enabled: boolean }
+export interface PluginPatchBody { enabled?: boolean | null; reason?: string; revoked?: boolean | null; version?: string }
 export interface PolicyBody { rules: Array<Record<string, unknown>> }
 export interface PostTurnBody { clientMessageId?: string | null; content: string; mode?: "act" | "ask" | "plan" }
 export interface ProactiveRunBody { agentId?: string | null }
@@ -101,16 +101,19 @@ export interface RoleUpdateBody { allowedBackendTypes?: Array<string> | null; de
 export interface RollbackBody { version: number }
 export interface SearchBody { mode?: "auto" | "lexical" | "dense" | "hybrid"; query: string; topK?: number }
 export interface SearchWebBody { maxResults?: number; query: string }
+export interface SecretRotateBody { newValueCipher: string }
 export interface SecuritySettingsBody { commandGuard: Record<string, unknown>; fileAccess: Record<string, unknown>; sensitiveInfo: Record<string, unknown>; skillScan: Record<string, unknown>; toolApproval: Record<string, unknown> }
 export interface ServiceCreateBody { apiKey?: string; baseUrl?: string; config?: Record<string, unknown>; kind?: string; name: string }
 export interface ServiceTestBody { capability?: string | null; input?: string; model?: string | null }
 export interface ServiceUpdateBody { apiKey?: string | null; baseUrl?: string | null; clearApiKey?: boolean; config?: Record<string, unknown> | null; enabled?: boolean | null; name?: string | null }
 export interface SettingsBody { config?: Record<string, unknown> | null; defaultServiceId?: string | null; enabled?: boolean | null }
-export interface SkillCreateBody { content: string; description?: string; display?: Record<string, Record<string, string>> | null; emoji?: string; metadata?: Record<string, string> | null; name: string }
+export interface SkillCreateBody { allowedTools?: Array<string> | null; content: string; dependencies?: Array<string> | null; description?: string; display?: Record<string, Record<string, string>> | null; emoji?: string; metadata?: Record<string, string> | null; name: string; version?: string | null }
 export interface SkillEnabledBody { enabled: boolean }
-export interface SkillPatchBody { content?: string | null; description?: string | null; display?: Record<string, Record<string, string>> | null; emoji?: string | null; metadata?: Record<string, string> | null; name?: string | null }
+export interface SkillPatchBody { allowedTools?: Array<string> | null; content?: string | null; dependencies?: Array<string> | null; description?: string | null; display?: Record<string, Record<string, string>> | null; emoji?: string | null; metadata?: Record<string, string> | null; name?: string | null; version?: string | null }
 export interface SkillPolishBody { field?: "description" | "displayName" | "displayDescription" | "content"; locale?: "zh" | "en"; text: string }
 export interface SnoozeBody { until: number }
+export interface SourceActorCreateBody { actorId?: string | null; displayName?: string | null; externalId: string; kind?: "human" | "bot" | "system"; linkedUserId?: string | null; sourceKind: string; status?: "active" | "merged" | "deleted" }
+export interface SourceActorUpdateBody { displayName?: string | null; kind?: "human" | "bot" | "system" | null; linkedUserId?: string | null; metadata?: Record<string, unknown> | null; status?: "active" | "merged" | "deleted" | null }
 export interface SpeechBody { model?: string | null; text: string; voice?: string | null }
 export interface StorageBackendCreateBody { config?: Record<string, unknown>; kind: string; name: string; secretAccessKey?: string | null; status?: string | null }
 export interface StorageBackendPatchBody { config?: Record<string, unknown> | null; kind?: string | null; migrateData?: boolean | null; name?: string | null; secretAccessKey?: string | null; status?: string | null }
@@ -138,13 +141,14 @@ export interface WorkspaceFolderBody { path: string; scope?: string }
 export interface WorkspaceRenameBody { fromPath: string; scope?: string; toPath: string }
 export interface WorkspaceUploadBody { contentBase64: string; contentType?: string | null; name: string; scope?: string; targetDir?: string }
 export interface WorkspaceWriteBody { content: string; path: string; scope?: string }
-export interface ZipInstallBody { contentBase64: string; filename?: string; overwrite?: boolean }
+export interface ZipInstallBody { contentBase64: string; filename?: string; overwrite?: boolean; signature?: string | null; signer?: string }
 
 export const OPENAPI_ROUTES = {
   "DELETE /api/v1/admin/app/env-vars/{name}": "delete_env_var_api_v1_admin_app_env_vars__name__delete",
   "DELETE /api/v1/admin/backup/{backup_id}": "delete_backup_api_v1_admin_backup__backup_id__delete",
   "DELETE /api/v1/admin/model-services/{service_id}": "delete_service_api_v1_admin_model_services__service_id__delete",
   "DELETE /api/v1/admin/providers/{provider_id}": "delete_provider_api_v1_admin_providers__provider_id__delete",
+  "DELETE /api/v1/admin/source-actors/{actor_id}": "delete_source_actor_api_v1_admin_source_actors__actor_id__delete",
   "DELETE /api/v1/admin/storage/backends/{backend_id}": "delete_backend_api_v1_admin_storage_backends__backend_id__delete",
   "DELETE /api/v1/admin/tenants/{tenant_id}": "purge_tenant_api_v1_admin_tenants__tenant_id__delete",
   "DELETE /api/v1/agents/{agent_id}": "delete_agent_api_v1_agents__agent_id__delete",
@@ -184,6 +188,7 @@ export const OPENAPI_ROUTES = {
   "GET /api/v1/admin/backup/status": "backup_status_api_v1_admin_backup_status_get",
   "GET /api/v1/admin/data-jobs": "list_data_jobs_api_v1_admin_data_jobs_get",
   "GET /api/v1/admin/data-jobs/{job_id}": "get_data_job_api_v1_admin_data_jobs__job_id__get",
+  "GET /api/v1/admin/memory-metrics": "memory_metrics_api_v1_admin_memory_metrics_get",
   "GET /api/v1/admin/model-services/{family}": "list_services_api_v1_admin_model_services__family__get",
   "GET /api/v1/admin/overview": "overview_api_v1_admin_overview_get",
   "GET /api/v1/admin/providers": "list_providers_api_v1_admin_providers_get",
@@ -194,6 +199,7 @@ export const OPENAPI_ROUTES = {
   "GET /api/v1/admin/security": "security_snapshot_api_v1_admin_security_get",
   "GET /api/v1/admin/security/policy/raw": "raw_policy_api_v1_admin_security_policy_raw_get",
   "GET /api/v1/admin/settings": "get_settings_api_v1_admin_settings_get",
+  "GET /api/v1/admin/source-actors": "list_source_actors_api_v1_admin_source_actors_get",
   "GET /api/v1/admin/storage": "storage_snapshot_api_v1_admin_storage_get",
   "GET /api/v1/admin/storage/backends": "list_backends_api_v1_admin_storage_backends_get",
   "GET /api/v1/agents": "list_agents_api_v1_agents_get",
@@ -235,6 +241,7 @@ export const OPENAPI_ROUTES = {
   "GET /api/v1/invites/{token}": "preview_invite_api_v1_invites__token__get",
   "GET /api/v1/knowledge-bases": "list_kbs_api_v1_knowledge_bases_get",
   "GET /api/v1/knowledge-bases/{kb_id}/docs": "list_docs_api_v1_knowledge_bases__kb_id__docs_get",
+  "GET /api/v1/knowledge-bases/{kb_id}/embedding-jobs": "list_embedding_jobs_api_v1_knowledge_bases__kb_id__embedding_jobs_get",
   "GET /api/v1/knowledge-docs/{doc_id}": "get_doc_api_v1_knowledge_docs__doc_id__get",
   "GET /api/v1/knowledge-docs/{doc_id}/preview": "preview_doc_api_v1_knowledge_docs__doc_id__preview_get",
   "GET /api/v1/me/api-keys": "list_keys_api_v1_me_api_keys_get",
@@ -244,6 +251,7 @@ export const OPENAPI_ROUTES = {
   "GET /api/v1/memories/emotions": "list_emotions_api_v1_memories_emotions_get",
   "GET /api/v1/memories/events": "memory_events_api_v1_memories_events_get",
   "GET /api/v1/memories/export": "export_memories_api_v1_memories_export_get",
+  "GET /api/v1/memories/extraction-jobs": "list_extraction_jobs_api_v1_memories_extraction_jobs_get",
   "GET /api/v1/memories/pause": "get_pause_api_v1_memories_pause_get",
   "GET /api/v1/memories/search": "search_memories_api_v1_memories_search_get",
   "GET /api/v1/memories/settings": "get_memory_settings_api_v1_memories_settings_get",
@@ -270,6 +278,7 @@ export const OPENAPI_ROUTES = {
   "GET /api/v1/skill-packs/{pack_id}/skills/{skill_id}": "get_skill_api_v1_skill_packs__pack_id__skills__skill_id__get",
   "GET /api/v1/skills": "list_all_skills_api_v1_skills_get",
   "GET /api/v1/skills/{skill_id}": "get_catalog_skill_api_v1_skills__skill_id__get",
+  "GET /api/v1/skills/{skill_id}/usage": "get_skill_usage_api_v1_skills__skill_id__usage_get",
   "GET /api/v1/sources": "list_sources_api_v1_sources_get",
   "GET /api/v1/storage/backends": "storage_options_api_v1_storage_backends_get",
   "GET /api/v1/subagent-catalog": "list_subagent_catalog_api_v1_subagent_catalog_get",
@@ -300,6 +309,7 @@ export const OPENAPI_ROUTES = {
   "PATCH /api/v1/admin/providers/{provider_id}/models": "set_models_enabled_api_v1_admin_providers__provider_id__models_patch",
   "PATCH /api/v1/admin/providers/{provider_id}/models/{model_id}": "update_model_api_v1_admin_providers__provider_id__models__model_id__patch",
   "PATCH /api/v1/admin/quotas/{quota_id}": "update_quota_api_v1_admin_quotas__quota_id__patch",
+  "PATCH /api/v1/admin/source-actors/{actor_id}": "update_source_actor_api_v1_admin_source_actors__actor_id__patch",
   "PATCH /api/v1/admin/storage/backends/{backend_id}": "update_backend_api_v1_admin_storage_backends__backend_id__patch",
   "PATCH /api/v1/agents/{agent_id}": "update_agent_api_v1_agents__agent_id__patch",
   "PATCH /api/v1/agents/{agent_id}/subagents/{subagent_id}": "update_subagent_api_v1_agents__agent_id__subagents__subagent_id__patch",
@@ -343,7 +353,9 @@ export const OPENAPI_ROUTES = {
   "POST /api/v1/admin/quotas": "create_quota_api_v1_admin_quotas_post",
   "POST /api/v1/admin/quotas/batch": "batch_quotas_api_v1_admin_quotas_batch_post",
   "POST /api/v1/admin/quotas/matrix/import": "import_quota_matrix_api_v1_admin_quotas_matrix_import_post",
+  "POST /api/v1/admin/secrets/{secret_id}/rotate": "rotate_secret_api_v1_admin_secrets__secret_id__rotate_post",
   "POST /api/v1/admin/security/policy/rollback": "rollback_policy_api_v1_admin_security_policy_rollback_post",
+  "POST /api/v1/admin/source-actors": "create_source_actor_api_v1_admin_source_actors_post",
   "POST /api/v1/admin/storage/backends": "create_backend_api_v1_admin_storage_backends_post",
   "POST /api/v1/admin/storage/backends/{backend_id}/probe": "probe_backend_api_v1_admin_storage_backends__backend_id__probe_post",
   "POST /api/v1/agents": "create_agent_api_v1_agents_post",
@@ -374,6 +386,8 @@ export const OPENAPI_ROUTES = {
   "POST /api/v1/channels/{kind}/{channel_id}/events": "feishu_events_api_v1_channels__kind___channel_id__events_post",
   "POST /api/v1/connectors/instances": "create_instance_api_v1_connectors_instances_post",
   "POST /api/v1/connectors/instances/{instance_id}/discover": "discover_instance_tools_api_v1_connectors_instances__instance_id__discover_post",
+  "POST /api/v1/connectors/instances/{instance_id}/oauth/refresh": "oauth_refresh_api_v1_connectors_instances__instance_id__oauth_refresh_post",
+  "POST /api/v1/connectors/instances/{instance_id}/oauth/revoke": "oauth_revoke_api_v1_connectors_instances__instance_id__oauth_revoke_post",
   "POST /api/v1/connectors/instances/{instance_id}/probe": "probe_instance_api_v1_connectors_instances__instance_id__probe_post",
   "POST /api/v1/connectors/oauth/start": "oauth_start_api_v1_connectors_oauth_start_post",
   "POST /api/v1/cron-jobs": "create_cron_job_api_v1_cron_jobs_post",
@@ -390,6 +404,7 @@ export const OPENAPI_ROUTES = {
   "POST /api/v1/invites/accept": "accept_invite_api_v1_invites_accept_post",
   "POST /api/v1/knowledge-bases": "create_kb_api_v1_knowledge_bases_post",
   "POST /api/v1/knowledge-bases/{kb_id}/docs": "upload_doc_api_v1_knowledge_bases__kb_id__docs_post",
+  "POST /api/v1/knowledge-bases/{kb_id}/embedding-jobs/{job_id}/retry": "retry_embedding_job_api_v1_knowledge_bases__kb_id__embedding_jobs__job_id__retry_post",
   "POST /api/v1/knowledge-bases/{kb_id}/reindex-all": "reindex_all_api_v1_knowledge_bases__kb_id__reindex_all_post",
   "POST /api/v1/knowledge-bases/{kb_id}/search": "search_api_v1_knowledge_bases__kb_id__search_post",
   "POST /api/v1/knowledge-docs/{doc_id}/reindex": "reindex_doc_api_v1_knowledge_docs__doc_id__reindex_post",
@@ -397,6 +412,7 @@ export const OPENAPI_ROUTES = {
   "POST /api/v1/me/export": "create_export_api_v1_me_export_post",
   "POST /api/v1/memories": "create_memory_api_v1_memories_post",
   "POST /api/v1/memories/emotions": "create_emotion_api_v1_memories_emotions_post",
+  "POST /api/v1/memories/extraction-jobs/{job_id}/retry": "retry_extraction_job_api_v1_memories_extraction_jobs__job_id__retry_post",
   "POST /api/v1/memories/pause": "pause_memory_api_v1_memories_pause_post",
   "POST /api/v1/memories/topics/rebuild": "rebuild_memory_topics_api_v1_memories_topics_rebuild_post",
   "POST /api/v1/memories/{memory_id}/resolve": "resolve_memory_conflict_api_v1_memories__memory_id__resolve_post",
@@ -503,6 +519,13 @@ export interface OpenApiOperations {
   };
   "DELETE /api/v1/admin/providers/{provider_id}": {
     operationId: "delete_provider_api_v1_admin_providers__provider_id__delete";
+    responses: {
+    "200": Record<string, unknown>;
+    "422": HTTPValidationError;
+    };
+  };
+  "DELETE /api/v1/admin/source-actors/{actor_id}": {
+    operationId: "delete_source_actor_api_v1_admin_source_actors__actor_id__delete";
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -777,6 +800,13 @@ export interface OpenApiOperations {
     "422": HTTPValidationError;
     };
   };
+  "GET /api/v1/admin/memory-metrics": {
+    operationId: "memory_metrics_api_v1_admin_memory_metrics_get";
+    responses: {
+    "200": Record<string, unknown>;
+    "422": HTTPValidationError;
+    };
+  };
   "GET /api/v1/admin/model-services/{family}": {
     operationId: "list_services_api_v1_admin_model_services__family__get";
     responses: {
@@ -800,6 +830,7 @@ export interface OpenApiOperations {
     operationId: "list_quotas_api_v1_admin_quotas_get";
     responses: {
     "200": Record<string, unknown>;
+    "422": HTTPValidationError;
     };
   };
   "GET /api/v1/admin/quotas/explain": {
@@ -839,6 +870,13 @@ export interface OpenApiOperations {
     operationId: "get_settings_api_v1_admin_settings_get";
     responses: {
     "200": Record<string, unknown>;
+    };
+  };
+  "GET /api/v1/admin/source-actors": {
+    operationId: "list_source_actors_api_v1_admin_source_actors_get";
+    responses: {
+    "200": Record<string, unknown>;
+    "422": HTTPValidationError;
     };
   };
   "GET /api/v1/admin/storage": {
@@ -1118,6 +1156,13 @@ export interface OpenApiOperations {
     "422": HTTPValidationError;
     };
   };
+  "GET /api/v1/knowledge-bases/{kb_id}/embedding-jobs": {
+    operationId: "list_embedding_jobs_api_v1_knowledge_bases__kb_id__embedding_jobs_get";
+    responses: {
+    "200": Record<string, unknown>;
+    "422": HTTPValidationError;
+    };
+  };
   "GET /api/v1/knowledge-docs/{doc_id}": {
     operationId: "get_doc_api_v1_knowledge_docs__doc_id__get";
     responses: {
@@ -1175,6 +1220,13 @@ export interface OpenApiOperations {
   };
   "GET /api/v1/memories/export": {
     operationId: "export_memories_api_v1_memories_export_get";
+    responses: {
+    "200": Record<string, unknown>;
+    "422": HTTPValidationError;
+    };
+  };
+  "GET /api/v1/memories/extraction-jobs": {
+    operationId: "list_extraction_jobs_api_v1_memories_extraction_jobs_get";
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1349,6 +1401,13 @@ export interface OpenApiOperations {
   };
   "GET /api/v1/skills/{skill_id}": {
     operationId: "get_catalog_skill_api_v1_skills__skill_id__get";
+    responses: {
+    "200": Record<string, unknown>;
+    "422": HTTPValidationError;
+    };
+  };
+  "GET /api/v1/skills/{skill_id}/usage": {
+    operationId: "get_skill_usage_api_v1_skills__skill_id__usage_get";
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1559,6 +1618,14 @@ export interface OpenApiOperations {
   "PATCH /api/v1/admin/quotas/{quota_id}": {
     operationId: "update_quota_api_v1_admin_quotas__quota_id__patch";
   requestBody: UpdateQuotaBody;
+    responses: {
+    "200": Record<string, unknown>;
+    "422": HTTPValidationError;
+    };
+  };
+  "PATCH /api/v1/admin/source-actors/{actor_id}": {
+    operationId: "update_source_actor_api_v1_admin_source_actors__actor_id__patch";
+  requestBody: SourceActorUpdateBody;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1898,11 +1965,27 @@ export interface OpenApiOperations {
     "422": HTTPValidationError;
     };
   };
+  "POST /api/v1/admin/secrets/{secret_id}/rotate": {
+    operationId: "rotate_secret_api_v1_admin_secrets__secret_id__rotate_post";
+  requestBody: SecretRotateBody;
+    responses: {
+    "200": Record<string, unknown>;
+    "422": HTTPValidationError;
+    };
+  };
   "POST /api/v1/admin/security/policy/rollback": {
     operationId: "rollback_policy_api_v1_admin_security_policy_rollback_post";
   requestBody: RollbackBody;
     responses: {
     "200": Record<string, unknown>;
+    "422": HTTPValidationError;
+    };
+  };
+  "POST /api/v1/admin/source-actors": {
+    operationId: "create_source_actor_api_v1_admin_source_actors_post";
+  requestBody: SourceActorCreateBody;
+    responses: {
+    "201": Record<string, unknown>;
     "422": HTTPValidationError;
     };
   };
@@ -2134,6 +2217,20 @@ export interface OpenApiOperations {
     "422": HTTPValidationError;
     };
   };
+  "POST /api/v1/connectors/instances/{instance_id}/oauth/refresh": {
+    operationId: "oauth_refresh_api_v1_connectors_instances__instance_id__oauth_refresh_post";
+    responses: {
+    "200": Record<string, unknown>;
+    "422": HTTPValidationError;
+    };
+  };
+  "POST /api/v1/connectors/instances/{instance_id}/oauth/revoke": {
+    operationId: "oauth_revoke_api_v1_connectors_instances__instance_id__oauth_revoke_post";
+    responses: {
+    "200": Record<string, unknown>;
+    "422": HTTPValidationError;
+    };
+  };
   "POST /api/v1/connectors/instances/{instance_id}/probe": {
     operationId: "probe_instance_api_v1_connectors_instances__instance_id__probe_post";
     responses: {
@@ -2257,6 +2354,13 @@ export interface OpenApiOperations {
     "422": HTTPValidationError;
     };
   };
+  "POST /api/v1/knowledge-bases/{kb_id}/embedding-jobs/{job_id}/retry": {
+    operationId: "retry_embedding_job_api_v1_knowledge_bases__kb_id__embedding_jobs__job_id__retry_post";
+    responses: {
+    "200": Record<string, unknown>;
+    "422": HTTPValidationError;
+    };
+  };
   "POST /api/v1/knowledge-bases/{kb_id}/reindex-all": {
     operationId: "reindex_all_api_v1_knowledge_bases__kb_id__reindex_all_post";
     responses: {
@@ -2308,6 +2412,13 @@ export interface OpenApiOperations {
   requestBody: EmotionCreateBody;
     responses: {
     "201": Record<string, unknown>;
+    "422": HTTPValidationError;
+    };
+  };
+  "POST /api/v1/memories/extraction-jobs/{job_id}/retry": {
+    operationId: "retry_extraction_job_api_v1_memories_extraction_jobs__job_id__retry_post";
+    responses: {
+    "200": Record<string, unknown>;
     "422": HTTPValidationError;
     };
   };

@@ -474,7 +474,7 @@ export function Composer({
                 <div className={styles.menuTitle}>选择模型（本会话）</div>
                 {models.length === 0 ? (
                   <p className={styles.menuEmpty}>
-                    还没有可用模型，当前使用 FakeModel 演示；请在「管理 → 模型配置」接入提供商。
+                    还没有可用模型，当前使用 FakeModel 模拟输出（仅开发/测试）；请在「管理 → 模型配置」接入提供商。
                   </p>
                 ) : (
                   models.map((model) => (

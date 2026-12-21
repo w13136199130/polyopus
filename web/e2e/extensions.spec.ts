@@ -17,8 +17,9 @@ test("extensions: plugin marketplace is available", async ({ page }) => {
   await expect(page.getByTestId("admin-plugin-tab-market")).toBeVisible();
   await page.getByTestId("admin-plugin-tab-market").click();
   await expect(page.getByTestId("admin-plugin-market-card").first()).toBeVisible();
-  await page.getByTestId("ext-tab-skills").click();
-  await expect(page.getByText("技能包运行时尚未开放")).toBeVisible();
+  await page.goto("/extensions?tab=skills");
+  await expect(page).toHaveURL(/\/skills$/);
+  await expect(page.getByRole("heading", { name: "技能包", level: 1 })).toBeVisible();
 });
 
 /** P1-6: registry tab — global switch persists across reload. */

@@ -327,27 +327,8 @@ def ticket_timeline(
             "actor": {"id": actor_id, "name": actor_name},
             "tone": "neutral",
         })
-    # Deterministic Gate/Eval stages for both manual and source tickets; the
-    # detailed timeline rows below start at Ticket/Assignment/Report.
-    items.append({
-        "id": "gate:synthetic",
-        "at": _iso(int(ticket["created_at"])),
-        "kind": "gate",
-        "title": "准入通过",
-        "description": f"actor allowed · strength={ticket['strength']}",
-        "actor": {"id": "system", "name": "gate"},
-        "tone": "success",
-    })
-    items.append({
-        "id": "eval:synthetic",
-        "at": _iso(int(ticket["created_at"])),
-        "kind": "eval",
-        "title": "显式请求",
-        "description": f"accept · strength={ticket['strength']} · confidence 1.00",
-        "actor": {"id": "system", "name": "eval"},
-        "tone": "info",
-    })
-
+    # Timeline rows come only from persisted trigger/timeline/event records;
+    # never fabricate synthetic gate/eval stages.
     for row in conn.execute(
         "SELECT * FROM timeline_events WHERE ticket_id = ? ORDER BY id",
         (ticket_id,),

@@ -156,7 +156,7 @@ def secret_of(row: sqlite3.Row, secret_key: str) -> str:
     if not token:
         return ""
     try:
-        return secretbox.decrypt(token, secret_key)
+        return secretbox.decrypt(token, secret_key, purpose="storage")
     except Exception:  # noqa: BLE001 - rotated keys surface on the next probe/use
         return ""
 
@@ -214,8 +214,10 @@ def list_backends(
 ) -> list[dict[str, Any]]:
     ensure_default(conn, tenant_id=tenant_id, workspace_dir=workspace_dir)
     rows = conn.execute(
-        "SELECT * FROM storage_backends WHERE tenant_id = ?"
-        " ORDER BY is_default DESC, name COLLATE NOCASE",
+        "SELECT backend_id, name, kind, config_json, secret_enc, status,"
+        " is_default, created_at, updated_at FROM storage_backends"
+        " WHERE tenant_id = ?"
+        " ORDER BY is_default DESC, name COLLATE NOCASE LIMIT 500",
         (tenant_id,),
     ).fetchall()
     return [_view(row) for row in rows]
@@ -360,7 +362,7 @@ def create_backend(
             " VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)",
             (
                 backend_id, tenant_id, clean_name, kind, _json(clean),
-                secretbox.encrypt(secret, secret_key) if secret else None,
+                secretbox.encrypt(secret, secret_key, purpose="storage") if secret else None,
                 clean_status, now, now,
             ),
         )
@@ -633,7 +635,7 @@ def update_backend(
         params.append(_json(clean))
         if new_secret:
             updates.append("secret_enc = ?")
-            params.append(secretbox.encrypt(new_secret, secret_key))
+            params.append(secretbox.encrypt(new_secret, secret_key, purpose="storage"))
     if not updates:
         return _view(row)
     updates.append("updated_at = ?")
@@ -685,7 +687,7 @@ def _decrypt_secret(row: sqlite3.Row, secret_key: str) -> str:
     if not token:
         return ""
     try:
-        return secretbox.decrypt(token, secret_key)
+        return secretbox.decrypt(token, secret_key, purpose="storage")
     except Exception:  # noqa: BLE001 - a rotated key must surface as probe failure
         return ""
 

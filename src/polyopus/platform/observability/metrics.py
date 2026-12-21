@@ -12,6 +12,8 @@ import threading
 from collections import defaultdict
 from dataclasses import dataclass, field
 
+from polyopus.kernel.models.gateway import ModelMetricsHooks
+
 _LABEL_WHITELIST = {
     "result", "tool", "queue", "direction", "slo", "status", "model",
     "capability", "kind", "pid",
@@ -31,8 +33,12 @@ _KNOWN_COUNTERS = (
     "poly_usage_tokens_total", "poly_usage_cost_micros_total",
     "poly_capability_shadow_diff_total",
     "poly_capability_snapshot_missing_total",
+    "poly_model_requests_total", "poly_model_retries_total",
 )
-_KNOWN_HISTOGRAMS = ("poly_turn_duration_seconds",)
+_KNOWN_HISTOGRAMS = (
+    "poly_turn_duration_seconds",
+    "poly_model_first_token_seconds", "poly_model_duration_seconds",
+)
 _KNOWN_GAUGES = (
     "poly_queue_depth", "poly_slo_target_ratio",
     "poly_process_info", "poly_process_start_time_seconds",
@@ -95,6 +101,33 @@ def turn_finished(result: str, duration_seconds: float) -> None:
 def tool_call(tool: str, result: str) -> None:
     safe_tool = tool if tool in _KNOWN_TOOLS else "other"
     counter("poly_tool_calls_total", tool=safe_tool, result=result)
+
+
+def model_request(
+    model: str,
+    result: str,
+    duration_seconds: float,
+    first_token_seconds: float | None = None,
+) -> None:
+    """Record one logical model stream (final result, no prompt content)."""
+    safe_model = (model or "unknown")[:80]
+    counter("poly_model_requests_total", result=result, model=safe_model)
+    observe(
+        "poly_model_duration_seconds", duration_seconds,
+        model=safe_model, result=result,
+    )
+    if first_token_seconds is not None:
+        observe(
+            "poly_model_first_token_seconds", first_token_seconds,
+            model=safe_model, result=result,
+        )
+
+
+def model_retry(model: str, result: str = "retry") -> None:
+    counter("poly_model_retries_total", result=result, model=(model or "unknown")[:80])
+
+
+MODEL_METRICS = ModelMetricsHooks(on_request=model_request, on_retry=model_retry)
 
 
 def _format_labels(labels: tuple[tuple[str, str], ...]) -> str:

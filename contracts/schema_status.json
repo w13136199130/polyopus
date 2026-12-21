@@ -1,0 +1,43 @@
+{
+  "comment": "D-01 schema reconciliation policy: docs/31 first-version tables not yet migrated, and runtime tables added by later migrations beyond docs/31's first DDL. Update with docs/31 and contracts/schema_reconciliation.py --check.",
+  "planned_tables": {
+    "agent_skills": "Expert skill bindings use agent config/SKILLS.json + skill catalog; relational table not yet migrated",
+    "agent_workspace_files": "Agent workspace file index still uses local workspace + agent_files",
+    "attachments": "Attachment upload/download planned endpoints are not implemented",
+    "channel_bindings": "Legacy channel-bindings routes are superseded by channels/channel_routes",
+    "cloud_accounts": "Cloud host accounts are planned for v1.1",
+    "cloud_instances": "Cloud host instances are planned for v1.1",
+    "cloud_ops": "Cloud host operation log is planned for v1.1",
+    "config_versions": "Config version registry endpoint is not implemented",
+    "context_snapshots": "Context budget/compaction persistence is not implemented",
+    "control_sessions": "Remote terminal/browser control is planned for v1.1",
+    "expert_templates": "Expert templates live in built-in code/catalog, not a table",
+    "idempotency_keys": "Idempotency currently relies on message/trigger unique keys",
+    "instances": "Multi-instance heartbeat registry is planned; worker_leases covers local loops",
+    "role_permissions": "RBAC permissions live in roles.permissions_json today",
+    "settings": "Settings live in app_settings/security_settings tables",
+    "skill_packages": "Skill packs are stored as filesystem files",
+    "skills": "Skills are files inside skill packs and the built-in catalog",
+    "sso_providers": "SSO provider administration is planned",
+    "steer_queue": "Steering queue endpoints are not implemented",
+    "thread_branches": "Branches use threads.branch_of + copied messages, not a separate table",
+    "user_preferences": "User preferences live in users.preferences_json"
+  },
+  "runtime_extra_tables": {
+    "app_env_vars": "Runtime env-var settings introduced by migration 0080+",
+    "app_settings": "Application settings introduced by migration 0086",
+    "connector_tools": "Connector tool discovery cache introduced by connector migrations",
+    "knowledge_embedding_jobs": "Durable knowledge embedding/reindex job queue introduced by migration 0092 (D-04)",
+    "login_lockouts": "Persistent login lockout state introduced by migration 0087",
+    "memory_atoms_legacy_backup": "Legacy memory migration backup table",
+    "memory_extraction_jobs": "Memory extraction failure/DLQ queue introduced by migration 0093 (D-05)",
+    "model_family_settings": "Model family settings introduced by model service migrations",
+    "model_services": "Multi-family model service registry introduced by model service migrations",
+    "security_settings": "Security protection settings introduced by migration 0085",
+    "skill_usage": "Skill read/usage log introduced by migration 0094 (D-06)",
+    "subagent_runs": "Subagent run audit introduced by subagent migrations",
+    "worker_leases": "Worker leader leases introduced by migration 0088",
+    "rate_limit_buckets": "Shared outbound rate-limit token buckets introduced by migration 0096 (LV1-04)",
+    "plugin_revocations": "Plugin revocation list introduced by migration 0099 (LV1-06A)"
+  }
+}

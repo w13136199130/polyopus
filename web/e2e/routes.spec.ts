@@ -26,7 +26,8 @@ test("routes: tab/filter state is shareable via URL", async ({ page }) => {
   await expect(page).toHaveURL(/sub=builtin/);
 
   await page.goto("/extensions?tab=skills");
-  await expect(page.getByTestId("ext-tab-skills")).toHaveAttribute("aria-selected", "true");
+  await expect(page).toHaveURL(/\/skills/);
+  await expect(page.getByRole("heading", { name: "技能包", level: 1 })).toBeVisible();
 
   await page.goto("/admin?tab=users&sub=roles");
   await expect(page.getByRole("heading", { name: "用户管理", level: 1 })).toBeVisible();

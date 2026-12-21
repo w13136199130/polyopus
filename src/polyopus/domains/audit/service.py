@@ -225,7 +225,9 @@ def query(
     )
     direction = "ASC" if order == "asc" else "DESC"
     rows = conn.execute(
-        f"SELECT * FROM audit_log WHERE {where} "
+        "SELECT audit_id, created_at, actor_id, action, resource_type,"
+        " resource_id, result, detail_json, ip, trace_id"
+        f" FROM audit_log WHERE {where} "
         f"ORDER BY created_at {direction}, id {direction} LIMIT ? OFFSET ?",
         [*params, max(1, min(limit, 500)), max(0, offset)],
     ).fetchall()

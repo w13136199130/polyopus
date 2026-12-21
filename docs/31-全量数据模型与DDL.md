@@ -91,6 +91,8 @@
 
 > 合计 102 个名字；首版 94（8 张延后/合并：workflows、workflow_runs、bridge_connections、acp_runners、thread_participants、source_cursors、agent_storage_bindings、feature_flags），保留表名稳定。`source_cursors` 可并入 `sources`，`agent_storage_bindings` 可并入 `agents`，`feature_flags` 可并入 `settings`，`thread_participants` 可延后。
 
+> **迁移落地状态（2026-12-21，LV1-03）**：`source_actors` 已由 `migrations/0090_source_actors.sql`（及 PG twin）补齐，`secrets` 已由 `migrations/0097_secrets.sql` 补齐（D-01 登记）；其余 21 张首版表当前没有迁移，且代码中没有运行时读写（D-01 负责全量对账与启用决策）：`agent_skills`、`agent_workspace_files`、`attachments`、`channel_bindings`、`cloud_accounts`、`cloud_instances`、`cloud_ops`、`config_versions`、`context_snapshots`、`control_sessions`、`expert_templates`、`idempotency_keys`、`instances`、`role_permissions`、`settings`、`skill_packages`、`skills`、`sso_providers`、`steer_queue`、`thread_branches`、`user_preferences`。这些表保留在 DDL 清单中，但不作为当前已迁移能力宣称为可用；后续按计划端点和产品排期分批落地。
+
 ---
 
 ## 3. 核心 DDL
@@ -1152,7 +1154,9 @@ CREATE TABLE tool_calls (
   approval_id   TEXT,
   started_at    INTEGER NOT NULL,
   ended_at      INTEGER,
-  error_code    TEXT
+  error_code    TEXT,
+  executor_id   TEXT NOT NULL DEFAULT '',
+  heartbeat_at  INTEGER
 );
 CREATE INDEX idx_toolcall_turn ON tool_calls(tenant_id, turn_id, started_at);
 
@@ -1256,14 +1260,16 @@ CREATE TABLE settings (
 );
 
 CREATE TABLE secrets (
-  id            INTEGER PRIMARY KEY AUTOINCREMENT,
-  secret_id     TEXT NOT NULL UNIQUE,
-  tenant_id     TEXT NOT NULL,
-  name          TEXT NOT NULL,
-  ciphertext    TEXT NOT NULL,
-  version       INTEGER NOT NULL DEFAULT 1,
-  created_at    INTEGER NOT NULL,
-  rotated_at    INTEGER,
+  id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+  secret_id           TEXT NOT NULL UNIQUE,
+  tenant_id           TEXT NOT NULL,
+  name                TEXT NOT NULL,
+  ciphertext          TEXT NOT NULL,
+  version             INTEGER NOT NULL DEFAULT 1,
+  previous_ciphertext TEXT,
+  previous_version    INTEGER,
+  created_at          INTEGER NOT NULL,
+  rotated_at          INTEGER,
   UNIQUE (tenant_id, name)
 );
 
@@ -1481,6 +1487,7 @@ CREATE TABLE plugin_signatures (
   version       TEXT NOT NULL,
   sha256        TEXT NOT NULL,
   signer        TEXT,
+  public_key    TEXT NOT NULL DEFAULT '',
   signed_at     INTEGER NOT NULL,
   PRIMARY KEY (plugin_id, version)
 );
@@ -1809,6 +1816,13 @@ CREATE INDEX idx_policy_bundle_active ON policy_bundles(tenant_id, status, versi
 ---
 
 ## 7. 迁移策略
+
+### 7.1 升级演练与回滚（D-01）
+
+- **权威与对账**：`migrations/*.sql` 是 SQLite 运行时权威，`.pg.sql` 由 `tools/generate_pg_migrations.py` 机械生成并校验；`migrations/_manifest.json` 保持 docs/31 DDL 校验和；`contracts/schema_status.json` 显式登记 docs/31 未迁移的 21 张 `planned_tables` 与后续迁移新增的 15 张 `runtime_extra_tables`。`tools/reconcile_schema.py --check` / `contracts.check` 会重放迁移并阻断以下漂移：docs/31 表无迁移且未登记、代码引用无迁移表、已有表的文档索引缺失。
+- **新增表/索引升级路径（0090 → 0099）**：`0090_source_actors.sql` 只新增 `source_actors` 与 `idx_actor_link`/`idx_actor_status`；`0091_schema_index_alignment.sql` 只补 `channel_messages` 的 `idx_chmsg_thread`/`idx_chmsg_actor`；`0092_knowledge_embedding_jobs.sql` 新增 D-04 的 `knowledge_embedding_jobs` 队列表；`0093_memory_extraction_jobs.sql` 新增 D-05 的 `memory_extraction_jobs` 抽取 DLQ 表；`0094_skill_usage.sql` 新增 D-06 的 `skill_usage` 技能使用记录表（含 `idx_skill_usage_skill`/`idx_skill_usage_turn`/`idx_skill_usage_unique`）；`0095_connector_oauth_metadata.sql` 为 `connector_instances` 增加授权过期/scope/账号/错误/刷新与发现时间戳列，为 `connector_oauth_states` 增加 `owner_id`/`redirect_uri`/`scopes` 列（令牌仍只保存在加密 `config_enc` 中）；`0096_rate_limit_buckets.sql` 新增 LV1-04 的 `rate_limit_buckets` 共享令牌桶表（跨 worker 连接器限流，单进程默认仍可使用内存实现）；`0097_secrets.sql` 新增 LV1-03 的 `secrets` 托管密钥表（含 `previous_ciphertext`/`previous_version` 双版本回滚列与 `(tenant_id, name)` 唯一约束）；`0098_tool_call_executor.sql` 为 LV1-05 的 `tool_calls` 增加 `executor_id`/`heartbeat_at` 以便重启恢复识别孤儿异步工具调用；`0099_plugin_revocations.sql` 新增 LV1-06A 的 `plugin_revocations` 撤销列表，并为 `plugin_signatures` 增加 `public_key` 列支持每次调用复核签名。均为幂等新增/增列，不修改旧数据；前置版本 ≤0089 的库可直接升级到最新版本。演练用例见 `tests/integration/test_schema_reconciliation.py`：先应用到 0089 并写入管理员账号，再升级 0090/0091/0092/0093/0094/0095/0096/0097/0098/0099，校验新增表/索引、旧数据存在、`PRAGMA integrity_check = ok` 且 `PRAGMA user_version` 为最新。
+- **标准升级步骤**：1) 先做一次数据库备份（`/admin/backup` 或备份 DB 文件）；2) `poly migrate --check` 查看待应用版本；3) `poly migrate` 应用并校验 checksum；4) `poly doctor` 与 `PRAGMA integrity_check`；5) 确认 `/readyz` 与迁移版本一致。
+- **回滚策略**：迁移仅前进，不提供自动 down。由于 0090/0091/0092/0093/0094/0095/0096/0097/0098/0099 为纯新增/增列，旧版本代码可忽略新表与新列；如需回到升级前状态，恢复升级前备份（`POST /admin/backup/{backupId}/restore` 或恢复 DB 文件）后再启动旧版本。若在无数据测试库上手工清理，可先 `DROP INDEX IF EXISTS idx_chmsg_thread/idx_chmsg_actor`，确认无引用后 `DROP TABLE IF EXISTS source_actors`，但生产环境以备份恢复为准。
 
 1. 每个功能一个迁移：`020_connectors.sql` + `.pg.sql`。
 2. 迁移只前进；破坏性变更分两步（加列→回填→切读→删旧列）。

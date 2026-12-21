@@ -15,6 +15,7 @@ test("personalization: memory create, correct, pause and delete", async ({ page 
   await page.goto("/personalization");
   await expect(page.getByRole("heading", { name: /^个性化/ })).toBeVisible();
   await page.getByTestId("personalization-tab-memory").click();
+  await expect(page.getByTestId("memory-retrieval-mode")).toContainText("关键词召回");
 
   const original = `偏好：回答先给结论 ${Date.now()}`;
   await page.getByTestId("memory-new").click();
@@ -27,6 +28,19 @@ test("personalization: memory create, correct, pause and delete", async ({ page 
   const row = page.getByTestId("memory-row").filter({ hasText: original });
   await expect(row).toBeVisible();
 
+  // D-05: recall test shows explainable score breakdown and evidence.
+  await page.getByTestId("memory-recall-input").fill("回答先给结论");
+  await page.getByTestId("memory-recall-run").click();
+  const recallResult = page.getByTestId("memory-recall-result");
+  await expect(recallResult.getByTestId("memory-recall-mode")).toContainText("关键词召回");
+  const recallHit = recallResult.getByTestId("memory-recall-hit")
+    .filter({ hasText: original });
+  await expect(recallHit).toBeVisible();
+  await expect(recallHit.getByTestId("memory-why-source")).toContainText("用户显式写入");
+  await expect(recallHit.getByTestId("memory-why-evidence")).toContainText("记录人");
+  await expect(recallHit.getByTestId("explain-lexical")).toBeVisible();
+  await expect(recallHit.getByTestId("memory-why-total")).toContainText("关键词召回");
+
   await row.getByTestId("memory-edit").click();
   const edit = page.getByRole("dialog", { name: "纠错记忆" });
   const corrected = `${original}，再给依据`;
@@ -36,6 +50,9 @@ test("personalization: memory create, correct, pause and delete", async ({ page 
   await expect(page.getByTestId("memory-row").filter({ hasText: "再给依据" })).toBeVisible();
 
   await page.getByTestId("memory-tab-settings").click();
+  await expect(page.getByTestId("memory-retrieval-note")).toContainText("关键词召回");
+  await expect(page.getByTestId("memory-extraction-jobs")).toBeVisible();
+  await expect(page.getByTestId("memory-extraction-stats")).toContainText("失败");
   await page.getByTestId("memory-capture-idle").click();
   await page.getByTestId("memory-settings-save").click();
   await expect(page.getByText("已保存记忆提取设置")).toBeVisible();
@@ -89,8 +106,8 @@ test("personalization: memory create, correct, pause and delete", async ({ page 
   await page.getByTestId("personalization-tab-mbti").click();
   await expect(page.getByTestId("mbti-current")).toContainText("INTJ");
   await page.getByTestId("mbti-clear").click();
-  await expect(page.getByText("已清除人格偏好")).toBeVisible();
-  await expect(page.getByTestId("mbti-current")).toContainText("尚未选择人格");
+  await expect(page.getByText("已清除风格偏好")).toBeVisible();
+  await expect(page.getByTestId("mbti-current")).toContainText("尚未选择风格偏好");
 
   await page.getByTestId("personalization-tab-skills").click();
   await expect(page.getByTestId("personal-skills-tab-installed")).toBeVisible();
@@ -121,6 +138,8 @@ test("personalization: memory create, correct, pause and delete", async ({ page 
     .toContainText("/builtin/bi_planning/SKILL.md");
   await expect(skillDetail.getByTestId("skill-detail-description"))
     .toContainText("把目标拆成可验证的步骤");
+  await expect(skillDetail.getByTestId("skill-detail-version")).toBeVisible();
+  await expect(skillDetail.getByTestId("skill-detail-usage")).toContainText("尚未使用");
   await expect(skillDetail).toContainText("技能实现内容");
   await skillDetail.getByTestId("skill-display-en").click();
   await expect(skillDetail.getByTestId("skill-detail-display-name"))
@@ -248,7 +267,7 @@ test("personalization: expert selector scopes tools and MBTI", async ({ page }) 
   await page.getByTestId("mbti-save").click();
   await expect(page.getByText("已保存 INTJ")).toBeVisible();
   await page.getByTestId(`personalization-expert-${second.agentId}`).click();
-  await expect(page.getByTestId("mbti-current")).toContainText("尚未选择人格");
+  await expect(page.getByTestId("mbti-current")).toContainText("尚未选择风格偏好");
   await page.getByTestId(`personalization-expert-${first.agentId}`).click();
   await expect(page.getByTestId("mbti-current")).toContainText("INTJ");
 
@@ -281,19 +300,20 @@ test("personalization: channels bind per expert", async ({ page }) => {
 
   await page.goto("/personalization?tab=channels");
   await page.getByTestId(`personalization-expert-${first.agentId}`).click();
-  const toggle = page.getByTestId("personalization-channel-toggle");
+  const channelCard = page.locator("article").filter({ hasText: channelName });
+  const toggle = channelCard.getByRole("switch");
   await expect(toggle).not.toBeChecked();
   await toggle.click();
   await expect(toggle).toBeChecked();
 
   await page.getByTestId(`personalization-expert-${second.agentId}`).click();
-  await expect(page.getByTestId("personalization-channel-toggle")).not.toBeChecked();
-  await expect(page.getByText(`当前绑定：${first.name}`)).toBeVisible();
-  await page.getByTestId("personalization-channel-toggle").click();
-  await expect(page.getByTestId("personalization-channel-toggle")).toBeChecked();
+  await expect(channelCard.getByRole("switch")).not.toBeChecked();
+  await expect(channelCard).toContainText(`当前绑定：${first.name}`);
+  await channelCard.getByRole("switch").click();
+  await expect(channelCard.getByRole("switch")).toBeChecked();
 
   await page.getByTestId(`personalization-expert-${first.agentId}`).click();
-  await expect(page.getByTestId("personalization-channel-toggle")).not.toBeChecked();
+  await expect(channelCard.getByRole("switch")).not.toBeChecked();
 
   await page.request.delete(`/api/v1/channels/${channel.channelId}`);
   for (const agent of agents) {

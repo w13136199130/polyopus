@@ -9,6 +9,7 @@ import {
   adminStorage,
   groups,
   invites,
+  sourceActors,
   roles,
   storageApi,
   users,
@@ -26,6 +27,7 @@ export const adminKeys = {
   users: ["admin-users"] as const,
   roles: ["admin-roles"] as const,
   groups: ["admin-groups"] as const,
+  sourceActors: ["admin-source-actors"] as const,
   invites: ["admin-invites"] as const,
 };
 
@@ -71,6 +73,44 @@ export function useDeleteGroup() {
   return useMutation({
     mutationFn: groups.remove,
     onSuccess: () => void client.invalidateQueries({ queryKey: adminKeys.groups }),
+  });
+}
+
+export function useSourceActors() {
+  return useQuery({
+    queryKey: adminKeys.sourceActors,
+    queryFn: () => sourceActors.list(),
+  });
+}
+
+export function useCreateSourceActor() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: sourceActors.create,
+    onSuccess: () => void client.invalidateQueries({ queryKey: adminKeys.sourceActors }),
+  });
+}
+
+export function useUpdateSourceActor() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ actorId, ...body }: {
+      actorId: string;
+      displayName?: string | null;
+      linkedUserId?: string | null;
+      kind?: "human" | "bot" | "system";
+      status?: "active" | "merged" | "deleted";
+      metadata?: Record<string, unknown>;
+    }) => sourceActors.update(actorId, body),
+    onSuccess: () => void client.invalidateQueries({ queryKey: adminKeys.sourceActors }),
+  });
+}
+
+export function useDeleteSourceActor() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: sourceActors.remove,
+    onSuccess: () => void client.invalidateQueries({ queryKey: adminKeys.sourceActors }),
   });
 }
 
