@@ -4,21 +4,46 @@
 export interface AcceptInviteBody { display_name?: string | null; password: string; token: string }
 export interface AddBudgetBody { additionalCostMicros?: number; additionalTokens?: number }
 export interface AgentBindingsBody { items?: Array<AgentSkillItemBody>; skillIds?: Array<string> }
+export interface AgentBundle { agent: AgentBundleAgent; external?: Array<string>; format: string; manifest: Record<string, unknown>; source?: Record<string, unknown>; version: number }
+export interface AgentBundleAgent { description?: string; mbti?: string; model?: string; name: string; systemPrompt?: string }
 export interface AgentBundleImportBody { bundle: Record<string, unknown>; name?: string | null }
+export interface AgentBundleImportResult { agentId: string; capabilitiesHash: string; hashMatched: boolean; name: string; sourceHash: string; versionId?: string | null; warnings: Array<string> }
+export interface AgentChannelListResponse { items: Array<AgentChannelRow> }
+export type AgentChannelRow = ChannelRow & { agentId: string | null; boundAgentName?: string; enabled: boolean };
 export interface AgentChannelsBody { channelIds?: Array<string> }
 export interface AgentConfigCopyBody { modules: Array<string>; sourceAgentId: string }
+export interface AgentConfigCopyResult { copied: Record<string, number>; modules: Array<string>; skipped: Record<string, number>; sourceAgentId: string; targetAgentId: string; warnings: Array<string> }
 export interface AgentConfigResetBody { module: string }
+export interface AgentConfigResetResult { agentId: string; cleared: number; module: string }
 export interface AgentCreateBody { description?: string | null; model?: string | null; name: string; storageBackendId?: string | null; systemPrompt?: string | null }
+export interface AgentDeleteResponse { agentId: string; ok: boolean }
+export interface AgentEffective { agentId: string; channels: Array<string>; connectors: Array<string>; knowledge: Array<string>; memory: AgentEffectiveMemory; model: string | null; promptHash: string; provenance: Record<string, CapabilitySource>; skills: Array<string>; subagents: Array<string>; tools: Array<string>; versionId: string | null }
+export interface AgentEffectiveMemory { captureMode?: string; enabled: boolean; scope: string }
+export interface AgentExplain { agentId: string; capability: CapabilityKey; enabled: boolean; item: string | null; provenance: Record<string, CapabilitySource>; reason: string; source: CapabilitySource; value: Array<string>; versionId: string | null }
+export interface AgentFile { content: string; name: string; updatedAt: number }
+export interface AgentFileDeleteResponse { name: string; ok: boolean }
+export interface AgentFileListResponse { agentId: string; items: Array<AgentFile> }
 export interface AgentFileRenameBody { to: string }
 export interface AgentFileWriteBody { content: string }
+export interface AgentListResponse { items: Array<AgentRow>; templates: Array<AgentTemplate>; tiers?: Array<CapabilityTier> }
+export interface AgentMarketInfo { name?: string; packId?: string; slug?: string; source?: string }
 export interface AgentPatchBody { avatar?: string | null; color?: string | null; description?: string | null; knowledge?: Array<string> | null; mbti?: string | null; model?: string | null; name?: string | null; status?: string | null; storageBackendId?: string | null; systemPrompt?: string | null; tagline?: string | null; visibility?: string | null }
 export interface AgentRollbackBody { version: number }
+export interface AgentRow { agentId: string; avatar?: string; color?: string; createdAt: number; createdBy?: string; description: string | null; draftModel?: string; draftSystemPrompt?: string; id: string; knowledge?: Array<string>; market?: AgentMarketInfo | null; mbti?: string; model: string | null; name: string; status: "draft" | "published" | "disabled"; storageBackend?: string; storageBackendId?: string; storageRoot?: string; systemPrompt: string; tagline?: string; tools?: Array<string>; updatedAt: number; version: number; visibility?: "private" | "all"; workspaceDir?: string }
+export interface AgentSkillBinding { description: string; emoji: string; enabled: boolean; name: string; packId: string; packName: string; path: string; skillId: string }
+export interface AgentSkillBindingListResponse { items: Array<AgentSkillBinding> }
 export interface AgentSkillItemBody { enabled?: boolean; skillId: string }
+export interface AgentTemplate { description: string; emoji: string; id: string; model: string; name: string; systemPrompt: string; tags: Array<string>; tier?: string }
 export interface AgentTestBody { message: string }
+export interface AgentTestResponse { status: string; threadId: string; turnId: string }
 export interface AgentToolBody { config?: Record<string, unknown> | null; enabled?: boolean; toolKey: string }
 export interface AgentToolsBody { items: Array<AgentToolBody> }
+export interface AgentVersion { config?: Record<string, unknown>; files?: Record<string, string>; isCurrent: boolean; publishedAt: number; publishedBy?: string | null; version: number }
+export interface AgentVersionListResponse { items: Array<AgentVersion> }
 export interface AnswerBody { answer?: string | null; decision?: string | null }
 export interface AppConfigBody { config: Record<string, unknown> }
+export interface AttachmentInfo { artifactId?: string; attachmentId?: string; createdAt: number; filename?: string; id: string; messageId?: string | null; mime: string; name: string; sha256?: string; size: number; status?: string; threadId?: string | null; url?: string }
+export interface AuthMeResponse { user: SessionUser }
 export interface BackupAutoBody { autoEnabled?: boolean | null; includes?: Record<string, unknown> | null; intervalHours?: number | null; retentionCount?: number | null }
 export interface BackupCreateBody { includes?: Record<string, unknown> | null }
 export interface BackupImportBody { contentBase64: string }
@@ -27,14 +52,36 @@ export interface BatchQuotaBody { items: Array<BatchQuotaItem> }
 export interface BatchQuotaItem { limit: number; metric: string; scope: string; scopeId: string; subjectId?: string; window: string }
 export interface BatchUsersBody { action: "enable" | "disable" | "delete"; userIds: Array<string> }
 export interface BranchThreadBody { messageId?: string | null; title?: string | null }
+export type CapabilityKey = "prompt" | "model" | "skills" | "tools" | "connectors" | "knowledge" | "subagents" | "channels" | "memory";
+export type CapabilitySource = "catalog" | "expert" | "session";
+export interface CapabilityTier { allowConnectors: boolean; allowKnowledge: boolean; description: string; id: string; maxSubagents?: number | null; name: string; tools: string }
 export interface CaptchaBody { provider?: string }
 export interface ChannelCreateBody { appId: string; appSecret: string; approvers?: Array<string> | null; displayName: string; encryptKey?: string | null; kind?: string; verificationToken?: string | null }
 export interface ChannelPatchBody { appId?: string | null; appSecret?: string | null; approvers?: Array<string> | null; displayName?: string | null; encryptKey?: string | null; status?: string | null; verificationToken?: string | null }
 export interface ChannelRouteItem { agentId: string; enabled?: boolean; matchType: string; pattern?: string; priority?: number }
 export interface ChannelRouteTestBody { actor?: string; mentions?: Array<string>; text: string; threadKey?: string }
 export interface ChannelRoutesBody { items: Array<ChannelRouteItem> }
+export interface ChannelRow { appId: string | null; approvers: Array<string>; channelId: string; createdAt: number; createdBy: string; credentialsSet: { appSecret: boolean; encryptKey: boolean; verificationToken: boolean }; displayName: string; kind: string; lastError: string | null; sourceId: string | null; status: string; updatedAt: number; visibility: "owner" | "groups" | "all"; webhookPath: string }
+export interface CompactResult { afterTokens: number; beforeTokens: number; probesPassed: boolean; snapshotRef?: string; strategy: string }
 export interface CompactThreadBody { strategy?: "auto" | "clear" | "compress" }
 export interface ConflictResolveBody { keep: "new" | "old" }
+export interface ConnectorCatalogResponse { items: Array<ConnectorCatalogRow> }
+export interface ConnectorCatalogRow { authKind: string; capability?: string; catalogId: string; category: string | null; credentialOnly?: boolean; executionReady?: boolean; executionReason?: string | null; executionSupported?: boolean; kind: string; name: string; note?: string; probeMode?: string; toolExecutionSupported?: boolean }
+export interface ConnectorDeleteResponse { instanceId: string; ok: boolean }
+export interface ConnectorDiscoverResponse { errors: Array<{ error: string; server: string }>; items: Array<ConnectorToolRow> }
+export interface ConnectorInstanceRow { authKind: string; authorized?: boolean; capability?: string; capabilityNote?: string; configured: boolean; createdAt: number; credentialOnly?: boolean; defaultOpen: boolean; displayName: string; executionReady?: boolean; executionReason?: string | null; executionSupported?: boolean; instanceId: string; kind: string; lastDiscoverAt?: number | null; lastError?: string | null; lastProbeAt: number | null; lastRefreshAt?: number | null; oauthStatus?: string; ownerId: string; probeMode?: string; providerAccount?: string | null; scopes?: Array<string>; shared: boolean; status: string; tokenExpired?: boolean; tokenExpiresAt?: number | null; toolExecutionSupported?: boolean; toolsCount: number; updatedAt: number }
+export interface ConnectorListResponse { items: Array<ConnectorInstanceRow> }
+export interface ConnectorOAuthCallbackResponse { ok: boolean; stateId: string; status: string }
+export interface ConnectorOAuthPendingResponse { expiresAt?: number; instanceId?: string; kind: string; redirectUri?: string; scopes?: Array<string>; stateId: string; status: string }
+export type ConnectorOAuthRefreshResult = ConnectorInstanceRow & { expiresAt?: number; refreshed: boolean };
+export type ConnectorOAuthRevokeResult = ConnectorInstanceRow & { remoteRevoked: boolean; revoked: boolean };
+export interface ConnectorOAuthStartResponse { authorizeUrl: string; expiresAt?: number; instanceId?: string; kind?: string; redirectUri?: string; scopes?: Array<string>; stateId: string; status: string }
+export type ConnectorProbeResult = ConnectorInstanceRow & { error?: string; message?: string; mode?: string; ok: boolean; remoteChecked?: boolean };
+export interface ConnectorToolListResponse { items: Array<ConnectorToolRow> }
+export interface ConnectorToolRow { description: string; enabled?: boolean; inputSchema: Record<string, unknown>; server: string; toolKey: string; toolName: string; wireName: string }
+export interface ContextSegment { budget: number; name: ContextSegmentName; tokens: number }
+export type ContextSegmentName = "system" | "tools" | "skills" | "memory" | "knowledge" | "summary" | "recent" | "input" | "output";
+export interface ContextUsage { compactedAt?: number | null; segments: Array<ContextSegment>; threadId: string; used: number; window: number }
 export interface CreateCronBody { name: string; schedule: string; text?: string; timezone?: string }
 export interface CreateInviteBody { email: string; expires_in_hours?: number; role?: string }
 export interface CreateKeyBody { expires_in_seconds?: number | null; name: string; scopes?: Array<string> }
@@ -66,12 +113,31 @@ export interface InstanceCreateBody { authKind?: string | null; config?: Record<
 export interface InstancePatchBody { config?: Record<string, unknown> | null; defaultOpen?: boolean | null; displayName?: string | null; shared?: boolean | null; status?: string | null }
 export interface KbCreateBody { description?: string | null; name: string; visibility?: string | null }
 export interface KbPatchBody { description?: string | null; name?: string | null; visibility?: string | null }
+export interface KnowledgeBaseListResponse { items: Array<KnowledgeBaseRow>; retrieval?: KnowledgeRetrievalCapabilities }
+export interface KnowledgeBaseRow { chunkCount: number; createdAt: number; description: string | null; docCount: number; embeddingDim?: number | null; embeddingModel?: string | null; embeddingVersion?: string | null; kbId: string; name: string; ownerId?: string; status: string; updatedAt: number; visibility?: "private" | "tenant" | "public" }
+export interface KnowledgeDeleteResponse { kbId: string; ok: boolean }
+export interface KnowledgeDocDeleteResponse { docId: string; ok: boolean }
+export interface KnowledgeDocListResponse { items: Array<KnowledgeDocRow> }
+export interface KnowledgeDocRow { chunkCount: number; createdAt: number; docId: string; filename: string; kbId: string; mime: string; sha256: string; size: number; status: string }
+export interface KnowledgeEmbeddingInfo { dimension?: number; model: string; provider: string; semantic?: boolean; serviceId: string; strategy?: string }
+export interface KnowledgeHit { chunkId: string; content: string; doc: string; heading: string | null; score: number; span: Array<number> }
+export interface KnowledgePreviewChunk { content: string; heading: string | null; idx: number }
+export interface KnowledgePreviewResponse { chunks: Array<KnowledgePreviewChunk>; doc: KnowledgeDocRow }
+export interface KnowledgeRetrievalCapabilities { checks?: Array<KnowledgeRetrievalCheck>; defaultMode: string; embeddingConfigured: boolean; embeddingModel?: string | null; embeddingProvider?: string | null; embeddingSemantic?: boolean; embeddingStrategy?: string | null; featureEnabled?: boolean; modes: Array<string>; notes?: Record<string, string>; prerequisitesOk?: boolean; reason?: string | null; vectorBackend?: KnowledgeVectorBackend }
+export interface KnowledgeRetrievalCheck { detail: string; id: string; ok: boolean }
+export interface KnowledgeSearchKb { kbId: string; name: string }
+export interface KnowledgeSearchResult { components?: { embedding: number; lexical: number }; embedding?: KnowledgeEmbeddingInfo; fallback?: string; hits: Array<KnowledgeHit>; kb?: KnowledgeSearchKb; mode?: string; reason?: string; status: "ok" | "abstain"; vectorBackend?: string | null }
+export interface KnowledgeVectorBackend { available: boolean; detail?: string | null; engine: string; version?: string | null }
 export interface LoginBody { mfa_code?: string | null; password: string; tenant?: string | null; username: string }
+export interface LoginResponse { accessToken: string; expiresIn: number; refreshToken?: string; user: SessionUser }
 export interface MediaBody { count?: number; model?: string | null; prompt: string; size?: string | null }
 export interface MemoryCreateBody { agentId?: string | null; confidence?: number; evidence?: Record<string, unknown> | null; kind: "fact" | "preference" | "episode" | "profile" | "skill"; text: string }
 export interface MemoryPatchBody { reason?: string | null; status?: "active" | "retired" | "pending_review" | null; text?: string | null }
 export interface MemoryPauseBody { paused: boolean; until?: string | null }
 export interface MemorySettingsBody { agentId?: string | null; captureMode?: "turn_end" | "idle" | "interval"; enabled?: boolean; extractorModel?: string; idleMinutes?: number; intervalMinutes?: number }
+export interface Message { blocks?: Array<MessageBlock>; content: string; createdAt: number; messageId: string; role: "user" | "assistant" | "system" | "tool"; seq: number; status: string; threadId: string; turnId: string; usedSkills?: Array<SkillUsageEntry> }
+export interface MessageBlock { text?: string; type: string; [key: string]: unknown }
+export interface MessageListResponse { items: Array<Message> }
 export interface MfaCodeBody { code: string }
 export interface ModelPatchBody { caps?: Record<string, unknown> | null; displayName?: string | null; enabled?: boolean | null; isDefault?: boolean | null }
 export interface ModelPriceUpsertBody { cachedPerMtok?: number; currency?: "CNY" | "USD"; effectiveFrom?: number | null; inputPerMtok: number; model: string; outputPerMtok: number }
@@ -79,6 +145,7 @@ export interface ModelsEnabledBody { enabled: boolean }
 export interface OAuthStartBody { instanceId?: string | null; kind: string; redirectUri?: string | null; scopes?: Array<string> | null }
 export interface ObservabilityBody { baseUrl?: string; clearSecret?: boolean; enabled?: boolean; publicKey?: string; secretKey?: string | null }
 export interface ObservabilityTestBody { baseUrl?: string; publicKey?: string; secretKey?: string | null }
+export interface OkResponse { ok: boolean }
 export interface PackCreateBody { description?: string; name: string; shared?: boolean }
 export interface PackImportBody { contentBase64: string; filename?: string | null; name?: string | null }
 export interface PackPatchBody { description?: string | null; name?: string | null; shared?: boolean | null }
@@ -86,10 +153,12 @@ export interface PackageValidateBody { contentBase64: string; filename?: string;
 export interface PasskeyBody { loginEnabled?: boolean; origins?: Array<string>; rpId?: string; rpName?: string }
 export interface PatchCronBody { enabled?: boolean | null; name?: string | null; schedule?: string | null; text?: string | null; timezone?: string | null }
 export interface PatchThreadBody { pinned?: boolean | null; settings?: Record<string, unknown> | null; title?: string | null }
+export interface Personality { mbti?: string | null }
 export interface PersonalityBody { mbti?: string | null }
 export interface PluginPatchBody { enabled?: boolean | null; reason?: string; revoked?: boolean | null; version?: string }
 export interface PolicyBody { rules: Array<Record<string, unknown>> }
 export interface PostTurnBody { attachmentIds?: Array<string> | null; attachments?: Array<string>; clientMessageId?: string | null; content?: string; mode?: "act" | "ask" | "plan" }
+export interface PostTurnResponse { messageId: string; status: string; turnId: string }
 export interface ProactiveRunBody { agentId?: string | null }
 export interface ProactiveSettingsBody { agentId?: string | null; conversationTrigger?: boolean; cooldownHours?: number; dailyTime?: string; emotionTrigger?: boolean; enabled?: boolean; idleHours?: number; scheduleEnabled?: boolean }
 export interface ProviderBody { apiKey?: string; baseUrl: string; defaultModel?: string | null; disabledModels?: Array<string>; fallbackChain?: Array<string>; models?: Array<string>; name: string; note?: string }
@@ -109,21 +178,32 @@ export interface SecuritySettingsBody { commandGuard: Record<string, unknown>; f
 export interface ServiceCreateBody { apiKey?: string; baseUrl?: string; config?: Record<string, unknown>; kind?: string; name: string }
 export interface ServiceTestBody { capability?: string | null; input?: string; model?: string | null }
 export interface ServiceUpdateBody { apiKey?: string | null; baseUrl?: string | null; clearApiKey?: boolean; config?: Record<string, unknown> | null; enabled?: boolean | null; name?: string | null }
+export interface SessionUser { defaultAgentId?: string | null; displayName: string; isOwner: boolean; mbti?: string | null; mfaEnabled?: boolean; notificationPrefs?: Record<string, boolean>; permissions?: Array<string>; roles?: Array<string>; tenantId: string; userId: string; username: string }
 export interface SettingsBody { config?: Record<string, unknown> | null; defaultServiceId?: string | null; enabled?: boolean | null }
 export interface SkillCreateBody { allowedTools?: Array<string> | null; content: string; dependencies?: Array<string> | null; description?: string; display?: Record<string, Record<string, string>> | null; emoji?: string; metadata?: Record<string, string> | null; name: string; version?: string | null }
 export interface SkillEnabledBody { enabled: boolean }
 export interface SkillPatchBody { allowedTools?: Array<string> | null; content?: string | null; dependencies?: Array<string> | null; description?: string | null; display?: Record<string, Record<string, string>> | null; emoji?: string | null; metadata?: Record<string, string> | null; name?: string | null; version?: string | null }
 export interface SkillPolishBody { field?: "description" | "displayName" | "displayDescription" | "content"; locale?: "zh" | "en"; text: string }
+export interface SkillUsageEntry { agentId: string; contentHash: string; createdAt: number; reason: string; runId: string; skillId: string; skillName: string; threadId: string; turnId: string; usageId: number }
 export interface SnoozeBody { until: number }
 export interface SourceActorCreateBody { actorId?: string | null; displayName?: string | null; externalId: string; kind?: "human" | "bot" | "system"; linkedUserId?: string | null; sourceKind: string; status?: "active" | "merged" | "deleted" }
 export interface SourceActorUpdateBody { displayName?: string | null; kind?: "human" | "bot" | "system" | null; linkedUserId?: string | null; metadata?: Record<string, unknown> | null; status?: "active" | "merged" | "deleted" | null }
 export interface SpeechBody { model?: string | null; text: string; voice?: string | null }
-export interface SteerBody { clientPendingId?: string | null; content?: unknown; kind?: string }
+export interface SteerBody { clientPendingId?: string | null; content?: unknown; kind?: string; [key: string]: unknown }
+export interface SteerDeleteResponse { id: string; ok: boolean; status: string; steerId: string }
+export interface SteerItem { clientPendingId?: string | null; content?: unknown; createdAt: number; drainedAt?: number | null; id: string; kind: string; status: "queued" | "drained" | "removed" | "rejected"; steerId?: string; text?: string; turnId: string }
+export interface SteerListResponse { items: Array<SteerItem>; turnId: string }
 export interface StorageBackendCreateBody { config?: Record<string, unknown>; kind: string; name: string; secretAccessKey?: string | null; status?: string | null }
 export interface StorageBackendPatchBody { config?: Record<string, unknown> | null; kind?: string | null; migrateData?: boolean | null; name?: string | null; secretAccessKey?: string | null; status?: string | null }
+export interface SubagentCatalog { categories: Array<SubagentCatalogCategory>; items: Array<SubagentCatalogEntry> }
+export interface SubagentCatalogCategory { count: number; key: string; label: string }
+export interface SubagentCatalogEntry { catalogId: string; category: string; color: string; description: string; emoji: string; instructions: string; name: string; slug: string }
 export interface SubagentCreateBody { capabilities?: Record<string, unknown> | null; color?: string; description?: string; emoji?: string; instructions?: string; model?: string | null; name: string; slug: string }
+export interface SubagentDeleteResponse { ok: boolean; subagentId: string }
 export interface SubagentInstallBody { catalogId: string }
+export interface SubagentListResponse { items: Array<SubagentRow> }
 export interface SubagentPatchBody { capabilities?: Record<string, unknown> | null; color?: string | null; description?: string | null; emoji?: string | null; instructions?: string | null; model?: string | null; name?: string | null }
+export interface SubagentRow { agentId: string; catalogHash?: string; catalogId: string | null; catalogLatestHash?: string | null; catalogLatestVersion?: string | null; catalogVersion?: string; color: string; createdAt: number; description: string; emoji: string; enabled: boolean; instructions: string; model: string | null; name: string; source: "created" | "catalog" | "migrated"; subagentId: string; updatedAt: number; upgradeAvailable: boolean }
 export interface TeamCreateBody { description?: string | null; leadId?: string | null; memberIds?: Array<string> | null; name: string }
 export interface TeamMemberBody { agentId: string; role?: string }
 export interface TeamPatchBody { description?: string | null; name?: string | null }
@@ -131,11 +211,18 @@ export interface TeamRunBody { memberIds?: Array<string> | null; plan?: Array<Re
 export interface TeamStopBody { scope?: string }
 export interface TenantPurgeBody { confirmName: string; reason: string }
 export interface TestReplyBody { callback_url?: string | null }
+export interface Thread { agentId?: string | null; agentVersionId?: string | null; branchOf?: string | null; createdAt: number; lastMessageAt: number; ownerId?: string; pinned?: boolean; preview?: string | null; readOnly?: boolean; settings?: ThreadSettings; source?: string; sourceLabel?: string; status: string; threadId: string; title: string; unreadCount: number; visibility?: string }
+export interface ThreadDeleteResponse { compact?: boolean; ok: boolean; threadId: string; vacuumed?: boolean }
+export interface ThreadListResponse { items: Array<Thread> }
+export interface ThreadSettings { approvalPolicy?: "ask" | "auto"; approvedTools?: Array<string>; connectorIds?: Array<string>; dismissedTaskTurns?: Array<string>; kbIds?: Array<string>; mode?: "act" | "ask" | "plan"; model?: string; subagentIds?: Array<string>; ticketCards?: Record<string, string>; [key: string]: unknown }
+export interface ThreadTraceResponse { items: Array<TraceEvent> }
 export interface ToolPatchBody { enabledGlobal: boolean }
 export interface ToolToggleBody { enabled: boolean; toolKey: string }
 export interface TopicPatchBody { summary?: string | null; title?: string | null }
 export interface TopicRebuildBody { agentId?: string | null }
+export interface TraceEvent { payload: Record<string, unknown>; runId?: string | null; seq: number; ts: number; turnId?: string | null; type: string }
 export interface TranscribeBody { audioBase64: string; contentType?: string; filename?: string; model?: string | null }
+export interface TurnActionResponse { status: string; turnId: string }
 export interface UpdateMeBody { displayName?: string | null; notificationPrefs?: Record<string, boolean> | null }
 export interface UpdateQuotaBody { limit: number }
 export interface UpdateTicketBody { assigneeId?: string | null; content?: string | null; title?: string | null }
@@ -508,13 +595,24 @@ export type OpenApiRouteKey = keyof typeof OPENAPI_ROUTES;
 
 export interface OpenApiOperation {
   operationId: string;
+  method: string;
+  path: string;
   requestBody?: unknown;
+  parameters: { path: Record<string, unknown>; query: Record<string, unknown> };
+  response: unknown;
   responses: Record<string, unknown>;
 }
 
 export interface OpenApiOperations {
   "DELETE /api/v1/admin/app/env-vars/{name}": {
     operationId: "delete_env_var_api_v1_admin_app_env_vars__name__delete";
+    method: "DELETE";
+    path: "/api/v1/admin/app/env-vars/{name}";
+    parameters: {
+      path: { name: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -522,6 +620,13 @@ export interface OpenApiOperations {
   };
   "DELETE /api/v1/admin/backup/{backup_id}": {
     operationId: "delete_backup_api_v1_admin_backup__backup_id__delete";
+    method: "DELETE";
+    path: "/api/v1/admin/backup/{backup_id}";
+    parameters: {
+      path: { backup_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -529,6 +634,13 @@ export interface OpenApiOperations {
   };
   "DELETE /api/v1/admin/model-services/{service_id}": {
     operationId: "delete_service_api_v1_admin_model_services__service_id__delete";
+    method: "DELETE";
+    path: "/api/v1/admin/model-services/{service_id}";
+    parameters: {
+      path: { service_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -536,6 +648,13 @@ export interface OpenApiOperations {
   };
   "DELETE /api/v1/admin/providers/{provider_id}": {
     operationId: "delete_provider_api_v1_admin_providers__provider_id__delete";
+    method: "DELETE";
+    path: "/api/v1/admin/providers/{provider_id}";
+    parameters: {
+      path: { provider_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -543,6 +662,13 @@ export interface OpenApiOperations {
   };
   "DELETE /api/v1/admin/source-actors/{actor_id}": {
     operationId: "delete_source_actor_api_v1_admin_source_actors__actor_id__delete";
+    method: "DELETE";
+    path: "/api/v1/admin/source-actors/{actor_id}";
+    parameters: {
+      path: { actor_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -550,6 +676,13 @@ export interface OpenApiOperations {
   };
   "DELETE /api/v1/admin/storage/backends/{backend_id}": {
     operationId: "delete_backend_api_v1_admin_storage_backends__backend_id__delete";
+    method: "DELETE";
+    path: "/api/v1/admin/storage/backends/{backend_id}";
+    parameters: {
+      path: { backend_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -557,7 +690,14 @@ export interface OpenApiOperations {
   };
   "DELETE /api/v1/admin/tenants/{tenant_id}": {
     operationId: "purge_tenant_api_v1_admin_tenants__tenant_id__delete";
+    method: "DELETE";
+    path: "/api/v1/admin/tenants/{tenant_id}";
   requestBody: TenantPurgeBody;
+    parameters: {
+      path: { tenant_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "202": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -565,27 +705,55 @@ export interface OpenApiOperations {
   };
   "DELETE /api/v1/agents/{agent_id}": {
     operationId: "delete_agent_api_v1_agents__agent_id__delete";
+    method: "DELETE";
+    path: "/api/v1/agents/{agent_id}";
+    parameters: {
+      path: { agent_id: string };
+      query: Record<string, never>;
+    };
+    response: AgentDeleteResponse;
     responses: {
-    "200": Record<string, unknown>;
+    "200": AgentDeleteResponse;
     "422": HTTPValidationError;
     };
   };
   "DELETE /api/v1/agents/{agent_id}/files/{name}": {
     operationId: "delete_agent_file_api_v1_agents__agent_id__files__name__delete";
+    method: "DELETE";
+    path: "/api/v1/agents/{agent_id}/files/{name}";
+    parameters: {
+      path: { agent_id: string; name: string };
+      query: Record<string, never>;
+    };
+    response: AgentFileDeleteResponse;
     responses: {
-    "200": Record<string, unknown>;
+    "200": AgentFileDeleteResponse;
     "422": HTTPValidationError;
     };
   };
   "DELETE /api/v1/agents/{agent_id}/subagents/{subagent_id}": {
     operationId: "delete_subagent_api_v1_agents__agent_id__subagents__subagent_id__delete";
+    method: "DELETE";
+    path: "/api/v1/agents/{agent_id}/subagents/{subagent_id}";
+    parameters: {
+      path: { agent_id: string; subagent_id: string };
+      query: Record<string, never>;
+    };
+    response: SubagentDeleteResponse;
     responses: {
-    "200": Record<string, unknown>;
+    "200": SubagentDeleteResponse;
     "422": HTTPValidationError;
     };
   };
   "DELETE /api/v1/auth/mfa/{method}": {
     operationId: "mfa_disable_api_v1_auth_mfa__method__delete";
+    method: "DELETE";
+    path: "/api/v1/auth/mfa/{method}";
+    parameters: {
+      path: { method: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -593,6 +761,13 @@ export interface OpenApiOperations {
   };
   "DELETE /api/v1/channels/{channel_id}": {
     operationId: "delete_channel_api_v1_channels__channel_id__delete";
+    method: "DELETE";
+    path: "/api/v1/channels/{channel_id}";
+    parameters: {
+      path: { channel_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -600,13 +775,27 @@ export interface OpenApiOperations {
   };
   "DELETE /api/v1/connectors/instances/{instance_id}": {
     operationId: "delete_instance_api_v1_connectors_instances__instance_id__delete";
+    method: "DELETE";
+    path: "/api/v1/connectors/instances/{instance_id}";
+    parameters: {
+      path: { instance_id: string };
+      query: Record<string, never>;
+    };
+    response: ConnectorDeleteResponse;
     responses: {
-    "200": Record<string, unknown>;
+    "200": ConnectorDeleteResponse;
     "422": HTTPValidationError;
     };
   };
   "DELETE /api/v1/cron-jobs/{job_id}": {
     operationId: "delete_cron_job_api_v1_cron_jobs__job_id__delete";
+    method: "DELETE";
+    path: "/api/v1/cron-jobs/{job_id}";
+    parameters: {
+      path: { job_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -614,6 +803,13 @@ export interface OpenApiOperations {
   };
   "DELETE /api/v1/expert-market/installations/{agent_id}": {
     operationId: "uninstall_expert_agent_api_v1_expert_market_installations__agent_id__delete";
+    method: "DELETE";
+    path: "/api/v1/expert-market/installations/{agent_id}";
+    parameters: {
+      path: { agent_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -621,6 +817,13 @@ export interface OpenApiOperations {
   };
   "DELETE /api/v1/groups/{group_id}": {
     operationId: "delete_group_api_v1_groups__group_id__delete";
+    method: "DELETE";
+    path: "/api/v1/groups/{group_id}";
+    parameters: {
+      path: { group_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -628,6 +831,13 @@ export interface OpenApiOperations {
   };
   "DELETE /api/v1/invites/{invite_id}": {
     operationId: "revoke_invite_api_v1_invites__invite_id__delete";
+    method: "DELETE";
+    path: "/api/v1/invites/{invite_id}";
+    parameters: {
+      path: { invite_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -635,20 +845,41 @@ export interface OpenApiOperations {
   };
   "DELETE /api/v1/knowledge-bases/{kb_id}": {
     operationId: "delete_kb_api_v1_knowledge_bases__kb_id__delete";
+    method: "DELETE";
+    path: "/api/v1/knowledge-bases/{kb_id}";
+    parameters: {
+      path: { kb_id: string };
+      query: Record<string, never>;
+    };
+    response: KnowledgeDeleteResponse;
     responses: {
-    "200": Record<string, unknown>;
+    "200": KnowledgeDeleteResponse;
     "422": HTTPValidationError;
     };
   };
   "DELETE /api/v1/knowledge-docs/{doc_id}": {
     operationId: "delete_doc_api_v1_knowledge_docs__doc_id__delete";
+    method: "DELETE";
+    path: "/api/v1/knowledge-docs/{doc_id}";
+    parameters: {
+      path: { doc_id: string };
+      query: Record<string, never>;
+    };
+    response: KnowledgeDocDeleteResponse;
     responses: {
-    "200": Record<string, unknown>;
+    "200": KnowledgeDocDeleteResponse;
     "422": HTTPValidationError;
     };
   };
   "DELETE /api/v1/me/api-keys/{api_key_id}": {
     operationId: "revoke_key_api_v1_me_api_keys__api_key_id__delete";
+    method: "DELETE";
+    path: "/api/v1/me/api-keys/{api_key_id}";
+    parameters: {
+      path: { api_key_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -656,6 +887,13 @@ export interface OpenApiOperations {
   };
   "DELETE /api/v1/memories/emotions/{entry_id}": {
     operationId: "delete_emotion_api_v1_memories_emotions__entry_id__delete";
+    method: "DELETE";
+    path: "/api/v1/memories/emotions/{entry_id}";
+    parameters: {
+      path: { entry_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -663,6 +901,13 @@ export interface OpenApiOperations {
   };
   "DELETE /api/v1/memories/topics/{topic_id}": {
     operationId: "delete_memory_topic_api_v1_memories_topics__topic_id__delete";
+    method: "DELETE";
+    path: "/api/v1/memories/topics/{topic_id}";
+    parameters: {
+      path: { topic_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -670,6 +915,13 @@ export interface OpenApiOperations {
   };
   "DELETE /api/v1/memories/{memory_id}": {
     operationId: "delete_memory_api_v1_memories__memory_id__delete";
+    method: "DELETE";
+    path: "/api/v1/memories/{memory_id}";
+    parameters: {
+      path: { memory_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -677,6 +929,13 @@ export interface OpenApiOperations {
   };
   "DELETE /api/v1/plugins/{plugin_id}": {
     operationId: "uninstall_plugin_api_v1_plugins__plugin_id__delete";
+    method: "DELETE";
+    path: "/api/v1/plugins/{plugin_id}";
+    parameters: {
+      path: { plugin_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -684,6 +943,13 @@ export interface OpenApiOperations {
   };
   "DELETE /api/v1/roles/{role_id}": {
     operationId: "delete_role_api_v1_roles__role_id__delete";
+    method: "DELETE";
+    path: "/api/v1/roles/{role_id}";
+    parameters: {
+      path: { role_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -691,6 +957,13 @@ export interface OpenApiOperations {
   };
   "DELETE /api/v1/skill-packs/{pack_id}": {
     operationId: "delete_pack_api_v1_skill_packs__pack_id__delete";
+    method: "DELETE";
+    path: "/api/v1/skill-packs/{pack_id}";
+    parameters: {
+      path: { pack_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -698,6 +971,13 @@ export interface OpenApiOperations {
   };
   "DELETE /api/v1/skill-packs/{pack_id}/skills/{skill_id}": {
     operationId: "delete_skill_api_v1_skill_packs__pack_id__skills__skill_id__delete";
+    method: "DELETE";
+    path: "/api/v1/skill-packs/{pack_id}/skills/{skill_id}";
+    parameters: {
+      path: { pack_id: string; skill_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -705,6 +985,13 @@ export interface OpenApiOperations {
   };
   "DELETE /api/v1/sources/{source_id}": {
     operationId: "delete_source_api_v1_sources__source_id__delete";
+    method: "DELETE";
+    path: "/api/v1/sources/{source_id}";
+    parameters: {
+      path: { source_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -712,6 +999,13 @@ export interface OpenApiOperations {
   };
   "DELETE /api/v1/teams/{team_id}": {
     operationId: "delete_team_api_v1_teams__team_id__delete";
+    method: "DELETE";
+    path: "/api/v1/teams/{team_id}";
+    parameters: {
+      path: { team_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -719,6 +1013,13 @@ export interface OpenApiOperations {
   };
   "DELETE /api/v1/teams/{team_id}/members/{agent_id}": {
     operationId: "remove_member_api_v1_teams__team_id__members__agent_id__delete";
+    method: "DELETE";
+    path: "/api/v1/teams/{team_id}/members/{agent_id}";
+    parameters: {
+      path: { agent_id: string; team_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -726,13 +1027,27 @@ export interface OpenApiOperations {
   };
   "DELETE /api/v1/threads/{thread_id}": {
     operationId: "delete_thread_api_v1_threads__thread_id__delete";
+    method: "DELETE";
+    path: "/api/v1/threads/{thread_id}";
+    parameters: {
+      path: { thread_id: string };
+      query: { compact?: boolean };
+    };
+    response: ThreadDeleteResponse;
     responses: {
-    "200": Record<string, unknown>;
+    "200": ThreadDeleteResponse;
     "422": HTTPValidationError;
     };
   };
   "DELETE /api/v1/tickets/{ticket_id}": {
     operationId: "delete_ticket_api_v1_tickets__ticket_id__delete";
+    method: "DELETE";
+    path: "/api/v1/tickets/{ticket_id}";
+    parameters: {
+      path: { ticket_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -740,13 +1055,27 @@ export interface OpenApiOperations {
   };
   "DELETE /api/v1/turns/{turn_id}/steer/{steer_id}": {
     operationId: "remove_steer_api_v1_turns__turn_id__steer__steer_id__delete";
+    method: "DELETE";
+    path: "/api/v1/turns/{turn_id}/steer/{steer_id}";
+    parameters: {
+      path: { steer_id: string; turn_id: string };
+      query: Record<string, never>;
+    };
+    response: SteerDeleteResponse;
     responses: {
-    "200": Record<string, unknown>;
+    "200": SteerDeleteResponse;
     "422": HTTPValidationError;
     };
   };
   "DELETE /api/v1/users/{user_id}": {
     operationId: "delete_user_api_v1_users__user_id__delete";
+    method: "DELETE";
+    path: "/api/v1/users/{user_id}";
+    parameters: {
+      path: { user_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -754,6 +1083,13 @@ export interface OpenApiOperations {
   };
   "DELETE /api/v1/workspace/file": {
     operationId: "delete_entry_api_v1_workspace_file_delete";
+    method: "DELETE";
+    path: "/api/v1/workspace/file";
+    parameters: {
+      path: Record<string, never>;
+      query: { path: string; scope?: string };
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -761,6 +1097,13 @@ export interface OpenApiOperations {
   };
   "DELETE /api/v1/workspace/uploads": {
     operationId: "delete_upload_api_v1_workspace_uploads_delete";
+    method: "DELETE";
+    path: "/api/v1/workspace/uploads";
+    parameters: {
+      path: Record<string, never>;
+      query: { path: string; scope?: string };
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -768,18 +1111,39 @@ export interface OpenApiOperations {
   };
   "GET /api/v1/admin/app": {
     operationId: "app_snapshot_api_v1_admin_app_get";
+    method: "GET";
+    path: "/api/v1/admin/app";
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     };
   };
   "GET /api/v1/admin/app/update": {
     operationId: "check_update_api_v1_admin_app_update_get";
+    method: "GET";
+    path: "/api/v1/admin/app/update";
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     };
   };
   "GET /api/v1/admin/audit": {
     operationId: "list_audit_api_v1_admin_audit_get";
+    method: "GET";
+    path: "/api/v1/admin/audit";
+    parameters: {
+      path: Record<string, never>;
+      query: { action?: string | null; actorId?: string | null; limit?: number; offset?: number; order?: "asc" | "desc"; resourceId?: string | null; resourceType?: string | null; result?: string | null; since?: number | null; ticketId?: string | null; until?: number | null };
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -787,6 +1151,13 @@ export interface OpenApiOperations {
   };
   "GET /api/v1/admin/audit/export": {
     operationId: "export_audit_api_v1_admin_audit_export_get";
+    method: "GET";
+    path: "/api/v1/admin/audit/export";
+    parameters: {
+      path: Record<string, never>;
+      query: { action?: string | null; actorId?: string | null; format?: "csv" | "json" | "jsonl"; order?: "asc" | "desc"; resourceId?: string | null; resourceType?: string | null; result?: string | null; since?: number | null; ticketId?: string | null; until?: number | null };
+    };
+    response: unknown;
     responses: {
     "200": unknown;
     "422": HTTPValidationError;
@@ -794,6 +1165,13 @@ export interface OpenApiOperations {
   };
   "GET /api/v1/admin/backup": {
     operationId: "list_backups_api_v1_admin_backup_get";
+    method: "GET";
+    path: "/api/v1/admin/backup";
+    parameters: {
+      path: Record<string, never>;
+      query: { cursor?: string | null; limit?: number };
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -801,24 +1179,52 @@ export interface OpenApiOperations {
   };
   "GET /api/v1/admin/backup/auto": {
     operationId: "get_auto_api_v1_admin_backup_auto_get";
+    method: "GET";
+    path: "/api/v1/admin/backup/auto";
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     };
   };
   "GET /api/v1/admin/backup/status": {
     operationId: "backup_status_api_v1_admin_backup_status_get";
+    method: "GET";
+    path: "/api/v1/admin/backup/status";
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     };
   };
   "GET /api/v1/admin/data-jobs": {
     operationId: "list_data_jobs_api_v1_admin_data_jobs_get";
+    method: "GET";
+    path: "/api/v1/admin/data-jobs";
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     };
   };
   "GET /api/v1/admin/data-jobs/{job_id}": {
     operationId: "get_data_job_api_v1_admin_data_jobs__job_id__get";
+    method: "GET";
+    path: "/api/v1/admin/data-jobs/{job_id}";
+    parameters: {
+      path: { job_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -826,6 +1232,13 @@ export interface OpenApiOperations {
   };
   "GET /api/v1/admin/memory-metrics": {
     operationId: "memory_metrics_api_v1_admin_memory_metrics_get";
+    method: "GET";
+    path: "/api/v1/admin/memory-metrics";
+    parameters: {
+      path: Record<string, never>;
+      query: { agentId?: string | null; probe?: Array<string> };
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -833,6 +1246,13 @@ export interface OpenApiOperations {
   };
   "GET /api/v1/admin/model-prices": {
     operationId: "list_model_prices_api_v1_admin_model_prices_get";
+    method: "GET";
+    path: "/api/v1/admin/model-prices";
+    parameters: {
+      path: Record<string, never>;
+      query: { currency?: string | null; model?: string | null };
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -840,6 +1260,13 @@ export interface OpenApiOperations {
   };
   "GET /api/v1/admin/model-services/{family}": {
     operationId: "list_services_api_v1_admin_model_services__family__get";
+    method: "GET";
+    path: "/api/v1/admin/model-services/{family}";
+    parameters: {
+      path: { family: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -847,18 +1274,39 @@ export interface OpenApiOperations {
   };
   "GET /api/v1/admin/overview": {
     operationId: "overview_api_v1_admin_overview_get";
+    method: "GET";
+    path: "/api/v1/admin/overview";
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     };
   };
   "GET /api/v1/admin/providers": {
     operationId: "list_providers_api_v1_admin_providers_get";
+    method: "GET";
+    path: "/api/v1/admin/providers";
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     };
   };
   "GET /api/v1/admin/quotas": {
     operationId: "list_quotas_api_v1_admin_quotas_get";
+    method: "GET";
+    path: "/api/v1/admin/quotas";
+    parameters: {
+      path: Record<string, never>;
+      query: { limit?: number; offset?: number };
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -866,6 +1314,13 @@ export interface OpenApiOperations {
   };
   "GET /api/v1/admin/quotas/explain": {
     operationId: "explain_quota_api_v1_admin_quotas_explain_get";
+    method: "GET";
+    path: "/api/v1/admin/quotas/explain";
+    parameters: {
+      path: Record<string, never>;
+      query: { agentId: string; userId: string };
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -873,6 +1328,13 @@ export interface OpenApiOperations {
   };
   "GET /api/v1/admin/quotas/matrix": {
     operationId: "quota_matrix_api_v1_admin_quotas_matrix_get";
+    method: "GET";
+    path: "/api/v1/admin/quotas/matrix";
+    parameters: {
+      path: Record<string, never>;
+      query: { limit?: number; offset?: number; q?: string };
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -880,6 +1342,13 @@ export interface OpenApiOperations {
   };
   "GET /api/v1/admin/quotas/matrix/export": {
     operationId: "export_quota_matrix_api_v1_admin_quotas_matrix_export_get";
+    method: "GET";
+    path: "/api/v1/admin/quotas/matrix/export";
+    parameters: {
+      path: Record<string, never>;
+      query: { q?: string };
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -887,24 +1356,52 @@ export interface OpenApiOperations {
   };
   "GET /api/v1/admin/security": {
     operationId: "security_snapshot_api_v1_admin_security_get";
+    method: "GET";
+    path: "/api/v1/admin/security";
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     };
   };
   "GET /api/v1/admin/security/policy/raw": {
     operationId: "raw_policy_api_v1_admin_security_policy_raw_get";
+    method: "GET";
+    path: "/api/v1/admin/security/policy/raw";
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     };
   };
   "GET /api/v1/admin/settings": {
     operationId: "get_settings_api_v1_admin_settings_get";
+    method: "GET";
+    path: "/api/v1/admin/settings";
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     };
   };
   "GET /api/v1/admin/source-actors": {
     operationId: "list_source_actors_api_v1_admin_source_actors_get";
+    method: "GET";
+    path: "/api/v1/admin/source-actors";
+    parameters: {
+      path: Record<string, never>;
+      query: { limit?: number; offset?: number; q?: string | null; sourceKind?: string | null; status?: string | null };
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -912,25 +1409,53 @@ export interface OpenApiOperations {
   };
   "GET /api/v1/admin/storage": {
     operationId: "storage_snapshot_api_v1_admin_storage_get";
+    method: "GET";
+    path: "/api/v1/admin/storage";
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     };
   };
   "GET /api/v1/admin/storage/backends": {
     operationId: "list_backends_api_v1_admin_storage_backends_get";
+    method: "GET";
+    path: "/api/v1/admin/storage/backends";
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     };
   };
   "GET /api/v1/agents": {
     operationId: "list_agents_api_v1_agents_get";
+    method: "GET";
+    path: "/api/v1/agents";
+    parameters: {
+      path: Record<string, never>;
+      query: { limit?: number; q?: string | null; status?: string | null };
+    };
+    response: AgentListResponse;
     responses: {
-    "200": Record<string, unknown>;
+    "200": AgentListResponse;
     "422": HTTPValidationError;
     };
   };
   "GET /api/v1/agents/{agent_id}": {
     operationId: "get_agent_api_v1_agents__agent_id__get";
+    method: "GET";
+    path: "/api/v1/agents/{agent_id}";
+    parameters: {
+      path: { agent_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -938,48 +1463,97 @@ export interface OpenApiOperations {
   };
   "GET /api/v1/agents/{agent_id}/bundle": {
     operationId: "export_agent_bundle_api_v1_agents__agent_id__bundle_get";
+    method: "GET";
+    path: "/api/v1/agents/{agent_id}/bundle";
+    parameters: {
+      path: { agent_id: string };
+      query: { versionId?: string | null };
+    };
+    response: AgentBundle;
     responses: {
-    "200": Record<string, unknown>;
+    "200": AgentBundle;
     "422": HTTPValidationError;
     };
   };
   "GET /api/v1/agents/{agent_id}/channels": {
     operationId: "list_agent_channels_api_v1_agents__agent_id__channels_get";
+    method: "GET";
+    path: "/api/v1/agents/{agent_id}/channels";
+    parameters: {
+      path: { agent_id: string };
+      query: Record<string, never>;
+    };
+    response: AgentChannelListResponse;
     responses: {
-    "200": Record<string, unknown>;
+    "200": AgentChannelListResponse;
     "422": HTTPValidationError;
     };
   };
   "GET /api/v1/agents/{agent_id}/effective": {
     operationId: "get_agent_effective_api_v1_agents__agent_id__effective_get";
+    method: "GET";
+    path: "/api/v1/agents/{agent_id}/effective";
+    parameters: {
+      path: { agent_id: string };
+      query: { threadId?: string | null; versionId?: string | null };
+    };
+    response: AgentEffective;
     responses: {
-    "200": Record<string, unknown>;
+    "200": AgentEffective;
     "422": HTTPValidationError;
     };
   };
   "GET /api/v1/agents/{agent_id}/explain": {
     operationId: "explain_agent_capability_api_v1_agents__agent_id__explain_get";
+    method: "GET";
+    path: "/api/v1/agents/{agent_id}/explain";
+    parameters: {
+      path: { agent_id: string };
+      query: { capability: string; item?: string | null; threadId?: string | null; versionId?: string | null };
+    };
+    response: AgentExplain;
     responses: {
-    "200": Record<string, unknown>;
+    "200": AgentExplain;
     "422": HTTPValidationError;
     };
   };
   "GET /api/v1/agents/{agent_id}/files": {
     operationId: "list_agent_files_api_v1_agents__agent_id__files_get";
+    method: "GET";
+    path: "/api/v1/agents/{agent_id}/files";
+    parameters: {
+      path: { agent_id: string };
+      query: Record<string, never>;
+    };
+    response: AgentFileListResponse;
     responses: {
-    "200": Record<string, unknown>;
+    "200": AgentFileListResponse;
     "422": HTTPValidationError;
     };
   };
   "GET /api/v1/agents/{agent_id}/files/{name}": {
     operationId: "get_agent_file_api_v1_agents__agent_id__files__name__get";
+    method: "GET";
+    path: "/api/v1/agents/{agent_id}/files/{name}";
+    parameters: {
+      path: { agent_id: string; name: string };
+      query: Record<string, never>;
+    };
+    response: AgentFile;
     responses: {
-    "200": Record<string, unknown>;
+    "200": AgentFile;
     "422": HTTPValidationError;
     };
   };
   "GET /api/v1/agents/{agent_id}/publish-diff": {
     operationId: "get_publish_diff_api_v1_agents__agent_id__publish_diff_get";
+    method: "GET";
+    path: "/api/v1/agents/{agent_id}/publish-diff";
+    parameters: {
+      path: { agent_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -987,27 +1561,55 @@ export interface OpenApiOperations {
   };
   "GET /api/v1/agents/{agent_id}/skills": {
     operationId: "list_agent_skills_api_v1_agents__agent_id__skills_get";
+    method: "GET";
+    path: "/api/v1/agents/{agent_id}/skills";
+    parameters: {
+      path: { agent_id: string };
+      query: Record<string, never>;
+    };
+    response: AgentSkillBindingListResponse;
     responses: {
-    "200": Record<string, unknown>;
+    "200": AgentSkillBindingListResponse;
     "422": HTTPValidationError;
     };
   };
   "GET /api/v1/agents/{agent_id}/subagents": {
     operationId: "list_subagents_api_v1_agents__agent_id__subagents_get";
+    method: "GET";
+    path: "/api/v1/agents/{agent_id}/subagents";
+    parameters: {
+      path: { agent_id: string };
+      query: Record<string, never>;
+    };
+    response: SubagentListResponse;
     responses: {
-    "200": Record<string, unknown>;
+    "200": SubagentListResponse;
     "422": HTTPValidationError;
     };
   };
   "GET /api/v1/agents/{agent_id}/subagents/upgrades": {
     operationId: "list_subagent_upgrades_api_v1_agents__agent_id__subagents_upgrades_get";
+    method: "GET";
+    path: "/api/v1/agents/{agent_id}/subagents/upgrades";
+    parameters: {
+      path: { agent_id: string };
+      query: Record<string, never>;
+    };
+    response: SubagentListResponse;
     responses: {
-    "200": Record<string, unknown>;
+    "200": SubagentListResponse;
     "422": HTTPValidationError;
     };
   };
   "GET /api/v1/agents/{agent_id}/tools": {
     operationId: "list_agent_tools_api_v1_agents__agent_id__tools_get";
+    method: "GET";
+    path: "/api/v1/agents/{agent_id}/tools";
+    parameters: {
+      path: { agent_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1015,27 +1617,55 @@ export interface OpenApiOperations {
   };
   "GET /api/v1/agents/{agent_id}/versions": {
     operationId: "list_agent_versions_api_v1_agents__agent_id__versions_get";
+    method: "GET";
+    path: "/api/v1/agents/{agent_id}/versions";
+    parameters: {
+      path: { agent_id: string };
+      query: Record<string, never>;
+    };
+    response: AgentVersionListResponse;
     responses: {
-    "200": Record<string, unknown>;
+    "200": AgentVersionListResponse;
     "422": HTTPValidationError;
     };
   };
   "GET /api/v1/agents/{agent_id}/versions/{version}": {
     operationId: "get_agent_version_api_v1_agents__agent_id__versions__version__get";
+    method: "GET";
+    path: "/api/v1/agents/{agent_id}/versions/{version}";
+    parameters: {
+      path: { agent_id: string; version: number };
+      query: Record<string, never>;
+    };
+    response: AgentVersion;
     responses: {
-    "200": Record<string, unknown>;
+    "200": AgentVersion;
     "422": HTTPValidationError;
     };
   };
   "GET /api/v1/attachments/{attachment_id}": {
     operationId: "get_attachment_api_v1_attachments__attachment_id__get";
+    method: "GET";
+    path: "/api/v1/attachments/{attachment_id}";
+    parameters: {
+      path: { attachment_id: string };
+      query: { inline?: boolean; meta?: boolean };
+    };
+    response: AttachmentInfo;
     responses: {
-    "200": unknown;
+    "200": AttachmentInfo;
     "422": HTTPValidationError;
     };
   };
   "GET /api/v1/attentions": {
     operationId: "list_attentions_api_v1_attentions_get";
+    method: "GET";
+    path: "/api/v1/attentions";
+    parameters: {
+      path: Record<string, never>;
+      query: { includeResolved?: number; include_snoozed?: number; limit?: number; offset?: number };
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1043,18 +1673,39 @@ export interface OpenApiOperations {
   };
   "GET /api/v1/auth/me": {
     operationId: "me_api_v1_auth_me_get";
+    method: "GET";
+    path: "/api/v1/auth/me";
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: AuthMeResponse;
     responses: {
-    "200": Record<string, unknown>;
+    "200": AuthMeResponse;
     };
   };
   "GET /api/v1/auth/me/personality": {
     operationId: "get_personality_api_v1_auth_me_personality_get";
+    method: "GET";
+    path: "/api/v1/auth/me/personality";
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Personality;
     responses: {
-    "200": Record<string, unknown>;
+    "200": Personality;
     };
   };
   "GET /api/v1/channel-messages": {
     operationId: "list_channel_messages_api_v1_channel_messages_get";
+    method: "GET";
+    path: "/api/v1/channel-messages";
+    parameters: {
+      path: Record<string, never>;
+      query: { channelId?: string | null; cursor?: string | null; limit?: number; status?: string | null; threadId?: string | null };
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1062,6 +1713,13 @@ export interface OpenApiOperations {
   };
   "GET /api/v1/channels": {
     operationId: "list_channels_api_v1_channels_get";
+    method: "GET";
+    path: "/api/v1/channels";
+    parameters: {
+      path: Record<string, never>;
+      query: { limit?: number; offset?: number };
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1069,6 +1727,13 @@ export interface OpenApiOperations {
   };
   "GET /api/v1/channels/{channel_id}/routes": {
     operationId: "list_channel_routes_api_v1_channels__channel_id__routes_get";
+    method: "GET";
+    path: "/api/v1/channels/{channel_id}/routes";
+    parameters: {
+      path: { channel_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1076,46 +1741,95 @@ export interface OpenApiOperations {
   };
   "GET /api/v1/connectors/catalog": {
     operationId: "list_catalog_api_v1_connectors_catalog_get";
+    method: "GET";
+    path: "/api/v1/connectors/catalog";
+    parameters: {
+      path: Record<string, never>;
+      query: { category?: string | null; q?: string | null };
+    };
+    response: ConnectorCatalogResponse;
     responses: {
-    "200": Record<string, unknown>;
+    "200": ConnectorCatalogResponse;
     "422": HTTPValidationError;
     };
   };
   "GET /api/v1/connectors/instances": {
     operationId: "list_instances_api_v1_connectors_instances_get";
+    method: "GET";
+    path: "/api/v1/connectors/instances";
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: ConnectorListResponse;
     responses: {
-    "200": Record<string, unknown>;
+    "200": ConnectorListResponse;
     };
   };
   "GET /api/v1/connectors/instances/{instance_id}/tools": {
     operationId: "instance_tools_api_v1_connectors_instances__instance_id__tools_get";
+    method: "GET";
+    path: "/api/v1/connectors/instances/{instance_id}/tools";
+    parameters: {
+      path: { instance_id: string };
+      query: Record<string, never>;
+    };
+    response: ConnectorToolListResponse;
     responses: {
-    "200": Record<string, unknown>;
+    "200": ConnectorToolListResponse;
     "422": HTTPValidationError;
     };
   };
   "GET /api/v1/connectors/oauth/callback": {
     operationId: "oauth_callback_api_v1_connectors_oauth_callback_get";
+    method: "GET";
+    path: "/api/v1/connectors/oauth/callback";
+    parameters: {
+      path: Record<string, never>;
+      query: { code?: string; error?: string | null; state: string };
+    };
+    response: ConnectorOAuthCallbackResponse;
     responses: {
-    "200": Record<string, unknown>;
+    "200": ConnectorOAuthCallbackResponse;
     "422": HTTPValidationError;
     };
   };
   "GET /api/v1/connectors/oauth/pending/{state_id}": {
     operationId: "oauth_pending_api_v1_connectors_oauth_pending__state_id__get";
+    method: "GET";
+    path: "/api/v1/connectors/oauth/pending/{state_id}";
+    parameters: {
+      path: { state_id: string };
+      query: Record<string, never>;
+    };
+    response: ConnectorOAuthPendingResponse;
     responses: {
-    "200": Record<string, unknown>;
+    "200": ConnectorOAuthPendingResponse;
     "422": HTTPValidationError;
     };
   };
   "GET /api/v1/cron-jobs": {
     operationId: "list_cron_jobs_api_v1_cron_jobs_get";
+    method: "GET";
+    path: "/api/v1/cron-jobs";
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     };
   };
   "GET /api/v1/cron-jobs/{job_id}": {
     operationId: "get_cron_job_api_v1_cron_jobs__job_id__get";
+    method: "GET";
+    path: "/api/v1/cron-jobs/{job_id}";
+    parameters: {
+      path: { job_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1123,6 +1837,13 @@ export interface OpenApiOperations {
   };
   "GET /api/v1/cron-jobs/{job_id}/runs": {
     operationId: "cron_job_runs_api_v1_cron_jobs__job_id__runs_get";
+    method: "GET";
+    path: "/api/v1/cron-jobs/{job_id}/runs";
+    parameters: {
+      path: { job_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1130,6 +1851,13 @@ export interface OpenApiOperations {
   };
   "GET /api/v1/delegations": {
     operationId: "list_delegations_api_v1_delegations_get";
+    method: "GET";
+    path: "/api/v1/delegations";
+    parameters: {
+      path: Record<string, never>;
+      query: { limit?: number; offset?: number; parent_run_id?: string | null; state?: string | null; team_id?: string | null };
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1137,6 +1865,13 @@ export interface OpenApiOperations {
   };
   "GET /api/v1/expert-market": {
     operationId: "list_expert_market_api_v1_expert_market_get";
+    method: "GET";
+    path: "/api/v1/expert-market";
+    parameters: {
+      path: Record<string, never>;
+      query: { q?: string; scene?: string };
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1144,24 +1879,52 @@ export interface OpenApiOperations {
   };
   "GET /api/v1/groups": {
     operationId: "list_groups_api_v1_groups_get";
+    method: "GET";
+    path: "/api/v1/groups";
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     };
   };
   "GET /api/v1/groups/access-summary": {
     operationId: "group_access_summary_api_v1_groups_access_summary_get";
+    method: "GET";
+    path: "/api/v1/groups/access-summary";
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     };
   };
   "GET /api/v1/groups/options": {
     operationId: "group_options_api_v1_groups_options_get";
+    method: "GET";
+    path: "/api/v1/groups/options";
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     };
   };
   "GET /api/v1/groups/{group_id}": {
     operationId: "get_group_api_v1_groups__group_id__get";
+    method: "GET";
+    path: "/api/v1/groups/{group_id}";
+    parameters: {
+      path: { group_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1169,6 +1932,13 @@ export interface OpenApiOperations {
   };
   "GET /api/v1/groups/{group_id}/members": {
     operationId: "list_group_members_api_v1_groups__group_id__members_get";
+    method: "GET";
+    path: "/api/v1/groups/{group_id}/members";
+    parameters: {
+      path: { group_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1176,6 +1946,13 @@ export interface OpenApiOperations {
   };
   "GET /api/v1/invites": {
     operationId: "list_invites_api_v1_invites_get";
+    method: "GET";
+    path: "/api/v1/invites";
+    parameters: {
+      path: Record<string, never>;
+      query: { status?: "pending" | "accepted" | "expired" | "revoked" | null };
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1183,6 +1960,13 @@ export interface OpenApiOperations {
   };
   "GET /api/v1/invites/{token}": {
     operationId: "preview_invite_api_v1_invites__token__get";
+    method: "GET";
+    path: "/api/v1/invites/{token}";
+    parameters: {
+      path: { token: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1190,19 +1974,40 @@ export interface OpenApiOperations {
   };
   "GET /api/v1/knowledge-bases": {
     operationId: "list_kbs_api_v1_knowledge_bases_get";
+    method: "GET";
+    path: "/api/v1/knowledge-bases";
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: KnowledgeBaseListResponse;
     responses: {
-    "200": Record<string, unknown>;
+    "200": KnowledgeBaseListResponse;
     };
   };
   "GET /api/v1/knowledge-bases/{kb_id}/docs": {
     operationId: "list_docs_api_v1_knowledge_bases__kb_id__docs_get";
+    method: "GET";
+    path: "/api/v1/knowledge-bases/{kb_id}/docs";
+    parameters: {
+      path: { kb_id: string };
+      query: { folder?: string | null; q?: string | null };
+    };
+    response: KnowledgeDocListResponse;
     responses: {
-    "200": Record<string, unknown>;
+    "200": KnowledgeDocListResponse;
     "422": HTTPValidationError;
     };
   };
   "GET /api/v1/knowledge-bases/{kb_id}/embedding-jobs": {
     operationId: "list_embedding_jobs_api_v1_knowledge_bases__kb_id__embedding_jobs_get";
+    method: "GET";
+    path: "/api/v1/knowledge-bases/{kb_id}/embedding-jobs";
+    parameters: {
+      path: { kb_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1210,6 +2015,13 @@ export interface OpenApiOperations {
   };
   "GET /api/v1/knowledge-docs/{doc_id}": {
     operationId: "get_doc_api_v1_knowledge_docs__doc_id__get";
+    method: "GET";
+    path: "/api/v1/knowledge-docs/{doc_id}";
+    parameters: {
+      path: { doc_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1217,19 +2029,40 @@ export interface OpenApiOperations {
   };
   "GET /api/v1/knowledge-docs/{doc_id}/preview": {
     operationId: "preview_doc_api_v1_knowledge_docs__doc_id__preview_get";
+    method: "GET";
+    path: "/api/v1/knowledge-docs/{doc_id}/preview";
+    parameters: {
+      path: { doc_id: string };
+      query: Record<string, never>;
+    };
+    response: KnowledgePreviewResponse;
     responses: {
-    "200": Record<string, unknown>;
+    "200": KnowledgePreviewResponse;
     "422": HTTPValidationError;
     };
   };
   "GET /api/v1/me/api-keys": {
     operationId: "list_keys_api_v1_me_api_keys_get";
+    method: "GET";
+    path: "/api/v1/me/api-keys";
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     };
   };
   "GET /api/v1/me/export/{job_id}": {
     operationId: "get_export_api_v1_me_export__job_id__get";
+    method: "GET";
+    path: "/api/v1/me/export/{job_id}";
+    parameters: {
+      path: { job_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1237,6 +2070,13 @@ export interface OpenApiOperations {
   };
   "GET /api/v1/me/export/{job_id}/download": {
     operationId: "download_export_api_v1_me_export__job_id__download_get";
+    method: "GET";
+    path: "/api/v1/me/export/{job_id}/download";
+    parameters: {
+      path: { job_id: string };
+      query: Record<string, never>;
+    };
+    response: unknown;
     responses: {
     "200": unknown;
     "422": HTTPValidationError;
@@ -1244,6 +2084,13 @@ export interface OpenApiOperations {
   };
   "GET /api/v1/memories": {
     operationId: "list_memories_api_v1_memories_get";
+    method: "GET";
+    path: "/api/v1/memories";
+    parameters: {
+      path: Record<string, never>;
+      query: { agentId?: string | null; cursor?: string | null; kind?: "fact" | "preference" | "episode" | "profile" | "skill" | null; limit?: number; source?: string | null; status?: "active" | "retired" | "pending_review" | null };
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1251,6 +2098,13 @@ export interface OpenApiOperations {
   };
   "GET /api/v1/memories/emotions": {
     operationId: "list_emotions_api_v1_memories_emotions_get";
+    method: "GET";
+    path: "/api/v1/memories/emotions";
+    parameters: {
+      path: Record<string, never>;
+      query: { agentId?: string | null; limit?: number; offset?: number };
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1258,6 +2112,13 @@ export interface OpenApiOperations {
   };
   "GET /api/v1/memories/events": {
     operationId: "memory_events_api_v1_memories_events_get";
+    method: "GET";
+    path: "/api/v1/memories/events";
+    parameters: {
+      path: Record<string, never>;
+      query: { agentId?: string | null; limit?: number; offset?: number };
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1265,6 +2126,13 @@ export interface OpenApiOperations {
   };
   "GET /api/v1/memories/export": {
     operationId: "export_memories_api_v1_memories_export_get";
+    method: "GET";
+    path: "/api/v1/memories/export";
+    parameters: {
+      path: Record<string, never>;
+      query: { format?: "jsonl" | "json" };
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1272,6 +2140,13 @@ export interface OpenApiOperations {
   };
   "GET /api/v1/memories/extraction-jobs": {
     operationId: "list_extraction_jobs_api_v1_memories_extraction_jobs_get";
+    method: "GET";
+    path: "/api/v1/memories/extraction-jobs";
+    parameters: {
+      path: Record<string, never>;
+      query: { limit?: number; status?: string | null };
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1279,12 +2154,26 @@ export interface OpenApiOperations {
   };
   "GET /api/v1/memories/pause": {
     operationId: "get_pause_api_v1_memories_pause_get";
+    method: "GET";
+    path: "/api/v1/memories/pause";
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     };
   };
   "GET /api/v1/memories/search": {
     operationId: "search_memories_api_v1_memories_search_get";
+    method: "GET";
+    path: "/api/v1/memories/search";
+    parameters: {
+      path: Record<string, never>;
+      query: { agentId?: string | null; limit?: number; q: string };
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1292,6 +2181,13 @@ export interface OpenApiOperations {
   };
   "GET /api/v1/memories/settings": {
     operationId: "get_memory_settings_api_v1_memories_settings_get";
+    method: "GET";
+    path: "/api/v1/memories/settings";
+    parameters: {
+      path: Record<string, never>;
+      query: { agentId?: string | null };
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1299,6 +2195,13 @@ export interface OpenApiOperations {
   };
   "GET /api/v1/memories/summary": {
     operationId: "memory_summary_api_v1_memories_summary_get";
+    method: "GET";
+    path: "/api/v1/memories/summary";
+    parameters: {
+      path: Record<string, never>;
+      query: { agentId?: string | null };
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1306,6 +2209,13 @@ export interface OpenApiOperations {
   };
   "GET /api/v1/memories/topics": {
     operationId: "list_memory_topics_api_v1_memories_topics_get";
+    method: "GET";
+    path: "/api/v1/memories/topics";
+    parameters: {
+      path: Record<string, never>;
+      query: { agentId?: string | null; limit?: number; offset?: number };
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1313,6 +2223,13 @@ export interface OpenApiOperations {
   };
   "GET /api/v1/memories/{memory_id}": {
     operationId: "get_memory_api_v1_memories__memory_id__get";
+    method: "GET";
+    path: "/api/v1/memories/{memory_id}";
+    parameters: {
+      path: { memory_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1320,12 +2237,26 @@ export interface OpenApiOperations {
   };
   "GET /api/v1/models": {
     operationId: "list_models_api_v1_models_get";
+    method: "GET";
+    path: "/api/v1/models";
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     };
   };
   "GET /api/v1/notifications": {
     operationId: "list_notifications_api_v1_notifications_get";
+    method: "GET";
+    path: "/api/v1/notifications";
+    parameters: {
+      path: Record<string, never>;
+      query: { cursor?: string | null; limit?: number; unreadOnly?: number };
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1333,6 +2264,13 @@ export interface OpenApiOperations {
   };
   "GET /api/v1/outbox": {
     operationId: "list_outbox_api_v1_outbox_get";
+    method: "GET";
+    path: "/api/v1/outbox";
+    parameters: {
+      path: Record<string, never>;
+      query: { limit?: number; offset?: number; status?: "pending" | "sent" | "failed" | null; topic?: string | null };
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1340,18 +2278,39 @@ export interface OpenApiOperations {
   };
   "GET /api/v1/plugins": {
     operationId: "list_plugins_api_v1_plugins_get";
+    method: "GET";
+    path: "/api/v1/plugins";
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     };
   };
   "GET /api/v1/plugins/market": {
     operationId: "list_market_api_v1_plugins_market_get";
+    method: "GET";
+    path: "/api/v1/plugins/market";
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     };
   };
   "GET /api/v1/proactive/events": {
     operationId: "list_events_api_v1_proactive_events_get";
+    method: "GET";
+    path: "/api/v1/proactive/events";
+    parameters: {
+      path: Record<string, never>;
+      query: { agentId?: string | null; limit?: number; offset?: number };
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1359,6 +2318,13 @@ export interface OpenApiOperations {
   };
   "GET /api/v1/proactive/settings": {
     operationId: "get_settings_api_v1_proactive_settings_get";
+    method: "GET";
+    path: "/api/v1/proactive/settings";
+    parameters: {
+      path: Record<string, never>;
+      query: { agentId?: string | null };
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1366,6 +2332,13 @@ export interface OpenApiOperations {
   };
   "GET /api/v1/resource-grants": {
     operationId: "list_resource_grants_api_v1_resource_grants_get";
+    method: "GET";
+    path: "/api/v1/resource-grants";
+    parameters: {
+      path: Record<string, never>;
+      query: { resourceKey: string; resourceType: string };
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1373,6 +2346,13 @@ export interface OpenApiOperations {
   };
   "GET /api/v1/resource-grants/access": {
     operationId: "get_resource_access_api_v1_resource_grants_access_get";
+    method: "GET";
+    path: "/api/v1/resource-grants/access";
+    parameters: {
+      path: Record<string, never>;
+      query: { resourceKey: string; resourceType: string };
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1380,18 +2360,39 @@ export interface OpenApiOperations {
   };
   "GET /api/v1/resource-grants/principals": {
     operationId: "list_principals_api_v1_resource_grants_principals_get";
+    method: "GET";
+    path: "/api/v1/resource-grants/principals";
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     };
   };
   "GET /api/v1/roles": {
     operationId: "list_roles_api_v1_roles_get";
+    method: "GET";
+    path: "/api/v1/roles";
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     };
   };
   "GET /api/v1/roles/{role_id}": {
     operationId: "get_role_api_v1_roles__role_id__get";
+    method: "GET";
+    path: "/api/v1/roles/{role_id}";
+    parameters: {
+      path: { role_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1399,6 +2400,13 @@ export interface OpenApiOperations {
   };
   "GET /api/v1/skill-market": {
     operationId: "list_market_api_v1_skill_market_get";
+    method: "GET";
+    path: "/api/v1/skill-market";
+    parameters: {
+      path: Record<string, never>;
+      query: { category?: string; q?: string };
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1406,12 +2414,26 @@ export interface OpenApiOperations {
   };
   "GET /api/v1/skill-packs": {
     operationId: "list_packs_api_v1_skill_packs_get";
+    method: "GET";
+    path: "/api/v1/skill-packs";
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     };
   };
   "GET /api/v1/skill-packs/{pack_id}": {
     operationId: "get_pack_api_v1_skill_packs__pack_id__get";
+    method: "GET";
+    path: "/api/v1/skill-packs/{pack_id}";
+    parameters: {
+      path: { pack_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1419,6 +2441,13 @@ export interface OpenApiOperations {
   };
   "GET /api/v1/skill-packs/{pack_id}/export": {
     operationId: "export_pack_api_v1_skill_packs__pack_id__export_get";
+    method: "GET";
+    path: "/api/v1/skill-packs/{pack_id}/export";
+    parameters: {
+      path: { pack_id: string };
+      query: Record<string, never>;
+    };
+    response: unknown;
     responses: {
     "200": unknown;
     "422": HTTPValidationError;
@@ -1426,6 +2455,13 @@ export interface OpenApiOperations {
   };
   "GET /api/v1/skill-packs/{pack_id}/skills": {
     operationId: "list_skills_api_v1_skill_packs__pack_id__skills_get";
+    method: "GET";
+    path: "/api/v1/skill-packs/{pack_id}/skills";
+    parameters: {
+      path: { pack_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1433,6 +2469,13 @@ export interface OpenApiOperations {
   };
   "GET /api/v1/skill-packs/{pack_id}/skills/{skill_id}": {
     operationId: "get_skill_api_v1_skill_packs__pack_id__skills__skill_id__get";
+    method: "GET";
+    path: "/api/v1/skill-packs/{pack_id}/skills/{skill_id}";
+    parameters: {
+      path: { pack_id: string; skill_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1440,12 +2483,26 @@ export interface OpenApiOperations {
   };
   "GET /api/v1/skills": {
     operationId: "list_all_skills_api_v1_skills_get";
+    method: "GET";
+    path: "/api/v1/skills";
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     };
   };
   "GET /api/v1/skills/{skill_id}": {
     operationId: "get_catalog_skill_api_v1_skills__skill_id__get";
+    method: "GET";
+    path: "/api/v1/skills/{skill_id}";
+    parameters: {
+      path: { skill_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1453,6 +2510,13 @@ export interface OpenApiOperations {
   };
   "GET /api/v1/skills/{skill_id}/usage": {
     operationId: "get_skill_usage_api_v1_skills__skill_id__usage_get";
+    method: "GET";
+    path: "/api/v1/skills/{skill_id}/usage";
+    parameters: {
+      path: { skill_id: string };
+      query: { limit?: number };
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1460,25 +2524,53 @@ export interface OpenApiOperations {
   };
   "GET /api/v1/sources": {
     operationId: "list_sources_api_v1_sources_get";
+    method: "GET";
+    path: "/api/v1/sources";
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     };
   };
   "GET /api/v1/storage/backends": {
     operationId: "storage_options_api_v1_storage_backends_get";
+    method: "GET";
+    path: "/api/v1/storage/backends";
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     };
   };
   "GET /api/v1/subagent-catalog": {
     operationId: "list_subagent_catalog_api_v1_subagent_catalog_get";
+    method: "GET";
+    path: "/api/v1/subagent-catalog";
+    parameters: {
+      path: Record<string, never>;
+      query: { category?: string; q?: string };
+    };
+    response: SubagentCatalog;
     responses: {
-    "200": Record<string, unknown>;
+    "200": SubagentCatalog;
     "422": HTTPValidationError;
     };
   };
   "GET /api/v1/teams": {
     operationId: "list_teams_api_v1_teams_get";
+    method: "GET";
+    path: "/api/v1/teams";
+    parameters: {
+      path: Record<string, never>;
+      query: { limit?: number; q?: string | null };
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1486,6 +2578,13 @@ export interface OpenApiOperations {
   };
   "GET /api/v1/teams/{team_id}": {
     operationId: "get_team_api_v1_teams__team_id__get";
+    method: "GET";
+    path: "/api/v1/teams/{team_id}";
+    parameters: {
+      path: { team_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1493,13 +2592,27 @@ export interface OpenApiOperations {
   };
   "GET /api/v1/threads": {
     operationId: "list_threads_api_v1_threads_get";
+    method: "GET";
+    path: "/api/v1/threads";
+    parameters: {
+      path: Record<string, never>;
+      query: { limit?: number; offset?: number };
+    };
+    response: ThreadListResponse;
     responses: {
-    "200": Record<string, unknown>;
+    "200": ThreadListResponse;
     "422": HTTPValidationError;
     };
   };
   "GET /api/v1/threads/{thread_id}/capabilities": {
     operationId: "get_thread_capabilities_api_v1_threads__thread_id__capabilities_get";
+    method: "GET";
+    path: "/api/v1/threads/{thread_id}/capabilities";
+    parameters: {
+      path: { thread_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1507,13 +2620,27 @@ export interface OpenApiOperations {
   };
   "GET /api/v1/threads/{thread_id}/context": {
     operationId: "get_thread_context_api_v1_threads__thread_id__context_get";
+    method: "GET";
+    path: "/api/v1/threads/{thread_id}/context";
+    parameters: {
+      path: { thread_id: string };
+      query: Record<string, never>;
+    };
+    response: ContextUsage;
     responses: {
-    "200": Record<string, unknown>;
+    "200": ContextUsage;
     "422": HTTPValidationError;
     };
   };
   "GET /api/v1/threads/{thread_id}/events": {
     operationId: "replay_events_api_v1_threads__thread_id__events_get";
+    method: "GET";
+    path: "/api/v1/threads/{thread_id}/events";
+    parameters: {
+      path: { thread_id: string };
+      query: { after_seq?: number; follow?: boolean };
+    };
+    response: unknown;
     responses: {
     "200": unknown;
     "422": HTTPValidationError;
@@ -1521,20 +2648,41 @@ export interface OpenApiOperations {
   };
   "GET /api/v1/threads/{thread_id}/messages": {
     operationId: "list_messages_api_v1_threads__thread_id__messages_get";
+    method: "GET";
+    path: "/api/v1/threads/{thread_id}/messages";
+    parameters: {
+      path: { thread_id: string };
+      query: Record<string, never>;
+    };
+    response: MessageListResponse;
     responses: {
-    "200": Record<string, unknown>;
+    "200": MessageListResponse;
     "422": HTTPValidationError;
     };
   };
   "GET /api/v1/threads/{thread_id}/trace": {
     operationId: "thread_trace_api_v1_threads__thread_id__trace_get";
+    method: "GET";
+    path: "/api/v1/threads/{thread_id}/trace";
+    parameters: {
+      path: { thread_id: string };
+      query: { limit?: number };
+    };
+    response: ThreadTraceResponse;
     responses: {
-    "200": Record<string, unknown>;
+    "200": ThreadTraceResponse;
     "422": HTTPValidationError;
     };
   };
   "GET /api/v1/tickets": {
     operationId: "list_tickets_api_v1_tickets_get";
+    method: "GET";
+    path: "/api/v1/tickets";
+    parameters: {
+      path: Record<string, never>;
+      query: { limit?: number; offset?: number };
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1542,12 +2690,26 @@ export interface OpenApiOperations {
   };
   "GET /api/v1/tickets/counts": {
     operationId: "ticket_counts_api_v1_tickets_counts_get";
+    method: "GET";
+    path: "/api/v1/tickets/counts";
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, number>;
     responses: {
     "200": Record<string, number>;
     };
   };
   "GET /api/v1/tickets/{ticket_id}": {
     operationId: "get_ticket_api_v1_tickets__ticket_id__get";
+    method: "GET";
+    path: "/api/v1/tickets/{ticket_id}";
+    parameters: {
+      path: { ticket_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1555,6 +2717,13 @@ export interface OpenApiOperations {
   };
   "GET /api/v1/tickets/{ticket_id}/timeline": {
     operationId: "ticket_timeline_api_v1_tickets__ticket_id__timeline_get";
+    method: "GET";
+    path: "/api/v1/tickets/{ticket_id}/timeline";
+    parameters: {
+      path: { ticket_id: string };
+      query: { cursor?: string | null; limit?: number };
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1562,6 +2731,13 @@ export interface OpenApiOperations {
   };
   "GET /api/v1/tools": {
     operationId: "list_tools_api_v1_tools_get";
+    method: "GET";
+    path: "/api/v1/tools";
+    parameters: {
+      path: Record<string, never>;
+      query: { limit?: number; q?: string | null; risk?: string | null; source?: string | null };
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1569,6 +2745,13 @@ export interface OpenApiOperations {
   };
   "GET /api/v1/triggers": {
     operationId: "list_triggers_api_v1_triggers_get";
+    method: "GET";
+    path: "/api/v1/triggers";
+    parameters: {
+      path: Record<string, never>;
+      query: { cursor?: string | null; limit?: number; sourceId?: string | null; status?: string | null };
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1576,13 +2759,27 @@ export interface OpenApiOperations {
   };
   "GET /api/v1/turns/{turn_id}/steer": {
     operationId: "list_steers_api_v1_turns__turn_id__steer_get";
+    method: "GET";
+    path: "/api/v1/turns/{turn_id}/steer";
+    parameters: {
+      path: { turn_id: string };
+      query: { status?: string | null };
+    };
+    response: SteerListResponse;
     responses: {
-    "200": Record<string, unknown>;
+    "200": SteerListResponse;
     "422": HTTPValidationError;
     };
   };
   "GET /api/v1/usage/export": {
     operationId: "usage_export_api_v1_usage_export_get";
+    method: "GET";
+    path: "/api/v1/usage/export";
+    parameters: {
+      path: Record<string, never>;
+      query: { agentId?: string | null; asUser?: string | null; groupBy?: string; range?: number | null; window?: string };
+    };
+    response: string;
     responses: {
     "200": string;
     "422": HTTPValidationError;
@@ -1590,6 +2787,13 @@ export interface OpenApiOperations {
   };
   "GET /api/v1/usage/summary": {
     operationId: "usage_summary_api_v1_usage_summary_get";
+    method: "GET";
+    path: "/api/v1/usage/summary";
+    parameters: {
+      path: Record<string, never>;
+      query: { agentId?: string | null; asUser?: string | null; groupBy?: string; range?: number | null; window?: string };
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1597,12 +2801,26 @@ export interface OpenApiOperations {
   };
   "GET /api/v1/users": {
     operationId: "list_users_api_v1_users_get";
+    method: "GET";
+    path: "/api/v1/users";
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     };
   };
   "GET /api/v1/workspace/docs": {
     operationId: "workspace_docs_list_api_v1_workspace_docs_get";
+    method: "GET";
+    path: "/api/v1/workspace/docs";
+    parameters: {
+      path: Record<string, never>;
+      query: { scope?: string };
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1610,6 +2828,13 @@ export interface OpenApiOperations {
   };
   "GET /api/v1/workspace/download": {
     operationId: "download_file_api_v1_workspace_download_get";
+    method: "GET";
+    path: "/api/v1/workspace/download";
+    parameters: {
+      path: Record<string, never>;
+      query: { inline?: boolean; path: string; scope?: string };
+    };
+    response: unknown;
     responses: {
     "200": unknown;
     "422": HTTPValidationError;
@@ -1617,6 +2842,13 @@ export interface OpenApiOperations {
   };
   "GET /api/v1/workspace/file": {
     operationId: "workspace_file_api_v1_workspace_file_get";
+    method: "GET";
+    path: "/api/v1/workspace/file";
+    parameters: {
+      path: Record<string, never>;
+      query: { path: string; scope?: string };
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1624,6 +2856,13 @@ export interface OpenApiOperations {
   };
   "GET /api/v1/workspace/tree": {
     operationId: "workspace_tree_api_v1_workspace_tree_get";
+    method: "GET";
+    path: "/api/v1/workspace/tree";
+    parameters: {
+      path: Record<string, never>;
+      query: { path?: string; scope?: string };
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1631,19 +2870,40 @@ export interface OpenApiOperations {
   };
   "GET /healthz": {
     operationId: "healthz_healthz_get";
+    method: "GET";
+    path: "/healthz";
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, string>;
     responses: {
     "200": Record<string, string>;
     };
   };
   "GET /readyz": {
     operationId: "readyz_readyz_get";
+    method: "GET";
+    path: "/readyz";
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: unknown;
     responses: {
     "200": unknown;
     };
   };
   "PATCH /api/v1/admin/app/env-vars/{name}": {
     operationId: "update_env_var_api_v1_admin_app_env_vars__name__patch";
+    method: "PATCH";
+    path: "/api/v1/admin/app/env-vars/{name}";
   requestBody: EnvVarPatchBody;
+    parameters: {
+      path: { name: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1651,7 +2911,14 @@ export interface OpenApiOperations {
   };
   "PATCH /api/v1/admin/model-services/{service_id}": {
     operationId: "update_service_api_v1_admin_model_services__service_id__patch";
+    method: "PATCH";
+    path: "/api/v1/admin/model-services/{service_id}";
   requestBody: ServiceUpdateBody;
+    parameters: {
+      path: { service_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1659,7 +2926,14 @@ export interface OpenApiOperations {
   };
   "PATCH /api/v1/admin/providers/{provider_id}": {
     operationId: "update_provider_api_v1_admin_providers__provider_id__patch";
+    method: "PATCH";
+    path: "/api/v1/admin/providers/{provider_id}";
   requestBody: ProviderPatchBody;
+    parameters: {
+      path: { provider_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1667,7 +2941,14 @@ export interface OpenApiOperations {
   };
   "PATCH /api/v1/admin/providers/{provider_id}/models": {
     operationId: "set_models_enabled_api_v1_admin_providers__provider_id__models_patch";
+    method: "PATCH";
+    path: "/api/v1/admin/providers/{provider_id}/models";
   requestBody: ModelsEnabledBody;
+    parameters: {
+      path: { provider_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1675,7 +2956,14 @@ export interface OpenApiOperations {
   };
   "PATCH /api/v1/admin/providers/{provider_id}/models/{model_id}": {
     operationId: "update_model_api_v1_admin_providers__provider_id__models__model_id__patch";
+    method: "PATCH";
+    path: "/api/v1/admin/providers/{provider_id}/models/{model_id}";
   requestBody: ModelPatchBody;
+    parameters: {
+      path: { model_id: string; provider_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1683,7 +2971,14 @@ export interface OpenApiOperations {
   };
   "PATCH /api/v1/admin/quotas/{quota_id}": {
     operationId: "update_quota_api_v1_admin_quotas__quota_id__patch";
+    method: "PATCH";
+    path: "/api/v1/admin/quotas/{quota_id}";
   requestBody: UpdateQuotaBody;
+    parameters: {
+      path: { quota_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1691,7 +2986,14 @@ export interface OpenApiOperations {
   };
   "PATCH /api/v1/admin/source-actors/{actor_id}": {
     operationId: "update_source_actor_api_v1_admin_source_actors__actor_id__patch";
+    method: "PATCH";
+    path: "/api/v1/admin/source-actors/{actor_id}";
   requestBody: SourceActorUpdateBody;
+    parameters: {
+      path: { actor_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1699,7 +3001,14 @@ export interface OpenApiOperations {
   };
   "PATCH /api/v1/admin/storage/backends/{backend_id}": {
     operationId: "update_backend_api_v1_admin_storage_backends__backend_id__patch";
+    method: "PATCH";
+    path: "/api/v1/admin/storage/backends/{backend_id}";
   requestBody: StorageBackendPatchBody;
+    parameters: {
+      path: { backend_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1707,23 +3016,44 @@ export interface OpenApiOperations {
   };
   "PATCH /api/v1/agents/{agent_id}": {
     operationId: "update_agent_api_v1_agents__agent_id__patch";
+    method: "PATCH";
+    path: "/api/v1/agents/{agent_id}";
   requestBody: AgentPatchBody;
+    parameters: {
+      path: { agent_id: string };
+      query: Record<string, never>;
+    };
+    response: AgentRow;
     responses: {
-    "200": Record<string, unknown>;
+    "200": AgentRow;
     "422": HTTPValidationError;
     };
   };
   "PATCH /api/v1/agents/{agent_id}/subagents/{subagent_id}": {
     operationId: "update_subagent_api_v1_agents__agent_id__subagents__subagent_id__patch";
+    method: "PATCH";
+    path: "/api/v1/agents/{agent_id}/subagents/{subagent_id}";
   requestBody: SubagentPatchBody;
+    parameters: {
+      path: { agent_id: string; subagent_id: string };
+      query: Record<string, never>;
+    };
+    response: SubagentRow;
     responses: {
-    "200": Record<string, unknown>;
+    "200": SubagentRow;
     "422": HTTPValidationError;
     };
   };
   "PATCH /api/v1/agents/{agent_id}/tools": {
     operationId: "update_agent_tools_api_v1_agents__agent_id__tools_patch";
+    method: "PATCH";
+    path: "/api/v1/agents/{agent_id}/tools";
   requestBody: AgentToolsBody;
+    parameters: {
+      path: { agent_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1731,15 +3061,29 @@ export interface OpenApiOperations {
   };
   "PATCH /api/v1/auth/me": {
     operationId: "update_me_api_v1_auth_me_patch";
+    method: "PATCH";
+    path: "/api/v1/auth/me";
   requestBody: UpdateMeBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: AuthMeResponse;
     responses: {
-    "200": Record<string, unknown>;
+    "200": AuthMeResponse;
     "422": HTTPValidationError;
     };
   };
   "PATCH /api/v1/channels/{channel_id}": {
     operationId: "update_channel_api_v1_channels__channel_id__patch";
+    method: "PATCH";
+    path: "/api/v1/channels/{channel_id}";
   requestBody: ChannelPatchBody;
+    parameters: {
+      path: { channel_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1747,23 +3091,44 @@ export interface OpenApiOperations {
   };
   "PATCH /api/v1/connectors/instances/{instance_id}": {
     operationId: "update_instance_api_v1_connectors_instances__instance_id__patch";
+    method: "PATCH";
+    path: "/api/v1/connectors/instances/{instance_id}";
   requestBody: InstancePatchBody;
+    parameters: {
+      path: { instance_id: string };
+      query: Record<string, never>;
+    };
+    response: ConnectorInstanceRow;
     responses: {
-    "200": Record<string, unknown>;
+    "200": ConnectorInstanceRow;
     "422": HTTPValidationError;
     };
   };
   "PATCH /api/v1/connectors/instances/{instance_id}/tools": {
     operationId: "toggle_instance_tool_api_v1_connectors_instances__instance_id__tools_patch";
+    method: "PATCH";
+    path: "/api/v1/connectors/instances/{instance_id}/tools";
   requestBody: ToolToggleBody;
+    parameters: {
+      path: { instance_id: string };
+      query: Record<string, never>;
+    };
+    response: ConnectorToolRow;
     responses: {
-    "200": Record<string, unknown>;
+    "200": ConnectorToolRow;
     "422": HTTPValidationError;
     };
   };
   "PATCH /api/v1/cron-jobs/{job_id}": {
     operationId: "patch_cron_job_api_v1_cron_jobs__job_id__patch";
+    method: "PATCH";
+    path: "/api/v1/cron-jobs/{job_id}";
   requestBody: PatchCronBody;
+    parameters: {
+      path: { job_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1771,7 +3136,14 @@ export interface OpenApiOperations {
   };
   "PATCH /api/v1/groups/{group_id}": {
     operationId: "update_group_api_v1_groups__group_id__patch";
+    method: "PATCH";
+    path: "/api/v1/groups/{group_id}";
   requestBody: GroupUpdateBody;
+    parameters: {
+      path: { group_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1779,15 +3151,29 @@ export interface OpenApiOperations {
   };
   "PATCH /api/v1/knowledge-bases/{kb_id}": {
     operationId: "update_kb_api_v1_knowledge_bases__kb_id__patch";
+    method: "PATCH";
+    path: "/api/v1/knowledge-bases/{kb_id}";
   requestBody: KbPatchBody;
+    parameters: {
+      path: { kb_id: string };
+      query: Record<string, never>;
+    };
+    response: KnowledgeBaseRow;
     responses: {
-    "200": Record<string, unknown>;
+    "200": KnowledgeBaseRow;
     "422": HTTPValidationError;
     };
   };
   "PATCH /api/v1/memories/topics/{topic_id}": {
     operationId: "update_memory_topic_api_v1_memories_topics__topic_id__patch";
+    method: "PATCH";
+    path: "/api/v1/memories/topics/{topic_id}";
   requestBody: TopicPatchBody;
+    parameters: {
+      path: { topic_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1795,7 +3181,14 @@ export interface OpenApiOperations {
   };
   "PATCH /api/v1/memories/{memory_id}": {
     operationId: "update_memory_api_v1_memories__memory_id__patch";
+    method: "PATCH";
+    path: "/api/v1/memories/{memory_id}";
   requestBody: MemoryPatchBody;
+    parameters: {
+      path: { memory_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1803,7 +3196,14 @@ export interface OpenApiOperations {
   };
   "PATCH /api/v1/plugins/{plugin_id}": {
     operationId: "update_plugin_api_v1_plugins__plugin_id__patch";
+    method: "PATCH";
+    path: "/api/v1/plugins/{plugin_id}";
   requestBody: PluginPatchBody;
+    parameters: {
+      path: { plugin_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1811,7 +3211,14 @@ export interface OpenApiOperations {
   };
   "PATCH /api/v1/roles/{role_id}": {
     operationId: "update_role_api_v1_roles__role_id__patch";
+    method: "PATCH";
+    path: "/api/v1/roles/{role_id}";
   requestBody: RoleUpdateBody;
+    parameters: {
+      path: { role_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1819,7 +3226,14 @@ export interface OpenApiOperations {
   };
   "PATCH /api/v1/skill-packs/{pack_id}": {
     operationId: "update_pack_api_v1_skill_packs__pack_id__patch";
+    method: "PATCH";
+    path: "/api/v1/skill-packs/{pack_id}";
   requestBody: PackPatchBody;
+    parameters: {
+      path: { pack_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1827,7 +3241,14 @@ export interface OpenApiOperations {
   };
   "PATCH /api/v1/teams/{team_id}": {
     operationId: "update_team_api_v1_teams__team_id__patch";
+    method: "PATCH";
+    path: "/api/v1/teams/{team_id}";
   requestBody: TeamPatchBody;
+    parameters: {
+      path: { team_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1835,15 +3256,29 @@ export interface OpenApiOperations {
   };
   "PATCH /api/v1/threads/{thread_id}": {
     operationId: "patch_thread_api_v1_threads__thread_id__patch";
+    method: "PATCH";
+    path: "/api/v1/threads/{thread_id}";
   requestBody: PatchThreadBody;
+    parameters: {
+      path: { thread_id: string };
+      query: Record<string, never>;
+    };
+    response: Thread;
     responses: {
-    "200": Record<string, unknown>;
+    "200": Thread;
     "422": HTTPValidationError;
     };
   };
   "PATCH /api/v1/tickets/{ticket_id}": {
     operationId: "update_ticket_api_v1_tickets__ticket_id__patch";
+    method: "PATCH";
+    path: "/api/v1/tickets/{ticket_id}";
   requestBody: UpdateTicketBody;
+    parameters: {
+      path: { ticket_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1851,7 +3286,14 @@ export interface OpenApiOperations {
   };
   "PATCH /api/v1/tools/{tool_key}": {
     operationId: "update_tool_api_v1_tools__tool_key__patch";
+    method: "PATCH";
+    path: "/api/v1/tools/{tool_key}";
   requestBody: ToolPatchBody;
+    parameters: {
+      path: { tool_key: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1859,7 +3301,14 @@ export interface OpenApiOperations {
   };
   "PATCH /api/v1/users/{user_id}": {
     operationId: "update_user_api_v1_users__user_id__patch";
+    method: "PATCH";
+    path: "/api/v1/users/{user_id}";
   requestBody: UpdateUserBody;
+    parameters: {
+      path: { user_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1867,7 +3316,14 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/admin/app/env-vars": {
     operationId: "create_env_var_api_v1_admin_app_env_vars_post";
+    method: "POST";
+    path: "/api/v1/admin/app/env-vars";
   requestBody: EnvVarCreateBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "201": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1875,6 +3331,13 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/admin/app/env-vars/{name}/reveal": {
     operationId: "reveal_env_var_api_v1_admin_app_env_vars__name__reveal_post";
+    method: "POST";
+    path: "/api/v1/admin/app/env-vars/{name}/reveal";
+    parameters: {
+      path: { name: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1882,7 +3345,14 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/admin/app/https/check": {
     operationId: "check_https_api_v1_admin_app_https_check_post";
+    method: "POST";
+    path: "/api/v1/admin/app/https/check";
   requestBody: HttpsCheckBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1890,13 +3360,27 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/admin/app/observability/reveal-key": {
     operationId: "reveal_observability_key_api_v1_admin_app_observability_reveal_key_post";
+    method: "POST";
+    path: "/api/v1/admin/app/observability/reveal-key";
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     };
   };
   "POST /api/v1/admin/app/observability/test": {
     operationId: "test_observability_api_v1_admin_app_observability_test_post";
+    method: "POST";
+    path: "/api/v1/admin/app/observability/test";
   requestBody: ObservabilityTestBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1904,7 +3388,14 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/admin/backup": {
     operationId: "create_backup_api_v1_admin_backup_post";
+    method: "POST";
+    path: "/api/v1/admin/backup";
   requestBody: BackupCreateBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "201": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1912,13 +3403,27 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/admin/backup/auto/run": {
     operationId: "run_auto_api_v1_admin_backup_auto_run_post";
+    method: "POST";
+    path: "/api/v1/admin/backup/auto/run";
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     };
   };
   "POST /api/v1/admin/backup/import": {
     operationId: "import_backup_api_v1_admin_backup_import_post";
+    method: "POST";
+    path: "/api/v1/admin/backup/import";
   requestBody: BackupImportBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "201": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1926,6 +3431,13 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/admin/backup/{backup_id}/restore": {
     operationId: "restore_backup_api_v1_admin_backup__backup_id__restore_post";
+    method: "POST";
+    path: "/api/v1/admin/backup/{backup_id}/restore";
+    parameters: {
+      path: { backup_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1933,7 +3445,14 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/admin/model-services/fetch-models": {
     operationId: "fetch_models_api_v1_admin_model_services_fetch_models_post";
+    method: "POST";
+    path: "/api/v1/admin/model-services/fetch-models";
   requestBody: FetchModelsBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1941,7 +3460,14 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/admin/model-services/{family}": {
     operationId: "create_service_api_v1_admin_model_services__family__post";
+    method: "POST";
+    path: "/api/v1/admin/model-services/{family}";
   requestBody: ServiceCreateBody;
+    parameters: {
+      path: { family: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "201": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1949,6 +3475,13 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/admin/model-services/{service_id}/reveal-key": {
     operationId: "reveal_api_key_api_v1_admin_model_services__service_id__reveal_key_post";
+    method: "POST";
+    path: "/api/v1/admin/model-services/{service_id}/reveal-key";
+    parameters: {
+      path: { service_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1956,7 +3489,14 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/admin/model-services/{service_id}/test": {
     operationId: "test_service_api_v1_admin_model_services__service_id__test_post";
+    method: "POST";
+    path: "/api/v1/admin/model-services/{service_id}/test";
   requestBody: ServiceTestBody;
+    parameters: {
+      path: { service_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1964,7 +3504,14 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/admin/providers": {
     operationId: "create_provider_api_v1_admin_providers_post";
+    method: "POST";
+    path: "/api/v1/admin/providers";
   requestBody: ProviderBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "201": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1972,7 +3519,14 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/admin/providers/fetch-models": {
     operationId: "fetch_models_api_v1_admin_providers_fetch_models_post";
+    method: "POST";
+    path: "/api/v1/admin/providers/fetch-models";
   requestBody: ProviderFetchModelsBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1980,7 +3534,14 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/admin/providers/probe": {
     operationId: "probe_config_api_v1_admin_providers_probe_post";
+    method: "POST";
+    path: "/api/v1/admin/providers/probe";
   requestBody: ProviderProbeBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1988,6 +3549,13 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/admin/providers/{provider_id}/models/{model_id}/probe": {
     operationId: "probe_model_api_v1_admin_providers__provider_id__models__model_id__probe_post";
+    method: "POST";
+    path: "/api/v1/admin/providers/{provider_id}/models/{model_id}/probe";
+    parameters: {
+      path: { model_id: string; provider_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -1995,6 +3563,13 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/admin/providers/{provider_id}/probe": {
     operationId: "probe_provider_api_v1_admin_providers__provider_id__probe_post";
+    method: "POST";
+    path: "/api/v1/admin/providers/{provider_id}/probe";
+    parameters: {
+      path: { provider_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2002,6 +3577,13 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/admin/providers/{provider_id}/reveal-key": {
     operationId: "reveal_api_key_api_v1_admin_providers__provider_id__reveal_key_post";
+    method: "POST";
+    path: "/api/v1/admin/providers/{provider_id}/reveal-key";
+    parameters: {
+      path: { provider_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2009,7 +3591,14 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/admin/quotas": {
     operationId: "create_quota_api_v1_admin_quotas_post";
+    method: "POST";
+    path: "/api/v1/admin/quotas";
   requestBody: CreateQuotaBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "201": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2017,7 +3606,14 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/admin/quotas/batch": {
     operationId: "batch_quotas_api_v1_admin_quotas_batch_post";
+    method: "POST";
+    path: "/api/v1/admin/quotas/batch";
   requestBody: BatchQuotaBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2025,7 +3621,14 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/admin/quotas/matrix/import": {
     operationId: "import_quota_matrix_api_v1_admin_quotas_matrix_import_post";
+    method: "POST";
+    path: "/api/v1/admin/quotas/matrix/import";
   requestBody: QuotaCsvBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2033,7 +3636,14 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/admin/secrets/{secret_id}/rotate": {
     operationId: "rotate_secret_api_v1_admin_secrets__secret_id__rotate_post";
+    method: "POST";
+    path: "/api/v1/admin/secrets/{secret_id}/rotate";
   requestBody: SecretRotateBody;
+    parameters: {
+      path: { secret_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2041,7 +3651,14 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/admin/security/policy/rollback": {
     operationId: "rollback_policy_api_v1_admin_security_policy_rollback_post";
+    method: "POST";
+    path: "/api/v1/admin/security/policy/rollback";
   requestBody: RollbackBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2049,7 +3666,14 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/admin/source-actors": {
     operationId: "create_source_actor_api_v1_admin_source_actors_post";
+    method: "POST";
+    path: "/api/v1/admin/source-actors";
   requestBody: SourceActorCreateBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "201": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2057,7 +3681,14 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/admin/storage/backends": {
     operationId: "create_backend_api_v1_admin_storage_backends_post";
+    method: "POST";
+    path: "/api/v1/admin/storage/backends";
   requestBody: StorageBackendCreateBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "201": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2065,6 +3696,13 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/admin/storage/backends/{backend_id}/probe": {
     operationId: "probe_backend_api_v1_admin_storage_backends__backend_id__probe_post";
+    method: "POST";
+    path: "/api/v1/admin/storage/backends/{backend_id}/probe";
+    parameters: {
+      path: { backend_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2072,99 +3710,190 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/agents": {
     operationId: "create_agent_api_v1_agents_post";
+    method: "POST";
+    path: "/api/v1/agents";
   requestBody: AgentCreateBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: AgentRow;
     responses: {
-    "201": Record<string, unknown>;
+    "201": AgentRow;
     "422": HTTPValidationError;
     };
   };
   "POST /api/v1/agents/import-bundle": {
     operationId: "import_agent_bundle_api_v1_agents_import_bundle_post";
+    method: "POST";
+    path: "/api/v1/agents/import-bundle";
   requestBody: AgentBundleImportBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: AgentBundleImportResult;
     responses: {
-    "201": Record<string, unknown>;
+    "201": AgentBundleImportResult;
     "422": HTTPValidationError;
     };
   };
   "POST /api/v1/agents/{agent_id}/config/copy": {
     operationId: "copy_agent_config_api_v1_agents__agent_id__config_copy_post";
+    method: "POST";
+    path: "/api/v1/agents/{agent_id}/config/copy";
   requestBody: AgentConfigCopyBody;
+    parameters: {
+      path: { agent_id: string };
+      query: Record<string, never>;
+    };
+    response: AgentConfigCopyResult;
     responses: {
-    "200": Record<string, unknown>;
+    "200": AgentConfigCopyResult;
     "422": HTTPValidationError;
     };
   };
   "POST /api/v1/agents/{agent_id}/config/reset": {
     operationId: "reset_agent_config_api_v1_agents__agent_id__config_reset_post";
+    method: "POST";
+    path: "/api/v1/agents/{agent_id}/config/reset";
   requestBody: AgentConfigResetBody;
+    parameters: {
+      path: { agent_id: string };
+      query: Record<string, never>;
+    };
+    response: AgentConfigResetResult;
     responses: {
-    "200": Record<string, unknown>;
+    "200": AgentConfigResetResult;
     "422": HTTPValidationError;
     };
   };
   "POST /api/v1/agents/{agent_id}/files/{name}/rename": {
     operationId: "rename_agent_file_api_v1_agents__agent_id__files__name__rename_post";
+    method: "POST";
+    path: "/api/v1/agents/{agent_id}/files/{name}/rename";
   requestBody: AgentFileRenameBody;
+    parameters: {
+      path: { agent_id: string; name: string };
+      query: Record<string, never>;
+    };
+    response: AgentFile;
     responses: {
-    "200": Record<string, unknown>;
+    "200": AgentFile;
     "422": HTTPValidationError;
     };
   };
   "POST /api/v1/agents/{agent_id}/publish": {
     operationId: "publish_agent_api_v1_agents__agent_id__publish_post";
+    method: "POST";
+    path: "/api/v1/agents/{agent_id}/publish";
+    parameters: {
+      path: { agent_id: string };
+      query: Record<string, never>;
+    };
+    response: AgentRow;
     responses: {
-    "200": Record<string, unknown>;
+    "200": AgentRow;
     "422": HTTPValidationError;
     };
   };
   "POST /api/v1/agents/{agent_id}/rollback": {
     operationId: "rollback_agent_api_v1_agents__agent_id__rollback_post";
+    method: "POST";
+    path: "/api/v1/agents/{agent_id}/rollback";
   requestBody: AgentRollbackBody;
+    parameters: {
+      path: { agent_id: string };
+      query: Record<string, never>;
+    };
+    response: AgentRow;
     responses: {
-    "200": Record<string, unknown>;
+    "200": AgentRow;
     "422": HTTPValidationError;
     };
   };
   "POST /api/v1/agents/{agent_id}/subagents": {
     operationId: "create_subagent_api_v1_agents__agent_id__subagents_post";
+    method: "POST";
+    path: "/api/v1/agents/{agent_id}/subagents";
   requestBody: SubagentCreateBody;
+    parameters: {
+      path: { agent_id: string };
+      query: Record<string, never>;
+    };
+    response: SubagentRow;
     responses: {
-    "201": Record<string, unknown>;
+    "201": SubagentRow;
     "422": HTTPValidationError;
     };
   };
   "POST /api/v1/agents/{agent_id}/subagents/install": {
     operationId: "install_subagent_api_v1_agents__agent_id__subagents_install_post";
+    method: "POST";
+    path: "/api/v1/agents/{agent_id}/subagents/install";
   requestBody: SubagentInstallBody;
+    parameters: {
+      path: { agent_id: string };
+      query: Record<string, never>;
+    };
+    response: SubagentRow;
     responses: {
-    "201": Record<string, unknown>;
+    "201": SubagentRow;
     "422": HTTPValidationError;
     };
   };
   "POST /api/v1/agents/{agent_id}/subagents/{subagent_id}/upgrade": {
     operationId: "upgrade_subagent_api_v1_agents__agent_id__subagents__subagent_id__upgrade_post";
+    method: "POST";
+    path: "/api/v1/agents/{agent_id}/subagents/{subagent_id}/upgrade";
+    parameters: {
+      path: { agent_id: string; subagent_id: string };
+      query: Record<string, never>;
+    };
+    response: SubagentRow;
     responses: {
-    "200": Record<string, unknown>;
+    "200": SubagentRow;
     "422": HTTPValidationError;
     };
   };
   "POST /api/v1/agents/{agent_id}/test": {
     operationId: "test_agent_api_v1_agents__agent_id__test_post";
+    method: "POST";
+    path: "/api/v1/agents/{agent_id}/test";
   requestBody: AgentTestBody;
+    parameters: {
+      path: { agent_id: string };
+      query: Record<string, never>;
+    };
+    response: AgentTestResponse;
     responses: {
-    "200": Record<string, unknown>;
+    "200": AgentTestResponse;
     "422": HTTPValidationError;
     };
   };
   "POST /api/v1/attachments": {
     operationId: "upload_attachment_api_v1_attachments_post";
+    method: "POST";
+    path: "/api/v1/attachments";
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: AttachmentInfo;
     responses: {
-    "200": Record<string, unknown>;
+    "200": AttachmentInfo;
     };
   };
   "POST /api/v1/attentions/answer-batch": {
     operationId: "answer_batch_api_v1_attentions_answer_batch_post";
+    method: "POST";
+    path: "/api/v1/attentions/answer-batch";
   requestBody: BatchAnswerBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2172,13 +3901,27 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/attentions/read-all": {
     operationId: "mark_all_read_api_v1_attentions_read_all_post";
+    method: "POST";
+    path: "/api/v1/attentions/read-all";
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     };
   };
   "POST /api/v1/attentions/{attention_id}/answer": {
     operationId: "answer_api_v1_attentions__attention_id__answer_post";
+    method: "POST";
+    path: "/api/v1/attentions/{attention_id}/answer";
   requestBody: AnswerBody;
+    parameters: {
+      path: { attention_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2186,6 +3929,13 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/attentions/{attention_id}/read": {
     operationId: "mark_read_api_v1_attentions__attention_id__read_post";
+    method: "POST";
+    path: "/api/v1/attentions/{attention_id}/read";
+    parameters: {
+      path: { attention_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2193,7 +3943,14 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/attentions/{attention_id}/snooze": {
     operationId: "snooze_api_v1_attentions__attention_id__snooze_post";
+    method: "POST";
+    path: "/api/v1/attentions/{attention_id}/snooze";
   requestBody: SnoozeBody;
+    parameters: {
+      path: { attention_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2201,27 +3958,55 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/auth/login": {
     operationId: "login_api_v1_auth_login_post";
+    method: "POST";
+    path: "/api/v1/auth/login";
   requestBody: LoginBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: LoginResponse;
     responses: {
-    "200": Record<string, unknown>;
+    "200": LoginResponse;
     "422": HTTPValidationError;
     };
   };
   "POST /api/v1/auth/logout": {
     operationId: "logout_api_v1_auth_logout_post";
+    method: "POST";
+    path: "/api/v1/auth/logout";
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: OkResponse;
     responses: {
-    "200": Record<string, unknown>;
+    "200": OkResponse;
     };
   };
   "POST /api/v1/auth/mfa/totp/enroll": {
     operationId: "mfa_enroll_api_v1_auth_mfa_totp_enroll_post";
+    method: "POST";
+    path: "/api/v1/auth/mfa/totp/enroll";
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     };
   };
   "POST /api/v1/auth/mfa/totp/verify": {
     operationId: "mfa_verify_api_v1_auth_mfa_totp_verify_post";
+    method: "POST";
+    path: "/api/v1/auth/mfa/totp/verify";
   requestBody: MfaCodeBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2229,7 +4014,14 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/auth/reauth": {
     operationId: "reauth_api_v1_auth_reauth_post";
+    method: "POST";
+    path: "/api/v1/auth/reauth";
   requestBody: ReauthBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2237,7 +4029,14 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/auth/refresh": {
     operationId: "refresh_api_v1_auth_refresh_post";
+    method: "POST";
+    path: "/api/v1/auth/refresh";
   requestBody: RefreshBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2245,7 +4044,14 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/channels": {
     operationId: "create_channel_api_v1_channels_post";
+    method: "POST";
+    path: "/api/v1/channels";
   requestBody: ChannelCreateBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "201": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2253,6 +4059,13 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/channels/{channel_id}/probe": {
     operationId: "probe_channel_api_v1_channels__channel_id__probe_post";
+    method: "POST";
+    path: "/api/v1/channels/{channel_id}/probe";
+    parameters: {
+      path: { channel_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2260,7 +4073,14 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/channels/{channel_id}/routes/test": {
     operationId: "test_channel_route_api_v1_channels__channel_id__routes_test_post";
+    method: "POST";
+    path: "/api/v1/channels/{channel_id}/routes/test";
   requestBody: ChannelRouteTestBody;
+    parameters: {
+      path: { channel_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2268,7 +4088,14 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/channels/{kind}/{channel_id}/events": {
     operationId: "feishu_events_api_v1_channels__kind___channel_id__events_post";
+    method: "POST";
+    path: "/api/v1/channels/{kind}/{channel_id}/events";
   requestBody?: Record<string, unknown>;
+    parameters: {
+      path: { channel_id: string; kind: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2276,51 +4103,100 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/connectors/instances": {
     operationId: "create_instance_api_v1_connectors_instances_post";
+    method: "POST";
+    path: "/api/v1/connectors/instances";
   requestBody: InstanceCreateBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: ConnectorInstanceRow;
     responses: {
-    "201": Record<string, unknown>;
+    "201": ConnectorInstanceRow;
     "422": HTTPValidationError;
     };
   };
   "POST /api/v1/connectors/instances/{instance_id}/discover": {
     operationId: "discover_instance_tools_api_v1_connectors_instances__instance_id__discover_post";
+    method: "POST";
+    path: "/api/v1/connectors/instances/{instance_id}/discover";
+    parameters: {
+      path: { instance_id: string };
+      query: Record<string, never>;
+    };
+    response: ConnectorDiscoverResponse;
     responses: {
-    "200": Record<string, unknown>;
+    "200": ConnectorDiscoverResponse;
     "422": HTTPValidationError;
     };
   };
   "POST /api/v1/connectors/instances/{instance_id}/oauth/refresh": {
     operationId: "oauth_refresh_api_v1_connectors_instances__instance_id__oauth_refresh_post";
+    method: "POST";
+    path: "/api/v1/connectors/instances/{instance_id}/oauth/refresh";
+    parameters: {
+      path: { instance_id: string };
+      query: Record<string, never>;
+    };
+    response: ConnectorOAuthRefreshResult;
     responses: {
-    "200": Record<string, unknown>;
+    "200": ConnectorOAuthRefreshResult;
     "422": HTTPValidationError;
     };
   };
   "POST /api/v1/connectors/instances/{instance_id}/oauth/revoke": {
     operationId: "oauth_revoke_api_v1_connectors_instances__instance_id__oauth_revoke_post";
+    method: "POST";
+    path: "/api/v1/connectors/instances/{instance_id}/oauth/revoke";
+    parameters: {
+      path: { instance_id: string };
+      query: Record<string, never>;
+    };
+    response: ConnectorOAuthRevokeResult;
     responses: {
-    "200": Record<string, unknown>;
+    "200": ConnectorOAuthRevokeResult;
     "422": HTTPValidationError;
     };
   };
   "POST /api/v1/connectors/instances/{instance_id}/probe": {
     operationId: "probe_instance_api_v1_connectors_instances__instance_id__probe_post";
+    method: "POST";
+    path: "/api/v1/connectors/instances/{instance_id}/probe";
+    parameters: {
+      path: { instance_id: string };
+      query: Record<string, never>;
+    };
+    response: ConnectorProbeResult;
     responses: {
-    "200": Record<string, unknown>;
+    "200": ConnectorProbeResult;
     "422": HTTPValidationError;
     };
   };
   "POST /api/v1/connectors/oauth/start": {
     operationId: "oauth_start_api_v1_connectors_oauth_start_post";
+    method: "POST";
+    path: "/api/v1/connectors/oauth/start";
   requestBody: OAuthStartBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: ConnectorOAuthStartResponse;
     responses: {
-    "200": Record<string, unknown>;
+    "200": ConnectorOAuthStartResponse;
     "422": HTTPValidationError;
     };
   };
   "POST /api/v1/cron-jobs": {
     operationId: "create_cron_job_api_v1_cron_jobs_post";
+    method: "POST";
+    path: "/api/v1/cron-jobs";
   requestBody: CreateCronBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "201": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2328,6 +4204,13 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/cron-jobs/{job_id}/run": {
     operationId: "run_cron_job_api_v1_cron_jobs__job_id__run_post";
+    method: "POST";
+    path: "/api/v1/cron-jobs/{job_id}/run";
+    parameters: {
+      path: { job_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2335,7 +4218,14 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/decision/score": {
     operationId: "decision_score_api_v1_decision_score_post";
+    method: "POST";
+    path: "/api/v1/decision/score";
   requestBody: DecisionScoreBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2343,6 +4233,13 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/delegations/{delegation_id}/retry": {
     operationId: "retry_delegation_api_v1_delegations__delegation_id__retry_post";
+    method: "POST";
+    path: "/api/v1/delegations/{delegation_id}/retry";
+    parameters: {
+      path: { delegation_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2350,6 +4247,13 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/expert-market/{slug}/import": {
     operationId: "import_expert_package_api_v1_expert_market__slug__import_post";
+    method: "POST";
+    path: "/api/v1/expert-market/{slug}/import";
+    parameters: {
+      path: { slug: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "201": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2357,6 +4261,13 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/expert-market/{slug}/install": {
     operationId: "install_expert_agent_api_v1_expert_market__slug__install_post";
+    method: "POST";
+    path: "/api/v1/expert-market/{slug}/install";
+    parameters: {
+      path: { slug: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "201": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2364,7 +4275,14 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/generation/image": {
     operationId: "generation_image_api_v1_generation_image_post";
+    method: "POST";
+    path: "/api/v1/generation/image";
   requestBody: MediaBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2372,7 +4290,14 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/generation/video": {
     operationId: "generation_video_api_v1_generation_video_post";
+    method: "POST";
+    path: "/api/v1/generation/video";
   requestBody: MediaBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2380,7 +4305,14 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/groups": {
     operationId: "create_group_api_v1_groups_post";
+    method: "POST";
+    path: "/api/v1/groups";
   requestBody: GroupCreateBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "201": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2388,7 +4320,14 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/groups/{group_id}/members": {
     operationId: "set_group_members_api_v1_groups__group_id__members_post";
+    method: "POST";
+    path: "/api/v1/groups/{group_id}/members";
   requestBody: GroupMembersBody;
+    parameters: {
+      path: { group_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2396,7 +4335,14 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/invites": {
     operationId: "create_invite_api_v1_invites_post";
+    method: "POST";
+    path: "/api/v1/invites";
   requestBody: CreateInviteBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "201": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2404,7 +4350,14 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/invites/accept": {
     operationId: "accept_invite_api_v1_invites_accept_post";
+    method: "POST";
+    path: "/api/v1/invites/accept";
   requestBody: AcceptInviteBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2412,22 +4365,43 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/knowledge-bases": {
     operationId: "create_kb_api_v1_knowledge_bases_post";
+    method: "POST";
+    path: "/api/v1/knowledge-bases";
   requestBody: KbCreateBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: KnowledgeBaseRow;
     responses: {
-    "201": Record<string, unknown>;
+    "201": KnowledgeBaseRow;
     "422": HTTPValidationError;
     };
   };
   "POST /api/v1/knowledge-bases/{kb_id}/docs": {
     operationId: "upload_doc_api_v1_knowledge_bases__kb_id__docs_post";
+    method: "POST";
+    path: "/api/v1/knowledge-bases/{kb_id}/docs";
   requestBody: DocCreateBody;
+    parameters: {
+      path: { kb_id: string };
+      query: Record<string, never>;
+    };
+    response: KnowledgeDocRow;
     responses: {
-    "201": Record<string, unknown>;
+    "201": KnowledgeDocRow;
     "422": HTTPValidationError;
     };
   };
   "POST /api/v1/knowledge-bases/{kb_id}/embedding-jobs/{job_id}/retry": {
     operationId: "retry_embedding_job_api_v1_knowledge_bases__kb_id__embedding_jobs__job_id__retry_post";
+    method: "POST";
+    path: "/api/v1/knowledge-bases/{kb_id}/embedding-jobs/{job_id}/retry";
+    parameters: {
+      path: { job_id: string; kb_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2435,29 +4409,57 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/knowledge-bases/{kb_id}/reindex-all": {
     operationId: "reindex_all_api_v1_knowledge_bases__kb_id__reindex_all_post";
+    method: "POST";
+    path: "/api/v1/knowledge-bases/{kb_id}/reindex-all";
+    parameters: {
+      path: { kb_id: string };
+      query: Record<string, never>;
+    };
+    response: KnowledgeBaseRow;
     responses: {
-    "200": Record<string, unknown>;
+    "200": KnowledgeBaseRow;
     "422": HTTPValidationError;
     };
   };
   "POST /api/v1/knowledge-bases/{kb_id}/search": {
     operationId: "search_api_v1_knowledge_bases__kb_id__search_post";
+    method: "POST";
+    path: "/api/v1/knowledge-bases/{kb_id}/search";
   requestBody: SearchBody;
+    parameters: {
+      path: { kb_id: string };
+      query: Record<string, never>;
+    };
+    response: KnowledgeSearchResult;
     responses: {
-    "200": Record<string, unknown>;
+    "200": KnowledgeSearchResult;
     "422": HTTPValidationError;
     };
   };
   "POST /api/v1/knowledge-docs/{doc_id}/reindex": {
     operationId: "reindex_doc_api_v1_knowledge_docs__doc_id__reindex_post";
+    method: "POST";
+    path: "/api/v1/knowledge-docs/{doc_id}/reindex";
+    parameters: {
+      path: { doc_id: string };
+      query: Record<string, never>;
+    };
+    response: KnowledgeDocRow;
     responses: {
-    "200": Record<string, unknown>;
+    "200": KnowledgeDocRow;
     "422": HTTPValidationError;
     };
   };
   "POST /api/v1/me/api-keys": {
     operationId: "create_key_api_v1_me_api_keys_post";
+    method: "POST";
+    path: "/api/v1/me/api-keys";
   requestBody: CreateKeyBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "201": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2465,7 +4467,14 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/me/export": {
     operationId: "create_export_api_v1_me_export_post";
+    method: "POST";
+    path: "/api/v1/me/export";
   requestBody: ExportBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "202": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2473,7 +4482,14 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/memories": {
     operationId: "create_memory_api_v1_memories_post";
+    method: "POST";
+    path: "/api/v1/memories";
   requestBody: MemoryCreateBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "201": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2481,7 +4497,14 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/memories/emotions": {
     operationId: "create_emotion_api_v1_memories_emotions_post";
+    method: "POST";
+    path: "/api/v1/memories/emotions";
   requestBody: EmotionCreateBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "201": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2489,6 +4512,13 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/memories/extraction-jobs/{job_id}/retry": {
     operationId: "retry_extraction_job_api_v1_memories_extraction_jobs__job_id__retry_post";
+    method: "POST";
+    path: "/api/v1/memories/extraction-jobs/{job_id}/retry";
+    parameters: {
+      path: { job_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2496,7 +4526,14 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/memories/pause": {
     operationId: "pause_memory_api_v1_memories_pause_post";
+    method: "POST";
+    path: "/api/v1/memories/pause";
   requestBody: MemoryPauseBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2504,7 +4541,14 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/memories/topics/rebuild": {
     operationId: "rebuild_memory_topics_api_v1_memories_topics_rebuild_post";
+    method: "POST";
+    path: "/api/v1/memories/topics/rebuild";
   requestBody?: TopicRebuildBody | null;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2512,7 +4556,14 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/memories/{memory_id}/resolve": {
     operationId: "resolve_memory_conflict_api_v1_memories__memory_id__resolve_post";
+    method: "POST";
+    path: "/api/v1/memories/{memory_id}/resolve";
   requestBody: ConflictResolveBody;
+    parameters: {
+      path: { memory_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2520,12 +4571,26 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/notifications/read-all": {
     operationId: "mark_all_read_api_v1_notifications_read_all_post";
+    method: "POST";
+    path: "/api/v1/notifications/read-all";
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     };
   };
   "POST /api/v1/notifications/{notification_id}/read": {
     operationId: "mark_read_api_v1_notifications__notification_id__read_post";
+    method: "POST";
+    path: "/api/v1/notifications/{notification_id}/read";
+    parameters: {
+      path: { notification_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2533,19 +4598,40 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/plugins/examples/install": {
     operationId: "install_examples_api_v1_plugins_examples_install_post";
+    method: "POST";
+    path: "/api/v1/plugins/examples/install";
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     };
   };
   "POST /api/v1/plugins/examples/install-runtime": {
     operationId: "install_runtime_example_api_v1_plugins_examples_install_runtime_post";
+    method: "POST";
+    path: "/api/v1/plugins/examples/install-runtime";
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     };
   };
   "POST /api/v1/plugins/install-zip": {
     operationId: "install_zip_plugin_api_v1_plugins_install_zip_post";
+    method: "POST";
+    path: "/api/v1/plugins/install-zip";
   requestBody: ZipInstallBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2553,7 +4639,14 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/plugins/market/validate": {
     operationId: "validate_market_plugin_package_api_v1_plugins_market_validate_post";
+    method: "POST";
+    path: "/api/v1/plugins/market/validate";
   requestBody: PackageValidateBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2561,6 +4654,13 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/plugins/market/{plugin_id}/install": {
     operationId: "install_market_plugin_api_v1_plugins_market__plugin_id__install_post";
+    method: "POST";
+    path: "/api/v1/plugins/market/{plugin_id}/install";
+    parameters: {
+      path: { plugin_id: string };
+      query: { overwrite?: boolean };
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2568,13 +4668,27 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/plugins/reload": {
     operationId: "reload_plugins_api_v1_plugins_reload_post";
+    method: "POST";
+    path: "/api/v1/plugins/reload";
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     };
   };
   "POST /api/v1/plugins/{plugin_id}/install": {
     operationId: "install_plugin_api_v1_plugins__plugin_id__install_post";
+    method: "POST";
+    path: "/api/v1/plugins/{plugin_id}/install";
   requestBody: InstallBody;
+    parameters: {
+      path: { plugin_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2582,7 +4696,14 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/proactive/run": {
     operationId: "run_now_api_v1_proactive_run_post";
+    method: "POST";
+    path: "/api/v1/proactive/run";
   requestBody?: ProactiveRunBody | null;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2590,7 +4711,14 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/resource-grants/revoke": {
     operationId: "revoke_resource_grants_api_v1_resource_grants_revoke_post";
+    method: "POST";
+    path: "/api/v1/resource-grants/revoke";
   requestBody: GrantRevokeBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2598,7 +4726,14 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/roles": {
     operationId: "create_role_api_v1_roles_post";
+    method: "POST";
+    path: "/api/v1/roles";
   requestBody: RoleCreateBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "201": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2606,7 +4741,14 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/search/web": {
     operationId: "search_web_api_v1_search_web_post";
+    method: "POST";
+    path: "/api/v1/search/web";
   requestBody: SearchWebBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2614,6 +4756,13 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/skill-market/{entry_id}/install": {
     operationId: "install_market_entry_api_v1_skill_market__entry_id__install_post";
+    method: "POST";
+    path: "/api/v1/skill-market/{entry_id}/install";
+    parameters: {
+      path: { entry_id: string };
+      query: { agent_id?: string; name?: string };
+    };
+    response: Record<string, unknown>;
     responses: {
     "201": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2621,7 +4770,14 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/skill-packs": {
     operationId: "create_pack_api_v1_skill_packs_post";
+    method: "POST";
+    path: "/api/v1/skill-packs";
   requestBody: PackCreateBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "201": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2629,7 +4785,14 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/skill-packs/import": {
     operationId: "import_pack_api_v1_skill_packs_import_post";
+    method: "POST";
+    path: "/api/v1/skill-packs/import";
   requestBody: PackImportBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "201": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2637,7 +4800,14 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/skill-packs/{pack_id}/skills": {
     operationId: "create_skill_api_v1_skill_packs__pack_id__skills_post";
+    method: "POST";
+    path: "/api/v1/skill-packs/{pack_id}/skills";
   requestBody: SkillCreateBody;
+    parameters: {
+      path: { pack_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "201": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2645,7 +4815,14 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/skill-packs/{pack_id}/skills/polish": {
     operationId: "polish_skill_api_v1_skill_packs__pack_id__skills_polish_post";
+    method: "POST";
+    path: "/api/v1/skill-packs/{pack_id}/skills/polish";
   requestBody: SkillPolishBody;
+    parameters: {
+      path: { pack_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2653,7 +4830,14 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/sources": {
     operationId: "create_source_api_v1_sources_post";
+    method: "POST";
+    path: "/api/v1/sources";
   requestBody: CreateSourceBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "201": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2661,6 +4845,13 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/sources/{source_id}/pause": {
     operationId: "pause_source_api_v1_sources__source_id__pause_post";
+    method: "POST";
+    path: "/api/v1/sources/{source_id}/pause";
+    parameters: {
+      path: { source_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2668,6 +4859,13 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/sources/{source_id}/resume": {
     operationId: "resume_source_api_v1_sources__source_id__resume_post";
+    method: "POST";
+    path: "/api/v1/sources/{source_id}/resume";
+    parameters: {
+      path: { source_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2675,7 +4873,14 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/sources/{source_id}/test-reply": {
     operationId: "test_reply_api_v1_sources__source_id__test_reply_post";
+    method: "POST";
+    path: "/api/v1/sources/{source_id}/test-reply";
   requestBody?: TestReplyBody | null;
+    parameters: {
+      path: { source_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2683,7 +4888,14 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/teams": {
     operationId: "create_team_api_v1_teams_post";
+    method: "POST";
+    path: "/api/v1/teams";
   requestBody: TeamCreateBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "201": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2691,7 +4903,14 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/teams/{team_id}/members": {
     operationId: "add_member_api_v1_teams__team_id__members_post";
+    method: "POST";
+    path: "/api/v1/teams/{team_id}/members";
   requestBody: TeamMemberBody;
+    parameters: {
+      path: { team_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2699,7 +4918,14 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/teams/{team_id}/runs": {
     operationId: "start_team_run_api_v1_teams__team_id__runs_post";
+    method: "POST";
+    path: "/api/v1/teams/{team_id}/runs";
   requestBody: TeamRunBody;
+    parameters: {
+      path: { team_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "201": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2707,7 +4933,14 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/teams/{team_id}/stop": {
     operationId: "stop_team_api_v1_teams__team_id__stop_post";
+    method: "POST";
+    path: "/api/v1/teams/{team_id}/stop";
   requestBody: TeamStopBody;
+    parameters: {
+      path: { team_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2715,68 +4948,131 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/threads": {
     operationId: "create_thread_api_v1_threads_post";
+    method: "POST";
+    path: "/api/v1/threads";
   requestBody: CreateThreadBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Thread;
     responses: {
-    "201": Record<string, unknown>;
+    "201": Thread;
     "422": HTTPValidationError;
     };
   };
   "POST /api/v1/threads/{thread_id}/branch": {
     operationId: "branch_thread_api_v1_threads__thread_id__branch_post";
+    method: "POST";
+    path: "/api/v1/threads/{thread_id}/branch";
   requestBody: BranchThreadBody;
+    parameters: {
+      path: { thread_id: string };
+      query: Record<string, never>;
+    };
+    response: Thread;
     responses: {
-    "201": Record<string, unknown>;
+    "201": Thread;
     "422": HTTPValidationError;
     };
   };
   "POST /api/v1/threads/{thread_id}/compact": {
     operationId: "compact_thread_api_v1_threads__thread_id__compact_post";
+    method: "POST";
+    path: "/api/v1/threads/{thread_id}/compact";
   requestBody?: CompactThreadBody | null;
+    parameters: {
+      path: { thread_id: string };
+      query: Record<string, never>;
+    };
+    response: CompactResult;
     responses: {
-    "200": Record<string, unknown>;
+    "200": CompactResult;
     "422": HTTPValidationError;
     };
   };
   "POST /api/v1/threads/{thread_id}/read": {
     operationId: "mark_thread_read_api_v1_threads__thread_id__read_post";
+    method: "POST";
+    path: "/api/v1/threads/{thread_id}/read";
+    parameters: {
+      path: { thread_id: string };
+      query: Record<string, never>;
+    };
+    response: Thread;
     responses: {
-    "200": Record<string, unknown>;
+    "200": Thread;
     "422": HTTPValidationError;
     };
   };
   "POST /api/v1/threads/{thread_id}/turns": {
     operationId: "post_turn_api_v1_threads__thread_id__turns_post";
+    method: "POST";
+    path: "/api/v1/threads/{thread_id}/turns";
   requestBody: PostTurnBody;
+    parameters: {
+      path: { thread_id: string };
+      query: Record<string, never>;
+    };
+    response: PostTurnResponse;
     responses: {
-    "202": Record<string, unknown>;
+    "202": PostTurnResponse;
     "422": HTTPValidationError;
     };
   };
   "POST /api/v1/threads/{thread_id}/turns/{turn_id}/edit": {
     operationId: "edit_turn_api_v1_threads__thread_id__turns__turn_id__edit_post";
+    method: "POST";
+    path: "/api/v1/threads/{thread_id}/turns/{turn_id}/edit";
   requestBody: EditTurnBody;
+    parameters: {
+      path: { thread_id: string; turn_id: string };
+      query: Record<string, never>;
+    };
+    response: TurnActionResponse;
     responses: {
-    "202": Record<string, unknown>;
+    "202": TurnActionResponse;
     "422": HTTPValidationError;
     };
   };
   "POST /api/v1/threads/{thread_id}/turns/{turn_id}/regenerate": {
     operationId: "regenerate_turn_api_v1_threads__thread_id__turns__turn_id__regenerate_post";
+    method: "POST";
+    path: "/api/v1/threads/{thread_id}/turns/{turn_id}/regenerate";
+    parameters: {
+      path: { thread_id: string; turn_id: string };
+      query: Record<string, never>;
+    };
+    response: TurnActionResponse;
     responses: {
-    "202": Record<string, unknown>;
+    "202": TurnActionResponse;
     "422": HTTPValidationError;
     };
   };
   "POST /api/v1/threads/{thread_id}/turns/{turn_id}/stop": {
     operationId: "stop_turn_api_v1_threads__thread_id__turns__turn_id__stop_post";
+    method: "POST";
+    path: "/api/v1/threads/{thread_id}/turns/{turn_id}/stop";
+    parameters: {
+      path: { thread_id: string; turn_id: string };
+      query: Record<string, never>;
+    };
+    response: TurnActionResponse;
     responses: {
-    "200": Record<string, unknown>;
+    "200": TurnActionResponse;
     "422": HTTPValidationError;
     };
   };
   "POST /api/v1/tickets": {
     operationId: "create_ticket_api_v1_tickets_post";
+    method: "POST";
+    path: "/api/v1/tickets";
   requestBody: CreateTicketBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "201": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2784,13 +5080,27 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/tickets/watchdog/run": {
     operationId: "run_watchdog_api_v1_tickets_watchdog_run_post";
+    method: "POST";
+    path: "/api/v1/tickets/watchdog/run";
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     };
   };
   "POST /api/v1/tickets/{ticket_id}/budget": {
     operationId: "add_ticket_budget_api_v1_tickets__ticket_id__budget_post";
+    method: "POST";
+    path: "/api/v1/tickets/{ticket_id}/budget";
   requestBody: AddBudgetBody;
+    parameters: {
+      path: { ticket_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2798,7 +5108,14 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/tickets/{ticket_id}/messages": {
     operationId: "post_human_message_api_v1_tickets__ticket_id__messages_post";
+    method: "POST";
+    path: "/api/v1/tickets/{ticket_id}/messages";
   requestBody: HumanMessageBody;
+    parameters: {
+      path: { ticket_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "202": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2806,6 +5123,13 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/tickets/{ticket_id}/reassign": {
     operationId: "reassign_ticket_api_v1_tickets__ticket_id__reassign_post";
+    method: "POST";
+    path: "/api/v1/tickets/{ticket_id}/reassign";
+    parameters: {
+      path: { ticket_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2813,6 +5137,13 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/tickets/{ticket_id}/rerun": {
     operationId: "rerun_ticket_api_v1_tickets__ticket_id__rerun_post";
+    method: "POST";
+    path: "/api/v1/tickets/{ticket_id}/rerun";
+    parameters: {
+      path: { ticket_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2820,6 +5151,13 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/tickets/{ticket_id}/stop": {
     operationId: "stop_ticket_api_v1_tickets__ticket_id__stop_post";
+    method: "POST";
+    path: "/api/v1/tickets/{ticket_id}/stop";
+    parameters: {
+      path: { ticket_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2827,15 +5165,29 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/turns/{turn_id}/steer": {
     operationId: "steer_turn_api_v1_turns__turn_id__steer_post";
+    method: "POST";
+    path: "/api/v1/turns/{turn_id}/steer";
   requestBody: SteerBody;
+    parameters: {
+      path: { turn_id: string };
+      query: Record<string, never>;
+    };
+    response: SteerItem;
     responses: {
-    "200": Record<string, unknown>;
+    "200": SteerItem;
     "422": HTTPValidationError;
     };
   };
   "POST /api/v1/users": {
     operationId: "create_user_api_v1_users_post";
+    method: "POST";
+    path: "/api/v1/users";
   requestBody: CreateUserBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "201": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2843,7 +5195,14 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/users/batch": {
     operationId: "batch_users_api_v1_users_batch_post";
+    method: "POST";
+    path: "/api/v1/users/batch";
   requestBody: BatchUsersBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2851,7 +5210,14 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/users/import": {
     operationId: "import_users_api_v1_users_import_post";
+    method: "POST";
+    path: "/api/v1/users/import";
   requestBody: ImportUsersBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2859,6 +5225,13 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/users/{user_id}/reset-password": {
     operationId: "reset_user_password_api_v1_users__user_id__reset_password_post";
+    method: "POST";
+    path: "/api/v1/users/{user_id}/reset-password";
+    parameters: {
+      path: { user_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2866,6 +5239,13 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/users/{user_id}/unlock-login": {
     operationId: "unlock_user_login_api_v1_users__user_id__unlock_login_post";
+    method: "POST";
+    path: "/api/v1/users/{user_id}/unlock-login";
+    parameters: {
+      path: { user_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2873,7 +5253,14 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/voice/speech": {
     operationId: "speech_api_v1_voice_speech_post";
+    method: "POST";
+    path: "/api/v1/voice/speech";
   requestBody: SpeechBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2881,7 +5268,14 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/voice/transcribe": {
     operationId: "transcribe_api_v1_voice_transcribe_post";
+    method: "POST";
+    path: "/api/v1/voice/transcribe";
   requestBody: TranscribeBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2889,7 +5283,14 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/webhooks/{source_id}": {
     operationId: "receive_webhook_api_v1_webhooks__source_id__post";
+    method: "POST";
+    path: "/api/v1/webhooks/{source_id}";
   requestBody: Record<string, unknown>;
+    parameters: {
+      path: { source_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "202": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2897,7 +5298,14 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/workspace/folder": {
     operationId: "create_folder_api_v1_workspace_folder_post";
+    method: "POST";
+    path: "/api/v1/workspace/folder";
   requestBody: WorkspaceFolderBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "201": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2905,7 +5313,14 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/workspace/rename": {
     operationId: "rename_entry_api_v1_workspace_rename_post";
+    method: "POST";
+    path: "/api/v1/workspace/rename";
   requestBody: WorkspaceRenameBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2913,6 +5328,13 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/workspace/tidy-root": {
     operationId: "tidy_root_api_v1_workspace_tidy_root_post";
+    method: "POST";
+    path: "/api/v1/workspace/tidy-root";
+    parameters: {
+      path: Record<string, never>;
+      query: { scope?: string };
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2920,7 +5342,14 @@ export interface OpenApiOperations {
   };
   "POST /api/v1/workspace/uploads": {
     operationId: "upload_file_api_v1_workspace_uploads_post";
+    method: "POST";
+    path: "/api/v1/workspace/uploads";
   requestBody: WorkspaceUploadBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "201": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2928,7 +5357,14 @@ export interface OpenApiOperations {
   };
   "PUT /api/v1/admin/app/captcha": {
     operationId: "save_captcha_api_v1_admin_app_captcha_put";
+    method: "PUT";
+    path: "/api/v1/admin/app/captcha";
   requestBody: CaptchaBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2936,7 +5372,14 @@ export interface OpenApiOperations {
   };
   "PUT /api/v1/admin/app/config": {
     operationId: "save_app_config_api_v1_admin_app_config_put";
+    method: "PUT";
+    path: "/api/v1/admin/app/config";
   requestBody: AppConfigBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2944,7 +5387,14 @@ export interface OpenApiOperations {
   };
   "PUT /api/v1/admin/app/observability": {
     operationId: "save_observability_api_v1_admin_app_observability_put";
+    method: "PUT";
+    path: "/api/v1/admin/app/observability";
   requestBody: ObservabilityBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2952,7 +5402,14 @@ export interface OpenApiOperations {
   };
   "PUT /api/v1/admin/app/passkeys": {
     operationId: "save_passkeys_api_v1_admin_app_passkeys_put";
+    method: "PUT";
+    path: "/api/v1/admin/app/passkeys";
   requestBody: PasskeyBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2960,7 +5417,14 @@ export interface OpenApiOperations {
   };
   "PUT /api/v1/admin/backup/auto": {
     operationId: "update_auto_api_v1_admin_backup_auto_put";
+    method: "PUT";
+    path: "/api/v1/admin/backup/auto";
   requestBody: BackupAutoBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2968,7 +5432,14 @@ export interface OpenApiOperations {
   };
   "PUT /api/v1/admin/model-prices": {
     operationId: "upsert_model_price_api_v1_admin_model_prices_put";
+    method: "PUT";
+    path: "/api/v1/admin/model-prices";
   requestBody: ModelPriceUpsertBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2976,7 +5447,14 @@ export interface OpenApiOperations {
   };
   "PUT /api/v1/admin/model-services/{family}/settings": {
     operationId: "save_settings_api_v1_admin_model_services__family__settings_put";
+    method: "PUT";
+    path: "/api/v1/admin/model-services/{family}/settings";
   requestBody: SettingsBody;
+    parameters: {
+      path: { family: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2984,7 +5462,14 @@ export interface OpenApiOperations {
   };
   "PUT /api/v1/admin/security/policy": {
     operationId: "publish_policy_api_v1_admin_security_policy_put";
+    method: "PUT";
+    path: "/api/v1/admin/security/policy";
   requestBody: PolicyBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2992,7 +5477,14 @@ export interface OpenApiOperations {
   };
   "PUT /api/v1/admin/security/settings": {
     operationId: "save_security_settings_api_v1_admin_security_settings_put";
+    method: "PUT";
+    path: "/api/v1/admin/security/settings";
   requestBody: SecuritySettingsBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -3000,39 +5492,74 @@ export interface OpenApiOperations {
   };
   "PUT /api/v1/agents/{agent_id}/channels": {
     operationId: "set_agent_channels_api_v1_agents__agent_id__channels_put";
+    method: "PUT";
+    path: "/api/v1/agents/{agent_id}/channels";
   requestBody: AgentChannelsBody;
+    parameters: {
+      path: { agent_id: string };
+      query: Record<string, never>;
+    };
+    response: AgentChannelListResponse;
     responses: {
-    "200": Record<string, unknown>;
+    "200": AgentChannelListResponse;
     "422": HTTPValidationError;
     };
   };
   "PUT /api/v1/agents/{agent_id}/files/{name}": {
     operationId: "put_agent_file_api_v1_agents__agent_id__files__name__put";
+    method: "PUT";
+    path: "/api/v1/agents/{agent_id}/files/{name}";
   requestBody: AgentFileWriteBody;
+    parameters: {
+      path: { agent_id: string; name: string };
+      query: Record<string, never>;
+    };
+    response: AgentFile;
     responses: {
-    "200": Record<string, unknown>;
+    "200": AgentFile;
     "422": HTTPValidationError;
     };
   };
   "PUT /api/v1/agents/{agent_id}/skills": {
     operationId: "set_agent_skills_api_v1_agents__agent_id__skills_put";
+    method: "PUT";
+    path: "/api/v1/agents/{agent_id}/skills";
   requestBody: AgentBindingsBody;
+    parameters: {
+      path: { agent_id: string };
+      query: Record<string, never>;
+    };
+    response: AgentSkillBindingListResponse;
     responses: {
-    "200": Record<string, unknown>;
+    "200": AgentSkillBindingListResponse;
     "422": HTTPValidationError;
     };
   };
   "PUT /api/v1/auth/me/personality": {
     operationId: "set_personality_api_v1_auth_me_personality_put";
+    method: "PUT";
+    path: "/api/v1/auth/me/personality";
   requestBody: PersonalityBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Personality;
     responses: {
-    "200": Record<string, unknown>;
+    "200": Personality;
     "422": HTTPValidationError;
     };
   };
   "PUT /api/v1/channels/{channel_id}/routes": {
     operationId: "set_channel_routes_api_v1_channels__channel_id__routes_put";
+    method: "PUT";
+    path: "/api/v1/channels/{channel_id}/routes";
   requestBody: ChannelRoutesBody;
+    parameters: {
+      path: { channel_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -3040,7 +5567,14 @@ export interface OpenApiOperations {
   };
   "PUT /api/v1/memories/settings": {
     operationId: "set_memory_settings_api_v1_memories_settings_put";
+    method: "PUT";
+    path: "/api/v1/memories/settings";
   requestBody: MemorySettingsBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -3048,7 +5582,14 @@ export interface OpenApiOperations {
   };
   "PUT /api/v1/proactive/settings": {
     operationId: "set_settings_api_v1_proactive_settings_put";
+    method: "PUT";
+    path: "/api/v1/proactive/settings";
   requestBody: ProactiveSettingsBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -3056,7 +5597,14 @@ export interface OpenApiOperations {
   };
   "PUT /api/v1/resource-grants": {
     operationId: "set_resource_grants_api_v1_resource_grants_put";
+    method: "PUT";
+    path: "/api/v1/resource-grants";
   requestBody: GrantSetBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -3064,7 +5612,14 @@ export interface OpenApiOperations {
   };
   "PUT /api/v1/skill-packs/{pack_id}/skills/{skill_id}": {
     operationId: "update_skill_api_v1_skill_packs__pack_id__skills__skill_id__put";
+    method: "PUT";
+    path: "/api/v1/skill-packs/{pack_id}/skills/{skill_id}";
   requestBody: SkillPatchBody;
+    parameters: {
+      path: { pack_id: string; skill_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -3072,7 +5627,14 @@ export interface OpenApiOperations {
   };
   "PUT /api/v1/skills/{skill_id}/enabled": {
     operationId: "set_skill_enabled_api_v1_skills__skill_id__enabled_put";
+    method: "PUT";
+    path: "/api/v1/skills/{skill_id}/enabled";
   requestBody: SkillEnabledBody;
+    parameters: {
+      path: { skill_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -3080,10 +5642,28 @@ export interface OpenApiOperations {
   };
   "PUT /api/v1/workspace/file": {
     operationId: "write_file_api_v1_workspace_file_put";
+    method: "PUT";
+    path: "/api/v1/workspace/file";
   requestBody: WorkspaceWriteBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
     };
   };
 }
+
+export type OpenApiResponse<K extends OpenApiRouteKey> =
+  OpenApiOperations[K]["response"];
+export type OpenApiRequestBody<K extends OpenApiRouteKey> =
+  "requestBody" extends keyof OpenApiOperations[K]
+    ? OpenApiOperations[K]["requestBody"]
+    : never;
+export type OpenApiPathParams<K extends OpenApiRouteKey> =
+  OpenApiOperations[K]["parameters"]["path"];
+export type OpenApiQuery<K extends OpenApiRouteKey> =
+  OpenApiOperations[K]["parameters"]["query"];

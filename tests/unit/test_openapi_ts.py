@@ -31,3 +31,30 @@ def test_schema_and_operation_types_are_generated() -> None:
     assert "export interface OpenApiOperations" in text
     assert "requestBody: LoginBody;" in text
     assert '"POST /api/v1/auth/login"' in text
+
+
+def test_target_domain_responses_are_typed_from_runtime_openapi() -> None:
+    runtime = json.loads(tsgen.RUNTIME_OPENAPI.read_text(encoding="utf-8"))
+    schemas = runtime["components"]["schemas"]
+    for name in (
+        "SessionUser", "Thread", "Message", "AgentRow", "KnowledgeBaseRow",
+        "ConnectorInstanceRow",
+    ):
+        assert name in schemas
+    thread_list = runtime["paths"]["/api/v1/threads"]["get"]["responses"]["200"]
+    assert thread_list["content"]["application/json"]["schema"] == {
+        "$ref": "#/components/schemas/ThreadListResponse",
+    }
+    login = runtime["paths"]["/api/v1/auth/login"]["post"]["responses"]["200"]
+    assert login["content"]["application/json"]["schema"] == {
+        "$ref": "#/components/schemas/LoginResponse",
+    }
+    text = tsgen.render()
+    assert "export type OpenApiResponse" in text
+    assert "export type OpenApiRequestBody" in text
+    assert 'response: ThreadListResponse;' in text
+    assert 'response: AgentListResponse;' in text
+    assert 'path: { thread_id: string };' in text
+    assert "query: { status?: string; q?: string | null };" in text or (
+        "status?: string | null" in text and "q?: string | null" in text
+    )

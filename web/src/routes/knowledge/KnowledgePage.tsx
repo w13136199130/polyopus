@@ -10,6 +10,7 @@ import { PageShell } from "@/layouts/PageShell";
 import { useCan } from "@/lib/auth/permissions";
 import { useSession } from "@/lib/auth/session";
 import { knowledge } from "@/lib/api/endpoints";
+import type { SearchBody } from "@/lib/api/openapi.gen";
 import type { KnowledgeBaseRow, KnowledgeSearchResult } from "@/lib/api/wire";
 import {
   useCreateKb,
@@ -106,7 +107,7 @@ export function KnowledgePage() {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [pasteOpen, setPasteOpen] = useState(false);
   const [query, setQuery] = useState("");
-  const [mode, setMode] = useState("lexical");
+  const [mode, setMode] = useState<NonNullable<SearchBody["mode"]>>("lexical");
   const [lastLatencyMs, setLastLatencyMs] = useState<number | null>(null);
   const [result, setResult] = useState<KnowledgeSearchResult | null>(null);
   const [previewId, setPreviewId] = useState<string | null>(null);
@@ -338,7 +339,7 @@ export function KnowledgePage() {
                   query={query}
                   onQuery={setQuery}
                   mode={semanticReady ? mode : "lexical"}
-                  onMode={setMode}
+                  onMode={(value) => setMode(value as NonNullable<SearchBody["mode"]>)}
                   embeddingConfigured={embeddingConfigured}
                   embeddingStrategy={embeddingStrategy}
                   embeddingSemantic={embeddingSemantic}

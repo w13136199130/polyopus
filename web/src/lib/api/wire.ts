@@ -1,86 +1,63 @@
 /**
  * Wire-accurate types for what the backend serves TODAY.
  *
- * The generated contract (./generated.ts) is the v1.0 shape; where the live
- * API differs (camelCase payload subsets, missing refreshToken, SSE frames),
- * the honest type lives here. When backend and contract converge, delete the
- * corresponding entry (docs/49 §7.1).
+ * LV3-01: target domains (auth/agents/threads/knowledge/connectors) are
+ * generated from OpenAPI and re-exported below; this file only keeps the
+ * remaining domain helpers (memory/skills/admin/workspace/SSE frames).
  */
 
-export interface LoginRequest {
-  username: string;
-  password: string;
-  mfaCode?: string;
-}
+import type { SkillUsageEntry } from "./openapi.gen";
 
-export interface SessionUser {
-  userId: string;
-  tenantId: string;
-  username: string;
-  displayName: string;
-  isOwner: boolean;
-  roles?: string[];
-  permissions?: string[];
-  mfaEnabled?: boolean;
-  notificationPrefs?: Record<string, boolean>;
-  mbti?: string | null;
-  defaultAgentId?: string | null;
-}
-
-export interface Personality {
-  mbti?: string | null;
-}
-
-export interface LoginResponse {
-  accessToken: string;
-  refreshToken?: string;
-  expiresIn: number;
-  user: SessionUser;
-}
-
-export interface ThreadSettings {
-  /** Model name hint honored by the engine on the next turn. */
-  model?: string;
-  /** Knowledge bases whose top hits are injected as grounded context. */
-  kbIds?: string[];
-  /** Connector instances attached to this conversation (metadata today). */
-  connectorIds?: string[];
-  /** Installed subagents (slugs) active for this conversation. */
-  subagentIds?: string[];
-  /** Composer run mode for the next turn. */
-  mode?: "act" | "ask" | "plan";
-  /** "ask" opens an approval card; "auto" upgrades ask -> allow (deny wins). */
-  approvalPolicy?: "ask" | "auto";
-  /** Tool keys the user allowed for this whole conversation. */
-  approvedTools?: string[];
-  /** turnId → ticketId for chat-side task cards (UI metadata). */
-  ticketCards?: Record<string, string>;
-  /** turnIds whose "建议创建任务" card was ignored (UI metadata). */
-  dismissedTaskTurns?: string[];
-}
-
-export interface Thread {
-  threadId: string;
-  title: string;
-  status: string;
-  lastMessageAt: number;
-  unreadCount: number;
-  createdAt: number;
-  agentId?: string | null;
-  agentVersionId?: string | null;
-  pinned?: boolean;
-  branchOf?: string | null;
-  /** Latest visible message, one line; shown under the title in the rail. */
-  preview?: string | null;
-  settings?: ThreadSettings;
-  ownerId?: string;
-  visibility?: "owner" | "groups" | "all" | string;
-  /** Real entry source derived by the server (web/channel/ticket/branch/system). */
-  source?: string;
-  sourceLabel?: string;
-  /** Server-computed: true for an explicitly shared conversation. */
-  readOnly?: boolean;
-}
+export type {
+  AgentBundle,
+  AgentBundleImportResult,
+  AgentChannelRow,
+  AgentEffective,
+  AgentExplain,
+  AgentFile,
+  AgentFileListResponse,
+  AgentListResponse,
+  AgentRow,
+  AgentSkillBinding,
+  AgentTemplate,
+  AgentVersion,
+  AgentVersionListResponse,
+  AttachmentInfo,
+  CapabilityKey,
+  CapabilitySource,
+  CapabilityTier,
+  CompactResult,
+  ConnectorCatalogRow,
+  ConnectorInstanceRow,
+  ConnectorToolRow,
+  ContextSegment,
+  ContextSegmentName,
+  ContextUsage,
+  KnowledgeBaseRow,
+  KnowledgeDocRow,
+  KnowledgeHit,
+  KnowledgeRetrievalCapabilities,
+  KnowledgeRetrievalCheck,
+  KnowledgeSearchResult,
+  KnowledgeVectorBackend,
+  LoginResponse,
+  Message,
+  MessageBlock,
+  MessageListResponse,
+  Personality,
+  PostTurnResponse,
+  SessionUser,
+  SkillUsageEntry,
+  SteerItem,
+  SubagentCatalog,
+  SubagentCatalogCategory,
+  SubagentCatalogEntry,
+  SubagentRow,
+  Thread,
+  ThreadListResponse,
+  ThreadSettings,
+  TraceEvent,
+} from "./openapi.gen";
 
 export interface ModelRow {
   modelId: string;
@@ -139,82 +116,6 @@ export interface WorkspaceDoc {
 
 export interface WorkspaceDocList {
   items: WorkspaceDoc[];
-}
-
-/** One row of GET /threads/{id}/trace (raw event tail for the Dock). */
-export interface TraceEvent {
-  seq: number;
-  type: string;
-  ts: number;
-  turnId?: string | null;
-  runId?: string | null;
-  payload: Record<string, unknown>;
-}
-
-export interface ThreadListResponse {
-  items: Thread[];
-}
-
-export interface MessageBlock {
-  type: string;
-  text?: string;
-  [key: string]: unknown;
-}
-
-export interface Message {
-  messageId: string;
-  threadId: string;
-  turnId: string;
-  role: "user" | "assistant" | "system" | "tool";
-  content: string;
-  /** Structured blocks (text + reasoning); older rows only have content. */
-  blocks?: MessageBlock[];
-  /** D-06: skills read during this turn (assistant rows only). */
-  usedSkills?: SkillUsageEntry[];
-  status: string;
-  seq: number;
-  createdAt: number;
-}
-
-export interface MessageListResponse {
-  items: Message[];
-}
-
-export interface PostTurnResponse {
-  turnId: string;
-  messageId: string;
-  status: string;
-}
-
-/** Uploaded attachment metadata (LV2-04, GET/POST /attachments). */
-export interface AttachmentInfo {
-  id: string;
-  attachmentId?: string;
-  name: string;
-  filename?: string;
-  mime: string;
-  size: number;
-  sha256?: string;
-  url?: string;
-  threadId?: string | null;
-  messageId?: string | null;
-  status?: string;
-  artifactId?: string;
-  createdAt: number;
-}
-
-/** Persistent steer queue item (LV2-04). */
-export interface SteerItem {
-  id: string;
-  steerId?: string;
-  turnId: string;
-  kind: string;
-  content?: unknown;
-  text?: string;
-  status: "queued" | "drained" | "removed" | "rejected";
-  clientPendingId?: string | null;
-  createdAt: number;
-  drainedAt?: number | null;
 }
 
 /** Debug trigger row (GET /triggers). */
@@ -385,12 +286,6 @@ export interface ChannelRouteDecision {
   matchType: string;
   source: "explicit" | "sticky" | "rule" | "binding" | "none";
   stale: boolean;
-}
-
-export interface AgentChannelRow extends ChannelRow {
-  enabled: boolean;
-  agentId: string | null;
-  boundAgentName?: string;
 }
 
 export interface SourceView {
@@ -1126,170 +1021,6 @@ export interface NotificationListResponse {
   nextCursor: string | null;
 }
 
-export interface SubagentRow {
-  subagentId: string;
-  agentId: string;
-  name: string;
-  description: string;
-  emoji: string;
-  color: string;
-  instructions: string;
-  model: string | null;
-  source: "created" | "catalog" | "migrated";
-  catalogId: string | null;
-  catalogVersion?: string;
-  catalogHash?: string;
-  catalogLatestVersion?: string | null;
-  catalogLatestHash?: string | null;
-  upgradeAvailable: boolean;
-  enabled: boolean;
-  createdAt: number;
-  updatedAt: number;
-}
-
-export interface SubagentCatalogEntry {
-  catalogId: string;
-  category: string;
-  slug: string;
-  name: string;
-  description: string;
-  emoji: string;
-  color: string;
-  instructions: string;
-}
-
-export interface SubagentCatalogCategory {
-  key: string;
-  label: string;
-  count: number;
-}
-
-export interface SubagentCatalog {
-  categories: SubagentCatalogCategory[];
-  items: SubagentCatalogEntry[];
-}
-
-export type CapabilityKey =
-  | "prompt" | "model" | "skills" | "tools" | "connectors"
-  | "knowledge" | "subagents" | "channels" | "memory";
-
-export type CapabilitySource = "catalog" | "expert" | "session";
-
-/** CAP-04: resolved capabilities for an expert (optionally one thread). */
-export interface AgentEffective {
-  agentId: string;
-  versionId: string | null;
-  model: string | null;
-  promptHash: string;
-  skills: string[];
-  tools: string[];
-  connectors: string[];
-  knowledge: string[];
-  subagents: string[];
-  channels: string[];
-  memory: { enabled: boolean; scope: string; captureMode?: string };
-  provenance: Partial<Record<CapabilityKey, CapabilitySource>>;
-}
-
-/** CAP-04: why one capability is enabled/disabled. */
-export interface AgentExplain {
-  agentId: string;
-  versionId: string | null;
-  capability: CapabilityKey;
-  item: string | null;
-  enabled: boolean;
-  source: CapabilitySource;
-  reason: string;
-  value: string[];
-  provenance: Partial<Record<CapabilityKey, CapabilitySource>>;
-}
-
-export interface AgentRow {
-  id: string;
-  agentId: string;
-  name: string;
-  description: string | null;
-  status: "draft" | "published" | "disabled";
-  version: number;
-  model: string | null;
-  /** CAP-25 legacy field; new experts always report an empty list. */
-  tools?: string[];
-  knowledge?: string[];
-  systemPrompt: string;
-  draftSystemPrompt?: string;
-  draftModel?: string;
-  avatar?: string;
-  color?: string;
-  tagline?: string;
-  mbti?: string;
-  visibility?: "private" | "all";
-  /** Owner user id; shared experts are read-only for everyone else. */
-  createdBy?: string;
-  storageBackendId?: string;
-  storageBackend?: string;
-  storageRoot?: string;
-  workspaceDir?: string;
-  market?: {
-    source?: string;
-    slug?: string;
-    packId?: string;
-    name?: string;
-  } | null;
-  createdAt: number;
-  updatedAt: number;
-}
-
-export interface AgentTemplate {
-  id: string;
-  name: string;
-  description: string;
-  systemPrompt: string;
-  model: string;
-  emoji: string;
-  tags: string[];
-  tier?: string;
-}
-
-export interface CapabilityTier {
-  id: string;
-  name: string;
-  description: string;
-  tools: string;
-  maxSubagents?: number | null;
-  allowKnowledge: boolean;
-  allowConnectors: boolean;
-}
-
-export interface AgentBundle {
-  format: string;
-  version: number;
-  agent: {
-    name: string;
-    description?: string;
-    systemPrompt?: string;
-    model?: string;
-    mbti?: string;
-  };
-  manifest: Record<string, unknown>;
-  source?: { agentId?: string; versionId?: string | null };
-  external?: string[];
-}
-
-export interface AgentBundleImportResult {
-  agentId: string;
-  name: string;
-  versionId?: string | null;
-  capabilitiesHash: string;
-  sourceHash: string;
-  hashMatched: boolean;
-  warnings: string[];
-}
-
-export interface AgentListResponse {
-  items: AgentRow[];
-  templates: AgentTemplate[];
-  tiers?: CapabilityTier[];
-}
 
 export interface TeamMemberRow {
   agentId: string;
@@ -1348,151 +1079,6 @@ export interface AgentToolBinding {
   toolKey: string;
   enabled: boolean;
   config?: Record<string, unknown>;
-}
-
-export interface KnowledgeBaseRow {
-  kbId: string;
-  name: string;
-  description: string | null;
-  status: string;
-  visibility?: "private" | "tenant" | "public";
-  /** Owner user id; tenant/public knowledge bases are read-only when shared. */
-  ownerId?: string;
-  docCount: number;
-  chunkCount: number;
-  embeddingModel?: string | null;
-  embeddingDim?: number | null;
-  embeddingVersion?: string | null;
-  createdAt: number;
-  updatedAt: number;
-}
-
-export interface KnowledgeDocRow {
-  docId: string;
-  kbId: string;
-  filename: string;
-  mime: string;
-  size: number;
-  sha256: string;
-  status: string;
-  chunkCount: number;
-  createdAt: number;
-}
-
-export interface KnowledgeHit {
-  chunkId: string;
-  doc: string;
-  heading: string | null;
-  span: [number, number];
-  score: number;
-  content: string;
-}
-
-export interface KnowledgeSearchResult {
-  status: "ok" | "abstain";
-  mode?: "lexical" | "embedding" | "hybrid" | string;
-  kb?: { kbId: string; name: string };
-  hits: KnowledgeHit[];
-  reason?: string;
-  fallback?: string;
-  embedding?: {
-    provider: string;
-    serviceId: string;
-    model: string;
-    strategy?: "local-hash" | "remote" | "local-onnx" | string;
-    semantic?: boolean;
-    dimension?: number;
-  };
-  vectorBackend?: string | null;
-  components?: { lexical: number; embedding: number };
-}
-
-export interface KnowledgeRetrievalCheck {
-  id: string;
-  ok: boolean;
-  detail: string;
-}
-
-export interface KnowledgeVectorBackend {
-  engine: string;
-  available: boolean;
-  version?: string | null;
-  detail?: string | null;
-}
-
-export interface KnowledgeRetrievalCapabilities {
-  featureEnabled?: boolean;
-  prerequisitesOk?: boolean;
-  checks?: KnowledgeRetrievalCheck[];
-  reason?: string | null;
-  embeddingConfigured: boolean;
-  embeddingStrategy?: "local-hash" | "remote" | "local-onnx" | string | null;
-  embeddingSemantic?: boolean;
-  embeddingProvider?: string | null;
-  embeddingModel?: string | null;
-  vectorBackend?: KnowledgeVectorBackend;
-  modes: string[];
-  defaultMode: string;
-  notes?: Record<string, string>;
-}
-
-export interface ConnectorCatalogRow {
-  catalogId: string;
-  kind: string;
-  name: string;
-  authKind: string;
-  category: string | null;
-  capability?: string;
-  executionSupported?: boolean;
-  executionReady?: boolean;
-  toolExecutionSupported?: boolean;
-  credentialOnly?: boolean;
-  executionReason?: string | null;
-  probeMode?: string;
-  note?: string;
-}
-
-export interface ConnectorInstanceRow {
-  instanceId: string;
-  kind: string;
-  displayName: string;
-  authKind: string;
-  status: string;
-  ownerId: string;
-  shared: boolean;
-  defaultOpen: boolean;
-  toolsCount: number;
-  lastProbeAt: number | null;
-  configured: boolean;
-  capability?: string;
-  executionSupported?: boolean;
-  executionReady?: boolean;
-  toolExecutionSupported?: boolean;
-  credentialOnly?: boolean;
-  executionReason?: string | null;
-  probeMode?: string;
-  capabilityNote?: string;
-  authorized?: boolean;
-  oauthStatus?: string;
-  tokenExpiresAt?: number | null;
-  tokenExpired?: boolean;
-  scopes?: string[];
-  providerAccount?: string | null;
-  lastError?: string | null;
-  lastRefreshAt?: number | null;
-  lastDiscoverAt?: number | null;
-  createdAt: number;
-  updatedAt: number;
-}
-
-export interface ConnectorToolRow {
-  toolKey: string;
-  wireName: string;
-  server: string;
-  toolName: string;
-  description: string;
-  inputSchema: Record<string, unknown>;
-  enabled?: boolean;
 }
 
 export interface PluginRow {
@@ -1567,32 +1153,6 @@ export interface PluginMarketItem {
 export interface PluginMarketResponse {
   items: PluginMarketItem[];
   categories: string[];
-}
-
-export type ContextSegmentName =
-  | "system" | "tools" | "skills" | "memory" | "knowledge"
-  | "summary" | "recent" | "input" | "output";
-
-export interface ContextSegment {
-  name: ContextSegmentName;
-  tokens: number;
-  budget: number;
-}
-
-export interface ContextUsage {
-  threadId: string;
-  window: number;
-  used: number;
-  segments: ContextSegment[];
-  compactedAt?: number | null;
-}
-
-export interface CompactResult {
-  beforeTokens: number;
-  afterTokens: number;
-  strategy: string;
-  snapshotRef?: string;
-  probesPassed: boolean;
 }
 
 export interface ApiKeyRow {
@@ -2061,12 +1621,6 @@ export interface MemoryExport {
 }
 
 
-export interface AgentFile {
-  name: string;
-  content: string;
-  updatedAt: number;
-}
-
 export interface SkillPack {
   packId: string;
   name: string;
@@ -2151,19 +1705,6 @@ export interface SkillDependencyStatus {
   issues: SkillDependencyIssue[];
 }
 
-export interface SkillUsageEntry {
-  usageId: number;
-  skillId: string;
-  skillName: string;
-  contentHash: string;
-  threadId: string;
-  turnId: string;
-  runId: string;
-  agentId: string;
-  reason: string;
-  createdAt: number;
-}
-
 export interface SkillUsageList {
   skillId: string;
   total: number;
@@ -2197,36 +1738,8 @@ export interface SkillList {
   items: Skill[];
 }
 
-export interface AgentSkillBinding {
-  skillId: string;
-  packId: string;
-  packName: string;
-  name: string;
-  description: string;
-  emoji: string;
-  path: string;
-  enabled: boolean;
-}
-
 export interface AgentSkillBindingItem {
   skillId: string;
   enabled: boolean;
 }
 
-export interface AgentFileListResponse {
-  agentId: string;
-  items: AgentFile[];
-}
-
-export interface AgentVersion {
-  version: number;
-  publishedAt: number;
-  publishedBy?: string | null;
-  isCurrent: boolean;
-  config?: Record<string, unknown>;
-  files?: Record<string, string>;
-}
-
-export interface AgentVersionListResponse {
-  items: AgentVersion[];
-}

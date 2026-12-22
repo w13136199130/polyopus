@@ -429,6 +429,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return FileResponse(candidate, headers={"Cache-Control": "no-cache"})
         return _spa_or_hint()
 
+    # LV3-01: attach core wire response schemas to the runtime OpenAPI doc so
+    # the generated TS contract is the single source for both requests and
+    # responses in the target frontend domains.
+    from polyopus.api import openapi_schema_extensions
+
+    _original_openapi = app.openapi
+
+    def _openapi_with_wire_schemas() -> dict[str, object]:
+        return openapi_schema_extensions.apply(_original_openapi())
+
+    app.openapi = _openapi_with_wire_schemas  # type: ignore[method-assign]
+
     return app
 
 

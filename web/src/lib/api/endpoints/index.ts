@@ -11,24 +11,11 @@ import type {
   AdminOverview,
   AppConfigFile,
   AdminSettings,
-  AgentFile,
-  AgentFileListResponse,
-  AgentEffective,
-  AgentExplain,
-  AgentBundle,
-  AgentBundleImportResult,
-  AgentListResponse,
-  AgentSkillBinding,
-  AgentVersion,
-  AgentVersionListResponse,
   BackupAutoSettings,
-  AgentChannelRow,
-  AgentRow,
   AgentToolBinding,
   AnswerResponse,
   BatchAnswerResponse,
   ApiKeyRow,
-  AttachmentInfo,
   AuditRow,
   QuotaExplain,
   QuotaMatrix,
@@ -43,15 +30,9 @@ import type {
   ChannelRouteDecision,
   ChannelRouteInput,
   ChannelRow,
-  ConnectorCatalogRow,
-  ConnectorInstanceRow,
-  ConnectorToolRow,
   CronJobListResponse,
   CronJobView,
   CronRunRow,
-  LoginRequest,
-  LoginResponse,
-  MessageListResponse,
   MemoryAtom,
   MemoryAtomListResponse,
   MemoryEvent,
@@ -74,11 +55,8 @@ import type {
   ProactiveEvent,
   ProactiveSettings,
   NotificationRow,
-  CompactResult,
-  ContextUsage,
   PluginMarketResponse,
   PluginRow,
-  PostTurnResponse,
   ProviderFetchModelsResult,
   ProviderListResponse,
   ProviderModelRow,
@@ -87,7 +65,6 @@ import type {
   SecurityRule,
   SecuritySettingsPayload,
   SecuritySnapshot,
-  SessionUser,
   AdminUserListResponse,
   AdminUserRow,
   UserBatchResult,
@@ -102,15 +79,10 @@ import type {
   GroupRow,
   PrincipalOptionsResponse,
   ResourceGrantListResponse,
-  KnowledgeBaseRow,
-  KnowledgeDocRow,
-  KnowledgeRetrievalCapabilities,
-  KnowledgeSearchResult,
   RoleRow,
   SourceActorListResponse,
   SourceActorRow,
   SourceListResponse,
-  SteerItem,
   TriggerDebugRow,
   ChannelMessageDebugRow,
   SourceView,
@@ -120,10 +92,6 @@ import type {
   StorageOptionRow,
   StorageProbeResult,
   StorageSnapshot,
-  SubagentCatalog,
-  SubagentRow,
-  ThreadListResponse,
-  ThreadSettings,
   TeamListResponse,
   TeamRow,
   TeamRunResult,
@@ -132,7 +100,6 @@ import type {
   TicketListResponse,
   TicketTimelineResponse,
   ToolRow,
-  TraceEvent,
   UsageSummaryResponse,
   WebhookAccepted,
   WorkspaceFile,
@@ -144,13 +111,52 @@ import type {
   SkillPackList,
   SkillDisplay,
   SkillUsageList,
-  Personality,
   SkillMarketList,
   ExpertMarketList,
   ExpertInstallResult,
   WorkspaceTree,
   WorkspaceUpload,
 } from "../wire";
+import {
+  callOpenApi,
+  routeMetadata,
+  type OpenApiResponse,
+  type OpenApiRouteKey,
+} from "../operation";
+import type {
+  AgentBindingsBody,
+  AgentBundle,
+  AgentBundleImportBody,
+  AgentChannelsBody,
+  AgentConfigCopyBody,
+  AgentConfigResetBody,
+  AgentCreateBody,
+  AgentFileRenameBody,
+  AgentFileWriteBody,
+  AgentPatchBody,
+  AgentRollbackBody,
+  AgentTestBody,
+  BranchThreadBody,
+  CompactThreadBody,
+  CreateThreadBody,
+  DocCreateBody,
+  EditTurnBody,
+  InstanceCreateBody,
+  InstancePatchBody,
+  KbCreateBody,
+  KbPatchBody,
+  LoginBody,
+  OAuthStartBody,
+  PatchThreadBody,
+  PostTurnBody,
+  SearchBody,
+  SteerBody,
+  SubagentCreateBody,
+  SubagentInstallBody,
+  SubagentPatchBody,
+  ToolToggleBody,
+  UpdateMeBody,
+} from "../openapi.gen";
 
 type Routed = { route: [method: string, path: string] };
 
@@ -165,186 +171,216 @@ function op<A extends unknown[], R>(
   return routed;
 }
 
+/** Tag a generated-contract wrapper with metadata derived from its route key. */
+function opRoute<Key extends OpenApiRouteKey, A extends unknown[]>(
+  key: Key,
+  fn: (...args: A) => Promise<OpenApiResponse<Key>>,
+): ((...args: A) => Promise<OpenApiResponse<Key>>) & Routed {
+  const [method, path] = routeMetadata(key);
+  return op(method, path, fn);
+}
+
 export const auth = {
-  login: op("POST", "/auth/login", (body: LoginRequest) =>
-    apiFetch<LoginResponse>("/auth/login", {
-      method: "POST",
-      body: JSON.stringify(body),
-      skipUnauthorized: true,
-    })),
-  me: op("GET", "/auth/me", () =>
-    apiFetch<{ user: SessionUser }>("/auth/me", { skipUnauthorized: true })),
-  updateMe: op("PATCH", "/auth/me", (input: {
-    displayName?: string;
-    notificationPrefs?: Record<string, boolean>;
-  }) => apiFetch<{ user: SessionUser }>("/auth/me", {
-    method: "PATCH",
-    body: JSON.stringify(input),
-  })),
-  getPersonality: op("GET", "/auth/me/personality", () =>
-    apiFetch<Personality>("/auth/me/personality")),
-  setPersonality: op("PUT", "/auth/me/personality", (mbti: string | null) =>
-    apiFetch<Personality>("/auth/me/personality", {
-      method: "PUT",
-      body: JSON.stringify({ mbti }),
-    })),
-  logout: op("POST", "/auth/logout", () =>
-    apiFetch<{ ok: boolean }>("/auth/logout", {
-      method: "POST",
-      skipUnauthorized: true,
-    })),
+  login: opRoute(
+    "POST /api/v1/auth/login",
+    (body: LoginBody & { mfaCode?: string | null }) =>
+      callOpenApi("POST /api/v1/auth/login", {
+        body,
+        skipUnauthorized: true,
+      }),
+  ),
+  me: opRoute("GET /api/v1/auth/me", () =>
+    callOpenApi("GET /api/v1/auth/me", { skipUnauthorized: true })),
+  updateMe: opRoute("PATCH /api/v1/auth/me", (body: UpdateMeBody) =>
+    callOpenApi("PATCH /api/v1/auth/me", { body })),
+  getPersonality: opRoute("GET /api/v1/auth/me/personality", () =>
+    callOpenApi("GET /api/v1/auth/me/personality")),
+  setPersonality: opRoute(
+    "PUT /api/v1/auth/me/personality",
+    (mbti: string | null) =>
+      callOpenApi("PUT /api/v1/auth/me/personality", {
+        body: { mbti },
+      }),
+  ),
+  logout: opRoute("POST /api/v1/auth/logout", () =>
+    callOpenApi("POST /api/v1/auth/logout", { skipUnauthorized: true })),
 };
 
 export const threads = {
-  list: op("GET", "/threads", () => apiFetch<ThreadListResponse>("/threads")),
-  create: op("POST", "/threads", (title: string, agentId?: string | null) =>
-    apiFetch<ThreadListResponse["items"][number]>("/threads", {
-      method: "POST",
-      body: JSON.stringify(agentId ? { title, agentId } : { title }),
-    })),
-  messages: op("GET", "/threads/{thread_id}/messages", (threadId: string) =>
-    apiFetch<MessageListResponse>(
-      `/threads/${encodeURIComponent(threadId)}/messages`,
-    )),
-  update: op(
-    "PATCH",
-    "/threads/{thread_id}",
+  list: opRoute("GET /api/v1/threads", () =>
+    callOpenApi("GET /api/v1/threads")),
+  create: opRoute(
+    "POST /api/v1/threads",
+    (title: string, agentId?: string | null) => {
+      const body: CreateThreadBody = {
+        title,
+        ...(agentId ? { agentId } : {}),
+      };
+      return callOpenApi("POST /api/v1/threads", { body });
+    },
+  ),
+  messages: opRoute(
+    "GET /api/v1/threads/{thread_id}/messages",
+    (threadId: string) =>
+      callOpenApi("GET /api/v1/threads/{thread_id}/messages", {
+        path: { thread_id: threadId },
+      }),
+  ),
+  update: opRoute(
+    "PATCH /api/v1/threads/{thread_id}",
+    (threadId: string, body: PatchThreadBody) =>
+      callOpenApi("PATCH /api/v1/threads/{thread_id}", {
+        path: { thread_id: threadId },
+        body,
+      }),
+  ),
+  remove: opRoute(
+    "DELETE /api/v1/threads/{thread_id}",
+    (threadId: string, compact = false) =>
+      callOpenApi("DELETE /api/v1/threads/{thread_id}", {
+        path: { thread_id: threadId },
+        query: compact ? { compact: true } : undefined,
+      }),
+  ),
+  branch: opRoute(
+    "POST /api/v1/threads/{thread_id}/branch",
+    (threadId: string, title?: string, messageId?: string) => {
+      const body: BranchThreadBody = { title, messageId };
+      return callOpenApi("POST /api/v1/threads/{thread_id}/branch", {
+        path: { thread_id: threadId },
+        body,
+      });
+    },
+  ),
+  stopTurn: opRoute(
+    "POST /api/v1/threads/{thread_id}/turns/{turn_id}/stop",
+    (threadId: string, turnId: string) =>
+      callOpenApi("POST /api/v1/threads/{thread_id}/turns/{turn_id}/stop", {
+        path: { thread_id: threadId, turn_id: turnId },
+      }),
+  ),
+  regenerateTurn: opRoute(
+    "POST /api/v1/threads/{thread_id}/turns/{turn_id}/regenerate",
+    (threadId: string, turnId: string) =>
+      callOpenApi(
+        "POST /api/v1/threads/{thread_id}/turns/{turn_id}/regenerate",
+        { path: { thread_id: threadId, turn_id: turnId } },
+      ),
+  ),
+  editTurn: opRoute(
+    "POST /api/v1/threads/{thread_id}/turns/{turn_id}/edit",
+    (threadId: string, turnId: string, content: string) => {
+      const body: EditTurnBody = { content };
+      return callOpenApi(
+        "POST /api/v1/threads/{thread_id}/turns/{turn_id}/edit",
+        { path: { thread_id: threadId, turn_id: turnId }, body },
+      );
+    },
+  ),
+  trace: opRoute(
+    "GET /api/v1/threads/{thread_id}/trace",
+    (threadId: string) =>
+      callOpenApi("GET /api/v1/threads/{thread_id}/trace", {
+        path: { thread_id: threadId },
+      }),
+  ),
+  context: opRoute(
+    "GET /api/v1/threads/{thread_id}/context",
+    (threadId: string) =>
+      callOpenApi("GET /api/v1/threads/{thread_id}/context", {
+        path: { thread_id: threadId },
+      }),
+  ),
+  compact: opRoute(
+    "POST /api/v1/threads/{thread_id}/compact",
     (
       threadId: string,
-      body: {
-        title?: string;
-        pinned?: boolean;
-        settings?: ThreadSettings;
-      },
-    ) => apiFetch<ThreadListResponse["items"][number]>(
-      `/threads/${encodeURIComponent(threadId)}`,
-      { method: "PATCH", body: JSON.stringify(body) },
-    ),
+      strategy: NonNullable<CompactThreadBody["strategy"]> = "auto",
+    ) => {
+      const body: CompactThreadBody = { strategy };
+      return callOpenApi("POST /api/v1/threads/{thread_id}/compact", {
+        path: { thread_id: threadId },
+        body,
+      });
+    },
   ),
-  remove: op("DELETE", "/threads/{thread_id}", (
-    threadId: string, compact = false,
-  ) =>
-    apiFetch<{ ok: boolean; threadId: string; compact?: boolean; vacuumed?: boolean }>(
-      `/threads/${encodeURIComponent(threadId)}${compact ? "?compact=true" : ""}`,
-      { method: "DELETE" },
-    )),
-  branch: op(
-    "POST",
-    "/threads/{thread_id}/branch",
-    (threadId: string, title?: string, messageId?: string) =>
-      apiFetch<ThreadListResponse["items"][number]>(
-        `/threads/${encodeURIComponent(threadId)}/branch`,
-        { method: "POST", body: JSON.stringify({ title, messageId }) },
-      ),
-  ),
-  stopTurn: op(
-    "POST",
-    "/threads/{thread_id}/turns/{turn_id}/stop",
-    (threadId: string, turnId: string) =>
-      apiFetch<{ turnId: string; status: string }>(
-        `/threads/${encodeURIComponent(threadId)}/turns/${encodeURIComponent(turnId)}/stop`,
-        { method: "POST" },
-      ),
-  ),
-  regenerateTurn: op(
-    "POST",
-    "/threads/{thread_id}/turns/{turn_id}/regenerate",
-    (threadId: string, turnId: string) =>
-      apiFetch<{ turnId: string; status: string }>(
-        `/threads/${encodeURIComponent(threadId)}/turns/${encodeURIComponent(turnId)}/regenerate`,
-        { method: "POST" },
-      ),
-  ),
-  editTurn: op(
-    "POST",
-    "/threads/{thread_id}/turns/{turn_id}/edit",
-    (threadId: string, turnId: string, content: string) =>
-      apiFetch<{ turnId: string; status: string }>(
-        `/threads/${encodeURIComponent(threadId)}/turns/${encodeURIComponent(turnId)}/edit`,
-        { method: "POST", body: JSON.stringify({ content }) },
-      ),
-  ),
-  trace: op("GET", "/threads/{thread_id}/trace", (threadId: string) =>
-    apiFetch<{ items: TraceEvent[] }>(
-      `/threads/${encodeURIComponent(threadId)}/trace`,
-    )),
-  context: op("GET", "/threads/{thread_id}/context", (threadId: string) =>
-    apiFetch<ContextUsage>(
-      `/threads/${encodeURIComponent(threadId)}/context`,
-    )),
-  compact: op(
-    "POST",
-    "/threads/{thread_id}/compact",
-    (threadId: string, strategy: "auto" | "clear" | "compress" = "auto") =>
-      apiFetch<CompactResult>(
-        `/threads/${encodeURIComponent(threadId)}/compact`,
-        { method: "POST", body: JSON.stringify({ strategy }) },
-      ),
-  ),
-  postTurn: op(
-    "POST",
-    "/threads/{thread_id}/turns",
+  postTurn: opRoute(
+    "POST /api/v1/threads/{thread_id}/turns",
     (
       threadId: string,
       content: string,
       clientMessageId?: string,
-      mode: "act" | "ask" | "plan" = "act",
+      mode: NonNullable<PostTurnBody["mode"]> = "act",
       attachmentIds?: string[],
-    ) => apiFetch<PostTurnResponse>(`/threads/${encodeURIComponent(threadId)}/turns`, {
-      method: "POST",
-      body: JSON.stringify({
+    ) => {
+      const body: PostTurnBody = {
         content,
         clientMessageId,
         mode,
         ...(attachmentIds?.length ? { attachmentIds } : {}),
-      }),
-    }),
+      };
+      return callOpenApi("POST /api/v1/threads/{thread_id}/turns", {
+        path: { thread_id: threadId },
+        body,
+      });
+    },
   ),
-  markRead: op("POST", "/threads/{thread_id}/read", (threadId: string) =>
-    apiFetch<ThreadListResponse["items"][number]>(
-      `/threads/${encodeURIComponent(threadId)}/read`, { method: "POST" },
-    )),
-  steerTurn: op(
-    "POST",
-    "/turns/{turn_id}/steer",
-    (turnId: string, content: string, clientPendingId?: string) =>
-      apiFetch<SteerItem>(`/turns/${encodeURIComponent(turnId)}/steer`, {
-        method: "POST",
-        body: JSON.stringify({
-          kind: "text",
-          content,
-          ...(clientPendingId ? { clientPendingId } : {}),
-        }),
+  markRead: opRoute(
+    "POST /api/v1/threads/{thread_id}/read",
+    (threadId: string) =>
+      callOpenApi("POST /api/v1/threads/{thread_id}/read", {
+        path: { thread_id: threadId },
       }),
   ),
-  steers: op("GET", "/turns/{turn_id}/steer", (turnId: string, status?: string) => {
-    const query = status ? `?status=${encodeURIComponent(status)}` : "";
-    return apiFetch<{ turnId: string; items: SteerItem[] }>(
-      `/turns/${encodeURIComponent(turnId)}/steer${query}`,
-    );
-  }),
-  removeSteer: op(
-    "DELETE",
-    "/turns/{turn_id}/steer/{steer_id}",
+  steerTurn: opRoute(
+    "POST /api/v1/turns/{turn_id}/steer",
+    (turnId: string, content: string, clientPendingId?: string) => {
+      const body: SteerBody = {
+        kind: "text",
+        content,
+        ...(clientPendingId ? { clientPendingId } : {}),
+      };
+      return callOpenApi("POST /api/v1/turns/{turn_id}/steer", {
+        path: { turn_id: turnId },
+        body,
+      });
+    },
+  ),
+  steers: opRoute(
+    "GET /api/v1/turns/{turn_id}/steer",
+    (turnId: string, status?: string) =>
+      callOpenApi("GET /api/v1/turns/{turn_id}/steer", {
+        path: { turn_id: turnId },
+        query: status ? { status } : undefined,
+      }),
+  ),
+  removeSteer: opRoute(
+    "DELETE /api/v1/turns/{turn_id}/steer/{steer_id}",
     (turnId: string, steerId: string) =>
-      apiFetch<{ ok: boolean; id: string; steerId: string; status: string }>(
-        `/turns/${encodeURIComponent(turnId)}/steer/${encodeURIComponent(steerId)}`,
-        { method: "DELETE" },
-      ),
+      callOpenApi("DELETE /api/v1/turns/{turn_id}/steer/{steer_id}", {
+        path: { turn_id: turnId, steer_id: steerId },
+      }),
   ),
 };
 
 export const attachments = {
-  upload: op("POST", "/attachments", (file: File, threadId?: string | null) => {
-    const form = new FormData();
-    form.append("file", file, file.name);
-    if (threadId) form.append("threadId", threadId);
-    return apiFetch<AttachmentInfo>("/attachments", { method: "POST", body: form });
-  }),
-  meta: op("GET", "/attachments/{attachment_id}", (attachmentId: string) =>
-    apiFetch<AttachmentInfo>(
-      `/attachments/${encodeURIComponent(attachmentId)}?meta=true`,
-    )),
+  upload: opRoute(
+    "POST /api/v1/attachments",
+    (file: File, threadId?: string | null) => {
+      const form = new FormData();
+      form.append("file", file, file.name);
+      if (threadId) form.append("threadId", threadId);
+      return callOpenApi("POST /api/v1/attachments", { form });
+    },
+  ),
+  meta: opRoute(
+    "GET /api/v1/attachments/{attachment_id}",
+    (attachmentId: string) =>
+      callOpenApi("GET /api/v1/attachments/{attachment_id}", {
+        path: { attachment_id: attachmentId },
+        query: { meta: true },
+      }),
+  ),
 };
 
 export const attentions = {
@@ -923,106 +959,94 @@ export const channels = {
 };
 
 export const connectors = {
-  catalog: op("GET", "/connectors/catalog", () =>
-    apiFetch<{ items: ConnectorCatalogRow[] }>("/connectors/catalog")),
-  instances: op("GET", "/connectors/instances", () =>
-    apiFetch<{ items: ConnectorInstanceRow[] }>("/connectors/instances")),
-  create: op("POST", "/connectors/instances", (body: {
-    kind: string;
-    displayName: string;
-    config: Record<string, unknown>;
-    defaultOpen?: boolean;
-    shared?: boolean;
-  }) => apiFetch<ConnectorInstanceRow>("/connectors/instances", {
-    method: "POST", body: JSON.stringify(body),
-  })),
-  update: op("PATCH", "/connectors/instances/{instance_id}", (
-    instanceId: string,
-    body: {
-      displayName?: string;
-      config?: Record<string, unknown>;
-      status?: string;
-      shared?: boolean;
-      defaultOpen?: boolean;
-    },
-  ) => apiFetch<ConnectorInstanceRow>(
-    `/connectors/instances/${encodeURIComponent(instanceId)}`,
-    { method: "PATCH", body: JSON.stringify(body) },
-  )),
-  remove: op("DELETE", "/connectors/instances/{instance_id}", (instanceId: string) =>
-    apiFetch<{ ok: boolean; instanceId: string }>(
-      `/connectors/instances/${encodeURIComponent(instanceId)}`,
-      { method: "DELETE" },
-    )),
-  probe: op("POST", "/connectors/instances/{instance_id}/probe", (instanceId: string) =>
-    apiFetch<ConnectorInstanceRow & {
-      ok: boolean;
-      error?: string;
-      mode?: string;
-      remoteChecked?: boolean;
-      message?: string;
-    }>(
-      `/connectors/instances/${encodeURIComponent(instanceId)}/probe`,
-      { method: "POST" },
-    )),
-  tools: op("GET", "/connectors/instances/{instance_id}/tools", (instanceId: string) =>
-    apiFetch<{ items: ConnectorToolRow[] }>(
-      `/connectors/instances/${encodeURIComponent(instanceId)}/tools`,
-    )),
-  toggleTool: op("PATCH", "/connectors/instances/{instance_id}/tools", (
-    instanceId: string, body: { toolKey: string; enabled: boolean },
-  ) => apiFetch<ConnectorToolRow>(
-    `/connectors/instances/${encodeURIComponent(instanceId)}/tools`,
-    { method: "PATCH", body: JSON.stringify(body) },
-  )),
-  discover: op("POST", "/connectors/instances/{instance_id}/discover", (instanceId: string) =>
-    apiFetch<{
-      items: ConnectorToolRow[];
-      errors: Array<{ server: string; error: string }>;
-    }>(
-      `/connectors/instances/${encodeURIComponent(instanceId)}/discover`,
-      { method: "POST" },
-    )),
-  oauthStart: op("POST", "/connectors/oauth/start", (input: {
-    kind: string; instanceId?: string; redirectUri?: string; scopes?: string[];
-  }) => apiFetch<{
-    stateId: string; authorizeUrl: string; status: string;
-    kind?: string; instanceId?: string; expiresAt?: number;
-    redirectUri?: string; scopes?: string[];
-  }>(
-    "/connectors/oauth/start",
-    { method: "POST", body: JSON.stringify(input) },
-  )),
-  oauthPending: op("GET", "/connectors/oauth/pending/{state_id}", (stateId: string) =>
-    apiFetch<{
-      stateId: string; kind: string; status: string;
-      instanceId?: string; expiresAt?: number;
-      redirectUri?: string; scopes?: string[];
-    }>(
-      `/connectors/oauth/pending/${encodeURIComponent(stateId)}`,
-    )),
-  oauthCallback: op("GET", "/connectors/oauth/callback", (
-    state: string, code: string,
-  ) => {
-    const params = new URLSearchParams({ state, code });
-    return apiFetch<{ ok: boolean; stateId: string; status: string }>(
-      `/connectors/oauth/callback?${params.toString()}`,
-    );
-  }),
-  oauthRefresh: op("POST", "/connectors/instances/{instance_id}/oauth/refresh", (
-    instanceId: string,
-  ) => apiFetch<ConnectorInstanceRow & { refreshed: boolean; expiresAt?: number }>(
-    `/connectors/instances/${encodeURIComponent(instanceId)}/oauth/refresh`,
-    { method: "POST" },
-  )),
-  oauthRevoke: op("POST", "/connectors/instances/{instance_id}/oauth/revoke", (
-    instanceId: string,
-  ) => apiFetch<ConnectorInstanceRow & {
-    revoked: boolean; remoteRevoked: boolean;
-  }>(
-    `/connectors/instances/${encodeURIComponent(instanceId)}/oauth/revoke`,
-    { method: "POST" },
-  )),
+  catalog: opRoute("GET /api/v1/connectors/catalog", () =>
+    callOpenApi("GET /api/v1/connectors/catalog")),
+  instances: opRoute("GET /api/v1/connectors/instances", () =>
+    callOpenApi("GET /api/v1/connectors/instances")),
+  create: opRoute(
+    "POST /api/v1/connectors/instances",
+    (body: InstanceCreateBody) =>
+      callOpenApi("POST /api/v1/connectors/instances", { body }),
+  ),
+  update: opRoute(
+    "PATCH /api/v1/connectors/instances/{instance_id}",
+    (instanceId: string, body: InstancePatchBody) =>
+      callOpenApi("PATCH /api/v1/connectors/instances/{instance_id}", {
+        path: { instance_id: instanceId },
+        body,
+      }),
+  ),
+  remove: opRoute(
+    "DELETE /api/v1/connectors/instances/{instance_id}",
+    (instanceId: string) =>
+      callOpenApi("DELETE /api/v1/connectors/instances/{instance_id}", {
+        path: { instance_id: instanceId },
+      }),
+  ),
+  probe: opRoute(
+    "POST /api/v1/connectors/instances/{instance_id}/probe",
+    (instanceId: string) =>
+      callOpenApi("POST /api/v1/connectors/instances/{instance_id}/probe", {
+        path: { instance_id: instanceId },
+      }),
+  ),
+  tools: opRoute(
+    "GET /api/v1/connectors/instances/{instance_id}/tools",
+    (instanceId: string) =>
+      callOpenApi("GET /api/v1/connectors/instances/{instance_id}/tools", {
+        path: { instance_id: instanceId },
+      }),
+  ),
+  toggleTool: opRoute(
+    "PATCH /api/v1/connectors/instances/{instance_id}/tools",
+    (instanceId: string, body: ToolToggleBody) =>
+      callOpenApi("PATCH /api/v1/connectors/instances/{instance_id}/tools", {
+        path: { instance_id: instanceId },
+        body,
+      }),
+  ),
+  discover: opRoute(
+    "POST /api/v1/connectors/instances/{instance_id}/discover",
+    (instanceId: string) =>
+      callOpenApi("POST /api/v1/connectors/instances/{instance_id}/discover", {
+        path: { instance_id: instanceId },
+      }),
+  ),
+  oauthStart: opRoute(
+    "POST /api/v1/connectors/oauth/start",
+    (body: OAuthStartBody) =>
+      callOpenApi("POST /api/v1/connectors/oauth/start", { body }),
+  ),
+  oauthPending: opRoute(
+    "GET /api/v1/connectors/oauth/pending/{state_id}",
+    (stateId: string) =>
+      callOpenApi("GET /api/v1/connectors/oauth/pending/{state_id}", {
+        path: { state_id: stateId },
+      }),
+  ),
+  oauthCallback: opRoute(
+    "GET /api/v1/connectors/oauth/callback",
+    (state: string, code: string) =>
+      callOpenApi("GET /api/v1/connectors/oauth/callback", {
+        query: { state, code },
+      }),
+  ),
+  oauthRefresh: opRoute(
+    "POST /api/v1/connectors/instances/{instance_id}/oauth/refresh",
+    (instanceId: string) =>
+      callOpenApi(
+        "POST /api/v1/connectors/instances/{instance_id}/oauth/refresh",
+        { path: { instance_id: instanceId } },
+      ),
+  ),
+  oauthRevoke: opRoute(
+    "POST /api/v1/connectors/instances/{instance_id}/oauth/revoke",
+    (instanceId: string) =>
+      callOpenApi(
+        "POST /api/v1/connectors/instances/{instance_id}/oauth/revoke",
+        { path: { instance_id: instanceId } },
+      ),
+  ),
 };
 
 /** P2-7 admin console: quotas, audit, backup, data jobs. */
@@ -1268,298 +1292,375 @@ export const plugins = {
 };
 
 export const knowledge = {
-  listKbs: op("GET", "/knowledge-bases", () =>
-    apiFetch<{
-      items: KnowledgeBaseRow[];
-      retrieval?: KnowledgeRetrievalCapabilities;
-    }>("/knowledge-bases")),
-  createKb: op("POST", "/knowledge-bases", (body: {
-    name: string; description?: string;
-  }) => apiFetch<KnowledgeBaseRow>("/knowledge-bases", {
-    method: "POST", body: JSON.stringify(body),
-  })),
-  updateKb: op("PATCH", "/knowledge-bases/{kb_id}", (
-    kbId: string, body: { name?: string; description?: string },
-  ) => apiFetch<KnowledgeBaseRow>(
-    `/knowledge-bases/${encodeURIComponent(kbId)}`,
-    { method: "PATCH", body: JSON.stringify(body) },
-  )),
-  removeKb: op("DELETE", "/knowledge-bases/{kb_id}", (kbId: string) =>
-    apiFetch<{ ok: boolean; kbId: string }>(
-      `/knowledge-bases/${encodeURIComponent(kbId)}`, { method: "DELETE" },
-    )),
-  docs: op("GET", "/knowledge-bases/{kb_id}/docs", (kbId: string, q?: string) => {
-    const suffix = q ? `?q=${encodeURIComponent(q)}` : "";
-    return apiFetch<{ items: KnowledgeDocRow[] }>(
-      `/knowledge-bases/${encodeURIComponent(kbId)}/docs${suffix}`,
-    );
-  }),
-  upload: op("POST", "/knowledge-bases/{kb_id}/docs", (
-    kbId: string, body: {
-      filename: string; content?: string; contentBase64?: string;
+  listKbs: opRoute("GET /api/v1/knowledge-bases", () =>
+    callOpenApi("GET /api/v1/knowledge-bases")),
+  createKb: opRoute(
+    "POST /api/v1/knowledge-bases",
+    (body: KbCreateBody) =>
+      callOpenApi("POST /api/v1/knowledge-bases", { body }),
+  ),
+  updateKb: opRoute(
+    "PATCH /api/v1/knowledge-bases/{kb_id}",
+    (kbId: string, body: KbPatchBody) =>
+      callOpenApi("PATCH /api/v1/knowledge-bases/{kb_id}", {
+        path: { kb_id: kbId },
+        body,
+      }),
+  ),
+  removeKb: opRoute(
+    "DELETE /api/v1/knowledge-bases/{kb_id}",
+    (kbId: string) =>
+      callOpenApi("DELETE /api/v1/knowledge-bases/{kb_id}", {
+        path: { kb_id: kbId },
+      }),
+  ),
+  docs: opRoute(
+    "GET /api/v1/knowledge-bases/{kb_id}/docs",
+    (kbId: string, q?: string) =>
+      callOpenApi("GET /api/v1/knowledge-bases/{kb_id}/docs", {
+        path: { kb_id: kbId },
+        query: q ? { q } : undefined,
+      }),
+  ),
+  upload: opRoute(
+    "POST /api/v1/knowledge-bases/{kb_id}/docs",
+    (kbId: string, body: DocCreateBody) =>
+      callOpenApi("POST /api/v1/knowledge-bases/{kb_id}/docs", {
+        path: { kb_id: kbId },
+        body,
+      }),
+  ),
+  removeDoc: opRoute(
+    "DELETE /api/v1/knowledge-docs/{doc_id}",
+    (docId: string) =>
+      callOpenApi("DELETE /api/v1/knowledge-docs/{doc_id}", {
+        path: { doc_id: docId },
+      }),
+  ),
+  preview: opRoute(
+    "GET /api/v1/knowledge-docs/{doc_id}/preview",
+    (docId: string) =>
+      callOpenApi("GET /api/v1/knowledge-docs/{doc_id}/preview", {
+        path: { doc_id: docId },
+      }),
+  ),
+  search: opRoute(
+    "POST /api/v1/knowledge-bases/{kb_id}/search",
+    (
+      kbId: string,
+      query: string,
+      mode: NonNullable<SearchBody["mode"]> = "lexical",
+    ) => {
+      const body: SearchBody = { query, mode };
+      return callOpenApi("POST /api/v1/knowledge-bases/{kb_id}/search", {
+        path: { kb_id: kbId },
+        body,
+      });
     },
-  ) => apiFetch<KnowledgeDocRow>(
-    `/knowledge-bases/${encodeURIComponent(kbId)}/docs`,
-    { method: "POST", body: JSON.stringify(body) },
-  )),
-  removeDoc: op("DELETE", "/knowledge-docs/{doc_id}", (docId: string) =>
-    apiFetch<{ ok: boolean; docId: string }>(
-      `/knowledge-docs/${encodeURIComponent(docId)}`, { method: "DELETE" },
-    )),
-  preview: op("GET", "/knowledge-docs/{doc_id}/preview", (docId: string) =>
-    apiFetch<{ doc: KnowledgeDocRow; chunks: Array<{
-      idx: number; heading: string | null; content: string;
-    }> }>(`/knowledge-docs/${encodeURIComponent(docId)}/preview`)),
-  search: op("POST", "/knowledge-bases/{kb_id}/search", (
-    kbId: string, query: string, mode = "lexical",
-  ) => apiFetch<KnowledgeSearchResult>(
-    `/knowledge-bases/${encodeURIComponent(kbId)}/search`,
-    { method: "POST", body: JSON.stringify({ query, mode }) },
-  )),
-  reindex: op("POST", "/knowledge-bases/{kb_id}/reindex-all", (kbId: string) =>
-    apiFetch<KnowledgeBaseRow>(
-      `/knowledge-bases/${encodeURIComponent(kbId)}/reindex-all`,
-      { method: "POST" },
-    )),
-  reindexDoc: op("POST", "/knowledge-docs/{doc_id}/reindex", (docId: string) =>
-    apiFetch<KnowledgeDocRow>(
-      `/knowledge-docs/${encodeURIComponent(docId)}/reindex`, { method: "POST" },
-    )),
+  ),
+  reindex: opRoute(
+    "POST /api/v1/knowledge-bases/{kb_id}/reindex-all",
+    (kbId: string) =>
+      callOpenApi("POST /api/v1/knowledge-bases/{kb_id}/reindex-all", {
+        path: { kb_id: kbId },
+      }),
+  ),
+  reindexDoc: opRoute(
+    "POST /api/v1/knowledge-docs/{doc_id}/reindex",
+    (docId: string) =>
+      callOpenApi("POST /api/v1/knowledge-docs/{doc_id}/reindex", {
+        path: { doc_id: docId },
+      }),
+  ),
 };
 
 export const agents = {
-  list: op("GET", "/agents", (params?: { status?: string; q?: string }) => {
-    const query = new URLSearchParams();
-    if (params?.status) query.set("status", params.status);
-    if (params?.q) query.set("q", params.q);
-    const suffix = query.toString();
-    return apiFetch<AgentListResponse>(`/agents${suffix ? `?${suffix}` : ""}`);
-  }),
-  create: op("POST", "/agents", (body: {
-    name: string; description?: string; model?: string; systemPrompt?: string;
-    storageBackendId?: string;
-  }) => apiFetch<AgentRow>("/agents", {
-    method: "POST", body: JSON.stringify(body),
-  })),
-  exportBundle: op("GET", "/agents/{agent_id}/bundle", (
-    agentId: string, versionId?: string,
-  ) => {
-    const suffix = versionId ? `?versionId=${encodeURIComponent(versionId)}` : "";
-    return apiFetch<AgentBundle>(
-      `/agents/${encodeURIComponent(agentId)}/bundle${suffix}`,
-    );
-  }),
-  importBundle: op("POST", "/agents/import-bundle", (
-    bundle: AgentBundle, name?: string,
-  ) => apiFetch<AgentBundleImportResult>("/agents/import-bundle", {
-    method: "POST", body: JSON.stringify({ bundle, name }),
-  })),
-  update: op("PATCH", "/agents/{agent_id}", (
-    agentId: string,
-    body: {
-      name?: string; description?: string; model?: string;
-      systemPrompt?: string; status?: string;
-      avatar?: string; color?: string; tagline?: string; mbti?: string;
-      visibility?: "private" | "all";
-      knowledge?: string[];
-      storageBackendId?: string;
+  list: opRoute(
+    "GET /api/v1/agents",
+    (params?: { status?: string; q?: string }) =>
+      callOpenApi("GET /api/v1/agents", {
+        query: params ? { status: params.status, q: params.q } : undefined,
+      }),
+  ),
+  create: opRoute(
+    "POST /api/v1/agents",
+    (body: AgentCreateBody) =>
+      callOpenApi("POST /api/v1/agents", { body }),
+  ),
+  exportBundle: opRoute(
+    "GET /api/v1/agents/{agent_id}/bundle",
+    (agentId: string, versionId?: string) =>
+      callOpenApi("GET /api/v1/agents/{agent_id}/bundle", {
+        path: { agent_id: agentId },
+        query: versionId ? { versionId } : undefined,
+      }),
+  ),
+  importBundle: opRoute(
+    "POST /api/v1/agents/import-bundle",
+    (bundle: AgentBundle, name?: string) => {
+      const body: AgentBundleImportBody = {
+        bundle: bundle as unknown as Record<string, unknown>,
+        ...(name !== undefined ? { name } : {}),
+      };
+      return callOpenApi("POST /api/v1/agents/import-bundle", { body });
     },
-  ) => apiFetch<AgentRow>(`/agents/${encodeURIComponent(agentId)}`, {
-    method: "PATCH", body: JSON.stringify(body),
-  })),
-  remove: op("DELETE", "/agents/{agent_id}", (agentId: string) =>
-    apiFetch<{ ok: boolean; agentId: string }>(
-      `/agents/${encodeURIComponent(agentId)}`, { method: "DELETE" },
-    )),
-  publish: op("POST", "/agents/{agent_id}/publish", (agentId: string) =>
-    apiFetch<AgentRow>(`/agents/${encodeURIComponent(agentId)}/publish`, {
-      method: "POST",
-    })),
-  test: op("POST", "/agents/{agent_id}/test", (agentId: string, message: string) =>
-    apiFetch<{ turnId: string; threadId: string; status: string }>(
-      `/agents/${encodeURIComponent(agentId)}/test`,
-      { method: "POST", body: JSON.stringify({ message }) },
-    )),
-  effective: op("GET", "/agents/{agent_id}/effective", (
-    agentId: string,
-    params?: { threadId?: string; versionId?: string },
-  ) => {
-    const query = new URLSearchParams();
-    if (params?.threadId) query.set("threadId", params.threadId);
-    if (params?.versionId) query.set("versionId", params.versionId);
-    const suffix = query.toString();
-    return apiFetch<AgentEffective>(
-      `/agents/${encodeURIComponent(agentId)}/effective${suffix ? `?${suffix}` : ""}`,
-    );
-  }),
-  explain: op("GET", "/agents/{agent_id}/explain", (
-    agentId: string,
-    params: {
-      capability: string;
-      item?: string;
-      threadId?: string;
-      versionId?: string;
+  ),
+  update: opRoute(
+    "PATCH /api/v1/agents/{agent_id}",
+    (agentId: string, body: AgentPatchBody) =>
+      callOpenApi("PATCH /api/v1/agents/{agent_id}", {
+        path: { agent_id: agentId },
+        body,
+      }),
+  ),
+  remove: opRoute(
+    "DELETE /api/v1/agents/{agent_id}",
+    (agentId: string) =>
+      callOpenApi("DELETE /api/v1/agents/{agent_id}", {
+        path: { agent_id: agentId },
+      }),
+  ),
+  publish: opRoute(
+    "POST /api/v1/agents/{agent_id}/publish",
+    (agentId: string) =>
+      callOpenApi("POST /api/v1/agents/{agent_id}/publish", {
+        path: { agent_id: agentId },
+      }),
+  ),
+  test: opRoute(
+    "POST /api/v1/agents/{agent_id}/test",
+    (agentId: string, message: string) => {
+      const body: AgentTestBody = { message };
+      return callOpenApi("POST /api/v1/agents/{agent_id}/test", {
+        path: { agent_id: agentId },
+        body,
+      });
     },
-  ) => {
-    const query = new URLSearchParams({ capability: params.capability });
-    if (params.item) query.set("item", params.item);
-    if (params.threadId) query.set("threadId", params.threadId);
-    if (params.versionId) query.set("versionId", params.versionId);
-    return apiFetch<AgentExplain>(
-      `/agents/${encodeURIComponent(agentId)}/explain?${query.toString()}`,
-    );
-  }),
-  copyConfig: op("POST", "/agents/{agent_id}/config/copy", (
-    agentId: string, sourceAgentId: string, modules: string[],
-  ) => apiFetch<{
-    sourceAgentId: string;
-    targetAgentId: string;
-    modules: string[];
-    copied: Record<string, number>;
-    skipped: Record<string, number>;
-    warnings: string[];
-  }>(
-    `/agents/${encodeURIComponent(agentId)}/config/copy`,
-    {
-      method: "POST",
-      body: JSON.stringify({ sourceAgentId, modules }),
+  ),
+  effective: opRoute(
+    "GET /api/v1/agents/{agent_id}/effective",
+    (agentId: string, params?: { threadId?: string; versionId?: string }) =>
+      callOpenApi("GET /api/v1/agents/{agent_id}/effective", {
+        path: { agent_id: agentId },
+        query: params
+          ? { threadId: params.threadId, versionId: params.versionId }
+          : undefined,
+      }),
+  ),
+  explain: opRoute(
+    "GET /api/v1/agents/{agent_id}/explain",
+    (
+      agentId: string,
+      params: {
+        capability: string;
+        item?: string;
+        threadId?: string;
+        versionId?: string;
+      },
+    ) =>
+      callOpenApi("GET /api/v1/agents/{agent_id}/explain", {
+        path: { agent_id: agentId },
+        query: {
+          capability: params.capability,
+          item: params.item,
+          threadId: params.threadId,
+          versionId: params.versionId,
+        },
+      }),
+  ),
+  copyConfig: opRoute(
+    "POST /api/v1/agents/{agent_id}/config/copy",
+    (agentId: string, sourceAgentId: string, modules: string[]) => {
+      const body: AgentConfigCopyBody = { sourceAgentId, modules };
+      return callOpenApi("POST /api/v1/agents/{agent_id}/config/copy", {
+        path: { agent_id: agentId },
+        body,
+      });
     },
-  )),
-  resetConfig: op("POST", "/agents/{agent_id}/config/reset", (
-    agentId: string, module: string,
-  ) => apiFetch<{ agentId: string; module: string; cleared: number }>(
-    `/agents/${encodeURIComponent(agentId)}/config/reset`,
-    { method: "POST", body: JSON.stringify({ module }) },
-  )),
-  subagents: op("GET", "/agents/{agent_id}/subagents", (agentId: string) =>
-    apiFetch<{ items: SubagentRow[] }>(
-      `/agents/${encodeURIComponent(agentId)}/subagents`,
-    )),
-  createSubagent: op("POST", "/agents/{agent_id}/subagents", (
-    agentId: string,
-    body: {
-      slug: string; name: string; description: string; instructions: string;
-      emoji?: string; color?: string; model?: string | null;
+  ),
+  resetConfig: opRoute(
+    "POST /api/v1/agents/{agent_id}/config/reset",
+    (agentId: string, module: string) => {
+      const body: AgentConfigResetBody = { module };
+      return callOpenApi("POST /api/v1/agents/{agent_id}/config/reset", {
+        path: { agent_id: agentId },
+        body,
+      });
     },
-  ) => apiFetch<SubagentRow>(
-    `/agents/${encodeURIComponent(agentId)}/subagents`,
-    { method: "POST", body: JSON.stringify(body) },
-  )),
-  updateSubagent: op("PATCH", "/agents/{agent_id}/subagents/{subagent_id}", (
-    agentId: string,
-    subagentId: string,
-    body: {
-      name?: string; description?: string; instructions?: string;
-      emoji?: string; color?: string; model?: string | null;
-    },
-  ) => apiFetch<SubagentRow>(
-    `/agents/${encodeURIComponent(agentId)}/subagents/${encodeURIComponent(subagentId)}`,
-    { method: "PATCH", body: JSON.stringify(body) },
-  )),
-  removeSubagent: op("DELETE", "/agents/{agent_id}/subagents/{subagent_id}", (
-    agentId: string, subagentId: string,
-  ) => apiFetch<{ ok: boolean; subagentId: string }>(
-    `/agents/${encodeURIComponent(agentId)}/subagents/${encodeURIComponent(subagentId)}`,
-    { method: "DELETE" },
-  )),
-  installSubagent: op("POST", "/agents/{agent_id}/subagents/install", (
-    agentId: string, catalogId: string,
-  ) => apiFetch<SubagentRow>(
-    `/agents/${encodeURIComponent(agentId)}/subagents/install`,
-    { method: "POST", body: JSON.stringify({ catalogId }) },
-  )),
-  subagentUpgrades: op("GET", "/agents/{agent_id}/subagents/upgrades", (
-    agentId: string,
-  ) => apiFetch<{ items: SubagentRow[] }>(
-    `/agents/${encodeURIComponent(agentId)}/subagents/upgrades`,
-  )),
-  upgradeSubagent: op("POST", "/agents/{agent_id}/subagents/{subagent_id}/upgrade", (
-    agentId: string, subagentId: string,
-  ) => apiFetch<SubagentRow>(
-    `/agents/${encodeURIComponent(agentId)}/subagents/${encodeURIComponent(subagentId)}/upgrade`,
-    { method: "POST" },
-  )),
-  channels: op("GET", "/agents/{agent_id}/channels", (agentId: string) =>
-    apiFetch<{ items: AgentChannelRow[] }>(
-      `/agents/${encodeURIComponent(agentId)}/channels`,
-    )),
-  setChannels: op("PUT", "/agents/{agent_id}/channels", (
-    agentId: string, channelIds: string[],
-  ) => apiFetch<{ items: AgentChannelRow[] }>(
-    `/agents/${encodeURIComponent(agentId)}/channels`,
-    { method: "PUT", body: JSON.stringify({ channelIds }) },
-  )),
-  listFiles: op("GET", "/agents/{agent_id}/files", (agentId: string) =>
-    apiFetch<AgentFileListResponse>(
-      `/agents/${encodeURIComponent(agentId)}/files`,
-    )),
-  getFile: op("GET", "/agents/{agent_id}/files/{name}", (agentId: string, name: string) =>
-    apiFetch<AgentFile>(
-      `/agents/${encodeURIComponent(agentId)}/files/${encodeURIComponent(name)}`,
-    )),
-  putFile: op("PUT", "/agents/{agent_id}/files/{name}", (
-    agentId: string, name: string, content: string,
-  ) => apiFetch<AgentFile>(
-    `/agents/${encodeURIComponent(agentId)}/files/${encodeURIComponent(name)}`,
-    { method: "PUT", body: JSON.stringify({ content }) },
-  )),
-  deleteFile: op("DELETE", "/agents/{agent_id}/files/{name}", (
-    agentId: string, name: string,
-  ) => apiFetch<{ ok: boolean; name: string }>(
-    `/agents/${encodeURIComponent(agentId)}/files/${encodeURIComponent(name)}`,
-    { method: "DELETE" },
-  )),
-  renameFile: op("POST", "/agents/{agent_id}/files/{name}/rename", (
-    agentId: string, name: string, to: string,
-  ) => apiFetch<AgentFile>(
-    `/agents/${encodeURIComponent(agentId)}/files/${encodeURIComponent(name)}/rename`,
-    { method: "POST", body: JSON.stringify({ to }) },
-  )),
-  listSkills: op("GET", "/agents/{agent_id}/skills", (agentId: string) =>
-    apiFetch<{ items: AgentSkillBinding[] }>(
-      `/agents/${encodeURIComponent(agentId)}/skills`,
-    )),
-  setSkills: op("PUT", "/agents/{agent_id}/skills", (
-    agentId: string,
-    payload: string[] | Array<{ skillId: string; enabled: boolean }>,
-  ) => apiFetch<{ items: AgentSkillBinding[] }>(
-    `/agents/${encodeURIComponent(agentId)}/skills`,
-    {
-      method: "PUT",
-      body: JSON.stringify(
-        typeof payload[0] === "string"
-          ? { skillIds: payload }
-          : { items: payload },
+  ),
+  subagents: opRoute(
+    "GET /api/v1/agents/{agent_id}/subagents",
+    (agentId: string) =>
+      callOpenApi("GET /api/v1/agents/{agent_id}/subagents", {
+        path: { agent_id: agentId },
+      }),
+  ),
+  createSubagent: opRoute(
+    "POST /api/v1/agents/{agent_id}/subagents",
+    (agentId: string, body: SubagentCreateBody) =>
+      callOpenApi("POST /api/v1/agents/{agent_id}/subagents", {
+        path: { agent_id: agentId },
+        body,
+      }),
+  ),
+  updateSubagent: opRoute(
+    "PATCH /api/v1/agents/{agent_id}/subagents/{subagent_id}",
+    (agentId: string, subagentId: string, body: SubagentPatchBody) =>
+      callOpenApi(
+        "PATCH /api/v1/agents/{agent_id}/subagents/{subagent_id}",
+        { path: { agent_id: agentId, subagent_id: subagentId }, body },
       ),
+  ),
+  removeSubagent: opRoute(
+    "DELETE /api/v1/agents/{agent_id}/subagents/{subagent_id}",
+    (agentId: string, subagentId: string) =>
+      callOpenApi(
+        "DELETE /api/v1/agents/{agent_id}/subagents/{subagent_id}",
+        { path: { agent_id: agentId, subagent_id: subagentId } },
+      ),
+  ),
+  installSubagent: opRoute(
+    "POST /api/v1/agents/{agent_id}/subagents/install",
+    (agentId: string, catalogId: string) => {
+      const body: SubagentInstallBody = { catalogId };
+      return callOpenApi("POST /api/v1/agents/{agent_id}/subagents/install", {
+        path: { agent_id: agentId },
+        body,
+      });
     },
-  )),
-  listVersions: op("GET", "/agents/{agent_id}/versions", (agentId: string) =>
-    apiFetch<AgentVersionListResponse>(
-      `/agents/${encodeURIComponent(agentId)}/versions`,
-    )),
-  getVersion: op("GET", "/agents/{agent_id}/versions/{version}", (
-    agentId: string, version: number,
-  ) => apiFetch<AgentVersion>(
-    `/agents/${encodeURIComponent(agentId)}/versions/${version}`,
-  )),
-  rollback: op("POST", "/agents/{agent_id}/rollback", (
-    agentId: string, version: number,
-  ) => apiFetch<AgentRow>(
-    `/agents/${encodeURIComponent(agentId)}/rollback`,
-    { method: "POST", body: JSON.stringify({ version }) },
-  )),
+  ),
+  subagentUpgrades: opRoute(
+    "GET /api/v1/agents/{agent_id}/subagents/upgrades",
+    (agentId: string) =>
+      callOpenApi("GET /api/v1/agents/{agent_id}/subagents/upgrades", {
+        path: { agent_id: agentId },
+      }),
+  ),
+  upgradeSubagent: opRoute(
+    "POST /api/v1/agents/{agent_id}/subagents/{subagent_id}/upgrade",
+    (agentId: string, subagentId: string) =>
+      callOpenApi(
+        "POST /api/v1/agents/{agent_id}/subagents/{subagent_id}/upgrade",
+        { path: { agent_id: agentId, subagent_id: subagentId } },
+      ),
+  ),
+  channels: opRoute(
+    "GET /api/v1/agents/{agent_id}/channels",
+    (agentId: string) =>
+      callOpenApi("GET /api/v1/agents/{agent_id}/channels", {
+        path: { agent_id: agentId },
+      }),
+  ),
+  setChannels: opRoute(
+    "PUT /api/v1/agents/{agent_id}/channels",
+    (agentId: string, channelIds: string[]) => {
+      const body: AgentChannelsBody = { channelIds };
+      return callOpenApi("PUT /api/v1/agents/{agent_id}/channels", {
+        path: { agent_id: agentId },
+        body,
+      });
+    },
+  ),
+  listFiles: opRoute(
+    "GET /api/v1/agents/{agent_id}/files",
+    (agentId: string) =>
+      callOpenApi("GET /api/v1/agents/{agent_id}/files", {
+        path: { agent_id: agentId },
+      }),
+  ),
+  getFile: opRoute(
+    "GET /api/v1/agents/{agent_id}/files/{name}",
+    (agentId: string, name: string) =>
+      callOpenApi("GET /api/v1/agents/{agent_id}/files/{name}", {
+        path: { agent_id: agentId, name },
+      }),
+  ),
+  putFile: opRoute(
+    "PUT /api/v1/agents/{agent_id}/files/{name}",
+    (agentId: string, name: string, content: string) => {
+      const body: AgentFileWriteBody = { content };
+      return callOpenApi("PUT /api/v1/agents/{agent_id}/files/{name}", {
+        path: { agent_id: agentId, name },
+        body,
+      });
+    },
+  ),
+  deleteFile: opRoute(
+    "DELETE /api/v1/agents/{agent_id}/files/{name}",
+    (agentId: string, name: string) =>
+      callOpenApi("DELETE /api/v1/agents/{agent_id}/files/{name}", {
+        path: { agent_id: agentId, name },
+      }),
+  ),
+  renameFile: opRoute(
+    "POST /api/v1/agents/{agent_id}/files/{name}/rename",
+    (agentId: string, name: string, to: string) => {
+      const body: AgentFileRenameBody = { to };
+      return callOpenApi(
+        "POST /api/v1/agents/{agent_id}/files/{name}/rename",
+        { path: { agent_id: agentId, name }, body },
+      );
+    },
+  ),
+  listSkills: opRoute(
+    "GET /api/v1/agents/{agent_id}/skills",
+    (agentId: string) =>
+      callOpenApi("GET /api/v1/agents/{agent_id}/skills", {
+        path: { agent_id: agentId },
+      }),
+  ),
+  setSkills: opRoute(
+    "PUT /api/v1/agents/{agent_id}/skills",
+    (
+      agentId: string,
+      payload: string[] | Array<{ skillId: string; enabled: boolean }>,
+    ) => {
+      const body: AgentBindingsBody = typeof payload[0] === "string"
+        ? { skillIds: payload as string[] }
+        : { items: payload as AgentBindingsBody["items"] };
+      return callOpenApi("PUT /api/v1/agents/{agent_id}/skills", {
+        path: { agent_id: agentId },
+        body,
+      });
+    },
+  ),
+  listVersions: opRoute(
+    "GET /api/v1/agents/{agent_id}/versions",
+    (agentId: string) =>
+      callOpenApi("GET /api/v1/agents/{agent_id}/versions", {
+        path: { agent_id: agentId },
+      }),
+  ),
+  getVersion: opRoute(
+    "GET /api/v1/agents/{agent_id}/versions/{version}",
+    (agentId: string, version: number) =>
+      callOpenApi("GET /api/v1/agents/{agent_id}/versions/{version}", {
+        path: { agent_id: agentId, version },
+      }),
+  ),
+  rollback: opRoute(
+    "POST /api/v1/agents/{agent_id}/rollback",
+    (agentId: string, version: number) => {
+      const body: AgentRollbackBody = { version };
+      return callOpenApi("POST /api/v1/agents/{agent_id}/rollback", {
+        path: { agent_id: agentId },
+        body,
+      });
+    },
+  ),
 };
 
 export const subagentCatalog = {
-  list: op("GET", "/subagent-catalog", (q: string = "", category: string = "") => {
-    const search = new URLSearchParams();
-    if (q) search.set("q", q);
-    if (category) search.set("category", category);
-    const suffix = search.toString();
-    return apiFetch<SubagentCatalog>(
-      `/subagent-catalog${suffix ? `?${suffix}` : ""}`,
-    );
-  }),
+  list: opRoute(
+    "GET /api/v1/subagent-catalog",
+    (q: string = "", category: string = "") =>
+      callOpenApi("GET /api/v1/subagent-catalog", {
+        query: {
+          ...(q ? { q } : {}),
+          ...(category ? { category } : {}),
+        },
+      }),
+  ),
 };
 
 export const notifications = {

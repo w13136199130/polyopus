@@ -2,6 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { knowledge } from "@/lib/api/endpoints";
+import type { SearchBody } from "@/lib/api/openapi.gen";
 
 export const knowledgeKeys = {
   kbs: ["knowledge-bases"] as const,
@@ -80,8 +81,10 @@ export function useDeleteDoc(kbId: string) {
 
 export function useSearchKb(kbId: string) {
   return useMutation({
-    mutationFn: (input: { query: string; mode: string }) =>
-      knowledge.search(kbId, input.query, input.mode),
+    mutationFn: (input: {
+      query: string;
+      mode: NonNullable<SearchBody["mode"]>;
+    }) => knowledge.search(kbId, input.query, input.mode),
   });
 }
 

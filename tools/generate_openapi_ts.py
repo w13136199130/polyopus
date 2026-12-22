@@ -100,6 +100,11 @@ def _ts_type(schema: Any) -> str:
                 members.append(
                     f"{_prop_key(str(name))}{optional}: {_ts_type(props[name])}"
                 )
+            extra = schema.get("additionalProperties")
+            if extra is True or extra == {}:
+                members.append("[key: string]: unknown")
+            elif isinstance(extra, dict):
+                members.append(f"[key: string]: {_ts_type(extra)}")
             return "{ " + "; ".join(members) + " }"
         extra = schema.get("additionalProperties")
         if isinstance(extra, dict):
@@ -140,6 +145,44 @@ def _response_type(response: Any) -> str:
     if not isinstance(entry, dict) or "schema" not in entry:
         return "unknown"
     return _ts_type(entry["schema"])
+
+
+def _parameter_types(operation: dict[str, Any]) -> tuple[str, str]:
+    """Render path/query parameter object types from OpenAPI parameters."""
+    groups: dict[str, dict[str, str]] = {"path": {}, "query": {}}
+    required: dict[str, set[str]] = {"path": set(), "query": set()}
+    for param in operation.get("parameters", []):
+        if not isinstance(param, dict):
+            continue
+        location = str(param.get("in") or "")
+        if location not in groups:
+            continue
+        name = str(param.get("name") or "")
+        if not name:
+            continue
+        groups[location][name] = _ts_type(param.get("schema") or {})
+        if param.get("required"):
+            required[location].add(name)
+    def render_group(location: str) -> str:
+        props = groups[location]
+        if not props:
+            return "Record<string, never>"
+        members = []
+        for name in sorted(props):
+            optional = "" if name in required[location] else "?"
+            members.append(f"{_prop_key(name)}{optional}: {props[name]}")
+        return "{ " + "; ".join(members) + " }"
+    return render_group("path"), render_group("query")
+
+
+def _success_response_type(operation: dict[str, Any]) -> str:
+    responses = operation.get("responses")
+    if not isinstance(responses, dict):
+        return "unknown"
+    for code in sorted(responses, key=str):
+        if str(code).startswith("2"):
+            return _response_type(responses[code])
+    return _response_type(responses.get("200"))
 
 
 def render() -> str:
@@ -183,17 +226,23 @@ def render() -> str:
         "",
         "export interface OpenApiOperation {",
         "  operationId: string;",
+        "  method: string;",
+        "  path: string;",
         "  requestBody?: unknown;",
+        "  parameters: { path: Record<string, unknown>; query: Record<string, unknown> };",
+        "  response: unknown;",
         "  responses: Record<string, unknown>;",
         "}",
         "",
         "export interface OpenApiOperations {",
     ])
     for key, op_id, op in sorted(operations):
+        method, path = key.split(" ", 1)
         body_type, body_required = _body_type(op)
         body_member = ""
         if body_type is not None:
             body_member = f"  requestBody{'' if body_required else '?'}: {body_type};"
+        path_type, query_type = _parameter_types(op)
         resp_members = []
         for code in sorted(op.get("responses", {})):
             resp_members.append(
@@ -201,8 +250,15 @@ def render() -> str:
             )
         lines.append(f"  {json.dumps(key)}: {{")
         lines.append(f"    operationId: {json.dumps(op_id)};")
+        lines.append(f"    method: {json.dumps(method)};")
+        lines.append(f"    path: {json.dumps(path)};")
         if body_member:
             lines.append(body_member)
+        lines.append("    parameters: {")
+        lines.append(f"      path: {path_type};")
+        lines.append(f"      query: {query_type};")
+        lines.append("    };")
+        lines.append(f"    response: {_success_response_type(op)};")
         if resp_members:
             lines.append("    responses: {")
             lines.extend(resp_members)
@@ -210,7 +266,21 @@ def render() -> str:
         else:
             lines.append("    responses: Record<string, unknown>;")
         lines.append("  };")
-    lines.extend(["}", ""])
+    lines.extend([
+        "}",
+        "",
+        "export type OpenApiResponse<K extends OpenApiRouteKey> =",
+        '  OpenApiOperations[K]["response"];',
+        "export type OpenApiRequestBody<K extends OpenApiRouteKey> =",
+        '  "requestBody" extends keyof OpenApiOperations[K]',
+        '    ? OpenApiOperations[K]["requestBody"]',
+        "    : never;",
+        "export type OpenApiPathParams<K extends OpenApiRouteKey> =",
+        '  OpenApiOperations[K]["parameters"]["path"];',
+        "export type OpenApiQuery<K extends OpenApiRouteKey> =",
+        '  OpenApiOperations[K]["parameters"]["query"];',
+        "",
+    ])
     return "\n".join(lines)
 
 

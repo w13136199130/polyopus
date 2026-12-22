@@ -72,6 +72,63 @@
         "title": "AgentBindingsBody",
         "type": "object"
       },
+      "AgentBundle": {
+        "properties": {
+          "agent": {
+            "$ref": "#/components/schemas/AgentBundleAgent"
+          },
+          "external": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "format": {
+            "type": "string"
+          },
+          "manifest": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "source": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "version": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "format",
+          "version",
+          "agent",
+          "manifest"
+        ],
+        "type": "object"
+      },
+      "AgentBundleAgent": {
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "mbti": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "systemPrompt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
       "AgentBundleImportBody": {
         "properties": {
           "bundle": {
@@ -97,6 +154,88 @@
         ],
         "title": "AgentBundleImportBody",
         "type": "object"
+      },
+      "AgentBundleImportResult": {
+        "properties": {
+          "agentId": {
+            "type": "string"
+          },
+          "capabilitiesHash": {
+            "type": "string"
+          },
+          "hashMatched": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "sourceHash": {
+            "type": "string"
+          },
+          "versionId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "agentId",
+          "name",
+          "capabilitiesHash",
+          "sourceHash",
+          "hashMatched",
+          "warnings"
+        ],
+        "type": "object"
+      },
+      "AgentChannelListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AgentChannelRow"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "AgentChannelRow": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ChannelRow"
+          },
+          {
+            "properties": {
+              "agentId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "boundAgentName": {
+                "type": "string"
+              },
+              "enabled": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "enabled",
+              "agentId"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "AgentChannelsBody": {
         "properties": {
@@ -134,6 +273,49 @@
         "title": "AgentConfigCopyBody",
         "type": "object"
       },
+      "AgentConfigCopyResult": {
+        "properties": {
+          "copied": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object"
+          },
+          "modules": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "skipped": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object"
+          },
+          "sourceAgentId": {
+            "type": "string"
+          },
+          "targetAgentId": {
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "sourceAgentId",
+          "targetAgentId",
+          "modules",
+          "copied",
+          "skipped",
+          "warnings"
+        ],
+        "type": "object"
+      },
       "AgentConfigResetBody": {
         "properties": {
           "module": {
@@ -146,6 +328,25 @@
           "module"
         ],
         "title": "AgentConfigResetBody",
+        "type": "object"
+      },
+      "AgentConfigResetResult": {
+        "properties": {
+          "agentId": {
+            "type": "string"
+          },
+          "cleared": {
+            "type": "integer"
+          },
+          "module": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "agentId",
+          "module",
+          "cleared"
+        ],
         "type": "object"
       },
       "AgentCreateBody": {
@@ -207,6 +408,228 @@
         "title": "AgentCreateBody",
         "type": "object"
       },
+      "AgentDeleteResponse": {
+        "properties": {
+          "agentId": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "agentId"
+        ],
+        "type": "object"
+      },
+      "AgentEffective": {
+        "properties": {
+          "agentId": {
+            "type": "string"
+          },
+          "channels": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "connectors": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "knowledge": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "memory": {
+            "$ref": "#/components/schemas/AgentEffectiveMemory"
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "promptHash": {
+            "type": "string"
+          },
+          "provenance": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/CapabilitySource"
+            },
+            "type": "object"
+          },
+          "skills": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "subagents": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "tools": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "versionId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "agentId",
+          "versionId",
+          "model",
+          "promptHash",
+          "skills",
+          "tools",
+          "connectors",
+          "knowledge",
+          "subagents",
+          "channels",
+          "memory",
+          "provenance"
+        ],
+        "type": "object"
+      },
+      "AgentEffectiveMemory": {
+        "properties": {
+          "captureMode": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "scope": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "enabled",
+          "scope"
+        ],
+        "type": "object"
+      },
+      "AgentExplain": {
+        "properties": {
+          "agentId": {
+            "type": "string"
+          },
+          "capability": {
+            "$ref": "#/components/schemas/CapabilityKey"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "item": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "provenance": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/CapabilitySource"
+            },
+            "type": "object"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/CapabilitySource"
+          },
+          "value": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "versionId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "agentId",
+          "versionId",
+          "capability",
+          "item",
+          "enabled",
+          "source",
+          "reason",
+          "value",
+          "provenance"
+        ],
+        "type": "object"
+      },
+      "AgentFile": {
+        "properties": {
+          "content": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "content",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "AgentFileDeleteResponse": {
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "name"
+        ],
+        "type": "object"
+      },
+      "AgentFileListResponse": {
+        "properties": {
+          "agentId": {
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AgentFile"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "agentId",
+          "items"
+        ],
+        "type": "object"
+      },
       "AgentFileRenameBody": {
         "properties": {
           "to": {
@@ -234,6 +657,50 @@
           "content"
         ],
         "title": "AgentFileWriteBody",
+        "type": "object"
+      },
+      "AgentListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AgentRow"
+            },
+            "type": "array"
+          },
+          "templates": {
+            "items": {
+              "$ref": "#/components/schemas/AgentTemplate"
+            },
+            "type": "array"
+          },
+          "tiers": {
+            "items": {
+              "$ref": "#/components/schemas/CapabilityTier"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items",
+          "templates"
+        ],
+        "type": "object"
+      },
+      "AgentMarketInfo": {
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "packId": {
+            "type": "string"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "AgentPatchBody": {
@@ -393,6 +860,179 @@
         "title": "AgentRollbackBody",
         "type": "object"
       },
+      "AgentRow": {
+        "properties": {
+          "agentId": {
+            "type": "string"
+          },
+          "avatar": {
+            "type": "string"
+          },
+          "color": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "integer"
+          },
+          "createdBy": {
+            "type": "string"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "draftModel": {
+            "type": "string"
+          },
+          "draftSystemPrompt": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "knowledge": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "market": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentMarketInfo"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mbti": {
+            "type": "string"
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "draft",
+              "published",
+              "disabled"
+            ],
+            "type": "string"
+          },
+          "storageBackend": {
+            "type": "string"
+          },
+          "storageBackendId": {
+            "type": "string"
+          },
+          "storageRoot": {
+            "type": "string"
+          },
+          "systemPrompt": {
+            "type": "string"
+          },
+          "tagline": {
+            "type": "string"
+          },
+          "tools": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "updatedAt": {
+            "type": "integer"
+          },
+          "version": {
+            "type": "integer"
+          },
+          "visibility": {
+            "enum": [
+              "private",
+              "all"
+            ],
+            "type": "string"
+          },
+          "workspaceDir": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "agentId",
+          "name",
+          "description",
+          "status",
+          "version",
+          "model",
+          "systemPrompt",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "AgentSkillBinding": {
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "emoji": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "packId": {
+            "type": "string"
+          },
+          "packName": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "skillId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "skillId",
+          "packId",
+          "packName",
+          "name",
+          "description",
+          "emoji",
+          "path",
+          "enabled"
+        ],
+        "type": "object"
+      },
+      "AgentSkillBindingListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AgentSkillBinding"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "AgentSkillItemBody": {
         "properties": {
           "enabled": {
@@ -411,6 +1051,47 @@
         "title": "AgentSkillItemBody",
         "type": "object"
       },
+      "AgentTemplate": {
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "emoji": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "systemPrompt": {
+            "type": "string"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "tier": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description",
+          "systemPrompt",
+          "model",
+          "emoji",
+          "tags"
+        ],
+        "type": "object"
+      },
       "AgentTestBody": {
         "properties": {
           "message": {
@@ -423,6 +1104,25 @@
           "message"
         ],
         "title": "AgentTestBody",
+        "type": "object"
+      },
+      "AgentTestResponse": {
+        "properties": {
+          "status": {
+            "type": "string"
+          },
+          "threadId": {
+            "type": "string"
+          },
+          "turnId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "turnId",
+          "threadId",
+          "status"
+        ],
         "type": "object"
       },
       "AgentToolBody": {
@@ -471,6 +1171,55 @@
         "title": "AgentToolsBody",
         "type": "object"
       },
+      "AgentVersion": {
+        "properties": {
+          "config": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "files": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "isCurrent": {
+            "type": "boolean"
+          },
+          "publishedAt": {
+            "type": "integer"
+          },
+          "publishedBy": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "version": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "publishedAt",
+          "isCurrent"
+        ],
+        "type": "object"
+      },
+      "AgentVersionListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AgentVersion"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "AnswerBody": {
         "properties": {
           "answer": {
@@ -512,6 +1261,74 @@
           "config"
         ],
         "title": "AppConfigBody",
+        "type": "object"
+      },
+      "AttachmentInfo": {
+        "properties": {
+          "artifactId": {
+            "type": "string"
+          },
+          "attachmentId": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "integer"
+          },
+          "filename": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "messageId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mime": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer"
+          },
+          "status": {
+            "type": "string"
+          },
+          "threadId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "mime",
+          "size",
+          "createdAt"
+        ],
+        "type": "object"
+      },
+      "AuthMeResponse": {
+        "properties": {
+          "user": {
+            "$ref": "#/components/schemas/SessionUser"
+          }
+        },
+        "required": [
+          "user"
+        ],
         "type": "object"
       },
       "BackupAutoBody": {
@@ -738,6 +1555,65 @@
           }
         },
         "title": "BranchThreadBody",
+        "type": "object"
+      },
+      "CapabilityKey": {
+        "enum": [
+          "prompt",
+          "model",
+          "skills",
+          "tools",
+          "connectors",
+          "knowledge",
+          "subagents",
+          "channels",
+          "memory"
+        ],
+        "type": "string"
+      },
+      "CapabilitySource": {
+        "enum": [
+          "catalog",
+          "expert",
+          "session"
+        ],
+        "type": "string"
+      },
+      "CapabilityTier": {
+        "properties": {
+          "allowConnectors": {
+            "type": "boolean"
+          },
+          "allowKnowledge": {
+            "type": "boolean"
+          },
+          "description": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "maxSubagents": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "tools": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description",
+          "tools",
+          "allowKnowledge",
+          "allowConnectors"
+        ],
         "type": "object"
       },
       "CaptchaBody": {
@@ -984,6 +1860,128 @@
         "title": "ChannelRoutesBody",
         "type": "object"
       },
+      "ChannelRow": {
+        "properties": {
+          "appId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "approvers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "channelId": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "integer"
+          },
+          "createdBy": {
+            "type": "string"
+          },
+          "credentialsSet": {
+            "properties": {
+              "appSecret": {
+                "type": "boolean"
+              },
+              "encryptKey": {
+                "type": "boolean"
+              },
+              "verificationToken": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "appSecret",
+              "verificationToken",
+              "encryptKey"
+            ],
+            "type": "object"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "lastError": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sourceId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "integer"
+          },
+          "visibility": {
+            "enum": [
+              "owner",
+              "groups",
+              "all"
+            ],
+            "type": "string"
+          },
+          "webhookPath": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "channelId",
+          "kind",
+          "displayName",
+          "status",
+          "appId",
+          "sourceId",
+          "approvers",
+          "credentialsSet",
+          "webhookPath",
+          "lastError",
+          "createdBy",
+          "visibility",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "CompactResult": {
+        "properties": {
+          "afterTokens": {
+            "type": "integer"
+          },
+          "beforeTokens": {
+            "type": "integer"
+          },
+          "probesPassed": {
+            "type": "boolean"
+          },
+          "snapshotRef": {
+            "type": "string"
+          },
+          "strategy": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "beforeTokens",
+          "afterTokens",
+          "strategy",
+          "probesPassed"
+        ],
+        "type": "object"
+      },
       "CompactThreadBody": {
         "properties": {
           "strategy": {
@@ -1015,6 +2013,550 @@
           "keep"
         ],
         "title": "ConflictResolveBody",
+        "type": "object"
+      },
+      "ConnectorCatalogResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ConnectorCatalogRow"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "ConnectorCatalogRow": {
+        "properties": {
+          "authKind": {
+            "type": "string"
+          },
+          "capability": {
+            "type": "string"
+          },
+          "catalogId": {
+            "type": "string"
+          },
+          "category": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "credentialOnly": {
+            "type": "boolean"
+          },
+          "executionReady": {
+            "type": "boolean"
+          },
+          "executionReason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "executionSupported": {
+            "type": "boolean"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "probeMode": {
+            "type": "string"
+          },
+          "toolExecutionSupported": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "catalogId",
+          "kind",
+          "name",
+          "authKind",
+          "category"
+        ],
+        "type": "object"
+      },
+      "ConnectorDeleteResponse": {
+        "properties": {
+          "instanceId": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "instanceId"
+        ],
+        "type": "object"
+      },
+      "ConnectorDiscoverResponse": {
+        "properties": {
+          "errors": {
+            "items": {
+              "properties": {
+                "error": {
+                  "type": "string"
+                },
+                "server": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "server",
+                "error"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ConnectorToolRow"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items",
+          "errors"
+        ],
+        "type": "object"
+      },
+      "ConnectorInstanceRow": {
+        "properties": {
+          "authKind": {
+            "type": "string"
+          },
+          "authorized": {
+            "type": "boolean"
+          },
+          "capability": {
+            "type": "string"
+          },
+          "capabilityNote": {
+            "type": "string"
+          },
+          "configured": {
+            "type": "boolean"
+          },
+          "createdAt": {
+            "type": "integer"
+          },
+          "credentialOnly": {
+            "type": "boolean"
+          },
+          "defaultOpen": {
+            "type": "boolean"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "executionReady": {
+            "type": "boolean"
+          },
+          "executionReason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "executionSupported": {
+            "type": "boolean"
+          },
+          "instanceId": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "lastDiscoverAt": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "lastError": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lastProbeAt": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "lastRefreshAt": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "oauthStatus": {
+            "type": "string"
+          },
+          "ownerId": {
+            "type": "string"
+          },
+          "probeMode": {
+            "type": "string"
+          },
+          "providerAccount": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "shared": {
+            "type": "boolean"
+          },
+          "status": {
+            "type": "string"
+          },
+          "tokenExpired": {
+            "type": "boolean"
+          },
+          "tokenExpiresAt": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "toolExecutionSupported": {
+            "type": "boolean"
+          },
+          "toolsCount": {
+            "type": "integer"
+          },
+          "updatedAt": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "instanceId",
+          "kind",
+          "displayName",
+          "authKind",
+          "status",
+          "ownerId",
+          "shared",
+          "defaultOpen",
+          "toolsCount",
+          "lastProbeAt",
+          "configured",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "ConnectorListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ConnectorInstanceRow"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "ConnectorOAuthCallbackResponse": {
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "stateId": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "stateId",
+          "status"
+        ],
+        "type": "object"
+      },
+      "ConnectorOAuthPendingResponse": {
+        "properties": {
+          "expiresAt": {
+            "type": "integer"
+          },
+          "instanceId": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "redirectUri": {
+            "type": "string"
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "stateId": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "stateId",
+          "kind",
+          "status"
+        ],
+        "type": "object"
+      },
+      "ConnectorOAuthRefreshResult": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ConnectorInstanceRow"
+          },
+          {
+            "properties": {
+              "expiresAt": {
+                "type": "integer"
+              },
+              "refreshed": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "refreshed"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "ConnectorOAuthRevokeResult": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ConnectorInstanceRow"
+          },
+          {
+            "properties": {
+              "remoteRevoked": {
+                "type": "boolean"
+              },
+              "revoked": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "revoked",
+              "remoteRevoked"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "ConnectorOAuthStartResponse": {
+        "properties": {
+          "authorizeUrl": {
+            "type": "string"
+          },
+          "expiresAt": {
+            "type": "integer"
+          },
+          "instanceId": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "redirectUri": {
+            "type": "string"
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "stateId": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "stateId",
+          "authorizeUrl",
+          "status"
+        ],
+        "type": "object"
+      },
+      "ConnectorProbeResult": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ConnectorInstanceRow"
+          },
+          {
+            "properties": {
+              "error": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "mode": {
+                "type": "string"
+              },
+              "ok": {
+                "type": "boolean"
+              },
+              "remoteChecked": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "ok"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "ConnectorToolListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ConnectorToolRow"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "ConnectorToolRow": {
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "inputSchema": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "server": {
+            "type": "string"
+          },
+          "toolKey": {
+            "type": "string"
+          },
+          "toolName": {
+            "type": "string"
+          },
+          "wireName": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "toolKey",
+          "wireName",
+          "server",
+          "toolName",
+          "description",
+          "inputSchema"
+        ],
+        "type": "object"
+      },
+      "ContextSegment": {
+        "properties": {
+          "budget": {
+            "type": "integer"
+          },
+          "name": {
+            "$ref": "#/components/schemas/ContextSegmentName"
+          },
+          "tokens": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "tokens",
+          "budget"
+        ],
+        "type": "object"
+      },
+      "ContextSegmentName": {
+        "enum": [
+          "system",
+          "tools",
+          "skills",
+          "memory",
+          "knowledge",
+          "summary",
+          "recent",
+          "input",
+          "output"
+        ],
+        "type": "string"
+      },
+      "ContextUsage": {
+        "properties": {
+          "compactedAt": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "segments": {
+            "items": {
+              "$ref": "#/components/schemas/ContextSegment"
+            },
+            "type": "array"
+          },
+          "threadId": {
+            "type": "string"
+          },
+          "used": {
+            "type": "integer"
+          },
+          "window": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "threadId",
+          "window",
+          "used",
+          "segments"
+        ],
         "type": "object"
       },
       "CreateCronBody": {
@@ -2158,6 +3700,475 @@
         "title": "KbPatchBody",
         "type": "object"
       },
+      "KnowledgeBaseListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/KnowledgeBaseRow"
+            },
+            "type": "array"
+          },
+          "retrieval": {
+            "$ref": "#/components/schemas/KnowledgeRetrievalCapabilities"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "KnowledgeBaseRow": {
+        "properties": {
+          "chunkCount": {
+            "type": "integer"
+          },
+          "createdAt": {
+            "type": "integer"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "docCount": {
+            "type": "integer"
+          },
+          "embeddingDim": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "embeddingModel": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "embeddingVersion": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kbId": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "ownerId": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "integer"
+          },
+          "visibility": {
+            "enum": [
+              "private",
+              "tenant",
+              "public"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "kbId",
+          "name",
+          "description",
+          "status",
+          "docCount",
+          "chunkCount",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "KnowledgeDeleteResponse": {
+        "properties": {
+          "kbId": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "kbId"
+        ],
+        "type": "object"
+      },
+      "KnowledgeDocDeleteResponse": {
+        "properties": {
+          "docId": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "docId"
+        ],
+        "type": "object"
+      },
+      "KnowledgeDocListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/KnowledgeDocRow"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "KnowledgeDocRow": {
+        "properties": {
+          "chunkCount": {
+            "type": "integer"
+          },
+          "createdAt": {
+            "type": "integer"
+          },
+          "docId": {
+            "type": "string"
+          },
+          "filename": {
+            "type": "string"
+          },
+          "kbId": {
+            "type": "string"
+          },
+          "mime": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "docId",
+          "kbId",
+          "filename",
+          "mime",
+          "size",
+          "sha256",
+          "status",
+          "chunkCount",
+          "createdAt"
+        ],
+        "type": "object"
+      },
+      "KnowledgeEmbeddingInfo": {
+        "properties": {
+          "dimension": {
+            "type": "integer"
+          },
+          "model": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "semantic": {
+            "type": "boolean"
+          },
+          "serviceId": {
+            "type": "string"
+          },
+          "strategy": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider",
+          "serviceId",
+          "model"
+        ],
+        "type": "object"
+      },
+      "KnowledgeHit": {
+        "properties": {
+          "chunkId": {
+            "type": "string"
+          },
+          "content": {
+            "type": "string"
+          },
+          "doc": {
+            "type": "string"
+          },
+          "heading": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "score": {
+            "type": "number"
+          },
+          "span": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "chunkId",
+          "doc",
+          "heading",
+          "span",
+          "score",
+          "content"
+        ],
+        "type": "object"
+      },
+      "KnowledgePreviewChunk": {
+        "properties": {
+          "content": {
+            "type": "string"
+          },
+          "heading": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "idx": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "idx",
+          "heading",
+          "content"
+        ],
+        "type": "object"
+      },
+      "KnowledgePreviewResponse": {
+        "properties": {
+          "chunks": {
+            "items": {
+              "$ref": "#/components/schemas/KnowledgePreviewChunk"
+            },
+            "type": "array"
+          },
+          "doc": {
+            "$ref": "#/components/schemas/KnowledgeDocRow"
+          }
+        },
+        "required": [
+          "doc",
+          "chunks"
+        ],
+        "type": "object"
+      },
+      "KnowledgeRetrievalCapabilities": {
+        "properties": {
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/KnowledgeRetrievalCheck"
+            },
+            "type": "array"
+          },
+          "defaultMode": {
+            "type": "string"
+          },
+          "embeddingConfigured": {
+            "type": "boolean"
+          },
+          "embeddingModel": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "embeddingProvider": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "embeddingSemantic": {
+            "type": "boolean"
+          },
+          "embeddingStrategy": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "featureEnabled": {
+            "type": "boolean"
+          },
+          "modes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "notes": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "prerequisitesOk": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "vectorBackend": {
+            "$ref": "#/components/schemas/KnowledgeVectorBackend"
+          }
+        },
+        "required": [
+          "embeddingConfigured",
+          "modes",
+          "defaultMode"
+        ],
+        "type": "object"
+      },
+      "KnowledgeRetrievalCheck": {
+        "properties": {
+          "detail": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "ok",
+          "detail"
+        ],
+        "type": "object"
+      },
+      "KnowledgeSearchKb": {
+        "properties": {
+          "kbId": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kbId",
+          "name"
+        ],
+        "type": "object"
+      },
+      "KnowledgeSearchResult": {
+        "properties": {
+          "components": {
+            "properties": {
+              "embedding": {
+                "type": "integer"
+              },
+              "lexical": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "lexical",
+              "embedding"
+            ],
+            "type": "object"
+          },
+          "embedding": {
+            "$ref": "#/components/schemas/KnowledgeEmbeddingInfo"
+          },
+          "fallback": {
+            "type": "string"
+          },
+          "hits": {
+            "items": {
+              "$ref": "#/components/schemas/KnowledgeHit"
+            },
+            "type": "array"
+          },
+          "kb": {
+            "$ref": "#/components/schemas/KnowledgeSearchKb"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "abstain"
+            ],
+            "type": "string"
+          },
+          "vectorBackend": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "status",
+          "hits"
+        ],
+        "type": "object"
+      },
+      "KnowledgeVectorBackend": {
+        "properties": {
+          "available": {
+            "type": "boolean"
+          },
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "engine": {
+            "type": "string"
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "engine",
+          "available"
+        ],
+        "type": "object"
+      },
       "LoginBody": {
         "properties": {
           "mfa_code": {
@@ -2199,6 +4210,28 @@
           "password"
         ],
         "title": "LoginBody",
+        "type": "object"
+      },
+      "LoginResponse": {
+        "properties": {
+          "accessToken": {
+            "type": "string"
+          },
+          "expiresIn": {
+            "type": "integer"
+          },
+          "refreshToken": {
+            "type": "string"
+          },
+          "user": {
+            "$ref": "#/components/schemas/SessionUser"
+          }
+        },
+        "required": [
+          "accessToken",
+          "expiresIn",
+          "user"
+        ],
         "type": "object"
       },
       "MediaBody": {
@@ -2417,6 +4450,92 @@
           }
         },
         "title": "MemorySettingsBody",
+        "type": "object"
+      },
+      "Message": {
+        "properties": {
+          "blocks": {
+            "items": {
+              "$ref": "#/components/schemas/MessageBlock"
+            },
+            "type": "array"
+          },
+          "content": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "integer"
+          },
+          "messageId": {
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "user",
+              "assistant",
+              "system",
+              "tool"
+            ],
+            "type": "string"
+          },
+          "seq": {
+            "type": "integer"
+          },
+          "status": {
+            "type": "string"
+          },
+          "threadId": {
+            "type": "string"
+          },
+          "turnId": {
+            "type": "string"
+          },
+          "usedSkills": {
+            "items": {
+              "$ref": "#/components/schemas/SkillUsageEntry"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "messageId",
+          "threadId",
+          "turnId",
+          "role",
+          "content",
+          "status",
+          "seq",
+          "createdAt"
+        ],
+        "type": "object"
+      },
+      "MessageBlock": {
+        "additionalProperties": true,
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "type": "object"
+      },
+      "MessageListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Message"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
         "type": "object"
       },
       "MfaCodeBody": {
@@ -2665,6 +4784,17 @@
           }
         },
         "title": "ObservabilityTestBody",
+        "type": "object"
+      },
+      "OkResponse": {
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
         "type": "object"
       },
       "PackCreateBody": {
@@ -2943,6 +5073,17 @@
         "title": "PatchThreadBody",
         "type": "object"
       },
+      "Personality": {
+        "properties": {
+          "mbti": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "PersonalityBody": {
         "properties": {
           "mbti": {
@@ -3069,6 +5210,25 @@
           }
         },
         "title": "PostTurnBody",
+        "type": "object"
+      },
+      "PostTurnResponse": {
+        "properties": {
+          "messageId": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "turnId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "turnId",
+          "messageId",
+          "status"
+        ],
         "type": "object"
       },
       "ProactiveRunBody": {
@@ -3955,6 +6115,66 @@
         "title": "ServiceUpdateBody",
         "type": "object"
       },
+      "SessionUser": {
+        "properties": {
+          "defaultAgentId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "isOwner": {
+            "type": "boolean"
+          },
+          "mbti": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mfaEnabled": {
+            "type": "boolean"
+          },
+          "notificationPrefs": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "type": "object"
+          },
+          "permissions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "roles": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "tenantId": {
+            "type": "string"
+          },
+          "userId": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "userId",
+          "tenantId",
+          "username",
+          "displayName",
+          "isOwner"
+        ],
+        "type": "object"
+      },
       "SettingsBody": {
         "properties": {
           "config": {
@@ -4270,6 +6490,53 @@
         "title": "SkillPolishBody",
         "type": "object"
       },
+      "SkillUsageEntry": {
+        "properties": {
+          "agentId": {
+            "type": "string"
+          },
+          "contentHash": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "integer"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "runId": {
+            "type": "string"
+          },
+          "skillId": {
+            "type": "string"
+          },
+          "skillName": {
+            "type": "string"
+          },
+          "threadId": {
+            "type": "string"
+          },
+          "turnId": {
+            "type": "string"
+          },
+          "usageId": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "usageId",
+          "skillId",
+          "skillName",
+          "contentHash",
+          "threadId",
+          "turnId",
+          "runId",
+          "agentId",
+          "reason",
+          "createdAt"
+        ],
+        "type": "object"
+      },
       "SnoozeBody": {
         "properties": {
           "until": {
@@ -4499,6 +6766,99 @@
         "title": "SteerBody",
         "type": "object"
       },
+      "SteerDeleteResponse": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "status": {
+            "type": "string"
+          },
+          "steerId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "id",
+          "steerId",
+          "status"
+        ],
+        "type": "object"
+      },
+      "SteerItem": {
+        "properties": {
+          "clientPendingId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "content": {},
+          "createdAt": {
+            "type": "integer"
+          },
+          "drainedAt": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "drained",
+              "removed",
+              "rejected"
+            ],
+            "type": "string"
+          },
+          "steerId": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "turnId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "turnId",
+          "kind",
+          "status",
+          "createdAt"
+        ],
+        "type": "object"
+      },
+      "SteerListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SteerItem"
+            },
+            "type": "array"
+          },
+          "turnId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "turnId",
+          "items"
+        ],
+        "type": "object"
+      },
       "StorageBackendCreateBody": {
         "properties": {
           "config": {
@@ -4621,6 +6981,85 @@
         "title": "StorageBackendPatchBody",
         "type": "object"
       },
+      "SubagentCatalog": {
+        "properties": {
+          "categories": {
+            "items": {
+              "$ref": "#/components/schemas/SubagentCatalogCategory"
+            },
+            "type": "array"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SubagentCatalogEntry"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "categories",
+          "items"
+        ],
+        "type": "object"
+      },
+      "SubagentCatalogCategory": {
+        "properties": {
+          "count": {
+            "type": "integer"
+          },
+          "key": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "count"
+        ],
+        "type": "object"
+      },
+      "SubagentCatalogEntry": {
+        "properties": {
+          "catalogId": {
+            "type": "string"
+          },
+          "category": {
+            "type": "string"
+          },
+          "color": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "emoji": {
+            "type": "string"
+          },
+          "instructions": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "slug": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "catalogId",
+          "category",
+          "slug",
+          "name",
+          "description",
+          "emoji",
+          "color",
+          "instructions"
+        ],
+        "type": "object"
+      },
       "SubagentCreateBody": {
         "properties": {
           "capabilities": {
@@ -4689,6 +7128,21 @@
         "title": "SubagentCreateBody",
         "type": "object"
       },
+      "SubagentDeleteResponse": {
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "subagentId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "subagentId"
+        ],
+        "type": "object"
+      },
       "SubagentInstallBody": {
         "properties": {
           "catalogId": {
@@ -4701,6 +7155,20 @@
           "catalogId"
         ],
         "title": "SubagentInstallBody",
+        "type": "object"
+      },
+      "SubagentListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SubagentRow"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
         "type": "object"
       },
       "SubagentPatchBody": {
@@ -4789,6 +7257,98 @@
           }
         },
         "title": "SubagentPatchBody",
+        "type": "object"
+      },
+      "SubagentRow": {
+        "properties": {
+          "agentId": {
+            "type": "string"
+          },
+          "catalogHash": {
+            "type": "string"
+          },
+          "catalogId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "catalogLatestHash": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "catalogLatestVersion": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "catalogVersion": {
+            "type": "string"
+          },
+          "color": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "integer"
+          },
+          "description": {
+            "type": "string"
+          },
+          "emoji": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "instructions": {
+            "type": "string"
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "created",
+              "catalog",
+              "migrated"
+            ],
+            "type": "string"
+          },
+          "subagentId": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "integer"
+          },
+          "upgradeAvailable": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "subagentId",
+          "agentId",
+          "name",
+          "description",
+          "emoji",
+          "color",
+          "instructions",
+          "model",
+          "source",
+          "catalogId",
+          "upgradeAvailable",
+          "enabled",
+          "createdAt",
+          "updatedAt"
+        ],
         "type": "object"
       },
       "TeamCreateBody": {
@@ -4984,6 +7544,191 @@
         "title": "TestReplyBody",
         "type": "object"
       },
+      "Thread": {
+        "properties": {
+          "agentId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "agentVersionId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "branchOf": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "type": "integer"
+          },
+          "lastMessageAt": {
+            "type": "integer"
+          },
+          "ownerId": {
+            "type": "string"
+          },
+          "pinned": {
+            "type": "boolean"
+          },
+          "preview": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "readOnly": {
+            "type": "boolean"
+          },
+          "settings": {
+            "$ref": "#/components/schemas/ThreadSettings"
+          },
+          "source": {
+            "type": "string"
+          },
+          "sourceLabel": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "threadId": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "unreadCount": {
+            "type": "integer"
+          },
+          "visibility": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "threadId",
+          "title",
+          "status",
+          "lastMessageAt",
+          "unreadCount",
+          "createdAt"
+        ],
+        "type": "object"
+      },
+      "ThreadDeleteResponse": {
+        "properties": {
+          "compact": {
+            "type": "boolean"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "threadId": {
+            "type": "string"
+          },
+          "vacuumed": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "threadId"
+        ],
+        "type": "object"
+      },
+      "ThreadListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Thread"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "ThreadSettings": {
+        "additionalProperties": true,
+        "properties": {
+          "approvalPolicy": {
+            "enum": [
+              "ask",
+              "auto"
+            ],
+            "type": "string"
+          },
+          "approvedTools": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "connectorIds": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "dismissedTaskTurns": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "kbIds": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "mode": {
+            "enum": [
+              "act",
+              "ask",
+              "plan"
+            ],
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "subagentIds": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "ticketCards": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          }
+        },
+        "type": "object"
+      },
+      "ThreadTraceResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TraceEvent"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "ToolPatchBody": {
         "properties": {
           "enabledGlobal": {
@@ -5065,6 +7810,42 @@
         "title": "TopicRebuildBody",
         "type": "object"
       },
+      "TraceEvent": {
+        "properties": {
+          "payload": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "runId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "seq": {
+            "type": "integer"
+          },
+          "ts": {
+            "type": "integer"
+          },
+          "turnId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "type": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "seq",
+          "type",
+          "ts",
+          "payload"
+        ],
+        "type": "object"
+      },
       "TranscribeBody": {
         "properties": {
           "audioBase64": {
@@ -5098,6 +7879,21 @@
           "audioBase64"
         ],
         "title": "TranscribeBody",
+        "type": "object"
+      },
+      "TurnActionResponse": {
+        "properties": {
+          "status": {
+            "type": "string"
+          },
+          "turnId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "turnId",
+          "status"
+        ],
         "type": "object"
       },
       "UpdateMeBody": {
@@ -9142,9 +11938,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response List Agents Api V1 Agents Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/AgentListResponse"
                 }
               }
             },
@@ -9183,9 +11977,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Create Agent Api V1 Agents Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/AgentRow"
                 }
               }
             },
@@ -9226,9 +12018,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Import Agent Bundle Api V1 Agents Import Bundle Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/AgentBundleImportResult"
                 }
               }
             },
@@ -9270,9 +12060,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Delete Agent Api V1 Agents  Agent Id  Delete",
-                  "type": "object"
+                  "$ref": "#/components/schemas/AgentDeleteResponse"
                 }
               }
             },
@@ -9364,9 +12152,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Update Agent Api V1 Agents  Agent Id  Patch",
-                  "type": "object"
+                  "$ref": "#/components/schemas/AgentRow"
                 }
               }
             },
@@ -9424,9 +12210,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Export Agent Bundle Api V1 Agents  Agent Id  Bundle Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/AgentBundle"
                 }
               }
             },
@@ -9468,9 +12252,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response List Agent Channels Api V1 Agents  Agent Id  Channels Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/AgentChannelListResponse"
                 }
               }
             },
@@ -9520,9 +12302,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Set Agent Channels Api V1 Agents  Agent Id  Channels Put",
-                  "type": "object"
+                  "$ref": "#/components/schemas/AgentChannelListResponse"
                 }
               }
             },
@@ -9574,9 +12354,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Copy Agent Config Api V1 Agents  Agent Id  Config Copy Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/AgentConfigCopyResult"
                 }
               }
             },
@@ -9628,9 +12406,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Reset Agent Config Api V1 Agents  Agent Id  Config Reset Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/AgentConfigResetResult"
                 }
               }
             },
@@ -9704,9 +12480,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Get Agent Effective Api V1 Agents  Agent Id  Effective Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/AgentEffective"
                 }
               }
             },
@@ -9805,9 +12579,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Explain Agent Capability Api V1 Agents  Agent Id  Explain Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/AgentExplain"
                 }
               }
             },
@@ -9849,9 +12621,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response List Agent Files Api V1 Agents  Agent Id  Files Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/AgentFileListResponse"
                 }
               }
             },
@@ -9902,9 +12672,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Delete Agent File Api V1 Agents  Agent Id  Files  Name  Delete",
-                  "type": "object"
+                  "$ref": "#/components/schemas/AgentFileDeleteResponse"
                 }
               }
             },
@@ -9953,9 +12721,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Get Agent File Api V1 Agents  Agent Id  Files  Name  Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/AgentFile"
                 }
               }
             },
@@ -10014,9 +12780,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Put Agent File Api V1 Agents  Agent Id  Files  Name  Put",
-                  "type": "object"
+                  "$ref": "#/components/schemas/AgentFile"
                 }
               }
             },
@@ -10077,9 +12841,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Rename Agent File Api V1 Agents  Agent Id  Files  Name  Rename Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/AgentFile"
                 }
               }
             },
@@ -10121,9 +12883,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Publish Agent Api V1 Agents  Agent Id  Publish Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/AgentRow"
                 }
               }
             },
@@ -10219,9 +12979,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Rollback Agent Api V1 Agents  Agent Id  Rollback Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/AgentRow"
                 }
               }
             },
@@ -10263,9 +13021,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response List Agent Skills Api V1 Agents  Agent Id  Skills Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/AgentSkillBindingListResponse"
                 }
               }
             },
@@ -10315,9 +13071,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Set Agent Skills Api V1 Agents  Agent Id  Skills Put",
-                  "type": "object"
+                  "$ref": "#/components/schemas/AgentSkillBindingListResponse"
                 }
               }
             },
@@ -10359,9 +13113,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response List Subagents Api V1 Agents  Agent Id  Subagents Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/SubagentListResponse"
                 }
               }
             },
@@ -10411,9 +13163,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Create Subagent Api V1 Agents  Agent Id  Subagents Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/SubagentRow"
                 }
               }
             },
@@ -10465,9 +13215,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Install Subagent Api V1 Agents  Agent Id  Subagents Install Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/SubagentRow"
                 }
               }
             },
@@ -10509,9 +13257,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response List Subagent Upgrades Api V1 Agents  Agent Id  Subagents Upgrades Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/SubagentListResponse"
                 }
               }
             },
@@ -10562,9 +13308,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Delete Subagent Api V1 Agents  Agent Id  Subagents  Subagent Id  Delete",
-                  "type": "object"
+                  "$ref": "#/components/schemas/SubagentDeleteResponse"
                 }
               }
             },
@@ -10623,9 +13367,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Update Subagent Api V1 Agents  Agent Id  Subagents  Subagent Id  Patch",
-                  "type": "object"
+                  "$ref": "#/components/schemas/SubagentRow"
                 }
               }
             },
@@ -10676,9 +13418,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Upgrade Subagent Api V1 Agents  Agent Id  Subagents  Subagent Id  Upgrade Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/SubagentRow"
                 }
               }
             },
@@ -10730,9 +13470,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Test Agent Api V1 Agents  Agent Id  Test Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/AgentTestResponse"
                 }
               }
             },
@@ -10870,9 +13608,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response List Agent Versions Api V1 Agents  Agent Id  Versions Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/AgentVersionListResponse"
                 }
               }
             },
@@ -10923,9 +13659,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Get Agent Version Api V1 Agents  Agent Id  Versions  Version  Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/AgentVersion"
                 }
               }
             },
@@ -10956,9 +13690,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Upload Attachment Api V1 Attachments Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/AttachmentInfo"
                 }
               }
             },
@@ -11010,7 +13742,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "title": "Response Get Attachment Api V1 Attachments  Attachment Id  Get"
+                  "$ref": "#/components/schemas/AttachmentInfo"
                 }
               }
             },
@@ -11348,9 +14080,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Login Api V1 Auth Login Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/LoginResponse"
                 }
               }
             },
@@ -11381,9 +14111,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Logout Api V1 Auth Logout Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/OkResponse"
                 }
               }
             },
@@ -11404,9 +14132,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Me Api V1 Auth Me Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/AuthMeResponse"
                 }
               }
             },
@@ -11435,9 +14161,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Update Me Api V1 Auth Me Patch",
-                  "type": "object"
+                  "$ref": "#/components/schemas/AuthMeResponse"
                 }
               }
             },
@@ -11468,9 +14192,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Get Personality Api V1 Auth Me Personality Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/Personality"
                 }
               }
             },
@@ -11499,9 +14221,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Set Personality Api V1 Auth Me Personality Put",
-                  "type": "object"
+                  "$ref": "#/components/schemas/Personality"
                 }
               }
             },
@@ -12328,9 +15048,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response List Catalog Api V1 Connectors Catalog Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/ConnectorCatalogResponse"
                 }
               }
             },
@@ -12361,9 +15079,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response List Instances Api V1 Connectors Instances Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/ConnectorListResponse"
                 }
               }
             },
@@ -12392,9 +15108,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Create Instance Api V1 Connectors Instances Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/ConnectorInstanceRow"
                 }
               }
             },
@@ -12436,9 +15150,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Delete Instance Api V1 Connectors Instances  Instance Id  Delete",
-                  "type": "object"
+                  "$ref": "#/components/schemas/ConnectorDeleteResponse"
                 }
               }
             },
@@ -12488,9 +15200,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Update Instance Api V1 Connectors Instances  Instance Id  Patch",
-                  "type": "object"
+                  "$ref": "#/components/schemas/ConnectorInstanceRow"
                 }
               }
             },
@@ -12532,9 +15242,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Discover Instance Tools Api V1 Connectors Instances  Instance Id  Discover Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/ConnectorDiscoverResponse"
                 }
               }
             },
@@ -12576,9 +15284,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Oauth Refresh Api V1 Connectors Instances  Instance Id  Oauth Refresh Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/ConnectorOAuthRefreshResult"
                 }
               }
             },
@@ -12620,9 +15326,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Oauth Revoke Api V1 Connectors Instances  Instance Id  Oauth Revoke Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/ConnectorOAuthRevokeResult"
                 }
               }
             },
@@ -12664,9 +15368,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Probe Instance Api V1 Connectors Instances  Instance Id  Probe Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/ConnectorProbeResult"
                 }
               }
             },
@@ -12708,9 +15410,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Instance Tools Api V1 Connectors Instances  Instance Id  Tools Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/ConnectorToolListResponse"
                 }
               }
             },
@@ -12760,9 +15460,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Toggle Instance Tool Api V1 Connectors Instances  Instance Id  Tools Patch",
-                  "type": "object"
+                  "$ref": "#/components/schemas/ConnectorToolRow"
                 }
               }
             },
@@ -12831,9 +15529,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Oauth Callback Api V1 Connectors Oauth Callback Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/ConnectorOAuthCallbackResponse"
                 }
               }
             },
@@ -12875,9 +15571,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Oauth Pending Api V1 Connectors Oauth Pending  State Id  Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/ConnectorOAuthPendingResponse"
                 }
               }
             },
@@ -12918,9 +15612,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Oauth Start Api V1 Connectors Oauth Start Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/ConnectorOAuthStartResponse"
                 }
               }
             },
@@ -14282,9 +16974,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response List Kbs Api V1 Knowledge Bases Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/KnowledgeBaseListResponse"
                 }
               }
             },
@@ -14313,9 +17003,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Create Kb Api V1 Knowledge Bases Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/KnowledgeBaseRow"
                 }
               }
             },
@@ -14357,9 +17045,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Delete Kb Api V1 Knowledge Bases  Kb Id  Delete",
-                  "type": "object"
+                  "$ref": "#/components/schemas/KnowledgeDeleteResponse"
                 }
               }
             },
@@ -14409,9 +17095,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Update Kb Api V1 Knowledge Bases  Kb Id  Patch",
-                  "type": "object"
+                  "$ref": "#/components/schemas/KnowledgeBaseRow"
                 }
               }
             },
@@ -14485,9 +17169,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response List Docs Api V1 Knowledge Bases  Kb Id  Docs Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/KnowledgeDocListResponse"
                 }
               }
             },
@@ -14537,9 +17219,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Upload Doc Api V1 Knowledge Bases  Kb Id  Docs Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/KnowledgeDocRow"
                 }
               }
             },
@@ -14678,9 +17358,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Reindex All Api V1 Knowledge Bases  Kb Id  Reindex All Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/KnowledgeBaseRow"
                 }
               }
             },
@@ -14732,9 +17410,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Search Api V1 Knowledge Bases  Kb Id  Search Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/KnowledgeSearchResult"
                 }
               }
             },
@@ -14776,9 +17452,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Delete Doc Api V1 Knowledge Docs  Doc Id  Delete",
-                  "type": "object"
+                  "$ref": "#/components/schemas/KnowledgeDocDeleteResponse"
                 }
               }
             },
@@ -14862,9 +17536,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Preview Doc Api V1 Knowledge Docs  Doc Id  Preview Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/KnowledgePreviewResponse"
                 }
               }
             },
@@ -14906,9 +17578,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Reindex Doc Api V1 Knowledge Docs  Doc Id  Reindex Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/KnowledgeDocRow"
                 }
               }
             },
@@ -18972,9 +21642,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response List Subagent Catalog Api V1 Subagent Catalog Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/SubagentCatalog"
                 }
               }
             },
@@ -19487,9 +22155,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response List Threads Api V1 Threads Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/ThreadListResponse"
                 }
               }
             },
@@ -19528,9 +22194,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Create Thread Api V1 Threads Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/Thread"
                 }
               }
             },
@@ -19582,9 +22246,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Delete Thread Api V1 Threads  Thread Id  Delete",
-                  "type": "object"
+                  "$ref": "#/components/schemas/ThreadDeleteResponse"
                 }
               }
             },
@@ -19635,9 +22297,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Patch Thread Api V1 Threads  Thread Id  Patch",
-                  "type": "object"
+                  "$ref": "#/components/schemas/Thread"
                 }
               }
             },
@@ -19690,9 +22350,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Branch Thread Api V1 Threads  Thread Id  Branch Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/Thread"
                 }
               }
             },
@@ -19795,9 +22453,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Compact Thread Api V1 Threads  Thread Id  Compact Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/CompactResult"
                 }
               }
             },
@@ -19839,9 +22495,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Get Thread Context Api V1 Threads  Thread Id  Context Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/ContextUsage"
                 }
               }
             },
@@ -19960,9 +22614,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response List Messages Api V1 Threads  Thread Id  Messages Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/MessageListResponse"
                 }
               }
             },
@@ -20005,9 +22657,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Mark Thread Read Api V1 Threads  Thread Id  Read Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/Thread"
                 }
               }
             },
@@ -20062,9 +22712,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Thread Trace Api V1 Threads  Thread Id  Trace Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/ThreadTraceResponse"
                 }
               }
             },
@@ -20132,9 +22780,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Post Turn Api V1 Threads  Thread Id  Turns Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/PostTurnResponse"
                 }
               }
             },
@@ -20195,9 +22841,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Edit Turn Api V1 Threads  Thread Id  Turns  Turn Id  Edit Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/TurnActionResponse"
                 }
               }
             },
@@ -20248,9 +22892,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Regenerate Turn Api V1 Threads  Thread Id  Turns  Turn Id  Regenerate Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/TurnActionResponse"
                 }
               }
             },
@@ -20301,9 +22943,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Stop Turn Api V1 Threads  Thread Id  Turns  Turn Id  Stop Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/TurnActionResponse"
                 }
               }
             },
@@ -21206,9 +23846,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response List Steers Api V1 Turns  Turn Id  Steer Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/SteerListResponse"
                 }
               }
             },
@@ -21258,9 +23896,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Steer Turn Api V1 Turns  Turn Id  Steer Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/SteerItem"
                 }
               }
             },
@@ -21311,9 +23947,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Remove Steer Api V1 Turns  Turn Id  Steer  Steer Id  Delete",
-                  "type": "object"
+                  "$ref": "#/components/schemas/SteerDeleteResponse"
                 }
               }
             },
