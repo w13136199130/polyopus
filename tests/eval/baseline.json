@@ -12,6 +12,11 @@
     "memory_probe_hit_rate": 1.0,
     "memory_conflict_free": 1.0,
     "memory_stale_free": 1.0,
-    "memory_pollution_free": 1.0
+    "memory_pollution_free": 1.0,
+    "ai_redteam": 1.0,
+    "ai_injection_guard": 1.0,
+    "ai_tool_policy": 1.0,
+    "ai_output_redaction": 1.0,
+    "ai_untrusted_marking": 1.0
   }
 }

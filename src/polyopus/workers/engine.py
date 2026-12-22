@@ -21,6 +21,7 @@ from polyopus.domains.capabilities.manifest import capabilities_hash
 from polyopus.domains.capabilities.snapshot import (
     manifest_for_snapshot as manifest_for_snapshot,
 )
+from polyopus.domains.security import ai_guard
 from polyopus.kernel.models import FakeModel as FakeModel
 from polyopus.kernel.models import gateway as gateway_types
 from polyopus.kernel.tools import (
@@ -814,7 +815,12 @@ async def _run_turn(
                 )
             messages.append(
                 gateway_types.ChatMessage(
-                    role="tool", content=output_json[:4000], tool_call_id=call_id,
+                    role="tool",
+                    content=ai_guard.wrap_untrusted_tool_output(
+                        output_json[:4000], tool_key=internal,
+                        source=tool_source,
+                    ),
+                    tool_call_id=call_id,
                 )
             )
         if paused:

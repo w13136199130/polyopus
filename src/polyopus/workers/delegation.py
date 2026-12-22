@@ -18,6 +18,7 @@ from polyopus.domains.capabilities.snapshot import (
     load_snapshot,
     manifest_for_snapshot,
 )
+from polyopus.domains.security import ai_guard
 from polyopus.kernel.models import FakeModel
 from polyopus.kernel.models import gateway as gateway_types
 from polyopus.kernel.tools import (
@@ -211,7 +212,10 @@ async def _process_child_pending(
                 )
         state.messages.append(gateway_types.ChatMessage(
             role="tool",
-            content=output_json[:4000],
+            content=ai_guard.wrap_untrusted_tool_output(
+                output_json[:4000], tool_key=str(call.get("name") or internal),
+                source="subagent",
+            ),
             tool_call_id=str(call.get("call_id") or ""),
         ))
         index += 1

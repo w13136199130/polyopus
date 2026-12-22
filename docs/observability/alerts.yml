@@ -70,6 +70,12 @@ groups:
         labels: {severity: warn, slo: budget_compliance}
         annotations:
           summary: "Usage cost is accumulating; check quotas and daily budget"
+      - alert: PolyBudgetCircuitOpen
+        expr: increase(poly_budget_breaker_trips_total[5m]) > 0
+        for: 0m
+        labels: {severity: warn, slo: budget_compliance}
+        annotations:
+          summary: "Cost budget circuit breaker opened; new work is blocked"
   - name: polyopus-sse
     rules:
       - alert: PolySseSlowConsumer

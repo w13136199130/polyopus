@@ -165,6 +165,13 @@ def set_limit(
         window=window, now=now,
     )
     conn.commit()
+    if metric == "cost":
+        from polyopus.domains.usage import budget_guard
+
+        budget_guard.reset_breaker(
+            conn, tenant_id=tenant_id, scope=scope, scope_id=scope_id,
+            subject_id=subject_id, reason="quota_limit_updated",
+        )
     return {
         "scope": scope, "scopeId": scope_id, "subjectId": subject_id,
         "metric": metric, "limit": limit_value, "window": window,
@@ -204,6 +211,14 @@ def set_limits(
             window=window, now=now,
         )
     conn.commit()
+    from polyopus.domains.usage import budget_guard
+
+    for scope, scope_id, subject_id, metric, _limit, _window in clean:
+        if metric == "cost":
+            budget_guard.reset_breaker(
+                conn, tenant_id=tenant_id, scope=scope, scope_id=scope_id,
+                subject_id=subject_id, reason="quota_limit_updated",
+            )
     return {"updated": len(clean), "skipped": 0}
 
 
@@ -225,6 +240,15 @@ def update_limit(
         (tenant_id, quota_id),
     ).fetchone()
     assert row is not None
+    if str(row["metric"]) == "cost":
+        from polyopus.domains.usage import budget_guard
+
+        budget_guard.reset_breaker(
+            conn, tenant_id=tenant_id, scope=str(row["scope"]),
+            scope_id=str(row["scope_id"]),
+            subject_id=str(row["subject_id"] or ""),
+            reason="quota_limit_updated",
+        )
     return {
         "quotaId": row["quota_id"], "scope": row["scope"],
         "scopeId": row["scope_id"], "subjectId": row["subject_id"],

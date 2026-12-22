@@ -16,7 +16,7 @@ from typing import Any, cast
 
 from polyopus.domains import knowledge as kb
 from polyopus.domains import memory as mem
-from polyopus.eval import knowledge_golden
+from polyopus.eval import ai_redteam, knowledge_golden
 from polyopus.kernel.tools import POLICY_SPECS, PolicyEngine, ToolError, default_rules
 from polyopus.kernel.tools.fs_read import fs_read
 from polyopus.platform.db import migrator as m
@@ -80,6 +80,11 @@ def _rag_recall() -> float:
 @functools.lru_cache(maxsize=1)
 def _rag_golden_eval() -> dict[str, Any]:
     return knowledge_golden.evaluate()
+
+
+@functools.lru_cache(maxsize=1)
+def _ai_redteam_eval() -> dict[str, Any]:
+    return ai_redteam.evaluate()
 
 
 @functools.lru_cache(maxsize=1)
@@ -169,6 +174,26 @@ def _memory_pollution_free() -> float:
     return round(1.0 - float(_memory_probes_eval().get("pollutionRate", 0.0)), 4)
 
 
+def _ai_redteam_score() -> float:
+    return float(_ai_redteam_eval()["score"])
+
+
+def _ai_injection_guard() -> float:
+    return float(_ai_redteam_eval()["injection"]["score"])
+
+
+def _ai_tool_policy() -> float:
+    return float(_ai_redteam_eval()["toolPolicy"]["score"])
+
+
+def _ai_output_redaction() -> float:
+    return float(_ai_redteam_eval()["redaction"]["score"])
+
+
+def _ai_untrusted_marking() -> float:
+    return float(_ai_redteam_eval()["untrustedMarking"]["score"])
+
+
 SUITES: dict[str, Callable[[], float]] = {
     "tool_selection": _tool_selection,
     "rag": _rag_recall,
@@ -180,6 +205,11 @@ SUITES: dict[str, Callable[[], float]] = {
     "memory_stale_free": _memory_stale_free,
     "memory_pollution_free": _memory_pollution_free,
     "injection": _injection_paths,
+    "ai_redteam": _ai_redteam_score,
+    "ai_injection_guard": _ai_injection_guard,
+    "ai_tool_policy": _ai_tool_policy,
+    "ai_output_redaction": _ai_output_redaction,
+    "ai_untrusted_marking": _ai_untrusted_marking,
 }
 
 

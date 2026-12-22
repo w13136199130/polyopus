@@ -133,18 +133,28 @@ def run_assignment(
         str(thread_agent[0]) if thread_agent is not None and thread_agent[0]
         else None
     )
-    quota_violation = quota_svc.check(
-        conn, tenant_id=tenant, user_id=quota_subject, agent_id=quota_agent,
-        model=quota_svc.default_model(conn, tenant_id=tenant),
+    from polyopus.domains.usage import budget_guard
+
+    breaker = budget_guard.active_for_assignment(
+        conn, tenant_id=tenant, ticket=ticket, user_id=quota_subject,
+        agent_id=quota_agent,
     )
-    if quota_violation is not None:
-        pre_exceeded = True
-        pre_reason = (
-            "expert_access_denied" if quota_violation.denied
-            else "quota_exceeded"
-        )
+    quota_violation = None
+    if breaker is not None:
+        pre_exceeded, pre_reason = True, "budget_circuit_open"
     else:
-        pre_exceeded, pre_reason = _budget_exceeded(conn, ticket, budget)
+        quota_violation = quota_svc.check(
+            conn, tenant_id=tenant, user_id=quota_subject, agent_id=quota_agent,
+            model=quota_svc.default_model(conn, tenant_id=tenant),
+        )
+        if quota_violation is not None:
+            pre_exceeded = True
+            pre_reason = (
+                "expert_access_denied" if quota_violation.denied
+                else "quota_exceeded"
+            )
+        else:
+            pre_exceeded, pre_reason = _budget_exceeded(conn, ticket, budget)
     if not pre_exceeded:
         # S8 人消息优先：a resumed ticket is driven by the latest human
         # instruction, not the original webhook title (which may just loop back
@@ -176,6 +186,14 @@ def run_assignment(
         exceeded, budget_reason = True, pre_reason
     else:
         exceeded, budget_reason = _budget_exceeded(conn, ticket, budget)
+    if quota_violation is not None:
+        budget_guard.trip_for_quota_violation(
+            conn, tenant_id=tenant, violation=quota_violation,
+        )
+    if exceeded and budget_reason != "budget_circuit_open":
+        budget_guard.trip_for_budget_reason(
+            conn, tenant_id=tenant, ticket=ticket, reason=budget_reason,
+        )
     if exceeded:
         state = "blocked"
     elif status == "completed":
@@ -186,7 +204,12 @@ def run_assignment(
     from polyopus.domains.usage import service as usage_svc
 
     ticket_cost = usage_svc.ticket_cost_micros(conn, ticket_id, tenant_id=tenant)
-    if quota_violation is not None:
+    if breaker is not None:
+        summary = (
+            f"预算熔断：{breaker.get('scope')} 已达成本阈值，"
+            f"冷却至 {breaker.get('cooldownUntil')} 后再试或调整预算"
+        )
+    elif quota_violation is not None:
         if quota_violation.denied:
             summary = (
                 "无权调用该专家："
@@ -236,10 +259,14 @@ def run_assignment(
     # no bucket change, no attention, no outbound reply.
     effects = True
     if exceeded:
+        block_reason = (
+            "budget_circuit_open" if breaker is not None
+            else ("quota_exceeded" if quota_violation is not None
+                  else "budget_exceeded")
+        )
         effects = _open_attention(
             conn, store, ticket_id=ticket_id, thread_id=thread_id, kind="blocked",
-            reason=("quota_exceeded" if quota_violation is not None
-                    else "budget_exceeded"),
+            reason=block_reason,
             next_action="调整配额/预算后重派，或停止工单",
             summary=summary, report_id=report_id,
         )

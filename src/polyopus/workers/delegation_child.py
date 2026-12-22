@@ -6,12 +6,14 @@ import json
 import sqlite3
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Literal, cast
 
 from polyopus.domains.attention import service as attention
 from polyopus.domains.capabilities.snapshot import (
     load_snapshot,
 )
 from polyopus.domains.capabilities.subagents import child_tools, parse_profile
+from polyopus.domains.security import ai_guard
 from polyopus.kernel.models import gateway as gateway_types
 from polyopus.kernel.tools import (
     GATEWAY_SPECS,
@@ -109,9 +111,18 @@ def _load_child_messages(raw: str) -> list[gateway_types.ChatMessage]:
             for call in row.get("tool_calls") or []
             if isinstance(call, dict)
         )
+        role = cast(
+            Literal["system", "user", "assistant", "tool"],
+            row.get("role") or "user",
+        )
+        content = str(row.get("content") or "")
+        if role == "tool" and not ai_guard.is_untrusted_wrapped(content):
+            content = ai_guard.wrap_untrusted_tool_output(
+                content, source="subagent",
+            )
         messages.append(gateway_types.ChatMessage(
-            role=row.get("role") or "user",
-            content=str(row.get("content") or ""),
+            role=role,
+            content=content,
             tool_calls=calls,
             tool_call_id=row.get("tool_call_id"),
             reasoning_content=row.get("reasoning_content"),
@@ -407,8 +418,9 @@ def _execute_child_tool(
         return output_json
     except (ToolError, AppError, OSError, RuntimeError) as exc:
         code = exc.code if isinstance(exc, (ToolError, AppError)) else "TOOL_FAILED"
+        message = ai_guard.redact_output_text(str(exc))
         output_json = json.dumps(
-            {"error": code, "message": str(exc)}, ensure_ascii=False
+            {"error": code, "message": message}, ensure_ascii=False
         )
         store.append(
             state.thread_id,
@@ -416,7 +428,7 @@ def _execute_child_tool(
             {
                 "tool_call_id": call_id,
                 "code": code,
-                "message": str(exc),
+                "message": message,
                 "retryable": False,
                 "source": "subagent",
             },

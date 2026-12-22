@@ -8,6 +8,7 @@ endpoint it protects.
 
 from __future__ import annotations
 
+import json
 import math
 import sqlite3
 import threading
@@ -168,6 +169,13 @@ ALERT_THRESHOLDS: dict[str, dict[str, Any]] = {
         "threshold": 1.0,
         "comparison": "budget_exceeded",
         "summary": "Usage cost is accumulating; check quotas and daily budget",
+    },
+    "PolyBudgetCircuitOpen": {
+        "slo": "budget_compliance",
+        "severity": "warn",
+        "threshold": 1.0,
+        "comparison": "circuit_open",
+        "summary": "A cost budget circuit breaker is open; new work is blocked",
     },
 }
 
@@ -361,6 +369,31 @@ def _backup_state(conn: sqlite3.Connection) -> dict[str, Any]:
     }
 
 
+def _active_budget_breakers(conn: sqlite3.Connection, now: int) -> int:
+    """Count open cost circuit breakers from append-only audit rows."""
+    rows = _rows(
+        conn,
+        "SELECT resource_id, action, detail_json FROM audit_log"
+        " WHERE resource_type = 'budget_breaker' AND action IN"
+        " ('security.budget_breaker.tripped',"
+        "  'security.budget_breaker.reset') ORDER BY id",
+    )
+    latest: dict[str, tuple[str, dict[str, Any]]] = {}
+    for row in rows:
+        try:
+            detail = json.loads(str(row["detail_json"] or "{}"))
+        except ValueError:
+            detail = {}
+        latest[str(row["resource_id"])] = (str(row["action"]), detail)
+    active = 0
+    for action, detail in latest.values():
+        if action != "security.budget_breaker.tripped":
+            continue
+        if int(detail.get("cooldownUntil") or 0) > now:
+            active += 1
+    return active
+
+
 def evaluate(
     conn: sqlite3.Connection, *, now: int | None = None,
 ) -> dict[str, Any]:
@@ -379,6 +412,7 @@ def evaluate(
     if turn_latency_p95 is None:
         turn_latency_p95 = _percentile(turns["durations"])
 
+    budget_breakers = _active_budget_breakers(conn, ts)
     slos: dict[str, dict[str, Any]] = {
         "turn_success": {
             "value": turns["success_ratio"],
@@ -435,10 +469,11 @@ def evaluate(
             "ok": tools["ratio"] >= SLO_TARGETS["tool_success"],
         },
         "budget_compliance": {
-            "value": 1.0,
-            "ratio": 1.0,
-            "samples": 0,
-            "ok": True,
+            "value": 0.0 if budget_breakers else 1.0,
+            "ratio": 0.0 if budget_breakers else 1.0,
+            "openBreakers": budget_breakers,
+            "samples": budget_breakers,
+            "ok": budget_breakers == 0,
         },
     }
 
@@ -487,6 +522,10 @@ def evaluate(
             f"failure_rate={tools['failureRate']:.4f}",
         ),
         "PolyQuotaBudgetBurn": (False, 0.0, "budget ok"),
+        "PolyBudgetCircuitOpen": (
+            budget_breakers > 0, float(budget_breakers),
+            f"open_breakers={budget_breakers}",
+        ),
     }
     alerts: list[dict[str, Any]] = []
     for name, (active, value, observed) in alert_values.items():

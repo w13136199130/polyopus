@@ -56,9 +56,13 @@ def sign(secret: str, body: bytes) -> str:
 
 
 def redact(text: str) -> str:
-    """Strip absolute paths from anything that leaves the instance
-    (V05-08 acceptance: 回复内容不含密钥/绝对路径)."""
-    return _ABSOLUTE_PATH_RE.sub("[path]", text)
+    """Strip absolute paths, secrets and PII from outbound content."""
+    from polyopus.domains.security import service as security_service
+    from polyopus.platform.security import pii
+
+    cleaned = _ABSOLUTE_PATH_RE.sub("[path]", text)
+    cleaned, _changed = security_service.redact_text(cleaned, "mask")
+    return pii.mask_pii(cleaned)
 
 
 def reply_event_id(ticket_id: str, report_id: str) -> str:

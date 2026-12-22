@@ -21,6 +21,7 @@ import yaml  # type: ignore[import-untyped]
 
 from polyopus.kernel.tools.policy import Decision
 from polyopus.platform.errors import AppError
+from polyopus.platform.security import pii
 
 TENANT = "default"
 SENSITIVE_INFO_MODES = ("mask", "remove", "block", "hash")
@@ -152,6 +153,7 @@ _SECRET_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("prefix", re.compile(r"\b(gh[pousr]_[A-Za-z0-9]{20,})\b")),
     ("prefix", re.compile(r"\b(xox[baprs]-[A-Za-z0-9-]{10,})\b")),
     ("prefix", re.compile(r"\b(AIza[0-9A-Za-z_-]{20,})\b")),
+    ("prefix", re.compile(r"(?i)\b(Bearer\s+[A-Za-z0-9._-]{8,})\b")),
     ("keyvalue", re.compile(
         r"(?i)\b((?:api[_-]?key|access[_-]?token|secret|password|token)\s*[:=]\s*)([^\s\"',;}]+)"
     )),
@@ -691,7 +693,9 @@ def redact_payload(value: Any, mode: str) -> tuple[Any, bool]:
         redacted, hit = redact_payload(list(value), mode)
         return tuple(redacted), hit
     if isinstance(value, str):
-        return redact_text(value, mode)
+        redacted, hit = redact_text(value, mode)
+        masked = pii.mask_pii(redacted)
+        return masked, hit or masked != redacted
     return value, False
 
 
@@ -716,4 +720,4 @@ def redact_arguments_json(
         return arguments_json
     mode = "mask" if cfg["mode"] == "block" else cfg["mode"]
     text, _changed = redact_text(arguments_json, mode)
-    return text
+    return pii.mask_pii(text)

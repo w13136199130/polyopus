@@ -269,6 +269,19 @@ def _execute_call(
                 "SENSITIVE_BLOCKED", "工具输出包含疑似 API Key，已阻断",
             )
         output_json = json.dumps(output, ensure_ascii=False)
+        from polyopus.domains.security import ai_guard
+
+        findings = ai_guard.detect_prompt_injection(output_json)
+        if findings["flagged"]:
+            from polyopus.domains.audit import service as audit
+
+            audit.record(
+                conn, tenant_id=tenant_id, action="security.tool_injection.detected",
+                result="warn", actor_id="system", resource_type="tool",
+                resource_id=internal,
+                detail={"categories": findings["categories"],
+                        "toolCallId": call_id, "source": source},
+            )
         offload_meta: dict[str, object] | None = None
         try:
             from polyopus.config import load_settings
@@ -317,7 +330,9 @@ def _execute_call(
             exc.normalized_code() if isinstance(exc, AppError)
             else exc.code if isinstance(exc, ToolError) else "TOOL_FAILED"
         )
-        message = str(exc)
+        from polyopus.domains.security import ai_guard
+
+        message = ai_guard.redact_output_text(str(exc))
         output_json = json.dumps({"error": code, "message": message})
         store.append(
             thread_id,

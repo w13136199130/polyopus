@@ -17,6 +17,7 @@ from polyopus.kernel.models.gateway import ModelMetricsHooks
 _LABEL_WHITELIST = {
     "result", "tool", "queue", "direction", "slo", "status", "model",
     "capability", "kind", "pid", "operation", "alert", "severity",
+    "scope", "reason",
 }
 _BUCKETS = (0.1, 0.5, 1.0, 2.0, 5.0, 10.0, 30.0, 60.0, 120.0, 300.0, 600.0, 1800.0, 3600.0)
 
@@ -40,6 +41,7 @@ _KNOWN_COUNTERS = (
     "poly_model_requests_total", "poly_model_retries_total",
     "poly_slo_alert_total", "poly_backup_operations_total",
     "poly_sse_streams_total", "poly_sse_slow_consumer_total",
+    "poly_budget_breaker_trips_total",
 )
 _KNOWN_HISTOGRAMS = (
     "poly_turn_duration_seconds",

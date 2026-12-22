@@ -62,3 +62,21 @@ def test_sensitive_fields_are_redacted() -> None:
     assert payload["api_key"] == "***"
     assert payload["nested"] == {"password": "***", "user": "alice"}
     assert "sk-secret" not in buf.getvalue()
+
+
+def test_sensitive_values_are_redacted() -> None:
+    buf = io.StringIO()
+    tlog.configure(level="INFO", stream=buf)
+    tlog.set_trace_id(None)
+    tlog.log(
+        tlog.get_logger("test"), logging.INFO,
+        "call failed token=abc123456 for alice@example.com",
+        detail="sk-1234567890abcdef",
+    )
+    raw = buf.getvalue()
+    assert "abc123456" not in raw
+    assert "alice@example.com" not in raw
+    assert "sk-1234567890abcdef" not in raw
+    payload = json.loads(raw.strip())
+    assert payload["event"].startswith("call failed")
+    assert payload["detail"] == "sk-***"

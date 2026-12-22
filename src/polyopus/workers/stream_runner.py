@@ -12,6 +12,7 @@ import sqlite3
 import time
 from typing import cast
 
+from polyopus.domains.security import ai_guard
 from polyopus.kernel.models import gateway as gateway_types
 from polyopus.platform.errors import AppError
 from polyopus.platform.events.store import EventStore
@@ -66,7 +67,11 @@ MODE_PROMPTS = {
 
 def _mode_prompt(system_prompt: str, mode: str) -> str:
     instruction = MODE_PROMPTS.get(mode)
-    return f"{system_prompt}\n\n{instruction}" if instruction else system_prompt
+    parts = [system_prompt]
+    if instruction:
+        parts.append(instruction)
+    parts.append(ai_guard.UNTRUSTED_POLICY)
+    return "\n\n".join(part for part in parts if part)
 
 
 async def _stream_round(
@@ -93,7 +98,9 @@ async def _stream_round(
     seen = 0
     last_heartbeat = time.monotonic()
     last_flush = time.monotonic()
+    last_reasoning_flush = last_flush
     pending_text: list[str] = []
+    pending_reasoning: list[str] = []
 
     def flush_text() -> None:
         if not pending_text:
@@ -107,6 +114,21 @@ async def _stream_round(
             tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
         )
         state.index += 1
+
+    def flush_reasoning() -> None:
+        # Thinking models can emit one tiny ReasoningDelta per token; appending
+        # every fragment as its own committed event saturated SQLite/SSE and
+        # made the UI paint in bursts. Coalesce like text deltas.
+        if not pending_reasoning:
+            return
+        text = "".join(pending_reasoning)
+        pending_reasoning.clear()
+        store.append(
+            thread_id,
+            "message.reasoning",
+            {"message_id": message_id, "text": text},
+            tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
+        )
 
     queue: asyncio.Queue[tuple[str, object]] = asyncio.Queue(maxsize=64)
 
@@ -158,6 +180,8 @@ async def _stream_round(
             if seen % 16 == 0:
                 heartbeat()
             if isinstance(delta, gateway_types.TextDelta):
+                if pending_reasoning:
+                    flush_reasoning()
                 if state.first_token_ms is None:
                     state.first_token_ms = int(
                         (time.monotonic() - state.started) * 1000,
@@ -170,13 +194,16 @@ async def _stream_round(
             elif isinstance(delta, gateway_types.ReasoningDelta):
                 # thinking models: stream it to the UI as a separate block, and
                 # keep it for the next model round (DeepSeek requires it back).
+                if pending_text:
+                    flush_text()
                 state.reasoning += delta.text
-                store.append(
-                    thread_id,
-                    "message.reasoning",
-                    {"message_id": message_id, "text": delta.text},
-                    tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
-                )
+                pending_reasoning.append(delta.text)
+                if (
+                    len(pending_reasoning) >= 4
+                    or time.monotonic() - last_reasoning_flush >= 0.08
+                ):
+                    flush_reasoning()
+                    last_reasoning_flush = time.monotonic()
             elif isinstance(delta, gateway_types.ToolCallDelta):
                 calls.append(delta)
             elif isinstance(delta, gateway_types.UsageDelta):
@@ -191,6 +218,7 @@ async def _stream_round(
             await pump_task
         except (asyncio.CancelledError, Exception):
             pass
+    flush_reasoning()
     if pending_text:
         # Short streams preserve at least two frames for incremental UI;
         # long streams coalesce every 4 deltas / 80ms.

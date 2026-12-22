@@ -113,6 +113,19 @@ def post_turn(
         raise AppError("VALIDATION_FAILED", details={"fields": {"content": "required"}})
     if mode not in ("act", "ask", "plan"):
         raise AppError("VALIDATION_FAILED", details={"fields": {"mode": "act|ask|plan"}})
+    from polyopus.domains.security import ai_guard
+
+    injection = ai_guard.detect_prompt_injection(content)
+    if injection["flagged"]:
+        from polyopus.domains.audit import service as audit
+
+        audit.record(
+            conn, tenant_id=tenant_id, action="security.prompt_injection.detected",
+            result="warn", actor_id=owner_id, resource_type="thread",
+            resource_id=thread_id,
+            detail={"categories": injection["categories"],
+                    "risk": injection["risk"]},
+        )
 
     now = int(time.time())
     if idempotency_key:
@@ -154,11 +167,20 @@ def post_turn(
     quota_subject_for_error: str | None = None
     try:
         with transaction(conn):
+            from polyopus.domains.usage import budget_guard
             from polyopus.domains.usage import quota as quota_svc
 
             quota_subject = quota_user_id
             if quota_subject is None and owner_id != "system":
                 quota_subject = owner_id
+            breaker = budget_guard.active_for_turn(
+                conn, tenant_id=tenant_id, user_id=quota_subject,
+                agent_id=agent_id,
+            )
+            if breaker is not None:
+                raise AppError(
+                    "QUOTA_EXCEEDED", details=budget_guard.error_details(breaker),
+                )
             violation = quota_svc.check(
                 conn, tenant_id=tenant_id, user_id=quota_subject,
                 agent_id=agent_id,
@@ -243,6 +265,12 @@ def post_turn(
             return str(row[0]), message_id
         raise AppError("CONFLICT") from None
     except AppError:
+        if quota_violation is not None:
+            from polyopus.domains.usage import budget_guard
+
+            budget_guard.trip_for_quota_violation(
+                conn, tenant_id=tenant_id, violation=quota_violation,
+            )
         if quota_violation is not None and quota_subject_for_error:
             from polyopus.domains.notifications import service as notifications
 

@@ -16,6 +16,7 @@ from pathlib import Path
 from polyopus.domains.agents import models as agents_registry
 from polyopus.domains.capabilities.manifest import capabilities_hash
 from polyopus.domains.capabilities.snapshot import manifest_for_snapshot
+from polyopus.domains.security import ai_guard
 from polyopus.kernel.models import FakeModel
 from polyopus.kernel.models import gateway as gateway_types
 from polyopus.kernel.tools import (
@@ -388,7 +389,11 @@ def resume_after_approval(
             ),
         ),
         gateway_types.ChatMessage(
-            role="tool", content=output_json[:4000], tool_call_id=call_id
+            role="tool",
+            content=ai_guard.wrap_untrusted_tool_output(
+                output_json[:4000], tool_key=internal,
+            ),
+            tool_call_id=call_id
         ),
     ]
     source: gateway_types.ModelGateway

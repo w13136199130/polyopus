@@ -197,6 +197,12 @@ def add_budget(
         detail={"additional_cost_micros": additional_cost_micros,
                 "additional_tokens": additional_tokens},
     )
+    from polyopus.domains.usage import budget_guard
+
+    budget_guard.reset_breaker(
+        conn, tenant_id=tenant, scope="ticket", scope_id=ticket_id,
+        actor_id=by, reason="budget_adjusted",
+    )
     return {
         "maxCostMicros": max_cost or None,
         "maxTotalTokens": max_tokens or None,
