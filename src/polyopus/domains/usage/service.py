@@ -8,6 +8,7 @@ token therefore equals price x tokens micros.
 
 from __future__ import annotations
 
+import secrets
 import sqlite3
 import time
 from dataclasses import dataclass
@@ -31,16 +32,20 @@ def upsert_price(
     input_per_mtok: float,
     output_per_mtok: float,
     cached_per_mtok: float = 0.0,
+    effective_from: int | None = None,
 ) -> int:
     """Insert the next price version for a model; history is never mutated."""
     if currency not in ("CNY", "USD"):
         raise ValueError("currency must be CNY or USD")
+    if input_per_mtok < 0 or output_per_mtok < 0 or cached_per_mtok < 0:
+        raise ValueError("prices must be non-negative")
     row = conn.execute(
         "SELECT COALESCE(MAX(version), 0) FROM model_prices WHERE model = ?",
         (model,),
     ).fetchone()
     version = int(row[0]) + 1
     now = int(time.time())
+    effective = int(effective_from) if effective_from is not None else now
     conn.execute(
         """
         INSERT INTO model_prices
@@ -49,7 +54,7 @@ def upsert_price(
         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (model, currency, input_per_mtok, output_per_mtok, cached_per_mtok,
-         version, now, now),
+         version, effective, now),
     )
     conn.commit()
     return version
@@ -66,8 +71,10 @@ def price_for(conn: sqlite3.Connection, model: str) -> sqlite3.Row | None:
 def price_usage(
     conn: sqlite3.Connection, *, model: str, input_tokens: int,
     output_tokens: int, cached_tokens: int = 0,
+    cached_write_tokens: int = 0,
 ) -> Cost:
     """price x tokens = micros (per_mtok is per 1e6 tokens; 1 micro = 1e-6 CNY)."""
+    _ = cached_write_tokens
     row = price_for(conn, model)
     if row is None:
         return Cost(0, "CNY", UNPRICED)
@@ -77,6 +84,78 @@ def price_usage(
         + round(row["cached_per_mtok"] * cached_tokens)
     )
     return Cost(micros, str(row["currency"]), f"v{row['version']}")
+
+
+def list_prices(
+    conn: sqlite3.Connection, *,
+    currency: str | None = None, model: str | None = None,
+) -> list[sqlite3.Row]:
+    """Return the current (latest version) price row per model."""
+    clauses = []
+    params: list[object] = []
+    if currency:
+        clauses.append("mp.currency = ?")
+        params.append(currency)
+    if model:
+        clauses.append("mp.model = ?")
+        params.append(model)
+    where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    return conn.execute(
+        "SELECT mp.* FROM model_prices mp"
+        " JOIN (SELECT model, MAX(version) AS version FROM model_prices"
+        "       GROUP BY model) latest"
+        " ON latest.model = mp.model AND latest.version = mp.version"
+        f" {where} ORDER BY mp.model",
+        tuple(params),
+    ).fetchall()
+
+
+def record_usage(
+    conn: sqlite3.Connection,
+    *,
+    tenant_id: str = TENANT,
+    model: str,
+    provider: str = "",
+    source: str = "chat",
+    input_tokens: int = 0,
+    output_tokens: int = 0,
+    cached_tokens: int = 0,
+    cached_write_tokens: int = 0,
+    user_id: str | None = None,
+    agent_id: str | None = None,
+    ticket_id: str | None = None,
+    turn_id: str | None = None,
+    latency_ms: int | None = None,
+    commit: bool = True,
+) -> Cost:
+    """Record one billable call from any entry point (chat/embedding/decision)."""
+    cost = price_usage(
+        conn, model=model, input_tokens=input_tokens,
+        output_tokens=output_tokens, cached_tokens=cached_tokens,
+        cached_write_tokens=cached_write_tokens,
+    )
+    entry_id = "us_" + secrets.token_hex(8)
+    conn.execute(
+        """
+        INSERT INTO usage_ledger
+          (tenant_id, entry_id, user_id, agent_id, ticket_id, turn_id,
+           model, provider, source, input_tokens, output_tokens,
+           cache_read, cache_write, latency_ms, cost_micros, currency,
+           price_version, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            tenant_id, entry_id, user_id, agent_id, ticket_id, turn_id,
+            model, provider or None, source, max(0, int(input_tokens)),
+            max(0, int(output_tokens)), max(0, int(cached_tokens)),
+            max(0, int(cached_write_tokens)), latency_ms,
+            cost.cost_micros, cost.currency, cost.price_version,
+            int(time.time()),
+        ),
+    )
+    if commit:
+        conn.commit()
+    return cost
 
 
 # ---- cost rollups (V05-18) ----------------------------------------------------

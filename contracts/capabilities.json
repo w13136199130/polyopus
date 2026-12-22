@@ -621,10 +621,9 @@
       "id": "api-model-prices",
       "title": "模型价格管理",
       "kind": "api",
-      "status": "planned",
+      "status": "implemented",
       "milestone": "v1.1",
       "owner": "be",
-      "reason": "model price management endpoint not implemented",
       "api": [
         {
           "method": "GET",

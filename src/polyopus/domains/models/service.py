@@ -168,9 +168,29 @@ def _models(conn: sqlite3.Connection, provider_id: str) -> list[dict[str, Any]]:
     return [_model_view(row) for row in rows]
 
 
+def _fallback_chain(row: sqlite3.Row) -> list[str]:
+    raw = row["fallback_chain_json"] if "fallback_chain_json" in row.keys() else ""
+    if not raw:
+        return []
+    try:
+        parsed = json.loads(str(raw))
+    except (TypeError, ValueError):
+        return []
+    if not isinstance(parsed, list):
+        return []
+    return [str(item).strip() for item in parsed if str(item).strip()]
+
+
 def _view(conn: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]:
+    from polyopus.kernel.models.health import health_snapshot
+
+    provider_id = str(row["provider_id"])
+    health = health_snapshot().get(provider_id) or {
+        "providerId": provider_id,
+        "state": "healthy",
+    }
     return {
-        "providerId": row["provider_id"],
+        "providerId": provider_id,
         "name": row["name"],
         "kind": row["kind"],
         "baseUrl": row["base_url"] or "",
@@ -179,7 +199,9 @@ def _view(conn: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]:
         "configured": bool(row["api_key_enc"]),
         "note": row["note"] or "",
         "defaultModel": row["default_model"] or None,
-        "models": _models(conn, str(row["provider_id"])),
+        "fallbackChain": _fallback_chain(row),
+        "models": _models(conn, provider_id),
+        "health": health,
         "updatedAt": row["updated_at"],
     }
 
@@ -238,6 +260,15 @@ def _clean_default_model(
     return target
 
 
+def _clean_fallback_chain(value: list[str] | None) -> list[str]:
+    clean: list[str] = []
+    for item in value or []:
+        token = str(item).strip()
+        if token and token not in clean:
+            clean.append(token[:200])
+    return clean
+
+
 def _replace_models(
     conn: sqlite3.Connection,
     provider_id: str,
@@ -288,6 +319,7 @@ def create_provider(
     note: str = "",
     default_model: str | None = None,
     disabled_models: list[str] | None = None,
+    fallback_chain: list[str] | None = None,
 ) -> dict[str, Any]:
     clean, url = _validate(name, base_url)
     clean_models = _clean_model_names(models)
@@ -295,15 +327,17 @@ def create_provider(
     provider_id = "pv_" + secrets.token_hex(8)
     now = _now()
     encrypted = secretbox.encrypt(api_key, secret_key, purpose="provider") if api_key else None
+    chain = _clean_fallback_chain(fallback_chain)
     try:
         conn.execute(
             "INSERT INTO providers (tenant_id, provider_id, name, kind, base_url,"
             " api_key_enc, status, enabled, note, default_model, models_json,"
-            " created_at, updated_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, 'unconfigured', 1, ?, ?, '{}', ?, ?)",
+            " fallback_chain_json, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, 'unconfigured', 1, ?, ?, '{}', ?, ?, ?)",
             (
                 tenant_id, provider_id, clean, KIND, url, encrypted,
-                note.strip(), default, now, now,
+                note.strip(), default, json.dumps(chain, ensure_ascii=False),
+                now, now,
             ),
         )
     except sqlite3.IntegrityError as exc:
@@ -332,6 +366,7 @@ def update_provider(
     default_model: str | None = None,
     update_default_model: bool = False,
     clear_api_key: bool = False,
+    fallback_chain: list[str] | None = None,
     secret_key: str,
 ) -> dict[str, Any]:
     row = _row(conn, provider_id, tenant_id)
@@ -371,6 +406,11 @@ def update_provider(
     if update_default_model or final_default != existing_default:
         updates.append("default_model = ?")
         params.append(final_default)
+    if fallback_chain is not None:
+        updates.append("fallback_chain_json = ?")
+        params.append(json.dumps(
+            _clean_fallback_chain(fallback_chain), ensure_ascii=False,
+        ))
     params.extend([tenant_id, provider_id])
     try:
         conn.execute(
@@ -411,6 +451,7 @@ def update_model(
     display_name: str | None = None,
     update_display_name: bool = False,
     caps: dict[str, object] | None = None,
+    updated_by: str | None = None,
 ) -> dict[str, Any]:
     _row(conn, provider_id, tenant_id)
     row = conn.execute(
@@ -449,6 +490,8 @@ def update_model(
         updates.append("caps_json = ?")
         params.append(json.dumps(merged, ensure_ascii=False))
     if updates:
+        updates.append("updated_by = ?")
+        params.append(updated_by or "admin")
         params.extend([provider_id, model_id])
         conn.execute(
             f"UPDATE models SET {', '.join(updates)} "
@@ -462,8 +505,9 @@ def update_model(
             (tenant_id,),
         )
         conn.execute(
-            "UPDATE models SET is_default = 1 WHERE provider_id = ? AND model_id = ?",
-            (provider_id, model_id),
+            "UPDATE models SET is_default = 1, updated_by = ?"
+            " WHERE provider_id = ? AND model_id = ?",
+            (updated_by or "admin", provider_id, model_id),
         )
     conn.execute(
         "UPDATE providers SET updated_at = ?, version = version + 1 WHERE provider_id = ?",
@@ -492,7 +536,8 @@ def set_models_enabled(
             details={"fields": {"enabled": "must be boolean"}},
         )
     conn.execute(
-        "UPDATE models SET enabled = ? WHERE provider_id = ?",
+        "UPDATE models SET enabled = ?, updated_by = COALESCE(updated_by, 'admin')"
+        " WHERE provider_id = ?",
         (1 if enabled else 0, provider_id),
     )
     conn.execute(
@@ -776,6 +821,29 @@ def fetch_models_config(
     return fetch_models_from_url(url, key)
 
 
+def sync_preset_models(
+    conn: sqlite3.Connection, *, tenant_id: str = TENANT,
+) -> dict[str, Any]:
+    """Startup preset merge (LV2-05), preserving user-modified rows."""
+    from polyopus.domains.models import presets
+
+    return presets.sync_preset_models(conn, tenant_id=tenant_id)
+
+
+def model_price_view(row: sqlite3.Row) -> dict[str, Any]:
+    """Wire shape shared by GET/PUT /admin/model-prices."""
+    return {
+        "id": f"mp_{int(row['id'])}",
+        "model": str(row["model"]),
+        "currency": str(row["currency"]),
+        "inputPerMtok": float(row["input_per_mtok"]),
+        "outputPerMtok": float(row["output_per_mtok"]),
+        "cachedPerMtok": float(row["cached_per_mtok"] or 0.0),
+        "version": int(row["version"]),
+        "effectiveFrom": int(row["effective_from"]),
+    }
+
+
 __all__ = [
     "create_provider",
     "fetch_models_config",
@@ -787,6 +855,8 @@ __all__ = [
     "probe_model",
     "probe_provider",
     "reveal_api_key",
+    "sync_preset_models",
+    "model_price_view",
     "set_models_enabled",
     "update_model",
     "update_provider",

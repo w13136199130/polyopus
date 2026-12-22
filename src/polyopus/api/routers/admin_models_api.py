@@ -35,6 +35,12 @@ class ProviderBody(BaseModel):
         default=None, max_length=200,
         validation_alias=AliasChoices("defaultModel", "default_model"),
     )
+    fallback_chain: list[str] = Field(
+        default_factory=list,
+        validation_alias=AliasChoices(
+            "fallbackChain", "fallback_chain", "fallbackProviderIds",
+        ),
+    )
 
 
 class ProviderPatchBody(BaseModel):
@@ -62,6 +68,12 @@ class ProviderPatchBody(BaseModel):
     clear_api_key: bool = Field(
         default=False,
         validation_alias=AliasChoices("clearApiKey", "clear_api_key"),
+    )
+    fallback_chain: list[str] | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "fallbackChain", "fallback_chain", "fallbackProviderIds",
+        ),
     )
 
 
@@ -139,6 +151,15 @@ def list_providers(
         note = "未配置任何 provider；当前使用 FakeModel 模拟输出（仅开发/测试）"
     else:
         note = "未配置可用 provider；调用模型会返回 MODEL_NOT_CONFIGURED"
+    from polyopus.kernel.models.health import health_snapshot
+
+    snapshot = health_snapshot()
+    for item in items:
+        provider_id = str(item.get("providerId") or "")
+        item["health"] = snapshot.get(provider_id) or {
+            "providerId": provider_id,
+            "state": "healthy",
+        }
     return {
         "env": {
             "configured": env_configured,
@@ -163,6 +184,7 @@ def create_provider(
         base_url=body.base_url, api_key=body.api_key, models=body.models,
         disabled_models=body.disabled_models,
         note=body.note, default_model=body.default_model,
+        fallback_chain=body.fallback_chain,
         secret_key=_secret(request),
     )
 
@@ -183,6 +205,7 @@ def update_provider(
         note=body.note, default_model=body.default_model,
         update_default_model="default_model" in body.model_fields_set,
         clear_api_key=body.clear_api_key,
+        fallback_chain=body.fallback_chain,
         secret_key=_secret(request),
     )
 
@@ -215,6 +238,7 @@ def update_model(
         display_name=body.display_name,
         update_display_name="display_name" in body.model_fields_set,
         caps=body.caps,
+        updated_by=user.user_id,
     )
 
 

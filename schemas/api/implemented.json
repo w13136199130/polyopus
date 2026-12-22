@@ -1,5 +1,5 @@
 {
-  "count": 352,
+  "count": 354,
   "ops": [
     {
       "method": "DELETE",
@@ -184,6 +184,10 @@
     {
       "method": "GET",
       "path": "/api/v1/admin/memory-metrics"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/admin/model-prices"
     },
     {
       "method": "GET",
@@ -1352,6 +1356,10 @@
     {
       "method": "PUT",
       "path": "/api/v1/admin/backup/auto"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/admin/model-prices"
     },
     {
       "method": "PUT",

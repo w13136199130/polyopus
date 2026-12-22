@@ -74,6 +74,7 @@ export interface MemoryPauseBody { paused: boolean; until?: string | null }
 export interface MemorySettingsBody { agentId?: string | null; captureMode?: "turn_end" | "idle" | "interval"; enabled?: boolean; extractorModel?: string; idleMinutes?: number; intervalMinutes?: number }
 export interface MfaCodeBody { code: string }
 export interface ModelPatchBody { caps?: Record<string, unknown> | null; displayName?: string | null; enabled?: boolean | null; isDefault?: boolean | null }
+export interface ModelPriceUpsertBody { cachedPerMtok?: number; currency?: "CNY" | "USD"; effectiveFrom?: number | null; inputPerMtok: number; model: string; outputPerMtok: number }
 export interface ModelsEnabledBody { enabled: boolean }
 export interface OAuthStartBody { instanceId?: string | null; kind: string; redirectUri?: string | null; scopes?: Array<string> | null }
 export interface ObservabilityBody { baseUrl?: string; clearSecret?: boolean; enabled?: boolean; publicKey?: string; secretKey?: string | null }
@@ -91,9 +92,9 @@ export interface PolicyBody { rules: Array<Record<string, unknown>> }
 export interface PostTurnBody { attachmentIds?: Array<string> | null; attachments?: Array<string>; clientMessageId?: string | null; content?: string; mode?: "act" | "ask" | "plan" }
 export interface ProactiveRunBody { agentId?: string | null }
 export interface ProactiveSettingsBody { agentId?: string | null; conversationTrigger?: boolean; cooldownHours?: number; dailyTime?: string; emotionTrigger?: boolean; enabled?: boolean; idleHours?: number; scheduleEnabled?: boolean }
-export interface ProviderBody { apiKey?: string; baseUrl: string; defaultModel?: string | null; disabledModels?: Array<string>; models?: Array<string>; name: string; note?: string }
+export interface ProviderBody { apiKey?: string; baseUrl: string; defaultModel?: string | null; disabledModels?: Array<string>; fallbackChain?: Array<string>; models?: Array<string>; name: string; note?: string }
 export interface ProviderFetchModelsBody { apiKey?: string | null; baseUrl?: string | null; providerId?: string | null }
-export interface ProviderPatchBody { apiKey?: string | null; baseUrl?: string | null; clearApiKey?: boolean; defaultModel?: string | null; disabledModels?: Array<string> | null; enabled?: boolean | null; models?: Array<string> | null; name?: string | null; note?: string | null; status?: string | null }
+export interface ProviderPatchBody { apiKey?: string | null; baseUrl?: string | null; clearApiKey?: boolean; defaultModel?: string | null; disabledModels?: Array<string> | null; enabled?: boolean | null; fallbackChain?: Array<string> | null; models?: Array<string> | null; name?: string | null; note?: string | null; status?: string | null }
 export interface ProviderProbeBody { apiKey?: string | null; baseUrl?: string | null; model?: string | null; providerId?: string | null }
 export interface QuotaCsvBody { csv: string }
 export interface ReauthBody { mfa_code?: string | null; password: string }
@@ -193,6 +194,7 @@ export const OPENAPI_ROUTES = {
   "GET /api/v1/admin/data-jobs": "list_data_jobs_api_v1_admin_data_jobs_get",
   "GET /api/v1/admin/data-jobs/{job_id}": "get_data_job_api_v1_admin_data_jobs__job_id__get",
   "GET /api/v1/admin/memory-metrics": "memory_metrics_api_v1_admin_memory_metrics_get",
+  "GET /api/v1/admin/model-prices": "list_model_prices_api_v1_admin_model_prices_get",
   "GET /api/v1/admin/model-services/{family}": "list_services_api_v1_admin_model_services__family__get",
   "GET /api/v1/admin/overview": "overview_api_v1_admin_overview_get",
   "GET /api/v1/admin/providers": "list_providers_api_v1_admin_providers_get",
@@ -485,6 +487,7 @@ export const OPENAPI_ROUTES = {
   "PUT /api/v1/admin/app/observability": "save_observability_api_v1_admin_app_observability_put",
   "PUT /api/v1/admin/app/passkeys": "save_passkeys_api_v1_admin_app_passkeys_put",
   "PUT /api/v1/admin/backup/auto": "update_auto_api_v1_admin_backup_auto_put",
+  "PUT /api/v1/admin/model-prices": "upsert_model_price_api_v1_admin_model_prices_put",
   "PUT /api/v1/admin/model-services/{family}/settings": "save_settings_api_v1_admin_model_services__family__settings_put",
   "PUT /api/v1/admin/security/policy": "publish_policy_api_v1_admin_security_policy_put",
   "PUT /api/v1/admin/security/settings": "save_security_settings_api_v1_admin_security_settings_put",
@@ -823,6 +826,13 @@ export interface OpenApiOperations {
   };
   "GET /api/v1/admin/memory-metrics": {
     operationId: "memory_metrics_api_v1_admin_memory_metrics_get";
+    responses: {
+    "200": Record<string, unknown>;
+    "422": HTTPValidationError;
+    };
+  };
+  "GET /api/v1/admin/model-prices": {
+    operationId: "list_model_prices_api_v1_admin_model_prices_get";
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
@@ -2951,6 +2961,14 @@ export interface OpenApiOperations {
   "PUT /api/v1/admin/backup/auto": {
     operationId: "update_auto_api_v1_admin_backup_auto_put";
   requestBody: BackupAutoBody;
+    responses: {
+    "200": Record<string, unknown>;
+    "422": HTTPValidationError;
+    };
+  };
+  "PUT /api/v1/admin/model-prices": {
+    operationId: "upsert_model_price_api_v1_admin_model_prices_put";
+  requestBody: ModelPriceUpsertBody;
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;

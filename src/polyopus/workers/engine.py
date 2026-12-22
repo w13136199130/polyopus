@@ -502,6 +502,7 @@ async def _run_turn(
                 input_tokens=int(tokens.get("input_tokens") or 0),
                 output_tokens=int(tokens.get("output_tokens") or 0),
                 cached_tokens=int(tokens.get("cached_tokens") or 0),
+                cached_write_tokens=int(tokens.get("cached_write_tokens") or 0),
             )
             projection.apply(
                 conn,
@@ -849,12 +850,19 @@ async def _run_turn(
     conn.execute("UPDATE runs SET last_step_idx = 0 WHERE run_id = ?", (run_id,))
     conn.commit()
 
+    effective_model = str(getattr(source, "last_model", "") or resolved.model)
+    effective_provider = str(
+        getattr(source, "last_provider_id", "") or resolved.provider_id
+    )
     _record_usage(
         conn, store,
         tenant_id=tenant_id, thread_id=thread_id, turn_id=turn_id,
-        model=resolved.model,
+        model=effective_model,
         input_tokens=state.input_tokens, output_tokens=state.output_tokens,
-        cached_tokens=state.cached_tokens, first_token_ms=state.first_token_ms,
+        cached_tokens=state.cached_tokens,
+        cached_write_tokens=state.cached_write_tokens,
+        first_token_ms=state.first_token_ms,
+        provider=effective_provider,
     )
     if state.input_tokens > 0:
         try:

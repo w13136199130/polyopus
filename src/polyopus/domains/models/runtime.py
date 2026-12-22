@@ -394,9 +394,71 @@ def _local_embedding(text: str, dim: int = 256) -> list[float]:
     return [value / norm for value in vector]
 
 
-def _remote_embeddings(
+def _estimate_tokens(texts: list[str]) -> int:
+    return sum(max(1, len(text) // 4) for text in texts)
+
+
+def _usage_from_payload(payload: Any) -> dict[str, int]:
+    usage: dict[str, int] = {}
+    if not isinstance(payload, dict):
+        return usage
+    raw = payload.get("usage")
+    if not isinstance(raw, dict):
+        return usage
+    def pick(*keys: str) -> int:
+        for key in keys:
+            value = raw.get(key)
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                return max(0, int(value))
+        return 0
+    usage["input_tokens"] = pick("prompt_tokens", "input_tokens", "total_tokens")
+    usage["output_tokens"] = pick("completion_tokens", "output_tokens")
+    details = raw.get("prompt_tokens_details")
+    if isinstance(details, dict):
+        usage["cached_tokens"] = max(
+            usage.get("cached_tokens", 0),
+            int(details.get("cached_tokens") or 0),
+        )
+        usage["cached_write_tokens"] = max(
+            usage.get("cached_write_tokens", 0),
+            int(details.get("cache_creation_input_tokens") or 0),
+        )
+    return usage
+
+
+def _record_service_usage(
+    conn: sqlite3.Connection,
+    tenant_id: str,
+    service: ResolvedService,
+    *,
+    source: str,
+    input_tokens: int,
+    output_tokens: int = 0,
+    cached_tokens: int = 0,
+    cached_write_tokens: int = 0,
+    latency_ms: int | None = None,
+) -> None:
+    if not (input_tokens or output_tokens):
+        return
+    model = (service.model or "").strip() or service.service_id
+    try:
+        from polyopus.domains.usage import service as usage_svc
+
+        usage_svc.record_usage(
+            conn, tenant_id=tenant_id, model=model,
+            provider=service.service_id, source=source,
+            input_tokens=input_tokens, output_tokens=output_tokens,
+            cached_tokens=cached_tokens,
+            cached_write_tokens=cached_write_tokens,
+            latency_ms=latency_ms,
+        )
+    except Exception:  # noqa: BLE001 - metering must not break the model call
+        return
+
+
+def _remote_embeddings_response(
     service: ResolvedService, texts: list[str],
-) -> list[list[float]]:
+) -> tuple[list[list[float]], dict[str, int]]:
     if not service.base_url:
         raise _fail(service, "base_url 未配置")
     if not service.model:
@@ -425,6 +487,13 @@ def _remote_embeddings(
     if len(vectors) != len(texts):
         raise _fail(service, f"embedding 数量不匹配：{len(vectors)} != {len(texts)}")
     _validate_vectors(service, vectors)
+    return vectors, _usage_from_payload(payload)
+
+
+def _remote_embeddings(
+    service: ResolvedService, texts: list[str],
+) -> list[list[float]]:
+    vectors, _usage = _remote_embeddings_response(service, texts)
     return vectors
 
 
@@ -444,13 +513,28 @@ def embed_texts(
         return None
     if not texts:
         return [], service
+    started = time.perf_counter()
     if service.kind in ("local", "onnx"):
-        return [_local_embedding(text) for text in texts], service
-    if service.kind in ("fastembed", "onnx_local"):
-        return _fastembed_embeddings(service, texts), service
-    if service.kind != "openai_compat":
+        vectors = [_local_embedding(text) for text in texts]
+        usage = {"input_tokens": _estimate_tokens(texts)}
+    elif service.kind in ("fastembed", "onnx_local"):
+        vectors = _fastembed_embeddings(service, texts)
+        usage = {"input_tokens": _estimate_tokens(texts)}
+    elif service.kind == "openai_compat":
+        vectors, usage = _remote_embeddings_response(service, texts)
+    else:
         raise _fail(service, f"不支持的向量服务类型：{service.kind}")
-    return _remote_embeddings(service, texts), service
+    if not usage.get("input_tokens"):
+        usage["input_tokens"] = _estimate_tokens(texts)
+    _record_service_usage(
+        conn, tenant_id, service, source="embedding",
+        input_tokens=usage.get("input_tokens", 0),
+        output_tokens=usage.get("output_tokens", 0),
+        cached_tokens=usage.get("cached_tokens", 0),
+        cached_write_tokens=usage.get("cached_write_tokens", 0),
+        latency_ms=int((time.perf_counter() - started) * 1000),
+    )
+    return vectors, service
 
 
 # ---- web search -----------------------------------------------------------------
@@ -868,10 +952,17 @@ def decision_scores(
     if service is None:
         return None
     ids = [str(item["id"]) for item in items]
-    if service.kind == "local" or not service.base_url:
-        return _local_scores(query, items)
-    if not service.model:
-        return _local_scores(query, items)
+    started = time.perf_counter()
+    if service.kind == "local" or not service.base_url or not service.model:
+        scores = _local_scores(query, items)
+        _record_service_usage(
+            conn, tenant_id, service, source="decision",
+            input_tokens=_estimate_tokens(
+                [query, json.dumps(items, ensure_ascii=False)],
+            ),
+            latency_ms=int((time.perf_counter() - started) * 1000),
+        )
+        return scores
     messages = [
         {
             "role": "system",
@@ -910,7 +1001,25 @@ def decision_scores(
             if isinstance(message, dict):
                 content = str(message.get("content") or "")
     scores = _parse_scores(content, ids)
-    return scores if scores else _local_scores(query, items)
+    if not scores:
+        scores = _local_scores(query, items)
+    usage = _usage_from_payload(payload)
+    if not usage.get("input_tokens"):
+        usage["input_tokens"] = _estimate_tokens([
+            str(message.get("content") or "") if isinstance(message, dict) else ""
+            for message in messages
+        ])
+    if not usage.get("output_tokens"):
+        usage["output_tokens"] = _estimate_tokens([content])
+    _record_service_usage(
+        conn, tenant_id, service, source="decision",
+        input_tokens=usage.get("input_tokens", 0),
+        output_tokens=usage.get("output_tokens", 0),
+        cached_tokens=usage.get("cached_tokens", 0),
+        cached_write_tokens=usage.get("cached_write_tokens", 0),
+        latency_ms=int((time.perf_counter() - started) * 1000),
+    )
+    return scores
 
 
 def decision_filter_settings(

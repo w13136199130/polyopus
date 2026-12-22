@@ -326,12 +326,15 @@ def _record_usage(
     agent_id: str | None = None,
     subagent_id: str | None = None,
     delegation_id: str | None = None,
+    provider: str | None = None,
+    cached_write_tokens: int = 0,
 ) -> None:
     from polyopus.domains.usage import service as usage_svc
 
     cost = usage_svc.price_usage(
         conn, model=model, input_tokens=input_tokens,
         output_tokens=output_tokens, cached_tokens=cached_tokens,
+        cached_write_tokens=cached_write_tokens,
     )
     entry_id = "us_" + secrets.token_hex(8)
     ticket_row = conn.execute(
@@ -370,15 +373,16 @@ def _record_usage(
         """
         INSERT INTO usage_ledger
           (tenant_id, entry_id, user_id, ticket_id, turn_id, agent_id,
-           subagent_id, delegation_id, model, input_tokens, output_tokens,
-           cache_read, latency_ms, cost_micros, currency, price_version,
-           created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           subagent_id, delegation_id, model, provider, source,
+           input_tokens, output_tokens, cache_read, cache_write, latency_ms,
+           cost_micros, currency, price_version, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'chat',
+                ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (tenant_id, entry_id, user_id, ticket_id, turn_id, agent_id,
-         subagent_id, delegation_id, model, input_tokens, output_tokens,
-         cached_tokens, first_token_ms, cost.cost_micros, cost.currency,
-         cost.price_version, _now()),
+         subagent_id, delegation_id, model, provider, input_tokens,
+         output_tokens, cached_tokens, cached_write_tokens, first_token_ms,
+         cost.cost_micros, cost.currency, cost.price_version, _now()),
     )
     conn.commit()
     if ticket_id:
@@ -389,6 +393,9 @@ def _record_usage(
         "input_tokens": input_tokens,
         "output_tokens": output_tokens,
         "cached_tokens": cached_tokens,
+        "cache_write_tokens": cached_write_tokens,
+        "provider": provider,
+        "source": "chat",
         "cost_micros": cost.cost_micros,
         "currency": cost.currency,
         "price_version": cost.price_version,

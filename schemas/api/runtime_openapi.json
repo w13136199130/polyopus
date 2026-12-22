@@ -2486,6 +2486,60 @@
         "title": "ModelPatchBody",
         "type": "object"
       },
+      "ModelPriceUpsertBody": {
+        "properties": {
+          "cachedPerMtok": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Cachedpermtok",
+            "type": "number"
+          },
+          "currency": {
+            "default": "CNY",
+            "enum": [
+              "CNY",
+              "USD"
+            ],
+            "title": "Currency",
+            "type": "string"
+          },
+          "effectiveFrom": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effectivefrom"
+          },
+          "inputPerMtok": {
+            "minimum": 0.0,
+            "title": "Inputpermtok",
+            "type": "number"
+          },
+          "model": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Model",
+            "type": "string"
+          },
+          "outputPerMtok": {
+            "minimum": 0.0,
+            "title": "Outputpermtok",
+            "type": "number"
+          }
+        },
+        "required": [
+          "model",
+          "inputPerMtok",
+          "outputPerMtok"
+        ],
+        "title": "ModelPriceUpsertBody",
+        "type": "object"
+      },
       "ModelsEnabledBody": {
         "properties": {
           "enabled": {
@@ -3119,6 +3173,13 @@
             "title": "Disabledmodels",
             "type": "array"
           },
+          "fallbackChain": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Fallbackchain",
+            "type": "array"
+          },
           "models": {
             "items": {
               "type": "string"
@@ -3255,6 +3316,20 @@
               }
             ],
             "title": "Enabled"
+          },
+          "fallbackChain": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fallbackchain"
           },
           "models": {
             "anyOf": [
@@ -6785,6 +6860,116 @@
           }
         },
         "summary": "Memory Metrics",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/model-prices": {
+      "get": {
+        "operationId": "list_model_prices_api_v1_admin_model_prices_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "currency",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^(CNY|USD)$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Currency"
+            }
+          },
+          {
+            "in": "query",
+            "name": "model",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Model"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Model Prices Api V1 Admin Model Prices Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Model Prices",
+        "tags": [
+          "admin"
+        ]
+      },
+      "put": {
+        "operationId": "upsert_model_price_api_v1_admin_model_prices_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelPriceUpsertBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Upsert Model Price Api V1 Admin Model Prices Put",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Upsert Model Price",
         "tags": [
           "admin"
         ]

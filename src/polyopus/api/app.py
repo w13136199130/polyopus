@@ -17,6 +17,7 @@ from polyopus.api.routers import (
     admin_backup,
     admin_data_jobs,
     admin_memory_api,
+    admin_model_prices_api,
     admin_model_services_api,
     admin_models_api,
     admin_overview_api,
@@ -121,9 +122,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     startup_conn, EventStore(startup_conn), owner="startup"
                 )
                 from polyopus.domains.knowledge import service as knowledge_service
+                from polyopus.domains.models import presets as model_presets
 
                 knowledge_service.resume_pending_jobs(startup_conn)
                 knowledge_service.process_pending_jobs(startup_conn)
+                # LV2-05: merge preset model rows into matching providers
+                # without overwriting user-modified rows.
+                tenants = {"default"}
+                for row in startup_conn.execute(
+                    "SELECT DISTINCT tenant_id FROM providers"
+                ).fetchall():
+                    tenants.add(str(row[0]))
+                for tenant in sorted(tenants):
+                    model_presets.sync_preset_models(
+                        startup_conn, tenant_id=tenant,
+                    )
                 if effective.embedded_worker:
                     from polyopus.platform.db.worker_lease import is_active
 
@@ -245,6 +258,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(admin_data_jobs.router, prefix="/api/v1")
     app.include_router(admin_memory_api.router, prefix="/api/v1")
     app.include_router(admin_models_api.router, prefix="/api/v1")
+    app.include_router(admin_model_prices_api.router, prefix="/api/v1")
     app.include_router(admin_model_services_api.router, prefix="/api/v1")
     app.include_router(admin_overview_api.router, prefix="/api/v1")
     app.include_router(admin_storage_api.router, prefix="/api/v1")

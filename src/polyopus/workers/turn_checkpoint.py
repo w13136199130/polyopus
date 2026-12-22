@@ -31,6 +31,7 @@ class _StreamState:
     input_tokens: int = 0
     output_tokens: int = 0
     cached_tokens: int = 0
+    cached_write_tokens: int = 0
     first_token_ms: int | None = None
     started: float = field(default_factory=time.monotonic)
 
@@ -137,6 +138,7 @@ def _serialize_state(state: _StreamState) -> dict[str, object]:
         "input_tokens": state.input_tokens,
         "output_tokens": state.output_tokens,
         "cached_tokens": state.cached_tokens,
+        "cached_write_tokens": state.cached_write_tokens,
         "first_token_ms": state.first_token_ms,
     }
 
@@ -150,6 +152,7 @@ def _restore_state(raw: object) -> _StreamState:
         input_tokens=int(data.get("input_tokens") or 0),
         output_tokens=int(data.get("output_tokens") or 0),
         cached_tokens=int(data.get("cached_tokens") or 0),
+        cached_write_tokens=int(data.get("cached_write_tokens") or 0),
         first_token_ms=(
             int(data["first_token_ms"])
             if isinstance(data.get("first_token_ms"), int) else None

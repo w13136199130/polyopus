@@ -621,8 +621,8 @@
 | GET | `/admin/data-jobs/{jobId}` | 导出/删除任务进度 |
 | GET | `/admin/instances` | 实例列表/角色/心跳（v1.1） |
 | GET | `/admin/config-versions` | 各 scope 当前版本（v1.1） |
-| GET | `/admin/model-prices` | 价格表（按模型/币种，当前版本） |
-| PUT | `/admin/model-prices` | 价格 upsert（自动升 version） |
+| GET | `/admin/model-prices` | 价格表（每个模型仅返回当前版本，支持 `model/currency` 过滤） |
+| PUT | `/admin/model-prices` | 价格 upsert（自动升 version，历史版本保留，记录 `effectiveFrom` 与审计） |
 | POST | `/admin/secrets/{secretId}/rotate` | 密钥轮换（双版本） |
 | GET | `/tool-labels` | 工具显示名（按 locale） |
 | GET | `/skill-labels` | 技能显示名（按 locale） |

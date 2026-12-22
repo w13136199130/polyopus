@@ -437,9 +437,14 @@ def resume_after_approval(
     _record_usage(
         conn, store,
         tenant_id=tenant_id, thread_id=thread_id, turn_id=turn_id,
-        model=resolved.model,
+        model=str(getattr(source, "last_model", "") or resolved.model),
         input_tokens=state.input_tokens, output_tokens=state.output_tokens,
-        cached_tokens=state.cached_tokens, first_token_ms=state.first_token_ms,
+        cached_tokens=state.cached_tokens,
+        cached_write_tokens=state.cached_write_tokens,
+        first_token_ms=state.first_token_ms,
+        provider=str(
+            getattr(source, "last_provider_id", "") or resolved.provider_id
+        ),
     )
     _finish(conn, store, tenant_id=tenant_id, thread_id=thread_id,
             turn_id=turn_id, run_id=run_id, status="completed",

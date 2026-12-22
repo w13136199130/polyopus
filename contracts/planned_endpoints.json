@@ -50,8 +50,6 @@
     {"method": "POST", "path": "/cloud/instances/{instanceId}/action", "milestone": "v1.1", "reason": "cloud account integration not implemented", "implemented": false},
     {"method": "GET", "path": "/admin/instances", "milestone": "v1.1", "reason": "multi-instance heartbeat registry not implemented", "implemented": false},
     {"method": "GET", "path": "/admin/config-versions", "milestone": "v1.1", "reason": "config version registry not exposed", "implemented": false},
-    {"method": "GET", "path": "/admin/model-prices", "milestone": "v1.1", "reason": "model price management endpoint not implemented", "implemented": false},
-    {"method": "PUT", "path": "/admin/model-prices", "milestone": "v1.1", "reason": "model price management endpoint not implemented", "implemented": false},
     {"method": "POST", "path": "/tickets/{ticketId}/merge", "milestone": "v1.1", "reason": "ticket merge endpoint not implemented", "implemented": false},
     {"method": "GET", "path": "/tickets/{ticketId}/reports", "milestone": "v1.1", "reason": "ticket reports are embedded in ticket detail", "implemented": false}
   ]

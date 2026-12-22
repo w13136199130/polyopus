@@ -318,10 +318,17 @@ class OpenAICompatProvider:
                 yield FinishDelta(reason=reason)  # type: ignore[arg-type]
         usage = chunk.get("usage")
         if isinstance(usage, dict):
+            details = usage.get("prompt_tokens_details")
+            details_dict = details if isinstance(details, dict) else {}
+            cached_read = int(details_dict.get("cached_tokens") or 0)
+            cache_write = int(
+                details_dict.get("cache_creation_input_tokens")
+                or details_dict.get("cache_write_tokens")
+                or 0
+            )
             yield UsageDelta(
                 input_tokens=int(usage.get("prompt_tokens", 0)),
                 output_tokens=int(usage.get("completion_tokens", 0)),
-                cached_tokens=int(usage.get("prompt_tokens_details", {}).get("cached_tokens", 0))
-                if isinstance(usage.get("prompt_tokens_details"), dict)
-                else 0,
+                cached_tokens=cached_read,
+                cached_write_tokens=cache_write,
             )

@@ -130,6 +130,7 @@ class _ChildState:
     input_tokens: int = 0
     output_tokens: int = 0
     cached_tokens: int = 0
+    cached_write_tokens: int = 0
     first_token_ms: int | None = None
     tools_used: list[str] = field(default_factory=list)
     rounds: int = 0
@@ -759,6 +760,7 @@ async def _drive_child(
         turn_id=state.parent_turn_id, model=state.child_model,
         input_tokens=state.input_tokens, output_tokens=state.output_tokens,
         cached_tokens=state.cached_tokens,
+        cached_write_tokens=state.cached_write_tokens,
         first_token_ms=state.first_token_ms,
         agent_id=_agent_of(conn, state.thread_id),
         subagent_id=state.agent_id,

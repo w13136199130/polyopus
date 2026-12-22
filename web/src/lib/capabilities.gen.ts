@@ -679,11 +679,10 @@ export const CAPABILITIES: readonly Capability[] = [
     "id": "api-model-prices",
     "title": "模型价格管理",
     "kind": "api",
-    "status": "planned",
-    "implemented": false,
+    "status": "implemented",
+    "implemented": true,
     "milestone": "v1.1",
     "owner": "be",
-    "reason": "model price management endpoint not implemented",
     "api": [
       {
         "method": "GET",

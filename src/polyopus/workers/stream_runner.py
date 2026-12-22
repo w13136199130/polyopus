@@ -183,6 +183,7 @@ async def _stream_round(
                 state.input_tokens += delta.input_tokens
                 state.output_tokens += delta.output_tokens
                 state.cached_tokens += delta.cached_tokens
+                state.cached_write_tokens += delta.cached_write_tokens
     finally:
         if not pump_task.done():
             pump_task.cancel()
