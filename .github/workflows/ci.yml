@@ -193,6 +193,11 @@ jobs:
       - name: Real startup smoke (CLI serve + embedded worker)
         run: uv run python scripts/smoke_startup.py
 
+      - name: DR drills (upgrade + offsite restore)
+        run: |
+          uv run python scripts/upgrade_drill.py > /dev/null
+          uv run python scripts/restore_drill.py --offsite > /dev/null
+
       - name: Install Node 22 + pnpm
         uses: actions/setup-node@v4
         with:

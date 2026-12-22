@@ -93,6 +93,15 @@ class Settings(BaseSettings):
     # P2-01: FakeModel is opt-in for dev/test only; production fail-fast.
     allow_fake_model: bool = False
     workspace_dir: Path = Path("data/workspace")
+    # LV3-04 DR: encrypted backup copies can be replicated offsite (directory
+    # or S3-compatible object storage) after the local encrypted snapshot.
+    backup_offsite_dir: Path | None = None
+    backup_s3_bucket: str = ""
+    backup_s3_prefix: str = "polyopus-backups"
+    backup_s3_endpoint: str = ""
+    backup_s3_region: str = ""
+    backup_s3_access_key: str = ""
+    backup_s3_secret_access_key: str = ""
     # Skill market: SkillHub remote by default. `local` is an explicit offline
     # mode for development/tests; remote failures never fall back silently.
     skill_market_mode: Literal["hub", "local"] = "hub"

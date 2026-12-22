@@ -509,11 +509,14 @@ def cmd_backup(args: argparse.Namespace) -> int:
             "workspace": "workspace" in wanted,
             "artifacts": "artifacts" in wanted,
         }
+        offsite = backup.offsite_from_settings(settings)
+        if args.offsite_dir:
+            offsite["offsite_dir"] = Path(args.offsite_dir)
         result = backup.create_backup(
             conn, db_path=settings.resolved_db_path(),
             data_dir=Path(settings.data_dir),
             workspace_dir=Path(settings.workspace_dir), includes=includes,
-            auto=args.auto, secret_key=settings.secret_key,
+            auto=args.auto, secret_key=settings.secret_key, **offsite,
         )
         print(_json.dumps(result, ensure_ascii=False, indent=2))
         return 0
@@ -534,10 +537,31 @@ def cmd_restore(args: argparse.Namespace) -> int:
         result = backup.restore_backup(
             conn, args.backup_id, workspace_dir=Path(settings.workspace_dir),
             data_dir=Path(settings.data_dir),
+            offsite_dir=settings.backup_offsite_dir,
             secret_key=settings.secret_key,
         )
         print(_json.dumps(result, ensure_ascii=False, indent=2))
         return 0
+    finally:
+        conn.close()
+
+
+def cmd_audit(args: argparse.Namespace) -> int:
+    """`poly audit verify`: verify the tamper-evident audit hash chain."""
+    import json as _json
+
+    from polyopus.domains.audit import service as audit
+
+    settings = load_settings()
+    conn = connect(settings.resolved_db_path())
+    try:
+        apply(conn, discover(MIGRATIONS_DIR))
+        if args.audit_action != "verify":
+            print(f"unknown audit action: {args.audit_action}", file=sys.stderr)
+            return 2
+        report = audit.verify_chain(conn, tenant_id=args.tenant)
+        print(_json.dumps(report, ensure_ascii=False, indent=2))
+        return 0 if report["ok"] else 1
     finally:
         conn.close()
 
@@ -762,11 +786,23 @@ def build_parser() -> argparse.ArgumentParser:
     backup.add_argument("--include", default="db,workspace,artifacts",
                         help="comma list: db,workspace,artifacts")
     backup.add_argument("--auto", action="store_true", help="mark as auto backup")
+    backup.add_argument(
+        "--offsite-dir", default=None,
+        help="replicate the encrypted backup to this offsite directory",
+    )
     backup.set_defaults(func=cmd_backup)
 
     restore = sub.add_parser("restore", help="restore a backup by id")
     restore.add_argument("backup_id", help="bk_... id from `poly backup`")
     restore.set_defaults(func=cmd_restore)
+
+    audit = sub.add_parser("audit", help="audit log maintenance")
+    audit_sub = audit.add_subparsers(dest="audit_action", required=True)
+    audit_verify = audit_sub.add_parser(
+        "verify", help="verify the append-only audit hash chain",
+    )
+    audit_verify.add_argument("--tenant", default=None)
+    audit_verify.set_defaults(func=cmd_audit)
 
     secrets = sub.add_parser("secrets", help="keyring rotation/verification")
     secrets_sub = secrets.add_subparsers(dest="secrets_action", required=True)

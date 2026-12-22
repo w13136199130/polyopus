@@ -21,6 +21,9 @@ import sqlite3
 import time
 from typing import Any
 
+from polyopus.domains.audit import chain
+from polyopus.platform.db.tx import transaction
+from polyopus.platform.security import pii
 from polyopus.platform.telemetry import log as tlog
 
 TENANT = "default"
@@ -48,7 +51,7 @@ def _redact(value: Any) -> Any:
     if isinstance(value, (list, tuple)):
         return [_redact(item) for item in value]
     if isinstance(value, str):
-        return _ABSOLUTE_PATH_RE.sub("[path]", value)
+        return pii.mask_pii(_ABSOLUTE_PATH_RE.sub("[path]", value))
     return value
 
 
@@ -72,23 +75,28 @@ def record(
         if ticket_id:
             payload.setdefault("ticketId", ticket_id)
         audit_id = "au_" + secrets.token_hex(8)
-        conn.execute(
-            """
-            INSERT INTO audit_log
-              (tenant_id, audit_id, actor_id, action, resource_type,
-               resource_id, result, detail_json, ip, trace_id, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (tenant_id, audit_id, actor_id, action, resource_type, resource_id,
-             result, json.dumps(_redact(payload), ensure_ascii=False,
-                                separators=(",", ":")),
-             ip, trace_id, int(time.time())),
+        detail_json = json.dumps(
+            _redact(payload), ensure_ascii=False, separators=(",", ":"),
+        )
+        chain.append(
+            conn,
+            tenant_id=tenant_id, audit_id=audit_id, actor_id=actor_id,
+            action=action, resource_type=resource_type,
+            resource_id=resource_id, result=result, detail_json=detail_json,
+            ip=ip, trace_id=trace_id, created_at=int(time.time()),
         )
         return audit_id
     except Exception as exc:  # noqa: BLE001 - audit must never block business
         tlog.log(tlog.get_logger("polyopus.audit"), 30, "audit.write_failed",
                  action=action, error=str(exc))
         return None
+
+
+def verify_chain(
+    conn: sqlite3.Connection, *, tenant_id: str | None = None,
+) -> dict[str, Any]:
+    """Verify the tamper-evident audit hash chain (LV3-04)."""
+    return chain.verify_chain(conn, tenant_id=tenant_id)
 
 
 def capability_digest(value: Any) -> str:
@@ -292,23 +300,25 @@ def anonymize_actor(
     replacement = "deleted:" + hashlib.sha256(
         f"{tenant_id}:{actor_id}".encode()
     ).hexdigest()[:12]
-    cur = conn.execute(
-        "UPDATE audit_log SET actor_id = ? WHERE tenant_id = ? AND actor_id = ? "
-        "AND actor_id NOT LIKE 'deleted:%'",
-        (replacement, tenant_id, actor_id),
-    )
-    conn.commit()
+    with transaction(conn):
+        cur = conn.execute(
+            "UPDATE audit_log SET actor_id = ? WHERE tenant_id = ? AND actor_id = ? "
+            "AND actor_id NOT LIKE 'deleted:%'",
+            (replacement, tenant_id, actor_id),
+        )
+        chain.rebuild_chain(conn, tenant_id)
     return int(cur.rowcount)
 
 
 def anonymize_tenant(conn: sqlite3.Connection, tenant_id: str) -> int:
     """Erase tenant PII from audit rows while keeping the audit trail."""
-    cur = conn.execute(
-        "UPDATE audit_log SET actor_id = NULL, ip = NULL, detail_json = '{}' "
-        "WHERE tenant_id = ?",
-        (tenant_id,),
-    )
-    conn.commit()
+    with transaction(conn):
+        cur = conn.execute(
+            "UPDATE audit_log SET actor_id = NULL, ip = NULL, detail_json = '{}' "
+            "WHERE tenant_id = ?",
+            (tenant_id,),
+        )
+        chain.rebuild_chain(conn, tenant_id)
     return int(cur.rowcount)
 
 
@@ -319,7 +329,15 @@ def purge_expired(
     if retention_days <= 0:
         return 0
     cutoff = (now or int(time.time())) - retention_days * 86400
-    cur = conn.execute("DELETE FROM audit_log WHERE created_at < ?", (cutoff,))
-    conn.commit()
+    with transaction(conn):
+        affected = [
+            str(row[0]) for row in conn.execute(
+                "SELECT DISTINCT tenant_id FROM audit_log WHERE created_at < ?",
+                (cutoff,),
+            ).fetchall()
+        ]
+        cur = conn.execute("DELETE FROM audit_log WHERE created_at < ?", (cutoff,))
+        for tenant in affected:
+            chain.rebuild_chain(conn, tenant)
     return int(cur.rowcount)
 

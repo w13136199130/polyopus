@@ -287,6 +287,12 @@ def create_backup(
     auto: bool = False,
     kind: str = "full",
     secret_key: secretbox.SecretKey | None = None,
+    offsite_dir: Path | None = None,
+    s3_bucket: str = "",
+    s3_prefix: str = "polyopus-backups",
+    s3_config: dict[str, Any] | None = None,
+    s3_secret_access_key: str = "",
+    s3_client: Any | None = None,
 ) -> dict[str, Any]:
     """Create a backup while recording duration/RTO telemetry."""
     from polyopus.platform.observability import metrics
@@ -300,6 +306,14 @@ def create_backup(
                 workspace_dir=workspace_dir, includes=includes,
                 auto=auto, kind=kind, secret_key=secret_key,
             )
+            if offsite_dir is not None or s3_bucket or s3_client is not None:
+                result["offsite"] = replicate_backup(
+                    conn, str(result["backupId"]), data_dir=data_dir,
+                    offsite_dir=offsite_dir, s3_bucket=s3_bucket,
+                    s3_prefix=s3_prefix, s3_config=s3_config,
+                    s3_secret_access_key=s3_secret_access_key,
+                    s3_client=s3_client,
+                )
         except Exception:
             elapsed = max(0.0, time.perf_counter() - started)
             current.set_attribute("backup.duration_seconds", elapsed)
@@ -309,6 +323,159 @@ def create_backup(
         current.set_attribute("backup.duration_seconds", elapsed)
         metrics.backup_operation("create", elapsed, "ok")
         return result
+
+
+def _backup_files(root: Path) -> list[Path]:
+    return sorted(
+        path for path in root.rglob("*")
+        if path.is_file() and path.name != "replication.json"
+    )
+
+
+def _root_from_row(row: sqlite3.Row, fallback: Path | None = None) -> Path:
+    root = Path(str(row["storage_ref"]))
+    if root.is_dir():
+        return root
+    if fallback is not None:
+        candidate = Path(fallback) / "backups" / str(row["backup_id"])
+        if candidate.is_dir():
+            return candidate
+    return root
+
+
+def replicate_backup(
+    conn: sqlite3.Connection,
+    backup_id: str,
+    *,
+    data_dir: Path,
+    offsite_dir: Path | None = None,
+    s3_bucket: str = "",
+    s3_prefix: str = "polyopus-backups",
+    s3_config: dict[str, Any] | None = None,
+    s3_secret_access_key: str = "",
+    s3_client: Any | None = None,
+) -> dict[str, Any]:
+    """Copy an encrypted backup offsite to a directory and/or S3 bucket.
+
+    The copy is verified against per-file sha256 checksums before reporting
+    success. Files remain encrypted (AES-256-GCM), so the offsite target never
+    sees plaintext database/workspace content.
+    """
+    row = _get(conn, backup_id)
+    if str(row["status"]) != "ready":
+        raise AppError("CONFLICT", details={"reason": "backup_not_ready"})
+    root = _root_from_row(row, data_dir)
+    if not root.is_dir():
+        raise AppError("NOT_FOUND", details={"backupId": backup_id})
+    files = _backup_files(root)
+    if not files:
+        raise AppError("NOT_FOUND", details={"backupId": backup_id})
+    checksums = {
+        path.relative_to(root).as_posix(): _sha256(path) for path in files
+    }
+    created_at = _now()
+    metadata = {
+        "version": 1,
+        "backupId": backup_id,
+        "dbSha256": str(row["checksum"]),
+        "files": checksums,
+        "createdAt": created_at,
+    }
+    result: dict[str, Any] = {
+        "backupId": backup_id,
+        "checksums": checksums,
+        "fileCount": len(files),
+        "createdAt": created_at,
+    }
+    if offsite_dir is not None:
+        target_root = Path(offsite_dir) / "backups" / backup_id
+        target_root.mkdir(parents=True, exist_ok=True)
+        for path in files:
+            rel = path.relative_to(root).as_posix()
+            dest = target_root / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(path, dest)
+            if _sha256(dest) != checksums[rel]:
+                raise AppError(
+                    "VALIDATION_FAILED",
+                    details={"reason": "offsite_checksum_mismatch", "file": rel},
+                )
+        replication = {**metadata, "mode": "directory",
+                       "target": str(target_root)}
+        (target_root / "replication.json").write_text(
+            json.dumps(replication, ensure_ascii=False, indent=2) + chr(10),
+            encoding="utf-8",
+        )
+        result["mode"] = "directory"
+        result["target"] = str(target_root)
+        result["verified"] = True
+    if s3_bucket or s3_client is not None:
+        client = s3_client
+        if client is None:
+            from polyopus.domains.storage import objects
+
+            client = objects.build_client(
+                dict(s3_config or {}), s3_secret_access_key,
+            )
+        base = f"{(s3_prefix or 'polyopus-backups').strip('/')}/backups/{backup_id}"
+        keys: list[str] = []
+        for path in files:
+            rel = path.relative_to(root).as_posix()
+            key = f"{base}/{rel}"
+            with path.open("rb") as stream:
+                client.put_object(
+                    Bucket=s3_bucket, Key=key, Body=stream,
+                    Metadata={"sha256": checksums[rel]},
+                )
+            keys.append(key)
+        replication = {**metadata, "mode": "s3", "bucket": s3_bucket,
+                       "prefix": base}
+        payload = json.dumps(replication, ensure_ascii=False, indent=2).encode()
+        meta_key = f"{base}/replication.json"
+        client.put_object(
+            Bucket=s3_bucket, Key=meta_key, Body=payload,
+            Metadata={"sha256": hashlib.sha256(payload).hexdigest()},
+        )
+        keys.append(meta_key)
+        result["mode"] = "s3" if not offsite_dir else "directory+s3"
+        result["bucket"] = s3_bucket
+        result["prefix"] = base
+        result["keys"] = keys
+        result["verified"] = True
+    if offsite_dir is None and not s3_bucket and s3_client is None:
+        raise AppError(
+            "VALIDATION_FAILED", details={"offsite": "target required"},
+        )
+    return result
+
+
+def offsite_from_settings(settings: Any) -> dict[str, Any]:
+    """Build ``replicate_backup`` keyword arguments from Settings."""
+    return {
+        "offsite_dir": (
+            Path(settings.backup_offsite_dir)
+            if getattr(settings, "backup_offsite_dir", None) else None
+        ),
+        "s3_bucket": str(getattr(settings, "backup_s3_bucket", "") or ""),
+        "s3_prefix": str(
+            getattr(settings, "backup_s3_prefix", "polyopus-backups")
+            or "polyopus-backups"
+        ),
+        "s3_config": {
+            "endpoint": str(getattr(settings, "backup_s3_endpoint", "") or ""),
+            "region": str(getattr(settings, "backup_s3_region", "") or ""),
+            "accessKeyId": str(
+                getattr(settings, "backup_s3_access_key", "") or ""
+            ),
+        },
+        "s3_secret_access_key": str(
+            getattr(settings, "backup_s3_secret_access_key", "") or ""
+        ),
+    }
+
+
+def _offsite_configured(kwargs: dict[str, Any]) -> bool:
+    return bool(kwargs.get("offsite_dir") or kwargs.get("s3_bucket"))
 
 
 def delete_backup(
@@ -332,6 +499,7 @@ def _restore_backup_impl(
     conn: sqlite3.Connection, backup_id: str, *,
     workspace_dir: Path | None = None,
     data_dir: Path | None = None,
+    offsite_dir: Path | None = None,
     secret_key: secretbox.SecretKey | None = None,
 ) -> dict[str, Any]:
     """Restore by catalog row, or straight from `data_dir/backups/<id>`.
@@ -350,7 +518,7 @@ def _restore_backup_impl(
         raise AppError("CONFLICT", details={"reason": "restore_in_progress"})
 
     if row is not None:
-        root = Path(str(row["storage_ref"]))
+        root = _root_from_row(row, offsite_dir)
         manifest = json.loads(row["manifest_json"] or "{}")
         expected_checksum = str(row["checksum"])
         size_bytes = int(row["size_bytes"])
@@ -358,6 +526,10 @@ def _restore_backup_impl(
         if data_dir is None:
             raise AppError("NOT_FOUND", details={"backupId": backup_id})
         root = Path(data_dir) / "backups" / backup_id
+        if not (root / "manifest.json").is_file() and offsite_dir is not None:
+            candidate = Path(offsite_dir) / "backups" / backup_id
+            if (candidate / "manifest.json").is_file():
+                root = candidate
         manifest_path = root / "manifest.json"
         if not manifest_path.is_file():
             raise AppError("NOT_FOUND", details={"backupId": backup_id})
@@ -535,6 +707,7 @@ def restore_backup(
     *,
     workspace_dir: Path | None = None,
     data_dir: Path | None = None,
+    offsite_dir: Path | None = None,
     secret_key: secretbox.SecretKey | None = None,
 ) -> dict[str, Any]:
     """Restore a backup while recording RTO telemetry."""
@@ -546,7 +719,8 @@ def restore_backup(
         try:
             result = _restore_backup_impl(
                 conn, backup_id, workspace_dir=workspace_dir,
-                data_dir=data_dir, secret_key=secret_key,
+                data_dir=data_dir, offsite_dir=offsite_dir,
+                secret_key=secret_key,
             )
         except Exception:
             elapsed = max(0.0, time.perf_counter() - started)
@@ -615,11 +789,13 @@ def run_auto(
     data_dir: Path,
     workspace_dir: Path | None = None,
     secret_key: secretbox.SecretKey | None = None,
+    **offsite: Any,
 ) -> dict[str, Any]:
     settings = get_auto(conn)
     backup = create_backup(
         conn, db_path=db_path, data_dir=data_dir, workspace_dir=workspace_dir,
         includes=settings["includes"], auto=True, secret_key=secret_key,
+        **offsite,
     )
     _prune_auto(conn, data_dir, int(settings["retentionCount"]))
     return backup

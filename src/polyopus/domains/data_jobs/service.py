@@ -19,6 +19,7 @@ from typing import Any
 
 from polyopus.domains.audit import service as audit
 from polyopus.platform.errors import AppError
+from polyopus.platform.security import pii
 
 JOB_KINDS = ("export", "delete")
 TENANT_EXPORT_TABLES = (
@@ -83,11 +84,20 @@ def create_export(
 ) -> dict[str, Any]:
     if fmt not in ("jsonl", "json"):
         raise AppError("VALIDATION_FAILED", details={"format": fmt})
-    return _insert(
+    job = _insert(
         conn, tenant_id=tenant_id, user_id=user_id, kind="export",
         scope={"scope": "user", "userId": user_id, "format": fmt,
                "includeArtifacts": include_artifacts},
     )
+    audit.record(
+        conn, tenant_id=tenant_id, actor_id=user_id,
+        action="data.export.queued", result="ok",
+        resource_type="data_job", resource_id=str(job["jobId"]),
+        detail={"scope": "user", "format": fmt,
+                "includeArtifacts": include_artifacts},
+    )
+    conn.commit()
+    return job
 
 
 def create_tenant_purge(
@@ -111,11 +121,20 @@ def create_tenant_purge(
     ).fetchone()
     if row is None:
         raise AppError("NOT_FOUND", details={"tenantId": target_tenant_id})
-    return _insert(
+    job = _insert(
         conn, tenant_id=tenant_id, user_id=user_id, kind="delete",
         scope={"scope": "tenant", "tenantId": target_tenant_id,
                "reason": reason},
     )
+    audit.record(
+        conn, tenant_id=tenant_id, actor_id=user_id,
+        action="data.purge.queued", result="ok",
+        resource_type="tenant", resource_id=target_tenant_id,
+        detail={"jobId": str(job["jobId"]), "targetTenantId": target_tenant_id,
+                "reason": reason, "confirmed": True},
+    )
+    conn.commit()
+    return job
 
 
 def get_job(
@@ -214,6 +233,24 @@ def run_job(
         "UPDATE data_jobs SET status = ?, progress = 1, storage_ref = ?,"
         " finished_at = ? WHERE job_id = ?",
         (status, storage_ref, _now(), job_id),
+    )
+    conn.commit()
+    audit.record(
+        conn,
+        tenant_id=str(row["tenant_id"]),
+        actor_id=str(row["user_id"]) if row["user_id"] else None,
+        action=f"data.{str(row['kind'])}.completed",
+        result="ok",
+        resource_type="data_job",
+        resource_id=job_id,
+        detail={
+            "jobId": job_id,
+            "kind": str(row["kind"]),
+            "targetTenantId": (
+                scope.get("tenantId") if str(row["kind"]) == "delete" else None
+            ),
+            "storageFile": Path(storage_ref).name if storage_ref else "",
+        },
     )
     conn.commit()
     if str(row["kind"]) == "export" and row["user_id"]:
@@ -466,6 +503,8 @@ def _write_export(
         "format": fmt,
         "includeArtifacts": include_artifacts,
         "counts": counts,
+        "piiRedacted": True,
+        "piiSummary": pii.summarize_pii(tables),
         "createdAt": _now(),
     }
     (root / "manifest.json").write_text(
@@ -498,9 +537,13 @@ def _export_user(
     user_id = str(job["user_id"] or scope.get("userId") or "")
     if not user_id:
         raise AppError("VALIDATION_FAILED", details={"userId": "required"})
-    tables = _user_data(
+    raw = _user_data(
         conn, tenant_id, user_id, bool(scope.get("includeArtifacts", True))
     )
+    tables = {
+        name: [_sanitize_row(item) for item in items]
+        for name, items in raw.items()
+    }
     return _write_export(
         data_dir, tenant_id, str(job["job_id"]), tables,
         fmt=str(scope.get("format") or "jsonl"),
@@ -516,7 +559,7 @@ def _sanitize_row(row: dict[str, Any]) -> dict[str, Any]:
         elif isinstance(value, (bytes, bytearray, memoryview)):
             clean[key] = f"<binary {len(value)} bytes omitted>"
         else:
-            clean[key] = value
+            clean[key] = pii.redact_pii(value)
     return clean
 
 

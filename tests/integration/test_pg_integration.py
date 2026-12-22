@@ -48,12 +48,12 @@ def test_pg_migrations_transactions_json_time_identity(pg_dsn: str) -> None:
     conn = open_connection(pg_dsn)
     try:
         migrations = migrator.discover(MIGRATIONS, dialect="postgresql")
-        assert len(migrations) == 103
+        assert len(migrations) == 104
         applied = migrator.apply(conn, migrations)
-        assert len(applied) == 103
+        assert len(applied) == 104
         assert migrator.pending(conn, migrations) == []
         done = migrator.applied(conn)
-        assert max(done) == 103
+        assert max(done) == 104
 
         # identity/autoincrement + JSON/time expression differences
         now_row = conn.execute("SELECT CAST(strftime('%s','now') AS INTEGER)").fetchone()

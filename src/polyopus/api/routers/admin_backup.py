@@ -93,10 +93,12 @@ def run_auto(
     _user: User = Depends(require_permission("admin:write")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
+    settings = request.app.state.settings
     db, data_dir, workspace = _paths(request)
     return service.run_auto(
         conn, db_path=db, data_dir=data_dir, workspace_dir=workspace,
-        secret_key=request.app.state.settings.secret_key,
+        secret_key=settings.secret_key,
+        **service.offsite_from_settings(settings),
     )
 
 
@@ -107,11 +109,12 @@ def create_backup(
     _user: User = Depends(require_permission("admin:write")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
+    settings = request.app.state.settings
     db, data_dir, workspace = _paths(request)
     return service.create_backup(
         conn, db_path=db, data_dir=data_dir, workspace_dir=workspace,
-        includes=body.includes,
-        secret_key=request.app.state.settings.secret_key,
+        includes=body.includes, secret_key=settings.secret_key,
+        **service.offsite_from_settings(settings),
     )
 
 
@@ -148,8 +151,10 @@ def restore_backup(
     _user: User = Depends(require_permission("admin:write")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
+    settings = request.app.state.settings
     _db, data_dir, workspace = _paths(request)
     return service.restore_backup(
         conn, backup_id, workspace_dir=workspace, data_dir=data_dir,
-        secret_key=request.app.state.settings.secret_key,
+        offsite_dir=settings.backup_offsite_dir,
+        secret_key=settings.secret_key,
     )

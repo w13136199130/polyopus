@@ -54,6 +54,8 @@ def build_steps() -> list[tuple[str, list[str] | None, str | None]]:
         ("runtime-models", [PY, "-m", "contracts.runtime_check"], None),
         ("mutation-gate", [PY, "tools/mutation_gate.py"], None),
         ("startup-smoke", [PY, "scripts/smoke_startup.py"], None),
+        ("upgrade-drill", [PY, "scripts/upgrade_drill.py"], None),
+        ("restore-drill", [PY, "scripts/restore_drill.py", "--offsite"], None),
         # frontend: build to src/polyopus/web, then require the committed
         # dist to be in sync (same drift model as contracts/generated)
         ("web-build", [*pnpm, "--dir", "web", "build"] if pnpm else None,

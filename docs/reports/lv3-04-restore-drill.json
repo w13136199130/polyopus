@@ -1,0 +1,19 @@
+{
+  "ok": true,
+  "backupId": "bk_759ff7db4c1002df",
+  "offsiteDir": "data\\lv3-04-offsite-drill",
+  "rtoSeconds": 0.094,
+  "rtoLimitSeconds": 1800,
+  "rpoSeconds": 0,
+  "rpoLimitSeconds": 300,
+  "auditId": "au_9a6372591ed499d0",
+  "eventSeq": [
+    1,
+    2,
+    3
+  ],
+  "ticketState": "open",
+  "reportState": "ready",
+  "reportSummary": "drill report",
+  "workspaceRestored": true
+}

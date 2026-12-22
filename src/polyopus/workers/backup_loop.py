@@ -35,9 +35,12 @@ def maybe_run(
     current = int(now if now is not None else time.time())
     if last and current - last < interval:
         return None
+    from polyopus.config import load_settings
+
     return backup.run_auto(
         conn, db_path=db_path, data_dir=data_dir, workspace_dir=workspace_dir,
         secret_key=getattr(settings, "secret_key", None),
+        **backup.offsite_from_settings(load_settings()),
     )
 
 

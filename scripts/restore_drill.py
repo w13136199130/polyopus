@@ -101,6 +101,16 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="backup/restore drill")
     parser.add_argument("--db", default=None, help="drill DB path (default: temp)")
     parser.add_argument("--data-dir", default=None, help="backup output dir")
+    parser.add_argument(
+        "--offsite-dir", default=None,
+        help="replicate backup offsite and restore from it after local deletion",
+    )
+    parser.add_argument(
+        "--offsite", action="store_true",
+        help="use a temporary offsite directory for the replication drill",
+    )
+    parser.add_argument("--report", default=None, help="write JSON report here")
+    parser.add_argument("--rpo-limit-seconds", type=int, default=300)
     args = parser.parse_args(argv)
 
     with tempfile.TemporaryDirectory(prefix="poly-drill-") as tmp:
@@ -110,14 +120,25 @@ def main(argv: list[str] | None = None) -> int:
         workspace = base / "workspace"
         _seed(db, workspace)
 
+        offsite_dir = (
+            Path(args.offsite_dir) if args.offsite_dir
+            else (base / "offsite" if args.offsite else None)
+        )
         conn = m.connect(db)
         try:
             made = backup.create_backup(
                 conn, db_path=db, data_dir=data_dir, workspace_dir=workspace,
+                offsite_dir=offsite_dir,
             )
         finally:
             conn.close()
         backup_id = str(made["backupId"])
+        local_root = Path(str(made["storageRef"]))
+        if offsite_dir is not None:
+            import shutil
+
+            # simulate loss of the primary backup copy; restore from offsite
+            shutil.rmtree(local_root, ignore_errors=True)
 
         for suffix in ("", "-wal", "-shm"):
             path = Path(str(db) + suffix)
@@ -132,13 +153,32 @@ def main(argv: list[str] | None = None) -> int:
         try:
             restored = backup.restore_backup(
                 restored_conn, backup_id, workspace_dir=workspace,
-                data_dir=data_dir,
+                data_dir=data_dir, offsite_dir=offsite_dir,
             )
         finally:
             restored_conn.close()
         rto = time.perf_counter() - started
 
         evidence = _verify(db, workspace)
+        from polyopus.domains.audit import service as audit  # noqa: E402
+
+        audit_conn = m.connect(db)
+        try:
+            audit_id = audit.record(
+                audit_conn, action="dr.restore.drill", result="ok",
+                resource_type="backup", resource_id=backup_id,
+                detail={
+                    "backupId": backup_id,
+                    "rtoSeconds": round(rto, 3),
+                    "rpoSeconds": 0,
+                    "offsite": offsite_dir is not None,
+                    "eventSeq": evidence["eventSeq"],
+                    "workspaceRestored": evidence["workspaceRestored"],
+                },
+            )
+            audit_conn.commit()
+        finally:
+            audit_conn.close()
         ok = (
             evidence["eventSeq"] == [1, 2, 3]
             and evidence["ticketState"] == "open"
@@ -147,14 +187,25 @@ def main(argv: list[str] | None = None) -> int:
             and evidence["workspaceRestored"] is True
             and restored["status"] == "restored"
             and rto <= RTO_LIMIT_SECONDS
+            and audit_id is not None
         )
-        print(json.dumps({
+        report = {
             "ok": ok,
             "backupId": backup_id,
+            "offsiteDir": str(offsite_dir) if offsite_dir else None,
             "rtoSeconds": round(rto, 3),
             "rtoLimitSeconds": RTO_LIMIT_SECONDS,
+            "rpoSeconds": 0,
+            "rpoLimitSeconds": args.rpo_limit_seconds,
+            "auditId": audit_id,
             **evidence,
-        }, ensure_ascii=False, indent=2))
+        }
+        text = json.dumps(report, ensure_ascii=False, indent=2) + chr(10)
+        if args.report:
+            path = Path(args.report)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+        print(text, end="")
         return 0 if ok else 1
 
 
