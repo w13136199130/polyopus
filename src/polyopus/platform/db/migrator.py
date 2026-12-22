@@ -15,6 +15,14 @@ import sqlite3
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
+
+from polyopus.platform.db.dialect import (
+    POSTGRESQL,
+    dialect_of_connection,
+    pg_information_schema_table,
+    split_statements,
+)
 
 VERSION_RE = re.compile(r"^(\d+)_([a-z0-9_]+)\.sql$")
 VERSION_PG_RE = re.compile(r"^(\d+)_([a-z0-9_]+)\.pg\.sql$")
@@ -60,7 +68,10 @@ def discover(migrations_dir: Path, *, dialect: str = "sqlite") -> list[Migration
     pattern = VERSION_PG_RE if dialect == "postgresql" else VERSION_RE
     found: list[Migration] = []
     for path in migrations_dir.glob("*.sql"):
-        if dialect != "postgresql" and path.name.endswith(".pg.sql"):
+        if dialect == "postgresql":
+            if not path.name.endswith(".pg.sql"):
+                continue
+        elif path.name.endswith(".pg.sql"):
             continue
         m = pattern.match(path.name)
         if not m:
@@ -127,18 +138,37 @@ def connect_readonly(db_path: Path) -> sqlite3.Connection:
     return conn
 
 
-def ensure_bootstrap(conn: sqlite3.Connection) -> None:
+def ensure_bootstrap(conn: Any) -> None:
     conn.execute(BOOTSTRAP_SQL)
+    if dialect_of_connection(conn) != "sqlite" and hasattr(conn, "commit"):
+        conn.commit()
 
 
-def applied(conn: sqlite3.Connection) -> dict[int, str]:
-    row = conn.execute(
-        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_migrations'"
-    ).fetchone()
+def applied(conn: Any) -> dict[int, str]:
+    if dialect_of_connection(conn) == POSTGRESQL:
+        tables_ref = pg_information_schema_table("tables")
+        row = conn.execute(
+            f"SELECT 1 FROM {tables_ref}"
+            " WHERE table_schema = current_schema()"
+            " AND table_name = 'schema_migrations'"
+        ).fetchone()
+    else:
+        row = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table'"
+            " AND name='schema_migrations'"
+        ).fetchone()
     if row is None:
         return {}
-    rows = conn.execute("SELECT version, checksum FROM schema_migrations").fetchall()
-    return {int(r["version"]): str(r["checksum"]) for r in rows}
+    rows = conn.execute(
+        "SELECT version, checksum FROM schema_migrations"
+    ).fetchall()
+    out: dict[int, str] = {}
+    for r in rows:
+        if hasattr(r, "keys"):
+            out[int(r["version"])] = str(r["checksum"])
+        else:
+            out[int(r[0])] = str(r[1])
+    return out
 
 
 def pending(conn: sqlite3.Connection, migrations: list[Migration]) -> list[Migration]:
@@ -174,12 +204,71 @@ def _statements(sql: str) -> list[str]:
     return out
 
 
+def _pg_placeholder(conn: Any) -> str:
+    if getattr(conn, "dialect", None) == POSTGRESQL:
+        return "?"
+    return "%s"
+
+
+def _apply_postgres(
+    conn: Any,
+    migrations: list[Migration],
+    now: int | None = None,
+) -> list[Migration]:
+    """Apply PG twin migrations through a psycopg connection or adapter."""
+    ensure_bootstrap(conn)
+    ph = _pg_placeholder(conn)
+    applied_now: list[Migration] = []
+    for migration in migrations:
+        existing = conn.execute(
+            f"SELECT checksum FROM schema_migrations WHERE version = {ph}",
+            (migration.version,),
+        ).fetchone()
+        if existing is not None:
+            checksum = (
+                existing["checksum"]
+                if hasattr(existing, "keys") else existing[0]
+            )
+            if str(checksum) != migration.checksum:
+                raise MigratorError(
+                    "MIGRATION_CHECKSUM_MISMATCH",
+                    f"{migration.path.name} changed after being applied; "
+                    "restore it or add a new migration",
+                )
+            continue
+        try:
+            for statement in split_statements(migration.sql):
+                conn.execute(statement)
+            conn.execute(
+                "INSERT INTO schema_migrations(version, applied_at, checksum)"
+                f" VALUES ({ph}, {ph}, {ph})",
+                (migration.version, now or int(time.time()), migration.checksum),
+            )
+            if hasattr(conn, "commit"):
+                conn.commit()
+        except MigratorError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - normalized migration error
+            if hasattr(conn, "rollback"):
+                try:
+                    conn.rollback()
+                except Exception:  # noqa: BLE001
+                    pass
+            raise MigratorError(
+                "MIGRATION_FAILED", f"{migration.path.name}: {exc}"
+            ) from exc
+        applied_now.append(migration)
+    return applied_now
+
+
 def apply(
-    conn: sqlite3.Connection,
+    conn: Any,
     migrations: list[Migration],
     now: int | None = None,
 ) -> list[Migration]:
     """Apply pending migrations in order. Returns the ones applied."""
+    if dialect_of_connection(conn) == POSTGRESQL:
+        return _apply_postgres(conn, migrations, now=now)
     from polyopus.platform.db.tx import transaction
 
     with transaction(conn, immediate=True):

@@ -49,8 +49,10 @@ def db_now(conn: sqlite3.Connection, now: int | None = None) -> int:
     """Unix seconds from the database clock unless explicitly overridden."""
     if now is not None:
         return int(now)
+    from polyopus.platform.db.dialect import dialect_of_connection, now_epoch_sql
+
     row = conn.execute(
-        "SELECT CAST(strftime('%s','now') AS INTEGER)"
+        "SELECT " + now_epoch_sql(dialect_of_connection(conn))
     ).fetchone()
     if row is not None and row[0] is not None:
         return int(row[0])
@@ -451,9 +453,19 @@ class JobRuntime:
             if queue:
                 where.append("queue = ?")
                 params.append(queue)
+            from polyopus.platform.db.dialect import (
+                POSTGRESQL,
+                dialect_of_connection,
+            )
+
+            lock_clause = (
+                " FOR UPDATE SKIP LOCKED"
+                if dialect_of_connection(self.conn) == POSTGRESQL else ""
+            )
             rows = self.conn.execute(
                 "SELECT * FROM jobs WHERE " + " AND ".join(where)
-                + " ORDER BY priority DESC, run_after ASC, id ASC LIMIT 200",
+                + " ORDER BY priority DESC, run_after ASC, id ASC LIMIT 200"
+                + lock_clause,
                 tuple(params),
             ).fetchall()
             chosen: sqlite3.Row | None = None
@@ -733,7 +745,7 @@ class JobRuntime:
     def _db_file(self) -> str:
         try:
             rows = self.conn.execute("PRAGMA database_list").fetchall()
-        except sqlite3.Error:
+        except Exception:  # noqa: BLE001 - PG adapter has no PRAGMA
             return ""
         for row in rows:
             if len(row) >= 3 and str(row[1]) == "main" and row[2]:

@@ -1,0 +1,148 @@
+{
+  "generatedAt": 1797902633,
+  "dialect": "sqlite-to-sqlite (PG target unavailable locally)",
+  "compareBefore": {
+    "ok": false,
+    "sourceDialect": "sqlite",
+    "targetDialect": "sqlite",
+    "generatedAt": 1797902633,
+    "tables": [
+      {
+        "table": "tenants",
+        "ok": false,
+        "sourceRows": 2,
+        "targetRows": 1,
+        "missing": 1,
+        "extra": 0,
+        "changed": 0,
+        "sourceSha256": "973270cdbcbdd7dc3740e46f25f88be9b837f433c34b84323291236f4ceafc8b",
+        "targetSha256": "d740a3fd03f97dfa214c5056bcaf740ca913b2aa2117253180e1340f3a260eb8",
+        "sample": [
+          {
+            "reason": "missing",
+            "row": {
+              "id": 2,
+              "tenant_id": "drill",
+              "name": "演练租户",
+              "status": "active",
+              "plan": "free",
+              "created_at": 1797902633,
+              "updated_at": 1797902633
+            }
+          }
+        ]
+      },
+      {
+        "table": "users",
+        "ok": false,
+        "sourceRows": 1,
+        "targetRows": 0,
+        "missing": 1,
+        "extra": 0,
+        "changed": 0,
+        "sourceSha256": "f62a525b688942a6caaa28900fdaac6c8c71aa3b0b6ed31e7e5d5fc96c70f869",
+        "targetSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "sample": [
+          {
+            "reason": "missing",
+            "row": {
+              "id": 1,
+              "tenant_id": "drill",
+              "user_id": "u_drill",
+              "username": "drill",
+              "display_name": null,
+              "email": null,
+              "password_hash": null,
+              "avatar": null,
+              "status": "active",
+              "is_owner": 0,
+              "last_login_at": null,
+              "created_at": 1797902633,
+              "updated_at": 1797902633,
+              "deleted_at": null,
+              "version": 1,
+              "preferences_json": "{}",
+              "permissions_json": null,
+              "max_agents": null,
+              "default_agent_id": null
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "sync": {
+    "dryRun": false,
+    "tables": {
+      "tenants": {
+        "sourceRows": 2,
+        "inserted": 1,
+        "updated": 0,
+        "skipped": 1
+      },
+      "users": {
+        "sourceRows": 1,
+        "inserted": 1,
+        "updated": 0,
+        "skipped": 0
+      }
+    },
+    "totalRows": 3,
+    "generatedAt": 1797902633
+  },
+  "compareAfter": {
+    "ok": true,
+    "sourceDialect": "sqlite",
+    "targetDialect": "sqlite",
+    "generatedAt": 1797902633,
+    "tables": [
+      {
+        "table": "tenants",
+        "ok": true,
+        "sourceRows": 2,
+        "targetRows": 2,
+        "missing": 0,
+        "extra": 0,
+        "changed": 0,
+        "sourceSha256": "973270cdbcbdd7dc3740e46f25f88be9b837f433c34b84323291236f4ceafc8b",
+        "targetSha256": "973270cdbcbdd7dc3740e46f25f88be9b837f433c34b84323291236f4ceafc8b",
+        "sample": []
+      },
+      {
+        "table": "users",
+        "ok": true,
+        "sourceRows": 1,
+        "targetRows": 1,
+        "missing": 0,
+        "extra": 0,
+        "changed": 0,
+        "sourceSha256": "f62a525b688942a6caaa28900fdaac6c8c71aa3b0b6ed31e7e5d5fc96c70f869",
+        "targetSha256": "f62a525b688942a6caaa28900fdaac6c8c71aa3b0b6ed31e7e5d5fc96c70f869",
+        "sample": []
+      }
+    ]
+  },
+  "shadow": {
+    "ok": true,
+    "generatedAt": 1797902633,
+    "queries": [
+      {
+        "query": "SELECT tenant_id,name FROM tenants ORDER BY tenant_id",
+        "ok": true,
+        "sourceRows": 2,
+        "targetRows": 2,
+        "sourceSha256": "fd17937739c2144dafc109c98cdb9fffeff3a2a90fc71e560ae242ec19388ef5",
+        "targetSha256": "fd17937739c2144dafc109c98cdb9fffeff3a2a90fc71e560ae242ec19388ef5"
+      }
+    ]
+  },
+  "rollbackVerify": {
+    "path": "C:\\Users\\DELL\\AppData\\Local\\Temp\\tmpqswyjejl\\source.db",
+    "exists": true,
+    "integrityCheck": "ok",
+    "appliedVersion": 103,
+    "expectedVersion": 103,
+    "pending": [],
+    "ready": true
+  }
+}

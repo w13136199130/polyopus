@@ -588,6 +588,113 @@ def cmd_secrets(args: argparse.Namespace) -> int:
         conn.close()
 
 
+def cmd_db(args: argparse.Namespace) -> int:
+    """`poly db compare|shadow|sync|verify|rollback|migrate-pg` (LV2-02)."""
+    import json as _json
+
+    from polyopus.platform.db import dual_run
+    from polyopus.platform.db.connection import (
+        DatabaseConnectionError,
+        open_connection,
+    )
+
+    action = args.db_action
+    try:
+        if action in ("compare", "shadow", "sync"):
+            source = open_connection(args.source, readonly=(action != "sync"))
+            target = open_connection(
+                args.target, readonly=(action != "sync"),
+            )
+            try:
+                if action == "compare":
+                    tables = [
+                        item.strip() for item in (args.tables or "").split(",")
+                        if item.strip()
+                    ] or None
+                    result = dual_run.compare_databases(
+                        source, target, tables=tables,
+                    )
+                    ok = bool(result["ok"])
+                elif action == "shadow":
+                    queries = list(args.query or [])
+                    if args.query_file:
+                        text = Path(args.query_file).read_text(encoding="utf-8")
+                        queries.extend(
+                            item.strip() for item in text.split(";") if item.strip()
+                        )
+                    result = dual_run.shadow_read(source, target, queries)
+                    ok = bool(result["ok"])
+                else:
+                    tables = [
+                        item.strip() for item in (args.tables or "").split(",")
+                        if item.strip()
+                    ] or None
+                    result = dual_run.sync_to_target(
+                        source, target, tables=tables, dry_run=bool(args.dry_run),
+                    )
+                    ok = True
+            finally:
+                source.close()
+                target.close()
+        elif action == "verify":
+            result = dual_run.verify_sqlite_rollback(
+                args.sqlite, migrations_dir=MIGRATIONS_DIR,
+            )
+            ok = bool(result["ready"])
+        elif action == "rollback":
+            verify = dual_run.verify_sqlite_rollback(
+                args.sqlite, migrations_dir=MIGRATIONS_DIR,
+            )
+            changed = None
+            if verify["ready"] and args.config:
+                changed = dual_run.rollback_config_to_sqlite(
+                    args.config, sqlite_path=args.sqlite,
+                )
+            result = {
+                "verify": verify, "configUpdated": changed is not None,
+                "config": args.config,
+            }
+            ok = bool(verify["ready"])
+        else:  # migrate-pg
+            migrations = discover(MIGRATIONS_DIR, dialect="postgresql")
+            if args.sql:
+                print(render(migrations), end="")
+                return 0
+            conn = open_connection(args.url, readonly=bool(args.check))
+            try:
+                if args.check:
+                    pend = pending(conn, migrations)
+                    result = {
+                        "ok": not pend,
+                        "pending": [item.path.name for item in pend],
+                        "total": len(migrations),
+                    }
+                    ok = not pend
+                else:
+                    applied_now = apply(conn, migrations)
+                    result = {
+                        "ok": True,
+                        "applied": [item.path.name for item in applied_now],
+                        "total": len(migrations),
+                    }
+                    ok = True
+            finally:
+                conn.close()
+    except DatabaseConnectionError as exc:
+        print(f"{exc.code}: {exc.message}", file=sys.stderr)
+        return 3
+    except MigratorError as exc:
+        print(f"{exc.code}: {exc.message}", file=sys.stderr)
+        return 1
+    print(_json.dumps(result, ensure_ascii=False, indent=2, default=str))
+    if args.json_out:
+        Path(args.json_out).write_text(
+            _json.dumps(result, ensure_ascii=False, indent=2, default=str) + "\n",
+            encoding="utf-8",
+        )
+    return 0 if ok else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="poly", description="PolyOpus CLI")
     parser.add_argument("--version", action="version", version=f"poly {__version__}")
@@ -672,6 +779,44 @@ def build_parser() -> argparse.ArgumentParser:
         "verify", help="verify all stored secrets decrypt with the keyring",
     )
     secrets_verify.set_defaults(func=cmd_secrets)
+
+    db = sub.add_parser("db", help="SQLite/PostgreSQL dual-run and rollback tools")
+    db_sub = db.add_subparsers(dest="db_action", required=True)
+    db_compare = db_sub.add_parser("compare", help="compare row sets per table")
+    db_compare.add_argument("--source", required=True)
+    db_compare.add_argument("--target", required=True)
+    db_compare.add_argument("--tables", default=None)
+    db_compare.add_argument("--json-out", default=None)
+    db_compare.set_defaults(func=cmd_db)
+    db_shadow = db_sub.add_parser("shadow", help="compare read query results")
+    db_shadow.add_argument("--source", required=True)
+    db_shadow.add_argument("--target", required=True)
+    db_shadow.add_argument("--query", action="append", default=None)
+    db_shadow.add_argument("--query-file", default=None)
+    db_shadow.add_argument("--json-out", default=None)
+    db_shadow.set_defaults(func=cmd_db)
+    db_sync = db_sub.add_parser("sync", help="sync source rows into target")
+    db_sync.add_argument("--source", required=True)
+    db_sync.add_argument("--target", required=True)
+    db_sync.add_argument("--tables", default=None)
+    db_sync.add_argument("--dry-run", action="store_true")
+    db_sync.add_argument("--json-out", default=None)
+    db_sync.set_defaults(func=cmd_db)
+    db_verify = db_sub.add_parser("verify", help="verify SQLite rollback readiness")
+    db_verify.add_argument("--sqlite", required=True)
+    db_verify.add_argument("--json-out", default=None)
+    db_verify.set_defaults(func=cmd_db)
+    db_rollback = db_sub.add_parser("rollback", help="verify SQLite and reset config")
+    db_rollback.add_argument("--sqlite", required=True)
+    db_rollback.add_argument("--config", default=None)
+    db_rollback.add_argument("--json-out", default=None)
+    db_rollback.set_defaults(func=cmd_db)
+    db_pg = db_sub.add_parser("migrate-pg", help="apply PG twin migrations")
+    db_pg.add_argument("--url", required=True)
+    db_pg.add_argument("--check", action="store_true")
+    db_pg.add_argument("--sql", action="store_true")
+    db_pg.add_argument("--json-out", default=None)
+    db_pg.set_defaults(func=cmd_db)
 
     return parser
 

@@ -4,13 +4,13 @@
 ALTER TABLE tickets ADD COLUMN owner_id TEXT;
 ALTER TABLE tickets ADD COLUMN assignee_id TEXT;
 UPDATE tickets
-   SET owner_id = (actor_json::jsonb ->> '$.id')
+   SET owner_id = (actor_json::jsonb ->> 'id')
  WHERE owner_id IS NULL
-   AND (actor_json::jsonb ->> '$.kind') = 'user'
+   AND (actor_json::jsonb ->> 'kind') = 'user'
    AND EXISTS (
      SELECT 1 FROM users u
       WHERE u.tenant_id = tickets.tenant_id
-        AND u.user_id = (tickets.actor_json::jsonb ->> '$.id')
+        AND u.user_id = (tickets.actor_json::jsonb ->> 'id')
         AND u.deleted_at IS NULL
    );
 -- External/source actor ids are not users: keep those tickets unowned so

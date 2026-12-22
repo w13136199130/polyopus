@@ -34,6 +34,15 @@ def validate_runtime_settings(settings: Settings) -> None:
             "POLY_ALLOW_FAKE_MODEL is only allowed in dev/test environments "
             f"(POLY_ENV={settings.env!r}); configure a real model provider"
         )
+    driver = (getattr(settings, "db_driver", "sqlite") or "sqlite").strip().lower()
+    if driver not in ("sqlite", "sqlite3", "postgres", "postgresql", "pg"):
+        raise RuntimeError(f"unsupported POLY_DB_DRIVER={driver!r}")
+    if driver in ("postgres", "postgresql", "pg"):
+        url = str(getattr(settings, "database_url", "") or "").strip()
+        if not url.startswith(("postgresql://", "postgres://")):
+            raise RuntimeError(
+                "POLY_DB_DRIVER=postgresql requires POLY_DATABASE_URL=postgresql://..."
+            )
 
 
 class Settings(BaseSettings):
@@ -59,6 +68,10 @@ class Settings(BaseSettings):
     # keys for plugin manifest signatures. The built-in "local" signer key is
     # derived from secret_key; external signers must be explicitly configured.
     plugin_trusted_keys: str = ""
+    # LV2-02: SQLite remains the single-node default; PostgreSQL is opt-in
+    # for dual-run/shadow evaluation and multi-instance deployments.
+    db_driver: str = "sqlite"
+    database_url: str = ""
     model_base_url: str = ""
     model_api_key: str = ""
     model_name: str = ""
@@ -143,6 +156,24 @@ class Settings(BaseSettings):
             return self.db_path
         return (Path.cwd() / self.db_path).resolve()
 
+    def resolved_database_target(self) -> Any:
+        """SQLite target by default; PostgreSQL URL when explicitly configured."""
+        from polyopus.platform.db.dialect import DatabaseTarget, dialect_of_dsn
+
+        url = (self.database_url or "").strip()
+        driver = (self.db_driver or "sqlite").strip().lower()
+        if url and dialect_of_dsn(url) == "postgresql":
+            return DatabaseTarget("postgresql", url=url)
+        if driver in ("postgres", "postgresql", "pg"):
+            if not url:
+                raise RuntimeError(
+                    "POLY_DB_DRIVER=postgresql requires POLY_DATABASE_URL"
+                )
+            return DatabaseTarget("postgresql", url=url)
+        if driver not in ("sqlite", "sqlite3"):
+            raise RuntimeError(f"unsupported POLY_DB_DRIVER={driver!r}")
+        return DatabaseTarget("sqlite", sqlite_path=self.resolved_db_path())
+
 
 def resolved_config_path(settings: Settings | None = None) -> Path:
     raw = settings.config_file if settings is not None else Path(
@@ -172,8 +203,9 @@ def app_config_json(settings: Settings) -> dict[str, Any]:
         "enable_dashboard": settings.enable_dashboard,
         "enable_api_docs": settings.enable_api_docs,
         "database": {
-            "driver": "sqlite",
+            "driver": settings.db_driver,
             "sqlite_path": str(settings.db_path),
+            "url": settings.database_url,
         },
         "tls": {
             "enabled": settings.tls_enabled,
@@ -244,9 +276,24 @@ def normalize_app_config(
     if not isinstance(raw_tls, dict):
         raise ValueError("tls must be an object")
     tls = {**defaults["tls"], **raw_tls}
-    if str(database.get("driver") or "sqlite") != "sqlite":
-        raise ValueError("database.driver must be sqlite")
-    sqlite_path = _str(database.get("sqlite_path"), "database.sqlite_path")
+    driver = str(database.get("driver") or "sqlite").strip().lower()
+    if driver == "postgres":
+        driver = "postgresql"
+    if driver not in ("sqlite", "postgresql"):
+        raise ValueError("database.driver must be sqlite or postgresql")
+    sqlite_path = _str(
+        database.get("sqlite_path") or str((base or Settings()).db_path),
+        "database.sqlite_path",
+    )
+    database_url = _str(
+        database.get("url") or database.get("database_url") or "",
+        "database.url", allow_empty=True,
+    )
+    if driver == "postgresql":
+        if not database_url.startswith(("postgresql://", "postgres://")):
+            raise ValueError(
+                "database.url must start with postgresql:// when driver is postgresql"
+            )
     log_level = _str(merged.get("log_level"), "log_level").lower()
     if log_level not in _LOG_LEVELS:
         raise ValueError("log_level must be debug|info|warning|error")
@@ -291,7 +338,10 @@ def normalize_app_config(
         ),
         "enable_dashboard": _bool(merged.get("enable_dashboard"), "enable_dashboard"),
         "enable_api_docs": _bool(merged.get("enable_api_docs"), "enable_api_docs"),
-        "database": {"driver": "sqlite", "sqlite_path": sqlite_path},
+        "database": {
+            "driver": driver, "sqlite_path": sqlite_path,
+            "url": database_url,
+        },
         "tls": {
             "enabled": _bool(tls.get("enabled"), "tls.enabled"),
             "acme_staging": _bool(tls.get("acme_staging"), "tls.acme_staging"),
@@ -321,6 +371,8 @@ def normalize_app_config(
         "enable_dashboard": normalized["enable_dashboard"],
         "enable_api_docs": normalized["enable_api_docs"],
         "db_path": Path(sqlite_path),
+        "db_driver": driver,
+        "database_url": database_url,
         "tls_enabled": normalized["tls"]["enabled"],
         "tls_acme_staging": normalized["tls"]["acme_staging"],
         "tls_mode": normalized["tls"]["mode"],

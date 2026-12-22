@@ -1,0 +1,21 @@
+{
+  "dialect": "sqlite",
+  "generatedAt": 1797902642,
+  "turns": {
+    "requested": 50,
+    "completed": 50,
+    "failed": 0,
+    "other": 0,
+    "workers": 8,
+    "elapsedSeconds": 2.697,
+    "turnsPerSecond": 18.54,
+    "errors": []
+  },
+  "sse": {
+    "followers": 200,
+    "allWoke": true,
+    "elapsedSeconds": 0.004,
+    "wakeSeconds": 0.0039
+  },
+  "eventsWritten": 350
+}

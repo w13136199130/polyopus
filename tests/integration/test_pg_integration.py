@@ -1,0 +1,157 @@
+"""LV2-02: real PostgreSQL integration (Testcontainers, skipped if unavailable).
+
+Runs only when ``psycopg`` + ``testcontainers`` are installed and a Docker
+daemon is reachable (e.g. CI matrix). Covers PG twin migration application,
+transactions/rollback, identity/JSON/time differences and ``SKIP LOCKED``
+concurrent job leases.
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+
+from polyopus.platform.db import migrator
+from polyopus.platform.db.connection import open_connection
+from polyopus.platform.db.dialect import translate_sql
+from polyopus.platform.db.tx import transaction
+from polyopus.platform.jobs.runtime import JobRuntime
+
+ROOT = Path(__file__).resolve().parents[2]
+MIGRATIONS = ROOT / "migrations"
+
+
+@pytest.fixture(scope="module")
+def pg_dsn() -> Iterator[str]:
+    pytest.importorskip("psycopg")
+    pytest.importorskip("testcontainers.postgres")
+    from testcontainers.postgres import PostgresContainer  # type: ignore[import-not-found]
+
+    try:
+        container = PostgresContainer("postgres:16-alpine")
+        container.start()
+    except Exception as exc:  # noqa: BLE001 - no Docker daemon -> skip
+        pytest.skip(f"PostgreSQL Testcontainer unavailable: {exc}")
+    try:
+        dsn = container.get_connection_url()
+        dsn = dsn.replace("postgresql+psycopg2://", "postgresql://")
+        yield dsn
+    finally:
+        container.stop()
+
+
+def test_pg_migrations_transactions_json_time_identity(pg_dsn: str) -> None:
+    conn = open_connection(pg_dsn)
+    try:
+        migrations = migrator.discover(MIGRATIONS, dialect="postgresql")
+        assert len(migrations) == 103
+        applied = migrator.apply(conn, migrations)
+        assert len(applied) == 103
+        assert migrator.pending(conn, migrations) == []
+        done = migrator.applied(conn)
+        assert max(done) == 103
+
+        # identity/autoincrement + JSON/time expression differences
+        now_row = conn.execute("SELECT CAST(strftime('%s','now') AS INTEGER)").fetchone()
+        assert int(now_row[0]) > 1_700_000_000
+        conn.execute(
+            "INSERT INTO tenants (tenant_id, name, status, plan, created_at,"
+            " updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+            ("pg_t", "PG租户", "active", "free", 1000, 1000),
+        )
+        conn.commit()
+        row = conn.execute(
+            "SELECT json_extract(config_json, '$.x') AS x FROM tenants"
+            " LEFT JOIN (SELECT '{\"x\":\"v\"}'::text AS config_json) q ON 1=1"
+            " WHERE tenant_id = ?",
+            ("pg_t",),
+        ).fetchone()
+        assert row["x"] == "v"
+        assert translate_sql("SELECT json_extract(a, '$.k')", "postgresql") == (
+            "SELECT (a::jsonb ->> 'k')"
+        )
+
+        # transaction rollback leaves no partial row
+        with pytest.raises(RuntimeError):
+            with transaction(conn):
+                conn.execute(
+                    "INSERT INTO tenants (tenant_id, name, status, plan,"
+                    " created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+                    ("pg_rollback", "回滚", "active", "free", 1000, 1000),
+                )
+                raise RuntimeError("boom")
+        assert conn.execute(
+            "SELECT count(*) FROM tenants WHERE tenant_id = ?", ("pg_rollback",),
+        ).fetchone()[0] == 0
+        conn.execute(
+            "DELETE FROM tenants WHERE tenant_id = ?", ("pg_t",),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def test_pg_job_runtime_skip_locked_concurrent_claims(pg_dsn: str) -> None:
+    setup = open_connection(pg_dsn)
+    try:
+        migrations = migrator.discover(MIGRATIONS, dialect="postgresql")
+        migrator.apply(setup, migrations)
+        runtime = JobRuntime(setup, owner="seed")
+        job_ids: list[str] = []
+        for index in range(40):
+            job = runtime.enqueue(
+                "pg.race", {"i": index}, idempotency_key=f"pg-race-{index}",
+            )
+            job_ids.append(job.job_id)
+        assert len(set(job_ids)) == 40
+    finally:
+        setup.close()
+
+    claimed: list[str] = []
+    lock = threading.Lock()
+    barrier = threading.Barrier(8)
+    errors: list[str] = []
+
+    def worker(number: int) -> None:
+        conn = open_connection(pg_dsn)
+        try:
+            rt = JobRuntime(conn, owner=f"pg-worker-{number}")
+            barrier.wait(timeout=10)
+            while True:
+                job = rt.claim(queue="pg.race")
+                if job is None:
+                    break
+                with lock:
+                    claimed.append(job.job_id)
+                rt.complete(job.job_id, owner=job.lease_owner, result={"ok": 1})
+        except Exception as exc:  # noqa: BLE001 - surface in main thread
+            with lock:
+                errors.append(str(exc))
+        finally:
+            conn.close()
+
+    threads = [
+        threading.Thread(target=worker, args=(i,)) for i in range(8)
+    ]
+    started = time.time()
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=60)
+    assert not errors, errors
+    assert len(claimed) == 40
+    assert len(set(claimed)) == 40
+    assert time.time() - started < 60
+
+    check = open_connection(pg_dsn)
+    try:
+        done = check.execute(
+            "SELECT count(*) FROM jobs WHERE queue = 'pg.race' AND status = 'done'",
+        ).fetchone()[0]
+        assert int(done) == 40
+    finally:
+        check.close()

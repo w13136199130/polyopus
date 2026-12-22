@@ -15,7 +15,11 @@ def _now(conn: sqlite3.Connection, now: int | None = None) -> int:
     """
     if now is not None:
         return int(now)
-    row = conn.execute("SELECT CAST(strftime('%s','now') AS INTEGER)").fetchone()
+    from polyopus.platform.db.dialect import dialect_of_connection, now_epoch_sql
+
+    row = conn.execute(
+        "SELECT " + now_epoch_sql(dialect_of_connection(conn))
+    ).fetchone()
     if row is not None and row[0] is not None:
         return int(row[0])
     return int(time.time())

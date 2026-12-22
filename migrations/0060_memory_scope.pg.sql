@@ -9,11 +9,11 @@ UPDATE memory_atoms
 SET owner_id = (
   SELECT t.owner_id
   FROM threads t
-  WHERE t.thread_id = (memory_atoms.evidence_json::jsonb ->> '$.thread_id')
+  WHERE t.thread_id = (memory_atoms.evidence_json::jsonb ->> 'thread_id')
 )
 WHERE owner_id IS NULL
   AND json_valid(evidence_json)
-  AND (evidence_json::jsonb ->> '$.thread_id') IS NOT NULL;
+  AND (evidence_json::jsonb ->> 'thread_id') IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS memory_atoms_legacy_backup AS
 SELECT * FROM memory_atoms WHERE 0;

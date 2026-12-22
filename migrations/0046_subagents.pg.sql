@@ -27,7 +27,7 @@ INSERT INTO subagents (
 )
 SELECT s.tenant_id, s.agent_id, a.agent_id, a.name,
        COALESCE(a.description, ''), '', '',
-       COALESCE((v.config_json::jsonb ->> '$.systemPrompt'), ''),
+       COALESCE((v.config_json::jsonb ->> 'systemPrompt'), ''),
        a.model, 'migrated', NULL, s.enabled,
        CAST(EXTRACT(EPOCH FROM NOW()) AS BIGINT),
        CAST(EXTRACT(EPOCH FROM NOW()) AS BIGINT)

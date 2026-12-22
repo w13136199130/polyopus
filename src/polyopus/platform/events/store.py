@@ -80,9 +80,17 @@ class EventStore:
             seq = _insert()
         if commit:
             try:
+                from polyopus.platform.db.dialect import (
+                    POSTGRESQL,
+                    dialect_of_connection,
+                )
                 from polyopus.platform.events.bus import bus
 
                 bus.notify(thread_id)
+                if dialect_of_connection(self._conn) == POSTGRESQL:
+                    from polyopus.platform.events.pg_notify import pg_notify
+
+                    pg_notify(self._conn, thread_id)
             except Exception:  # noqa: BLE001 - notifications are best-effort
                 pass
 

@@ -8,7 +8,7 @@ UPDATE channels
    SET created_by = COALESCE(
      (
        SELECT s.created_by FROM sources s
-        WHERE s.source_id = (channels.config_json::jsonb ->> '$.source_id')
+        WHERE s.source_id = (channels.config_json::jsonb ->> 'source_id')
      ),
      (
        SELECT u.user_id FROM users u

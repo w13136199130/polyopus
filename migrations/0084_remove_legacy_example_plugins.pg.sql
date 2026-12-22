@@ -14,7 +14,7 @@ WHERE tool_key IN (
   WHERE source = 'plugin'
     AND (
       tool_key IN ('plugin.echo', 'plugin.clock', 'plugin.format')
-      OR (spec_json::jsonb ->> '$.pluginId') IN (
+      OR (spec_json::jsonb ->> 'pluginId') IN (
         'example.echo', 'example.clock', 'example.formatter',
         'example.runtime.echo', 'example.echo.runtime'
       )
@@ -25,7 +25,7 @@ DELETE FROM tools
 WHERE source = 'plugin'
   AND (
     tool_key IN ('plugin.echo', 'plugin.clock', 'plugin.format')
-    OR (spec_json::jsonb ->> '$.pluginId') IN (
+    OR (spec_json::jsonb ->> 'pluginId') IN (
       'example.echo', 'example.clock', 'example.formatter',
       'example.runtime.echo', 'example.echo.runtime'
     )
