@@ -26,8 +26,8 @@ MIN_TESTS = 70
 
 SECRET_PATTERNS = (
     re.compile(r"sk-[A-Za-z0-9]{16,}"),
-    re.compile(r"(?i)password\s*=\s*['\"][^'\"]{4,}['\"]"),
-    re.compile(r"(?i)secret\s*=\s*['\"][^'\"]{8,}['\"]"),
+    re.compile(r"(?i)\bpassword\s*=\s*['\"][^'\"]{4,}['\"]"),
+    re.compile(r"(?i)\bsecret\s*=\s*['\"][^'\"]{8,}['\"]"),
 )
 
 

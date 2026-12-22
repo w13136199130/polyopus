@@ -38,6 +38,7 @@ def build_steps() -> list[tuple[str, list[str] | None, str | None]]:
         ("lint", [PY, "-m", "ruff", "check", "src", "tests"], None),
         ("type", [PY, "-m", "mypy", "src"], None),
         ("imports", imports, None if imports else "lint-imports not installed"),
+        ("security-gate", [PY, "tools/security_gate.py"], None),
         ("test", [PY, "-m", "pytest"], None),
         ("eval-gate", [PY, "-m", "polyopus", "eval", "--gate"], None),
         ("schema", [PY, "tools/extract_ddl.py", "--check"], None),
@@ -49,6 +50,10 @@ def build_steps() -> list[tuple[str, list[str] | None, str | None]]:
         ("capabilities", [PY, "tools/generate_capabilities.py", "--check"], None),
         ("contracts", [PY, "-m", "contracts.check"], None),
         ("coverage", [PY, "contracts/coverage_check.py"], None),
+        ("runtime-contract", [PY, "tools/runtime_contract_gate.py"], None),
+        ("runtime-models", [PY, "-m", "contracts.runtime_check"], None),
+        ("mutation-gate", [PY, "tools/mutation_gate.py"], None),
+        ("startup-smoke", [PY, "scripts/smoke_startup.py"], None),
         # frontend: build to src/polyopus/web, then require the committed
         # dist to be in sync (same drift model as contracts/generated)
         ("web-build", [*pnpm, "--dir", "web", "build"] if pnpm else None,
@@ -71,7 +76,9 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     env = dict(os.environ)
-    env["PYTHONPATH"] = str(ROOT / "src")
+    env["PYTHONPATH"] = os.pathsep.join([
+        str(ROOT / "src"), str(ROOT / "generated" / "py"), str(ROOT),
+    ])
     failed: list[str] = []
 
     for name, cmd, skip_reason in build_steps():

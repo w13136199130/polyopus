@@ -1,7 +1,7 @@
 /** Full workspace: left tree + right table/preview (Octop-like clarity). */
 
 import {
-  useEffect, useMemo, useRef, useState,
+  useMemo, useRef, useState,
   type DragEvent as ReactDragEvent, type ReactNode,
 } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -16,116 +16,12 @@ import { FilePreview } from "@/features/chat/components/Dock";
 import { useWorkspaceDocs } from "@/features/workspace/api";
 import styles from "./WorkspacePage.module.css";
 
-const SOURCE_LABELS: Record<WorkspaceDoc["source"], string> = {
-  expert_config: "专家配置",
-  user_profile: "账号资料",
-  memory: "记忆服务",
-  unavailable: "尚未接入",
-};
+import {
+  MANAGED_ROOTS, SOURCE_LABELS, displayName, findEntry, flatFiles, formatSize,
+  iconsFor, isManagedRoot, joinPath, labelOf, leafName, modifiedLabel,
+  parentPath, readBase64, sorted, topLevel, useEscapeToClose, type Props,
+} from "./workspacePageHelpers";
 
-function labelOf(item: WorkspaceEntry): string {
-  return displayName(item.path || item.name, item.name);
-}
-
-/** Display an upload without its storage hash prefix. */
-function displayName(path: string, fallback = ""): string {
-  const name = path.split("/").pop() || fallback;
-  if (path.startsWith("uploads/")) return name.replace(/^[0-9a-f]{8}-/, "");
-  return name;
-}
-
-const MANAGED_ROOTS = new Set(["outputs", "notes", "uploads"]);
-
-function joinPath(base: string, name: string): string {
-  return base ? `${base}/${name}` : name;
-}
-
-function parentPath(path: string): string {
-  const index = path.lastIndexOf("/");
-  return index < 0 ? "" : path.slice(0, index);
-}
-
-function leafName(path: string): string {
-  return path.split("/").pop() ?? path;
-}
-
-function isManagedRoot(item: WorkspaceEntry): boolean {
-  return item.type === "dir"
-    && !item.path.includes("/")
-    && MANAGED_ROOTS.has(item.path);
-}
-
-function iconsFor(name: string): string {
-  const lower = name.toLowerCase();
-  if (lower.endsWith(".md")) return styles.fileMd;
-  if (lower.endsWith(".json")) return styles.fileJson;
-  if (/\.(png|jpe?g|gif|webp|svg)$/.test(lower)) return styles.fileImage;
-  if (/\.(csv|tsv|xlsx?|db|sqlite)$/.test(lower)) return styles.fileData;
-  return styles.fileText;
-}
-
-function sorted(items: WorkspaceEntry[]): WorkspaceEntry[] {
-  return [...items].sort((left, right) => {
-    if (left.type !== right.type) return left.type === "dir" ? -1 : 1;
-    return left.name.localeCompare(right.name, "zh-Hans-CN");
-  });
-}
-
-function findEntry(items: WorkspaceEntry[], path: string): WorkspaceEntry | null {
-  for (const item of items) {
-    if (item.path === path) return item;
-    if (item.children?.length) {
-      const found = findEntry(item.children, path);
-      if (found) return found;
-    }
-  }
-  return null;
-}
-
-function flatFiles(items: WorkspaceEntry[], out: WorkspaceEntry[] = []): WorkspaceEntry[] {
-  for (const item of items) {
-    if (item.type === "file") out.push(item);
-    if (item.children?.length) flatFiles(item.children, out);
-    if (out.length >= 500) break;
-  }
-  return out;
-}
-
-function formatSize(size: number): string {
-  if (size < 1024) return `${size}B`;
-  if (size < 1024 * 1024) return `${Math.round(size / 102.4) / 10}KB`;
-  return `${Math.round(size / 1024 / 102.4) / 10}MB`;
-}
-
-function modifiedLabel(ts: number): string {
-  if (!ts) return "—";
-  const date = new Date(ts * 1000);
-  return date.toLocaleString("zh-CN", {
-    year: "numeric", month: "2-digit", day: "2-digit",
-    hour: "2-digit", minute: "2-digit",
-  });
-}
-
-async function readBase64(file: File): Promise<string> {
-  const data = await new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result ?? ""));
-    reader.onerror = () => reject(new Error("读取文件失败"));
-    reader.readAsDataURL(file);
-  });
-  return data.includes(",") ? data.slice(data.indexOf(",") + 1) : data;
-}
-
-interface Props {
-  /** Passed by the chat side panel; the route reads them from the URL. */
-  scope?: string;
-  label?: string;
-  onClose?: () => void;
-  /** Side-panel width in px (chat layout); ignored by the route page. */
-  width?: number;
-  /** Render only the workspace body, for a parent-owned modal header. */
-  modal?: boolean;
-}
 
 export function WorkspacePage({
   scope: scopeProp, label: labelProp, onClose, width, modal = false,
@@ -163,15 +59,8 @@ export function WorkspacePage({
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const dragPaths = useRef<string[]>([]);
   const fileInput = useRef<HTMLInputElement | null>(null);
+  useEscapeToClose(onClose);
 
-  useEffect(() => {
-    if (!onClose) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
 
   const tree = treeQuery.data;
   const items = useMemo(() => tree?.items ?? [], [tree]);
@@ -225,11 +114,6 @@ export function WorkspacePage({
     setDoc(next);
   }
 
-  function topLevel(paths: string[]): string[] {
-    return paths.filter((path) => !paths.some(
-      (other) => other !== path && path.startsWith(`${other}/`),
-    ));
-  }
 
   function toggleSelected(path: string) {
     setSelected((prev) => {

@@ -14,11 +14,10 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
-  type PointerEvent as ReactPointerEvent,
 } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router";
-import { Button, Dialog, Drawer, ErrorState, PageLoading, StreamConnectingIndicator, useToast } from "@/components/ui";
+import { useNavigate, useParams, useSearchParams } from "react-router";
+import { Button, ErrorState, PageLoading, useToast } from "@/components/ui";
 import { useCan } from "@/lib/auth/permissions";
 import { useSession } from "@/lib/auth/session";
 import { useAgents } from "@/features/agents/api";
@@ -29,15 +28,11 @@ import { useTeams } from "@/features/teams/api";
 import { useKnowledgeBases } from "@/features/knowledge/api";
 import { useConnectorInstances } from "@/features/connectors/api";
 import {
-  useBranchMessage,
   useBranchThread,
   useCreateThread,
   useDeleteThread,
-  useEditTurn,
   useMessages,
   useModels,
-  useRegenerateTurn,
-  useStopTurn,
   useThreadTrace,
   useThreads,
   useUpdateThread,
@@ -48,141 +43,40 @@ import {
   useAnswerAttention,
   useAttentions,
 } from "@/lib/api/hooks";
-import type { Message, SteerItem, Thread, ThreadSettings } from "@/lib/api/wire";
+import type { Thread, ThreadSettings } from "@/lib/api/wire";
 import { threads as threadsApi } from "@/lib/api/endpoints";
 import { useChatStream } from "@/features/chat/useChatStream";
 import { quotaMessage } from "@/features/usage/quotaMessage";
 import { ChatHeader } from "@/features/chat/components/ChatHeader";
 import { ContextBudgetDialog } from "@/features/chat/components/ContextBudgetDialog";
 import { Composer } from "@/features/chat/components/Composer";
-import { Dock, type DockTab } from "@/features/chat/components/Dock";
+import { Dock } from "@/features/chat/components/Dock";
 import { TraceExplorer } from "@/features/chat/components/TraceExplorer";
 import { MessageList } from "@/features/chat/components/MessageList";
 import { ThreadRail } from "@/features/chat/components/ThreadRail";
-import { GroupGrantPicker } from "@/features/grants/GroupGrantPicker";
 import { WorkspacePage } from "@/routes/workspace/WorkspacePage";
+import {
+  DOCK_DEFAULT,
+  DOCK_MIN,
+  RAIL_DEFAULT,
+  RAIL_MIN,
+  WORKSPACE_DEFAULT,
+  WORKSPACE_MIN,
+} from "./chatPageLayout";
+import { useChatPageLayout } from "./useChatPageLayout";
+import { useChatSteerQueue } from "./useChatSteerQueue";
+import { useChatTurnActions } from "./useChatTurnActions";
+import {
+  ChatColumnBottomNotices,
+  ChatColumnTopNotices,
+} from "./ChatPageNotices";
+import {
+  DeleteThreadDialog,
+  RenameThreadDialog,
+  SessionsDrawer,
+  ShareThreadDrawer,
+} from "./ChatPageOverlays";
 import styles from "./ChatPage.module.css";
-
-const DOCK_KEY = "poly:chat-dock";
-const DOCK_TAB_KEY = "poly:chat-dock-tab";
-const DOCK_WIDTH_KEY = "poly:chat-dock-width";
-const RAIL_OPEN_KEY = "poly:chat-rail-open";
-const RAIL_WIDTH_KEY = "poly:chat-rail-width";
-const WORKSPACE_WIDTH_KEY = "poly:chat-workspace-width";
-const DOCK_MIN = 320;
-const DOCK_MAX = 960;
-const RAIL_MIN = 240;
-const RAIL_MAX = 420;
-const WORKSPACE_MIN = 420;
-const WORKSPACE_MAX = 960;
-/** Fallback before the chat root has been measured. */
-const APP_SIDEBAR = 232;
-const CHAT_MIN = 320;
-const LAYOUT_GAP = 32;
-
-function availableWidth(rootWidth: number): number {
-  return rootWidth > 0
-    ? rootWidth
-    : Math.max(0, window.innerWidth - APP_SIDEBAR);
-}
-
-function maxDockWidth(
-  rootWidth: number, railWidth: number, railOpen: boolean,
-): number {
-  const rail = railOpen ? railWidth : 0;
-  return Math.max(
-    DOCK_MIN,
-    Math.min(
-      DOCK_MAX,
-      availableWidth(rootWidth) - rail - CHAT_MIN - LAYOUT_GAP,
-    ),
-  );
-}
-
-function maxRailWidth(
-  rootWidth: number, dockOpen: boolean, dockWidth: number,
-  workspaceOpen = false, workspaceWidth = 0,
-): number {
-  return Math.max(
-    RAIL_MIN,
-    Math.min(
-      RAIL_MAX,
-      availableWidth(rootWidth)
-        - (dockOpen ? dockWidth : 0)
-        - (workspaceOpen ? workspaceWidth : 0)
-        - CHAT_MIN - LAYOUT_GAP,
-    ),
-  );
-}
-
-function maxWorkspaceWidth(
-  rootWidth: number, railWidth: number, railOpen: boolean,
-): number {
-  return Math.max(
-    WORKSPACE_MIN,
-    Math.min(
-      WORKSPACE_MAX,
-      availableWidth(rootWidth) - (railOpen ? railWidth : 0)
-        - CHAT_MIN - LAYOUT_GAP,
-    ),
-  );
-}
-
-function readDockWidth(): number {
-  try {
-    const raw = Number(localStorage.getItem(DOCK_WIDTH_KEY));
-    if (Number.isFinite(raw) && raw >= DOCK_MIN && raw <= DOCK_MAX) return raw;
-  } catch {
-    /* private mode */
-  }
-  return 400;
-}
-
-function readRailWidth(): number {
-  try {
-    const raw = Number(localStorage.getItem(RAIL_WIDTH_KEY));
-    if (Number.isFinite(raw) && raw >= RAIL_MIN && raw <= RAIL_MAX) return raw;
-  } catch {
-    /* private mode */
-  }
-  return 280;
-}
-
-function readWorkspaceWidth(): number {
-  try {
-    const raw = Number(localStorage.getItem(WORKSPACE_WIDTH_KEY));
-    if (Number.isFinite(raw) && raw >= WORKSPACE_MIN && raw <= WORKSPACE_MAX) {
-      return raw;
-    }
-  } catch {
-    /* private mode */
-  }
-  return 680;
-}
-
-function readBool(key: string, fallback: boolean): boolean {
-  try {
-    const raw = localStorage.getItem(key);
-    return raw === null ? fallback : raw === "1";
-  } catch {
-    return fallback;
-  }
-}
-
-function readTab(): DockTab {
-  try {
-    const raw = localStorage.getItem(DOCK_TAB_KEY);
-    if (
-      raw === "files" || raw === "workspace" || raw === "browser"
-      || raw === "trace" || raw === "terminal"
-    ) {
-      return raw;
-    }
-  } catch {
-    /* private mode */
-  }
-  return "files";
-}
 
 export function ChatPage() {
   const { user } = useSession();
@@ -213,10 +107,6 @@ export function ChatPage() {
   const updateThread = useUpdateThread();
   const deleteThread = useDeleteThread();
   const branchThread = useBranchThread();
-  const branchMessage = useBranchMessage();
-  const stopTurn = useStopTurn();
-  const regenerateTurn = useRegenerateTurn();
-  const editTurn = useEditTurn();
   const messagesQuery = useMessages(threadId);
   const attentionsQuery = useAttentions();
   const answerMutation = useAnswerAttention();
@@ -236,24 +126,9 @@ export function ChatPage() {
   }
   const [showScroll, setShowScroll] = useState(false);
   const queryClient = useQueryClient();
-  const [queued, setQueued] = useState<Array<{ text: string; attachmentIds?: string[] }>>([]);
-  const [steers, setSteers] = useState<Array<{
-    key: string; clientPendingId?: string; steerId?: string; text: string; status: string;
-  }>>([]);
-  const [dockOpen, setDockOpen] = useState(() => readBool(DOCK_KEY, false));
-  const [dockWidth, setDockWidth] = useState(readDockWidth);
-  const [dockResizing, setDockResizing] = useState(false);
-  const [railOpen, setRailOpen] = useState(() => readBool(RAIL_OPEN_KEY, true));
-  const [railWidth, setRailWidth] = useState(readRailWidth);
-  const [railResizing, setRailResizing] = useState(false);
-  const [workspaceWidth, setWorkspaceWidth] = useState(readWorkspaceWidth);
-  const [workspaceResizing, setWorkspaceResizing] = useState(false);
-  const [rootWidth, setRootWidth] = useState(0);
   const [traceOpen, setTraceOpen] = useState(false);
   const [contextOpen, setContextOpen] = useState(false);
   const [sessionsOpen, setSessionsOpen] = useState(false);
-  const [dockTab, setDockTab] = useState<DockTab>(readTab);
-  const [workspaceOpen, setWorkspaceOpen] = useState(false);
   const [requestedPreview, setRequestedPreview] = useState<{
     path: string; key: number;
   } | null>(null);
@@ -271,20 +146,22 @@ export function ChatPage() {
   }, [toast]);
   const { store, send, trackTurn, transport } = useChatStream(threadId, onRollback, onSendError);
   const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot);
-  const rootRef = useRef<HTMLDivElement | null>(null);
+  const {
+    rootRef,
+    dockOpen, setDockOpen,
+    dockWidth, setDockWidth, dockResizing,
+    railOpen, setRailOpen,
+    railWidth, setRailWidth, railResizing,
+    workspaceOpen, setWorkspaceOpen,
+    workspaceWidth, setWorkspaceWidth, workspaceResizing,
+    dockTab, setDockTab,
+    dockMaxWidth, railMaxWidth, workspaceMaxWidth,
+    beginDockResize, beginRailResize, beginWorkspaceResize,
+  } = useChatPageLayout();
   const scrollRef = useRef<HTMLDivElement | null>(null);
   // Just-created thread that has not sent anything yet; covers the window
   // before the threads list refetches (rapid 新建 clicks must not pile up).
   const draftThreadRef = useRef<{ threadId: string; agentId: string | null } | null>(null);
-  useEffect(() => {
-    const element = rootRef.current;
-    if (!element) return;
-    const update = () => setRootWidth(element.clientWidth);
-    update();
-    const observer = new ResizeObserver(update);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, []);
   const canWrite = useCan("chat:write");
   const newRequested = params.get("new") === "1";
   const canReadSettings = useCan("settings:read");
@@ -337,172 +214,40 @@ export function ChatPage() {
     return { input, output, cached, costMicros };
   }, [traceQuery.data]);
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(DOCK_KEY, dockOpen ? "1" : "0");
-    } catch {
-      /* ignore */
-    }
-  }, [dockOpen]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(DOCK_TAB_KEY, dockTab);
-    } catch {
-      /* ignore */
-    }
-  }, [dockTab]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(DOCK_WIDTH_KEY, String(dockWidth));
-    } catch {
-      /* ignore */
-    }
-  }, [dockWidth]);
-
-  useEffect(() => {
-    const toggle = () => setRailOpen((open) => !open);
-    window.addEventListener("poly:toggle-chat-rail", toggle);
-    return () => window.removeEventListener("poly:toggle-chat-rail", toggle);
-  }, []);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(RAIL_OPEN_KEY, railOpen ? "1" : "0");
-    } catch {
-      /* ignore */
-    }
-  }, [railOpen]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(RAIL_WIDTH_KEY, String(railWidth));
-    } catch {
-      /* ignore */
-    }
-  }, [railWidth]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(WORKSPACE_WIDTH_KEY, String(workspaceWidth));
-    } catch {
-      /* ignore */
-    }
-  }, [workspaceWidth]);
-
-  useEffect(() => {
-    if (rootWidth <= 0) return;
-    function clamp() {
-      setDockWidth((current) => Math.min(
-        current, maxDockWidth(rootWidth, railWidth, railOpen),
-      ));
-      setRailWidth((current) => Math.min(
-        current,
-        maxRailWidth(
-          rootWidth, dockOpen, dockWidth, workspaceOpen, workspaceWidth,
-        ),
-      ));
-      setWorkspaceWidth((current) => Math.min(
-        current, maxWorkspaceWidth(rootWidth, railWidth, railOpen),
-      ));
-    }
-    clamp();
-    window.addEventListener("resize", clamp);
-    return () => window.removeEventListener("resize", clamp);
-  }, [
-    rootWidth, railWidth, railOpen, dockOpen, dockWidth, workspaceOpen,
-    workspaceWidth,
-  ]);
-
-  function beginDockResize(event: ReactPointerEvent<HTMLDivElement>) {
-    event.preventDefault();
-    setDockResizing(true);
-    const max = maxDockWidth(rootWidth, railWidth, railOpen);
-    document.body.style.cursor = "col-resize";
-    document.body.style.userSelect = "none";
-    function move(moveEvent: PointerEvent) {
-      const next = Math.min(
-        Math.max(DOCK_MIN, window.innerWidth - moveEvent.clientX),
-        Math.max(DOCK_MIN, max),
-      );
-      setDockWidth(next);
-    }
-    function stop() {
-      setDockResizing(false);
-      document.body.style.cursor = "";
-      document.body.style.userSelect = "";
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", stop);
-    }
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", stop);
-  }
-
-  function beginRailResize(event: ReactPointerEvent<HTMLDivElement>) {
-    event.preventDefault();
-    setRailResizing(true);
-    const startX = event.clientX;
-    const startWidth = railWidth;
-    const max = maxRailWidth(
-      rootWidth, dockOpen, dockWidth, workspaceOpen, workspaceWidth,
-    );
-    document.body.style.cursor = "col-resize";
-    document.body.style.userSelect = "none";
-    function move(moveEvent: PointerEvent) {
-      const next = Math.max(
-        RAIL_MIN,
-        Math.min(max, startWidth + moveEvent.clientX - startX),
-      );
-      setRailWidth(next);
-    }
-    function stop() {
-      setRailResizing(false);
-      document.body.style.cursor = "";
-      document.body.style.userSelect = "";
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", stop);
-    }
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", stop);
-  }
-
-  function beginWorkspaceResize(event: ReactPointerEvent<HTMLDivElement>) {
-    event.preventDefault();
-    setWorkspaceResizing(true);
-    const startX = event.clientX;
-    const startWidth = workspaceWidth;
-    const max = maxWorkspaceWidth(rootWidth, railWidth, railOpen);
-    document.body.style.cursor = "col-resize";
-    document.body.style.userSelect = "none";
-    function move(moveEvent: PointerEvent) {
-      const next = Math.max(
-        WORKSPACE_MIN,
-        Math.min(max, startWidth + startX - moveEvent.clientX),
-      );
-      setWorkspaceWidth(next);
-    }
-    function stop() {
-      setWorkspaceResizing(false);
-      document.body.style.cursor = "";
-      document.body.style.userSelect = "";
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", stop);
-    }
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", stop);
-  }
-  // flush the fallback queue one message at a time once the active turn ends
-  useEffect(() => {
-    if (!threadId || queued.length === 0 || modelUnavailable) return;
-    if (threadReadOnly) return;
-    if (snapshot.status !== "finished" && snapshot.status !== "idle") return;
-    const [next, ...rest] = queued;
-    setQueued(rest);
-    void send(next.text, mode, next.attachmentIds).then((ok) => {
-      if (!ok) setRestored(next.text);
+  const composerBusy =
+    snapshot.status === "optimistic" || snapshot.status === "streaming";
+  const latestTurnId = [...(messagesQuery.data?.items ?? [])]
+    .reverse()
+    .find((message) => message.turnId)?.turnId ?? null;
+  const activeSteerTurnId = snapshot.turnId ?? latestTurnId;
+  const { enqueue, handleQueue, handleRemoveQueued, composerQueued } =
+    useChatSteerQueue({
+      threadId,
+      activeSteerTurnId,
+      status: snapshot.status,
+      modelUnavailable,
+      threadReadOnly,
+      mode,
+      send,
+      transport,
+      setRestored,
     });
-  }, [threadId, queued, snapshot.status, send, modelUnavailable, mode, threadReadOnly]);
+  const {
+    handleStop,
+    handleRegenerate,
+    handleEditMessage,
+    handleBranchMessage,
+    handleFollowUp,
+  } = useChatTurnActions({
+    threadId,
+    turnId: snapshot.turnId,
+    messages: messagesQuery.data?.items,
+    trackTurn,
+    store,
+    refetchMessages: messagesQuery.refetch,
+    onSelectThread: (id) => setParams({ threadId: id }),
+    onOpenTrace: () => setTraceOpen(true),
+  });
 
   // autoscroll while streaming (follow when near the bottom)
   useEffect(() => {
@@ -628,9 +373,7 @@ export function ChatPage() {
     if (threadId && composerBusy) {
       // prototype: sending while a turn runs queues the text instead of
       // racing a second turn; the next send flushes after turn.finished.
-      setQueued((current) => [
-        ...current.slice(-4), { text: content, attachmentIds },
-      ]);
+      enqueue(content, attachmentIds);
       return;
     }
     if (!threadId) {
@@ -674,18 +417,6 @@ export function ChatPage() {
 
   function handleShare(thread: Thread) {
     setShareTarget(thread);
-  }
-
-  function copyShareLink(thread: Thread) {
-    const url = `${window.location.origin}/chat?threadId=${encodeURIComponent(thread.threadId)}`;
-    if (!navigator.clipboard) {
-      toast.info(url);
-      return;
-    }
-    void navigator.clipboard
-      .writeText(url)
-      .then(() => toast.success("会话链接已复制（需登录且已授权后访问）。"))
-      .catch(() => toast.error(url));
   }
 
   function openRename(thread: Thread) {
@@ -768,93 +499,9 @@ export function ChatPage() {
     handleCreate(activeThread?.agentId ?? null);
   }
 
-  function handleStop() {
-    if (!threadId || !snapshot.turnId) return;
-    stopTurn.mutate({ threadId, turnId: snapshot.turnId });
-  }
-
-  /**
-   * A server-started turn (regenerate/edit) may finish before the SSE client
-   * is tracking it. Track it for live painting, then fall back to the
-   * projection if no delta ever arrives.
-   */
-  function trackServerTurn(turnId: string) {
-    trackTurn(turnId);
-    window.setTimeout(() => {
-      void messagesQuery.refetch().then(() => {
-        const snap = store.getSnapshot();
-        if (snap.turnId === turnId && snap.status === "streaming" && !snap.text) {
-          store.resetToIdle();
-        }
-      });
-    }, 1_500);
-  }
-
-  function handleRegenerate(turnId: string) {
-    if (!threadId) return;
-    regenerateTurn.mutate(
-      { threadId, turnId },
-      {
-        onSuccess: (result) => trackServerTurn(result.turnId),
-        onError: (error) => toast.error(`重新生成失败：${error instanceof Error ? error.message : "请稍后重试"}`),
-      },
-    );
-  }
-
-  function handleEditMessage(message: Message, content: string) {
-    if (!threadId || !message.turnId) return;
-    editTurn.mutate(
-      { threadId, turnId: message.turnId, content },
-      {
-        onSuccess: (result) => trackServerTurn(result.turnId),
-        onError: (error) => toast.error(`编辑失败：${error instanceof Error ? error.message : "请稍后重试"}`),
-      },
-    );
-  }
-
-  function handleBranchMessage(message: Message) {
-    if (!threadId) return;
-    branchMessage.mutate(
-      { threadId, messageId: message.messageId },
-      {
-        onSuccess: (clone) => {
-          setParams({ threadId: clone.threadId });
-          toast.success("已从该回答创建分支。");
-        },
-        onError: (error) => toast.error(
-          "创建分支失败：" + (error instanceof Error ? error.message : "请稍后重试"),
-        ),
-      },
-    );
-  }
-
-  function handleFollowUp(action: "trace" | "share") {
-    if (action === "trace") {
-      setTraceOpen(true);
-      return;
-    }
-    const last = [...(messagesQuery.data?.items ?? [])]
-      .reverse()
-      .find((message) => message.role === "assistant");
-    if (!last) return;
-    if (!navigator.clipboard) {
-      toast.warning("当前环境不支持剪贴板。");
-      return;
-    }
-    void navigator.clipboard
-      .writeText(last.content)
-      .then(() => toast.success("结论已复制到剪贴板。"))
-      .catch(() => toast.error("复制失败，请手动选择文本。"));
-  }
-
   const approvals = pendingApprovalsForTurn(
     attentionsQuery.data?.items, snapshot.turnId,
   );
-  const composerBusy =
-    snapshot.status === "optimistic" || snapshot.status === "streaming";
-  const latestTurnId = [...(messagesQuery.data?.items ?? [])]
-    .reverse()
-    .find((message) => message.turnId)?.turnId ?? null;
   const publishedAgents = (agentsQuery.data?.items ?? []).filter(
     (agent) =>
       agent.status === "published"
@@ -863,7 +510,6 @@ export function ChatPage() {
   const subagentOwnerId = activeThread?.agentId ?? (draftAgent || null);
   const subagentsQuery = useSubagents(subagentOwnerId);
   const expertSubagents = subagentsQuery.data?.items ?? [];
-  const activeSteerTurnId = snapshot.turnId ?? latestTurnId;
 
   // CHAT-016: opening a conversation clears its unread badge (idempotent).
   useEffect(() => {
@@ -873,122 +519,6 @@ export function ChatPage() {
       void queryClient.invalidateQueries({ queryKey: ["threads"] });
     }).catch(() => undefined);
   }, [threadId, activeThread, queryClient]);
-
-  useEffect(() => {
-    setSteers([]);
-  }, [threadId]);
-
-  // Persisted steer queue survives refresh: reload queued items for the turn.
-  useEffect(() => {
-    if (!activeSteerTurnId) return;
-    let cancelled = false;
-    void threadsApi.steers(activeSteerTurnId, "queued").then((res) => {
-      if (cancelled) return;
-      setSteers(res.items
-        .filter((item: SteerItem) => item.status === "queued")
-        .map((item: SteerItem) => ({
-          key: item.clientPendingId ?? item.id,
-          clientPendingId: item.clientPendingId ?? undefined,
-          steerId: item.id,
-          text: item.text
-            ?? (typeof item.content === "string" ? item.content : "插话"),
-          status: item.status,
-        })));
-    }).catch(() => undefined);
-    return () => { cancelled = true; };
-  }, [activeSteerTurnId]);
-
-  useEffect(() => {
-    if (snapshot.status === "finished" || snapshot.status === "idle") {
-      setSteers([]);
-    }
-  }, [snapshot.status]);
-
-  // ack / drained / removed / rejected settle the optimistic queue rows.
-  useEffect(() => {
-    const off = transport.onFrame((frame) => {
-      if (!frame.type.startsWith("steer.")) return;
-      const payload = (frame.payload ?? {}) as Record<string, unknown>;
-      const sid = String(payload.steer_id ?? payload.steerId ?? "");
-      const cpid = String(payload.clientPendingId ?? "");
-      if (frame.type === "steer.queued") {
-        setSteers((current) => current.map((item) =>
-          (cpid && item.clientPendingId === cpid) || (sid && item.steerId === sid)
-            ? { ...item, steerId: sid || item.steerId, status: "queued" }
-            : item));
-        return;
-      }
-      setSteers((current) => current.filter((item) =>
-        !((sid && item.steerId === sid) || (cpid && item.clientPendingId === cpid))));
-      if (frame.type === "steer.drained" && threadId) {
-        void queryClient.invalidateQueries({ queryKey: ["messages", threadId] });
-      }
-    });
-    return off;
-  }, [transport, threadId, queryClient]);
-
-  async function handleQueue(content: string, attachmentIds?: string[]) {
-    if (
-      attachmentIds?.length
-      || !activeSteerTurnId
-      || snapshot.status !== "streaming"
-    ) {
-      setQueued((current) => [
-        ...current.slice(-4), { text: content, attachmentIds },
-      ]);
-      return;
-    }
-    const clientPendingId = `steer-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
-    setSteers((current) => [...current, {
-      key: clientPendingId,
-      clientPendingId,
-      text: content,
-      status: "pending",
-    }]);
-    try {
-      const ack = await threadsApi.steerTurn(
-        activeSteerTurnId, content, clientPendingId,
-      );
-      setSteers((current) => current.map((item) =>
-        item.clientPendingId === clientPendingId
-          ? { ...item, steerId: ack.id, status: "queued" }
-          : item));
-    } catch (error) {
-      setSteers((current) =>
-        current.filter((item) => item.clientPendingId !== clientPendingId));
-      setRestored(content);
-      toast.error(
-        error instanceof Error ? `插话失败：${error.message}` : "插话失败，已恢复输入。",
-      );
-    }
-  }
-
-  function handleRemoveQueued(index: number) {
-    if (index < steers.length) {
-      const target = steers[index];
-      setSteers((current) => current.filter((_, i) => i !== index));
-      if (target.steerId && activeSteerTurnId) {
-        void threadsApi.removeSteer(activeSteerTurnId, target.steerId).catch((error) => {
-          setSteers((current) => [target, ...current]);
-          toast.error(
-            error instanceof Error ? `撤回失败：${error.message}` : "撤回失败",
-          );
-        });
-      }
-      return;
-    }
-    const localIndex = index - steers.length;
-    setQueued((current) => current.filter((_, i) => i !== localIndex));
-  }
-
-  const composerQueued = [
-    ...steers.map((item) => ({
-      key: item.key, text: item.text, status: item.status,
-    })),
-    ...queued.map((item, index) => ({
-      key: `local-${index}-${item.text}`, text: item.text,
-    })),
-  ];
 
   return (
     <div className={styles.root} ref={rootRef}>
@@ -1023,19 +553,14 @@ export function ChatPage() {
           tabIndex={0}
           className={`${styles.railResizer} ${railResizing ? styles.railResizing : ""}`}
           onPointerDown={beginRailResize}
-          onDoubleClick={() => setRailWidth(280)}
+          onDoubleClick={() => setRailWidth(RAIL_DEFAULT)}
           onKeyDown={(event) => {
             if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
             event.preventDefault();
             const delta = event.key === "ArrowLeft" ? -16 : 16;
             setRailWidth((current) => Math.max(
               RAIL_MIN,
-              Math.min(
-                maxRailWidth(
-                  rootWidth, dockOpen, dockWidth, workspaceOpen, workspaceWidth,
-                ),
-                current + delta,
-              ),
+              Math.min(railMaxWidth, current + delta),
             ));
           }}
         />
@@ -1066,22 +591,11 @@ export function ChatPage() {
 
         <div className={styles.bodyRow}>
           <div className={styles.chatCol}>
-            {snapshot.connection === "reconnecting" ? (
-              <div className={styles.connecting}><StreamConnectingIndicator /></div>
-            ) : null}
-            {threadReadOnly ? (
-              <div
-                role="banner"
-                className={styles.readonly}
-                data-testid="thread-readonly-banner"
-              >
-                共享会话（只读）：可以查看消息，仅创建者可继续发送、修改或删除。
-              </div>
-            ) : !canWrite ? (
-              <div role="banner" className={styles.readonly}>
-                只读角色：可以查看会话与数据，不能发送消息或修改配置。
-              </div>
-            ) : null}
+            <ChatColumnTopNotices
+              reconnecting={snapshot.connection === "reconnecting"}
+              threadReadOnly={threadReadOnly}
+              canWrite={canWrite}
+            />
 
             {threadId && messagesQuery.isLoading ? (
               <PageLoading label="载入消息…" />
@@ -1165,47 +679,15 @@ export function ChatPage() {
               />
             )}
 
-            {threadId && showScroll ? (
-              <button
-                type="button"
-                aria-label="回到底部"
-                data-testid="scroll-bottom"
-                className={styles.scrollBtn}
-                onClick={() => {
-                  const node = scrollRef.current;
-                  if (node) {
-                    node.scrollTop = node.scrollHeight;
-                    setShowScroll(false);
-                  }
-                }}
-              >
-                ↓
-              </button>
-            ) : null}
-
-            {simulated ? (
-              <div className={styles.modelAlert} role="status" data-testid="model-simulated">
-                <span>
-                  <b>模拟输出（FakeModel）</b>
-                  <span>当前未接入真实模型，仅用于开发/测试；回复不会调用任何外部模型。</span>
-                </span>
-                <Link to="/admin?tab=models">配置模型</Link>
-              </div>
-            ) : null}
-
-            {modelUnavailable ? (
-              <div className={styles.modelAlert} role="alert" data-testid="model-missing">
-                <span>
-                  <b>尚未配置可用模型</b>
-                  <span>
-                    {modelSource === "none"
-                      ? "请先在管理端配置 provider 或设置环境变量；当前无法调用模型。"
-                      : "环境变量缺少 API Key；当前无法发送消息。"}
-                  </span>
-                </span>
-                <Link to="/admin?tab=models">配置模型</Link>
-              </div>
-            ) : null}
+            <ChatColumnBottomNotices
+              threadId={threadId}
+              showScroll={showScroll}
+              scrollRef={scrollRef}
+              onHideScrollHint={() => setShowScroll(false)}
+              simulated={simulated}
+              modelUnavailable={modelUnavailable}
+              missingProvider={modelSource === "none"}
+            />
 
             <Composer
               disabled={!canWrite || threadReadOnly || modelUnavailable || messagesQuery.isError}
@@ -1258,12 +740,12 @@ export function ChatPage() {
               tabIndex={0}
               className={`${styles.dockResizer} ${dockResizing ? styles.dockResizing : ""}`}
               onPointerDown={beginDockResize}
-              onDoubleClick={() => setDockWidth(400)}
+              onDoubleClick={() => setDockWidth(DOCK_DEFAULT)}
               onKeyDown={(event) => {
                 if (event.key === "ArrowLeft") {
                   event.preventDefault();
                   setDockWidth((current) => Math.min(
-                    maxDockWidth(rootWidth, railWidth, railOpen), current + 20,
+                    dockMaxWidth, current + 20,
                   ));
                 } else if (event.key === "ArrowRight") {
                   event.preventDefault();
@@ -1292,7 +774,7 @@ export function ChatPage() {
               onExpandWorkspace={() => {
                 setDockOpen(false);
                 setWorkspaceWidth((current) => Math.min(
-                  current, maxWorkspaceWidth(rootWidth, railWidth, railOpen),
+                  current, workspaceMaxWidth,
                 ));
                 setWorkspaceOpen(true);
               }}
@@ -1301,72 +783,32 @@ export function ChatPage() {
         </div>
       </section>
 
-      <Drawer
+      <SessionsDrawer
         open={sessionsOpen}
         onOpenChange={setSessionsOpen}
-        title="会话"
-        description="选择或新建一个对话"
-        width={340}
-      >
-        <ThreadRail
-          embedded
-          threads={threadsQuery.data?.items}
-          loading={threadsQuery.isLoading}
-          activeId={threadId}
-          error={threadsQuery.isError}
-          agents={agentsQuery.data?.items ?? []}
-          teams={teamsQuery.data?.items ?? []}
-          teamsLoading={teamsQuery.isLoading}
-          selectedAgentId={draftAgent}
-          onSelectAgent={selectDraftAgent}
-          onSelect={(id) => {
-            setParams({ threadId: id });
-            setSessionsOpen(false);
-          }}
-          onCreate={(agentId) => {
-            handleCreate(agentId);
-            setSessionsOpen(false);
-          }}
-          onOpenTeam={() => {
-            setSessionsOpen(false);
-            navigate("/agents?tab=team");
-          }}
-          onRetry={() => void threadsQuery.refetch()}
-          onRename={openRename}
-          onPin={togglePin}
-          onBranch={handleBranch}
-          onDelete={setDeleteTarget}
-        />
-      </Drawer>
+        threadId={threadId}
+        threads={threadsQuery.data?.items}
+        threadsLoading={threadsQuery.isLoading}
+        threadsError={threadsQuery.isError}
+        agents={agentsQuery.data?.items ?? []}
+        teams={teamsQuery.data?.items ?? []}
+        teamsLoading={teamsQuery.isLoading}
+        draftAgent={draftAgent}
+        onSelectAgent={selectDraftAgent}
+        onSelectThread={(id) => setParams({ threadId: id })}
+        onCreate={handleCreate}
+        onOpenTeam={() => navigate("/agents?tab=team")}
+        onRetry={() => void threadsQuery.refetch()}
+        onRename={openRename}
+        onPin={togglePin}
+        onBranch={handleBranch}
+        onDelete={setDeleteTarget}
+      />
 
-      <Drawer
-        open={shareTarget !== null}
-        onOpenChange={(open) => { if (!open) setShareTarget(null); }}
-        title="共享会话"
-        description="仅创建者可设置访问范围；共享后其他成员只读查看。"
-        width={420}
-      >
-        {shareTarget ? (
-          <>
-            <GroupGrantPicker
-              resourceType="thread"
-              resourceKey={shareTarget.threadId}
-              canEdit={!shareTarget.readOnly}
-              onNotice={(message) => toast.success(message)}
-              onError={(message) => toast.error(message)}
-            />
-            <div className={styles.dialogSpacer} />
-            <Button
-              size="sm"
-              variant="outline"
-              data-testid="thread-copy-link"
-              onClick={() => copyShareLink(shareTarget)}
-            >
-              复制会话链接
-            </Button>
-          </>
-        ) : null}
-      </Drawer>
+      <ShareThreadDrawer
+        target={shareTarget}
+        onClose={() => setShareTarget(null)}
+      />
 
       <TraceExplorer
         open={traceOpen}
@@ -1385,83 +827,21 @@ export function ChatPage() {
         onError={(message) => toast.error(message)}
       />
 
-      <Dialog
+      <RenameThreadDialog
         open={renameTarget !== null}
-        onOpenChange={(open) => {
-          if (!open) setRenameTarget(null);
-        }}
-        title="重命名会话"
-        footer={
-          <>
-            <Button variant="secondary" onClick={() => setRenameTarget(null)}>
-              取消
-            </Button>
-            <Button
-              loading={updateThread.isPending}
-              onClick={saveRename}
-              disabled={!renameValue.trim()}
-            >
-              保存
-            </Button>
-          </>
-        }
-      >
-        <label className={styles.dialogLabel}>
-          会话名称
-          <input
-            autoFocus
-            value={renameValue}
-            maxLength={200}
-            onChange={(event) => setRenameValue(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") saveRename();
-            }}
-          />
-        </label>
-      </Dialog>
+        value={renameValue}
+        onValueChange={setRenameValue}
+        onClose={() => setRenameTarget(null)}
+        onSave={saveRename}
+        pending={updateThread.isPending}
+      />
 
-      <Dialog
+      <DeleteThreadDialog
         open={deleteTarget !== null}
-        onOpenChange={(open) => {
-          if (!open) setDeleteTarget(null);
-        }}
-        title="删除这段会话？"
-        width={400}
-        align="top"
-        footer={
-          <>
-            <Button variant="secondary" onClick={() => setDeleteTarget(null)}>
-              取消
-            </Button>
-            <span className={styles.dialogSpacer} />
-            <Button
-              variant="outline"
-              loading={deleteThread.isPending}
-              onClick={() => confirmDelete(false)}
-            >
-              只删除
-            </Button>
-            <Button
-              variant="danger"
-              data-testid="thread-delete-compact"
-              loading={deleteThread.isPending}
-              onClick={() => confirmDelete(true)}
-            >
-              删除并整理
-            </Button>
-          </>
-        }
-      >
-        <p className={styles.dialogParagraph}>
-          删除后无法恢复。会话会马上从列表里消失。
-        </p>
-        <p className={styles.dialogParagraph}>
-          <b>删除并整理：</b>立即清理该会话的消息与事件并压缩数据库，期间实例会有短暂写入停顿。
-        </p>
-        <p className={styles.dialogParagraph}>
-          <b>只删除：</b>先把会话从列表隐藏，审计记录保留；后续维护再回收空间。
-        </p>
-      </Dialog>
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={confirmDelete}
+        pending={deleteThread.isPending}
+      />
 
       {workspaceOpen ? (
         <>
@@ -1475,17 +855,14 @@ export function ChatPage() {
             }`}
             data-testid="workspace-resizer"
             onPointerDown={beginWorkspaceResize}
-            onDoubleClick={() => setWorkspaceWidth(680)}
+            onDoubleClick={() => setWorkspaceWidth(WORKSPACE_DEFAULT)}
             onKeyDown={(event) => {
               if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
               event.preventDefault();
               const delta = event.key === "ArrowLeft" ? 16 : -16;
               setWorkspaceWidth((current) => Math.max(
                 WORKSPACE_MIN,
-                Math.min(
-                  maxWorkspaceWidth(rootWidth, railWidth, railOpen),
-                  current + delta,
-                ),
+                Math.min(workspaceMaxWidth, current + delta),
               ));
             }}
           />

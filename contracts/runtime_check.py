@@ -16,10 +16,14 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from poly_contracts import EVENT_TYPES, parse_event
-from poly_contracts.api_models import Attention, Ticket, TicketList
-
 ROOT = Path(__file__).resolve().parent.parent
+GENERATED = ROOT / "generated" / "py"
+if str(GENERATED) not in sys.path:
+    sys.path.insert(0, str(GENERATED))
+
+from poly_contracts import EVENT_TYPES, parse_event  # noqa: E402
+from poly_contracts.api_models import Attention, Ticket, TicketList  # noqa: E402
+
 EXAMPLES = ROOT / "contracts" / "examples"
 
 
@@ -28,7 +32,11 @@ def load(name: str) -> dict:
 
 
 def main() -> int:
-    assert len(EVENT_TYPES) == 48, len(EVENT_TYPES)
+    event_index = json.loads(
+        (ROOT / "schemas" / "events" / "index.json").read_text(encoding="utf-8")
+    )
+    expected_events = len(event_index["events"])
+    assert len(EVENT_TYPES) == expected_events, (len(EVENT_TYPES), expected_events)
 
     for name in ("message.delta.json", "eval.decided.json", "assignment.reported.json"):
         data = load(name)

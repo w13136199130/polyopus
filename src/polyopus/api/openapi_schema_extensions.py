@@ -115,7 +115,7 @@ _model("ThreadSettings", {
 
 _model("Thread", {
     "threadId": _str(), "title": _str(), "status": _str(),
-    "lastMessageAt": _int(), "unreadCount": _int(), "createdAt": _int(),
+    "lastMessageAt": _nint(), "unreadCount": _int(), "createdAt": _int(),
     "agentId": _nstr(), "agentVersionId": _nstr(), "pinned": _bool(),
     "branchOf": _nstr(), "preview": _nstr(),
     "settings": _ref("ThreadSettings"), "ownerId": _str(),

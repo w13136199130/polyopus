@@ -14,6 +14,7 @@ from polyopus.config import Settings
 from polyopus.domains.identity import admin, mfa
 from polyopus.platform.db import migrator as m
 from polyopus.platform.db.seed import ensure_admin, hash_password
+from polyopus.platform.security import tokens
 
 ROOT = Path(__file__).resolve().parents[2]
 MIGRATIONS = ROOT / "migrations"
@@ -235,3 +236,15 @@ def test_login_lockout_is_persistent_and_admin_can_unlock(tmp_path: Path) -> Non
         assert client.post("/api/v1/auth/login", json={
             "username": "bob", "password": "bob-pw-123",
         }).status_code == 200
+
+def test_tampered_and_malformed_tokens_rejected() -> None:
+    token = tokens.issue("unit-secret", {"sid": "se_1"}, 3600)
+    body, signature = token.split(".", 1)
+    assert tokens.verify("unit-secret", token)["sid"] == "se_1"
+    tampered = f"{body}.{signature[:-2]}AA"
+    with pytest.raises(tokens.TokenError, match="bad signature"):
+        tokens.verify("unit-secret", tampered)
+    with pytest.raises(tokens.TokenError, match="malformed"):
+        tokens.verify("unit-secret", "not-a-token")
+    with pytest.raises(tokens.TokenError, match="bad signature"):
+        tokens.verify("different-secret", token)

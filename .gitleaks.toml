@@ -1,0 +1,36 @@
+# LV3-03: gitleaks secret scanning configuration.
+# Extends the upstream default ruleset and only allowlists generated/vendored
+# paths and test fixtures. Do not add broad allowlists for real secret files.
+title = "polyopus gitleaks config"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Generated, vendored and local runtime artifacts"
+paths = [
+  '''^src/polyopus/web/assets/''',
+  '''^src/polyopus/web/index\.html$''',
+  '''^web/node_modules/''',
+  '''^web/\.playwright-output/''',
+  '''^web/\.screenshots/''',
+  '''^data/''',
+  '''^\.venv/''',
+  '''^docs/reports/''',
+  '''^generated/''',
+  '''^schemas/''',
+  '''^spikes/''',
+  '''^web/pnpm-lock\.yaml$''',
+  '''^uv\.lock$''',
+]
+
+# Intentional test-only credentials and example placeholders.
+regexes = [
+  '''(?i)test[-_]?(?:password|secret|key)''',
+  '''(?i)chat-e2e''',
+  '''(?i)polypus-.*-secret''',
+  '''(?i)smoke-pass-1''',
+  '''runtime-contract-pw''',
+  '''startup-smoke-pw''',
+  '''unit-secret''',
+]

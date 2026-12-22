@@ -211,7 +211,7 @@ export interface TeamRunBody { memberIds?: Array<string> | null; plan?: Array<Re
 export interface TeamStopBody { scope?: string }
 export interface TenantPurgeBody { confirmName: string; reason: string }
 export interface TestReplyBody { callback_url?: string | null }
-export interface Thread { agentId?: string | null; agentVersionId?: string | null; branchOf?: string | null; createdAt: number; lastMessageAt: number; ownerId?: string; pinned?: boolean; preview?: string | null; readOnly?: boolean; settings?: ThreadSettings; source?: string; sourceLabel?: string; status: string; threadId: string; title: string; unreadCount: number; visibility?: string }
+export interface Thread { agentId?: string | null; agentVersionId?: string | null; branchOf?: string | null; createdAt: number; lastMessageAt: number | null; ownerId?: string; pinned?: boolean; preview?: string | null; readOnly?: boolean; settings?: ThreadSettings; source?: string; sourceLabel?: string; status: string; threadId: string; title: string; unreadCount: number; visibility?: string }
 export interface ThreadDeleteResponse { compact?: boolean; ok: boolean; threadId: string; vacuumed?: boolean }
 export interface ThreadListResponse { items: Array<Thread> }
 export interface ThreadSettings { approvalPolicy?: "ask" | "auto"; approvedTools?: Array<string>; connectorIds?: Array<string>; dismissedTaskTurns?: Array<string>; kbIds?: Array<string>; mode?: "act" | "ask" | "plan"; model?: string; subagentIds?: Array<string>; ticketCards?: Record<string, string>; [key: string]: unknown }

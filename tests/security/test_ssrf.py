@@ -35,6 +35,11 @@ def test_loopback_only_allowed_in_dev() -> None:
         egress.validate_url("http://127.0.0.1:9000/hook", dev=False)
     with pytest.raises(AppError):
         egress.validate_url("http://localhost:9000/hook", dev=False)
+    # HTTPS satisfies the production scheme rule; loopback must still be
+    # blocked by the IP policy (not merely by requiring TLS).
+    with pytest.raises(AppError) as exc:
+        egress.validate_url("https://127.0.0.1:9000/hook", dev=False)
+    assert exc.value.details["reason"] == "private_target_blocked"
 
 
 def test_production_requires_https() -> None:

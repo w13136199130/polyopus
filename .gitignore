@@ -15,3 +15,7 @@ data/
 .env.*
 !.env.example
 .zcode/
+coverage.json
+requirements-audit.txt
+sbom.cdx.json
+/mutation-report.json

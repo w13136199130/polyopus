@@ -1,0 +1,52 @@
+{
+  "version": 1,
+  "ok": true,
+  "total": 10,
+  "killed": 10,
+  "score": 1.0,
+  "minScore": 1.0,
+  "survived": [],
+  "invalid": [],
+  "results": [
+    {
+      "id": "tokens-reject-tampered-signature",
+      "status": "killed"
+    },
+    {
+      "id": "tokens-reject-expired",
+      "status": "killed"
+    },
+    {
+      "id": "egress-block-private-addresses",
+      "status": "killed"
+    },
+    {
+      "id": "egress-loopback-dev-only",
+      "status": "killed"
+    },
+    {
+      "id": "quota-exact-limit-denied",
+      "status": "killed"
+    },
+    {
+      "id": "quota-zero-denies-user-agent",
+      "status": "killed"
+    },
+    {
+      "id": "usage-pricing-input-tokens",
+      "status": "killed"
+    },
+    {
+      "id": "worker-lease-exclusive-owner",
+      "status": "killed"
+    },
+    {
+      "id": "transaction-commit-success",
+      "status": "killed"
+    },
+    {
+      "id": "async-timeout-kills-child",
+      "status": "killed"
+    }
+  ]
+}

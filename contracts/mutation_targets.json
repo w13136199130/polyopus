@@ -1,0 +1,117 @@
+{
+  "version": 1,
+  "comment": "LV3-03 curated mutation targets for critical security, concurrency and accounting logic. Every mutant must be killed by the listed targeted tests; add mutants rather than relaxing the score.",
+  "min_score": 1.0,
+  "mutants": [
+    {
+      "id": "tokens-reject-tampered-signature",
+      "area": "security",
+      "file": "src/polyopus/platform/security/tokens.py",
+      "description": "Token signature comparison must reject modified signatures",
+      "old": "    if not hmac.compare_digest(_sign(secret, body), signature):\n        raise TokenError(\"bad signature\")",
+      "new": "    if False:\n        raise TokenError(\"bad signature\")",
+      "tests": [
+        "tests/security/test_auth_hardening.py::test_tampered_and_malformed_tokens_rejected"
+      ]
+    },
+    {
+      "id": "tokens-reject-expired",
+      "area": "security",
+      "file": "src/polyopus/platform/security/tokens.py",
+      "description": "Expired tokens must not authenticate",
+      "old": "    if int(claims.get(\"exp\", 0)) < int(time.time()):\n        raise TokenError(\"expired\")",
+      "new": "    if False:\n        raise TokenError(\"expired\")",
+      "tests": [
+        "tests/requirements/test_gate_batch.py::test_expired_token_returns_401"
+      ]
+    },
+    {
+      "id": "egress-block-private-addresses",
+      "area": "security",
+      "file": "src/polyopus/platform/security/egress.py",
+      "description": "Private/loopback/link-local/reserved IP literals must be blocked",
+      "old": "    return bool(\n        ip.is_private\n        or ip.is_link_local",
+      "new": "    return bool(\n        False\n        or ip.is_link_local",
+      "tests": [
+        "tests/security/test_ssrf.py::test_literal_private_and_metadata_rejected"
+      ]
+    },
+    {
+      "id": "egress-loopback-dev-only",
+      "area": "security",
+      "file": "src/polyopus/platform/security/egress.py",
+      "description": "Loopback targets must be rejected unless dev is enabled",
+      "old": "    if ip.is_loopback:\n        return not dev",
+      "new": "    if ip.is_loopback:\n        return False",
+      "tests": [
+        "tests/security/test_ssrf.py::test_loopback_only_allowed_in_dev"
+      ]
+    },
+    {
+      "id": "quota-exact-limit-denied",
+      "area": "accounting",
+      "file": "src/polyopus/domains/usage/quota.py",
+      "description": "Usage at the exact quota limit must be denied",
+      "old": "            if current >= limit:\n                return QuotaViolation(",
+      "new": "            if current > limit:\n                return QuotaViolation(",
+      "tests": [
+        "tests/integration/test_quota.py::test_post_turn_returns_402_when_tenant_requests_exceeded"
+      ]
+    },
+    {
+      "id": "quota-zero-denies-user-agent",
+      "area": "security",
+      "file": "src/polyopus/domains/usage/quota.py",
+      "description": "A user_agent limit of zero must deny access with 403",
+      "old": "            if scope == \"user_agent\" and limit == 0:\n                return QuotaViolation(",
+      "new": "            if scope == \"user_agent\" and limit < 0:\n                return QuotaViolation(",
+      "tests": [
+        "tests/integration/test_agent_quota.py::test_zero_limit_denies_only_that_user_and_expert"
+      ]
+    },
+    {
+      "id": "usage-pricing-input-tokens",
+      "area": "accounting",
+      "file": "src/polyopus/domains/usage/service.py",
+      "description": "Input token pricing must contribute to cost_micros",
+      "old": "        round(row[\"input_per_mtok\"] * input_tokens)\n        + round(row[\"output_per_mtok\"] * output_tokens)",
+      "new": "        round(row[\"input_per_mtok\"] * input_tokens * 0)\n        + round(row[\"output_per_mtok\"] * output_tokens)",
+      "tests": [
+        "tests/integration/test_usage.py::test_price_usage_uses_latest_version"
+      ]
+    },
+    {
+      "id": "worker-lease-exclusive-owner",
+      "area": "concurrency",
+      "file": "src/polyopus/platform/db/worker_lease.py",
+      "description": "An unexpired lease must exclude a different owner",
+      "old": "            and str(row[\"owner\"]) != owner\n            and int(row[\"lease_until\"]) >= ts",
+      "new": "            and False\n            and int(row[\"lease_until\"]) >= ts",
+      "tests": [
+        "tests/integration/test_worker_lease.py::test_lease_excludes_second_owner_until_release"
+      ]
+    },
+    {
+      "id": "transaction-commit-success",
+      "area": "concurrency",
+      "file": "src/polyopus/platform/db/tx.py",
+      "description": "Successful transaction blocks must commit",
+      "old": "        else:\n            conn.execute(\"COMMIT\")",
+      "new": "        else:\n            conn.execute(\"ROLLBACK\")",
+      "tests": [
+        "tests/integration/test_db_tx.py::test_transaction_commits_and_rolls_back"
+      ]
+    },
+    {
+      "id": "async-timeout-kills-child",
+      "area": "concurrency",
+      "file": "src/polyopus/workers/async_tools.py",
+      "description": "Timed-out async tool child process must be killed",
+      "old": "                if now >= deadline:\n                    _kill_process(proc)\n                    _finalize(",
+      "new": "                if now >= deadline:\n                    pass\n                    _finalize(",
+      "tests": [
+        "tests/integration/test_async_tools.py::test_timeout_kills_child_process_and_leaves_no_worker"
+      ]
+    }
+  ]
+}

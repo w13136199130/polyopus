@@ -3,14 +3,18 @@ name: ci
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  check:
+  # Full Linux gate: lint/type/imports/schema/contracts/full tests/web build/
+  # vitest/Playwright e2e plus crash-recovery stability.
+  linux-full:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -50,8 +54,9 @@ jobs:
             uv run pytest tests/e2e/test_kill9.py -q
           done
 
-  windows-core:
-    runs-on: windows-latest
+  # P3-06/P3-13: SAST, dependency, secret and SBOM gates.
+  security:
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
@@ -63,22 +68,195 @@ jobs:
       - name: Sync dependencies
         run: uv sync --frozen
 
-      - name: Static gates
+      - name: Internal security gate (patterns, configs, no allowlist growth)
+        run: uv run python tools/security_gate.py
+
+      - name: Semgrep SAST
+        run: |
+          uvx semgrep scan --config .semgrep.yml --metrics=off \
+            --severity ERROR --error src
+
+      - name: Bandit SAST (HIGH severity/high confidence)
+        run: uvx bandit -r src -c pyproject.toml -lll -iii -q
+
+      - name: Python dependency audit (pip-audit)
+        run: |
+          uv export --frozen --no-dev --no-emit-project --no-hashes \
+            --format requirements-txt --output-file requirements-audit.txt
+          uvx pip-audit --requirement requirements-audit.txt --strict
+
+      - name: Install Node 22 + pnpm
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: corepack enable
+
+      - name: Install frontend dependencies
+        run: pnpm --dir web install --frozen-lockfile
+
+      - name: Frontend dependency audit (pnpm audit)
+        run: pnpm --dir web audit --audit-level high
+
+      - name: Trivy filesystem scan (HIGH/CRITICAL)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,secret,misconfig
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+          skip-dirs: .venv,web/node_modules,data,src/polyopus/web,.git,.pytest_cache
+
+      - name: Trivy SBOM (CycloneDX)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln
+          format: cyclonedx
+          output: sbom.cdx.json
+          exit-code: "0"
+          skip-dirs: .venv,web/node_modules,data,src/polyopus/web,.git,.pytest_cache
+
+      - name: Upload SBOM
+        uses: actions/upload-artifact@v4
+        with:
+          name: sbom-cyclonedx
+          path: sbom.cdx.json
+
+      - name: Install gitleaks
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/gitleaks/gitleaks/master/scripts/install.sh \
+            | sh -s -- -b /usr/local/bin v8.18.4
+
+      - name: Gitleaks secret scan
+        run: |
+          gitleaks detect --source . --config .gitleaks.toml --redact \
+            --verbose --exit-code 1
+
+  # P3-15: Windows + Linux matrix with static gates, key integration,
+  # cross-platform specifics, real startup smoke and browser e2e smoke.
+  cross-platform:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            pw_channel: chrome
+          - os: windows-latest
+            pw_channel: msedge
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      PW_CHANNEL: ${{ matrix.pw_channel }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Sync dependencies
+        run: uv sync --frozen
+
+      - name: Static and contract gates
         run: |
           uv run python -m ruff check src tests
           uv run python -m mypy src
           uv run lint-imports
           uv run python tools/extract_ddl.py --check
+          uv run python tools/reconcile_schema.py --check
           uv run python tools/generate_pg_migrations.py --check
           uv run python tools/extract_errors.py --check
           uv run python tools/export_implemented.py --check
           uv run python tools/generate_openapi_ts.py --check
+          uv run python tools/generate_capabilities.py --check
           uv run python -m contracts.check
-          uv run python -m contracts.coverage_check
+          uv run python -m contracts.coverage_check --strict
+          uv run python -m contracts.runtime_check
+          uv run python tools/security_gate.py
 
       - name: Eval gate (golden recall@5/MRR + memory probes)
         run: uv run python -m polyopus eval --gate
 
-      - name: Windows key integration/security/chaos tests
+      - name: Cross-platform, security, chaos and key integration tests
         run: |
-          uv run python -m pytest tests/unit tests/security tests/chaos tests/integration/test_db_tx.py tests/integration/test_recovery.py tests/integration/test_worker_state_machine.py tests/integration/test_pg_migrations.py tests/integration/test_migrator.py -q
+          uv run python -m pytest tests/platform tests/unit tests/security tests/chaos tests/integration/test_db_tx.py tests/integration/test_recovery.py tests/integration/test_worker_state_machine.py tests/integration/test_worker_lease.py tests/integration/test_async_tools.py tests/integration/test_schedule.py tests/integration/test_pg_migrations.py tests/integration/test_migrator.py -q
+
+      - name: Runtime contract gate (Schemathesis-equivalent)
+        run: uv run python tools/runtime_contract_gate.py
+
+      - name: Real startup smoke (CLI serve + embedded worker)
+        run: uv run python scripts/smoke_startup.py
+
+      - name: Install Node 22 + pnpm
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: corepack enable
+
+      - name: Install frontend dependencies
+        run: pnpm --dir web install --frozen-lockfile
+
+      - name: Frontend typecheck, lint and unit tests
+        run: |
+          pnpm --dir web exec tsc --noEmit
+          pnpm --dir web exec eslint .
+          pnpm --dir web exec vitest run
+
+      - name: Frontend production build
+        run: pnpm --dir web build
+
+      - name: Cross-platform browser e2e smoke
+        run: pnpm --dir web exec playwright test e2e/chat-sessions.spec.ts e2e/workspace.spec.ts
+
+  # P3-11: mutation score on critical modules + changed-line coverage.
+  quality:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Sync dependencies
+        run: uv sync --frozen
+
+      - name: Mutation gate (security / concurrency / accounting)
+        run: uv run python tools/mutation_gate.py --json-out mutation-report.json
+
+      - name: Upload mutation report
+        uses: actions/upload-artifact@v4
+        with:
+          name: mutation-report
+          path: mutation-report.json
+
+      - name: Resolve PR base
+        shell: bash
+        run: |
+          BASE="${{ github.event.pull_request.base.sha || github.event.before }}"
+          if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
+            BASE="HEAD~1"
+          fi
+          echo "BASE_SHA=$BASE" >> "$GITHUB_ENV"
+
+      - name: Full tests with coverage
+        run: |
+          uv run --with coverage --with pytest-cov pytest --cov=polyopus \
+            --cov-report=json:coverage.json -q
+
+      - name: Changed-line coverage gate (no allowlist growth)
+        run: |
+          uv run python tools/changed_line_coverage.py \
+            --base "$BASE_SHA" --coverage-json coverage.json --threshold 70
+
+      - name: Runtime contract gate (release gate)
+        run: uv run python tools/runtime_contract_gate.py

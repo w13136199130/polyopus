@@ -1,0 +1,54 @@
+# LV3-03: repository-owned Semgrep SAST rules (ERROR severity gates CI).
+# Runs against `src` in CI together with the local tools/security_gate.py.
+rules:
+  - id: polyopus-no-shell-true-or-os-system
+    message: Do not execute shell commands through a shell; use argv lists.
+    languages: [python]
+    severity: ERROR
+    patterns:
+      - pattern-either:
+          - pattern: subprocess.$F(..., shell=True, ...)
+          - pattern: os.system(...)
+          - pattern: os.popen(...)
+  - id: polyopus-no-dynamic-eval
+    message: Dynamic eval/exec is forbidden in production source.
+    languages: [python]
+    severity: ERROR
+    patterns:
+      - pattern-either:
+          - pattern: eval(...)
+          - pattern: exec(...)
+  - id: polyopus-no-insecure-tls
+    message: TLS verification must not be disabled.
+    languages: [python]
+    severity: ERROR
+    patterns:
+      - pattern-either:
+          - pattern: $F(..., verify=False, ...)
+          - pattern: ssl._create_unverified_context(...)
+  - id: polyopus-no-hardcoded-secret
+    message: Do not hardcode API keys or long secret literals.
+    languages: [python]
+    severity: ERROR
+    patterns:
+      - pattern: $KEY = $VALUE
+      - metavariable-regex:
+          metavariable: $KEY
+          regex: (?i)^(api_key|apikey|secret_key|access_token|private_key)$
+      - metavariable-pattern:
+          metavariable: $VALUE
+          language: generic
+          pattern-regex: ^['"][A-Za-z0-9_\-./+=]{20,}['"]$
+  - id: polyopus-no-unsafe-pickle-loads
+    message: Avoid pickle.loads on untrusted input.
+    languages: [python]
+    severity: ERROR
+    pattern: pickle.loads(...)
+  - id: polyopus-no-unsafe-yaml-load
+    message: Use yaml.safe_load instead of yaml.load without an explicit SafeLoader.
+    languages: [python]
+    severity: ERROR
+    patterns:
+      - pattern: yaml.load(...)
+      - pattern-not: yaml.load(..., Loader=yaml.SafeLoader, ...)
+      - pattern-not: yaml.load(..., Loader=yaml.CSafeLoader, ...)

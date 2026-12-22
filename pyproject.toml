@@ -62,3 +62,25 @@ python_version = "3.12"
 strict = true
 packages = ["polyopus"]
 mypy_path = "src"
+
+[tool.bandit]
+# LV3-03: SAST scans production source only; CI fails on HIGH severity/high
+# confidence findings. Tests intentionally contain fake credentials and
+# subprocess helpers, so they are outside this scan.
+exclude_dirs = ["tests", "web", "data", ".venv", "spikes", "prototype"]
+skips = ["B101"]
+
+[tool.coverage.run]
+# LV3-03: source coverage configuration shared by CI's changed-line gate.
+source = ["polyopus"]
+branch = true
+parallel = false
+
+[tool.coverage.report]
+exclude_lines = [
+  "pragma: no cover",
+  "if TYPE_CHECKING:",
+  "if __name__ == .__main__.:",
+  "raise NotImplementedError",
+]
+show_missing = true

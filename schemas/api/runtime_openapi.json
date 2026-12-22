@@ -7568,7 +7568,10 @@
             "type": "integer"
           },
           "lastMessageAt": {
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "ownerId": {
             "type": "string"

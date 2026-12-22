@@ -1,10 +1,10 @@
 /** 个性化 · 技能：已安装 / 内置 / 市场 / 技能包（Octop 式子页）。 */
 
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import {
-  Button, Dialog, Drawer, Empty, ErrorState, Loading, StatusTag, Switch, Table,
-  Tabs, Toast, ViewToggle, type Column, type ToastTone, type ViewMode,
+  Button, Dialog, Drawer, Empty, ErrorState, Loading, StatusTag, Switch,
+  Tabs, Toast, ViewToggle, type ToastTone, type ViewMode,
 } from "@/components/ui";
 import type { Skill, SkillMarketEntry } from "@/lib/api/wire";
 import {
@@ -19,174 +19,18 @@ import {
   useSkillPacks,
 } from "@/features/skills/api";
 import { useAgents } from "@/features/agents/api";
-import { ApiError } from "@/lib/api/client";
 import { MarkdownView } from "@/components/markdown/MarkdownView";
 import { useDebouncedValue } from "@/lib/useDebouncedValue";
 import icons from "@/layouts/icons";
-import { SkillIcon } from "@/features/skills/SkillIcon";
 import { MarketSkillCard } from "@/features/skills/MarketSkillCard";
 import { SkillDetailMeta } from "@/features/skills/SkillDetailMeta";
-import {
-  skillDisplayDescription, skillDisplayName,
-} from "@/features/skills/display";
 import styles from "./PersonalizationPage.module.css";
 
-type SkillSub = "installed" | "builtin" | "market" | "packs";
-type MarketCategory = "recommended" | "trending" | "downloads" | "newest";
-
-const SUB_TABS: Array<[SkillSub, string]> = [
-  ["installed", "已安装技能"],
-  ["builtin", "内置技能"],
-  ["market", "技能市场"],
-  ["packs", "技能包"],
-];
-
-const MARKET_CATEGORIES: Array<[MarketCategory, string]> = [
-  ["recommended", "为你推荐"],
-  ["trending", "近期飙升"],
-  ["downloads", "下载热榜"],
-  ["newest", "最近上新"],
-];
-
-function ReadonlyField({
-  label, value, testId, mono, multiline, action,
-}: {
-  label: string;
-  value: string;
-  testId?: string;
-  mono?: boolean;
-  multiline?: boolean;
-  action?: ReactNode;
-}) {
-  return (
-    <div className={styles.skillField}>
-      <div className={styles.skillFieldHead}>
-        <span className={styles.skillFieldLabel}>{label}</span>
-        {action}
-      </div>
-      <div
-        className={`${styles.skillFieldValue} ${mono ? styles.skillFieldMono : ""} ${
-          multiline ? styles.skillFieldMultiline : ""
-        }`}
-        data-testid={testId}
-      >
-        {value || "—"}
-      </div>
-    </div>
-  );
-}
-
-function skillActionError(cause: unknown): string {
-  if (cause instanceof ApiError && cause.code === "SKILL_DEPENDENCY_MISSING") {
-    const raw = cause.details.missingDependencies;
-    const missing = Array.isArray(raw)
-      ? raw.map((item) => String(item)).filter(Boolean)
-      : [];
-    if (missing.length) return `依赖缺失：${missing.join("、")}`;
-  }
-  return cause instanceof Error ? `操作失败：${cause.message}` : "操作失败";
-}
-
-function SkillCard({
-  skill, builtin, onOpen, onToggle, onDelete, deleteLabel, selectable, selected,
-  onSelect,
-}: {
-  skill: Skill;
-  builtin: boolean;
-  onOpen: () => void;
-  onToggle: (enabled: boolean) => void;
-  onDelete?: () => void;
-  /** "移除" for assembly drafts, "卸载" for this expert's installed list. */
-  deleteLabel?: string;
-  selectable?: boolean;
-  selected?: boolean;
-  onSelect?: (selected: boolean) => void;
-}) {
-  const enabled = skill.enabled !== false;
-  return (
-    <article
-      className={`${styles.skillCard} ${!enabled ? styles.builtinOff : ""}`}
-      data-testid={builtin ? "builtin-skill-card" : "installed-skill-card"}
-      role="button"
-      tabIndex={0}
-      onClick={onOpen}
-      onKeyDown={(event) => {
-        if (event.key === "Enter" || event.key === " ") onOpen();
-      }}
-    >
-      <div className={styles.skillCardHead}>
-        {selectable ? (
-          <label
-            className={styles.skillSelect}
-            onClick={(event) => event.stopPropagation()}
-          >
-            <input
-              type="checkbox"
-              data-testid="agent-skill-check"
-              aria-label={skillDisplayName(skill)}
-              checked={Boolean(selected)}
-              onChange={(event) => onSelect?.(event.target.checked)}
-            />
-          </label>
-        ) : null}
-        <SkillIcon name={skillDisplayName(skill)} emoji={skill.emoji} size={38} />
-        <div className={styles.skillCardTitle}>
-          <b>{skillDisplayName(skill)}</b>
-          <div className={styles.skillCardTags}>
-            <StatusTag tone="neutral">{builtin ? "内置" : "技能包"}</StatusTag>
-            <StatusTag tone={enabled ? "green" : "neutral"}>
-              {enabled ? "已启用" : "已停用"}
-            </StatusTag>
-            {selectable && selected ? (
-              <StatusTag tone="blue">已装配</StatusTag>
-            ) : null}
-          </div>
-        </div>
-      </div>
-      <p className={styles.skillCardDesc}>
-        {skillDisplayDescription(skill) || "暂无描述"}
-      </p>
-      <div className={styles.skillCardFoot}>
-        <Button
-          size="sm"
-          variant="ghost"
-          data-testid={builtin ? "builtin-skill-detail" : "installed-skill-detail"}
-          onClick={(event) => {
-            event.stopPropagation();
-            onOpen();
-          }}
-        >
-          查看详情
-        </Button>
-        <span className={styles.spacer} />
-        <Button
-          size="sm"
-          variant={enabled ? "outline" : "primary"}
-          data-testid={`${builtin ? "builtin" : "installed"}-toggle-${skill.skillId}`}
-          onClick={(event) => {
-            event.stopPropagation();
-            onToggle(!enabled);
-          }}
-        >
-          {enabled ? "停用" : "启用"}
-        </Button>
-        {onDelete ? (
-          <Button
-            size="sm"
-            variant="outlineDanger"
-            data-testid={`installed-delete-${skill.skillId}`}
-            onClick={(event) => {
-              event.stopPropagation();
-              onDelete();
-            }}
-          >
-            {deleteLabel ?? (selectable ? "移除" : "卸载")}
-          </Button>
-        ) : null}
-      </div>
-    </article>
-  );
-}
+import {
+  MARKET_CATEGORIES, ReadonlyField, SUB_TABS, SkillCard, skillActionError,
+  type MarketCategory, type SkillSub,
+} from "./SkillsPanelParts";
+import { SkillsTable } from "./SkillsPanelTable";
 
 export function SkillsPanel({
   expertId, embedded = false, hideExpertBar = false, catalogBindings = true,
@@ -501,111 +345,26 @@ export function SkillsPanel({
   const visibleMarket = market;
 
   function skillTable(items: Skill[], builtin: boolean) {
-    const columns: Array<Column<Skill>> = [
-      {
-        key: "name",
-        header: "名称",
-        render: (skill) => (
-          <div className={styles.tableSkill}>
-            <SkillIcon name={skillDisplayName(skill)} emoji={skill.emoji} size={24} />
-            <b>{skillDisplayName(skill)}</b>
-          </div>
-        ),
-      },
-      {
-        key: "source",
-        header: "来源",
-        width: "150px",
-        render: (skill) => (builtin ? "内置" : skill.packName || "技能包"),
-      },
-      {
-        key: "description",
-        header: "描述",
-        render: (skill) => skillDisplayDescription(skill) || "暂无描述",
-      },
-    ];
-    if (draftBindingsMode && !builtin) {
-      columns.unshift({
-        key: "select",
-        header: "",
-        width: "42px",
-        render: (skill) => (
-          <input
-            type="checkbox"
-            data-testid="agent-skill-check"
-            aria-label={skillDisplayName(skill)}
-            checked={draftBindingSet.has(skill.skillId)}
-            onChange={(event) => setDraftBindings((current) => (
-              event.target.checked
-                ? [...current, skill.skillId]
-                : current.filter((id) => id !== skill.skillId)
-            ))}
-          />
-        ),
-      });
-    }
-    columns.push({
-      key: "status",
-      header: "状态",
-      width: "90px",
-      render: (skill) => (
-        <StatusTag tone={skill.enabled === false ? "neutral" : "green"}>
-          {skill.enabled === false ? "已停用" : "已启用"}
-        </StatusTag>
-      ),
-    });
-    columns.push({
-      key: "actions",
-      header: "",
-      width: builtin ? "170px" : "240px",
-      render: (skill) => (
-        <div className={styles.tableActions}>
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => {
-              setViewingId(skill.skillId);
-              setViewTab("preview");
-            }}
-          >
-            查看详情
-          </Button>
-          <Button
-            size="sm"
-            variant={skill.enabled === false ? "primary" : "outline"}
-            data-testid={`${builtin ? "builtin" : "installed"}-table-toggle-${skill.skillId}`}
-            onClick={() => toggleSkill(skill.skillId, skill.enabled === false, builtin, skill.name)}
-          >
-            {skill.enabled === false ? "启用" : "停用"}
-          </Button>
-          {builtin ? null : (
-            <Button
-              size="sm"
-              variant="outlineDanger"
-              data-testid={`installed-table-delete-${skill.skillId}`}
-              onClick={() => setUninstallTarget(skill)}
-            >
-              卸载
-            </Button>
-          )}
-        </div>
-      ),
-    });
     return (
-      <div
-        className={styles.skillTable}
-        data-testid={builtin ? "builtin-skill-table" : "installed-skill-table"}
-      >
-        <Table
-          caption={builtin ? "内置技能" : "已安装技能"}
-          columns={columns}
-          rows={items}
-          rowKey={(skill) => skill.skillId}
-        />
-      </div>
+      <SkillsTable
+        items={items}
+        builtin={builtin}
+        draftBindingsMode={draftBindingsMode}
+        draftBindingSet={draftBindingSet}
+        onToggleDraft={(skillId, checked) => setDraftBindings((current) => (
+          checked
+            ? [...current, skillId]
+            : current.filter((id) => id !== skillId)
+        ))}
+        onView={(skill) => {
+          setViewingId(skill.skillId);
+          setViewTab("preview");
+        }}
+        onToggle={toggleSkill}
+        onUninstall={setUninstallTarget}
+      />
     );
   }
-
   if (catalogQuery.isLoading || packsQuery.isLoading) {
     return <Loading label="载入技能库…" />;
   }

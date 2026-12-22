@@ -1,0 +1,4 @@
+{
+  "comment": "LV3-03: changed-line coverage allowlist is intentionally empty and may not grow. Add tests instead of allowlisting source lines.",
+  "files": {}
+}

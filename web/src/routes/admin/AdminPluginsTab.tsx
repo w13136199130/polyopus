@@ -30,91 +30,10 @@ import type { PluginMarketItem, PluginRow } from "@/lib/api/wire";
 import icons from "@/layouts/icons";
 import styles from "./AdminPlugins.module.css";
 
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : "操作失败";
-}
-
-function Icon({ path, size = 16 }: { path: string; size?: number }) {
-  return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.8"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d={path} />
-    </svg>
-  );
-}
-
-function isEnabled(plugin: PluginRow): boolean {
-  return plugin.status === "ready" || plugin.status === "enabled";
-}
-
-function statusText(plugin: PluginRow): string {
-  if (plugin.revoked) return "已撤销";
-  if (plugin.status === "failed") return "加载失败";
-  if (!isEnabled(plugin)) return "已停用";
-  return plugin.runtimeReady ? "已加载" : "已登记";
-}
-
-const PERMISSION_LABELS: Record<string, string> = {
-  network: "网络访问",
-  "tools:call": "调用插件工具",
-};
-
-function permissionLabel(code: string): string {
-  return PERMISSION_LABELS[code] ?? code;
-}
-
-function formatInstalledAt(timestamp: number): string {
-  if (!timestamp) return "—";
-  return new Date(timestamp * 1000).toLocaleString("zh-CN", {
-    year: "numeric", month: "2-digit", day: "2-digit",
-    hour: "2-digit", minute: "2-digit",
-  });
-}
-
-function PluginIcon({
-  icon, color, size = "md",
-}: {
-  icon?: string;
-  color?: string;
-  size?: "sm" | "md" | "lg";
-}) {
-  return (
-    <span
-      className={`${styles.pluginIcon} ${styles[`pluginIcon_${size}`]}`}
-      style={{ background: color || "#6366f1" }}
-      aria-hidden="true"
-    >
-      {icon || "🧩"}
-    </span>
-  );
-}
-
-const MANIFEST_HELP = `{
-  "id": "my-plugin",
-  "name": "我的插件",
-  "version": "1.0.0",
-  "apiVersion": "2.0",
-  "description": "插件说明",
-  "category": "工具",
-  "permissions": ["tools:call"],
-  "runtime": {
-    "transport": "stdio",
-    "command": "python",
-    "args": ["-m", "my_plugin.server"],
-    "cwd": ".",
-    "timeoutSeconds": 20
-  },
-  "tools": ["run"]
-}`;
+import {
+  Icon, MANIFEST_HELP, PluginIcon, formatInstalledAt, isEnabled, messageOf,
+  permissionLabel, statusText,
+} from "./AdminPluginsHelpers";
 
 export function AdminPluginsTab({
   onNotice,
