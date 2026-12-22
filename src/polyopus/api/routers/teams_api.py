@@ -26,11 +26,15 @@ class TeamCreateBody(BaseModel):
     member_ids: list[str] | None = Field(
         default=None, validation_alias=AliasChoices("memberIds", "member_ids"),
     )
+    mode: str | None = None
+    routing: dict[str, object] | None = None
 
 
 class TeamPatchBody(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=100)
     description: str | None = None
+    mode: str | None = None
+    routing: dict[str, object] | None = None
 
 
 class TeamMemberBody(BaseModel):
@@ -49,8 +53,10 @@ class TeamRunBody(BaseModel):
     member_ids: list[str] | None = Field(
         default=None, validation_alias=AliasChoices("memberIds", "member_ids"),
     )
-    # Coordinator split: [{memberAgentId, task}]. Omitted -> same task to all.
-    plan: list[dict[str, str]] | None = None
+    # Coordinator split: [{memberAgentId, task, id?, dependsOn?, priority?}].
+    plan: list[dict[str, object]] | None = None
+    mode: str | None = None
+    budget: dict[str, object] | None = None
 
 
 class TeamStopBody(BaseModel):
@@ -82,6 +88,7 @@ def create_team(
         conn, tenant_id=user.tenant_id, created_by=user.user_id,
         name=body.name, description=body.description,
         lead_id=body.lead_id, member_ids=body.member_ids,
+        mode=body.mode, routing=body.routing,
     )
 
 
@@ -109,7 +116,8 @@ def update_team(
     )
     return service.update_team(
         conn, tenant_id=user.tenant_id, team_id=team_id,
-        name=body.name, description=body.description, by=user.user_id,
+        name=body.name, description=body.description,
+        mode=body.mode, routing=body.routing, by=user.user_id,
     )
 
 
@@ -174,7 +182,7 @@ def start_team_run(
     return service.start_team_run(
         conn, store, tenant_id=user.tenant_id, team_id=team_id,
         task=body.task, by=user.user_id, member_ids=body.member_ids,
-        plan=body.plan,
+        plan=body.plan, mode=body.mode, budget=body.budget,
     )
 
 

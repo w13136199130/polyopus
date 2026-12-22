@@ -204,10 +204,10 @@ export interface SubagentInstallBody { catalogId: string }
 export interface SubagentListResponse { items: Array<SubagentRow> }
 export interface SubagentPatchBody { capabilities?: Record<string, unknown> | null; color?: string | null; description?: string | null; emoji?: string | null; instructions?: string | null; model?: string | null; name?: string | null }
 export interface SubagentRow { agentId: string; catalogHash?: string; catalogId: string | null; catalogLatestHash?: string | null; catalogLatestVersion?: string | null; catalogVersion?: string; color: string; createdAt: number; description: string; emoji: string; enabled: boolean; instructions: string; model: string | null; name: string; source: "created" | "catalog" | "migrated"; subagentId: string; updatedAt: number; upgradeAvailable: boolean }
-export interface TeamCreateBody { description?: string | null; leadId?: string | null; memberIds?: Array<string> | null; name: string }
+export interface TeamCreateBody { description?: string | null; leadId?: string | null; memberIds?: Array<string> | null; mode?: string | null; name: string; routing?: Record<string, unknown> | null }
 export interface TeamMemberBody { agentId: string; role?: string }
-export interface TeamPatchBody { description?: string | null; name?: string | null }
-export interface TeamRunBody { memberIds?: Array<string> | null; plan?: Array<Record<string, string>> | null; task: string }
+export interface TeamPatchBody { description?: string | null; mode?: string | null; name?: string | null; routing?: Record<string, unknown> | null }
+export interface TeamRunBody { budget?: Record<string, unknown> | null; memberIds?: Array<string> | null; mode?: string | null; plan?: Array<Record<string, unknown>> | null; task: string }
 export interface TeamStopBody { scope?: string }
 export interface TenantPurgeBody { confirmName: string; reason: string }
 export interface TestReplyBody { callback_url?: string | null }

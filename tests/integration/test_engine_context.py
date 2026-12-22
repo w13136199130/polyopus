@@ -139,8 +139,14 @@ def test_plain_thread_has_no_expert_prefix(tmp_path: Path) -> None:
         )
     )
     messages = recorder.requests[0].messages
-    assert messages[0].role == "user"
-    assert messages[0].content == "你好"
+    # Plain threads still receive the global untrusted-content safety prompt,
+    # but no expert/persona prefix is fabricated.
+    assert not any(
+        message.role == "system" and "专家" in message.content
+        for message in messages
+    )
+    user_messages = [message for message in messages if message.role == "user"]
+    assert user_messages and user_messages[0].content == "你好"
     conn.close()
 
 

@@ -24,7 +24,9 @@ POLL_SECONDS = 1.0
 
 def process_once(conn: sqlite3.Connection) -> dict[str, int]:
     store = EventStore(conn)
-    claimed = orchestration.claim_pending(conn, limit=5)
+    recovered = orchestration.recover_stale_runs(conn, store)
+    finished = orchestration.observe_running(conn, store)
+    claimed = orchestration.claim_pending(conn, limit=5, store=store)
     started = 0
     for row in claimed:
         try:
@@ -35,8 +37,10 @@ def process_once(conn: sqlite3.Connection) -> dict[str, int]:
                 logger, 40, "delegation.start_failed",
                 delegation_id=str(row["delegation_id"]), error=str(exc),
             )
-    finished = orchestration.observe_running(conn, store)
-    return {"started": started, "finished": finished}
+    return {
+        "started": started, "finished": finished,
+        "recovered": len(recovered),
+    }
 
 
 def run_delegations_loop(

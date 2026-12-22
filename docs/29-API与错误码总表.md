@@ -696,9 +696,9 @@
 | Method | Path | 说明 |
 |---|---|---|
 | GET | `/teams` | 团队列表，`status/q` |
-| POST | `/teams` | 创建团队（负责人 `lead` + 成员；`lead` 仅展示） |
-| GET | `/teams/{teamId}` | 团队详情（含成员与忙碌态） |
-| PATCH | `/teams/{teamId}` | 修改设置 |
+| POST | `/teams` | 创建团队（负责人 `lead` + 成员；`lead` 仅展示）；可带 `mode=parallel_fanout\|supervisor` 与 `routing`（含预算默认） |
+| GET | `/teams/{teamId}` | 团队详情（含成员、模式/能力元数据与 `latestRun`） |
+| PATCH | `/teams/{teamId}` | 修改名称/描述/`mode`/`routing` |
 | DELETE | `/teams/{teamId}` | 删除团队 |
 | POST | `/teams/{teamId}/members` | 添加成员 |
 | DELETE | `/teams/{teamId}/members/{agentId}` | 移除成员 |
@@ -790,7 +790,7 @@
 | PATCH | `/auth/me` | 更新当前用户资料 |
 | PATCH | `/tickets/{id}` | 更新工单标题/说明 |
 | POST | `/channels/{kind}/{channelId}/events` | 通道公网回调入口（飞书事件） |
-| POST | `/teams/{id}/runs` | 团队并行派发（同任务分发 + 确定性汇总；`plan` 可选手动拆分；返回 `mode/planner/summaryMode/negotiation`） |
+| POST | `/teams/{id}/runs` | 团队运行：默认并行派发（同任务分发 + 确定性汇总），`mode=supervisor` 走 lead 模型规划/依赖/预算/确定性降级；`plan` 可选 `{id,memberAgentId,task,dependsOn,priority}` 手动拆分，`mode`/`budget` 可按次覆盖；返回 `runId/plan/budget/usage/fallbackReason/mode/planner/summaryMode/negotiation` 与持久化 `delegations(taskId/dependsOn/priority)` |
 | POST | `/threads/{id}/branch` | 从会话分支创建新线程 |
 | POST | `/tickets` | 创建手动工单 |
 | POST | `/tickets/watchdog/run` | 手动触发工单 watchdog 扫描 |

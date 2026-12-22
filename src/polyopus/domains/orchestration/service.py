@@ -1,16 +1,19 @@
 """Teams, rosters and delegation runs (v1.1 orchestration).
 
 A team is a tenant-scoped roster of existing experts (`agent_id`) with an
-optional lead label (`role=lead`, display only) and zero or more `member`s.
-Slice 1 persists the roster; slice 2 adds `delegations`: a team run is an
-explicit parallel fan-out (the same task goes to every selected member unless
-the caller supplies a manual plan), each member works in their own child
-thread, and the room thread receives `delegation.started/ended` events plus a
-deterministic summary. There is no autonomous planner/negotiation loop yet.
+optional lead (`role=lead`) and zero or more `member`s. Team runs default to
+the deterministic parallel fan-out (same task to every selected member, or a
+caller-supplied plan), each member works in their own child thread, and the
+room thread receives `delegation.started/ended` events plus a deterministic
+summary. Opt-in `mode=supervisor` adds a bounded lead-model planner (see
+`supervisor.py`) with persisted `team_runs` plans/budgets/usage and
+dependency-aware subtasks in `delegations`, falling back deterministically on
+planner failure. There is no negotiation loop.
 
 Delegation execution is split across two workers: this module claims pending
-rows and posts one child turn per member; the existing turn worker runs the
-turn, and `observe_running` finalizes the row when the turn is terminal.
+rows (respecting persisted DAG dependencies/priority) and posts one child turn
+per member; the existing turn worker runs the turn (policy/approval included),
+and `observe_running` finalizes the row when the turn is terminal.
 """
 
 from __future__ import annotations
@@ -23,11 +26,12 @@ import time
 from typing import Any, cast
 
 from polyopus.domains.audit import service as audit
+from polyopus.domains.orchestration import supervisor
 from polyopus.platform.errors import AppError
 
 DELEGATION_MAX_ATTEMPTS = 3
 DELEGATION_LEASE_SECONDS = 120
-TEAM_RUN_MODE = "parallel_fanout"
+TEAM_RUN_MODE = supervisor.MODE_FANOUT
 TEAM_SUMMARY_MODE = "deterministic"
 
 ROLES = ("lead", "member")
@@ -35,14 +39,45 @@ _NAME_MAX = 100
 _DESCRIPTION_MAX = 500
 
 
-def _execution_meta(*, planner: str = "none") -> dict[str, Any]:
-    """Honest capability metadata: fan-out + deterministic summary only."""
+def _execution_meta(
+    *, planner: str = "none", mode: str = TEAM_RUN_MODE,
+) -> dict[str, Any]:
+    """Execution capability metadata for a fan-out or supervisor run."""
     return {
-        "mode": TEAM_RUN_MODE,
+        "mode": mode,
         "planner": planner,
         "summaryMode": TEAM_SUMMARY_MODE,
         "negotiation": False,
     }
+
+
+def _routing_of(row: sqlite3.Row) -> dict[str, Any]:
+    try:
+        value = json.loads(str(row["routing_json"] or "{}"))
+    except ValueError:
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _clean_routing(
+    *, mode: str | None = None, routing: dict[str, Any] | None = None,
+    current: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    merged = dict(current or {})
+    if routing is not None:
+        if not isinstance(routing, dict):
+            raise AppError("VALIDATION_FAILED", details={"field": "routing"})
+        merged.update(routing)
+    if mode is not None:
+        if mode not in supervisor.MODES:
+            raise AppError(
+                "VALIDATION_FAILED", details={"field": "mode"},
+            )
+        merged["mode"] = mode
+    configured = merged.get("mode")
+    if configured is not None and configured not in supervisor.MODES:
+        raise AppError("VALIDATION_FAILED", details={"field": "mode"})
+    return merged
 
 
 def _now() -> int:
@@ -109,23 +144,29 @@ def _view(
     members = (
         _members(conn, str(row["tenant_id"]), team_id) if with_members else []
     )
-    try:
-        routing = json.loads(str(row["routing_json"] or "{}"))
-    except ValueError:
-        routing = {}
+    routing = _routing_of(row)
+    mode = str(routing.get("mode") or TEAM_RUN_MODE)
+    if mode not in supervisor.MODES:
+        mode = TEAM_RUN_MODE
+    latest = supervisor.latest_run(
+        conn, tenant_id=str(row["tenant_id"]), team_id=team_id,
+    )
     return {
         "id": team_id,
         "teamId": team_id,
         "name": row["name"],
         "description": row["description"],
-        "routing": routing if isinstance(routing, dict) else {},
+        "routing": routing,
         "memberCount": len(members),
         "members": members,
         "createdBy": row["created_by"],
         "createdAt": int(row["created_at"]),
         "updatedAt": int(row["updated_at"]),
         "version": int(row["version"]),
-        **_execution_meta(),
+        **_execution_meta(
+            planner="none" if mode == TEAM_RUN_MODE else "lead", mode=mode,
+        ),
+        "latestRun": latest,
     }
 
 
@@ -193,8 +234,11 @@ def create_team(
     description: str | None = None,
     lead_id: str | None = None,
     member_ids: list[str] | None = None,
+    mode: str | None = None,
+    routing: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     clean = _clean_name(name)
+    routing_cfg = _clean_routing(mode=mode, routing=routing)
     roster: list[tuple[str, str]] = []
     seen: set[str] = set()
     if lead_id:
@@ -215,9 +259,9 @@ def create_team(
         conn.execute(
             "INSERT INTO teams (tenant_id, team_id, name, description,"
             " routing_json, created_by, created_at, updated_at, version)"
-            " VALUES (?, ?, ?, ?, '{}', ?, ?, ?, 1)",
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)",
             (tenant_id, team_id, clean, _clean_description(description),
-             created_by, now, now),
+             json.dumps(routing_cfg, ensure_ascii=False), created_by, now, now),
         )
     except sqlite3.IntegrityError as exc:
         conn.rollback()
@@ -245,12 +289,21 @@ def update_team(
     team_id: str,
     name: str | None = None,
     description: str | None = None,
+    mode: str | None = None,
+    routing: dict[str, Any] | None = None,
     by: str = "system",
 ) -> dict[str, Any]:
     row = _team_row(conn, tenant_id, team_id)
     updates: list[str] = []
     params: list[object] = []
     details: dict[str, Any] = {}
+    if mode is not None or routing is not None:
+        merged = _clean_routing(
+            mode=mode, routing=routing, current=_routing_of(row),
+        )
+        updates.append("routing_json = ?")
+        params.append(json.dumps(merged, ensure_ascii=False))
+        details["mode"] = str(merged.get("mode") or TEAM_RUN_MODE)
     if name is not None:
         clean = _clean_name(name)
         updates.append("name = ?")
@@ -391,6 +444,18 @@ def _save_payload(
     )
 
 
+def _depends_on(row: sqlite3.Row) -> list[str]:
+    try:
+        keys = row.keys()
+        raw = row["depends_on_json"] if "depends_on_json" in keys else "[]"
+        parsed = json.loads(str(raw or "[]"))
+    except (ValueError, IndexError):
+        return []
+    if isinstance(parsed, list):
+        return [str(item) for item in parsed if str(item).strip()]
+    return []
+
+
 def _delegation_view(
     conn: sqlite3.Connection, row: sqlite3.Row,
 ) -> dict[str, Any]:
@@ -413,7 +478,10 @@ def _delegation_view(
         "speaker": speaker,
         "childThreadId": row["child_thread_id"],
         "state": row["state"],
+        "taskId": str(row["task_id"] or payload.get("task_id") or ""),
         "task": str(payload.get("task") or ""),
+        "dependsOn": _depends_on(row),
+        "priority": int(row["priority"] or payload.get("priority") or 0),
         "summary": payload.get("summary"),
         "reason": payload.get("reason"),
         "roomThreadId": payload.get("room_thread_id"),
@@ -466,6 +534,9 @@ def create_delegation(
     room_thread_id: str = "",
     agent_version_id: str | None = None,
     capabilities_hash: str | None = None,
+    task_id: str = "",
+    depends_on: list[str] | None = None,
+    priority: int = 0,
     by: str = "system",
 ) -> dict[str, Any]:
     """Persist one dispatch; `(tenant, dedupe_key)` makes retries idempotent."""
@@ -475,7 +546,7 @@ def create_delegation(
         raise AppError("VALIDATION_FAILED", details={"field": "task"})
     speaker = _require_member(conn, tenant_id, team_id, member_agent_id)
     key = dedupe_key or hashlib.sha256(
-        f"{parent_run_id}:{member_agent_id}:{clean_task}".encode()
+        f"{parent_run_id}:{member_agent_id}:{task_id}:{clean_task}".encode()
     ).hexdigest()
     existing = conn.execute(
         "SELECT * FROM delegations WHERE tenant_id = ? AND dedupe_key = ?",
@@ -496,8 +567,12 @@ def create_delegation(
         conn, tenant_id=tenant_id, agent_id=member_agent_id,
         version_id=frozen_version,
     )
+    deps = [str(item) for item in (depends_on or []) if str(item).strip()]
     payload = {
         "task": clean_task,
+        "task_id": task_id,
+        "depends_on": deps,
+        "priority": int(priority),
         "speaker": speaker,
         "by": by,
         "room_thread_id": room_thread_id,
@@ -507,11 +582,13 @@ def create_delegation(
     conn.execute(
         "INSERT INTO delegations (delegation_id, tenant_id, team_id,"
         " parent_ticket_id, parent_run_id, member_agent_id, dedupe_key, state,"
-        " payload_json, attempts, max_attempts, created_at)"
-        " VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, 0, ?, ?)",
+        " payload_json, attempts, max_attempts, created_at, task_id,"
+        " depends_on_json, priority)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, 0, ?, ?, ?, ?, ?)",
         (delegation_id, tenant_id, team_id, parent_ticket_id, parent_run_id,
          member_agent_id, key, json.dumps(payload, ensure_ascii=False),
-         DELEGATION_MAX_ATTEMPTS, now),
+         DELEGATION_MAX_ATTEMPTS, now, task_id,
+         json.dumps(deps, ensure_ascii=False), int(priority)),
     )
     conn.commit()
     audit.record(
@@ -522,92 +599,6 @@ def create_delegation(
     return _delegation_view(
         conn, _delegation_row(conn, tenant_id, delegation_id),
     )
-
-
-def start_team_run(
-    conn: sqlite3.Connection, store: Any, *,
-    tenant_id: str,
-    team_id: str,
-    task: str,
-    by: str,
-    member_ids: list[str] | None = None,
-    plan: list[dict[str, str]] | None = None,
-) -> dict[str, Any]:
-    """Create a room thread and one pending delegation per member.
-
-    This is a parallel fan-out: without an explicit caller-provided `plan`,
-    every selected member receives the same task. `plan` allows the caller to
-    supply a manual split (`memberAgentId` + `task`); no model planner or
-    negotiation loop is involved.
-    """
-    from polyopus.domains.conversations import service as conversations
-
-    team = _team_row(conn, tenant_id, team_id)
-    clean_task = task.strip()
-    if not clean_task:
-        raise AppError("VALIDATION_FAILED", details={"field": "task"})
-    members = _members(conn, tenant_id, team_id)
-    workers = [item for item in members if item["role"] == "member"]
-    lead_id = next(
-        (item["agentId"] for item in members if item["role"] == "lead"), None,
-    )
-    if plan:
-        items: list[tuple[str, str]] = []
-        for entry in plan:
-            agent_id = str(entry.get("memberAgentId") or entry.get("agentId") or "")
-            sub_task = str(entry.get("task") or clean_task).strip()
-            if not agent_id:
-                raise AppError(
-                    "VALIDATION_FAILED", details={"field": "plan.memberAgentId"},
-                )
-            _require_member(conn, tenant_id, team_id, agent_id)
-            items.append((agent_id, sub_task))
-    else:
-        selected = member_ids or [item["agentId"] for item in workers]
-        if not selected:
-            raise AppError(
-                "VALIDATION_FAILED",
-                details={"field": "memberIds", "reason": "team_has_no_members"},
-            )
-        for agent_id in selected:
-            _require_member(conn, tenant_id, team_id, str(agent_id))
-        items = [(str(agent_id), clean_task) for agent_id in selected]
-    if not items:
-        raise AppError("VALIDATION_FAILED", details={"field": "plan"})
-
-    room_title = clean_task.replace("\n", " ")[:40]
-    room = conversations.create_thread(
-        conn, tenant_id=tenant_id, owner_id=by, title=f"团队 · {room_title}",
-        agent_id=lead_id,
-    )
-    parent_run_id = "rn_" + secrets.token_hex(8)
-    delegations = [
-        create_delegation(
-            conn, tenant_id=tenant_id, team_id=team_id,
-            parent_run_id=parent_run_id, member_agent_id=agent_id,
-            task=sub_task, by=by, room_thread_id=room.thread_id,
-        )
-        for agent_id, sub_task in items
-    ]
-    planner = "caller" if plan else "none"
-    audit.record(
-        conn, tenant_id=tenant_id, action="team.run", result="ok",
-        actor_id=by, resource_type="team", resource_id=str(team["team_id"]),
-        detail={
-            "parentRunId": parent_run_id,
-            "members": len(delegations),
-            "roomThreadId": room.thread_id,
-            "mode": TEAM_RUN_MODE,
-            "planner": planner,
-        },
-    )
-    return {
-        "parentRunId": parent_run_id,
-        "roomThreadId": room.thread_id,
-        "task": clean_task,
-        "delegations": delegations,
-        **_execution_meta(planner=planner),
-    }
 
 
 def list_delegations(
@@ -622,7 +613,8 @@ def list_delegations(
         "SELECT delegation_id, tenant_id, team_id, parent_ticket_id,"
         " parent_run_id, member_agent_id, child_thread_id, dedupe_key, state,"
         " payload_json, attempts, max_attempts, lease_until, last_heartbeat_at,"
-        " next_retry_at, created_at, ended_at FROM delegations WHERE tenant_id = ?"
+        " next_retry_at, created_at, ended_at, task_id, depends_on_json,"
+        " priority FROM delegations WHERE tenant_id = ?"
     )
     params: list[object] = [tenant_id]
     if team_id:
@@ -660,13 +652,68 @@ def retry_delegation(
         " WHERE delegation_id = ?",
         (json.dumps(payload, ensure_ascii=False), delegation_id),
     )
+    reset_dependents = _reset_dependency_blocked(
+        conn, tenant_id=tenant_id, row=row,
+    )
+    run_id = str(row["parent_run_id"] or "")
+    if run_id:
+        conn.execute(
+            "UPDATE team_runs SET state = 'planned', ended_at = NULL,"
+            " updated_at = ? WHERE tenant_id = ? AND run_id = ?"
+            " AND state IN ('failed', 'degraded', 'completed')",
+            (_now(), tenant_id, run_id),
+        )
     conn.commit()
     audit.record(
         conn, tenant_id=tenant_id, action="delegation.retry", result="ok",
         actor_id=by, resource_type="delegation", resource_id=delegation_id,
-        detail={"attempts": int(row["attempts"] or 0)},
+        detail={
+            "attempts": int(row["attempts"] or 0),
+            "resetDependents": reset_dependents,
+        },
     )
     return _delegation_view(conn, _delegation_row(conn, tenant_id, delegation_id))
+
+
+def _reset_dependency_blocked(
+    conn: sqlite3.Connection, *, tenant_id: str, row: sqlite3.Row,
+) -> int:
+    task_id = str(row["task_id"] or "").strip()
+    parent_run_id = str(row["parent_run_id"] or "")
+    if not task_id or not parent_run_id:
+        return 0
+    rows = conn.execute(
+        "SELECT * FROM delegations WHERE tenant_id = ? AND parent_run_id = ?"
+        " AND state = 'dead'", (tenant_id, parent_run_id),
+    ).fetchall()
+    frontier = {task_id}
+    reset = 0
+    progressed = True
+    while progressed:
+        progressed = False
+        for candidate in rows:
+            candidate_task = str(candidate["task_id"] or "").strip()
+            if not candidate_task or candidate_task in frontier:
+                continue
+            payload = _delegation_payload(candidate)
+            if str(payload.get("reason") or "") != "dependency_failed":
+                continue
+            deps = _depends_on(candidate)
+            if not any(dep in frontier for dep in deps):
+                continue
+            for key in ("reason", "summary", "child_turn_id"):
+                payload.pop(key, None)
+            conn.execute(
+                "UPDATE delegations SET state = 'pending', next_retry_at = NULL,"
+                " lease_until = NULL, last_heartbeat_at = NULL, payload_json = ?"
+                " WHERE delegation_id = ? AND state = 'dead'",
+                (json.dumps(payload, ensure_ascii=False),
+                 candidate["delegation_id"]),
+            )
+            frontier.add(candidate_task)
+            reset += 1
+            progressed = True
+    return reset
 
 
 def stop_team(
@@ -677,6 +724,10 @@ def stop_team(
     if scope not in ("coordinator", "room"):
         raise AppError("VALIDATION_FAILED", details={"field": "scope"})
     _team_row(conn, tenant_id, team_id)
+    if scope == "room":
+        supervisor.mark_runs_for_team(
+            conn, tenant_id=tenant_id, team_id=team_id, state="cancelled",
+        )
     states = ("pending",) if scope == "coordinator" else ("pending", "running")
     placeholders = ",".join("?" for _ in states)
     rows = conn.execute(
@@ -716,159 +767,6 @@ def _stop_delegation(
     _finish_delegation(
         conn, store, row, state="ended", reason=f"stopped_{scope}", summary="",
     )
-
-
-def claim_pending(
-    conn: sqlite3.Connection, *, limit: int = 5,
-) -> list[sqlite3.Row]:
-    """CAS pending -> running with a lease; returns freshly claimed rows."""
-    now = _now()
-    rows = conn.execute(
-        "SELECT * FROM delegations WHERE state = 'pending'"
-        " AND (next_retry_at IS NULL OR next_retry_at <= ?)"
-        " ORDER BY id LIMIT ?", (now, max(1, limit)),
-    ).fetchall()
-    claimed: list[sqlite3.Row] = []
-    for row in rows:
-        changed = conn.execute(
-            "UPDATE delegations SET state = 'running', attempts = attempts + 1,"
-            " lease_until = ?, last_heartbeat_at = ?"
-            " WHERE delegation_id = ? AND state = 'pending'",
-            (now + DELEGATION_LEASE_SECONDS, now, row["delegation_id"]),
-        ).rowcount
-        if changed:
-            claimed.append(_delegation_row(
-                conn, str(row["tenant_id"]), str(row["delegation_id"]),
-            ))
-    conn.commit()
-    return claimed
-
-
-def start_claimed(
-    conn: sqlite3.Connection, store: Any, row: sqlite3.Row,
-) -> None:
-    """Create the member's child thread/turn (the turn worker executes it)."""
-    from polyopus.domains.conversations import service as conversations
-
-    tenant_id = str(row["tenant_id"])
-    payload = _delegation_payload(row)
-    task = str(payload.get("task") or "")
-    speaker = str(payload.get("speaker") or row["member_agent_id"])
-    by = str(payload.get("by") or "system")
-    room = str(payload.get("room_thread_id") or "")
-    try:
-        child = str(row["child_thread_id"] or payload.get("child_thread_id") or "")
-        if not child:
-            thread = conversations.create_thread(
-                conn, tenant_id=tenant_id, owner_id=by,
-                title=f"成员 · {speaker}"[:60],
-                agent_id=str(row["member_agent_id"]),
-                agent_version_id=(
-                    str(payload.get("agent_version_id") or "") or None
-                ),
-            )
-            child = thread.thread_id
-            payload["child_thread_id"] = child
-            _save_payload(conn, str(row["delegation_id"]), payload)
-            conn.execute(
-                "UPDATE delegations SET child_thread_id = ? WHERE delegation_id = ?",
-                (child, row["delegation_id"]),
-            )
-            conn.commit()
-        turn_id = str(payload.get("child_turn_id") or "")
-        if not turn_id:
-            turn_id, _ = conversations.post_turn(
-                conn, store, tenant_id=tenant_id, owner_id=by,
-                thread_id=child, content=task, mode="act",
-            )
-            payload["child_turn_id"] = turn_id
-            _save_payload(conn, str(row["delegation_id"]), payload)
-            conn.commit()
-    except Exception as exc:  # noqa: BLE001 - one bad dispatch must not wedge
-        _finish_delegation(
-            conn, store, row, state="dead", reason=f"start_failed: {exc}",
-            summary="",
-        )
-        return
-    if room:
-        store.append(
-            room,
-            "delegation.started",
-            {
-                "delegation_id": str(row["delegation_id"]),
-                "team_id": str(row["team_id"]),
-                "parent_run_id": str(row["parent_run_id"]),
-                "member_agent_id": str(row["member_agent_id"]),
-                "child_thread_id": child,
-                "dedupe_key": str(row["dedupe_key"]),
-                "speaker": speaker,
-            },
-            tenant_id=tenant_id,
-        )
-
-
-def observe_running(
-    conn: sqlite3.Connection, store: Any, *, limit: int = 20,
-) -> int:
-    """Finalize running delegations whose child turn reached a terminal state."""
-    now = _now()
-    rows = conn.execute(
-        "SELECT * FROM delegations WHERE state = 'running'"
-        " ORDER BY id LIMIT ?", (max(1, limit),),
-    ).fetchall()
-    finished = 0
-    for row in rows:
-        payload = _delegation_payload(row)
-        turn_id = str(payload.get("child_turn_id") or "")
-        if not turn_id:
-            conn.execute(
-                "UPDATE delegations SET lease_until = ?, last_heartbeat_at = ?"
-                " WHERE delegation_id = ?",
-                (now + DELEGATION_LEASE_SECONDS, now, row["delegation_id"]),
-            )
-            conn.commit()
-            continue
-        turn = conn.execute(
-            "SELECT status FROM turns WHERE tenant_id = ? AND turn_id = ?",
-            (row["tenant_id"], turn_id),
-        ).fetchone()
-        if turn is None:
-            _finish_delegation(
-                conn, store, row, state="dead", reason="missing_turn", summary="",
-            )
-            finished += 1
-            continue
-        status = str(turn["status"])
-        if status == "completed":
-            _finish_delegation(
-                conn, store, row, state="ended", reason="",
-                summary=_latest_answer(conn, str(row["child_thread_id"] or "")),
-            )
-            finished += 1
-        elif status in ("failed", "cancelled"):
-            _finish_delegation(
-                conn, store, row, state="dead", reason=f"turn_{status}",
-                summary=_latest_answer(conn, str(row["child_thread_id"] or "")),
-            )
-            finished += 1
-        else:  # queued|running|waiting_approval|cancel_requested
-            conn.execute(
-                "UPDATE delegations SET lease_until = ?, last_heartbeat_at = ?"
-                " WHERE delegation_id = ?",
-                (now + DELEGATION_LEASE_SECONDS, now, row["delegation_id"]),
-            )
-            conn.commit()
-    return finished
-
-
-def _latest_answer(conn: sqlite3.Connection, thread_id: str) -> str:
-    if not thread_id:
-        return ""
-    row = conn.execute(
-        "SELECT content FROM messages WHERE thread_id = ? AND role = 'assistant'"
-        " AND content <> '' ORDER BY seq DESC LIMIT 1", (thread_id,),
-    ).fetchone()
-    return str(row[0] or "").strip() if row is not None else ""
 
 
 def _finish_delegation(
@@ -958,3 +856,72 @@ def _maybe_summarize(
         (now, now, room),
     )
     conn.commit()
+    supervisor.finish_run_for_parent(
+        conn, tenant_id=tenant_id, parent_run_id=parent_run_id,
+        delegation_states=[str(row["state"]) for row in rows],
+    )
+
+# ---- durable run/worker wrappers (implemented in runs.py) -------------------
+
+
+def start_team_run(
+    conn: sqlite3.Connection, store: Any, *,
+    tenant_id: str,
+    team_id: str,
+    task: str,
+    by: str,
+    member_ids: list[str] | None = None,
+    plan: list[dict[str, object]] | None = None,
+    mode: str | None = None,
+    budget: dict[str, Any] | None = None,
+    planner_gateway: Any | None = None,
+) -> dict[str, Any]:
+    """Create durable room/run/subtasks (fan-out or supervisor)."""
+    from polyopus.domains.orchestration import runs
+
+    return runs.start_team_run(
+        conn, store, tenant_id=tenant_id, team_id=team_id, task=task, by=by,
+        member_ids=member_ids, plan=plan, mode=mode, budget=budget,
+        planner_gateway=planner_gateway,
+    )
+
+
+def claim_pending(
+    conn: sqlite3.Connection, *, limit: int = 5, store: Any | None = None,
+) -> list[sqlite3.Row]:
+    """CAS pending -> running with a lease; enforce persisted dependencies."""
+    from polyopus.domains.orchestration import runs
+
+    return runs.claim_pending(conn, limit=limit, store=store)
+
+
+def start_claimed(
+    conn: sqlite3.Connection, store: Any, row: sqlite3.Row,
+) -> None:
+    """Create the member's child thread/turn (the turn worker executes it)."""
+    from polyopus.domains.orchestration import runs
+
+    return runs.start_claimed(conn, store, row)
+
+
+def observe_running(
+    conn: sqlite3.Connection, store: Any, *, limit: int = 20,
+) -> int:
+    """Finalize running delegations whose child turn reached a terminal state."""
+    from polyopus.domains.orchestration import runs
+
+    return runs.observe_running(conn, store, limit=limit)
+
+
+def recover_stale_runs(
+    conn: sqlite3.Connection, store: Any, *,
+    tenant_id: str | None = None,
+    stale_seconds: int = 120,
+    now: int | None = None,
+) -> list[dict[str, Any]]:
+    """Recover crashed `planning` runs with a deterministic fallback plan."""
+    from polyopus.domains.orchestration import runs
+
+    return runs.recover_stale_runs(
+        conn, store, tenant_id=tenant_id, stale_seconds=stale_seconds, now=now,
+    )
