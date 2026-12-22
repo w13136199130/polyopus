@@ -9,9 +9,18 @@
       "title": "Turn success / failure",
       "type": "timeseries",
       "targets": [
-        {"expr": "sum(rate(poly_turn_finished_total{result=\"completed\"}[5m]))", "legendFormat": "completed"},
-        {"expr": "sum(rate(poly_turn_finished_total{result=\"failed\"}[5m]))", "legendFormat": "failed"},
-        {"expr": "sum(rate(poly_turn_finished_total{result=\"waiting_approval\"}[5m]))", "legendFormat": "waiting_approval"}
+        {
+          "expr": "sum(rate(poly_turn_finished_total{result=\"completed\"}[5m]))",
+          "legendFormat": "completed"
+        },
+        {
+          "expr": "sum(rate(poly_turn_finished_total{result=\"failed\"}[5m]))",
+          "legendFormat": "failed"
+        },
+        {
+          "expr": "sum(rate(poly_turn_finished_total{result=\"waiting_approval\"}[5m]))",
+          "legendFormat": "waiting_approval"
+        }
       ]
     },
     {
@@ -19,8 +28,14 @@
       "title": "Turn latency p50 / p95",
       "type": "timeseries",
       "targets": [
-        {"expr": "histogram_quantile(0.5, sum(rate(poly_turn_duration_seconds_bucket[5m])) by (le))", "legendFormat": "p50"},
-        {"expr": "histogram_quantile(0.95, sum(rate(poly_turn_duration_seconds_bucket[5m])) by (le))", "legendFormat": "p95"}
+        {
+          "expr": "histogram_quantile(0.5, sum(rate(poly_turn_duration_seconds_bucket[5m])) by (le))",
+          "legendFormat": "p50"
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(poly_turn_duration_seconds_bucket[5m])) by (le))",
+          "legendFormat": "p95"
+        }
       ]
     },
     {
@@ -28,9 +43,18 @@
       "title": "Tool results",
       "type": "timeseries",
       "targets": [
-        {"expr": "sum(rate(poly_tool_calls_total{result=\"ok\"}[5m]))", "legendFormat": "ok"},
-        {"expr": "sum(rate(poly_tool_calls_total{result=\"failed\"}[5m]))", "legendFormat": "failed"},
-        {"expr": "sum(rate(poly_tool_calls_total{result=\"denied\"}[5m]))", "legendFormat": "denied"}
+        {
+          "expr": "sum(rate(poly_tool_calls_total{result=\"ok\"}[5m]))",
+          "legendFormat": "ok"
+        },
+        {
+          "expr": "sum(rate(poly_tool_calls_total{result=\"failed\"}[5m]))",
+          "legendFormat": "failed"
+        },
+        {
+          "expr": "sum(rate(poly_tool_calls_total{result=\"denied\"}[5m]))",
+          "legendFormat": "denied"
+        }
       ]
     },
     {
@@ -38,7 +62,10 @@
       "title": "Queue depth",
       "type": "timeseries",
       "targets": [
-        {"expr": "poly_queue_depth", "legendFormat": "{{queue}}"}
+        {
+          "expr": "poly_queue_depth",
+          "legendFormat": "{{queue}}"
+        }
       ]
     },
     {
@@ -46,7 +73,10 @@
       "title": "Usage tokens",
       "type": "timeseries",
       "targets": [
-        {"expr": "poly_usage_tokens_total", "legendFormat": "{{direction}}"}
+        {
+          "expr": "poly_usage_tokens_total",
+          "legendFormat": "{{direction}}"
+        }
       ]
     },
     {
@@ -54,7 +84,74 @@
       "title": "SLO targets",
       "type": "stat",
       "targets": [
-        {"expr": "poly_slo_target_ratio", "legendFormat": "{{slo}}"}
+        {
+          "expr": "poly_slo_target_ratio",
+          "legendFormat": "{{slo}}"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "title": "First token p50 / p95",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.5, sum(rate(poly_model_first_token_seconds_bucket[5m])) by (le))",
+          "legendFormat": "p50"
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(poly_model_first_token_seconds_bucket[5m])) by (le))",
+          "legendFormat": "p95"
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "title": "Approval wait p50 / p95",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.5, sum(rate(poly_approval_wait_seconds_bucket[5m])) by (le))",
+          "legendFormat": "p50"
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(poly_approval_wait_seconds_bucket[5m])) by (le))",
+          "legendFormat": "p95"
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "title": "Backup RTO",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "poly_backup_rto_seconds",
+          "legendFormat": "restore seconds"
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(poly_backup_duration_seconds_bucket{operation=\"restore\"}[5m])) by (le))",
+          "legendFormat": "restore p95"
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "title": "SLO ratios / active alerts / SSE streams",
+      "type": "stat",
+      "targets": [
+        {
+          "expr": "poly_slo_ratio",
+          "legendFormat": "{{slo}}"
+        },
+        {
+          "expr": "poly_slo_alert_active",
+          "legendFormat": "{{alert}}"
+        },
+        {
+          "expr": "poly_sse_streams_active",
+          "legendFormat": "sse active"
+        }
       ]
     }
   ]

@@ -28,6 +28,11 @@ router = APIRouter(prefix="/threads", tags=["threads"])
 # V05-22: an idle follow stream emits a comment heartbeat so proxies and
 # EventSource clients do not consider it dead. Tests patch this value.
 SSE_PING_SECONDS = 15.0
+# LV2-07: bounded batches + slow-consumer detection. A blocked client applies
+# natural backpressure (the generator stops reading the DB while ASGI send is
+# awaiting); a slow send is counted instead of buffering unbounded events.
+SSE_MAX_BATCH = 200
+SSE_SLOW_CONSUMER_SECONDS = 5.0
 
 
 class CreateThreadBody(BaseModel):
@@ -471,6 +476,7 @@ def replay_events(
     request: Request,
     after_seq: int = Query(default=0, alias="after_seq", ge=0),
     follow: bool = Query(default=False),
+    last_event_id: str | None = Header(default=None, alias="Last-Event-ID"),
     user: User = Depends(require_permission("chat:read")),
     conn: Connection = Depends(get_db),
 ) -> StreamingResponse:
@@ -486,8 +492,8 @@ def replay_events(
             return []
         rows = stream_conn.execute(
             "SELECT seq, type, ts, turn_id, payload_json FROM events"
-            " WHERE thread_id = ? AND seq > ? ORDER BY seq LIMIT 200",
-            (thread_id, cursor_value),
+            " WHERE thread_id = ? AND seq > ? ORDER BY seq LIMIT ?",
+            (thread_id, cursor_value, SSE_MAX_BATCH),
         ).fetchall()
         return [
             {
@@ -507,28 +513,42 @@ def replay_events(
         # for cross-process writers.
         stream_conn = await asyncio.to_thread(connect_readonly, db_path)
         from polyopus.platform.events.bus import bus
+        from polyopus.platform.observability import metrics
 
-        loop, event = bus.subscribe(thread_id)
         cursor = after_seq
+        if cursor == 0 and last_event_id and last_event_id.isdigit():
+            cursor = max(0, int(last_event_id))
+        loop, event = bus.subscribe(thread_id)
+        metrics.sse_stream_opened()
+        close_reason = "closed"
         last_ping = time.monotonic()
         try:
             while True:
+                if await request.is_disconnected():
+                    close_reason = "disconnected"
+                    return
                 batch = await asyncio.to_thread(_read_batch, cursor)
                 wrote = False
                 for item in batch:
                     cursor = int(str(item["seq"]))
                     wrote = True
                     data = json.dumps(item, ensure_ascii=False)
+                    yielded_at = time.monotonic()
                     yield f"id: {cursor}\ndata: {data}\n\n"
+                    if time.monotonic() - yielded_at > SSE_SLOW_CONSUMER_SECONDS:
+                        metrics.sse_slow_consumer()
                 if not follow:
-                    if len(batch) < 200:
+                    if len(batch) < SSE_MAX_BATCH:
                         return
                     continue
                 now = time.monotonic()
                 if wrote:
                     last_ping = now
                 elif now - last_ping >= SSE_PING_SECONDS:
+                    yielded_at = time.monotonic()
                     yield ": ping\n\n"
+                    if time.monotonic() - yielded_at > SSE_SLOW_CONSUMER_SECONDS:
+                        metrics.sse_slow_consumer()
                     last_ping = now
                 wait_for = 0.05 if wrote else 0.5
                 try:
@@ -536,7 +556,11 @@ def replay_events(
                 except TimeoutError:
                     pass
                 event.clear()
+        except asyncio.CancelledError:
+            close_reason = "disconnected"
+            raise
         finally:
+            metrics.sse_stream_closed(close_reason)
             bus.unsubscribe(thread_id, loop, event)
             if stream_conn is not None:
                 stream_conn.close()

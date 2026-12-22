@@ -234,8 +234,8 @@ def resolve(
     run_id = ""
     with transaction(conn):
         row = conn.execute(
-            "SELECT status, turn_id, run_id, expires_at, request_json FROM approvals "
-            "WHERE tenant_id = ? AND approval_id = ?",
+            "SELECT status, turn_id, run_id, expires_at, request_json, created_at"
+            " FROM approvals WHERE tenant_id = ? AND approval_id = ?",
             (tenant_id, approval_id),
         ).fetchone()
         if row is None:
@@ -291,6 +291,13 @@ def resolve(
         turn_id=turn_id,
         run_id=run_id,
     )
+    try:
+        from polyopus.platform.observability import metrics
+
+        created = int(row["created_at"] or ts)
+        metrics.approval_wait(max(0, ts - created), result=str(decision))
+    except Exception:  # noqa: BLE001 - telemetry must never block resolution
+        pass
     return decision
 
 
@@ -304,6 +311,10 @@ def _expire(
     turn_id: str,
 ) -> str:
     ts = int(time.time())
+    created_row = conn.execute(
+        "SELECT created_at FROM approvals WHERE approval_id = ?",
+        (approval_id,),
+    ).fetchone()
     with transaction(conn):
         conn.execute(
             "UPDATE approvals SET status = 'expired', resolved_at = ? "
@@ -322,6 +333,13 @@ def _expire(
         tenant_id=tenant_id,
         turn_id=turn_id,
     )
+    try:
+        from polyopus.platform.observability import metrics
+
+        created = int(created_row["created_at"]) if created_row is not None else ts
+        metrics.approval_wait(max(0, ts - created), result="expired")
+    except Exception:  # noqa: BLE001 - telemetry must never block expiry
+        pass
     return "denied"
 
 
@@ -346,7 +364,7 @@ def expire_due(
         where += " AND a.tenant_id = ?"
         params.append(tenant_id)
     rows = conn.execute(
-        "SELECT a.approval_id, a.tenant_id, a.turn_id, t.thread_id,"
+        "SELECT a.approval_id, a.tenant_id, a.turn_id, a.created_at, t.thread_id,"
         " (SELECT at.ticket_id FROM attentions at"
         "  WHERE at.source_type = 'approval' AND at.source_id = a.approval_id"
         "  LIMIT 1) AS ticket_id "
@@ -375,6 +393,14 @@ def expire_due(
         approval_id = str(row["approval_id"])
         turn_id = str(row["turn_id"])
         thread_id = str(row["thread_id"] or "")
+        try:
+            from polyopus.platform.observability import metrics
+
+            metrics.approval_wait(
+                max(0, ts - int(row["created_at"] or ts)), result="expired",
+            )
+        except Exception:  # noqa: BLE001 - telemetry must never block expiry
+            pass
         if thread_id:
             store.append(
                 thread_id,

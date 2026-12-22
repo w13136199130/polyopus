@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "window": "30d",
   "slos": [
     {
@@ -7,9 +7,12 @@
       "title": "Turn completion success",
       "metric": "poly_turn_finished_total",
       "good": "result=\"completed\"",
-      "total": "all results",
+      "total": "all terminal results",
       "objective": 0.995,
-      "burnRate": 14.4
+      "threshold": 0.005,
+      "unit": "failure_rate",
+      "burnRate": 14.4,
+      "alert": "PolyTurnErrorBudgetBurn"
     },
     {
       "id": "turn_latency_p95",
@@ -18,7 +21,70 @@
       "good": "le=\"30\"",
       "total": "all turns",
       "objective": 0.95,
-      "burnRate": 6.0
+      "threshold": 30.0,
+      "unit": "seconds",
+      "burnRate": 6.0,
+      "alert": "PolyTurnLatencyHigh"
+    },
+    {
+      "id": "first_token_p95",
+      "title": "First token p95 under 5s",
+      "metric": "poly_model_first_token_seconds",
+      "good": "le=\"5\"",
+      "total": "all model streams",
+      "objective": 0.95,
+      "threshold": 5.0,
+      "unit": "seconds",
+      "burnRate": 6.0,
+      "alert": "PolyFirstTokenSlow"
+    },
+    {
+      "id": "queue_backlog",
+      "title": "Queue backlog under 100 active turns",
+      "metric": "poly_queue_depth",
+      "good": "queue=\"turns\" <= 100",
+      "total": "scrapes",
+      "objective": 0.99,
+      "threshold": 100.0,
+      "unit": "count",
+      "burnRate": 14.4,
+      "alert": "PolyQueueBacklog"
+    },
+    {
+      "id": "queue_freshness",
+      "title": "Queued work picked up within 60s",
+      "metric": "poly_queue_oldest_age_seconds",
+      "good": "queue=\"turns\" <= 60",
+      "total": "scrapes",
+      "objective": 0.99,
+      "threshold": 60.0,
+      "unit": "seconds",
+      "burnRate": 6.0,
+      "alert": "PolyQueueAgeHigh"
+    },
+    {
+      "id": "approval_wait_p95",
+      "title": "Approval wait p95 under 5m",
+      "metric": "poly_approval_wait_seconds",
+      "good": "le=\"300\"",
+      "total": "resolved/pending approvals",
+      "objective": 0.95,
+      "threshold": 300.0,
+      "unit": "seconds",
+      "burnRate": 6.0,
+      "alert": "PolyApprovalWaitHigh"
+    },
+    {
+      "id": "backup_rto",
+      "title": "Backup restore RTO under 30m",
+      "metric": "poly_backup_duration_seconds",
+      "good": "operation=\"restore\" le=\"1800\"",
+      "total": "backup restores",
+      "objective": 0.99,
+      "threshold": 1800.0,
+      "unit": "seconds",
+      "burnRate": 14.4,
+      "alert": "PolyBackupRtoHigh"
     },
     {
       "id": "tool_success",
@@ -27,16 +93,10 @@
       "good": "result=\"ok\"",
       "total": "all tool results",
       "objective": 0.99,
-      "burnRate": 14.4
-    },
-    {
-      "id": "queue_freshness",
-      "title": "Queued work picked up within 60s",
-      "metric": "poly_queue_depth",
-      "good": "queue=\"turns\" <= 0",
-      "total": "samples",
-      "objective": 0.99,
-      "burnRate": 6.0
+      "threshold": 0.01,
+      "unit": "failure_rate",
+      "burnRate": 14.4,
+      "alert": "PolyToolFailureHigh"
     },
     {
       "id": "budget_compliance",
@@ -45,7 +105,10 @@
       "good": "quota not exceeded",
       "total": "all requests",
       "objective": 0.99,
-      "burnRate": 6.0
+      "threshold": 1.0,
+      "unit": "budget",
+      "burnRate": 6.0,
+      "alert": "PolyQuotaBudgetBurn"
     }
   ]
 }

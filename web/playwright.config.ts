@@ -41,6 +41,10 @@ export default defineConfig({
         POLY_WORKSPACE_DIR: "data/e2e-chat-ws",
         POLY_ADMIN_PASSWORD: "chat-e2e",
         POLY_E2E_RESET: "1",
+        // The suite issues many parallel page-load/navigation requests from a
+        // single admin identity; keep the global API limiter out of e2e so it
+        // does not turn fast local runs into false 429s.
+        POLY_API_RATE_LIMIT_PER_MINUTE: "0",
         POLY_MODEL_BASE_URL: "",
         POLY_MODEL_API_KEY: "",
         POLY_MODEL_NAME: "",

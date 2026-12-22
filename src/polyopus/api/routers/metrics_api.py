@@ -19,7 +19,7 @@ from polyopus.api.deps import COOKIE_NAME, get_db
 from polyopus.domains.identity import apikey, rbac
 from polyopus.domains.identity.service import User, load_session
 from polyopus.platform.errors import AppError
-from polyopus.platform.observability import metrics
+from polyopus.platform.observability import metrics, slo
 from polyopus.platform.security import tokens
 
 router = APIRouter(tags=["observability"])
@@ -101,6 +101,8 @@ def prometheus_metrics(
     metrics.gauge("poly_queue_depth", float(attentions), queue="attentions")
     metrics.gauge("poly_process_info", 1.0, pid=str(os.getpid()))
     metrics.gauge("poly_process_start_time_seconds", _PROCESS_START)
+    # LV2-07: derive SLO values + active alert gauges from DB/metrics state.
+    slo.sync_prometheus(slo.evaluate(conn))
 
     usage = conn.execute(
         "SELECT COALESCE(SUM(input_tokens), 0), COALESCE(SUM(output_tokens), 0),"

@@ -848,12 +848,18 @@ data: {"seq":124,"type":"message.delta","threadId":"th_...","turnId":"tn_...","d
 
 规则：
 
-- `id` 即 `seq`；客户端重连带 `Last-Event-ID`。
-- 心跳每 15s `: ping`。
-- 事件可重复投递，客户端按 `(threadId, seq)` 去重。
+- `id` 即 `seq`；客户端重连带 `Last-Event-ID`（无 `after_seq` 时作为游标）。
+- 心跳每 15s `: ping`；每批最多 200 条事件，服务端阻塞写入形成天然背压，不无限缓冲。
+- 事件可重复投递，客户端按 `(threadId, seq)` 去重；前端每条连接独立 AbortController，切换会话/重连时取消旧流并丢弃过期帧与过期 `postTurn` 响应。
 - 断线重连从 `after_seq` 回放；超过保留窗口返回 `409 EVENT_GAP`，客户端拉快照。
-- 慢消费者：服务端合并 delta，带 `coalesced:true`；不无限缓冲。
+- 慢消费者（单次 yield 阻塞超过 5s）计入 `poly_sse_slow_consumer_total`，活跃/结束流计入 `poly_sse_streams_active` / `poly_sse_streams_total`。
 - 关闭：`event: stream.closed`。
+
+SLO/观测口径（`/metrics`，阈值见 `docs/observability/slo.json` 与 `alerts.yml`）：
+
+- `poly_slo_target_ratio{slo=...}`：turn_success / turn_latency_p95 / first_token_p95 / queue_backlog / queue_freshness / approval_wait_p95 / backup_rto / tool_success / budget_compliance。
+- `poly_slo_ratio`、`poly_slo_alert_active{alert,severity,slo}`：每次抓取由 DB + 进程指标计算；告警阈值含 `PolyTurnErrorBudgetBurn ≤0.5%`、`PolyFirstTokenSlow >5s`、`PolyQueueBacklog >100`、`PolyQueueAgeHigh >60s`、`PolyApprovalWaitHigh >300s`、`PolyBackupRtoHigh >1800s`。
+- 首 token 直方图 `poly_model_first_token_seconds`；审批等待 `poly_approval_wait_seconds`；备份耗时/恢复 RTO `poly_backup_duration_seconds{operation}` / `poly_backup_rto_seconds`。
 
 ---
 

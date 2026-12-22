@@ -160,7 +160,7 @@ def get_status(conn: sqlite3.Connection) -> dict[str, Any]:
     }
 
 
-def create_backup(
+def _create_backup_impl(
     conn: sqlite3.Connection, *,
     db_path: Path,
     data_dir: Path,
@@ -276,6 +276,41 @@ def create_backup(
         raise
     return _view(_get(conn, backup_id))
 
+
+def create_backup(
+    conn: sqlite3.Connection,
+    *,
+    db_path: Path,
+    data_dir: Path,
+    workspace_dir: Path | None = None,
+    includes: dict[str, Any] | None = None,
+    auto: bool = False,
+    kind: str = "full",
+    secret_key: secretbox.SecretKey | None = None,
+) -> dict[str, Any]:
+    """Create a backup while recording duration/RTO telemetry."""
+    from polyopus.platform.observability import metrics
+    from polyopus.platform.telemetry import tracing
+
+    started = time.perf_counter()
+    with tracing.span("backup.create") as current:
+        try:
+            result = _create_backup_impl(
+                conn, db_path=db_path, data_dir=data_dir,
+                workspace_dir=workspace_dir, includes=includes,
+                auto=auto, kind=kind, secret_key=secret_key,
+            )
+        except Exception:
+            elapsed = max(0.0, time.perf_counter() - started)
+            current.set_attribute("backup.duration_seconds", elapsed)
+            metrics.backup_operation("create", elapsed, "failed")
+            raise
+        elapsed = max(0.0, time.perf_counter() - started)
+        current.set_attribute("backup.duration_seconds", elapsed)
+        metrics.backup_operation("create", elapsed, "ok")
+        return result
+
+
 def delete_backup(
     conn: sqlite3.Connection, backup_id: str, *, data_dir: Path,
 ) -> None:
@@ -293,7 +328,7 @@ def delete_backup(
     conn.commit()
 
 
-def restore_backup(
+def _restore_backup_impl(
     conn: sqlite3.Connection, backup_id: str, *,
     workspace_dir: Path | None = None,
     data_dir: Path | None = None,
@@ -493,6 +528,36 @@ def restore_backup(
             "storageRef": str(root), "createdAt": manifest.get("createdAt"),
             "restoredAt": restored_at,
         }
+
+def restore_backup(
+    conn: sqlite3.Connection,
+    backup_id: str,
+    *,
+    workspace_dir: Path | None = None,
+    data_dir: Path | None = None,
+    secret_key: secretbox.SecretKey | None = None,
+) -> dict[str, Any]:
+    """Restore a backup while recording RTO telemetry."""
+    from polyopus.platform.observability import metrics
+    from polyopus.platform.telemetry import tracing
+
+    started = time.perf_counter()
+    with tracing.span("backup.restore") as current:
+        try:
+            result = _restore_backup_impl(
+                conn, backup_id, workspace_dir=workspace_dir,
+                data_dir=data_dir, secret_key=secret_key,
+            )
+        except Exception:
+            elapsed = max(0.0, time.perf_counter() - started)
+            current.set_attribute("backup.duration_seconds", elapsed)
+            metrics.backup_operation("restore", elapsed, "failed")
+            raise
+        elapsed = max(0.0, time.perf_counter() - started)
+        current.set_attribute("backup.duration_seconds", elapsed)
+        metrics.backup_operation("restore", elapsed, "ok")
+        return result
+
 
 def get_auto(conn: sqlite3.Connection) -> dict[str, Any]:
     row = conn.execute(

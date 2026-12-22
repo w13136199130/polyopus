@@ -19,6 +19,42 @@ groups:
         labels: {severity: page, slo: turn_latency_p95}
         annotations:
           summary: "Turn p95 latency is above 30s"
+      - alert: PolyFirstTokenSlow
+        expr: |
+          histogram_quantile(0.95,
+            sum(rate(poly_model_first_token_seconds_bucket[5m])) by (le)
+          ) > 5
+        for: 5m
+        labels: {severity: page, slo: first_token_p95}
+        annotations:
+          summary: "First token p95 latency is above 5s"
+      - alert: PolyQueueBacklog
+        expr: poly_queue_depth{queue="turns"} > 100
+        for: 5m
+        labels: {severity: warn, slo: queue_backlog}
+        annotations:
+          summary: "Turn queue has more than 100 active/queued items"
+      - alert: PolyQueueAgeHigh
+        expr: poly_queue_oldest_age_seconds{queue="turns"} > 60
+        for: 2m
+        labels: {severity: warn, slo: queue_freshness}
+        annotations:
+          summary: "Oldest queued turn waited more than 60s"
+      - alert: PolyApprovalWaitHigh
+        expr: |
+          histogram_quantile(0.95,
+            sum(rate(poly_approval_wait_seconds_bucket[5m])) by (le)
+          ) > 300
+        for: 5m
+        labels: {severity: warn, slo: approval_wait_p95}
+        annotations:
+          summary: "Approval wait p95 is above 5 minutes"
+      - alert: PolyBackupRtoHigh
+        expr: poly_backup_rto_seconds > 1800
+        for: 1m
+        labels: {severity: page, slo: backup_rto}
+        annotations:
+          summary: "Backup restore RTO is above 30 minutes or latest backup failed"
       - alert: PolyToolFailureHigh
         expr: |
           sum(rate(poly_tool_calls_total{result="failed"}[5m]))
@@ -28,15 +64,17 @@ groups:
         labels: {severity: page, slo: tool_success}
         annotations:
           summary: "Tool failure rate is above 1%"
-      - alert: PolyQueueBacklog
-        expr: poly_queue_depth{queue="turns"} > 100
-        for: 5m
-        labels: {severity: warn, slo: queue_freshness}
-        annotations:
-          summary: "Turn queue has more than 100 pending items"
       - alert: PolyQuotaBudgetBurn
         expr: increase(poly_usage_cost_micros_total[1h]) > 0
         for: 30m
         labels: {severity: warn, slo: budget_compliance}
         annotations:
           summary: "Usage cost is accumulating; check quotas and daily budget"
+  - name: polyopus-sse
+    rules:
+      - alert: PolySseSlowConsumer
+        expr: increase(poly_sse_slow_consumer_total[5m]) > 0
+        for: 5m
+        labels: {severity: warn, slo: queue_freshness}
+        annotations:
+          summary: "An SSE consumer is slower than the slow-consumer threshold"

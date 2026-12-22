@@ -70,7 +70,7 @@ def test_metrics_requires_auth_and_exposes_process_info(client: TestClient) -> N
     assert 'poly_usage_tokens_total{direction="input"} 100' in text
     assert 'poly_usage_tokens_total{direction="output"} 50' in text
     assert "poly_usage_cost_micros_total 42" in text
-    assert text.count('poly_slo_target_ratio{slo="') == 5
+    assert text.count('poly_slo_target_ratio{slo="') == len(metrics.SLO_TARGETS)
     assert text.count("# TYPE") >= 7
 
 

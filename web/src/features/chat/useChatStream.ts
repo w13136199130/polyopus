@@ -3,13 +3,18 @@
  * thread's event stream, feeds the store, invalidates Query caches on
  * terminal events (docs/49 §4.3), reconnects after a mid-turn drop and on
  * each new send after a previous turn closed the stream.
+ *
+ * LV2-07 stream ownership: every connection gets its own AbortController and
+ * generation. Switching threads or unmounting aborts the active controller;
+ * late postTurn acks/errors and stale SSE frames from an older thread or turn
+ * are discarded instead of painting into the new conversation.
  */
 
-import { useEffect, useMemo, useRef } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { createSseTransport } from "@/lib/stream/sseTransport";
 import type { StreamTransport } from "@/lib/stream/transport";
-import { bindTransport, ChatStreamStore } from "./streamStore";
+import { ChatStreamStore } from "./streamStore";
 import {
   clearInflight,
   flushInflight,
@@ -17,6 +22,7 @@ import {
   saveInflight,
 } from "./inflight-cache";
 import { chatKeys } from "./api";
+import { threads as threadsApi } from "@/lib/api/endpoints";
 
 const ACK_TIMEOUT_MS = 2_000; // docs/49 §4.4: withdraw + restore on no-ack
 
@@ -44,7 +50,6 @@ export function useChatStream(
   const client = useQueryClient();
   const store = useMemo(() => new ChatStreamStore(), []);
   const transport = useMemo(() => createSseTransport(), []);
-  const ackTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const rollbackRef = useRef(onRollback);
   rollbackRef.current = onRollback;
   const sendErrorRef = useRef(onSendError);
@@ -54,31 +59,50 @@ export function useChatStream(
   const threadIdRef = useRef(threadId);
   threadIdRef.current = threadId;
 
+  // ---- stream / send ownership ---------------------------------------------
+  const sessionEpoch = useRef(0);
+  const sendSeq = useRef(0);
+  const streamController = useRef<AbortController | null>(null);
+  const ackTimers = useRef(new Set<ReturnType<typeof setTimeout>>());
+  const disposed = useRef(false);
+
+  const clearAckTimers = useCallback(() => {
+    for (const timer of ackTimers.current) clearTimeout(timer);
+    ackTimers.current.clear();
+  }, []);
+
+  const closeStream = useCallback(() => {
+    streamController.current?.abort();
+    streamController.current = null;
+    transport.close();
+  }, [transport]);
+
+  const openStream = useCallback(
+    (targetThread: string, afterSeq: number, epoch: number) => {
+      if (disposed.current || epoch !== sessionEpoch.current) return null;
+      // One controller per stream: abort the previous stream before opening
+      // the next so a slow/old reader cannot wake up and paint stale deltas.
+      streamController.current?.abort();
+      const controller = new AbortController();
+      streamController.current = controller;
+      transport.connect({
+        threadId: targetThread,
+        afterSeq,
+        signal: controller.signal,
+      });
+      return controller;
+    },
+    [transport],
+  );
+
   // ---- transport wiring (once) ---------------------------------------------
-  useEffect(() => {
-    const off = bindTransport(transport, store);
-    const offGap = transport.onGap(() => {
-      // seq hole: rebuild from the projection instead of guessing
-      const id = threadIdRef.current;
-      if (id) void client.invalidateQueries({ queryKey: chatKeys.messages(id) });
-    });
-    // a mid-turn drop closes the stream; reopen from the last seq while a
-    // turn is still in flight (docs/49 §4.5 watchdog, simplified for v0.5)
-    const offState = transport.onState((state) => {
-      const status = store.getSnapshot().status;
-      const active =
-        status === "optimistic" || status === "streaming" || status === "waiting_approval";
-      if (state === "closed" && active && threadIdRef.current) {
-        transport.connect({
-          threadId: threadIdRef.current,
-          afterSeq: store.getSnapshot().lastEventSeq,
-          signal: new AbortController().signal,
-        });
-      }
-      if (state === "unauthorized" || state === "error") store.setConnection(state);
-    });
-    // terminal events invalidate the projections
+  useLayoutEffect(() => {
+    disposed.current = false;
     const offFrame = transport.onFrame((frame) => {
+      // sseTransport stamps threadId; reject frames from a thread we already
+      // navigated away from even if they were queued before cleanup ran.
+      if (frame.threadId && frame.threadId !== threadIdRef.current) return;
+      store.ingest(frame);
       if (frame.type === "turn.finished" || frame.type === "message.completed") {
         const id = threadIdRef.current;
         if (id) void client.invalidateQueries({ queryKey: chatKeys.messages(id) });
@@ -88,8 +112,29 @@ export function useChatStream(
         void client.invalidateQueries({ queryKey: chatKeys.attentions });
       }
     });
+    const offGap = transport.onGap(() => {
+      // seq hole: rebuild from the projection instead of guessing
+      const id = threadIdRef.current;
+      if (id) void client.invalidateQueries({ queryKey: chatKeys.messages(id) });
+    });
+    // a mid-turn drop closes the stream; reopen from the last seq while a
+    // turn is still in flight (docs/49 §4.5 watchdog, simplified for v0.5)
+    const offState = transport.onState((state) => {
+      store.setConnection(state);
+      if (state === "unauthorized" || state === "error") return;
+      if (state !== "closed") return;
+      const snapshot = store.getSnapshot();
+      const status = snapshot.status;
+      const active =
+        status === "optimistic" || status === "streaming" || status === "waiting_approval";
+      const id = threadIdRef.current;
+      if (active && id && !disposed.current) {
+        openStream(id, snapshot.lastEventSeq, sessionEpoch.current);
+      }
+    });
     // V05-23: keep the refresh tail cache in sync with the active turn.
     const offPersist = store.subscribe(() => {
+      if (disposed.current) return;
       const snapshot = store.getSnapshot();
       const id = threadIdRef.current;
       if (!id) return;
@@ -112,21 +157,33 @@ export function useChatStream(
       }
     });
     return () => {
-      off();
+      disposed.current = true;
+      sessionEpoch.current += 1;
+      offFrame();
       offGap();
       offState();
-      offFrame();
       offPersist();
-      flushInflight();
+      clearAckTimers();
+      streamController.current?.abort();
+      streamController.current = null;
       transport.close();
+      flushInflight();
       store.flush();
     };
-  }, [client, store, transport]);
+  }, [client, store, transport, clearAckTimers, openStream]);
 
   // ---- (re)connect when the thread changes ---------------------------------
-  useEffect(() => {
-    if (!threadId) return;
-    transport.close();
+  useLayoutEffect(() => {
+    const epoch = ++sessionEpoch.current;
+    // A thread switch supersedes any in-flight optimistic send for the old
+    // conversation; its late ack/error is ignored by the epoch/token check.
+    sendSeq.current += 1;
+    clearAckTimers();
+    closeStream();
+    if (!threadId) {
+      store.resetToIdle();
+      return;
+    }
     // Load BEFORE resetToIdle: its store notification would clear the cache
     // of the thread we are about to restore.
     const cached = loadInflight(threadId);
@@ -141,14 +198,16 @@ export function useChatStream(
           ? "waiting_approval" : "streaming",
       });
     }
-    transport.connect({
-      threadId,
-      // Resume after the cached seq; the cache is only used as a paint hint.
-      afterSeq: cached?.seq ?? 0,
-      signal: new AbortController().signal,
-    });
-    return () => transport.close();
-  }, [threadId, store, transport]);
+    openStream(threadId, cached?.seq ?? 0, epoch);
+    return () => {
+      if (sessionEpoch.current === epoch) {
+        sessionEpoch.current += 1;
+        streamController.current?.abort();
+        streamController.current = null;
+        transport.close();
+      }
+    };
+  }, [threadId, store, transport, clearAckTimers, closeStream, openStream]);
 
   // ---- send with optimistic rollback ---------------------------------------
   const send = async (
@@ -156,39 +215,70 @@ export function useChatStream(
     mode: "act" | "ask" | "plan" = "act",
     attachmentIds?: string[],
   ): Promise<boolean> => {
-    if (!threadId) return false;
-    const pendingId = `pending-${Date.now()}`;
+    const targetThread = threadIdRef.current;
+    if (!targetThread) return false;
+    const epoch = sessionEpoch.current;
+    const token = ++sendSeq.current;
+    const pendingId = `pending-${Date.now()}-${token}`;
     store.beginOptimistic(pendingId, content);
 
-    ackTimer.current = setTimeout(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const clearTimer = () => {
+      if (timer) {
+        clearTimeout(timer);
+        ackTimers.current.delete(timer);
+        timer = null;
+      }
+    };
+    const isCurrent = () =>
+      !disposed.current &&
+      sessionEpoch.current === epoch &&
+      threadIdRef.current === targetThread &&
+      sendSeq.current === token;
+
+    timer = setTimeout(() => {
+      if (timer) ackTimers.current.delete(timer);
+      timer = null;
+      if (!isCurrent()) return;
       // no ack in 2s: withdraw the bubble, hand the text back to the composer
-      const restored = store.rollback();
+      const restored = store.rollback(pendingId);
       if (restored) rollbackRef.current(restored);
     }, ACK_TIMEOUT_MS);
+    ackTimers.current.add(timer);
 
     try {
-      const { threads } = await import("@/lib/api/endpoints");
-      const result = await threads.postTurn(
-        threadId, content, pendingId, mode, attachmentIds,
+      const result = await threadsApi.postTurn(
+        targetThread, content, pendingId, mode, attachmentIds,
       );
-      if (ackTimer.current) clearTimeout(ackTimer.current);
-      // (re)open the stream for this turn if it closed after a previous one
-      transport.connect({
-        threadId,
-        afterSeq: store.getSnapshot().lastEventSeq,
-        signal: new AbortController().signal,
-      });
-      store.ack(result.turnId, result.messageId);
+      clearTimer();
+      // Thread switched or a newer send superseded this one: discard the
+      // stale ack and never reconnect the old stream.
+      if (!isCurrent()) return true;
+      if (!store.ack(result.turnId, result.messageId, pendingId)) {
+        return false;
+      }
+      // (re)open the stream for this turn with a fresh controller, after the
+      // ack so the store knows which turn's frames belong to this bubble.
+      openStream(targetThread, store.getSnapshot().lastEventSeq, epoch);
       // pendingUser is cleared on ack; refetch the projection now so the
       // sent bubble does not vanish while the model is still streaming.
-      void client.invalidateQueries({ queryKey: chatKeys.messages(threadId) });
+      void client.invalidateQueries({ queryKey: chatKeys.messages(targetThread) });
       return true;
     } catch (error) {
-      if (ackTimer.current) clearTimeout(ackTimer.current);
-      const restored = store.rollback();
+      clearTimer();
+      if (!isCurrent()) return true;
+      const restored = store.rollback(pendingId);
       if (restored) rollbackRef.current(restored);
       sendErrorRef.current(error);
       return false;
+    }
+  };
+
+  const trackTurn = (turnId: string) => {
+    store.beginTracking(turnId);
+    const id = threadIdRef.current;
+    if (id) {
+      openStream(id, store.getSnapshot().lastEventSeq, sessionEpoch.current);
     }
   };
 
@@ -196,6 +286,6 @@ export function useChatStream(
     store,
     transport,
     send,
-    trackTurn: (turnId: string) => store.beginTracking(turnId),
+    trackTurn,
   };
 }

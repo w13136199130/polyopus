@@ -9,6 +9,8 @@ export interface EventFrame {
   type: string;
   ts: number;
   turnId?: string;
+  /** Owning thread id when the transport knows it (guards cross-thread races). */
+  threadId?: string;
   payload?: Record<string, unknown>;
 }
 

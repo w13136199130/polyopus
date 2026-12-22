@@ -115,6 +115,7 @@ export function connectEvents(options: ConnectEventsOptions): EventsConnection {
       if (closed || signal.aborted) return stop("closed");
       return retry(tries);
     }
+    if (closed || signal.aborted) return stop("closed");
 
     if (response.status === 401) {
       fireUnauthorizedOnce();
@@ -189,8 +190,12 @@ export function connectEvents(options: ConnectEventsOptions): EventsConnection {
     await attempt(next);
   }
 
-  state("connecting");
+  if (signal.aborted) {
+    stop("closed", false);
+  } else {
+    state("connecting");
     void attempt(0).catch(() => stop("error"));
+  }
 
   return {
     close: () => stop("closed", false),

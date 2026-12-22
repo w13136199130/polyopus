@@ -101,12 +101,20 @@ export class ChatStreamStore {
       reasoning: "",
       userMessageId: null,
       pendingUser: { id: pendingId, content },
-      lastEventSeq: 0,
     });
   }
 
-  /** Server ack (turn.queued with our turnId + user message id). */
-  ack(turnId: string, userMessageId: string | null = null): void {
+  /**
+   * Server ack (turn.queued with our turnId + user message id). When a
+   * pendingId is supplied, a late ack for an older optimistic send is ignored
+   * instead of overwriting a newer turn.
+   */
+  ack(
+    turnId: string,
+    userMessageId: string | null = null,
+    pendingId?: string,
+  ): boolean {
+    if (pendingId && this.snapshot.pendingUser?.id !== pendingId) return false;
     this.commit({
       turnId,
       userMessageId,
@@ -114,6 +122,7 @@ export class ChatStreamStore {
         ? "streaming" : this.snapshot.status,
       pendingUser: null,
     });
+    return true;
   }
 
   /** Restore the tail cache before the replay catches up (V05-23). */
@@ -137,7 +146,8 @@ export class ChatStreamStore {
   }
 
   /** Withdraw the optimistic bubble and restore the composer input. */
-  rollback(): string | null {
+  rollback(pendingId?: string): string | null {
+    if (pendingId && this.snapshot.pendingUser?.id !== pendingId) return null;
     const content = this.snapshot.pendingUser?.content ?? null;
     this.commit({
       turnId: null, status: "idle", text: "", reasoning: "", userMessageId: null,
@@ -155,6 +165,15 @@ export class ChatStreamStore {
   ingest(frame: EventFrame): void {
     const snapshot = this.snapshot;
     if (snapshot.status === "idle" || snapshot.status === "finished") return;
+    // Duplicate/replayed seqs (e.g. an old connection racing a reconnect) are
+    // never applied twice.
+    if (frame.seq <= snapshot.lastEventSeq) return;
+    // Optimistic send has no turnId yet: replayed frames belong to an older
+    // turn and must not paint into the new bubble. Only advance the cursor.
+    if (!snapshot.turnId && frame.turnId) {
+      this.trackSeq(frame.seq);
+      return;
+    }
     // frames from other turns (replayed history) are not ours to paint
     if (snapshot.turnId && frame.turnId && frame.turnId !== snapshot.turnId) {
       this.trackSeq(frame.seq);
@@ -225,12 +244,12 @@ export class ChatStreamStore {
     });
   }
 
-  /** After finished: drop the turn so the next send starts clean. */
+  /** After finished / thread switch: drop the turn so the next send starts clean. */
   resetToIdle(): void {
     this.flush();
     this.commit({
       turnId: null, status: "idle", text: "", reasoning: "", userMessageId: null,
-      pendingUser: null,
+      pendingUser: null, lastEventSeq: 0,
     });
   }
 }

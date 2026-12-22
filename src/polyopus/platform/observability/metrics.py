@@ -16,15 +16,19 @@ from polyopus.kernel.models.gateway import ModelMetricsHooks
 
 _LABEL_WHITELIST = {
     "result", "tool", "queue", "direction", "slo", "status", "model",
-    "capability", "kind", "pid",
+    "capability", "kind", "pid", "operation", "alert", "severity",
 }
-_BUCKETS = (0.1, 0.5, 1.0, 2.0, 5.0, 10.0, 30.0, 60.0, 120.0)
+_BUCKETS = (0.1, 0.5, 1.0, 2.0, 5.0, 10.0, 30.0, 60.0, 120.0, 300.0, 600.0, 1800.0, 3600.0)
 
 SLO_TARGETS = {
     "turn_success": 0.995,
     "turn_latency_p95": 0.95,
-    "tool_success": 0.99,
+    "first_token_p95": 0.95,
+    "queue_backlog": 0.99,
     "queue_freshness": 0.99,
+    "approval_wait_p95": 0.95,
+    "backup_rto": 0.99,
+    "tool_success": 0.99,
     "budget_compliance": 0.99,
 }
 
@@ -34,13 +38,20 @@ _KNOWN_COUNTERS = (
     "poly_capability_shadow_diff_total",
     "poly_capability_snapshot_missing_total",
     "poly_model_requests_total", "poly_model_retries_total",
+    "poly_slo_alert_total", "poly_backup_operations_total",
+    "poly_sse_streams_total", "poly_sse_slow_consumer_total",
 )
 _KNOWN_HISTOGRAMS = (
     "poly_turn_duration_seconds",
     "poly_model_first_token_seconds", "poly_model_duration_seconds",
+    "poly_approval_wait_seconds", "poly_backup_duration_seconds",
 )
 _KNOWN_GAUGES = (
-    "poly_queue_depth", "poly_slo_target_ratio",
+    "poly_queue_depth", "poly_queue_oldest_age_seconds",
+    "poly_slo_target_ratio", "poly_slo_ratio", "poly_slo_alert_active",
+    "poly_turn_p95_seconds", "poly_first_token_p95_seconds",
+    "poly_approval_wait_p95_seconds", "poly_backup_rto_seconds",
+    "poly_sse_streams_active",
     "poly_process_info", "poly_process_start_time_seconds",
 )
 _KNOWN_TOOLS = frozenset({"fs.read", "fs.write", "demo.sleep"})
@@ -57,6 +68,7 @@ _lock = threading.Lock()
 _counters: dict[tuple[str, tuple[tuple[str, str], ...]], float] = defaultdict(float)
 _gauges: dict[tuple[str, tuple[tuple[str, str], ...]], float] = {}
 _histograms: dict[tuple[str, tuple[tuple[str, str], ...]], _Histogram] = {}
+_sse_active = 0
 
 
 def _labels(labels: dict[str, str]) -> tuple[tuple[str, str], ...]:
@@ -125,6 +137,129 @@ def model_request(
 
 def model_retry(model: str, result: str = "retry") -> None:
     counter("poly_model_retries_total", result=result, model=(model or "unknown")[:80])
+
+
+def approval_wait(seconds: float, result: str = "resolved") -> None:
+    """Record approval resolution wait time for the approval_wait_p95 SLO."""
+    observe("poly_approval_wait_seconds", max(0.0, float(seconds)), result=result)
+
+
+def backup_operation(
+    operation: str, duration_seconds: float, result: str = "ok",
+) -> None:
+    """Record one backup create/restore duration for the backup_rto SLO."""
+    op = operation if operation in ("create", "restore") else "other"
+    elapsed = max(0.0, float(duration_seconds))
+    counter("poly_backup_operations_total", operation=op, result=result)
+    observe(
+        "poly_backup_duration_seconds", elapsed, operation=op, result=result,
+    )
+    if op == "restore":
+        gauge("poly_backup_rto_seconds", elapsed)
+
+
+def gauge_value(name: str, **labels: str) -> float | None:
+    with _lock:
+        return _gauges.get((name, _labels(labels)))
+
+
+def counter_value(name: str, **labels: str) -> float:
+    with _lock:
+        return float(_counters.get((name, _labels(labels)), 0.0))
+
+
+def counter_total(name: str) -> float:
+    with _lock:
+        return sum(value for (metric, _labels), value in _counters.items()
+                   if metric == name)
+
+
+def histogram_ratio_le(name: str, bound: float, **labels: str) -> tuple[int, int]:
+    """Return (samples <= bound, total samples) for an observed histogram."""
+    key = (name, _labels(labels))
+    with _lock:
+        hist = _histograms.get(key)
+        if hist is None or hist.count == 0:
+            return 0, 0
+        count = 0
+        for limit, bucket in zip(_BUCKETS, hist.counts, strict=True):
+            if limit <= bound:
+                count = bucket
+            else:
+                break
+        return count, hist.count
+
+
+def histogram_quantile(name: str, quantile: float, **labels: str) -> float | None:
+    """Upper-bound estimate from Prometheus buckets (no raw samples kept)."""
+    key = (name, _labels(labels))
+    with _lock:
+        hist = _histograms.get(key)
+        if hist is None or hist.count == 0:
+            return None
+        target = max(1, math.ceil(max(0.0, min(1.0, quantile)) * hist.count))
+        for bound, bucket in zip(_BUCKETS, hist.counts, strict=True):
+            if bucket >= target:
+                return float(bound)
+        return float(_BUCKETS[-1])
+
+
+def histogram_ratio_le_any(name: str, bound: float) -> tuple[int, int]:
+    """Aggregate (samples <= bound, total) across every label set."""
+    count = 0
+    total = 0
+    with _lock:
+        for (metric, _labels_key), hist in _histograms.items():
+            if metric != name or hist.count == 0:
+                continue
+            total += hist.count
+            for limit, bucket in zip(_BUCKETS, hist.counts, strict=True):
+                if limit <= bound:
+                    count += bucket
+                else:
+                    break
+    return count, total
+
+
+def histogram_quantile_any(name: str, quantile: float) -> float | None:
+    with _lock:
+        total = sum(
+            hist.count for (metric, _), hist in _histograms.items()
+            if metric == name
+        )
+        if total == 0:
+            return None
+        buckets = [0] * len(_BUCKETS)
+        for (metric, _), hist in _histograms.items():
+            if metric != name:
+                continue
+            for index, count in enumerate(hist.counts):
+                buckets[index] += count
+    target = max(1, math.ceil(max(0.0, min(1.0, quantile)) * total))
+    for bound, count in zip(_BUCKETS, buckets, strict=True):
+        if count >= target:
+            return float(bound)
+    return float(_BUCKETS[-1])
+
+
+def sse_stream_opened() -> None:
+    global _sse_active
+    with _lock:
+        _sse_active += 1
+        _counters[("poly_sse_streams_total", _labels({"result": "opened"}))] += 1.0
+        _gauges[("poly_sse_streams_active", ())] = float(_sse_active)
+
+
+def sse_stream_closed(reason: str = "closed") -> None:
+    global _sse_active
+    with _lock:
+        _sse_active = max(0, _sse_active - 1)
+        _counters[("poly_sse_streams_total", _labels({"result": reason}))] += 1.0
+        _gauges[("poly_sse_streams_active", ())] = float(_sse_active)
+
+
+def sse_slow_consumer() -> None:
+    counter("poly_sse_slow_consumer_total")
 
 
 MODEL_METRICS = ModelMetricsHooks(on_request=model_request, on_retry=model_retry)
@@ -219,16 +354,19 @@ def render() -> str:
 
 def reset() -> None:
     """Test helper: clear samples (SLO gauges are restored by `set_slo_targets`)."""
+    global _sse_active
     with _lock:
         _counters.clear()
         _gauges.clear()
         _histograms.clear()
+        _sse_active = 0
     set_slo_targets()
 
 
 def set_slo_targets() -> None:
     for slo, target in SLO_TARGETS.items():
         gauge("poly_slo_target_ratio", target, slo=slo)
+    gauge("poly_sse_streams_active", float(_sse_active))
 
 
 set_slo_targets()

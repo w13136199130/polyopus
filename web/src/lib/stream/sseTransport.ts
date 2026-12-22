@@ -13,26 +13,37 @@ export function createSseTransport(): StreamTransport {
   const stateCbs = new Set<Cb<TransportState>>();
   const gapCbs = new Set<(from: number, to: number) => void>();
   let connection: ReturnType<typeof connectEvents> | null = null;
+  // Every connect gets a generation. Old connections can still resolve a
+  // pending fetch/reader after a switch; their callbacks are dropped here so
+  // two streams never paint into the same store.
+  let generation = 0;
 
   return {
     connect({ threadId, afterSeq, signal }) {
       this.close();
+      const current = generation;
+      if (signal.aborted) return;
       connection = connectEvents({
         threadId,
         afterSeq,
         signal,
         onEvent: (event) => {
-          for (const cb of frameCbs) cb(event);
+          if (current !== generation) return;
+          const frame: EventFrame = { ...event, threadId };
+          for (const cb of frameCbs) cb(frame);
         },
         onGap: (from, to) => {
+          if (current !== generation) return;
           for (const cb of gapCbs) cb(from, to);
         },
         onState: (state) => {
+          if (current !== generation) return;
           for (const cb of stateCbs) cb(state);
         },
       });
     },
     close() {
+      generation += 1;
       connection?.close();
       connection = null;
     },
