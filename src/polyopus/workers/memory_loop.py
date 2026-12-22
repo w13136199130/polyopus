@@ -75,6 +75,8 @@ def memory_once(
             continue
 
         for thread_id, events in by_thread.items():
+            # LV2-06: one bounded extraction batch per worker tick.
+            events = events[:memory_extractor.MAX_BATCH_ITEMS]
             thread = conn.execute(
                 "SELECT owner_id, COALESCE(agent_id, '') AS agent_id, updated_at"
                 " FROM threads WHERE tenant_id = ? AND thread_id = ?",

@@ -18,7 +18,9 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
-from polyopus.domains.knowledge import extract, jobs, vector_index
+from polyopus.config import Settings
+from polyopus.domains.knowledge import extract, jobs, ocr, vector_index
+from polyopus.domains.knowledge import rerank as rerank_module
 from polyopus.platform.errors import AppError
 
 TENANT = "default"
@@ -28,7 +30,10 @@ CHARS_PER_TOKEN = 1.6
 TARGET_MIN_TOKENS = 400
 TARGET_MAX_TOKENS = 800
 OVERLAP_RATIO = 0.12  # spec: 10-15%
-ABSTAIN_BM25 = -7.0  # measured: relevant hits -1..-5, irrelevant -> zero rows
+# FTS5 bm25() is negative: more negative = stronger match. Abstain only when
+# the best hit is barely above zero (weak single-token overlap); zero rows also
+# abstain. (The old `< -7` comparison rejected strong multi-term matches.)
+ABSTAIN_BM25 = -0.75
 TOP_K = 8
 
 FTS_PREFIX = "kb_chunks_fts"
@@ -753,10 +758,12 @@ def ingest_document(
     content: str | None = None,
     content_base64: str | None = None,
     tenant_id: str = TENANT,
+    settings: Settings | None = None,
 ) -> str:
     """Extract text from md/txt/pdf/docx and ingest it as knowledge chunks."""
     parsed = extract.parse_document(
         filename, content=content, content_base64=content_base64,
+        settings=settings,
     )
     return _ingest_text(
         conn, kb_id, filename, parsed.text, mime=parsed.mime,
@@ -1099,11 +1106,26 @@ def _lexical_search(
         (_match_expression(query), top_k),
     ).fetchall()
 
-    if not rows or float(rows[0]["score"]) < ABSTAIN_BM25:
+    if not rows:
         return {
             "status": "abstain", "mode": "lexical", "kb": kb_info,
             "hits": [], "reason": "知识库中没有找到依据",
         }
+    if float(rows[0]["score"]) > ABSTAIN_BM25:
+        # Tiny corpora can produce near-zero BM25 magnitudes even when most
+        # query terms match, so a weak score only abstains when term coverage
+        # in the top chunk is also low.
+        query_chars = set(
+            re.findall(r"[a-zA-Z0-9一-鿿]", query.lower())
+        )
+        content = str(rows[0]["content"]).lower()
+        matched = sum(1 for char in query_chars if char in content)
+        coverage = matched / max(1, len(query_chars))
+        if coverage < 0.5:
+            return {
+                "status": "abstain", "mode": "lexical", "kb": kb_info,
+                "hits": [], "reason": "知识库中没有找到依据",
+            }
 
     return {
         "status": "ok",
@@ -1149,6 +1171,7 @@ def _fuse_rrf(
 
 def retrieval_capabilities(
     conn: sqlite3.Connection, *, tenant_id: str = TENANT,
+    settings: Settings | None = None,
 ) -> dict[str, Any]:
     """Which retrieval modes this tenant can actually execute right now."""
     from polyopus.domains.models import runtime
@@ -1230,7 +1253,37 @@ def retrieval_capabilities(
             "dense": dense_note,
             "hybrid": hybrid_note,
         },
+        "ocr": ocr.backend_status(settings),
+        "rerank": rerank_module.rerank_status(settings),
     }
+
+
+def _apply_rerank(
+    result: dict[str, Any], query: str, *, top_k: int, enabled: bool,
+    settings: Settings | None = None,
+) -> dict[str, Any]:
+    """Apply optional rerank after the retrieval gate; lexical stays fallback."""
+    if not enabled:
+        return result
+    hits = list(result.get("hits") or [])
+    if not hits:
+        result["rerank"] = {
+            "enabled": True,
+            "applied": False,
+            "reason": "no_candidates",
+            "fallback": "original",
+        }
+        return result
+    reordered, info = rerank_module.rerank_hits(
+        query, hits, top_k=top_k, settings=settings,
+    )
+    result["hits"] = reordered
+    result["rerank"] = info
+    if info.get("applied"):
+        result["reranked"] = True
+    elif result.get("status") == "ok":
+        result["fallback"] = info.get("reason") or "rerank_failed"
+    return result
 
 
 def search(
@@ -1238,6 +1291,9 @@ def search(
     tenant_id: str = TENANT,
     top_k: int = TOP_K,
     mode: str = "auto",
+    rerank_enabled: bool | None = None,
+    rerank: bool | None = None,
+    settings: Settings | None = None,
 ) -> dict[str, Any]:
     """Lexical / dense / hybrid retrieval with citations; abstains below floor."""
     if mode not in ("auto", "lexical", "dense", "hybrid"):
@@ -1256,9 +1312,16 @@ def search(
             "KB_NOT_READY", details={"kbId": kb_id, "reason": "no processed documents"}
         )
     kb_info = {"kbId": kb_id, "name": str(kb["name"])}
+    requested = rerank if rerank is not None else rerank_enabled
+    use_rerank = (
+        rerank_module.is_configured(settings)
+        if requested is None else requested
+    )
+    candidate_k = min(50, max(top_k, top_k * 3)) if use_rerank else top_k
 
     if mode == "lexical":
-        return _lexical_search(conn, kb, kb_id, query, top_k=top_k)
+        result = _lexical_search(conn, kb, kb_id, query, top_k=candidate_k)
+        return _apply_rerank(result, query, top_k=top_k, enabled=use_rerank, settings=settings)
 
     if mode == "dense":
         caps = retrieval_capabilities(conn, tenant_id=tenant_id)
@@ -1277,7 +1340,7 @@ def search(
                 },
             )
         vector_result = _vector_search(
-            conn, kb_id, query, tenant_id=tenant_id, top_k=top_k,
+            conn, kb_id, query, tenant_id=tenant_id, top_k=candidate_k,
         )
         if vector_result is None:
             raise AppError(
@@ -1285,26 +1348,26 @@ def search(
                 details={"reason": "embedding_failed", "mode": "dense"},
             )
         vector_result["kb"] = kb_info
-        return vector_result
+        return _apply_rerank(vector_result, query, top_k=top_k, enabled=use_rerank, settings=settings)
 
     if mode == "hybrid":
-        lexical = _lexical_search(conn, kb, kb_id, query, top_k=top_k)
+        lexical = _lexical_search(conn, kb, kb_id, query, top_k=candidate_k)
         caps = retrieval_capabilities(conn, tenant_id=tenant_id)
         if not caps["embeddingConfigured"]:
             lexical["fallback"] = "embedding_not_configured"
-            return lexical
+            return _apply_rerank(lexical, query, top_k=top_k, enabled=use_rerank, settings=settings)
         if not caps["prerequisitesOk"]:
             lexical["fallback"] = str(caps.get("reason") or "prerequisites_failed")
-            return lexical
+            return _apply_rerank(lexical, query, top_k=top_k, enabled=use_rerank, settings=settings)
         vector_result = _vector_search(
-            conn, kb_id, query, tenant_id=tenant_id, top_k=top_k,
+            conn, kb_id, query, tenant_id=tenant_id, top_k=candidate_k,
         )
         if vector_result is None:
             lexical["fallback"] = "embedding_failed"
-            return lexical
+            return _apply_rerank(lexical, query, top_k=top_k, enabled=use_rerank, settings=settings)
         lexical_hits = list(lexical.get("hits") or [])
         vector_hits = list(vector_result.get("hits") or [])
-        fused = _fuse_rrf(lexical_hits, vector_hits, top_k=top_k)
+        fused = _fuse_rrf(lexical_hits, vector_hits, top_k=candidate_k)
         if not fused:
             return {
                 "status": "abstain", "mode": "hybrid", "kb": kb_info,
@@ -1314,7 +1377,7 @@ def search(
                     "embedding": len(vector_hits),
                 },
             }
-        return {
+        merged = {
             "status": "ok",
             "mode": "hybrid",
             "kb": kb_info,
@@ -1326,6 +1389,7 @@ def search(
             },
             "hits": fused,
         }
+        return _apply_rerank(merged, query, top_k=top_k, enabled=use_rerank, settings=settings)
 
     # auto: prefer a semantic embedding only. local-hash is a lexical-ish
     # test aid, so auto keeps BM25; explicit dense/hybrid remain available
@@ -1336,13 +1400,16 @@ def search(
     auto_vector: dict[str, Any] | None = None
     if service is not None and runtime.embedding_semantic(service):
         auto_vector = _vector_search(
-            conn, kb_id, query, tenant_id=tenant_id, top_k=top_k,
+            conn, kb_id, query, tenant_id=tenant_id, top_k=candidate_k,
         )
         if auto_vector is not None and auto_vector.get("status") == "ok":
             auto_vector["kb"] = kb_info
-            return auto_vector
-    lexical = _lexical_search(conn, kb, kb_id, query, top_k=top_k)
+            return _apply_rerank(
+                auto_vector, query, top_k=top_k, enabled=use_rerank,
+                settings=settings,
+            )
+    lexical = _lexical_search(conn, kb, kb_id, query, top_k=candidate_k)
     if lexical.get("status") == "ok" or auto_vector is None:
-        return lexical
+        return _apply_rerank(lexical, query, top_k=top_k, enabled=use_rerank, settings=settings)
     auto_vector["kb"] = kb_info
-    return auto_vector
+    return _apply_rerank(auto_vector, query, top_k=top_k, enabled=use_rerank, settings=settings)

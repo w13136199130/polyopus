@@ -1,11 +1,17 @@
 {
   "version": 1,
-  "description": "Deterministic v1.0 eval baseline; -3% regression blocks CI.",
+  "description": "Deterministic v1.0 + LV2-06 eval baseline; -3% regression blocks CI.",
   "maxRegression": 0.03,
   "suites": {
     "tool_selection": 1.0,
     "rag": 1.0,
     "memory": 1.0,
-    "injection": 1.0
+    "injection": 1.0,
+    "rag_golden_recall_at_5": 1.0,
+    "rag_golden_mrr": 0.99,
+    "memory_probe_hit_rate": 1.0,
+    "memory_conflict_free": 1.0,
+    "memory_stale_free": 1.0,
+    "memory_pollution_free": 1.0
   }
 }

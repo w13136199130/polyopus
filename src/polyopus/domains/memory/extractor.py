@@ -34,6 +34,10 @@ KINDS = {"fact", "preference", "episode", "profile", "skill"}
 MAX_ITEMS = 20
 MAX_TEXT = 2_000
 MAX_INPUT = 8_000
+# LV2-06: bound one extraction batch (raw events, prompt chars, output tokens)
+# so a long pending queue cannot create an unbounded model call.
+MAX_BATCH_ITEMS = 20
+MAX_OUTPUT_TOKENS = 1200
 
 SYSTEM_PROMPT = """你是记忆提取器。只输出一个 JSON 对象，不要 Markdown 代码块或解释。
 格式：{"items":[{"kind":"fact|preference|episode|profile|skill","text":"独立、可复用的中文陈述","confidence":0.0}]}
@@ -44,16 +48,30 @@ SYSTEM_PROMPT = """你是记忆提取器。只输出一个 JSON 对象，不要 
 - 没有可提取内容时输出 {"items":[]}；最多 20 条。"""
 
 
+def batch_items(raw_items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Return the bounded raw-event batch used for one extraction call."""
+    return [item for item in raw_items if isinstance(item, dict)][:MAX_BATCH_ITEMS]
+
+
 def _prompt(raw_items: list[dict[str, Any]]) -> str:
     lines: list[str] = []
-    for item in raw_items:
+    used = 0
+    for item in batch_items(raw_items):
         if item.get("role") != "user":
             continue
         text = str(item.get("text") or "").strip()
-        if text:
-            lines.append(text)
-    joined = "\n\n".join(lines)
-    return joined[:MAX_INPUT]
+        if not text:
+            continue
+        separator = 2 if lines else 0
+        remaining = MAX_INPUT - used - separator
+        if remaining <= 0:
+            break
+        snippet = text[:remaining]
+        lines.append(snippet)
+        used += separator + len(snippet)
+        if used >= MAX_INPUT:
+            break
+    return chr(10).join(lines)[:MAX_INPUT]
 
 
 def _parse(text: str) -> list[dict[str, Any]] | None:
@@ -180,7 +198,7 @@ async def extract_with_model(
             model=resolved.model,
             messages=messages,
             temperature=0.1,
-            max_output_tokens=1200,
+            max_output_tokens=MAX_OUTPUT_TOKENS,
             response_format="json_object",
             tenant_id=tenant_id,
             metadata={"purpose": "memory_extract"},

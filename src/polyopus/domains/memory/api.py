@@ -284,8 +284,8 @@ def search_atoms(
         params.append(owner_id)
     rows = conn.execute(
         f"SELECT {_ATOM_COLUMNS} FROM memory_atoms WHERE " + " AND ".join(where)
-        + " ORDER BY updated_at DESC, id DESC LIMIT 1000",
-        tuple(params),
+        + " ORDER BY updated_at DESC, id DESC LIMIT ?",
+        (*params, memory_service.MEMORY_CANDIDATE_LIMIT),
     ).fetchall()
     ranked = memory_service.hybrid_rank(
         conn, tenant_id, query, list(rows),

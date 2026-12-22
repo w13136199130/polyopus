@@ -276,11 +276,15 @@ async def _harvest_memory(
     memory_svc.capture_raw(conn, tenant_id, thread_id, turn_id)
     if settings.get("captureMode") != "turn_end":
         return
+    from polyopus.domains.memory import extractor as memory_extractor
+
     pending = memory_svc.pending_raw(
         conn, tenant_id, thread_id=thread_id,
     )
     if not pending:
         return
+    # LV2-06: consume a bounded batch; remaining raw events stay pending.
+    pending = pending[:memory_extractor.MAX_BATCH_ITEMS]
     raw_items = [
         {**item, "_event_id": event_id}
         for event_id, item in pending
@@ -288,8 +292,6 @@ async def _harvest_memory(
     candidates = None
     model_hint = str(settings.get("extractorModel") or "").strip()
     if model_hint:
-        from polyopus.domains.memory import extractor as memory_extractor
-
         candidates = await memory_extractor.extract_with_model(
             conn, raw_items, model_hint=model_hint, tenant_id=tenant_id,
         )

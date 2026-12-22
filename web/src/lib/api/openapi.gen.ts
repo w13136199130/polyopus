@@ -102,7 +102,7 @@ export interface RefreshBody { refresh_token?: string | null }
 export interface RoleCreateBody { allowedBackendTypes?: Array<string> | null; description?: string | null; maxAgents?: number | null; monthlyTokenLimit?: number | null; name: string; permissions: Array<string>; storageRoots?: Array<string> | null }
 export interface RoleUpdateBody { allowedBackendTypes?: Array<string> | null; description?: string | null; maxAgents?: number | null; monthlyTokenLimit?: number | null; name?: string | null; permissions?: Array<string> | null; storageRoots?: Array<string> | null }
 export interface RollbackBody { version: number }
-export interface SearchBody { mode?: "auto" | "lexical" | "dense" | "hybrid"; query: string; topK?: number }
+export interface SearchBody { mode?: "auto" | "lexical" | "dense" | "hybrid"; query: string; rerank?: boolean | null; topK?: number }
 export interface SearchWebBody { maxResults?: number; query: string }
 export interface SecretRotateBody { newValueCipher: string }
 export interface SecuritySettingsBody { commandGuard: Record<string, unknown>; fileAccess: Record<string, unknown>; sensitiveInfo: Record<string, unknown>; skillScan: Record<string, unknown>; toolApproval: Record<string, unknown> }

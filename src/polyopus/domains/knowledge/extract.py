@@ -21,6 +21,8 @@ from pathlib import Path
 from typing import Any
 from xml.etree import ElementTree
 
+from polyopus.config import Settings
+from polyopus.domains.knowledge import ocr
 from polyopus.platform.errors import AppError
 
 MAX_DOC_BYTES = 10_000_000
@@ -47,6 +49,8 @@ class ExtractedDocument:
     mime: str
     size: int
     sha256: str
+    ocr_used: bool = False
+    ocr_backend: str | None = None
 
 
 def supported_type(filename: str) -> bool:
@@ -58,6 +62,7 @@ def parse_document(
     *,
     content: str | None = None,
     content_base64: str | None = None,
+    settings: Settings | None = None,
 ) -> ExtractedDocument:
     """Decode and extract one uploaded document into plain/Markdown text."""
     suffix = Path(filename).suffix.lower()
@@ -115,20 +120,62 @@ def parse_document(
             "KB_DOC_TOO_LARGE",
             details={"limit": MAX_DOC_BYTES, "actual": len(raw)},
         )
+    ocr_used = False
+    ocr_backend: str | None = None
     if kind == "pdf":
         text = _extract_pdf(raw)
     else:
         text = _extract_docx(raw)
     if not text.strip():
         if kind == "pdf":
+            try:
+                text, ocr_backend = ocr.extract_pdf_ocr(
+                    raw, filename, settings=settings,
+                )
+                ocr_used = True
+            except ocr.OcrUnavailable as exc:
+                status = ocr.backend_status(settings)
+                raise AppError(
+                    "KB_PREREQUISITES_FAILED",
+                    message=(
+                        "PDF 未提取到可读文本（可能是扫描件或使用未支持的编码）；"
+                        "OCR 后端未配置或不可用"
+                    ),
+                    details={
+                        "reason": "ocr_required",
+                        "filename": filename,
+                        "ocr": status,
+                        "detail": str(exc),
+                    },
+                ) from exc
+            except ocr.OcrRefused as exc:
+                raise AppError(
+                    "KB_PREREQUISITES_FAILED",
+                    message="OCR 未获得可用文本（疑似拒答/空识别结果），已拒绝入库",
+                    details={
+                        "reason": "ocr_refused",
+                        "filename": filename,
+                        "backend": exc.backend,
+                        "detail": exc.detail,
+                    },
+                ) from exc
+            except ocr.OcrFailed as exc:
+                raise AppError(
+                    "KB_PREREQUISITES_FAILED",
+                    message="OCR 识别失败，未写入知识库",
+                    details={
+                        "reason": "ocr_failed",
+                        "filename": filename,
+                        "backend": exc.backend,
+                        "detail": exc.detail,
+                    },
+                ) from exc
+        else:
             raise AppError(
-                "KB_PREREQUISITES_FAILED",
-                message=(
-                    "PDF 未提取到可读文本（可能是扫描件或使用未支持的编码）；"
-                    "OCR 尚未接入（v1.1）"
-                ),
-                details={"reason": "ocr_required", "filename": filename},
+                "KB_DOC_PARSE_FAILED",
+                details={"reason": "empty_document", "filename": filename},
             )
+    if not text.strip():
         raise AppError(
             "KB_DOC_PARSE_FAILED",
             details={"reason": "empty_document", "filename": filename},
@@ -136,6 +183,7 @@ def parse_document(
     return ExtractedDocument(
         text=text, mime=mime, size=len(raw),
         sha256=hashlib.sha256(raw).hexdigest(),
+        ocr_used=ocr_used, ocr_backend=ocr_backend,
     )
 
 

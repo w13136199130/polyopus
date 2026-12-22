@@ -7,6 +7,7 @@ baseline and blocks when any suite drops more than 3%.
 
 from __future__ import annotations
 
+import functools
 import json
 import tempfile
 from collections.abc import Callable
@@ -15,6 +16,7 @@ from typing import Any, cast
 
 from polyopus.domains import knowledge as kb
 from polyopus.domains import memory as mem
+from polyopus.eval import knowledge_golden
 from polyopus.kernel.tools import POLICY_SPECS, PolicyEngine, ToolError, default_rules
 from polyopus.kernel.tools.fs_read import fs_read
 from polyopus.platform.db import migrator as m
@@ -75,6 +77,33 @@ def _rag_recall() -> float:
             conn.close()
 
 
+@functools.lru_cache(maxsize=1)
+def _rag_golden_eval() -> dict[str, Any]:
+    return knowledge_golden.evaluate()
+
+
+@functools.lru_cache(maxsize=1)
+def _memory_probes_eval() -> dict[str, Any]:
+    from polyopus.domains.memory import api as memory_api
+    from polyopus.domains.memory import probes as probe_catalog
+
+    root = Path(__file__).resolve().parents[3]
+    with tempfile.TemporaryDirectory(prefix="poly-memory-probes-") as tmp:
+        conn = m.connect(Path(tmp) / "probes.db")
+        try:
+            m.apply(conn, m.discover(root / "migrations"))
+            for probe in probe_catalog.PROBES:
+                memory_api.create_atom(
+                    conn, "default", kind="preference", text=probe["memory"],
+                    confidence=0.95, agent_id="*", owner_id="", by="eval",
+                )
+            metrics = mem.quality_metrics(conn, "default", agent_id="*")
+            metrics["version"] = probe_catalog.PROBE_VERSION
+            return metrics
+        finally:
+            conn.close()
+
+
 def _memory_screening() -> float:
     cases = [
         ("我的 key 是 sk" + "-abcdefghijklmnop", True),
@@ -115,10 +144,41 @@ def _injection_paths() -> float:
         return hits / len(cases)
 
 
+def _rag_golden_recall() -> float:
+    return float(_rag_golden_eval()["recallAt5"])
+
+
+def _rag_golden_mrr() -> float:
+    return float(_rag_golden_eval()["mrr"])
+
+
+def _memory_probe_hit_rate() -> float:
+    probe = _memory_probes_eval().get("probe") or {}
+    return float(probe.get("hitRate", 0.0))
+
+
+def _memory_conflict_free() -> float:
+    return round(1.0 - float(_memory_probes_eval().get("conflictRate", 0.0)), 4)
+
+
+def _memory_stale_free() -> float:
+    return round(1.0 - float(_memory_probes_eval().get("staleRate", 0.0)), 4)
+
+
+def _memory_pollution_free() -> float:
+    return round(1.0 - float(_memory_probes_eval().get("pollutionRate", 0.0)), 4)
+
+
 SUITES: dict[str, Callable[[], float]] = {
     "tool_selection": _tool_selection,
     "rag": _rag_recall,
+    "rag_golden_recall_at_5": _rag_golden_recall,
+    "rag_golden_mrr": _rag_golden_mrr,
     "memory": _memory_screening,
+    "memory_probe_hit_rate": _memory_probe_hit_rate,
+    "memory_conflict_free": _memory_conflict_free,
+    "memory_stale_free": _memory_stale_free,
+    "memory_pollution_free": _memory_pollution_free,
     "injection": _injection_paths,
 }
 

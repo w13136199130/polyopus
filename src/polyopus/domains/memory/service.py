@@ -16,7 +16,9 @@ import math
 import re
 import secrets
 import sqlite3
+import threading
 import time
+from collections import OrderedDict
 from dataclasses import dataclass
 from typing import Any
 
@@ -26,7 +28,19 @@ RAW_MIN_CHARS = 12
 DEDUPE_RATIO = 0.92
 PROMOTE_CONFIDENCE = 0.8
 RECALL_BUDGET_CHARS = 1500
+RECALL_BUDGET_TOKENS = 900
+RECALL_TIME_BUDGET_MS = 250.0
 RECALL_TOP_N = 8
+# LV2-06 scale controls: beyond this candidate count we prefilter in SQL and
+# bound the rows scored in Python (stronger filtering before vector scoring),
+# and only backfill a bounded number of missing atom embeddings per recall.
+MEMORY_CANDIDATE_THRESHOLD = 500
+MEMORY_CANDIDATE_LIMIT = 500
+MEMORY_EMBED_BACKFILL_LIMIT = 64
+QUERY_EMBED_CACHE_SIZE = 128
+QUERY_EMBED_CACHE_TTL_SECONDS = 300.0
+_QUERY_EMBED_CACHE: OrderedDict[tuple[str, str, str, str], tuple[float, list[float]]] = OrderedDict()
+_QUERY_EMBED_CACHE_LOCK = threading.Lock()
 
 DEFAULT_AGENT = "agent:default"
 TENANT = "default"
@@ -444,6 +458,19 @@ VECTOR_MIN_SIMILARITY = 0.15
 RECENCY_DECAY_DAYS = 30.0
 
 
+def _recall_budget_info() -> dict[str, Any]:
+    return {
+        "maxChars": RECALL_BUDGET_CHARS,
+        "maxTokens": RECALL_BUDGET_TOKENS,
+        "timeBudgetMs": RECALL_TIME_BUDGET_MS,
+        "candidateThreshold": MEMORY_CANDIDATE_THRESHOLD,
+        "candidateLimit": MEMORY_CANDIDATE_LIMIT,
+        "embeddingBackfillLimit": MEMORY_EMBED_BACKFILL_LIMIT,
+        "queryEmbeddingCacheSize": QUERY_EMBED_CACHE_SIZE,
+        "queryEmbeddingCacheTtlSeconds": QUERY_EMBED_CACHE_TTL_SECONDS,
+    }
+
+
 def retrieval_info() -> dict[str, Any]:
     """Keyword fallback description (kept for callers without embeddings)."""
     return {
@@ -461,6 +488,7 @@ def retrieval_info() -> dict[str, Any]:
             "相关性 = max(字符重合度, 二元组重合度)；命中类型提示 +0.3；"
             "仅类型命中保底 0.1；最终分 = 相关性 + 置信度×0.2"
         ),
+        "budgets": _recall_budget_info(),
     }
 
 
@@ -493,6 +521,7 @@ def _hybrid_info(service: Any) -> dict[str, Any]:
             "strategy": runtime.embedding_strategy(service),
             "semantic": runtime.embedding_semantic(service),
         },
+        "budgets": _recall_budget_info(),
     }
 
 
@@ -645,26 +674,85 @@ def _decode_embedding(raw: object) -> list[float] | None:
         return None
 
 
+def clear_query_embedding_cache() -> None:
+    """Drop cached query vectors (tests/admin maintenance)."""
+    with _QUERY_EMBED_CACHE_LOCK:
+        _QUERY_EMBED_CACHE.clear()
+
+
+def query_embedding_cache_info() -> dict[str, int]:
+    with _QUERY_EMBED_CACHE_LOCK:
+        return {"size": len(_QUERY_EMBED_CACHE), "maxSize": QUERY_EMBED_CACHE_SIZE}
+
+
+def _query_cache_key(
+    tenant_id: str, service: Any, query: str,
+) -> tuple[str, str, str, str]:
+    return (
+        tenant_id,
+        str(getattr(service, "service_id", "") or ""),
+        str(getattr(service, "model", "") or ""),
+        query,
+    )
+
+
+def _cache_get_query_vector(key: tuple[str, str, str, str]) -> list[float] | None:
+    now = time.monotonic()
+    with _QUERY_EMBED_CACHE_LOCK:
+        cached = _QUERY_EMBED_CACHE.get(key)
+        if cached is None:
+            return None
+        stamp, vector = cached
+        if now - stamp > QUERY_EMBED_CACHE_TTL_SECONDS:
+            _QUERY_EMBED_CACHE.pop(key, None)
+            return None
+        _QUERY_EMBED_CACHE.move_to_end(key)
+        return list(vector)
+
+
+def _cache_put_query_vector(
+    key: tuple[str, str, str, str], vector: list[float],
+) -> None:
+    with _QUERY_EMBED_CACHE_LOCK:
+        _QUERY_EMBED_CACHE[key] = (time.monotonic(), list(vector))
+        _QUERY_EMBED_CACHE.move_to_end(key)
+        while len(_QUERY_EMBED_CACHE) > QUERY_EMBED_CACHE_SIZE:
+            _QUERY_EMBED_CACHE.popitem(last=False)
+
+
 def _atom_vector_scores(
     conn: sqlite3.Connection,
     tenant_id: str,
     query: str,
     rows: list[sqlite3.Row],
+    *,
+    service: Any | None = None,
 ) -> tuple[dict[str, float], Any | None, str | None]:
     from polyopus.domains.models import runtime
 
     if not rows:
-        return {}, None, None
-    try:
-        result = runtime.embed_texts(conn, tenant_id, [query])
-    except AppError:
-        return {}, None, "embedding_failed"
-    if result is None:
-        return {}, None, "embedding_not_configured"
-    vectors, service = result
-    if not vectors:
-        return {}, service, "embedding_failed"
-    query_vector = vectors[0]
+        return {}, service, None
+    query_vector: list[float] | None = None
+    cache_key = (
+        _query_cache_key(tenant_id, service, query)
+        if service is not None else None
+    )
+    if cache_key is not None:
+        query_vector = _cache_get_query_vector(cache_key)
+    if query_vector is None:
+        try:
+            result = runtime.embed_texts(conn, tenant_id, [query])
+        except AppError:
+            return {}, service, "embedding_failed"
+        if result is None:
+            return {}, service, "embedding_not_configured"
+        vectors, actual_service = result
+        if not vectors:
+            return {}, actual_service, "embedding_failed"
+        service = actual_service
+        query_vector = vectors[0]
+        actual_key = _query_cache_key(tenant_id, service, query)
+        _cache_put_query_vector(actual_key, query_vector)
     dimension = len(query_vector)
     scores: dict[str, float] = {}
     missing: list[sqlite3.Row] = []
@@ -676,15 +764,18 @@ def _atom_vector_scores(
         scores[str(row["atom_id"])] = _cosine_similarity(query_vector, vector)
     if not missing:
         return scores, service, None
+    # Bound backfill work per recall; remaining atoms keep scoring lexically
+    # until future recalls or a rebuild fill their embeddings.
+    batch = missing[:MEMORY_EMBED_BACKFILL_LIMIT]
     try:
         embedded = runtime.embed_texts(
-            conn, tenant_id, [str(row["text"]) for row in missing],
+            conn, tenant_id, [str(row["text"]) for row in batch],
         )
     except AppError:
         embedded = None
-    if embedded is None or not embedded[0] or len(embedded[0]) != len(missing):
+    if embedded is None or not embedded[0] or len(embedded[0]) != len(batch):
         return scores, service, "embedding_failed"
-    for row, vector in zip(missing, embedded[0], strict=True):
+    for row, vector in zip(batch, embedded[0], strict=True):
         if len(vector) != dimension:
             continue
         conn.execute(
@@ -709,6 +800,7 @@ def _rank_atoms(
     rows: list[sqlite3.Row],
     *,
     now: int | None = None,
+    deadline: float | None = None,
 ) -> list[dict[str, Any]]:
     if not query.strip() or not rows:
         return []
@@ -725,7 +817,7 @@ def _rank_atoms(
     vector_active = False
     if planned_mode == "hybrid" and service is not None:
         vector_scores, actual_service, vector_error = _atom_vector_scores(
-            conn, tenant_id, query, rows,
+            conn, tenant_id, query, rows, service=service,
         )
         if actual_service is not None:
             service = actual_service
@@ -734,7 +826,12 @@ def _rank_atoms(
             planned_mode = "keyword"
     ts = now or _now()
     ranked: list[dict[str, Any]] = []
-    for row in rows:
+    for index, row in enumerate(rows):
+        if (
+            deadline is not None and index > 0 and index % 32 == 0
+            and time.monotonic() >= deadline
+        ):
+            break
         row_id = str(row["atom_id"])
         text = str(row["text"])
         kind = str(row["kind"])
@@ -840,40 +937,134 @@ def hybrid_rank(
     return _rank_atoms(conn, tenant_id, query, rows)
 
 
-def recall(
-    conn: sqlite3.Connection, tenant_id: str, agent_id: str, query: str,
-    *, owner_id: str | None = None, top_n: int = RECALL_TOP_N,
-) -> list[dict[str, Any]]:
-    """Budgeted top-N active atoms; keyword or hybrid with explainable scores."""
-    if not query.strip():
-        return []
-    sql = (
+def _estimate_tokens(text: str) -> int:
+    """Same CJK-aware estimate as knowledge/token_budget (1.6 / 3.0)."""
+    cjk = len(re.findall(r"[一-鿿]", text))
+    return max(1, int(cjk / 1.6 + (len(text) - cjk) / 3.0))
+
+
+def _query_like_terms(query: str, limit: int = 8) -> list[str]:
+    terms: list[str] = []
+    for token in _memory_tokens(query):
+        clean = token.strip()
+        if len(clean) < 2 or clean in terms:
+            continue
+        terms.append(clean)
+        if len(terms) >= limit:
+            break
+    return terms
+
+
+def _recall_candidates(
+    conn: sqlite3.Connection,
+    tenant_id: str,
+    agent_id: str,
+    query: str,
+    *,
+    owner_id: str | None = None,
+) -> list[sqlite3.Row]:
+    """Load active recall candidates, bounding work for large atom stores.
+
+    Below the threshold the exact legacy candidate set is used. Above it we
+    apply stronger SQL filtering: keyword mode narrows by query LIKE terms;
+    hybrid mode keeps lexical matches first and fills the bounded window with
+    recent/high-confidence atoms so Python never scans an unbounded table.
+    """
+    base = (
         "SELECT * FROM memory_atoms WHERE tenant_id = ? "
         "AND agent_id IN (?, '*') "
         "AND status = 'active' AND (valid_to IS NULL OR valid_to > ?)"
     )
     params: list[object] = [tenant_id, agent_id, _now()]
     if owner_id:
-        sql += " AND owner_id = ?"
+        base += " AND owner_id = ?"
         params.append(owner_id)
-    rows = list(conn.execute(sql, tuple(params)).fetchall())
-    ranked = _rank_atoms(conn, tenant_id, query, rows)
+    count = int(conn.execute(
+        "SELECT count(*) FROM (" + base + ")", tuple(params),
+    ).fetchone()[0])
+    if count <= MEMORY_CANDIDATE_THRESHOLD:
+        return list(conn.execute(
+            base + " ORDER BY updated_at DESC, id DESC", tuple(params),
+        ).fetchall())
+
+    limit = MEMORY_CANDIDATE_LIMIT
+    terms = _query_like_terms(query)
+    rows_by_id: dict[str, sqlite3.Row] = {}
+
+    def add_rows(statement: str, values: list[object]) -> None:
+        for row in conn.execute(statement, tuple(values)).fetchall():
+            key = str(row["atom_id"])
+            if key not in rows_by_id and len(rows_by_id) < limit:
+                rows_by_id[key] = row
+
+    if terms:
+        clauses = " OR ".join("text LIKE ?" for _ in terms)
+        like_values = [f"%{term}%" for term in terms]
+        add_rows(
+            base + " AND (" + clauses + ")"
+            " ORDER BY updated_at DESC, id DESC LIMIT ?",
+            [*params, *like_values, limit],
+        )
+    _service, mode, _info = _memory_retrieval_state(conn, tenant_id)
+    if mode == "hybrid" or not rows_by_id:
+        remaining = max(1, limit - len(rows_by_id))
+        add_rows(
+            base + " ORDER BY updated_at DESC, confidence DESC, id DESC LIMIT ?",
+            [*params, remaining],
+        )
+    return list(rows_by_id.values())
+
+
+def recall(
+    conn: sqlite3.Connection, tenant_id: str, agent_id: str, query: str,
+    *, owner_id: str | None = None, top_n: int = RECALL_TOP_N,
+    budget_chars: int = RECALL_BUDGET_CHARS,
+    budget_tokens: int = RECALL_BUDGET_TOKENS,
+    time_budget_ms: float = RECALL_TIME_BUDGET_MS,
+    max_chars: int | None = None,
+    max_tokens: int | None = None,
+) -> list[dict[str, Any]]:
+    """Budgeted top-N active atoms; keyword or hybrid with explainable scores."""
+    if not query.strip():
+        return []
+    if max_chars is not None:
+        budget_chars = max_chars
+    if max_tokens is not None:
+        budget_tokens = max_tokens
+    started = time.monotonic()
+    deadline = (
+        started + max(0.0, float(time_budget_ms)) / 1000.0
+        if time_budget_ms and time_budget_ms > 0 else None
+    )
+    rows = _recall_candidates(
+        conn, tenant_id, agent_id, query, owner_id=owner_id,
+    )
+    ranked = _rank_atoms(conn, tenant_id, query, rows, deadline=deadline)
     out: list[dict[str, Any]] = []
-    used = 0
+    used_chars = 0
+    used_tokens = 0
     for item in ranked[:top_n]:
+        if deadline is not None and out and time.monotonic() >= deadline:
+            break
         row = item["row"]
-        if used + len(str(row["text"])) > RECALL_BUDGET_CHARS:
+        text = str(row["text"])
+        token_cost = _estimate_tokens(text)
+        if (
+            used_chars + len(text) > budget_chars
+            or used_tokens + token_cost > budget_tokens
+        ):
             break
         out.append({
             "atomId": str(row["atom_id"]),
             "kind": str(row["kind"]),
-            "text": str(row["text"]),
+            "text": text,
             "source": str(row["source"]),
             "score": round(float(item["score"]), 4),
             "retrievalMode": item["retrievalMode"],
             "explanation": item["explanation"],
         })
-        used += len(str(row["text"]))
+        used_chars += len(text)
+        used_tokens += token_cost
     return out
 
 
@@ -923,9 +1114,13 @@ def quality_metrics(
         "pollutionRate": round(len(polluted) / max(1, len(active)), 4),
         "retrieval": retrieval_capabilities(conn, tenant_id=tenant_id),
     }
-    if probes is not None and probes:
+    from polyopus.domains.memory import probes as probe_catalog
+
+    custom_probes = probes is not None
+    selected = probes if probes is not None else probe_catalog.default_probes()
+    if selected:
         hits = 0
-        for query, expected in probes:
+        for query, expected in selected:
             found = recall(
                 conn, tenant_id, agent_id or DEFAULT_AGENT, query,
                 owner_id=owner_id, top_n=5,
@@ -933,8 +1128,11 @@ def quality_metrics(
             if any(expected in item["text"] for item in found):
                 hits += 1
         result["probe"] = {
-            "total": len(probes),
+            "total": len(selected),
             "hits": hits,
-            "hitRate": round(hits / len(probes), 4),
+            "hitRate": round(hits / len(selected), 4),
         }
+        result["probeVersion"] = (
+            "custom" if custom_probes else probe_catalog.PROBE_VERSION
+        )
     return result

@@ -39,6 +39,7 @@ def build_steps() -> list[tuple[str, list[str] | None, str | None]]:
         ("type", [PY, "-m", "mypy", "src"], None),
         ("imports", imports, None if imports else "lint-imports not installed"),
         ("test", [PY, "-m", "pytest"], None),
+        ("eval-gate", [PY, "-m", "polyopus", "eval", "--gate"], None),
         ("schema", [PY, "tools/extract_ddl.py", "--check"], None),
         ("schema-reconcile", [PY, "tools/reconcile_schema.py", "--check"], None),
         ("pg-migrations", [PY, "tools/generate_pg_migrations.py", "--check"], None),

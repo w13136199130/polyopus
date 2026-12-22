@@ -528,13 +528,13 @@
 | PATCH | `/knowledge-bases/{id}` | 设置 |
 | DELETE | `/knowledge-bases/{id}` | 删除 |
 | GET | `/knowledge-bases/{id}/docs` | 文档列表，`q/folder/cursor` |
-| POST | `/knowledge-bases/{id}/docs` | 上传文本或文档：JSON `content`（.md/.markdown/.txt）或 `contentBase64`（.pdf 文本层 / .docx），解析后切片入库；扫描件 PDF 需 OCR（返回 503 `KB_PREREQUISITES_FAILED` / `ocr_required`） |
+| POST | `/knowledge-bases/{id}/docs` | 上传文本或文档：JSON `content`（.md/.markdown/.txt）或 `contentBase64`（.pdf 文本层 / .docx），解析后切片入库；扫描件 PDF 按 `POLY_OCR_BACKEND`（`auto/remote/paddleocr/tesseract/none`）走可选 OCR，成功则切片入库，未配置/不可用返回 503 `KB_PREREQUISITES_FAILED` / `ocr_required`，OCR 拒答或空结果返回 `ocr_refused`、后端失败返回 `ocr_failed` |
 | GET | `/knowledge-docs/{id}` | 文档详情 |
 | GET | `/knowledge-docs/{id}/preview` | 预览 URL |
 | POST | `/knowledge-docs/{id}/reindex` | 重建 |
 | POST | `/knowledge-bases/{id}/reindex-all` | 全量重建 |
 | DELETE | `/knowledge-docs/{id}` | 删除 |
-| POST | `/knowledge-bases/{id}/search` | 检索测试；`mode=auto|lexical|dense|hybrid`；dense/hybrid 需 `featureEnabled && prerequisitesOk`（embedding 服务/模型/可选依赖/sqlite-vec），未就绪返回 503 `KB_PREREQUISITES_FAILED`（缺什么见 `checks`），hybrid 未配置时降级 lexical 并返回 `fallback`；向量命中经 sqlite-vec MATCH |
+| POST | `/knowledge-bases/{id}/search` | 检索测试；`mode=auto|lexical|dense|hybrid`，可选 `rerank` 开关或 `POLY_RERANK_URL`（门禁后远程重排，失败保留原 lexical/hybrid 顺序并返回 `rerank.applied=false`/`fallback`）；dense/hybrid 需 `featureEnabled && prerequisitesOk`（embedding 服务/模型/可选依赖/sqlite-vec），未就绪返回 503 `KB_PREREQUISITES_FAILED`（缺什么见 `checks`），hybrid 未配置时降级 lexical 并返回 `fallback`；向量命中经 sqlite-vec MATCH；`GET /knowledge-bases` 的 `retrieval` 同步返回 `ocr`/`rerank` 能力 |
 | GET | `/knowledge-bases/{kb_id}/embedding-jobs` | embedding/重建索引进度（任务列表与 pending/running/done/dead 计数） |
 | POST | `/knowledge-bases/{kb_id}/embedding-jobs/{job_id}/retry` | 重试失败/死信 embedding 任务（重置次数并立即处理） |
 
@@ -634,7 +634,7 @@
 |---|---|---|
 | GET | `/memories` | 列表，`kind/status/source/cursor` |
 | POST | `/memories` | 显式写入（白名单来源） |
-| GET | `/memories/search` | 混合/关键词检索，`q/limit`；返回 `retrieval` 能力、每条命中 `score`、`retrievalMode`、`explanation`（词面/向量/新鲜度/置信度分解）、`source` 与 `evidence` |
+| GET | `/memories/search` | 混合/关键词检索，`q/limit`；返回 `retrieval` 能力（含召回 char/token/耗时预算、候选阈值与 query embedding 缓存配置）、每条命中 `score`、`retrievalMode`、`explanation`（词面/向量/新鲜度/置信度分解）、`source` 与 `evidence` |
 | GET | `/memories/extraction-jobs` | 记忆提取失败/运行/完成队列（`status=failed|running|done`），含 `stats` 与原始事件 ID |
 | POST | `/memories/extraction-jobs/{jobId}/retry` | 幂等重试失败的记忆提取任务，成功后标记原始事件已处理 |
 | GET | `/memories/summary` | 记忆概览：状态/类型计数、近 7 天增长、最近更新（`agentId` 可选） |
@@ -658,7 +658,7 @@
 | DELETE | `/memories/{memoryId}` | 删除（审计） |
 | GET | `/threads/{threadId}/context` | 上下文预算构成 |
 | POST | `/threads/{threadId}/compact` | 触发压缩，返回前后 token |
-| GET | `/admin/memory-metrics` | 记忆质量探针（`agentId` 可选；`probe=query|expected` 可重复）：命中率/矛盾率/陈旧率/污染率与当前召回能力 |
+| GET | `/admin/memory-metrics` | 记忆质量探针（`agentId` 可选；`probe=query|expected` 可重复，缺省运行版本化 24 条探针并返回 `probeVersion`）：命中率/矛盾率/陈旧率/污染率与当前召回能力；同一探针集在 CI `poly eval --gate` 中执行 |
 
 ### 3.9 渠道（v1.1）
 

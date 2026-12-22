@@ -76,6 +76,9 @@ jobs:
           uv run python -m contracts.check
           uv run python -m contracts.coverage_check
 
+      - name: Eval gate (golden recall@5/MRR + memory probes)
+        run: uv run python -m polyopus eval --gate
+
       - name: Windows key integration/security/chaos tests
         run: |
           uv run python -m pytest tests/unit tests/security tests/chaos tests/integration/test_db_tx.py tests/integration/test_recovery.py tests/integration/test_worker_state_machine.py tests/integration/test_pg_migrations.py tests/integration/test_migrator.py -q

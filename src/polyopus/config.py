@@ -72,6 +72,21 @@ class Settings(BaseSettings):
     # for dual-run/shadow evaluation and multi-instance deployments.
     db_driver: str = "sqlite"
     database_url: str = ""
+    # LV2-06: optional OCR backend for scanned PDFs. `auto` prefers a configured
+    # remote OCR service, then local PaddleOCR, then Tesseract; `none` disables
+    # OCR and keeps the honest `ocr_required` error.
+    ocr_backend: Literal["auto", "none", "remote", "paddleocr", "tesseract"] = "auto"
+    ocr_remote_url: str = ""
+    ocr_remote_api_key: str = ""
+    ocr_remote_timeout_seconds: float = 30.0
+    ocr_max_pages: int = 50
+    ocr_languages: str = "chi_sim+eng"
+    # LV2-06: optional remote rerank endpoint; retrieval always keeps the
+    # lexical/pre-fusion order as fallback when rerank is off or fails.
+    rerank_url: str = ""
+    rerank_api_key: str = ""
+    rerank_model: str = ""
+    rerank_timeout_seconds: float = 8.0
     model_base_url: str = ""
     model_api_key: str = ""
     model_name: str = ""

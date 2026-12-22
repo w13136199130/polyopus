@@ -5,7 +5,7 @@ from __future__ import annotations
 from sqlite3 import Connection
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 from pydantic import AliasChoices, BaseModel, Field
 
 from polyopus.api.deps import get_db, require_permission
@@ -44,10 +44,12 @@ class SearchBody(BaseModel):
     query: str = Field(min_length=1)
     topK: int = Field(default=8, ge=1, le=50)
     mode: Literal["auto", "lexical", "dense", "hybrid"] = "auto"
+    rerank: bool | None = None
 
 
 @router.get("/knowledge-bases")
 def list_kbs(
+    request: Request,
     user: User = Depends(require_permission("knowledge:read")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
@@ -57,6 +59,7 @@ def list_kbs(
         ),
         "retrieval": service.retrieval_capabilities(
             conn, tenant_id=user.tenant_id,
+            settings=getattr(request.app.state, "settings", None),
         ),
     }
 
@@ -127,6 +130,7 @@ def list_docs(
 def upload_doc(
     kb_id: str,
     body: DocCreateBody,
+    request: Request,
     user: User = Depends(require_permission("knowledge:write")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
@@ -136,6 +140,7 @@ def upload_doc(
     doc_id = service.ingest_document(
         conn, kb_id, body.filename, content=body.content,
         content_base64=body.content_base64, tenant_id=user.tenant_id,
+        settings=getattr(request.app.state, "settings", None),
     )
     return service.get_doc(conn, doc_id, tenant_id=user.tenant_id)
 
@@ -185,6 +190,7 @@ def retry_embedding_job(
 def search(
     kb_id: str,
     body: SearchBody,
+    request: Request,
     user: User = Depends(require_permission("knowledge:read")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
@@ -193,7 +199,8 @@ def search(
     )
     return service.search(
         conn, kb_id, body.query, tenant_id=user.tenant_id, top_k=body.topK,
-        mode=body.mode,
+        mode=body.mode, rerank=body.rerank,
+        settings=getattr(request.app.state, "settings", None),
     )
 
 
