@@ -686,8 +686,12 @@ def test_embedding_failure_dead_letters_and_retry_recovers(tmp_path: Path) -> No
         assert dense.json()["status"] == "ok"
 
 
-def test_embedding_queue_single_runner_and_resume(conn: sqlite3.Connection) -> None:
-    from polyopus.domains.knowledge import jobs
+def test_embedding_queue_single_runner_and_resume(
+    conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from polyopus.domains.knowledge import embedding, jobs
+    from polyopus.platform.jobs import JobRuntime
+    from polyopus.workers import jobs_loop
 
     kb_id = kb.create_kb(conn, "队列库")
     first_id = jobs.enqueue(
@@ -696,23 +700,38 @@ def test_embedding_queue_single_runner_and_resume(conn: sqlite3.Connection) -> N
     second_id = jobs.enqueue(
         conn, tenant_id="default", kb_id=kb_id, doc_id="kd_2", kind="embed",
     )
-    claimed = jobs.claim_next(conn)
-    assert claimed is not None and claimed["jobId"] == first_id
-    assert claimed["status"] == "running"
-    assert claimed["attempts"] == 1
+    assert embedding.adopt_pending_job_rows(conn) == 2
+    runtime = jobs_loop.register_builtin_handlers(
+        JobRuntime(conn, owner="embed-worker"),
+    )
+    first = runtime.claim(queue="knowledge.embed")
+    assert first is not None and first.payload["jobId"] == first_id
     # Concurrency cap: a second runner cannot claim while one is running.
-    assert jobs.claim_next(conn) is None
-    # Startup recovery moves interrupted running jobs back to pending.
-    assert jobs.resume_running(conn) == 1
-    assert jobs.get_job(conn, "default", first_id)["status"] == "pending"
-    again = jobs.claim_next(conn)
-    assert again is not None and again["jobId"] == first_id
-    jobs.mark_done(conn, again)
-    third = jobs.claim_next(conn)
-    assert third is not None and third["jobId"] == second_id
-    jobs.mark_done(conn, third)
-    stats = jobs.queue_stats(conn, "default", kb_id=kb_id)
-    assert stats["done"] == 2 and stats["pending"] == 0 and stats["running"] == 0
+    assert runtime.claim(queue="knowledge.embed") is None
+    assert runtime.complete(
+        first.job_id, owner=runtime.owner, result={"jobId": first_id},
+    ) is True
+    # Startup recovery moves an interrupted mirror row back to pending and
+    # re-adopts it into the unified queue.
+    conn.execute(
+        "UPDATE knowledge_embedding_jobs SET status = 'running'"
+        " WHERE job_id = ?", (second_id,),
+    )
+    conn.commit()
+    assert embedding.resume_pending_jobs(conn) >= 1
+    row = conn.execute(
+        "SELECT status FROM knowledge_embedding_jobs WHERE job_id = ?",
+        (second_id,),
+    ).fetchone()
+    assert row["status"] == "pending"
+    monkeypatch.setattr(
+        embedding, "_process_embedding_job", lambda _conn, _job: None,
+    )
+    stats = embedding.process_pending_jobs(conn)
+    assert stats["done"] == 2
+    mirror = jobs.queue_stats(conn, "default", kb_id=kb_id)
+    assert mirror["done"] == 2 and mirror["pending"] == 0
+    assert mirror["running"] == 0
 
 
 def test_retrieval_capabilities_report_gate_checks(conn: sqlite3.Connection) -> None:

@@ -170,6 +170,9 @@ class Settings(BaseSettings):
     login_lockout_seconds: int = 900
     enable_dashboard: bool = True
     enable_api_docs: bool = False
+    # O-08b/O-26: demo-only builtin tools (e.g. demo.sleep) are visible only
+    # in explicit dev/test environments or when an operator opts in.
+    enable_demo_tools: bool = False
     # P1-04: optional bearer token for scrapers hitting /metrics from a
     # non-loopback address. Empty means loopback or admin auth only.
     metrics_token: str = ""

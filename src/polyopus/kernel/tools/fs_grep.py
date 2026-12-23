@@ -23,6 +23,8 @@ FS_GREP_SPEC = ToolSpec(
         },
         "required": ["pattern"],
     },
+    execution="async",
+    timeout_seconds=60.0,
 )
 
 MAX_FILES = 500

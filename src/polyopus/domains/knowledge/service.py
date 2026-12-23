@@ -9,6 +9,8 @@ fails KB_NOT_READY instead of searching an empty index.
 
 from __future__ import annotations
 
+from typing import Any
+
 from .catalog import (
     _doc,
     _doc_view,
@@ -68,6 +70,9 @@ from .embedding import (
     resume_pending_jobs,
     retry_embedding_job,
 )
+from .embedding import (
+    handle_embedding_job as _handle_embedding_job,
+)
 from .retrieval import (
     _apply_rerank,
     _fuse_rrf,
@@ -77,6 +82,18 @@ from .retrieval import (
     retrieval_capabilities,
     search,
 )
+
+
+def handle_embedding_job(ctx: Any, payload: dict[str, Any]) -> dict[str, Any]:
+    """Registerable JobRuntime handler bound to this module's processor attr.
+
+    Keeping the lookup on the service module preserves test/plugin monkeypatch
+    hooks on ``knowledge_service._process_embedding_job``.
+    """
+    return _handle_embedding_job(
+        ctx, payload, processor=_process_embedding_job,
+    )
+
 
 __all__ = [
     "_doc",
@@ -127,6 +144,7 @@ __all__ = [
     "_schedule_embedding_job",
     "_sync_vector_index",
     "list_embedding_jobs",
+    "handle_embedding_job",
     "process_pending_jobs",
     "resume_pending_jobs",
     "retry_embedding_job",

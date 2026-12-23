@@ -10,6 +10,8 @@ WEB_FETCH_SPEC = ToolSpec(
         "读取一个公开网页的标题和正文（仅 HTTPS，受出站安全策略保护，"
         "拒绝本地/私网地址；返回截断后的纯文本）。"
     ),
+    execution="async",
+    timeout_seconds=30.0,
     parameters_json_schema={
         "type": "object",
         "required": ["url"],

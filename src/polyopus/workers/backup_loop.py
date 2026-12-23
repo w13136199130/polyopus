@@ -10,7 +10,6 @@ from pathlib import Path
 from typing import Any
 
 from polyopus.domains.backup import service as backup
-from polyopus.platform.db import migrator
 from polyopus.platform.telemetry import log as tlog
 
 logger = tlog.get_logger("polyopus.backupworker")
@@ -50,42 +49,13 @@ def run_backup_loop(
     stop: threading.Event,
     poll_seconds: float = POLL_SECONDS,
 ) -> int:
-    from polyopus.config import load_settings
+    """Run auto-backup ticks through JobRuntime (O-10b)."""
+    from polyopus.workers import loop_jobs
 
-    runs = 0
-    conn: sqlite3.Connection | None = None
-    while not stop.is_set():
-        try:
-            if conn is None:
-                conn = migrator.connect(db_path_factory())
-            settings = load_settings()
-            from polyopus.platform.db.worker_lease import hold
-
-            with hold(conn, "backup_auto", ttl=300) as leader:
-                created = maybe_run(
-                    conn,
-                    db_path=db_path_factory(),
-                    data_dir=Path(settings.data_dir),
-                    workspace_dir=Path(settings.workspace_dir),
-                ) if leader else None
-            if created is not None:
-                runs += 1
-                tlog.log(
-                    logger, 20, "backup.auto_created",
-                    backup_id=created.get("backupId"),
-                )
-        except Exception as exc:  # noqa: BLE001 - scheduler must survive
-            tlog.log(logger, 40, "backup.auto_failed", error=str(exc))
-            if conn is not None:
-                try:
-                    conn.close()
-                except Exception:  # noqa: BLE001
-                    pass
-                conn = None
-        stop.wait(poll_seconds)
-    if conn is not None:
-        conn.close()
-    return runs
+    return loop_jobs.run_periodic_job_loop(
+        "backup.tick", db_path_factory, stop=stop,
+        poll_seconds=poll_seconds,
+    )
 
 
 def start_embedded(db_path_factory: Callable[[], Path]) -> threading.Event:

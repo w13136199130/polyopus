@@ -232,10 +232,13 @@ def _child_tool_specs(
         )
     # Child subagents run only workspace tools; skill.read needs the parent
     # turn's skill allowlist and is intentionally not exposed to children.
+    from polyopus.domains.tools import service as tools_svc
+
     return tuple(
         GATEWAY_SPECS[key]
         for key in sorted(GATEWAY_SPECS)
         if key in allowed_tools and key != "skill.read"
+        and (key != "demo.sleep" or tools_svc.demo_tools_enabled())
     )
 
 
@@ -246,7 +249,8 @@ def _live_parent_tools(
 
     return frozenset(
         key for key in GATEWAY_SPECS
-        if tools_svc.effective_enabled(
+        if (key != "demo.sleep" or tools_svc.demo_tools_enabled())
+        and tools_svc.effective_enabled(
             conn, tenant_id=tenant_id, agent_id=agent_id, tool_key=key,
         )
     )

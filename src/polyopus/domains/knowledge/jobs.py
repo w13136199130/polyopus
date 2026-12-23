@@ -1,9 +1,8 @@
-"""Durable knowledge embedding/reindex job queue (D-04).
+"""Legacy knowledge_embedding_jobs mirror (D-04 / O-10b).
 
-A single runner is allowed globally (concurrency cap 1). Failed jobs retry up
-to ``max_attempts`` and then become ``dead`` (DLQ) with error code/detail;
-``retry_job`` resets a dead job for another attempt. Startup requeues
-``running`` jobs back to ``pending`` via ``resume_running``.
+The unified ``jobs`` table (queue ``knowledge.embed``) is the single execution
+authority; this table is kept as an API compatibility mirror updated by the
+JobRuntime handler. Legacy claim/poll helpers were removed.
 """
 
 from __future__ import annotations
@@ -11,10 +10,8 @@ from __future__ import annotations
 import secrets
 import sqlite3
 import time
-from collections.abc import Callable
 from typing import Any
 
-from polyopus.platform.db.tx import transaction
 from polyopus.platform.errors import AppError
 
 STATUSES = ("pending", "running", "done", "dead")
@@ -145,44 +142,6 @@ def enqueue(
     return job_id
 
 
-def claim_next(
-    conn: sqlite3.Connection,
-    *,
-    tenant_id: str | None = None,
-) -> dict[str, Any] | None:
-    """Claim the oldest pending job iff no job is currently running."""
-    with transaction(conn, immediate=True):
-        running = conn.execute(
-            "SELECT 1 FROM knowledge_embedding_jobs"
-            " WHERE status = 'running' LIMIT 1",
-        ).fetchone()
-        if running is not None:
-            return None
-        if tenant_id:
-            row = conn.execute(
-                "SELECT * FROM knowledge_embedding_jobs"
-                " WHERE status = 'pending' AND tenant_id = ?"
-                " ORDER BY id LIMIT 1",
-                (tenant_id,),
-            ).fetchone()
-        else:
-            row = conn.execute(
-                "SELECT * FROM knowledge_embedding_jobs"
-                " WHERE status = 'pending' ORDER BY id LIMIT 1",
-            ).fetchone()
-        if row is None:
-            return None
-        now = _now()
-        conn.execute(
-            "UPDATE knowledge_embedding_jobs SET status = 'running',"
-            " attempts = attempts + 1, locked_at = ?, updated_at = ?"
-            " WHERE id = ?",
-            (now, now, int(row["id"])),
-        )
-    claimed = _row(conn, str(row["tenant_id"]), str(row["job_id"]))
-    return _view(claimed)
-
-
 def mark_done(
     conn: sqlite3.Connection, job: dict[str, Any],
 ) -> dict[str, Any]:
@@ -263,62 +222,14 @@ def retry_job(
     return get_job(conn, tenant_id, job_id)
 
 
-def process_pending(
-    conn: sqlite3.Connection,
-    *,
-    handler: Callable[[sqlite3.Connection, dict[str, Any]], None],
-    tenant_id: str | None = None,
-    max_attempts_total: int = 100,
-) -> dict[str, int]:
-    """Drain pending jobs one at a time with retries until done/dead."""
-    stats = {"processed": 0, "done": 0, "failed": 0, "dead": 0}
-    for _ in range(max(1, max_attempts_total)):
-        job = claim_next(conn, tenant_id=tenant_id)
-        if job is None:
-            break
-        stats["processed"] += 1
-        try:
-            handler(conn, job)
-        except Exception as exc:  # noqa: BLE001 - dead-letter after retries
-            if isinstance(exc, AppError):
-                code = exc.normalized_code()
-                reason = exc.details.get("reason") if exc.details else None
-                detail = (
-                    f"{reason}: {dict(exc.details)}" if reason
-                    else (str(exc.details) if exc.details else exc.code)
-                )
-            else:
-                code = "EMBEDDING_FAILED"
-                detail = str(exc) or type(exc).__name__
-            updated = mark_failed(
-                conn, job, error_code=code, error_detail=detail,
-            )
-            stats["failed"] += 1
-            if updated["status"] == "dead":
-                stats["dead"] += 1
-        else:
-            tenant = _tenant_of_job(conn, job["jobId"])
-            conn.execute(
-                "UPDATE knowledge_embedding_jobs SET status = 'done',"
-                " error_code = NULL, error_detail = NULL, locked_at = NULL,"
-                " updated_at = ? WHERE tenant_id = ? AND job_id = ?",
-                (_now(), tenant, job["jobId"]),
-            )
-            conn.commit()
-            stats["done"] += 1
-    return stats
-
-
 __all__ = [
     "KINDS",
     "STATUSES",
-    "claim_next",
     "enqueue",
     "get_job",
     "list_jobs",
     "mark_done",
     "mark_failed",
-    "process_pending",
     "queue_stats",
     "resume_running",
     "retry_job",

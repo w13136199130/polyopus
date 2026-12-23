@@ -1,0 +1,7 @@
+{
+  "comment": "Loops allowed to keep a bespoke driver instead of a JobRuntime handler (O-10b). Keep empty-ish: only turns/presence.",
+  "loops": [
+    "presence",
+    "turns"
+  ]
+}

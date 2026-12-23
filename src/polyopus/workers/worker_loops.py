@@ -54,6 +54,8 @@ class LoopSpec:
     title: str
     start: Callable[[LoopContext], list[threading.Thread]]
     depends_on: tuple[str, ...] = ()
+    # O-10b: queue handled by JobRuntime; None means a whitelisted legacy loop.
+    handler_queue: str | None = None
 
 
 def _start_turns(ctx: LoopContext) -> list[threading.Thread]:
@@ -201,34 +203,43 @@ SPECS: tuple[LoopSpec, ...] = (
     ),
     LoopSpec(
         "intake", "inbound trigger intake", _start_intake,
+        handler_queue="intake.tick",
     ),
     LoopSpec(
         "tickets", "queued ticket assignments", _start_tickets,
+        handler_queue="ticket.tick",
     ),
     LoopSpec(
         "outbox", "outbound reply delivery", _start_outbox,
+        handler_queue="outbox.tick",
     ),
     LoopSpec(
         "scheduler", "cron/schedule jobs", _start_scheduler,
+        handler_queue="scheduler.tick",
     ),
     LoopSpec(
         "data_jobs", "export/purge/retention jobs", _start_data_jobs,
+        handler_queue="data_jobs",
     ),
     LoopSpec(
         "channels", "outbound channel delivery", _start_channels,
+        handler_queue="channels.tick",
     ),
     LoopSpec(
         "delegations", "team delegation dispatch/observe", _start_delegations,
-        depends_on=("turns",),
+        depends_on=("turns",), handler_queue="delegation.tick",
     ),
     LoopSpec(
         "memory", "deferred memory extraction", _start_memory,
+        handler_queue="memory.tick",
     ),
     LoopSpec(
         "proactive", "proactive care delivery", _start_proactive,
+        handler_queue="proactive.tick",
     ),
     LoopSpec(
         "backup", "scheduled auto-backup", _start_backup,
+        handler_queue="backup.tick",
     ),
 )
 

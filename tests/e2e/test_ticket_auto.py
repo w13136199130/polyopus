@@ -223,6 +223,7 @@ def _spawn_serve(db: Path, tmp: Path, port: int, workers: bool) -> subprocess.Po
         "POLY_MODEL_BASE_URL": "",
         "POLY_MODEL_API_KEY": "",
         "POLY_MODEL_NAME": "",
+        "POLY_ENV": "dev",
         "POLY_ALLOW_FAKE_MODEL": "1",
         "PYTHONPATH": str(ROOT / "src"),
     }

@@ -251,15 +251,163 @@ def _process_embedding_job(
     _sync_vector_index(conn, kb_id, tenant_id)
 
 
+KNOWLEDGE_EMBED_QUEUE = "knowledge.embed"
+KNOWLEDGE_MAX_ATTEMPTS = 3
+
+
+def _enqueue_unified_job(
+    conn: sqlite3.Connection,
+    *,
+    tenant_id: str,
+    kb_id: str,
+    doc_id: str,
+    kind: str,
+    job_id: str,
+    max_attempts: int = KNOWLEDGE_MAX_ATTEMPTS,
+) -> Any:
+    from polyopus.platform.jobs import JobRuntime
+
+    runtime = JobRuntime(conn, owner=f"knowledge-enqueue:{tenant_id}")
+    return runtime.enqueue(
+        KNOWLEDGE_EMBED_QUEUE,
+        {
+            "jobId": job_id,
+            "tenantId": tenant_id,
+            "kbId": kb_id,
+            "docId": doc_id,
+            "kind": kind,
+        },
+        tenant_id=tenant_id,
+        kind=kind,
+        idempotency_key=f"knowledge:{job_id}",
+        max_attempts=max(1, min(int(max_attempts), 10)),
+    )
+
+
+def adopt_pending_job_rows(
+    conn: sqlite3.Connection, *, tenant_id: str | None = None,
+) -> int:
+    """Mirror legacy pending rows into the unified jobs queue (idempotent)."""
+    where = ["status = 'pending'"]
+    params: list[object] = []
+    if tenant_id:
+        where.append("tenant_id = ?")
+        params.append(tenant_id)
+    rows = conn.execute(
+        "SELECT tenant_id, job_id, kb_id, doc_id, kind, max_attempts"
+        " FROM knowledge_embedding_jobs WHERE " + " AND ".join(where)
+        + " ORDER BY id LIMIT 200",
+        tuple(params),
+    ).fetchall()
+    adopted = 0
+    for row in rows:
+        legacy = jobs.get_job(conn, str(row["tenant_id"]), str(row["job_id"]))
+        _enqueue_unified_job(
+            conn,
+            tenant_id=str(row["tenant_id"]),
+            kb_id=str(row["kb_id"]),
+            doc_id=str(row["doc_id"] or ""),
+            kind=str(row["kind"] or "embed"),
+            job_id=str(row["job_id"]),
+            max_attempts=int(legacy.get("maxAttempts") or KNOWLEDGE_MAX_ATTEMPTS),
+        )
+        adopted += 1
+    return adopted
+
+
+def handle_embedding_job(
+    ctx: Any,
+    payload: dict[str, Any],
+    *,
+    processor: Any = None,
+) -> dict[str, Any]:
+    """Unified JobRuntime handler for ``knowledge.embed``.
+
+    The legacy ``knowledge_embedding_jobs`` table is a status mirror kept for
+    list/retry APIs; execution, lease/heartbeat, retry and DLQ all belong to
+    JobRuntime. The mirror updates its status/attempts/locked_at from ctx.
+    """
+    from polyopus.platform.db.tx import transaction
+
+    process = processor or _process_embedding_job
+    job_id = str(payload.get("jobId") or payload.get("job_id") or "")
+    tenant_id = str(
+        payload.get("tenantId") or getattr(ctx.job, "tenant_id", "") or "default"
+    )
+    if not job_id:
+        raise AppError(
+            "VALIDATION_FAILED",
+            details={"field": "payload.jobId", "reason": "required"},
+        )
+    with transaction(ctx.conn):
+        row = ctx.conn.execute(
+            "SELECT id, status FROM knowledge_embedding_jobs"
+            " WHERE tenant_id = ? AND job_id = ?",
+            (tenant_id, job_id),
+        ).fetchone()
+        if row is None:
+            raise AppError("NOT_FOUND", details={"jobId": job_id})
+        if str(row["status"]) == "done":
+            return {"jobId": job_id, "status": "done", "skipped": True}
+        now = int(time.time())
+        ctx.conn.execute(
+            "UPDATE knowledge_embedding_jobs SET status = 'running',"
+            " attempts = ?, locked_at = ?, updated_at = ? WHERE id = ?",
+            (max(1, int(ctx.attempts)), now, now, int(row["id"])),
+        )
+    job = jobs.get_job(ctx.conn, tenant_id, job_id)
+    if hasattr(ctx, "heartbeat"):
+        ctx.heartbeat()
+    try:
+        process(ctx.conn, job)
+    except Exception as exc:
+        code = (
+            exc.normalized_code() if isinstance(exc, AppError)
+            else "EMBEDDING_FAILED"
+        )
+        reason = ""
+        if isinstance(exc, AppError) and isinstance(exc.details, dict):
+            reason = str(exc.details.get("reason") or "")
+        jobs.mark_failed(
+            ctx.conn, job,
+            error_code=code,
+            error_detail=f"{reason}: {exc}" if reason else str(exc),
+        )
+        raise
+    updated = jobs.mark_done(ctx.conn, job)
+    return {"jobId": job_id, "status": str(updated["status"])}
+
+
 def process_pending_jobs(
     conn: sqlite3.Connection, *,
     tenant_id: str | None = None,
     max_attempts_total: int = 100,
 ) -> dict[str, int]:
-    return jobs.process_pending(
-        conn, tenant_id=tenant_id, max_attempts_total=max_attempts_total,
-        handler=_process_embedding_job,
+    """Drain pending knowledge embedding work through JobRuntime only."""
+    from polyopus.platform.jobs import JobHandler, JobRuntime
+
+    adopt_pending_job_rows(conn, tenant_id=tenant_id)
+    runtime = JobRuntime(conn, owner=f"knowledge-drain:{tenant_id or 'all'}")
+    runtime.register(JobHandler(
+        KNOWLEDGE_EMBED_QUEUE,
+        lambda ctx, payload: handle_embedding_job(
+            ctx, payload, processor=_process_embedding_job,
+        ),
+        max_attempts=KNOWLEDGE_MAX_ATTEMPTS,
+        lease_seconds=180,
+        backoff_base=0,
+        backoff_max=0,
+        max_concurrency=1,
+    ))
+    stats = runtime.run_pending(
+        queue=KNOWLEDGE_EMBED_QUEUE, max_jobs=max(1, int(max_attempts_total)),
     )
+    return {
+        "processed": int(stats.get("processed", 0)),
+        "done": int(stats.get("done", 0)),
+        "failed": int(stats.get("retried", 0)),
+        "dead": int(stats.get("dead", 0)),
+    }
 
 
 def _schedule_embedding_job(
@@ -274,6 +422,13 @@ def _schedule_embedding_job(
     job_id = jobs.enqueue(
         conn, tenant_id=tenant_id, kb_id=kb_id, doc_id=doc_id, kind=kind,
     )
+    legacy = jobs.get_job(conn, tenant_id, job_id)
+    _enqueue_unified_job(
+        conn, tenant_id=tenant_id, kb_id=kb_id, doc_id=doc_id, kind=kind,
+        job_id=job_id,
+        max_attempts=int(legacy.get("maxAttempts") or KNOWLEDGE_MAX_ATTEMPTS),
+    )
+    # Immediate kick through the one JobRuntime handler (not a legacy runner).
     process_pending_jobs(conn, tenant_id=tenant_id)
     return job_id
 
@@ -297,6 +452,12 @@ def retry_embedding_job(
     if str(job["kbId"]) != kb_id:
         raise AppError("NOT_FOUND", details={"jobId": job_id})
     jobs.retry_job(conn, tenant_id, job_id)
+    _enqueue_unified_job(
+        conn, tenant_id=tenant_id, kb_id=kb_id,
+        doc_id=str(job.get("docId") or ""), kind=str(job.get("kind") or "embed"),
+        job_id=job_id,
+        max_attempts=int(job.get("maxAttempts") or KNOWLEDGE_MAX_ATTEMPTS),
+    )
     if _embedding_service(conn, tenant_id) is not None:
         process_pending_jobs(conn, tenant_id=tenant_id)
     return jobs.get_job(conn, tenant_id, job_id)
@@ -310,6 +471,7 @@ def resume_pending_jobs(conn: sqlite3.Connection) -> int:
     )
     resumed_jobs = jobs.resume_running(conn)
     conn.commit()
+    adopt_pending_job_rows(conn)
     return int(cursor.rowcount or 0) + resumed_jobs
 
 

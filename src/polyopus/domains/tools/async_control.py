@@ -46,11 +46,28 @@ def cancel_async(
         flag = _CANCEL.get(tool_call_id)
     if flag is not None:
         flag.set()
+        # The DB rows are the source of truth; drop local registry even when
+        # the job was still pending and no handler will run to clean it up.
+        drop_cancel_event(tool_call_id)
+    ts = int(time.time())
     changed = conn.execute(
         "UPDATE tool_calls SET status = 'failed', error_code = 'cancelled', "
         "ended_at = ? WHERE tool_call_id = ? AND status = 'running'",
-        (int(time.time()), tool_call_id),
+        (ts, tool_call_id),
     ).rowcount
+    # O-08b: the tool.call job is the execution authority; cancel it too so
+    # JobRuntime never retries or overwrites the terminal tool call.
+    try:
+        conn.execute(
+            "UPDATE jobs SET status = 'cancelled', lease_owner = NULL,"
+            " lease_until = NULL, error_code = 'cancelled', error_text = ?,"
+            " finished_at = ?, updated_at = ?"
+            " WHERE queue = 'tool.call' AND idempotency_key = ?"
+            " AND status IN ('pending', 'running')",
+            ("cancelled by user", ts, ts, tool_call_id),
+        )
+    except sqlite3.Error:
+        pass
     conn.commit()
     if not changed:
         return False
@@ -216,6 +233,22 @@ def recover_orphaned_async_calls(
             ).rowcount
             if not changed:
                 continue
+            # Keep the JobRuntime authority consistent with the interrupted
+            # mirror row; dead jobs can be replayed explicitly.
+            try:
+                conn.execute(
+                    "UPDATE jobs SET status = 'dead', lease_owner = NULL,"
+                    " lease_until = NULL, error_code = 'interrupted',"
+                    " error_text = ?, finished_at = ?, updated_at = ?"
+                    " WHERE queue = 'tool.call' AND idempotency_key = ?"
+                    " AND status IN ('pending', 'running')",
+                    (
+                        "async tool interrupted by process restart",
+                        ts, ts, tool_call_id,
+                    ),
+                )
+            except sqlite3.Error:
+                pass
             if thread_id:
                 store.append(
                     thread_id,

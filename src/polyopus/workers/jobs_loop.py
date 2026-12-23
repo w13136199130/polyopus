@@ -21,6 +21,7 @@ from polyopus.platform.telemetry import log as tlog
 logger = tlog.get_logger("polyopus.jobs")
 
 POLL_SECONDS = 0.5
+CORE_QUEUES = ("data_jobs", "knowledge.embed", "tool.call")
 
 
 def _data_jobs_handler(
@@ -50,74 +51,33 @@ def _data_jobs_handler(
 def _knowledge_embed_handler(
     ctx: JobContext, payload: dict[str, Any],
 ) -> dict[str, Any]:
-    import time
-
-    from polyopus.domains.knowledge import jobs as knowledge_jobs
+    """Thin worker adapter: the domain owns the single JobRuntime handler."""
     from polyopus.domains.knowledge import service as knowledge_service
-    from polyopus.platform.db.tx import transaction
 
-    job_id = str(payload.get("jobId") or payload.get("job_id") or "")
-    tenant_id = str(
-        payload.get("tenantId") or ctx.job.tenant_id or "default"
-    )
-    if not job_id:
-        raise AppError(
-            "VALIDATION_FAILED",
-            details={"field": "payload.jobId", "reason": "required"},
-        )
-    with transaction(ctx.conn):
-        row = ctx.conn.execute(
-            "SELECT id, status FROM knowledge_embedding_jobs"
-            " WHERE tenant_id = ? AND job_id = ?",
-            (tenant_id, job_id),
-        ).fetchone()
-        if row is None:
-            raise AppError("NOT_FOUND", details={"jobId": job_id})
-        status = str(row["status"])
-        if status == "done":
-            return {"jobId": job_id, "status": "done", "skipped": True}
-        # The unified job lease is the single authority: a legacy "running"
-        # row is stale after a crash/reclaim and must be resumable here.
-        now = int(time.time())
-        ctx.conn.execute(
-            "UPDATE knowledge_embedding_jobs SET status = 'running',"
-            " attempts = ?, locked_at = ?, updated_at = ?"
-            " WHERE id = ? AND status != 'done'",
-            (max(1, int(ctx.attempts)), now, now, int(row["id"])),
-        )
-    job = knowledge_jobs.get_job(ctx.conn, tenant_id, job_id)
-    ctx.heartbeat()
-    try:
-        knowledge_service._process_embedding_job(ctx.conn, job)
-    except Exception as exc:  # noqa: BLE001 - sync domain queue failure state
-        code = (
-            exc.normalized_code() if isinstance(exc, AppError)
-            else "EMBEDDING_FAILED"
-        )
-        reason = ""
-        if isinstance(exc, AppError) and isinstance(exc.details, dict):
-            reason = str(exc.details.get("reason") or "")
-        knowledge_jobs.mark_failed(
-            ctx.conn, job,
-            error_code=code,
-            error_detail=f"{reason}: {exc}" if reason else str(exc),
-        )
-        raise
-    updated = knowledge_jobs.mark_done(ctx.conn, job)
-    return {"jobId": job_id, "status": str(updated["status"])}
+    return knowledge_service.handle_embedding_job(ctx, payload)
 
 
 def register_builtin_handlers(runtime: JobRuntime) -> JobRuntime:
     """Register migrated queues on a job runtime (no duplicate wrappers)."""
+    from polyopus.workers import async_tools, loop_jobs
+
+    async_tools.register_tool_handler(runtime)
     runtime.register(JobHandler(
         "data_jobs", _data_jobs_handler, max_attempts=1,
         lease_seconds=300, max_concurrency=2,
     ))
     runtime.register(JobHandler(
         "knowledge.embed", _knowledge_embed_handler, max_attempts=3,
-        lease_seconds=180, max_concurrency=1,
+        lease_seconds=180, backoff_base=0, backoff_max=0, max_concurrency=1,
     ))
+    loop_jobs.register_periodic_handlers(runtime)
     return runtime
+
+
+def builtin_queue_names() -> tuple[str, ...]:
+    from polyopus.workers import loop_jobs
+
+    return (*CORE_QUEUES, *loop_jobs.registered_queues())
 
 
 def adopt_legacy_jobs(
@@ -172,11 +132,27 @@ def process_once(
     owner: str | None = None,
     max_jobs: int = 5,
     adopt: bool = True,
+    queues: tuple[str, ...] | None = None,
 ) -> dict[str, int]:
     """Adopt legacy queued rows and drain one batch through the runtime."""
     rt = runtime or register_builtin_handlers(JobRuntime(conn, owner=owner))
     adopted = adopt_legacy_jobs(rt) if adopt else 0
-    stats = rt.run_pending(owner=owner, max_jobs=max_jobs)
+    if queues is None:
+        stats = rt.run_pending(owner=owner, max_jobs=max_jobs)
+    else:
+        stats = {
+            "done": 0, "retried": 0, "dead": 0, "cancelled": 0,
+            "lease_lost": 0, "processed": 0,
+        }
+        for queue in queues:
+            remaining = max(1, int(max_jobs)) - int(stats["processed"])
+            if remaining <= 0:
+                break
+            part = rt.run_pending(
+                queue=queue, owner=owner, max_jobs=remaining,
+            )
+            for key in stats:
+                stats[key] += int(part.get(key, 0))
     stats["adopted"] = adopted
     return stats
 
@@ -188,6 +164,8 @@ def run_jobs_loop(
     poll_seconds: float = POLL_SECONDS,
     max_batches: int | None = None,
     owner: str | None = None,
+    queues: tuple[str, ...] | None = None,
+    on_tick: Callable[[sqlite3.Connection], None] | None = None,
 ) -> int:
     from polyopus.platform.db.migrator import connect
 
@@ -205,7 +183,11 @@ def run_jobs_loop(
                         JobRuntime(conn, owner=owner)
                     )
                 assert runtime is not None
-                stats = process_once(conn, runtime=runtime, owner=owner)
+                stats = process_once(
+                    conn, runtime=runtime, owner=owner, queues=queues,
+                )
+                if on_tick is not None:
+                    on_tick(conn)
                 if stats.get("processed", 0):
                     batches += 1
                     stop.wait(0)
@@ -242,7 +224,9 @@ def start_embedded(
 
 
 __all__ = [
+    "CORE_QUEUES",
     "adopt_legacy_jobs",
+    "builtin_queue_names",
     "process_once",
     "register_builtin_handlers",
     "run_jobs_loop",

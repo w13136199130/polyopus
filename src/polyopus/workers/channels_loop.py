@@ -6,7 +6,6 @@ import threading
 from collections.abc import Callable
 from pathlib import Path
 
-from polyopus.domains.channels import service as channels
 from polyopus.platform.telemetry import log as tlog
 
 logger = tlog.get_logger("polyopus.channels")
@@ -21,24 +20,13 @@ def run_channels_loop(
     poll_seconds: float = POLL_SECONDS,
     max_batches: int | None = None,
 ) -> int:
-    from polyopus.platform.db.migrator import connect
+    """Run channel delivery ticks through JobRuntime (O-10b)."""
+    from polyopus.workers import loop_jobs
 
-    batches = 0
-    conn = None
-    try:
-        while not stop.is_set() and (max_batches is None or batches < max_batches):
-            try:
-                if conn is None:
-                    conn = connect(db_path_factory())
-                channels.deliver_queued(conn)
-                batches += 1
-            except Exception as exc:  # noqa: BLE001 - one bad row must not stop the loop
-                tlog.log(logger, 40, "channel.deliver_failed", error=str(exc))
-            stop.wait(poll_seconds)
-    finally:
-        if conn is not None:
-            conn.close()
-    return batches
+    return loop_jobs.run_periodic_job_loop(
+        "channels.tick", db_path_factory, stop=stop,
+        poll_seconds=poll_seconds, max_work=max_batches,
+    )
 
 
 def start_embedded(db_path_factory: Callable[[], Path]) -> threading.Event:

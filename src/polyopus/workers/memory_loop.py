@@ -126,29 +126,13 @@ def run_memory_loop(
     db_path_factory: Callable[[], Path], *, stop: threading.Event,
     poll_seconds: float = POLL_SECONDS,
 ) -> int:
-    from polyopus.platform.db.migrator import connect
+    """Run deferred memory ticks through JobRuntime (O-10b)."""
+    from polyopus.workers import loop_jobs
 
-    runs = 0
-    conn: sqlite3.Connection | None = None
-    while not stop.is_set():
-        try:
-            if conn is None:
-                conn = connect(db_path_factory())
-            from polyopus.platform.db.worker_lease import hold
-
-            with hold(conn, "memory_extract", ttl=300) as leader:
-                changed = memory_once(conn) if leader else 0
-            if changed:
-                runs += 1
-                continue
-            stop.wait(poll_seconds)
-        except Exception as exc:  # noqa: BLE001 - the loop must survive
-            tlog.log(logger, 40, "memory_worker_error", error=str(exc))
-            conn = None
-            stop.wait(poll_seconds)
-    if conn is not None:
-        conn.close()
-    return runs
+    return loop_jobs.run_periodic_job_loop(
+        "memory.tick", db_path_factory, stop=stop,
+        poll_seconds=poll_seconds,
+    )
 
 
 def start_embedded(db_path_factory: Callable[[], Path]) -> threading.Event:

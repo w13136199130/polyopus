@@ -53,25 +53,13 @@ def run_delegations_loop(
     poll_seconds: float = POLL_SECONDS,
     max_batches: int | None = None,
 ) -> int:
-    from polyopus.platform.db.migrator import connect
+    """Run delegation ticks through JobRuntime (O-10b)."""
+    from polyopus.workers import loop_jobs
 
-    batches = 0
-    conn = None
-    try:
-        while not stop.is_set() and (max_batches is None or batches < max_batches):
-            try:
-                if conn is None:
-                    conn = connect(db_path_factory())
-                process_once(conn)
-                batches += 1
-            except Exception as exc:  # noqa: BLE001 - the loop must survive
-                tlog.log(logger, 40, "delegation.worker_error", error=str(exc))
-                conn = None
-            stop.wait(poll_seconds)
-    finally:
-        if conn is not None:
-            conn.close()
-    return batches
+    return loop_jobs.run_periodic_job_loop(
+        "delegation.tick", db_path_factory, stop=stop,
+        poll_seconds=poll_seconds, max_work=max_batches,
+    )
 
 
 def start_embedded(db_path_factory: Callable[[], Path]) -> threading.Event:

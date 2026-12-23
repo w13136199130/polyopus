@@ -73,6 +73,8 @@ def _runtime_tools(
 
     out: dict[str, _RuntimeTool] = {}
     for key, spec in GATEWAY_SPECS.items():
+        if key == "demo.sleep" and not tools_svc.demo_tools_enabled():
+            continue
         if key == SKILL_READ_TOOL:
             # Progressive disclosure: expose skill.read whenever the turn has
             # an allowlisted skill index, even for snapshots published before

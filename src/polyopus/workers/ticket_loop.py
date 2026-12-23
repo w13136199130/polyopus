@@ -198,6 +198,33 @@ def expire_pending_approvals(conn: sqlite3.Connection) -> int:
     return resumed
 
 
+_last_sweep_at = 0.0
+
+
+def ticket_tick(
+    conn: sqlite3.Connection, *, sweep_seconds: float = SWEEP_SECONDS,
+) -> int:
+    """One O-10b tick: periodic sweep + at most one queued ticket."""
+    global _last_sweep_at
+    now = time.monotonic()
+    if now - _last_sweep_at > sweep_seconds:
+        try:
+            tickets.watchdog_scan(conn, EventStore(conn))
+        except Exception as exc:  # noqa: BLE001 - sweep must survive
+            tlog.log(logger, 40, "watchdog_scan_failed", error=str(exc))
+        recover_stale_running(conn)
+        expire_pending_approvals(conn)
+        _last_sweep_at = now
+    started = time.perf_counter()
+    state = process_next(conn, EventStore(conn))
+    if state is None:
+        return 0
+    from polyopus.platform.observability import metrics
+
+    metrics.turn_finished(state, time.perf_counter() - started)
+    return 1
+
+
 def run_ticket_loop(
     db_path_factory: Callable[[], Path],
     *,
@@ -205,44 +232,13 @@ def run_ticket_loop(
     poll_seconds: float = POLL_SECONDS,
     max_tickets: int | None = None,
 ) -> int:
-    """Process queued tickets until stopped; returns how many were driven."""
-    from polyopus.platform.db.migrator import connect
+    """Run ticket ticks through the unified JobRuntime handler (O-10b)."""
+    from polyopus.workers import loop_jobs
 
-    processed = 0
-    conn: sqlite3.Connection | None = None
-    last_sweep = 0.0
-    while not stop.is_set() and (max_tickets is None or processed < max_tickets):
-        try:
-            if conn is None:
-                conn = connect(db_path_factory())
-            now = time.monotonic()
-            if now - last_sweep > SWEEP_SECONDS:
-                # boot + periodic sweep: heals tickets left `running` by a
-                # transient error mid-run (the final bucket update is the
-                # only non-transactional tail of run_assignment)
-                try:
-                    tickets.watchdog_scan(conn, EventStore(conn))
-                except Exception as exc:  # noqa: BLE001 - sweep must survive
-                    tlog.log(logger, 40, "watchdog_scan_failed", error=str(exc))
-                recover_stale_running(conn)
-                expire_pending_approvals(conn)
-                last_sweep = now
-            started = time.perf_counter()
-            state = process_next(conn, EventStore(conn))
-            if state is None:
-                stop.wait(poll_seconds)
-                continue
-            from polyopus.platform.observability import metrics
-
-            metrics.turn_finished(state, time.perf_counter() - started)
-            processed += 1
-        except Exception as exc:  # noqa: BLE001 - the loop must survive
-            tlog.log(logger, 40, "ticket_worker_error", error=str(exc))
-            conn = None  # connection may be poisoned
-            stop.wait(poll_seconds)
-    if conn is not None:
-        conn.close()
-    return processed
+    return loop_jobs.run_periodic_job_loop(
+        "ticket.tick", db_path_factory, stop=stop,
+        poll_seconds=poll_seconds, max_work=max_tickets,
+    )
 
 
 def start_embedded(db_path_factory: Callable[[], Path]) -> threading.Event:

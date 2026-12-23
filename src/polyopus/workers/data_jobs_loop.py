@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 import threading
 import time
 from collections.abc import Callable
@@ -28,6 +29,24 @@ def _workspace_dir() -> Path:
     return Path(load_settings().workspace_dir).resolve()
 
 
+_last_purge_at = 0.0
+
+
+def _retention_tick(conn: sqlite3.Connection) -> None:
+    global _last_purge_at
+    now = time.time()
+    if now - _last_purge_at < RETENTION_INTERVAL:
+        return
+    from polyopus.config import load_settings
+    from polyopus.domains.audit import service as audit
+
+    audit.purge_expired(
+        conn,
+        retention_days=int(load_settings().audit_retention_days),
+    )
+    _last_purge_at = now
+
+
 def run_data_jobs_loop(
     db_path_factory: Callable[[], Path],
     *,
@@ -36,46 +55,14 @@ def run_data_jobs_loop(
     data_dir_factory: Callable[[], Path] | None = None,
     workspace_dir_factory: Callable[[], Path] | None = None,
 ) -> int:
-    from polyopus.domains.audit import service as audit
-    from polyopus.platform.db.migrator import connect
+    """Unified JobRuntime worker loop (+ daily audit retention tick)."""
     from polyopus.workers import jobs_loop
 
-    completed = 0
-    last_purge = 0.0
-    conn = None
-    while not stop.is_set():
-        try:
-            if conn is None:
-                conn = connect(db_path_factory())
-            from polyopus.platform.db.worker_lease import hold
-
-            with hold(conn, "data_jobs", ttl=120) as leader:
-                if not leader:
-                    stop.wait(poll_seconds)
-                    continue
-                now = time.time()
-                if now - last_purge >= RETENTION_INTERVAL:
-                    from polyopus.config import load_settings
-
-                    audit.purge_expired(
-                        conn,
-                        retention_days=int(load_settings().audit_retention_days),
-                    )
-                    last_purge = now
-                stats = jobs_loop.process_once(
-                    conn, max_jobs=5, owner="data_jobs_loop",
-                )
-                done = int(stats.get("processed", 0))
-            completed += done
-            if not done:
-                stop.wait(poll_seconds)
-        except Exception as exc:  # noqa: BLE001 - the loop must survive
-            tlog.log(logger, 40, "data_jobs_worker_error", error=str(exc))
-            conn = None
-            stop.wait(poll_seconds)
-    if conn is not None:
-        conn.close()
-    return completed
+    del data_dir_factory, workspace_dir_factory
+    return jobs_loop.run_jobs_loop(
+        db_path_factory, stop=stop, poll_seconds=poll_seconds,
+        queues=jobs_loop.CORE_QUEUES, on_tick=_retention_tick,
+    )
 
 
 def start_embedded(

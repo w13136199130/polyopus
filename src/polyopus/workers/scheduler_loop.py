@@ -30,26 +30,13 @@ def run_scheduler_loop(
     db_path_factory: Callable[[], Path], *, stop: threading.Event,
     poll_seconds: float = POLL_SECONDS,
 ) -> int:
-    from polyopus.platform.db.migrator import connect
+    """Run scheduler ticks through JobRuntime (O-10b)."""
+    from polyopus.workers import loop_jobs
 
-    fired = 0
-    conn: sqlite3.Connection | None = None
-    while not stop.is_set():
-        try:
-            if conn is None:
-                conn = connect(db_path_factory())
-            if scheduler_once(conn):
-                fired += 1
-                stop.wait(0)  # fire again immediately if more are due
-                continue
-            stop.wait(poll_seconds)
-        except Exception as exc:  # noqa: BLE001 - the loop must survive
-            tlog.log(logger, 40, "scheduler_error", error=str(exc))
-            conn = None  # connection may be poisoned
-            stop.wait(poll_seconds)
-    if conn is not None:
-        conn.close()
-    return fired
+    return loop_jobs.run_periodic_job_loop(
+        "scheduler.tick", db_path_factory, stop=stop,
+        poll_seconds=poll_seconds,
+    )
 
 
 def start_embedded(db_path_factory: Callable[[], Path]) -> threading.Event:

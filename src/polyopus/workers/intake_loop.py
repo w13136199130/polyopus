@@ -186,30 +186,13 @@ def run_intake_loop(
     poll_seconds: float = POLL_SECONDS,
     max_batches: int | None = None,
 ) -> int:
-    from polyopus.platform.db.migrator import connect
+    """Run intake ticks through JobRuntime (O-10b)."""
+    from polyopus.workers import loop_jobs
 
-    batches = 0
-    conn: sqlite3.Connection | None = None
-    try:
-        while not stop.is_set() and (max_batches is None or batches < max_batches):
-            try:
-                if conn is None:
-                    conn = connect(db_path_factory())
-                processed = intake_once(conn, EventStore(conn))
-                if processed:
-                    batches += 1
-                    stop.wait(0)
-                    continue
-            except Exception as exc:  # noqa: BLE001 - loop must survive
-                tlog.log(logger, 40, "intake.loop_error", error=str(exc))
-                if conn is not None:
-                    conn.close()
-                    conn = None
-            stop.wait(poll_seconds)
-    finally:
-        if conn is not None:
-            conn.close()
-    return batches
+    return loop_jobs.run_periodic_job_loop(
+        "intake.tick", db_path_factory, stop=stop,
+        poll_seconds=poll_seconds, max_work=max_batches,
+    )
 
 
 def start_embedded(db_path_factory: Callable[[], Path]) -> threading.Event:

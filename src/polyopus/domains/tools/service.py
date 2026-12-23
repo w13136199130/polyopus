@@ -25,6 +25,7 @@ from polyopus.kernel.tools import (
     CRON_LIST_SPEC,
     CRON_RUN_NOW_SPEC,
     CRON_UPDATE_SPEC,
+    DEMO_SLEEP_SPEC,
     GATEWAY_SPECS,
     KNOWLEDGE_SEARCH_SPEC,
     MEMORY_GET_SPEC,
@@ -41,6 +42,27 @@ from polyopus.kernel.tools.web_search import parse_web_search_arguments
 from polyopus.platform.errors import AppError
 
 TENANT = "default"
+
+
+def demo_tools_enabled() -> bool:
+    """demo.sleep and friends are dev/test/demo-only (O-08b)."""
+    try:
+        from polyopus.config import is_dev_env, load_settings
+
+        settings = load_settings()
+        return bool(getattr(settings, "enable_demo_tools", False)) or is_dev_env(
+            settings.env
+        )
+    except Exception:  # noqa: BLE001 - fail closed outside explicit dev/test
+        return False
+
+
+def runtime_tool_keys() -> tuple[str, ...]:
+    if demo_tools_enabled():
+        return tuple(GATEWAY_SPECS)
+    return tuple(
+        key for key in GATEWAY_SPECS if key != DEMO_SLEEP_SPEC.name
+    )
 
 
 def execute_web_search(
@@ -824,7 +846,7 @@ def ensure_builtin_tools(
     conn: sqlite3.Connection, *, backfill: bool = True,
 ) -> None:
     now = _now()
-    for internal in GATEWAY_SPECS:
+    for internal in runtime_tool_keys():
         conn.execute(
             "INSERT INTO tools (tool_key, source, version, spec_json,"
             " enabled_global, created_at, updated_at)"
@@ -838,7 +860,7 @@ def ensure_builtin_tools(
         # Existing experts already have explicit settings rows; materialise
         # newly added builtin tools so they appear in the UI with the baseline
         # default instead of looking permanently missing/disabled.
-        for key in GATEWAY_SPECS:
+        for key in runtime_tool_keys():
             conn.execute(
                 "INSERT INTO tool_settings"
                 " (tenant_id, agent_id, tool_key, enabled, updated_at)"
@@ -886,7 +908,7 @@ def seed_agent_defaults(
     # so backfill would copy every global tool (including plugins/MCP) as on.
     ensure_builtin_tools(conn, backfill=False)
     now = _now()
-    for key in GATEWAY_SPECS:
+    for key in runtime_tool_keys():
         conn.execute(
             "INSERT INTO tool_settings"
             " (tenant_id, agent_id, tool_key, enabled, updated_at)"
@@ -933,6 +955,11 @@ def list_tools(
     params.append(max(1, min(limit, 200)))
     rows = conn.execute(sql, params).fetchall()
     views = [_view(row) for row in rows]
+    if not demo_tools_enabled():
+        views = [
+            view for view in views
+            if view["toolKey"] != DEMO_SLEEP_SPEC.name
+        ]
     if risk:
         views = [view for view in views if view["risk"] == risk]
     if q:
@@ -1071,6 +1098,8 @@ def effective_enabled(
     tool_key: str,
 ) -> bool:
     """Global registry + per-agent switch; policy is applied separately."""
+    if tool_key == DEMO_SLEEP_SPEC.name and not demo_tools_enabled():
+        return False
     row = conn.execute(
         "SELECT enabled_global FROM tools WHERE tool_key = ?", (tool_key,)
     ).fetchone()

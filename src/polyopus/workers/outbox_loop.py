@@ -211,26 +211,14 @@ def run_outbox_loop(
     poll_seconds: float = POLL_SECONDS,
     transport: ReplyTransport | None = None,
 ) -> int:
-    """Deliver queued replies until stopped; returns how many were sent."""
-    from polyopus.platform.db.migrator import connect
+    """Run outbox delivery ticks through JobRuntime (O-10b)."""
+    from polyopus.workers import loop_jobs
 
-    sent = 0
-    conn: sqlite3.Connection | None = None
-    while not stop.is_set():
-        try:
-            if conn is None:
-                conn = connect(db_path_factory())
-            stats = dispatch_once(conn, transport)
-            sent += stats["sent"]
-            if stats == {"sent": 0, "retried": 0, "dead": 0}:
-                stop.wait(poll_seconds)
-        except Exception as exc:  # noqa: BLE001 - the loop must survive
-            tlog.log(logger, 40, "outbox_worker_error", error=str(exc))
-            conn = None  # connection may be poisoned
-            stop.wait(poll_seconds)
-    if conn is not None:
-        conn.close()
-    return sent
+    del transport  # worker ticks use the configured transport factory
+    return loop_jobs.run_periodic_job_loop(
+        "outbox.tick", db_path_factory, stop=stop,
+        poll_seconds=poll_seconds,
+    )
 
 
 def start_embedded(db_path_factory: Callable[[], Path]) -> threading.Event:
