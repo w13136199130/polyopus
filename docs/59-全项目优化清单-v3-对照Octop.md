@@ -1,0 +1,313 @@
+# 59 · 全项目优化清单 v3（对照 Octop 修正）
+
+> 版本：v3.0（2026-12-23）
+> 基线：`docs/55` 对应实现 + 对 `src/polyopus` 的深度审计 + `Octop 1.0.3b4` 源码复核。
+> 定位：本清单聚焦“**已宣称但半接线 / 执行器韧性与并发 / 子智能体与团队协同 / 工具与异步 / 能力诚实化**”，是 `docs/55` 的后续方向清单。
+> 原则：**学 Octop 的机制与协议，不学它的进程内状态与上帝类**；PolyOpus 保留事件溯源 + DB 持久化队列的底座，把“无围栏、无心跳、无恢复、无背压、半接线”的地方逐项补齐。
+> 用法：每完成一卡，勾选并同步迁移 / PG twin / 契约 / OpenAPI / 前端类型 / 文档与测试。
+
+---
+
+## 0. 方向：向 Octop 借什么、不借什么
+
+### 0.1 值得借鉴（已核对源码）
+
+| Octop 做法 | 证据 | 对应 PolyOpus 问题 |
+|---|---|---|
+| **DB 行级租约 + token 围栏 + 独立续租任务**：90s 租期 / 30s 续租 / 25s 回收；结果写回前校验 token | `Octop/src/octop/infra/db/lease.py:9-11`、`infra/cron/manager.py:350-432`、`infra/cron/job.py:153-175` | PolyOpus 所有 worker 都叫 `owner="worker"`，等于没有围栏；长操作无心跳 |
+| **后台索引作业**：`Semaphore(1)` + `run_in_executor` + `resume_pending_*` 启动恢复 | `infra/knowledge/jobs.py:23-32,69-88,98-102`、`infra/server.py:685-698` | PolyOpus 异步工具只在启动恢复、孤儿进程不可杀 |
+| **模型失败分类与 failover**：先重试、仅 AUTO + 安全失败类切换、切换前检查上下文容量 | `infra/agents/middleware/model_failover.py:1-120`、`infra/agents/providers/health.py:1-80` | PolyOpus 已有 health 状态机，可按“失败分类 + 容量适配”补齐 |
+| **WS 帧契约 + turn busy/steer 路由 + 断线不取消 turn** | `api/routers/chat/ws.py:60-330` | PolyOpus 只有 SSE，部分文档却宣称 WS 限流已闭环 |
+| **团队协同**：dispatch briefing 在 model-call 时注入（不写进历史）、成员资源按回合下发、成员流实时转发到房间、host 做后续综合、HITL 转交房间 | `infra/agents/teams/team_manager.py:172-240,378-600,729-768,796-1034,1523-1638`、`middleware/team_dispatch.py:9-14` | PolyOpus 团队只有粗粒度事件、无结果传递、无综合、无资源注入 |
+| **工具循环护栏**：相同工具 + 参数连续重复即终止 | `infra/agents/middleware/consecutive_tool_call.py:1-60` | PolyOpus 只能靠 `max_tool_rounds`，防不住同参死循环 |
+| **多进程 worker**：`--workers N` + DB 租约仲裁 | `cli/commands/run.py:144` | PolyOpus 默认单 turn 线程，“并行 fan-out”实际串行 |
+
+### 0.2 明确不照搬
+
+- `infra/agents/teams/jobs.py` 的 `TeamJobTracker`、`gateway/steer/coordinator.py` 的进程内 steer/HITL 队列（重启即丢）。PolyOpus 已有持久化 steer，**不要退回去**。
+- 不引入 LangChain/LangGraph 中间件框架重写执行器；只借其中的“护栏语义”与“协议”。
+- 不把团队/子智能体状态放回内存 `dict`；全部落 DB 表/事件。
+- 不照搬 Octop 的上帝类与手写双份 SQL 迁移。
+
+### 0.3 三条总原则
+
+1. **先围栏与恢复，再加并发**：没有 fencing/heartbeat，加并发只会放大双写和重复执行。
+2. **单一执行基底**：turn + run + event + tool_calls 是所有入口（聊天、团队、子智能体、异步工具）的唯一承载；不要为某类任务再造一条旁路。
+3. **能力诚实**：每个承诺功能必须有 `effective/capability` 标志，UI 与文档不能把“只存配置”写成“可用”。
+
+---
+
+## 1. P0 清单：正确性、持久性、可信度（先做，1–2 周）
+
+### [ ] O-01 执行器租约归因与围栏（根因，最先修）
+
+- **现状问题**：`workers/worker_loop.py:67` 传 `owner="worker"`；`platform/queue/lease.py:41-49` 的 `claim()` 允许 `lease_owner = ?`（同 owner 可重复抢）；多进程/多线程下租约形同虚设，旧 worker 也能 heartbeat；`heartbeat` 只按 owner 校验，所有 worker owner 相同。
+- **Octop 思路**：租约带 `lease_token`，renew 与记录结果都 `WHERE token=?`，丢失 token 即中止（`cron/manager.py:374-432`、`cron/job.py:153-175`）。
+- **优化思路 / 落点**：
+  1. 启动生成唯一 `executor_id`（host + pid + 随机）替代 `"worker"`；`runs` 增 `lease_token`（或复用 `run_id + attempt` 组合做 fencing key），同步 migration + PG twin + `docs/31`。
+  2. `lease.claim/heartbeat/release` 全部带 owner + token；`claim()` 去掉“同 owner 可无条件抢占”，只有过期才能抢。
+  3. checkpoint / 事件 / `_finish` / 消息更新前校验“当前仍持有该 run 的 lease”，失败即停止写入并按 `LeaseLost` 退出。
+- **验收**：两个 worker 进程 + 同一 turn 双写注入测试；旧 owner 被替换后所有写被拒；owner 隔离单测。
+
+### [ ] O-02 全生命周期心跳（不是只在模型流中）
+
+- **现状问题**：心跳只在 `stream_runner.py:148-170` 与 checkpoint；工具批次、子智能体流、审批恢复轮、记忆抽取都可能 >60s 不续租；`lease.claim` 失败在 `approval.py:131-144` 未检查。
+- **Octop 思路**：独立 renew task 与 run 并行，`asyncio.wait(FIRST_COMPLETED)`，租约丢失时取消 run（`cron/manager.py:389-432`）。
+- **优化思路 / 落点**：
+  - 在 `run_turn` 外层起 `asyncio` 心跳任务（15–30s），覆盖整个 turn；长同步段用 `to_thread` 包裹时也要续租。
+  - 阈值统一为 90/30/25（可配置）；审批恢复 `approval.py:409-414` 补 `owner`。
+  - 心跳失败立即停止领取新工作，发出 `run.lease_lost` 事件 / metric。
+- **验收**：注入 120s 阻塞工具 / 子智能体流，租约仍有效；另一 worker 不会恢复该 turn。
+
+### [ ] O-03 恢复原子化 + 周期 sweep + 启动 resume
+
+- **现状问题**：`recovery.py:104-178` 分两次事务；`worker_loop.py:117-124` 只在启动恢复一次；`claim_next` 置 running 后、插 runs 前崩溃永久卡死；`batch_in_flight` 恢复直接失败。
+- **Octop 思路**：启动 `resume_pending_index_jobs / resume_pending_graph_jobs`（`server.py:685-698`）+ 周期 idle reclaim sweep（`manager.py:1868-1940`）。
+- **优化思路 / 落点**：
+  1. `recover_expired` 的 run CAS + turn 回队 + 事件写入放同一事务；增加“turn=running 但无 runs 且超过 TTL”的孤儿扫描。
+  2. turn worker 增加周期 sweep（与 ticket sweep 同节奏），不要把 `recovered` 一次置真永久跳过。
+  3. 对 `batch_in_flight=True` 不再“直接失败”，配合 O-13 的工具幂等账本做可恢复策略。
+- **验收**：kill -9 三个崩溃点（claim 后、run 插入前、run 失败后 turn 回队前）都能恢复；故障注入测试。
+
+### [ ] O-04 同 thread 串行 + turn worker 并发模型
+
+- **现状问题**：`claim_next` 只按 `status='queued'`，两个 worker 可同时跑同一 `thread_id` 的两个 turn；默认 embed/standalone 只有 1 个 turn worker，“并行 fan-out”实际串行。
+- **Octop 思路**：WS 层 `blocks_other_sender` / busy 帧阻止同会话并发（`ws.py:226-310`、`steer/coordinator.py:191-210`）；用多进程 `--workers` 水平扩展。
+- **优化思路 / 落点**：
+  1. 增加会话级互斥：`threads.active_turn_id` 或 `UNIQUE` 部分索引 / CAS，领取时保证同 thread 仅一个 running。
+  2. 并发扩展走“多 worker 进程 + DB 租约”，`poly worker --concurrency N` 或文档明确多进程部署。
+  3. 同 thread 新消息排队或返回 `THREAD_TURN_ACTIVE`，复用现有 steer/队列语义。
+- **验收**：并发领取测试同 thread 永不双跑；多进程下吞吐随 worker 数近似线性（FakeModel + 固定 sleep）。
+
+### [ ] O-05 内联子智能体循环修复
+
+- **现状问题**（`workers/delegation.py`）：`<=` 导致 3 轮而非 2 轮（`:242`）；耗尽轮次假完成（`:311-314`）；无超时/预算/心跳/每轮持久化；失败丢 usage；`subagent_runs.status='failed'` 从不写；恢复不校验 `capabilities_hash`；暂停丢同批剩余调用；子工具只来自内置 `GATEWAY_SPECS`；子上下文仅 `parent_user[:2000] + task`。
+- **优化思路 / 落点**：
+  1. 循环改 `<`；明确 `max_rounds/max_tokens/max_seconds` 三重预算；耗尽时返回 `truncated=true` 或 `failed`，不要假装完成。
+  2. 每轮持久化 `subagent_runs`（messages/pending/usage/rounds）；取消/失败也结算 usage 并写 `failed/cancelled`。
+  3. 子流期间父租约心跳；取消检查提高到每 delta 或每 2 个；子 HTTP 流取消时显式 close。
+  4. 恢复时校验 `capabilities_hash`；暂停前把剩余 calls 持久化并恢复执行；`steps` 状态按 `ok` 记。
+  5. 子智能体上下文加入父任务压缩摘要与可用 artifact 引用。
+- **验收**：超时/取消/崩溃/审批恢复/轮次耗尽测试；失败路径 token 有账。
+
+### [ ] O-06 团队 DAG 结果传递 + lead 综合 + 状态语义
+
+- **现状问题**：`dependsOn` 只排序不传结果（`orchestration/runs.py:282-302,364-392`）；汇总为模板 SQL 直写绕过事件（`service.py:811-862`）；标题取首个 task；无自动重试/租约回收；`maxTotalSeconds` 未用；stop 后下游误放行；`observe_running` 只扫全局前 20 条；`claim_pending` 全局扫描。
+- **Octop 思路**：成员输出实时 relay 到 room；host 综合流回房间；`_peer_result_messages` 汇总成员结果；`fan_in_peer_turn` 处理收尾（`team_manager.py:378-600,729-768,1661-1694`）。
+- **优化思路 / 落点**：
+  1. 每个 delegation 产出结构化结果 `{summary, facts, artifacts[], citations[], openIssues, status}` 落表 / artifact。
+  2. `start_claimed` 生成下游任务时注入上游汇总与 artifact 引用（只注入显式依赖，防上下文爆炸）。
+  3. 所有任务终态后：若配置 lead 且预算允许，跑一次有界 lead 综合轮；失败降级确定性汇总；汇总必须走 `EventStore` / projection。
+  4. 状态机补 `partial/degraded`；停止的上游标记 `cancelled` 而非 `ended`，依赖方应 `dependency_cancelled`；`maxTotalSeconds` 到点取消；running 超时可回收；`claim_pending/observe_running` 加租户过滤与分页游标。
+  5. 修复汇总标题使用 `team_runs.task`；重试复用子会话时明确清空 / 快照上下文。
+- **验收**：依赖任务能读到上游结果；停止上游下游不执行；汇总事件被 SSE 观测；>20 个 running 的公平性测试。
+
+### [ ] O-07 子智能体 / 团队资源注入（briefing + 能力）
+
+- **现状问题**：subagent profile 的 `skills/knowledge/memoryScope` 解析后从未消费（`domains/capabilities/subagents.py:23-71`）；子智能体没有父历史/知识/记忆；团队派发未注入成员资源。
+- **Octop 思路**：dispatch briefing 在 model-call 时追加到 system prompt，不落历史（`middleware/team_dispatch.py`）；`_stamp_member_knowledge/_stamp_member_connectors/_stamp_member_model` 按回合下发成员资源（`team_manager.py:796-1034`）。
+- **优化思路 / 落点**：
+  1. 子智能体/成员在 turn 构建上下文时按快照注入：prompt briefing + 显式声明的 KB/skills/memory scope；仍遵守 `child ⊆ parent` 与最小权限。
+  2. briefing 只拼到本次 model request 的 system prompt，不写 messages 历史，避免 provider 拒绝和检查点污染。
+  3. 未授权资源解析为“显式拒绝/空”，不要静默全放或全不放。
+- **验收**：成员/子智能体可见自己声明的 KB/skill，不可见父未授权的；历史消息不含 briefing system 消息。
+
+### [ ] O-08 异步工具体系“真起来或收口”
+
+- **现状问题**：只有 `demo.sleep` 是 async（`kernel/tools/demo_sleep.py:21-36`）；结果不回 turn；跨进程取消失效；子进程孤儿；仅 SQLite；artifact 只有元数据；`_finalize` 非原子；stale `running` 行占配额直到重启。
+- **Octop 思路**：I/O 重活 `run_in_executor` + 有界 semaphore + 启动恢复（`infra/knowledge/jobs.py:23-32,69-88`）。
+- **优化思路 / 落点**：
+  1. 把 async 工具统一建模成 `jobs` 的 `tool.call` 队列（复用 JobRuntime 租约/重试/死信/重放），而不是独立线程池 + 子进程超管。
+  2. 结果回流二选一：A）工具返回 `accepted` 后工具调用挂起，作业完成后恢复 turn（推荐）；B）提供 `tool.async_status/wait` 内置工具轮询，并限制轮询次数。
+  3. 跨进程取消：作业循环轮询 DB 状态/取消标志；子进程记 PID 与进程组，恢复/关闭时强杀。
+  4. `_finalize` 行更新与事件在同一事务；artifact 先写内容再提交，或在 CAS 成功后写。
+  5. PG：要么适配（不依赖 PRAGMA，用方言路径），要么启动时明确报 `ASYNC_TOOL_UNSUPPORTED`。
+  6. 先接入 1–2 个真实长任务（`web.fetch` / MCP 调用 / 知识 ingest）验证；`demo.sleep` 移入测试/演示工具开关。
+- **验收**：跨进程取消 1s 内杀子进程；重启恢复不重复副作用；大输出走 artifact 可 `artifact.read` 取回；PG 明确可用或明确拒绝。
+
+### [ ] O-09 Ticket / Outbox / Intake 竞态修复
+
+- **现状问题**：
+  - ticket `assignments.heartbeat_at` 只写一次（`tickets/runner.py:112-116`），watchdog 120s 后可重排正在跑的 ticket（`tickets/watchdog.py:20-100`）。
+  - outbox 终态更新无 owner/attempt CAS（`platform/queue/outbox.py:124-159`），默认 `hash(body)` event id 跨进程不稳定（`:47`）。
+  - intake 异常 trigger 无限制重试、无死信（`intake_loop.py:48-77`），全局 lease 120s 不续。
+- **优化思路 / 落点**：
+  - ticket：`run_assignment` 期间续写 heartbeat；watchdog 先检查最新 turn 状态（queued/running/waiting 不回收），只回收真正失去心跳且无活动 turn 的 assignment。
+  - outbox：加 `lease_token/attempt`，终态 `WHERE lease_token=? AND attempts=?`；`_notify` 异常按 item 隔离；event id 用确定性 sha256。
+  - intake：trigger 增加 `attempts/next_retry_at/terminal_state`，指数退避 + 死信可人工重放；批量改小或单条 claim；leader lease 续租。
+- **验收**：慢 ticket 不被重排；并发双 worker outbox 不互相覆盖；毒 trigger 进入 dead 且不饿死后续。
+
+### [ ] O-10 统一 JobRuntime 真正落地
+
+- **现状问题**：只有 `data_jobs`/`knowledge.embed` 真正入队；`memory.extract`/`outbox.reply` handler 重复包装专用循环；8+ loop 仍各自实现租约/轮询；PG 心跳被禁用；enqueue 幂等复用旧终态任务；lease 过期重排无退避；claim 只扫前 200 条。
+- **Octop 思路**：DB 当队列 + 单一 claim/lease 语义；后台任务有明确 `Semaphore` 并发上限与启动 resume。
+- **优化思路 / 落点**：
+  1. 定义“队列协议”（claim/lease/heartbeat/complete/fail/dead/cancel/replay），让所有 loop 逐步迁移到 `JobRuntime`；未迁移的列白名单，禁止新增。
+  2. 删除重复 handler（`memory.extract`/`outbox.reply`），避免双执行。
+  3. 修 PG 心跳（不依赖 `_db_file`）；backoff 加 jitter；租约过期重排也退避；`enqueue` 区分 active 去重与显式 requeue；claim 按队列分页 / 索引匹配（`ORDER BY` 与索引对齐）。
+  4. legacy/unified 双状态（knowledge job）收敛成单一真相源。
+- **验收**：kill worker 后任务在租约到期后由另一 worker 接管一次；PG 集成测试长任务租约有效；死信可重放且不误复用旧键。
+
+### [ ] O-11 安全默认值与“文档 → 代码”一致性
+
+- **现状问题**：默认 `POLY_ENV=dev`（`config.py:19-36`）静默开安全放宽；登录 423 缺 `Retry-After` 头（`api/routers/auth.py:129-136`）；文档已勾选但代码缺：N-03 附件缩放、N-05 labels、N-08 WS 限流；app env 对 MCP/per-agent `.env` 的承诺不成立。
+- **优化思路 / 落点**：
+  1. 未显式设置 `POLY_ENV` 时按生产校验（要求强 secret、禁 fake model）；`dev` 必须显式设置；补 `.env` 示例与测试。
+  2. `LOGIN_LOCKED` 响应加 `Retry-After` 头（exception handler 支持 headers）。
+  3. 二选一：真做（附件 Pillow 预缩、labels 端点、WS 或删相关文档声明）；或统一在 `capabilities.json` / `docs/44` 标 planned，加“文档勾选 vs 实现”的校验脚本。
+  4. 应用环境变量：要么 MCP 也读 app env + 实现 per-agent `.env` 注入，要么改 UI/API 文案为“仅插件继承全局变量”。
+- **验收**：默认启动拒绝弱密钥；423 带 header；契约/文档门禁拦住“声称已闭环但未实现”。
+
+### [ ] O-12 独立 worker 与 embedded 启动一致性
+
+- **现状问题**：`cli/main.py:331-412` 缺 channels/memory/proactive/backup；文档推荐分离部署会静默少跑功能。
+- **优化思路 / 落点**：抽出统一 `worker_loops` 注册表（名称、启动函数、依赖），embedded 与 `poly worker` 都从它启动；支持 `--only/--without`；启动日志列出已启用/禁用 loop；测试断言两个入口集合一致。
+- **验收**：分离部署后 Feishu 出站、主动关怀、备份、延迟记忆抽取都运行；注册表测试。
+
+---
+
+## 2. P1 清单：吞吐、协同体验、可扩展（2–4 周）
+
+### [ ] O-13 工具执行：超时、非阻塞、并行只读
+
+- **现状问题**：工具调用串行且在 async 协程里同步 `dispatch`，阻塞事件循环（`engine.py:654-842`、`tool_loop.py:151-375`）；无单工具超时；无重复调用护栏。
+- **Octop 思路**：同步调用用 `asyncio.to_thread` 隔离（`agents/acp/mcp_tools.py:75`、`files_mcp.py:120`）；`ConsecutiveToolCallMiddleware` 拦截同参重复（`middleware/consecutive_tool_call.py:1-60`）。
+- **优化思路 / 落点**：
+  1. 所有内联工具放有界线程池 / `to_thread` 并加超时（按 `ToolSpec.timeout_seconds`），取消时放弃并记录 `tool.timeout`。
+  2. 同一模型轮的多工具：统一策略/审批预检；只读且无冲突的用 `asyncio.gather` 并发，写/审批/有状态工具保持串行并按原顺序回填 tool 消息。
+  3. 增加重复调用检测（同 tool + args 连续 N 次终止/降级回答）。
+  4. 引入工具幂等账本（intent/result，供 O-03 `batch_in_flight` 恢复判断已产生副作用）。
+  5. 大输出统一 offload（包括子智能体与异步工具），保持 `artifact.read` 恢复路径。
+- **验收**：60s 慢工具期间 SSE/cancel 仍响应；只读并发总耗时下降；同参死循环被终止；工具批次崩溃可按账本恢复或安全失败。
+
+### [ ] O-14 团队/子智能体进度流与前端接线
+
+- **现状问题**：子智能体/团队成员无进度流；团队房间只有三个粗事件；前端 `TeamPanel` 仍禁用 supervisor 文案/类型/测试（`web/src/features/teams/components/TeamPanel.tsx:107-108`、`wire.ts:1035-1036`）。
+- **Octop 思路**：成员 chunk 实时 relay 到房间并带 speaker（`team_manager.py:378-600,1459-1523`）；`stream_host_followup_to_room` 把 host 综合流回去（`:677-728`）。
+- **优化思路 / 落点**：
+  1. 持久事件 `delegation.delta/tool/progress/summary`（关联 parent run/room/child thread），SSE 按房间/父 turn 订阅；量大时聚合/降采样。
+  2. TeamPanel 接 `mode/plan/dependsOn/priority/budget`；展示 planner 类型、fallbackReason、任务 DAG、各任务状态/结果/产物；更新 `wire.ts` 类型与测试。
+  3. 子智能体内联调用也发 `subagent.round/tool` 事件（不污染父 `message.delta`）。
+- **验收**：E2E 团队页面能看到成员实时进度与依赖关系；前端能发起 supervisor 模式。
+
+### [ ] O-15 背压与公平调度
+
+- **现状问题**：所有队列无深度上限、无准入/拒绝、无租户公平；`claim_pending` 全局扫描；长任务占满 worker。
+- **Octop 思路**：队列靠 DB 租约；并发由多 worker 与显式 semaphore 控制；WS busy 明确拒绝并发。
+- **优化思路 / 落点**：
+  1. 配置 `max_pending_turns_per_tenant/global`，超限在 `post_turn` 返回 `429/QUEUE_FULL` + `Retry-After`；保留已有配额/预算检查。
+  2. 租户级公平队列（按 tenant 轮询或每租户配额），避免单租户刷满 claim 批次。
+  3. 团队/子智能体/async tool 都设 per-run/per-tenant 并发上限；超限明确拒绝而非无限排队。
+  4. ticket 执行与 watchdog 分离（ticket turn 交由 turn 队列执行，ticket loop 只做状态机/扫描）。
+- **验收**：1000 条排队时新请求快速得到明确 429；多租户压测无饥饿；慢任务不阻塞 watchdog。
+
+### [ ] O-16 事件存储与 DB 性能
+
+- **现状问题**：每条事件 `SELECT MAX(seq)+1` 独立事务；流式高频写；PG 下并发 append 可能撞唯一键；SQLite 单写者 + 多轮询。
+- **Octop 思路**：SQLite 单连接 RLock + `BEGIN IMMEDIATE`（`db/pool.py:44-84`）；PG 连接池（`:162-205`）。
+- **优化思路 / 落点**：事件批量 append；delta 合并窗口可调；PG 用 advisory lock/序列表/重试处理 `UNIQUE(thread_id, seq)` 冲突；为 claim/observe 实际查询补索引；评估 WAL 参数；事件/tool_calls 保留与归档。
+- **验收**：并发 50 turn 的 DB 写放大下降；PG 并发事件无唯一键失败。
+
+### [ ] O-17 热路径 N+1 与重复 bootstrap
+
+- **现状问题**：每 turn 逐工具 `effective_enabled`；`list_tools` 每次 `ensure_builtin_tools` 全量 upsert/backfill；outbox 每 0.5s 全量 reconcile；delegation 列表 N+1 查 agent 名。
+- **优化思路 / 落点**：每 turn 批量查一次工具设置；`ensure_builtin_tools` 只在迁移/启动执行；outbox reconcile 降频或由 report 事件驱动；列表批量取 agent 名。
+- **验收**：工具数×项目数放大时 turn 启动查询数恒定；基准有对比数字。
+
+### [ ] O-18 优雅停机与资源回收
+
+- **现状问题**：lifespan 只 set stop 不 join；异步工具 executor/子进程不关闭；turn 在工具批次中可被硬杀。
+- **Octop 思路**：shutdown 等待 sweep/后台任务收尾（`manager.py:744-760`）。
+- **优化思路 / 落点**：停服流程：停止 claim → 给 running 任务宽限期（可配置）→ 取消剩余并释放/保留 lease 给恢复；join 所有 loop 线程（有界超时）；关闭 executor、kill 跟踪中的子进程；记录停机原因事件。
+- **验收**：SIGTERM 后 5–10s 内干净退出，无孤儿进程；重启恢复符合预期。
+
+### [ ] O-19 模型预置诚实化与适配
+
+- **现状问题**：决策服务 URL 契约不一致（`runtime.py:554-603` vs `:757-775`）、失败静默降级词面分；语音预置运行时报错且前端无实现；搜索预置统一 `/search` 无 provider 适配。
+- **Octop 思路**：能力适配 + 失败分类驱动路由（`providers/health.py`、`model_failover.py`），不支持就明确错误而非伪装成功。
+- **优化思路 / 落点**：抽统一模型服务客户端（OpenAI compat 与 `/decisions` 二选一写进 spec）；返回 `degraded=true` 并把原因写 trace/usage；未支持预置在目录标 `supported:false` 并从默认引导隐藏；语音/生成端点若保留则补前端或标 planned。
+- **验收**：决策服务真实端点可用；失败时界面显示降级原因；预置无“配置能保存但调用必败”。
+
+### [ ] O-20 附件与媒体真实闭环
+
+- **现状问题**：文档称 2048 预缩已闭环（`docs/44:28`），代码原样存储（`domains/conversations/attachments.py:177-240`、`Composer.tsx:255`）。
+- **优化思路 / 落点**：服务端用 Pillow（可选依赖）在长边 >2048 时生成展示图 + 保留原图 hash/artifact；上传响应带 `width/height/resized`；vision 请求按模型限制选图；大小/类型/解压炸弹防护补测。
+- **验收**：4K 图上传后消息只用缩略图，原图可下载；负向测试（超大像素/伪造 MIME）。
+
+### [ ] O-21 可观测性与 SLO 指标
+
+- **优化思路 / 落点**：增加队列深度/最老任务年龄、lease 续租失败/丢失、重复 claim 计数、恢复次数、工具超时/取消、子智能体/团队 fallback 原因、planner 时长、outbox 重投/死信、intake 死信；告警阈值：lease 过期、队列 age p95、job dead 增长、429 比例。
+- **验收**：`/metrics` 暴露 + 测试断言；SLO 报告能定位到具体 loop。
+
+### [ ] O-22 测试真实度提升
+
+- **新增**：
+  - 多进程真实 SQLite / 文件锁测试（claim/fencing/恢复原子性/同 thread 并发）。
+  - 长工具 / 子智能体 > lease TTL 心跳测试。
+  - 跨进程 async cancel / 孤儿进程回收测试。
+  - ticket 慢任务 watchdog、outbox 双 worker、intake 毒 trigger。
+  - PG 必须可跑（CI 带 Docker）或明确非发布门禁。
+- **前端**：测试断言真实 payload/新状态，不再锁死过时文案（TeamPanel）。
+- **验收**：新增回归均能在修复前失败、修复后通过。
+
+---
+
+## 3. P2 清单：产品收口与打磨（按需）
+
+### [ ] O-23 连接器能力补齐或诚实降级
+
+- 对 `github/feishu/imap/webhook/mcp` 补真实工具执行与探测；目录仅展示已支持能力；凭证型条目用醒目 `credentialOnly` 标签并隐藏“已连接可用”表述。
+- 参考 Octop 插件/渠道生命周期，但保持 manifest + 验签 + 沙箱模型。
+
+### [ ] O-24 主动关怀与本地市场真实化
+
+- 主动关怀：保留模板兜底，可选模型生成 + 安全过滤 + 频率/情绪误判保护；记录生成来源。
+- 本地技能市场：去掉静态 downloads/trending 或标“示例数据”；若有真实 hub 则只展示真实统计。
+
+### [ ] O-25 配置面收口
+
+- Langfuse / captcha / WebAuthn / HTTPS / update / skillScan：要么提供可插拔实现（Langfuse OTLP exporter、captcha verifier 接口等），要么 API 返回 `supported:false` 并从前端入口隐藏；避免“保存成功但永远无效”的表单。
+
+### [ ] O-26 演示 / 遗留清理
+
+- `turn_worker.py` fake runner 仅测试导入或删除；`demo.sleep` 从默认工具目录移入 dev/demo 开关；`/__kit` 仅 dev 可访问。
+
+### [ ] O-27 记忆 / 检索规模与质量
+
+- 记忆向量召回接入 sqlite-vec/ANN 或按候选阈值切换；补齐查询 embedding 缓存、rerank 可选；记忆抽取批上限与 DLQ 指标；参考 Octop `knowledge/gate.py/embed.py/rerank.py`。
+- 目标：10 万原子下 recall p95 有预算与回归测试。
+
+### [ ] O-28 文档 / 契约单一事实源
+
+- 用 `contracts/capabilities.json` + 代码扫描自动校验“文档已闭环 = 端点/实现存在”；修正 `docs/44` 中 N-03/N-05/N-08 等错误勾选；`docs/29` 的 `Retry-After` 与实现对齐。
+- 每个优化卡必须带：迁移（如有）+ PG twin + 契约/OpenAPI + 测试 + 文档勾选。
+
+---
+
+## 4. 推荐执行顺序与验收节奏
+
+| 批次 | 包含 | 为什么先做 | 出口判据 |
+|---|---|---|---|
+| **Batch 1（根因）** | O-01 租约 token/owner、O-02 心跳、O-03 恢复原子化+周期 sweep、O-04 同 thread 互斥 | 不加围栏就加并发=放大双写；后续所有协同/后台任务都依赖它 | 双 worker 故障注入无重复；长任务不丢租约；崩溃点可恢复 |
+| **Batch 2（多智能体闭环）** | O-05 子智能体修复、O-06 团队结果流/综合/状态、O-07 资源注入、O-14 进度流+UI | 团队现在是“能派发但不协同”，先把数据流与状态做对，再做界面 | 依赖任务读到上游结果；lead 综合可见；UI 可发起 supervisor |
+| **Batch 3（异步与诚实）** | O-08 异步工具真化、O-09 队列竞态、O-10 JobRuntime 收敛、O-11 安全/文档、O-12 worker 一致性 | 消除“看起来有其实半接”的信任债，统一下一层底座 | 真实长工具可取消/恢复；分离部署功能完整；默认安全 |
+| **Batch 4（性能与抗压）** | O-13 工具非阻塞/并行、O-15 背压公平、O-16 事件/DB、O-17 N+1、O-18 停机、O-21 指标、O-22 测试 | 在正确性之上才能安全提并发与吞吐 | 压测数据、SLO 可见、故障注入全绿 |
+| **Batch 5（产品收口）** | O-19、O-20、O-23..O-28 | 低风险、高感知的诚实化与补齐 | 能力清单与 UI/文档一致，无“假功能” |
+
+### 一句话路线
+
+> **先把执行器的“租约围栏 / 心跳 / 恢复 / 会话互斥”做成不会重复执行的底座（O-01–O-04），再把子智能体与团队从“会派发”升级为“会传结果、会综合、会流式汇报”（O-05–O-07、O-14），然后把异步工具 / 队列 / 启动模式 / 安全默认这些“半接线”收口（O-08–O-12），最后在可靠底座上做并行工具、背压与性能（O-13、O-15–O-22）。**
+
+---
+
+## 5. 逐卡统一门禁
+
+1. 迁移同步 `docs/31`、migration + PG twin、`contracts/schema_status.json`。
+2. API 变化同步 `contracts/spec`、`schemas/`、`docs/29`、OpenAPI/TS 生成物。
+3. 行为变化同步 `docs/28/30/32/44/55` 对应勾选与说明，禁止“文档已闭环但代码为 planned”。
+4. 新增/修改测试必须包含正向 + 负向/故障注入；涉及并发/租约/恢复的卡必须包含多进程或真实 SQLite/PG 用例。
+5. 完成后在本文勾选，并在本节追加记录：日期、卡片、变更摘要、迁移号、测试命令与结果。
+
+## 6. 完成日志
+
+- （待填）2026-12-23：清单建立（基于现状审计与 Octop 源码复核）。
