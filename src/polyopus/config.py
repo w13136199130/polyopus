@@ -87,6 +87,9 @@ class Settings(BaseSettings):
     ocr_remote_timeout_seconds: float = 30.0
     ocr_max_pages: int = 50
     ocr_languages: str = "chi_sim+eng"
+    # N-07: per-document parse memory budget; over-limit documents are recorded
+    # as failed(RESOURCE) instead of taking down the worker.
+    knowledge_doc_max_memory_bytes: int = 64_000_000
     # LV2-06: optional remote rerank endpoint; retrieval always keeps the
     # lexical/pre-fusion order as fallback when rerank is off or fails.
     rerank_url: str = ""

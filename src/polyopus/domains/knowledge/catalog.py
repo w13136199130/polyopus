@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import secrets
 import sqlite3
 import time
+from pathlib import Path
 from typing import Any
 
 from polyopus.config import Settings
@@ -296,14 +298,73 @@ def ingest_document(
     settings: Settings | None = None,
 ) -> str:
     """Extract text from md/txt/pdf/docx and ingest it as knowledge chunks."""
-    parsed = extract.parse_document(
-        filename, content=content, content_base64=content_base64,
-        settings=settings,
-    )
+    try:
+        parsed = extract.parse_document(
+            filename, content=content, content_base64=content_base64,
+            settings=settings,
+        )
+    except AppError as exc:
+        details = exc.details if isinstance(exc.details, dict) else {}
+        if details.get("errorCode") == "RESOURCE":
+            _record_failed_doc(
+                conn, kb_id, filename,
+                content=content, content_base64=content_base64,
+                tenant_id=tenant_id,
+            )
+        raise
     return _ingest_text(
         conn, kb_id, filename, parsed.text, mime=parsed.mime,
         raw_size=parsed.size, sha=parsed.sha256, tenant_id=tenant_id,
     )
+
+
+def _record_failed_doc(
+    conn: sqlite3.Connection,
+    kb_id: str,
+    filename: str,
+    *,
+    content: str | None,
+    content_base64: str | None,
+    tenant_id: str,
+) -> None:
+    """Persist failed(RESOURCE) so the document is visible and never half-ingested."""
+    _kb(conn, kb_id, tenant_id)
+    if content is not None:
+        raw = content.encode("utf-8")
+    elif content_base64:
+        try:
+            raw = base64.b64decode(content_base64, validate=True)
+        except Exception:  # noqa: BLE001
+            raw = b""
+    else:
+        raw = b""
+    suffix = Path(filename).suffix.lower()
+    mime = {
+        ".md": "text/markdown", ".markdown": "text/markdown",
+        ".txt": "text/plain", ".pdf": "application/pdf",
+        ".docx": (
+            "application/vnd.openxmlformats-officedocument"
+            ".wordprocessingml.document"
+        ),
+    }.get(suffix, "application/octet-stream")
+    now = int(time.time())
+    sha = hashlib.sha256(raw).hexdigest()
+    doc_id = "kd_" + secrets.token_hex(8)
+    try:
+        conn.execute(
+            "INSERT INTO knowledge_docs"
+            " (tenant_id, doc_id, kb_id, filename, mime, size, sha256, status,"
+            "  error_code, storage_key, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, 'failed', 'RESOURCE', ?, ?, ?)",
+            (
+                tenant_id, doc_id, kb_id, filename, mime, len(raw), sha,
+                f"kb/{kb_id}/{doc_id}", now, now,
+            ),
+        )
+    except sqlite3.IntegrityError:
+        conn.rollback()
+        return
+    conn.commit()
 
 
 # ---- documents ---------------------------------------------------------------
@@ -319,6 +380,7 @@ def _doc_view(row: sqlite3.Row) -> dict[str, Any]:
         "size": int(row["size"]),
         "sha256": row["sha256"],
         "status": row["status"],
+        "errorCode": row["error_code"],
         "chunkCount": int(row["chunk_count"]),
         "createdAt": row["created_at"],
     }

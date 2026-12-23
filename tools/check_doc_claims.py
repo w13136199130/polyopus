@@ -131,9 +131,14 @@ def _probe_ingest_limits(root: Path) -> bool:
     """N-07: parse/embedding concurrency bound + RESOURCE failure marker."""
     catalog = root / "src/polyopus/domains/knowledge/catalog.py"
     embedding = root / "src/polyopus/domains/knowledge/embedding.py"
-    if not catalog.is_file() or not embedding.is_file():
+    extract = root / "src/polyopus/domains/knowledge/extract.py"
+    if not catalog.is_file() or not embedding.is_file() or not extract.is_file():
         return False
-    text = catalog.read_text(encoding="utf-8") + embedding.read_text(encoding="utf-8")
+    text = (
+        catalog.read_text(encoding="utf-8")
+        + embedding.read_text(encoding="utf-8")
+        + extract.read_text(encoding="utf-8")
+    )
     return "Semaphore" in text and "RESOURCE" in text
 
 

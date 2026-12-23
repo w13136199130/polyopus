@@ -251,7 +251,7 @@
 | `KB_DOC_LIMIT` | 409 | 文档数超限 |
 | `KB_DOC_TOO_LARGE` | 413 | 单文件超限 |
 | `KB_UNSUPPORTED_TYPE` | 415 | 类型不支持 |
-| `KB_DOC_PARSE_FAILED` | 500 | 解析失败 |
+| `KB_DOC_PARSE_FAILED` | 500 | 解析失败；内存超限时 `details.errorCode=RESOURCE` 且文档行标 `failed(RESOURCE)` |
 | `KB_REINDEX_IN_PROGRESS` | 409 | 正在重建 |
 | `KB_SEARCH_FAILED` | 503 | 检索失败 |
 
@@ -534,7 +534,7 @@
 | PATCH | `/knowledge-bases/{id}` | 设置 |
 | DELETE | `/knowledge-bases/{id}` | 删除 |
 | GET | `/knowledge-bases/{id}/docs` | 文档列表，`q/folder/cursor` |
-| POST | `/knowledge-bases/{id}/docs` | 上传文本或文档：JSON `content`（.md/.markdown/.txt）或 `contentBase64`（.pdf 文本层 / .docx），解析后切片入库；扫描件 PDF 按 `POLY_OCR_BACKEND`（`auto/remote/paddleocr/tesseract/none`）走可选 OCR，成功则切片入库，未配置/不可用返回 503 `KB_PREREQUISITES_FAILED` / `ocr_required`，OCR 拒答或空结果返回 `ocr_refused`、后端失败返回 `ocr_failed` |
+| POST | `/knowledge-bases/{id}/docs` | 上传文本或文档：JSON `content`（.md/.markdown/.txt）或 `contentBase64`（.pdf 文本层 / .docx），解析并发每实例 ≤2，单文档内存超预算标 `failed(RESOURCE)` 并返回错误；解析后切片入库；扫描件 PDF 按 `POLY_OCR_BACKEND`（`auto/remote/paddleocr/tesseract/none`）走可选 OCR，成功则切片入库，未配置/不可用返回 503 `KB_PREREQUISITES_FAILED` / `ocr_required`，OCR 拒答或空结果返回 `ocr_refused`、后端失败返回 `ocr_failed` |
 | GET | `/knowledge-docs/{id}` | 文档详情 |
 | GET | `/knowledge-docs/{id}/preview` | 预览 URL |
 | POST | `/knowledge-docs/{id}/reindex` | 重建 |

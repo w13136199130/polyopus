@@ -14,6 +14,7 @@ import hashlib
 import importlib
 import io
 import re
+import threading
 import zipfile
 import zlib
 from dataclasses import dataclass
@@ -29,6 +30,10 @@ MAX_DOC_BYTES = 10_000_000
 MAX_PDF_STREAM_BYTES = 8_000_000
 MAX_PDF_TOTAL_BYTES = 32_000_000
 MAX_DOCX_XML_BYTES = 20_000_000
+DEFAULT_MAX_PARSE_MEMORY_BYTES = 64_000_000
+PARSE_CONCURRENCY = 2
+# N-07: bound heavy parsing per process (Octop uses Semaphore(1); we allow 2).
+_PARSE_SEMAPHORE = threading.BoundedSemaphore(PARSE_CONCURRENCY)
 
 _KIND_MIME = {
     ".md": ("markdown", "text/markdown"),
@@ -57,12 +62,55 @@ def supported_type(filename: str) -> bool:
     return Path(filename).suffix.lower() in _KIND_MIME
 
 
+def _resource_error(limit: int, actual: int | None = None) -> AppError:
+    return AppError(
+        "KB_DOC_PARSE_FAILED",
+        message="文档解析内存超限，已标记为 failed(RESOURCE)",
+        details={
+            "reason": "resource_limit",
+            "errorCode": "RESOURCE",
+            "limit": limit,
+            "actual": actual,
+        },
+    )
+
+
 def parse_document(
     filename: str,
     *,
     content: str | None = None,
     content_base64: str | None = None,
     settings: Settings | None = None,
+) -> ExtractedDocument:
+    """Decode/extract under the per-process parse concurrency + memory budget."""
+    limit = int(
+        getattr(
+            settings, "knowledge_doc_max_memory_bytes",
+            DEFAULT_MAX_PARSE_MEMORY_BYTES,
+        )
+        or DEFAULT_MAX_PARSE_MEMORY_BYTES
+    )
+    with _PARSE_SEMAPHORE:
+        try:
+            parsed = _parse_document_impl(
+                filename, content=content, content_base64=content_base64,
+                settings=settings, memory_limit=limit,
+            )
+        except MemoryError as exc:
+            raise _resource_error(limit) from exc
+        estimated = parsed.size + len(parsed.text.encode("utf-8"))
+        if estimated > limit:
+            raise _resource_error(limit, estimated)
+        return parsed
+
+
+def _parse_document_impl(
+    filename: str,
+    *,
+    content: str | None = None,
+    content_base64: str | None = None,
+    settings: Settings | None = None,
+    memory_limit: int = DEFAULT_MAX_PARSE_MEMORY_BYTES,
 ) -> ExtractedDocument:
     """Decode and extract one uploaded document into plain/Markdown text."""
     suffix = Path(filename).suffix.lower()
@@ -123,9 +171,9 @@ def parse_document(
     ocr_used = False
     ocr_backend: str | None = None
     if kind == "pdf":
-        text = _extract_pdf(raw)
+        text = _extract_pdf(raw, memory_limit=memory_limit)
     else:
-        text = _extract_docx(raw)
+        text = _extract_docx(raw, memory_limit=memory_limit)
     if not text.strip():
         if kind == "pdf":
             try:
@@ -204,7 +252,9 @@ _W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 _W = f"{{{_W_NS}}}"
 
 
-def _extract_docx(raw: bytes) -> str:
+def _extract_docx(raw: bytes, *, memory_limit: int = DEFAULT_MAX_PARSE_MEMORY_BYTES) -> str:
+    if len(raw) > memory_limit:
+        raise _resource_error(memory_limit, len(raw))
     try:
         archive = zipfile.ZipFile(io.BytesIO(raw))
     except zipfile.BadZipFile as exc:
@@ -297,7 +347,11 @@ def _extract_docx(raw: bytes) -> str:
 # ---- PDF --------------------------------------------------------------------
 
 
-def _extract_pdf(raw: bytes) -> str:
+def _extract_pdf(
+    raw: bytes, *, memory_limit: int = DEFAULT_MAX_PARSE_MEMORY_BYTES,
+) -> str:
+    if len(raw) > memory_limit:
+        raise _resource_error(memory_limit, len(raw))
     if not raw.lstrip().startswith(b"%PDF-"):
         raise AppError(
             "KB_DOC_PARSE_FAILED",
@@ -313,7 +367,7 @@ def _extract_pdf(raw: bytes) -> str:
     text = _extract_pdf_with_pypdf(raw)
     if text is not None:
         return text
-    return _extract_pdf_stdlib(raw)
+    return _extract_pdf_stdlib(raw, memory_limit=memory_limit)
 
 
 def _extract_pdf_with_pypdf(raw: bytes) -> str | None:
@@ -479,7 +533,9 @@ def _parse_pdf_content(data: bytes) -> str:
     return text.strip()
 
 
-def _extract_pdf_stdlib(raw: bytes) -> str:
+def _extract_pdf_stdlib(
+    raw: bytes, *, memory_limit: int = DEFAULT_MAX_PARSE_MEMORY_BYTES,
+) -> str:
     chunks: list[str] = []
     position = 0
     total = 0
@@ -519,6 +575,8 @@ def _extract_pdf_stdlib(raw: bytes) -> str:
         if not decoded:
             continue
         total += len(decoded)
+        if total > min(MAX_PDF_TOTAL_BYTES, memory_limit):
+            raise _resource_error(memory_limit, len(raw) + total)
         if total > MAX_PDF_TOTAL_BYTES:
             break
         if b"BT" in decoded or b"Tj" in decoded or b"TJ" in decoded:
@@ -529,8 +587,10 @@ def _extract_pdf_stdlib(raw: bytes) -> str:
 
 
 __all__ = [
+    "DEFAULT_MAX_PARSE_MEMORY_BYTES",
     "ExtractedDocument",
     "MAX_DOC_BYTES",
+    "PARSE_CONCURRENCY",
     "SUPPORTED_EXTENSIONS",
     "parse_document",
     "supported_type",
