@@ -53,6 +53,9 @@ from .atoms import (
     MEMORY_EMBED_BACKFILL_LIMIT as MEMORY_EMBED_BACKFILL_LIMIT,
 )
 from .atoms import (
+    MEMORY_RECALL_P95_BUDGET_MS as MEMORY_RECALL_P95_BUDGET_MS,
+)
+from .atoms import (
     PROMOTE_CONFIDENCE as PROMOTE_CONFIDENCE,
 )
 from .atoms import (
@@ -158,6 +161,8 @@ def _recall_budget_info() -> dict[str, Any]:
         "embeddingBackfillLimit": MEMORY_EMBED_BACKFILL_LIMIT,
         "queryEmbeddingCacheSize": QUERY_EMBED_CACHE_SIZE,
         "queryEmbeddingCacheTtlSeconds": QUERY_EMBED_CACHE_TTL_SECONDS,
+        "recallP95BudgetMs": MEMORY_RECALL_P95_BUDGET_MS,
+        "vectorIndex": "fts5-trigram+bounded-scan",
     }
 
 
@@ -242,7 +247,10 @@ def retrieval_capabilities(
     conn: sqlite3.Connection, *, tenant_id: str = TENANT,
 ) -> dict[str, Any]:
     """Return the actual memory retrieval mode/weights for this tenant."""
+    from polyopus.domains.knowledge import rerank as rerank_module
+
     _service, _mode, info = _memory_retrieval_state(conn, tenant_id)
+    info["rerank"] = rerank_module.rerank_status()
     return info
 
 
@@ -645,6 +653,115 @@ def _query_like_terms(query: str, limit: int = 8) -> list[str]:
     return terms
 
 
+MEMORY_FTS_TABLE = "memory_atoms_fts"
+
+
+def _trigram_terms(query: str, limit: int = 16) -> list[str]:
+    """3-char terms for SQLite FTS5 trigram MATCH (CJK-aware substrings)."""
+    terms: list[str] = []
+    for run in re.findall(r"[一-鿿A-Za-z0-9]+", _normalize(query)):
+        if len(run) < 3:
+            continue
+        for index in range(len(run) - 2):
+            term = run[index : index + 3]
+            if term not in terms:
+                terms.append(term)
+            if len(terms) >= limit:
+                return terms
+    return terms
+
+
+def _ensure_memory_fts(conn: sqlite3.Connection) -> bool:
+    """Create the derived FTS5 trigram index + sync triggers once (SQLite)."""
+    from polyopus.platform.db.dialect import SQLITE, dialect_of_connection
+
+    if dialect_of_connection(conn) != SQLITE:
+        return False
+    triggers = (
+        "memory_atoms_fts_ai", "memory_atoms_fts_ad", "memory_atoms_fts_au",
+    )
+    required = {MEMORY_FTS_TABLE, *triggers}
+    try:
+        names = {
+            str(row[0]) for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE name IN (?, ?, ?, ?)",
+                (MEMORY_FTS_TABLE, *triggers),
+            ).fetchall()
+        }
+        if names == required:
+            return True
+        created = MEMORY_FTS_TABLE not in names
+        if created:
+            conn.execute(
+                f"CREATE VIRTUAL TABLE {MEMORY_FTS_TABLE} USING fts5("
+                "text, content='memory_atoms', content_rowid='id',"
+                " tokenize='trigram')"
+            )
+        if "memory_atoms_fts_ai" not in names:
+            conn.execute(
+                "CREATE TRIGGER IF NOT EXISTS memory_atoms_fts_ai"
+                + " AFTER INSERT ON memory_atoms BEGIN "
+                + f"INSERT INTO {MEMORY_FTS_TABLE}(rowid, text) "
+                + "VALUES (new.id, new.text); END"
+            )
+        if "memory_atoms_fts_ad" not in names:
+            conn.execute(
+                "CREATE TRIGGER IF NOT EXISTS memory_atoms_fts_ad"
+                + " AFTER DELETE ON memory_atoms BEGIN "
+                + f"INSERT INTO {MEMORY_FTS_TABLE}({MEMORY_FTS_TABLE}, rowid, text) "
+                + "VALUES ('delete', old.id, old.text); END"
+            )
+        if "memory_atoms_fts_au" not in names:
+            conn.execute(
+                "CREATE TRIGGER IF NOT EXISTS memory_atoms_fts_au"
+                + " AFTER UPDATE ON memory_atoms"
+                + " WHEN old.text IS NOT new.text BEGIN "
+                + f"INSERT INTO {MEMORY_FTS_TABLE}({MEMORY_FTS_TABLE}, rowid, text) "
+                + "VALUES ('delete', old.id, old.text); "
+                + f"INSERT INTO {MEMORY_FTS_TABLE}(rowid, text) "
+                + "VALUES (new.id, new.text); END"
+            )
+        if created:
+            conn.execute(
+                f"INSERT INTO {MEMORY_FTS_TABLE}({MEMORY_FTS_TABLE})"
+                " VALUES ('rebuild')"
+            )
+        conn.commit()
+        return True
+    except Exception:  # noqa: BLE001 - derived index must never break recall
+        try:
+            conn.rollback()
+        except Exception:  # noqa: BLE001
+            pass
+        return False
+
+
+def _fts_candidates(
+    conn: sqlite3.Connection,
+    where: str,
+    params: list[object],
+    query: str,
+    *,
+    limit: int,
+) -> list[sqlite3.Row] | None:
+    terms = _trigram_terms(query)
+    if not terms or not _ensure_memory_fts(conn):
+        return None
+    expression = " OR ".join(
+        '"' + term.replace('"', '""') + '"' for term in terms
+    )
+    try:
+        return list(conn.execute(
+            f"SELECT m.* FROM {MEMORY_FTS_TABLE} f"
+            " CROSS JOIN memory_atoms m ON m.id = f.rowid"
+            f" WHERE {MEMORY_FTS_TABLE} MATCH ? AND " + where
+            + " ORDER BY m.updated_at DESC, m.id DESC LIMIT ?",
+            (expression, *params, limit),
+        ).fetchall())
+    except Exception:  # noqa: BLE001 - fallback to LIKE below
+        return None
+
+
 def _recall_candidates(
     conn: sqlite3.Connection,
     tenant_id: str,
@@ -656,53 +773,116 @@ def _recall_candidates(
     """Load active recall candidates, bounding work for large atom stores.
 
     Below the threshold the exact legacy candidate set is used. Above it we
-    apply stronger SQL filtering: keyword mode narrows by query LIKE terms;
-    hybrid mode keeps lexical matches first and fills the bounded window with
-    recent/high-confidence atoms so Python never scans an unbounded table.
+    prefilter in SQL: FTS5 trigram MATCH when available (or LIKE fallback),
+    then bounded recent/high-confidence fill so Python never scans an
+    unbounded table.
     """
-    base = (
-        "SELECT * FROM memory_atoms WHERE tenant_id = ? "
-        "AND agent_id IN (?, '*') "
-        "AND status = 'active' AND (valid_to IS NULL OR valid_to > ?)"
+    where = (
+        "m.tenant_id = ? AND m.agent_id IN (?, '*')"
+        " AND m.status = 'active' AND (m.valid_to IS NULL OR m.valid_to > ?)"
     )
     params: list[object] = [tenant_id, agent_id, _now()]
     if owner_id:
-        base += " AND owner_id = ?"
+        where += " AND m.owner_id = ?"
         params.append(owner_id)
-    count = int(conn.execute(
-        "SELECT count(*) FROM (" + base + ")", tuple(params),
-    ).fetchone()[0])
-    if count <= MEMORY_CANDIDATE_THRESHOLD:
+    # Bounded probe instead of count(*): on 100k atoms count(*) scans the
+    # whole scope (~60ms) while LIMIT stops as soon as the threshold is hit.
+    sample = conn.execute(
+        "SELECT 1 FROM memory_atoms m WHERE " + where + " LIMIT ?",
+        (*params, MEMORY_CANDIDATE_THRESHOLD + 1),
+    ).fetchall()
+    if len(sample) <= MEMORY_CANDIDATE_THRESHOLD:
         return list(conn.execute(
-            base + " ORDER BY updated_at DESC, id DESC", tuple(params),
+            "SELECT m.* FROM memory_atoms m WHERE " + where
+            + " ORDER BY m.updated_at DESC, m.id DESC",
+            tuple(params),
         ).fetchall())
 
     limit = MEMORY_CANDIDATE_LIMIT
     terms = _query_like_terms(query)
     rows_by_id: dict[str, sqlite3.Row] = {}
 
-    def add_rows(statement: str, values: list[object]) -> None:
-        for row in conn.execute(statement, tuple(values)).fetchall():
+    def add(rows: list[sqlite3.Row]) -> None:
+        for row in rows:
             key = str(row["atom_id"])
             if key not in rows_by_id and len(rows_by_id) < limit:
                 rows_by_id[key] = row
 
-    if terms:
-        clauses = " OR ".join("text LIKE ?" for _ in terms)
+    fts_rows = _fts_candidates(conn, where, params, query, limit=limit)
+    if fts_rows is not None:
+        add(fts_rows)
+    elif terms:
+        clauses = " OR ".join("m.text LIKE ?" for _ in terms)
         like_values = [f"%{term}%" for term in terms]
-        add_rows(
-            base + " AND (" + clauses + ")"
-            " ORDER BY updated_at DESC, id DESC LIMIT ?",
-            [*params, *like_values, limit],
-        )
+        add(list(conn.execute(
+            "SELECT m.* FROM memory_atoms m WHERE " + where
+            + " AND (" + clauses + ")"
+            + " ORDER BY m.updated_at DESC, m.id DESC LIMIT ?",
+            (*params, *like_values, limit),
+        ).fetchall()))
     _service, mode, _info = _memory_retrieval_state(conn, tenant_id)
     if mode == "hybrid" or not rows_by_id:
         remaining = max(1, limit - len(rows_by_id))
-        add_rows(
-            base + " ORDER BY updated_at DESC, confidence DESC, id DESC LIMIT ?",
-            [*params, remaining],
-        )
+        add(list(conn.execute(
+            "SELECT m.* FROM memory_atoms m WHERE " + where
+            + " ORDER BY m.updated_at DESC, m.confidence DESC, m.id DESC"
+            + " LIMIT ?",
+            (*params, remaining),
+        ).fetchall()))
     return list(rows_by_id.values())
+
+
+def rerank_ranked(
+    conn: sqlite3.Connection,
+    tenant_id: str,
+    query: str,
+    ranked: list[dict[str, Any]],
+    *,
+    top_k: int,
+    settings: Any = None,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Optional remote rerank over the top hybrid/keyword candidates."""
+    from polyopus.domains.knowledge import rerank as rerank_module
+
+    if not ranked:
+        return [], {
+            "enabled": rerank_module.is_configured(settings),
+            "applied": False,
+            "reason": "no_candidates",
+            "fallback": "original",
+        }
+    pool_size = min(50, max(int(top_k) * 3, int(top_k)))
+    pool = ranked[:pool_size]
+    hits = [
+        {"content": str(item["row"]["text"])[:2000], "idx": index}
+        for index, item in enumerate(pool)
+    ]
+    reordered, info = rerank_module.rerank_hits(
+        query, hits, top_k=max(1, min(int(top_k), len(pool))),
+        settings=settings,
+    )
+    if not info.get("applied"):
+        return ranked, info
+    out: list[dict[str, Any]] = []
+    chosen: set[int] = set()
+    for hit in reordered:
+        index = int(hit.get("idx", -1))
+        if index < 0 or index >= len(pool) or index in chosen:
+            continue
+        chosen.add(index)
+        item = dict(pool[index])
+        score = round(float(hit.get("score") or 0.0), 4)
+        item["score"] = score
+        explanation = dict(item.get("explanation") or {})
+        explanation["rerank"] = {"score": score, "model": info.get("model")}
+        explanation["total"] = score
+        item["explanation"] = explanation
+        item["reranked"] = True
+        out.append(item)
+    remaining = [
+        item for index, item in enumerate(pool) if index not in chosen
+    ]
+    return out + remaining + list(ranked[pool_size:]), info
 
 
 def recall(
@@ -713,6 +893,7 @@ def recall(
     time_budget_ms: float = RECALL_TIME_BUDGET_MS,
     max_chars: int | None = None,
     max_tokens: int | None = None,
+    rerank: bool | None = None,
 ) -> list[dict[str, Any]]:
     """Budgeted top-N active atoms; keyword or hybrid with explainable scores."""
     if not query.strip():
@@ -730,6 +911,18 @@ def recall(
         conn, tenant_id, agent_id, query, owner_id=owner_id,
     )
     ranked = _rank_atoms(conn, tenant_id, query, rows, deadline=deadline)
+    if rerank is None:
+        from polyopus.domains.knowledge import rerank as rerank_module
+
+        use_rerank = rerank_module.is_configured()
+    else:
+        use_rerank = bool(rerank)
+    if use_rerank and ranked and (
+        deadline is None or time.monotonic() < deadline
+    ):
+        ranked, _rerank_info = rerank_ranked(
+            conn, tenant_id, query, ranked, top_k=top_n,
+        )
     out: list[dict[str, Any]] = []
     used_chars = 0
     used_tokens = 0

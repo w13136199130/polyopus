@@ -14,7 +14,7 @@ import sqlite3
 import time
 from collections import Counter
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, cast
 
 from polyopus.platform.errors import AppError
 
@@ -257,15 +257,25 @@ def delete_atom(
     return True
 
 
-def search_atoms(
+def search_atoms_with_meta(
     conn: sqlite3.Connection, tenant_id: str, query: str, *,
     agent_id: str | None = None, owner_id: str | None = None, limit: int = 20,
-) -> list[dict[str, Any]]:
-    """Hybrid/keyword recall search with real, explainable scores (D-05)."""
+    rerank: bool | None = None, settings: Any = None,
+) -> dict[str, Any]:
+    """Hybrid/keyword recall search plus optional rerank metadata."""
+    from polyopus.domains.knowledge import rerank as rerank_module
     from polyopus.domains.memory import service as memory_service
 
     if not query.strip():
-        return []
+        return {
+            "items": [],
+            "rerank": {
+                "enabled": rerank_module.is_configured(settings),
+                "applied": False,
+                "reason": "empty_query",
+                "fallback": "original",
+            },
+        }
     retrieval = memory_service.retrieval_capabilities(
         conn, tenant_id=tenant_id,
     )
@@ -291,18 +301,51 @@ def search_atoms(
         conn, tenant_id, query, list(rows),
     )
     limit_n = max(1, min(limit, 50))
+    use_rerank = (
+        rerank_module.is_configured(settings) if rerank is None
+        else bool(rerank)
+    )
+    if use_rerank and ranked:
+        ranked, rerank_info = memory_service.rerank_ranked(
+            conn, tenant_id, query, ranked, top_k=limit_n,
+            settings=settings,
+        )
+    else:
+        rerank_info = {
+            "enabled": bool(use_rerank),
+            "applied": False,
+            "reason": (
+                "no_candidates" if use_rerank else "rerank_not_configured"
+            ),
+            "fallback": "original",
+        }
     out: list[dict[str, Any]] = []
     for item in ranked[:limit_n]:
         atom = _row_to_atom(item["row"])
-        out.append({
+        entry: dict[str, Any] = {
             "atom": atom,
             "score": round(float(item["score"]), 4),
             "retrievalMode": item["retrievalMode"],
             "explanation": item["explanation"],
             "source": atom["source"],
             "evidence": atom["evidence"],
-        })
-    return out
+        }
+        if item.get("reranked"):
+            entry["reranked"] = True
+        out.append(entry)
+    return {"items": out, "rerank": rerank_info}
+
+
+def search_atoms(
+    conn: sqlite3.Connection, tenant_id: str, query: str, *,
+    agent_id: str | None = None, owner_id: str | None = None, limit: int = 20,
+) -> list[dict[str, Any]]:
+    """Hybrid/keyword recall search with real, explainable scores (D-05)."""
+    result = search_atoms_with_meta(
+        conn, tenant_id, query, agent_id=agent_id, owner_id=owner_id,
+        limit=limit, rerank=False,
+    )
+    return cast(list[dict[str, Any]], result["items"])
 
 
 def export_atoms(

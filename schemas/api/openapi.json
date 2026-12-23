@@ -5634,6 +5634,14 @@
             "schema": {
               "type": "integer"
             }
+          },
+          {
+            "name": "rerank",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ]
       }
@@ -26190,6 +26198,9 @@
           "evidence": {
             "type": "object",
             "additionalProperties": true
+          },
+          "reranked": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -26212,6 +26223,10 @@
           },
           "retrieval": {
             "$ref": "#/components/schemas/MemoryRetrieval"
+          },
+          "rerank": {
+            "type": "object",
+            "additionalProperties": true
           }
         },
         "required": [

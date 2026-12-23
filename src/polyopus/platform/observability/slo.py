@@ -529,6 +529,31 @@ def _lease_stats() -> dict[str, Any]:
     }
 
 
+def _memory_extraction_stats(
+    conn: sqlite3.Connection, now: int,
+) -> dict[str, Any]:
+    rows = _rows(
+        conn,
+        "SELECT status, updated_at FROM memory_extraction_jobs",
+    )
+    counts = {"failed": 0, "running": 0, "done": 0}
+    oldest_failed = 0.0
+    for row in rows:
+        status = str(row["status"])
+        if status in counts:
+            counts[status] += 1
+        if status == "failed" and row["updated_at"]:
+            oldest_failed = max(
+                oldest_failed,
+                max(0.0, float(now - int(row["updated_at"]))),
+            )
+    return {
+        **counts,
+        "total": sum(counts.values()),
+        "oldestFailedSeconds": round(oldest_failed, 4),
+    }
+
+
 def _rate_limit_stats() -> dict[str, Any]:
     total = metrics.counter_total("poly_http_requests_total")
     limited = metrics.counter_value("poly_http_requests_total", result="rate_limited")
@@ -554,6 +579,7 @@ def evaluate(
     queues = _queue_stats(conn, ts)
     job_health = _job_health_stats(conn, ts)
     leases = _lease_stats()
+    memory_extraction = _memory_extraction_stats(conn, ts)
     rate_limit = _rate_limit_stats()
     queue_age_p95_max = 0.0
     queue_age_p95_name = ""
@@ -761,6 +787,7 @@ def evaluate(
         "queues": queues,
         "jobs": job_health,
         "leases": leases,
+        "memoryExtraction": memory_extraction,
         "rateLimit": rate_limit,
         "thresholds": ALERT_THRESHOLDS,
     }
@@ -818,6 +845,17 @@ def sync_prometheus(report: dict[str, Any] | None = None) -> dict[str, Any]:
         metrics.gauge(
             "poly_backup_rto_seconds",
             float(slos["backup_rto"].get("rtoSeconds", 0.0)),
+        )
+    extraction = (report or {}).get("memoryExtraction") or {}
+    if isinstance(extraction, dict):
+        for status in ("failed", "running", "done"):
+            metrics.gauge(
+                "poly_memory_extraction_jobs",
+                float(extraction.get(status, 0.0)), status=status,
+            )
+        metrics.gauge(
+            "poly_memory_extraction_oldest_failed_seconds",
+            float(extraction.get("oldestFailedSeconds", 0.0)),
         )
     active_names = {str(item.get("alert")) for item in alerts}
     with _ACTIVE_ALERT_LOCK:

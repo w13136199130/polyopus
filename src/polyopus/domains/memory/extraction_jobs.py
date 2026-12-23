@@ -15,6 +15,8 @@ import sqlite3
 import time
 from typing import Any, cast
 
+from polyopus.platform.observability import metrics
+
 STATUSES = ("failed", "running", "done")
 
 
@@ -220,6 +222,7 @@ def record_failure(
                 ),
             )
             conn.commit()
+            metrics.memory_extraction_failure(error_code)
             row = conn.execute(
                 "SELECT * FROM memory_extraction_jobs WHERE id = ?",
                 (int(existing["id"]),),
@@ -239,6 +242,7 @@ def record_failure(
             ),
         )
         conn.commit()
+        metrics.memory_extraction_failure(error_code)
         row = _row(conn, tenant_id, job_id)
         return _view(row) if row is not None else None
     except sqlite3.Error:
@@ -318,6 +322,7 @@ def mark_failed(
         (error_code[:80], error_detail[:500], _now(), tenant_id, job_id),
     )
     conn.commit()
+    metrics.memory_extraction_failure(error_code)
     return get_job(conn, tenant_id, job_id)
 
 

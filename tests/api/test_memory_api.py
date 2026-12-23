@@ -77,6 +77,7 @@ def test_memory_crud_search_export_and_pause(client: TestClient) -> None:
     searched = client.get("/api/v1/memories/search", params={"q": "中文"})
     assert searched.status_code == 200
     assert searched.json()["items"][0]["atom"]["id"] == atom["id"]
+    assert searched.json()["rerank"]["applied"] is False
 
     summary = client.get("/api/v1/memories/summary")
     assert summary.status_code == 200

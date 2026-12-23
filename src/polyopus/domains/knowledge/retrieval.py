@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import re
 import sqlite3
+import threading
+import time
+from collections import OrderedDict
 from typing import Any
 
 from polyopus.config import Settings
@@ -22,6 +25,45 @@ from polyopus.domains.knowledge.embedding import (
     _sync_vector_index,
 )
 from polyopus.platform.errors import AppError
+
+QUERY_EMBED_CACHE_SIZE = 128
+QUERY_EMBED_CACHE_TTL_SECONDS = 300.0
+_QUERY_CACHE: OrderedDict[
+    tuple[str, str, str, str], tuple[float, list[float]]
+] = OrderedDict()
+_QUERY_CACHE_LOCK = threading.Lock()
+
+
+def clear_query_embedding_cache() -> None:
+    with _QUERY_CACHE_LOCK:
+        _QUERY_CACHE.clear()
+
+
+def query_embedding_cache_info() -> dict[str, int]:
+    with _QUERY_CACHE_LOCK:
+        return {"size": len(_QUERY_CACHE), "maxSize": QUERY_EMBED_CACHE_SIZE}
+
+
+def _cache_get(key: tuple[str, str, str, str]) -> list[float] | None:
+    now = time.monotonic()
+    with _QUERY_CACHE_LOCK:
+        cached = _QUERY_CACHE.get(key)
+        if cached is None:
+            return None
+        stamp, vector = cached
+        if now - stamp > QUERY_EMBED_CACHE_TTL_SECONDS:
+            _QUERY_CACHE.pop(key, None)
+            return None
+        _QUERY_CACHE.move_to_end(key)
+        return list(vector)
+
+
+def _cache_put(key: tuple[str, str, str, str], vector: list[float]) -> None:
+    with _QUERY_CACHE_LOCK:
+        _QUERY_CACHE[key] = (time.monotonic(), list(vector))
+        _QUERY_CACHE.move_to_end(key)
+        while len(_QUERY_CACHE) > QUERY_EMBED_CACHE_SIZE:
+            _QUERY_CACHE.popitem(last=False)
 
 
 def _vector_info(service: Any) -> dict[str, Any]:
@@ -44,19 +86,9 @@ def _vector_search(
     """Semantic KNN via sqlite-vec MATCH; None on provider failure."""
     from polyopus.domains.models import runtime
 
-    try:
-        result = runtime.embed_texts(conn, tenant_id, [query])
-    except AppError:
+    service = _embedding_service(conn, tenant_id)
+    if service is None:
         return None
-    if result is None:
-        return None
-    vectors, service = result
-    if not vectors:
-        return None
-    query_vector = vectors[0]
-    info = _vector_info(service)
-    info["dimension"] = len(query_vector)
-
     kb_row = conn.execute(
         "SELECT embedding_model, embedding_dim FROM knowledge_bases"
         " WHERE tenant_id = ? AND kb_id = ? AND deleted_at IS NULL",
@@ -65,6 +97,32 @@ def _vector_search(
     if kb_row is None:
         raise AppError("NOT_FOUND", details={"kbId": kb_id})
     expected_dim = kb_row["embedding_dim"]
+
+    def _key(active: Any) -> tuple[str, str, str, str]:
+        return (
+            f"{tenant_id}|dim={expected_dim if expected_dim is not None else ''}"
+            f"|url={getattr(active, 'base_url', '') or ''}",
+            str(getattr(active, "service_id", "") or ""),
+            str(getattr(active, "model", "") or ""),
+            query,
+        )
+
+    query_vector = _cache_get(_key(service))
+    if query_vector is None:
+        try:
+            result = runtime.embed_texts(conn, tenant_id, [query])
+        except AppError:
+            return None
+        if result is None:
+            return None
+        vectors, actual_service = result
+        if not vectors:
+            return None
+        service = actual_service
+        query_vector = vectors[0]
+        _cache_put(_key(service), query_vector)
+    info = _vector_info(service)
+    info["dimension"] = len(query_vector)
     if expected_dim is not None:
         if int(expected_dim) != len(query_vector):
             raise AppError(

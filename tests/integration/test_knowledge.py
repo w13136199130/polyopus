@@ -435,6 +435,7 @@ class _EmbeddingStub(BaseHTTPRequestHandler):
     def do_POST(self) -> None:  # noqa: N802
         length = int(self.headers.get("Content-Length", "0"))
         raw = self.rfile.read(length) if length else b""
+        self.state["calls"] = int(self.state.get("calls", 0)) + 1
         if not self.path.endswith("/embeddings"):
             self.send_response(404)
             self.end_headers()
@@ -590,6 +591,42 @@ def test_dense_and_hybrid_semantic_hits_use_sqlite_vec(tmp_path: Path) -> None:
             assert ("done", "embed") in jobs
         finally:
             conn.close()
+
+
+def test_knowledge_query_embedding_cache_avoids_repeat_calls(tmp_path: Path) -> None:
+    from polyopus.domains.knowledge import retrieval
+
+    state: dict[str, Any] = {"fail": False, "dimension": 3}
+    with _embedding_server(state) as base_url, _knowledge_client(tmp_path) as (client, _db):
+        _configure_remote_embedding(client, base_url)
+        kb_id = client.post("/api/v1/knowledge-bases", json={
+            "name": "缓存库",
+        }).json()["kbId"]
+        upload = client.post(f"/api/v1/knowledge-bases/{kb_id}/docs", json={
+            "filename": "cache.md",
+            "content": "# 运维\n## 备份\n每天全量备份，保留最近七份。\n",
+        })
+        assert upload.status_code == 201, upload.text
+        retrieval.clear_query_embedding_cache()
+        before = int(state.get("calls", 0))
+        first = client.post(f"/api/v1/knowledge-bases/{kb_id}/search", json={
+            "query": "数据保护", "mode": "dense",
+        })
+        assert first.status_code == 200, first.text
+        after_first = int(state.get("calls", 0))
+        assert after_first > before
+        second = client.post(f"/api/v1/knowledge-bases/{kb_id}/search", json={
+            "query": "数据保护", "mode": "dense",
+        })
+        assert second.status_code == 200, second.text
+        assert int(state.get("calls", 0)) == after_first
+        assert retrieval.query_embedding_cache_info()["size"] >= 1
+        retrieval.clear_query_embedding_cache()
+        third = client.post(f"/api/v1/knowledge-bases/{kb_id}/search", json={
+            "query": "数据保护", "mode": "dense",
+        })
+        assert third.status_code == 200, third.text
+        assert int(state.get("calls", 0)) == after_first + 1
 
 
 def test_embedding_dimension_mismatch_is_recorded_and_rejected(tmp_path: Path) -> None:

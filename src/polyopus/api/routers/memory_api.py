@@ -130,18 +130,21 @@ def search_memories(
     q: str = Query(min_length=1),
     agent_id: str | None = Query(default=None, alias="agentId"),
     limit: int = Query(default=20, ge=1, le=50),
+    rerank: bool | None = Query(default=None),
     user: User = Depends(require_permission("memory:read")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
+    result = service.search_atoms_with_meta(
+        conn, user.tenant_id, q, agent_id=agent_id,
+        owner_id=user.user_id, limit=limit, rerank=rerank,
+    )
     return {
         "query": q,
         "retrieval": memory_service.retrieval_capabilities(
             conn, tenant_id=user.tenant_id,
         ),
-        "items": service.search_atoms(
-            conn, user.tenant_id, q, agent_id=agent_id,
-            owner_id=user.user_id, limit=limit,
-        ),
+        "rerank": result["rerank"],
+        "items": result["items"],
     }
 
 

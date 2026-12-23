@@ -636,8 +636,8 @@
 |---|---|---|
 | GET | `/memories` | 列表，`kind/status/source/cursor` |
 | POST | `/memories` | 显式写入（白名单来源） |
-| GET | `/memories/search` | 混合/关键词检索，`q/limit`；返回 `retrieval` 能力（含召回 char/token/耗时预算、候选阈值与 query embedding 缓存配置）、每条命中 `score`、`retrievalMode`、`explanation`（词面/向量/新鲜度/置信度分解）、`source` 与 `evidence` |
-| GET | `/memories/extraction-jobs` | 记忆提取失败/运行/完成队列（`status=failed|running|done`），含 `stats` 与原始事件 ID |
+| GET | `/memories/search` | 混合/关键词检索，`q/limit/rerank`；返回 `retrieval` 能力（含召回 char/token/耗时预算、10 万原子 p95 预算、FTS5 trigram+有界回退、候选阈值、query embedding 缓存与 rerank 配置）、`rerank` 应用状态（失败保留原顺序 `fallback=lexical`）、每条命中 `score`、`retrievalMode`、`explanation`（词面/向量/新鲜度/置信度分解，可选 rerank 分）、`source` 与 `evidence` |
+| GET | `/memories/extraction-jobs` | 记忆提取失败/运行/完成队列（`status=failed|running|done`），含 `stats` 与原始事件 ID；失败计数/队列状态同步到 `/metrics` 的 `poly_memory_extraction_failures_total`、`poly_memory_extraction_jobs{status}` 与 `poly_memory_extraction_oldest_failed_seconds` |
 | POST | `/memories/extraction-jobs/{jobId}/retry` | 幂等重试失败的记忆提取任务，成功后标记原始事件已处理 |
 | GET | `/memories/summary` | 记忆概览：状态/类型计数、近 7 天增长、最近更新（`agentId` 可选） |
 | GET | `/memories/events` | 记忆整理记录（采纳/忽略/删除等事件，`agentId` 可选） |

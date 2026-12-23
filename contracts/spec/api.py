@@ -674,10 +674,12 @@ MODELS: tuple[Model, ...] = (
         f("explanation", "json", required=False),
         f("source", "enum:explicit_user|assistant_inferred|import|migration", required=False),
         f("evidence", "json", required=False),
+        f("reranked", "bool", required=False),
     )),
     Model("MemorySearchResult", (
         f("query", "str"), f("items", "arr:obj:MemoryHit"),
         f("retrieval", "obj:MemoryRetrieval", required=False),
+        f("rerank", "json", required=False),
     )),
     Model("MemoryExtractionJob", (
         f("jobId", "str"), f("ownerId", "str"), f("threadId", "str"),
@@ -1683,7 +1685,8 @@ OPS: tuple[Op, ...] = (
     Op("GET", "/memories/search", "searchMemories", "Search memory within budget", "memory",
        "MemorySearchResult",
        params=(Param("q", "query", "str", required=True),
-               Param("limit", "query", "int"))),
+               Param("limit", "query", "int"),
+               Param("rerank", "query", "bool"))),
     Op("GET", "/memories/extraction-jobs", "listMemoryExtractionJobs",
        "List failed/running/completed memory extraction jobs", "memory",
        "MemoryExtractionJobList",

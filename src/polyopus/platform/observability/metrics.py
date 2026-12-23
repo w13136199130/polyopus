@@ -51,7 +51,7 @@ _KNOWN_COUNTERS = (
     "poly_team_fallback_total", "poly_subagent_runs_total",
     "poly_outbox_deliveries_total", "poly_intake_events_total",
     "poly_jobs_dead_total", "poly_rate_limited_total",
-    "poly_http_requests_total",
+    "poly_http_requests_total", "poly_memory_extraction_failures_total",
 )
 _KNOWN_HISTOGRAMS = (
     "poly_turn_duration_seconds",
@@ -66,6 +66,8 @@ _KNOWN_GAUGES = (
     "poly_turn_p95_seconds", "poly_first_token_p95_seconds",
     "poly_approval_wait_p95_seconds", "poly_backup_rto_seconds",
     "poly_sse_streams_active",
+    "poly_memory_extraction_jobs",
+    "poly_memory_extraction_oldest_failed_seconds",
     "poly_process_info", "poly_process_start_time_seconds",
 )
 _KNOWN_TOOLS = frozenset({"fs.read", "fs.write", "demo.sleep"})
@@ -205,6 +207,17 @@ def rate_limited(reason: str) -> None:
         "tool_quota", "subagent_quota", "team_queue_full",
     ) else "other"
     counter("poly_rate_limited_total", reason=safe)
+
+
+_MEMORY_EXTRACTION_REASONS = frozenset({
+    "model_not_configured", "model_unavailable", "fake_model_unsupported",
+    "provider_error", "invalid_json", "empty_output", "validation_failed",
+})
+
+
+def memory_extraction_failure(reason: str) -> None:
+    safe = reason if reason in _MEMORY_EXTRACTION_REASONS else "other"
+    counter("poly_memory_extraction_failures_total", reason=safe)
 
 
 def http_request(result: str) -> None:

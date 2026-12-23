@@ -1160,12 +1160,14 @@ export interface MemoryHit {
   explanation?: Record<string, unknown>;
   source?: "explicit_user" | "assistant_inferred" | "import" | "migration";
   evidence?: Record<string, unknown>;
+  reranked?: boolean;
 }
 
 export interface MemorySearchResult {
   query: string;
   items: MemoryHit[];
   retrieval?: MemoryRetrieval;
+  rerank?: Record<string, unknown>;
 }
 
 export interface MemoryExtractionJob {

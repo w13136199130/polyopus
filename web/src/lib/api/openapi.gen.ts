@@ -2175,7 +2175,7 @@ export interface OpenApiOperations {
     path: "/api/v1/memories/search";
     parameters: {
       path: Record<string, never>;
-      query: { agentId?: string | null; limit?: number; q: string };
+      query: { agentId?: string | null; limit?: number; q: string; rerank?: boolean | null };
     };
     response: Record<string, unknown>;
     responses: {

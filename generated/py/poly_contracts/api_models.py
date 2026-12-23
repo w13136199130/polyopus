@@ -1175,12 +1175,14 @@ class MemoryHit(BaseModel):
     explanation: dict[str, Any] | None = None
     source: Literal["explicit_user", "assistant_inferred", "import", "migration"] | None = None
     evidence: dict[str, Any] | None = None
+    reranked: bool | None = None
 
 class MemorySearchResult(BaseModel):
     model_config = ConfigDict(extra="forbid")
     query: str
     items: list[MemoryHit]
     retrieval: MemoryRetrieval | None = None
+    rerank: dict[str, Any] | None = None
 
 class MemoryExtractionJob(BaseModel):
     model_config = ConfigDict(extra="forbid")
