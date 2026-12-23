@@ -176,8 +176,9 @@ describe("message-trace", () => {
       }),
     ]);
     const step = traceFor(trace, "tu_1").steps[0];
-    expect(toolLabel("fs.list")).toBe("查看文件夹");
-    expect(toolLabel("fs.grep")).toBe("搜索文件内容");
+    expect(toolLabel("fs.list")).toBe("列出目录");
+    expect(toolLabel("fs.grep")).toBe("搜索内容");
+    expect(toolLabel("fs.read", "en")).toBe("Read file");
     expect(step.args).toBe("根目录");
     expect(step.output).toContain("位置：根目录");
     expect(step.output).toContain("notes/（文件夹）");

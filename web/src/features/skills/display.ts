@@ -1,12 +1,18 @@
 import type { Skill } from "@/lib/api/wire";
 
-/** Display fields prefer zh, then the canonical name/description. */
-export function skillDisplayName(skill: Skill): string {
-  return skill.display?.zh?.name || skill.name;
+/** Display fields prefer the requested locale, then zh, then canonical text. */
+export function skillDisplayName(
+  skill: Skill, locale: "zh" | "en" = "zh",
+): string {
+  return skill.display?.[locale]?.name || skill.display?.zh?.name || skill.name;
 }
 
-export function skillDisplayDescription(skill: Skill): string {
-  return skill.display?.zh?.description || skill.description;
+export function skillDisplayDescription(
+  skill: Skill, locale: "zh" | "en" = "zh",
+): string {
+  return skill.display?.[locale]?.description
+    || skill.display?.zh?.description
+    || skill.description;
 }
 
 const REASON_LABELS: Record<string, string> = {

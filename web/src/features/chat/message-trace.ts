@@ -3,6 +3,7 @@
  * renders exactly what happened without another schema. */
 
 import type { TraceEvent } from "@/lib/api/wire";
+import { TOOL_LABELS, TOOL_LABELS_EN } from "@/features/tools/meta";
 
 export interface SubagentMeta {
   name: string;
@@ -65,45 +66,18 @@ function compact(value: unknown, max = 600): string {
   return text.length > max ? `${text.slice(0, max)}…` : text;
 }
 
-const TOOL_LABELS: Record<string, string> = {
-  "fs.list": "查看文件夹",
-  "fs.read": "读取文件",
-  "fs.write": "写入文件",
-  "fs.edit": "编辑文件",
-  "fs.delete": "删除文件",
-  "fs.glob": "查找文件",
-  "fs.grep": "搜索文件内容",
-  "shell.exec": "执行命令",
-  "git.push": "推送代码",
-  "http.post": "发送请求",
-  "web.search": "搜索网页",
-  "web.fetch": "读取网页",
-  "memory.search": "检索记忆",
-  "memory.get": "读取记忆",
-  "memory.save": "保存记忆",
-  "knowledge.search": "检索知识库",
-  "cron.list": "查看定时任务",
-  "cron.get": "查看定时任务详情",
-  "cron.create": "创建定时任务",
-  "cron.update": "更新定时任务",
-  "cron.delete": "删除定时任务",
-  "cron.run_now": "立即执行定时任务",
-  "agent.list": "查看可用专家",
-  "skill.read": "读取技能",
-  "artifact.read": "读取产物",
-  "time.now": "查看时间",
-  "demo.sleep": "等待任务",
-};
-
 /** Human-readable tool name; unknown/plugin/MCP tools keep a clear prefix. */
-export function toolLabel(name: string): string {
-  if (!name) return "工具";
-  if (TOOL_LABELS[name]) return TOOL_LABELS[name];
+export function toolLabel(name: string, locale: "zh" | "en" = "zh"): string {
+  if (!name) return locale === "en" ? "Tool" : "工具";
+  const labels = locale === "en" ? TOOL_LABELS_EN : TOOL_LABELS;
+  if (labels[name]) return labels[name];
   if (name.startsWith("子智能体")) return name;
   if (name.startsWith("mcp__") || name.startsWith("mcp.")) {
-    return `MCP 工具 · ${name.replace(/^mcp[._]+/, "")}`;
+    return `${locale === "en" ? "MCP tool" : "MCP 工具"} · ${name.replace(/^mcp[._]+/, "")}`;
   }
-  if (name.startsWith("plugin.")) return `插件工具 · ${name.slice(7)}`;
+  if (name.startsWith("plugin.")) {
+    return `${locale === "en" ? "Plugin tool" : "插件工具"} · ${name.slice(7)}`;
+  }
   return name;
 }
 

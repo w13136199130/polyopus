@@ -630,8 +630,8 @@
 | GET | `/admin/model-prices` | 价格表（每个模型仅返回当前版本，支持 `model/currency` 过滤） |
 | PUT | `/admin/model-prices` | 价格 upsert（自动升 version，历史版本保留，记录 `effectiveFrom` 与审计） |
 | POST | `/admin/secrets/{secretId}/rotate` | 密钥轮换（双版本） |
-| GET | `/tool-labels` | 工具显示名（按 locale） |
-| GET | `/skill-labels` | 技能显示名（按 locale） |
+| GET | `/tool-labels` | 工具显示名 `LabelMap{locale,entries[{key,label,icon?}]}`；`locale=zh\|zh-CN`/`en` 归一化，未知 locale 回退 en（需 `agent:read`） |
+| GET | `/skill-labels` | 当前租户可见技能的显示名 `LabelMap`；按 `display[locale].name` → `display.zh.name` → canonical name 回退（需 `agent:read`） |
 | GET | `/healthz` | 健康检查 |
 
 ### 3.8 记忆 / 上下文

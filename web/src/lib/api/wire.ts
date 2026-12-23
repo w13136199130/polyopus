@@ -1689,6 +1689,17 @@ export interface MemoryPauseState {
   updatedAt: string;
 }
 
+export interface LabelEntry {
+  key: string;
+  label: string;
+  icon?: string;
+}
+
+export interface LabelMap {
+  locale: string;
+  entries: LabelEntry[];
+}
+
 export interface ProactiveSettings {
   enabled: boolean;
   scheduleEnabled: boolean;

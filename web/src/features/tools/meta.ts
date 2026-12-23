@@ -28,8 +28,12 @@ export const TOOL_META: Record<string, ToolMeta> = {
   "fs.read": { label: "读取文件", icon: "📄", category: "文件与终端" },
   "fs.write": { label: "写入文件", icon: "✏️", category: "文件与终端" },
   "fs.edit": { label: "编辑文件", icon: "📝", category: "文件与终端" },
+  "fs.delete": { label: "删除文件", icon: "🗑️", category: "文件与终端" },
   "fs.glob": { label: "查找文件", icon: "🔍", category: "文件与终端" },
   "fs.grep": { label: "搜索内容", icon: "🔎", category: "文件与终端" },
+  "shell.exec": { label: "执行命令", icon: "💻", category: "文件与终端" },
+  "git.push": { label: "推送代码", icon: "🚀", category: "文件与终端" },
+  "http.post": { label: "发送请求", icon: "🌐", category: "网页与浏览器" },
   "web.search": { label: "联网搜索", icon: "🌐", category: "网页与浏览器" },
   "web.fetch": { label: "读取网页", icon: "🌐", category: "网页与浏览器" },
   "memory.search": { label: "检索记忆", icon: "🧠", category: "记忆" },
@@ -55,6 +59,44 @@ export const TOOL_META: Record<string, ToolMeta> = {
 export const TOOL_LABELS: Record<string, string> = Object.fromEntries(
   Object.entries(TOOL_META).map(([key, meta]) => [key, meta.label]),
 );
+
+/** N-05: English tree mirrors the Chinese/server key set exactly. */
+export const TOOL_LABELS_EN: Record<string, string> = {
+  "fs.list": "List folder",
+  "fs.read": "Read file",
+  "fs.write": "Write file",
+  "fs.edit": "Edit file",
+  "fs.delete": "Delete file",
+  "fs.glob": "Find files",
+  "fs.grep": "Search content",
+  "shell.exec": "Run command",
+  "git.push": "Push code",
+  "http.post": "Send request",
+  "web.search": "Web search",
+  "web.fetch": "Read webpage",
+  "memory.search": "Search memory",
+  "memory.get": "Read memory",
+  "memory.save": "Save memory",
+  "knowledge.search": "Search knowledge",
+  "cron.list": "List cron jobs",
+  "cron.get": "View cron job",
+  "cron.create": "Create cron job",
+  "cron.update": "Update cron job",
+  "cron.delete": "Delete cron job",
+  "cron.run_now": "Run cron job now",
+  "agent.list": "List experts",
+  "skill.read": "Read skill",
+  "artifact.read": "Read artifact",
+  "time.now": "Current time",
+  "demo.sleep": "Demo sleep",
+  "demo_sleep": "Demo sleep",
+  subagent: "Subagent task",
+  "subagent.delegate": "Subagent task",
+};
+
+export function toolLabelsForLocale(locale: "zh" | "en" = "zh"): Record<string, string> {
+  return locale === "en" ? TOOL_LABELS_EN : TOOL_LABELS;
+}
 
 export function toolMeta(
   toolKey: string,

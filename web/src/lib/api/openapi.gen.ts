@@ -368,6 +368,7 @@ export const OPENAPI_ROUTES = {
   "GET /api/v1/resource-grants/principals": "list_principals_api_v1_resource_grants_principals_get",
   "GET /api/v1/roles": "list_roles_api_v1_roles_get",
   "GET /api/v1/roles/{role_id}": "get_role_api_v1_roles__role_id__get",
+  "GET /api/v1/skill-labels": "get_skill_labels_api_v1_skill_labels_get",
   "GET /api/v1/skill-market": "list_market_api_v1_skill_market_get",
   "GET /api/v1/skill-packs": "list_packs_api_v1_skill_packs_get",
   "GET /api/v1/skill-packs/{pack_id}": "get_pack_api_v1_skill_packs__pack_id__get",
@@ -392,6 +393,7 @@ export const OPENAPI_ROUTES = {
   "GET /api/v1/tickets/counts": "ticket_counts_api_v1_tickets_counts_get",
   "GET /api/v1/tickets/{ticket_id}": "get_ticket_api_v1_tickets__ticket_id__get",
   "GET /api/v1/tickets/{ticket_id}/timeline": "ticket_timeline_api_v1_tickets__ticket_id__timeline_get",
+  "GET /api/v1/tool-labels": "get_tool_labels_api_v1_tool_labels_get",
   "GET /api/v1/tools": "list_tools_api_v1_tools_get",
   "GET /api/v1/triggers": "list_triggers_api_v1_triggers_get",
   "GET /api/v1/turns/{turn_id}/steer": "list_steers_api_v1_turns__turn_id__steer_get",
@@ -2402,6 +2404,20 @@ export interface OpenApiOperations {
     "422": HTTPValidationError;
     };
   };
+  "GET /api/v1/skill-labels": {
+    operationId: "get_skill_labels_api_v1_skill_labels_get";
+    method: "GET";
+    path: "/api/v1/skill-labels";
+    parameters: {
+      path: Record<string, never>;
+      query: { locale?: string | null };
+    };
+    response: Record<string, unknown>;
+    responses: {
+    "200": Record<string, unknown>;
+    "422": HTTPValidationError;
+    };
+  };
   "GET /api/v1/skill-market": {
     operationId: "list_market_api_v1_skill_market_get";
     method: "GET";
@@ -2726,6 +2742,20 @@ export interface OpenApiOperations {
     parameters: {
       path: { ticket_id: string };
       query: { cursor?: string | null; limit?: number };
+    };
+    response: Record<string, unknown>;
+    responses: {
+    "200": Record<string, unknown>;
+    "422": HTTPValidationError;
+    };
+  };
+  "GET /api/v1/tool-labels": {
+    operationId: "get_tool_labels_api_v1_tool_labels_get";
+    method: "GET";
+    path: "/api/v1/tool-labels";
+    parameters: {
+      path: Record<string, never>;
+      query: { locale?: string | null };
     };
     response: Record<string, unknown>;
     responses: {

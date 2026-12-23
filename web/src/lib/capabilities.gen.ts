@@ -499,11 +499,10 @@ export const CAPABILITIES: readonly Capability[] = [
     "id": "api-tool-labels",
     "title": "工具标签本地化",
     "kind": "api",
-    "status": "planned",
-    "implemented": false,
+    "status": "implemented",
+    "implemented": true,
     "milestone": "v1.1",
     "owner": "be",
-    "reason": "localized tool labels not implemented",
     "api": [
       {
         "method": "GET",
@@ -515,11 +514,10 @@ export const CAPABILITIES: readonly Capability[] = [
     "id": "api-skill-labels",
     "title": "技能标签本地化",
     "kind": "api",
-    "status": "planned",
-    "implemented": false,
+    "status": "implemented",
+    "implemented": true,
     "milestone": "v1.1",
     "owner": "be",
-    "reason": "localized skill labels not implemented",
     "api": [
       {
         "method": "GET",

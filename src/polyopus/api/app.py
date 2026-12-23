@@ -37,6 +37,7 @@ from polyopus.api.routers import (
     groups_api,
     invites_api,
     knowledge_api,
+    labels_api,
     me_api,
     memory_api,
     metrics_api,
@@ -232,6 +233,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(teams_api.router, prefix="/api/v1")
     app.include_router(delegations_api.router, prefix="/api/v1")
     app.include_router(tools_api.router, prefix="/api/v1")
+    app.include_router(labels_api.router, prefix="/api/v1")
     app.include_router(knowledge_api.router, prefix="/api/v1")
     app.include_router(connectors_api.router, prefix="/api/v1")
     app.include_router(channels_api.router, prefix="/api/v1")

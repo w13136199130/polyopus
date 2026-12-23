@@ -20660,6 +20660,57 @@
         ]
       }
     },
+    "/api/v1/skill-labels": {
+      "get": {
+        "operationId": "get_skill_labels_api_v1_skill_labels_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "locale",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Locale"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Skill Labels Api V1 Skill Labels Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Skill Labels",
+        "tags": [
+          "i18n"
+        ]
+      }
+    },
     "/api/v1/skill-market": {
       "get": {
         "operationId": "list_market_api_v1_skill_market_get",
@@ -23828,6 +23879,57 @@
         "summary": "Ticket Timeline",
         "tags": [
           "tickets"
+        ]
+      }
+    },
+    "/api/v1/tool-labels": {
+      "get": {
+        "operationId": "get_tool_labels_api_v1_tool_labels_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "locale",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Locale"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Tool Labels Api V1 Tool Labels Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Tool Labels",
+        "tags": [
+          "i18n"
         ]
       }
     },

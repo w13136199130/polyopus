@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   TOOL_LABELS,
+  TOOL_LABELS_EN,
   categoryRank,
   toolDisplay,
   toolMeta,
@@ -10,6 +11,10 @@ import {
 describe("shared tool metadata", () => {
   it("serves labels, categories and fallbacks from one source", () => {
     expect(TOOL_LABELS["fs.read"]).toBe("读取文件");
+    expect(TOOL_LABELS_EN["fs.read"]).toBe("Read file");
+    expect(Object.keys(TOOL_LABELS_EN).sort()).toEqual(
+      Object.keys(TOOL_LABELS).sort(),
+    );
     expect(toolMeta("fs.read", "builtin")).toMatchObject({
       label: "读取文件",
       category: "文件与终端",

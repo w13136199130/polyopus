@@ -1,5 +1,5 @@
 {
-  "count": 355,
+  "count": 357,
   "ops": [
     {
       "method": "DELETE",
@@ -523,6 +523,10 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/skill-labels"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/skill-market"
     },
     {
@@ -616,6 +620,10 @@
     {
       "method": "GET",
       "path": "/api/v1/tickets/{ticket_id}/timeline"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/tool-labels"
     },
     {
       "method": "GET",

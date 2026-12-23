@@ -39,6 +39,7 @@ import type {
   MemoryExport,
   MemoryPauseState,
   MemorySearchResult,
+  LabelMap,
   MemoryExtractionJob,
   MemoryExtractionJobListResponse,
   MemorySettings,
@@ -879,6 +880,17 @@ export const invites = {
   }) => apiFetch<unknown>("/invites/accept", {
     method: "POST", body: JSON.stringify(body),
   })),
+};
+
+export const labels = {
+  toolLabels: op("GET", "/tool-labels", (locale: string = "") => {
+    const query = locale ? `?locale=${encodeURIComponent(locale)}` : "";
+    return apiFetch<LabelMap>(`/tool-labels${query}`);
+  }),
+  skillLabels: op("GET", "/skill-labels", (locale: string = "") => {
+    const query = locale ? `?locale=${encodeURIComponent(locale)}` : "";
+    return apiFetch<LabelMap>(`/skill-labels${query}`);
+  }),
 };
 
 export const tools = {
@@ -2361,7 +2373,7 @@ export const storageApi = {
 export const ENDPOINT_GROUPS = [
   auth, threads, attentions, attachments, sources, channels, cronJobs, tickets, usage,
   users, roles, groups, sourceActors, resourceGrants, invites, notifications, agents, teams,
-  tools, knowledge, modelServices,
+  tools, labels, knowledge, modelServices,
   connectors, plugins, settings, adminOps, models, workspace, memories, proactive,
   skills,
   skillMarket, expertMarket, subagentCatalog,
