@@ -193,7 +193,10 @@ def test_parent_delegates_to_subagent(tmp_path: Path) -> None:
             "SELECT type FROM events WHERE turn_id = ?", (turn_id,)
         ).fetchall()
     }
-    assert {"subagent.started", "subagent.completed"} <= types
+    assert {
+        "subagent.started", "subagent.completed", "subagent.round",
+        "subagent.tool",
+    } <= types
     assert "tool.started" in types and "tool.completed" in types
 
     names = [

@@ -1,7 +1,7 @@
 {
   "version": 1,
   "generated_from": "contracts/spec/events.py",
-  "count": 61,
+  "count": 68,
   "events": [
     {
       "type": "turn.queued",
@@ -490,6 +490,62 @@
       "producer": "any",
       "retention": "1y",
       "schema": "schemas/events/sys/usage.recorded.schema.json"
+    },
+    {
+      "type": "team.plan",
+      "group": "ticket",
+      "stream": "ticket",
+      "producer": "orchestration",
+      "retention": "1y",
+      "schema": "schemas/events/ticket/team.plan.schema.json"
+    },
+    {
+      "type": "delegation.delta",
+      "group": "ticket",
+      "stream": "ticket",
+      "producer": "orchestration",
+      "retention": "90d",
+      "schema": "schemas/events/ticket/delegation.delta.schema.json"
+    },
+    {
+      "type": "delegation.tool",
+      "group": "ticket",
+      "stream": "ticket",
+      "producer": "orchestration",
+      "retention": "90d",
+      "schema": "schemas/events/ticket/delegation.tool.schema.json"
+    },
+    {
+      "type": "delegation.progress",
+      "group": "ticket",
+      "stream": "ticket",
+      "producer": "orchestration",
+      "retention": "90d",
+      "schema": "schemas/events/ticket/delegation.progress.schema.json"
+    },
+    {
+      "type": "delegation.summary",
+      "group": "ticket",
+      "stream": "ticket",
+      "producer": "orchestration",
+      "retention": "1y",
+      "schema": "schemas/events/ticket/delegation.summary.schema.json"
+    },
+    {
+      "type": "subagent.round",
+      "group": "conv",
+      "stream": "conv",
+      "producer": "worker",
+      "retention": "30d",
+      "schema": "schemas/events/conv/subagent.round.schema.json"
+    },
+    {
+      "type": "subagent.tool",
+      "group": "conv",
+      "stream": "conv",
+      "producer": "worker",
+      "retention": "30d",
+      "schema": "schemas/events/conv/subagent.tool.schema.json"
     }
   ]
 }

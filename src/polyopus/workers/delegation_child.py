@@ -423,6 +423,23 @@ async def _execute_child_tool_async(
         )
         store.append(
             state.thread_id,
+            "subagent.tool",
+            {
+                "tool_call_id": state.parent_call_id,
+                "agent_id": state.agent_id,
+                "agent_name": state.agent_name,
+                "child_call_id": call_id,
+                "name": internal,
+                "phase": "failed",
+                "risk": risk,
+                "code": "tool.timeout",
+                "message": message[:500],
+            },
+            tenant_id=state.tenant_id,
+            turn_id=state.parent_turn_id, run_id=state.parent_run_id,
+        )
+        store.append(
+            state.thread_id,
             "tool.failed",
             {
                 "tool_call_id": call_id,
@@ -468,6 +485,34 @@ def _execute_child_tool(
         tenant_id=state.tenant_id,
         turn_id=state.parent_turn_id, run_id=state.parent_run_id,
     )
+    def _subagent_tool_event(
+        phase: str, *, code: str | None = None, message: str = "",
+    ) -> None:
+        try:
+            payload: dict[str, object] = {
+                "tool_call_id": state.parent_call_id,
+                "agent_id": state.agent_id,
+                "agent_name": state.agent_name,
+                "child_call_id": call_id,
+                "name": internal,
+                "phase": phase,
+                "risk": risk,
+            }
+            if code:
+                payload["code"] = code
+            if message:
+                payload["message"] = message[:500]
+            if phase == "started":
+                payload["args_preview"] = arguments_json[:300]
+            store.append(
+                state.thread_id, "subagent.tool", payload,
+                tenant_id=state.tenant_id,
+                turn_id=state.parent_turn_id, run_id=state.parent_run_id,
+            )
+        except Exception:  # noqa: BLE001
+            pass
+
+    _subagent_tool_event("started")
     try:
         if workspace is None and internal not in NON_WORKSPACE_TOOLS:
             raise ToolError("TOOL_WORKSPACE", "工作区未配置，无法执行内置工具")
@@ -560,6 +605,7 @@ def _execute_child_tool(
             )
         if internal not in state.tools_used:
             state.tools_used.append(internal)
+        _subagent_tool_event("completed")
         return output_json
     except (ToolError, AppError, OSError, RuntimeError) as exc:
         code = exc.code if isinstance(exc, (ToolError, AppError)) else "TOOL_FAILED"
@@ -569,6 +615,7 @@ def _execute_child_tool(
         )
         if cancel_event is not None and cancel_event.is_set():
             return output_json
+        _subagent_tool_event("failed", code=code, message=message)
         store.append(
             state.thread_id,
             "tool.failed",

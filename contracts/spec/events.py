@@ -122,7 +122,7 @@ COMMON: dict[str, tuple[Field, ...]] = {
 
 
 # --------------------------------------------------------------------------
-# Events — 48 types
+# Events — 68 types
 # --------------------------------------------------------------------------
 
 CONV = "conv"
@@ -358,12 +358,73 @@ EVENTS: tuple[Event, ...] = (
                 f("output_tokens", "int"), f("cached_tokens", "int"),
                 f("cost_micros", "int"), f("currency", "enum:CNY|USD"),
                 f("price_version", "str"))),
+    ev("team.plan", stream=TICKET, group="ticket", producer="orchestration", retention="1y",
+       payload=(f("run_id", "ref:rn"),
+                f("planner", "enum:none|caller|lead|fallback"),
+                f("tasks", "json"), f("fallback_reason", "str", required=False),
+                f("recovered", "bool", required=False))),
+    ev("delegation.delta", stream=TICKET, group="ticket", producer="orchestration", retention="90d",
+       payload=(f("delegation_id", "ref:dg"), f("parent_run_id", "ref:rn"),
+                f("room_thread_id", "ref:th", required=False),
+                f("child_thread_id", "ref:th", required=False),
+                f("member_agent_id", "str", required=False),
+                f("speaker", "str"), f("text", "str"),
+                f("index", "int", required=False),
+                f("coalesced", "bool", required=False))),
+    ev("delegation.tool", stream=TICKET, group="ticket", producer="orchestration", retention="90d",
+       payload=(f("delegation_id", "ref:dg"), f("parent_run_id", "ref:rn"),
+                f("room_thread_id", "ref:th", required=False),
+                f("child_thread_id", "ref:th", required=False),
+                f("member_agent_id", "str", required=False),
+                f("speaker", "str"), f("tool_call_id", "ref:tc"),
+                f("name", "str"), f("phase", "enum:started|completed|failed|denied"),
+                f("risk", "enum:low|medium|high|critical", required=False),
+                f("code", "str", required=False),
+                f("message", "str", required=False),
+                f("args_preview", "str", required=False))),
+    ev("delegation.progress", stream=TICKET, group="ticket", producer="orchestration", retention="90d",
+       payload=(f("delegation_id", "ref:dg"), f("parent_run_id", "ref:rn"),
+                f("room_thread_id", "ref:th", required=False),
+                f("child_thread_id", "ref:th", required=False),
+                f("member_agent_id", "str", required=False),
+                f("speaker", "str"), f("task_id", "str", required=False),
+                f("state", "enum:pending|running|ended|dead"),
+                f("phase", "str", required=False),
+                f("round", "int", required=False),
+                f("summary", "str", required=False),
+                f("result", "json", required=False))),
+    ev("delegation.summary", stream=TICKET, group="ticket", producer="orchestration", retention="1y",
+       payload=(f("delegation_id", "ref:dg"), f("parent_run_id", "ref:rn"),
+                f("room_thread_id", "ref:th", required=False),
+                f("child_thread_id", "ref:th", required=False),
+                f("member_agent_id", "str", required=False),
+                f("speaker", "str"), f("task_id", "str", required=False),
+                f("summary", "str"),
+                f("status", "enum:completed|failed|cancelled|degraded"),
+                f("artifacts", "json", required=False),
+                f("result", "json", required=False))),
+    ev("subagent.round", stream=CONV, group="conv", producer="worker", retention="30d",
+       payload=(f("tool_call_id", "ref:tc"), f("agent_id", "str", required=False),
+                f("agent_name", "str", required=False), f("round", "int"),
+                f("phase", "enum:started|completed|failed|cancelled"),
+                f("model", "str", required=False),
+                f("tool_calls", "int", required=False),
+                f("duration_ms", "int", required=False))),
+    ev("subagent.tool", stream=CONV, group="conv", producer="worker", retention="30d",
+       payload=(f("tool_call_id", "ref:tc"), f("agent_id", "str", required=False),
+                f("agent_name", "str", required=False),
+                f("child_call_id", "str", required=False), f("name", "str"),
+                f("phase", "enum:started|completed|failed"),
+                f("risk", "enum:low|medium|high|critical", required=False),
+                f("code", "str", required=False),
+                f("message", "str", required=False),
+                f("args_preview", "str", required=False))),
 )
 
 
 def validate_spec() -> None:
     """Cheap invariants that must hold for the generator to be meaningful."""
-    assert len(EVENTS) == 61, f"expected 61 events, got {len(EVENTS)}"
+    assert len(EVENTS) == 68, f"expected 68 events, got {len(EVENTS)}"
     seen: set[str] = set()
     for e in EVENTS:
         assert e.type not in seen, f"duplicate event type: {e.type}"

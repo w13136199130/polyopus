@@ -5,7 +5,7 @@ Checks:
   2. every event schema is valid JSON with an index entry
   3. examples validate against their JSON Schema (mini validator, stdlib only)
   4. OpenAPI: unique operationIds, path params declared, refs resolve
-  5. Pydantic output compiles; TS output has 61 event types
+  5. Pydantic output compiles; TS output has 68 event types
 
 Usage:
     python -m contracts.check
@@ -149,7 +149,7 @@ def check_index() -> list[str]:
     errors: list[str] = []
     index = load(SCHEMAS / "events" / "index.json")
     events = index["events"]
-    if len(events) != 61:
+    if len(events) != 68:
         errors.append(f"index has {len(events)} events, expected 61")
     if len({e['type'] for e in events}) != len(events):
         errors.append("index has duplicate event types")
@@ -421,13 +421,13 @@ def check_generated() -> list[str]:
 
     ts = (ROOT / "generated/ts/src/events.gen.ts").read_text(encoding="utf-8")
     event_types = re.findall(r'^  type: "([a-z]+(?:\.[a-z_]+)?)";$', ts, re.M)
-    if len(event_types) != 61:
-        errors.append(f"events.gen.ts: expected 61 event interfaces, found {len(event_types)}")
+    if len(event_types) != 68:
+        errors.append(f"events.gen.ts: expected 68 event interfaces, found {len(event_types)}")
     names = re.findall(r"export interface (\w+)", ts)
     if len(names) != len(set(names)):
         errors.append("events.gen.ts: duplicate interface names")
     members = re.findall(r"^\s*\| (\w+)", ts.split("export type PolyEvent =", 1)[1].split(";", 1)[0], re.M)
-    if len(members) != 61:
+    if len(members) != 68:
         errors.append(f"events.gen.ts: PolyEvent union has {len(members)} members")
     return errors
 

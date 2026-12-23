@@ -315,6 +315,18 @@ def prepare_call(
         tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
     )
     now_tool = _now()
+    try:
+        from polyopus.domains.orchestration.bridge import relay_delegation_tool
+
+        relay_delegation_tool(
+            conn, store, tenant_id=tenant_id, thread_id=thread_id,
+            tool_call_id=call_id, name=display_name, phase="started",
+            risk=risk, args_preview=_redact_args_preview(
+                conn, tenant_id, arguments_json,
+            ),
+        )
+    except Exception:  # noqa: BLE001
+        pass
     timeout = float(
         timeout_seconds
         if timeout_seconds is not None
@@ -540,6 +552,16 @@ def _record_success(
     conn.commit()
     from polyopus.platform.observability import metrics
 
+    try:
+        from polyopus.domains.orchestration.bridge import relay_delegation_tool
+
+        relay_delegation_tool(
+            conn, store, tenant_id=tenant_id, thread_id=thread_id,
+            tool_call_id=call_id, name=display_name, phase="completed",
+            risk=str(prepared["risk"]),
+        )
+    except Exception:  # noqa: BLE001
+        pass
     metrics.tool_call(display_name, "ok")
     return output_json, True
 
@@ -604,6 +626,16 @@ def _record_failure(
     conn.commit()
     from polyopus.platform.observability import metrics
 
+    try:
+        from polyopus.domains.orchestration.bridge import relay_delegation_tool
+
+        relay_delegation_tool(
+            conn, store, tenant_id=tenant_id, thread_id=thread_id,
+            tool_call_id=call_id, name=display_name, phase="failed",
+            risk=str(prepared["risk"]), code=code, message=safe_message,
+        )
+    except Exception:  # noqa: BLE001
+        pass
     metrics.tool_call(display_name, "failed")
     return output_json, False
 

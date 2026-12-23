@@ -2119,13 +2119,19 @@ export const teams = {
   }),
   create: op("POST", "/teams", (body: {
     name: string; description?: string; leadId?: string; memberIds?: string[];
+    mode?: "parallel_fanout" | "supervisor";
+    routing?: Record<string, unknown>;
   }) => apiFetch<TeamRow>("/teams", {
     method: "POST", body: JSON.stringify(body),
   })),
   get: op("GET", "/teams/{team_id}", (teamId: string) =>
     apiFetch<TeamRow>(`/teams/${encodeURIComponent(teamId)}`)),
   update: op("PATCH", "/teams/{team_id}", (
-    teamId: string, body: { name?: string; description?: string },
+    teamId: string, body: {
+      name?: string; description?: string;
+      mode?: "parallel_fanout" | "supervisor";
+      routing?: Record<string, unknown>;
+    },
   ) => apiFetch<TeamRow>(`/teams/${encodeURIComponent(teamId)}`, {
     method: "PATCH", body: JSON.stringify(body),
   })),
@@ -2145,7 +2151,12 @@ export const teams = {
     { method: "DELETE" },
   )),
   run: op("POST", "/teams/{team_id}/runs", (
-    teamId: string, body: { task: string; memberIds?: string[] },
+    teamId: string, body: {
+      task: string; memberIds?: string[];
+      mode?: "parallel_fanout" | "supervisor";
+      plan?: Array<Record<string, unknown>>;
+      budget?: Record<string, unknown>;
+    },
   ) => apiFetch<TeamRunResult>(
     `/teams/${encodeURIComponent(teamId)}/runs`,
     { method: "POST", body: JSON.stringify(body) },

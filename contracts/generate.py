@@ -5,7 +5,7 @@ Usage:
     python -m contracts.generate --check   # verify committed artifacts are in sync
 
 Authoring sources:
-    contracts/spec/events.py   (61 events, shared objects)
+    contracts/spec/events.py   (68 events, shared objects)
     contracts/spec/api.py      (/tickets, /attentions)
 """
 

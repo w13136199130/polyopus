@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
 import { Button, Dialog, Drawer, Empty, ErrorState, Loading, useToastFeedback } from "@/components/ui";
 import { useCan } from "@/lib/auth/permissions";
-import type { AgentRow, TeamRow } from "@/lib/api/wire";
+import type { AgentRow, TeamMode, TeamRow } from "@/lib/api/wire";
 import { useCreateTeam, useRunTeam, useStopTeam, useTeams } from "@/features/teams/api";
 import styles from "./TeamPanel.module.css";
 
@@ -11,6 +11,35 @@ function dateOf(ts: number): string {
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
+
+const MODE_LABEL: Record<string, string> = {
+  parallel_fanout: "并行派发",
+  supervisor: "监督者",
+};
+
+const PLANNER_LABEL: Record<string, string> = {
+  none: "无规划",
+  caller: "调用方计划",
+  lead: "负责人模型",
+  fallback: "降级兜底",
+};
+
+const RUN_STATE_LABEL: Record<string, string> = {
+  planning: "规划中",
+  planned: "已规划",
+  running: "运行中",
+  completed: "已完成",
+  degraded: "部分完成",
+  failed: "失败",
+  cancelled: "已取消",
+};
+
+const TASK_STATE_LABEL: Record<string, string> = {
+  pending: "待运行",
+  running: "运行中",
+  ended: "完成",
+  dead: "失败",
+};
 
 function TeamCard({
   team,
@@ -48,6 +77,7 @@ function TeamCard({
           ))}
         </div>
       )}
+      <LatestRunSummary team={team} />
       <div className={styles.actions}>
         <Button
           size="sm"
@@ -56,13 +86,88 @@ function TeamCard({
           title={team.memberCount === 0 ? "先给团队添加成员" : undefined}
           onClick={onRun}
         >
-          并行派发
+          运行
         </Button>
         <Button size="sm" variant="ghost" disabled={!canWrite} onClick={onStop}>
           停止
         </Button>
       </div>
     </article>
+  );
+}
+
+function LatestRunSummary({ team }: { team: TeamRow }) {
+  const run = team.latestRun;
+  if (!run) return null;
+  const tasks = run.plan?.tasks ?? [];
+  const delegations = new Map(
+    (team.latestDelegations ?? []).map((item) => [item.taskId, item]),
+  );
+  return (
+    <section className={styles.latestRun} data-testid="team-latest-run">
+      <div className={styles.runMeta} data-testid="team-latest-run-meta">
+        <span>状态：{RUN_STATE_LABEL[run.state] ?? run.state}</span>
+        <span>模式：{MODE_LABEL[run.mode] ?? run.mode}</span>
+        <span>规划：{PLANNER_LABEL[run.planner] ?? run.planner}</span>
+        {run.fallbackReason ? (
+          <span data-testid="team-fallback-reason">降级：{run.fallbackReason}</span>
+        ) : null}
+      </div>
+      {tasks.length === 0 ? (
+        <p className={styles.runTask}>{run.task}</p>
+      ) : (
+        <ol className={styles.taskList}>
+          {tasks.map((task) => {
+            const delegation = delegations.get(task.id);
+            const result = delegation?.result ?? null;
+            const summary = typeof result?.summary === "string"
+              ? result.summary
+              : (delegation?.summary ?? "");
+            const artifacts = Array.isArray(result?.artifacts)
+              ? (result.artifacts as Array<Record<string, unknown>>)
+              : [];
+            return (
+              <li
+                key={task.id}
+                className={styles.taskItem}
+                data-testid="team-task"
+                data-task-id={task.id}
+              >
+                <div className={styles.taskHead}>
+                  <strong>{task.id}</strong>
+                  <span>{delegation?.speaker ?? task.memberAgentId}</span>
+                  <span data-testid="team-task-state">
+                    {TASK_STATE_LABEL[delegation?.state ?? "pending"]
+                      ?? delegation?.state ?? "待运行"}
+                  </span>
+                  <span>优先级 {task.priority ?? 0}</span>
+                  {task.dependsOn?.length ? (
+                    <span data-testid="team-task-deps">
+                      依赖 {task.dependsOn.join("、")}
+                    </span>
+                  ) : null}
+                </div>
+                <p className={styles.runTask}>{task.task}</p>
+                {summary ? (
+                  <p className={styles.taskSummary} data-testid="team-task-summary">
+                    {summary.slice(0, 300)}
+                  </p>
+                ) : null}
+                {artifacts.length ? (
+                  <div className={styles.taskArtifacts} data-testid="team-task-artifacts">
+                    产物：{artifacts.map((item) => (
+                      <code key={String(item.artifactId ?? item.ref)}>
+                        {String(item.artifactId ?? item.ref ?? "")}
+                      </code>
+                    ))}
+                  </div>
+                ) : null}
+              </li>
+            );
+          })}
+        </ol>
+      )}
+    </section>
   );
 }
 
@@ -104,8 +209,8 @@ export function TeamPanel({ agents }: { agents: readonly AgentRow[] }) {
       </div>
 
       <p className={styles.executionNote} data-testid="team-execution-note">
-        当前为并行派发：任务原样发送给所选成员，结束后确定性汇总结果；
-        尚未接入规划型协调者或成员间协商。
+        支持并行派发与监督者模式：默认同一任务发送给成员；监督者模式由负责人模型规划任务 DAG
+        （依赖/优先级/预算），规划失败自动降级为并行兜底；成员之间不进行协商。
       </p>
 
       {query.isLoading ? (
@@ -153,11 +258,16 @@ export function TeamPanel({ agents }: { agents: readonly AgentRow[] }) {
         onClose={() => setRunTarget(null)}
         canWrite={canWrite}
         pending={runTeam.isPending}
-        onRun={async (task, memberIds) => {
+        onRun={async (task, memberIds, mode, budget) => {
           if (!runTarget) return;
-          const result = await runTeam.mutateAsync({ teamId: runTarget.teamId, task, memberIds });
+          const result = await runTeam.mutateAsync({
+            teamId: runTarget.teamId, task, memberIds, mode, budget,
+          });
           setRunTarget(null);
-          setNotice(`已并行派发 ${result.delegations.length} 名成员（无规划型协调者）`);
+          const label = result.mode === "supervisor"
+            ? `监督者${result.planner === "fallback" ? "（已降级）" : ""}`
+            : "并行派发";
+          setNotice(`已以${label}派发 ${result.delegations.length} 名成员`);
           navigate(`/chat/${encodeURIComponent(result.roomThreadId)}`);
         }}
         onError={setError}
@@ -323,16 +433,25 @@ function RunTeamDrawer({
   onClose: () => void;
   canWrite: boolean;
   pending: boolean;
-  onRun: (task: string, memberIds: string[]) => Promise<void>;
+  onRun: (
+    task: string, memberIds: string[], mode: TeamMode,
+    budget?: Record<string, unknown>,
+  ) => Promise<void>;
   onError: (message: string) => void;
 }) {
   const [task, setTask] = useState("");
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [mode, setMode] = useState<TeamMode>("parallel_fanout");
+  const [maxTasks, setMaxTasks] = useState("8");
+  const [maxTotalSeconds, setMaxTotalSeconds] = useState("3600");
 
   useEffect(() => {
     setTask("");
     setSelected(new Set());
-  }, [team?.teamId]);
+    setMode(team?.mode ?? "parallel_fanout");
+    setMaxTasks("8");
+    setMaxTotalSeconds("3600");
+  }, [team?.teamId, team?.mode]);
 
   const workers = (team?.members ?? []).filter((member) => member.role === "member");
 
@@ -340,7 +459,7 @@ function RunTeamDrawer({
     <Drawer
       open={team !== null}
       onOpenChange={(open) => { if (!open) onClose(); }}
-      title="并行派发"
+      title="运行团队"
       description={team?.name}
       footer={
         <>
@@ -365,15 +484,56 @@ function RunTeamDrawer({
           void onRun(
             task.trim(),
             selected.size ? [...selected] : workers.map((member) => member.agentId),
+            mode,
+            {
+              maxTasks: Math.max(1, Number(maxTasks) || 8),
+              maxTotalSeconds: Math.max(1, Number(maxTotalSeconds) || 3600),
+            },
           ).catch((err: unknown) => {
-            onError(err instanceof Error ? err.message : "并行派发失败");
+            onError(err instanceof Error ? err.message : "团队派发失败");
           });
         }}
       >
-        <p className={styles.runNote} data-testid="team-parallel-note">
-          当前为并行派发：同一任务会原样发送给所选成员，结束后汇总各自结果；
-          没有协调者自动拆解或协商。
+        <p className={styles.runNote} data-testid="team-run-note">
+          {mode === "supervisor"
+            ? "监督者模式：负责人模型先规划任务 DAG（依赖、优先级与预算），规划失败自动降级为并行兜底；成员之间不协商。"
+            : "并行派发：同一任务会原样发送给所选成员，结束后汇总各自结果；没有协调者自动拆解或协商。"}
         </p>
+        <label className={styles.field}>
+          <span>执行模式</span>
+          <select
+            data-testid="team-run-mode"
+            value={mode}
+            onChange={(event) => setMode(event.target.value as TeamMode)}
+          >
+            <option value="parallel_fanout">并行派发</option>
+            <option value="supervisor">监督者模式</option>
+          </select>
+        </label>
+        <div className={styles.budgetRow}>
+          <label className={styles.field}>
+            <span>最大任务数（预算）</span>
+            <input
+              data-testid="team-budget-max-tasks"
+              type="number"
+              min={1}
+              max={32}
+              value={maxTasks}
+              onChange={(event) => setMaxTasks(event.target.value)}
+            />
+          </label>
+          <label className={styles.field}>
+            <span>最长运行秒数（预算）</span>
+            <input
+              data-testid="team-budget-max-seconds"
+              type="number"
+              min={1}
+              max={86400}
+              value={maxTotalSeconds}
+              onChange={(event) => setMaxTotalSeconds(event.target.value)}
+            />
+          </label>
+        </div>
         <label className={styles.field}>
           <span>任务内容 *</span>
           <textarea

@@ -525,6 +525,30 @@ async def _drive_child(
             )
             raise ToolError("SUBAGENT_TIMEOUT", message)
         state.rounds += 1
+        round_started = time.monotonic()
+
+        def _round_event(phase: str, **extra: object) -> None:
+            try:
+                store.append(
+                    state.thread_id,
+                    "subagent.round",
+                    {
+                        "tool_call_id": state.parent_call_id,
+                        "agent_id": state.agent_id,
+                        "agent_name": state.agent_name,
+                        "round": state.rounds,
+                        "phase": phase,
+                        "model": state.child_model,
+                        **extra,
+                    },
+                    tenant_id=state.tenant_id,
+                    turn_id=state.parent_turn_id,
+                    run_id=state.parent_run_id,
+                )
+            except Exception:  # noqa: BLE001
+                pass
+
+        _round_event("started")
         request = gateway_types.ModelRequest(
             model=state.child_model,
             messages=_with_system_briefing(
@@ -541,21 +565,28 @@ async def _drive_child(
                 max_tokens=max_tokens, deadline=deadline,
             )
         except _Cancelled:
+            _round_event("cancelled")
             _settle_child_failure(
                 conn, store, state, status="cancelled",
                 code="cancelled", message="父任务已取消",
             )
             raise
         except ToolError as exc:
+            _round_event("failed", duration_ms=int((time.monotonic() - round_started) * 1000))
             _settle_child_failure(
                 conn, store, state, code=exc.code, message=str(exc),
             )
             raise
         except Exception as exc:  # noqa: BLE001 - child failures stay contained
+            _round_event("failed", duration_ms=int((time.monotonic() - round_started) * 1000))
             _settle_child_failure(
                 conn, store, state, code="SUBAGENT_FAILED", message=str(exc),
             )
             raise ToolError("SUBAGENT_FAILED", str(exc)) from exc
+        _round_event(
+            "completed", tool_calls=len(calls),
+            duration_ms=int((time.monotonic() - round_started) * 1000),
+        )
         if state.first_token_ms is None and first is not None:
             state.first_token_ms = first
         if not calls:

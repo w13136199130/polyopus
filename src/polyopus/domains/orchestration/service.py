@@ -152,6 +152,19 @@ def _view(
     latest = supervisor.latest_run(
         conn, tenant_id=str(row["tenant_id"]), team_id=team_id,
     )
+    latest_delegations: list[dict[str, Any]] = []
+    if latest and latest.get("runId"):
+        try:
+            dep_rows = conn.execute(
+                "SELECT * FROM delegations WHERE tenant_id = ?"
+                " AND parent_run_id = ? ORDER BY priority DESC, id ASC",
+                (str(row["tenant_id"]), str(latest["runId"])),
+            ).fetchall()
+            latest_delegations = [
+                _delegation_view(conn, dep_row) for dep_row in dep_rows
+            ]
+        except sqlite3.Error:
+            latest_delegations = []
     return {
         "id": team_id,
         "teamId": team_id,
@@ -168,6 +181,7 @@ def _view(
             planner="none" if mode == TEAM_RUN_MODE else "lead", mode=mode,
         ),
         "latestRun": latest,
+        "latestDelegations": latest_delegations,
     }
 
 
@@ -854,6 +868,46 @@ def _finish_delegation(
     speaker = str(payload.get("speaker") or row["member_agent_id"])
     room = str(payload.get("room_thread_id") or "")
     if room:
+        raw_result = payload.get("result")
+        result: dict[str, Any] = (
+            raw_result if isinstance(raw_result, dict) else {}
+        )
+        base = {
+            "delegation_id": str(row["delegation_id"]),
+            "parent_run_id": str(row["parent_run_id"]),
+            "room_thread_id": room,
+            "child_thread_id": child_thread,
+            "member_agent_id": str(row["member_agent_id"]),
+            "speaker": speaker,
+            "task_id": str(row["task_id"] or payload.get("task_id") or ""),
+        }
+        final_status = str(result.get("status") or (
+            "completed" if state == "ended" else "failed"
+        ))
+        store.append(
+            room,
+            "delegation.summary",
+            {
+                **base,
+                "summary": summary or str(result.get("summary") or ""),
+                "status": final_status,
+                "artifacts": result.get("artifacts") or [],
+                "result": result,
+            },
+            tenant_id=str(row["tenant_id"]),
+        )
+        store.append(
+            room,
+            "delegation.progress",
+            {
+                **base,
+                "state": "ended" if state == "ended" else "dead",
+                "phase": "finished",
+                "summary": summary or str(result.get("summary") or ""),
+                "result": result,
+            },
+            tenant_id=str(row["tenant_id"]),
+        )
         store.append(
             room,
             "delegation.ended",

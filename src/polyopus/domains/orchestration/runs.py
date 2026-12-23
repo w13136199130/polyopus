@@ -250,6 +250,16 @@ def start_team_run(
             },
             tenant_id=tenant_id,
         )
+    if requested_mode != supervisor.MODE_SUPERVISOR:
+        store.append(
+            room.thread_id, "team.plan",
+            {
+                "run_id": parent_run_id, "planner": plan_data["planner"],
+                "tasks": plan_data["tasks"],
+                "fallback_reason": plan_data["fallbackReason"],
+            },
+            tenant_id=tenant_id,
+        )
     audit.record(
         conn, tenant_id=tenant_id, action="team.run", result="ok",
         actor_id=by, resource_type="team", resource_id=str(team["team_id"]),
@@ -501,6 +511,15 @@ def start_claimed(
         )
         return
     if room:
+        base = {
+            "delegation_id": str(row["delegation_id"]),
+            "parent_run_id": str(row["parent_run_id"]),
+            "room_thread_id": room,
+            "child_thread_id": child,
+            "member_agent_id": str(row["member_agent_id"]),
+            "speaker": speaker,
+            "task_id": str(row["task_id"] or payload.get("task_id") or ""),
+        }
         store.append(
             room,
             "delegation.started",
@@ -513,6 +532,11 @@ def start_claimed(
                 "dedupe_key": str(row["dedupe_key"]),
                 "speaker": speaker,
             },
+            tenant_id=tenant_id,
+        )
+        store.append(
+            room, "delegation.progress",
+            {**base, "state": "running", "phase": "started"},
             tenant_id=tenant_id,
         )
 

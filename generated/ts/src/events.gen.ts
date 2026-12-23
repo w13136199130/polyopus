@@ -827,6 +827,130 @@ export interface UsageRecordedEvent extends Omit<EventEnvelope, "type" | "payloa
   payload: UsageRecordedPayload;
 }
 
+export interface TeamPlanPayload {
+  run_id: string;
+  planner: "none" | "caller" | "lead" | "fallback";
+  tasks: Record<string, unknown>;
+  fallback_reason?: string;
+  recovered?: boolean;
+}
+
+export interface TeamPlanEvent extends Omit<EventEnvelope, "type" | "payload"> {
+  type: "team.plan";
+  payload: TeamPlanPayload;
+}
+
+export interface DelegationDeltaPayload {
+  delegation_id: string;
+  parent_run_id: string;
+  room_thread_id?: string;
+  child_thread_id?: string;
+  member_agent_id?: string;
+  speaker: string;
+  text: string;
+  index?: number;
+  coalesced?: boolean;
+}
+
+export interface DelegationDeltaEvent extends Omit<EventEnvelope, "type" | "payload"> {
+  type: "delegation.delta";
+  payload: DelegationDeltaPayload;
+}
+
+export interface DelegationToolPayload {
+  delegation_id: string;
+  parent_run_id: string;
+  room_thread_id?: string;
+  child_thread_id?: string;
+  member_agent_id?: string;
+  speaker: string;
+  tool_call_id: string;
+  name: string;
+  phase: "started" | "completed" | "failed" | "denied";
+  risk?: "low" | "medium" | "high" | "critical";
+  code?: string;
+  message?: string;
+  args_preview?: string;
+}
+
+export interface DelegationToolEvent extends Omit<EventEnvelope, "type" | "payload"> {
+  type: "delegation.tool";
+  payload: DelegationToolPayload;
+}
+
+export interface DelegationProgressPayload {
+  delegation_id: string;
+  parent_run_id: string;
+  room_thread_id?: string;
+  child_thread_id?: string;
+  member_agent_id?: string;
+  speaker: string;
+  task_id?: string;
+  state: "pending" | "running" | "ended" | "dead";
+  phase?: string;
+  round?: number;
+  summary?: string;
+  result?: Record<string, unknown>;
+}
+
+export interface DelegationProgressEvent extends Omit<EventEnvelope, "type" | "payload"> {
+  type: "delegation.progress";
+  payload: DelegationProgressPayload;
+}
+
+export interface DelegationSummaryPayload {
+  delegation_id: string;
+  parent_run_id: string;
+  room_thread_id?: string;
+  child_thread_id?: string;
+  member_agent_id?: string;
+  speaker: string;
+  task_id?: string;
+  summary: string;
+  status: "completed" | "failed" | "cancelled" | "degraded";
+  artifacts?: Record<string, unknown>;
+  result?: Record<string, unknown>;
+}
+
+export interface DelegationSummaryEvent extends Omit<EventEnvelope, "type" | "payload"> {
+  type: "delegation.summary";
+  payload: DelegationSummaryPayload;
+}
+
+export interface SubagentRoundPayload {
+  tool_call_id: string;
+  agent_id?: string;
+  agent_name?: string;
+  round: number;
+  phase: "started" | "completed" | "failed" | "cancelled";
+  model?: string;
+  tool_calls?: number;
+  duration_ms?: number;
+}
+
+export interface SubagentRoundEvent extends Omit<EventEnvelope, "type" | "payload"> {
+  type: "subagent.round";
+  payload: SubagentRoundPayload;
+}
+
+export interface SubagentToolPayload {
+  tool_call_id: string;
+  agent_id?: string;
+  agent_name?: string;
+  child_call_id?: string;
+  name: string;
+  phase: "started" | "completed" | "failed";
+  risk?: "low" | "medium" | "high" | "critical";
+  code?: string;
+  message?: string;
+  args_preview?: string;
+}
+
+export interface SubagentToolEvent extends Omit<EventEnvelope, "type" | "payload"> {
+  type: "subagent.tool";
+  payload: SubagentToolPayload;
+}
+
 export type PolyEvent =
   | TurnQueuedEvent
   | TurnStartedEvent
@@ -888,7 +1012,14 @@ export type PolyEvent =
   | ControlStartedEvent
   | ControlEndedEvent
   | SubscriptionCreatedEvent
-  | UsageRecordedEvent;
+  | UsageRecordedEvent
+  | TeamPlanEvent
+  | DelegationDeltaEvent
+  | DelegationToolEvent
+  | DelegationProgressEvent
+  | DelegationSummaryEvent
+  | SubagentRoundEvent
+  | SubagentToolEvent;
 
 export const EVENT_TYPES = [
   "turn.queued",
@@ -952,6 +1083,13 @@ export const EVENT_TYPES = [
   "control.ended",
   "subscription.created",
   "usage.recorded",
+  "team.plan",
+  "delegation.delta",
+  "delegation.tool",
+  "delegation.progress",
+  "delegation.summary",
+  "subagent.round",
+  "subagent.tool",
 ] as const;
 
 export type EventType = (typeof EVENT_TYPES)[number];

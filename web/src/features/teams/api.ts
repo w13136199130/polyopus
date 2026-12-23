@@ -11,7 +11,7 @@ export function useTeams() {
   return useQuery({
     queryKey: teamKeys.list,
     queryFn: () => teams.list(),
-    refetchInterval: 10_000,
+    refetchInterval: 5_000,
   });
 }
 
@@ -28,8 +28,15 @@ export function useCreateTeam() {
 export function useRunTeam() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (input: { teamId: string; task: string; memberIds?: string[] }) =>
-      teams.run(input.teamId, { task: input.task, memberIds: input.memberIds }),
+    mutationFn: (input: {
+      teamId: string; task: string; memberIds?: string[];
+      mode?: "parallel_fanout" | "supervisor";
+      plan?: Array<Record<string, unknown>>;
+      budget?: Record<string, unknown>;
+    }) => teams.run(input.teamId, {
+      task: input.task, memberIds: input.memberIds,
+      mode: input.mode, plan: input.plan, budget: input.budget,
+    }),
     onSuccess: () => void client.invalidateQueries({ queryKey: teamKeys.list }),
   });
 }

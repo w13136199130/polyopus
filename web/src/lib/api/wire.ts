@@ -1030,12 +1030,78 @@ export interface TeamMemberRow {
   version: number;
 }
 
-/** v1.1 orchestration slice 1: persisted team roster (read-only in the UI). */
+/** v1.1 orchestration: persisted team roster + supervisor/plan metadata. */
+export type TeamMode = "parallel_fanout" | "supervisor";
+export type TeamPlanner = "none" | "caller" | "lead" | "fallback";
+
 export interface TeamExecutionMeta {
-  mode: "parallel_fanout";
-  planner: "none" | "caller";
-  summaryMode: "deterministic";
+  mode: TeamMode;
+  planner: TeamPlanner;
+  summaryMode: string;
   negotiation: boolean;
+}
+
+export interface TeamTaskPlan {
+  id: string;
+  memberAgentId: string;
+  task: string;
+  dependsOn: string[];
+  priority: number;
+}
+
+export interface TeamPlan {
+  tasks: TeamTaskPlan[];
+  summary?: string;
+}
+
+export interface TeamBudget {
+  maxTasks: number;
+  maxPlanningRounds: number;
+  maxPlannerTokens: number;
+  planningTimeoutSeconds: number;
+  maxTotalSeconds: number;
+  maxSynthesisTokens: number;
+  synthesisTimeoutSeconds: number;
+}
+
+export interface TeamRunRow {
+  id: string;
+  runId: string;
+  teamId: string;
+  roomThreadId: string;
+  task: string;
+  mode: TeamMode;
+  planner: TeamPlanner;
+  state: string;
+  plan: TeamPlan;
+  budget: Partial<TeamBudget>;
+  usage: Record<string, unknown>;
+  fallbackReason: string;
+  createdBy: string;
+  createdAt: number;
+  updatedAt: number;
+  endedAt: number | null;
+}
+
+export interface TeamDelegationRow {
+  id: string;
+  delegationId: string;
+  teamId: string;
+  parentRunId: string;
+  memberAgentId: string;
+  speaker: string;
+  childThreadId: string | null;
+  state: "pending" | "running" | "ended" | "dead" | string;
+  taskId: string;
+  task: string;
+  dependsOn: string[];
+  priority: number;
+  summary?: string | null;
+  result?: Record<string, unknown> | null;
+  reason?: string | null;
+  artifacts?: Array<Record<string, unknown>>;
+  roomThreadId?: string | null;
+  attempts: number;
 }
 
 export interface TeamRow extends TeamExecutionMeta {
@@ -1043,12 +1109,15 @@ export interface TeamRow extends TeamExecutionMeta {
   teamId: string;
   name: string;
   description: string | null;
+  routing?: Record<string, unknown>;
   memberCount: number;
   members: TeamMemberRow[];
   createdBy: string;
   createdAt: number;
   updatedAt: number;
   version: number;
+  latestRun?: TeamRunRow | null;
+  latestDelegations?: TeamDelegationRow[];
 }
 
 export interface TeamListResponse {
@@ -1056,10 +1125,15 @@ export interface TeamListResponse {
 }
 
 export interface TeamRunResult extends TeamExecutionMeta {
+  runId: string;
   parentRunId: string;
   roomThreadId: string;
   task: string;
-  delegations: Array<Record<string, unknown>>;
+  plan: TeamPlan;
+  budget: Partial<TeamBudget>;
+  usage: Record<string, unknown>;
+  fallbackReason: string;
+  delegations: TeamDelegationRow[];
 }
 
 export interface ToolRow {

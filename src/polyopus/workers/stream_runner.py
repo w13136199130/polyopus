@@ -111,13 +111,26 @@ async def _stream_round(
             return
         text = "".join(pending_text)
         pending_text.clear()
+        index = state.index
         store.append(
             thread_id,
             "message.delta",
-            {"message_id": message_id, "index": state.index, "text": text},
+            {"message_id": message_id, "index": index, "text": text},
             tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
         )
         state.index += 1
+        if conn is not None:
+            try:
+                from polyopus.domains.orchestration.bridge import (
+                    relay_delegation_delta,
+                )
+
+                relay_delegation_delta(
+                    conn, store, tenant_id=tenant_id, thread_id=thread_id,
+                    text=text, index=index, coalesced=len(text) > 80,
+                )
+            except Exception:  # noqa: BLE001 - progress relay is best effort
+                pass
 
     def flush_reasoning() -> None:
         # Thinking models can emit one tiny ReasoningDelta per token; appending
@@ -233,13 +246,26 @@ async def _stream_round(
         # long streams coalesce every 4 deltas / 80ms.
         if state.index == 0 and len(pending_text) > 1:
             for piece in pending_text:
+                index = state.index
                 store.append(
                     thread_id,
                     "message.delta",
-                    {"message_id": message_id, "index": state.index, "text": piece},
+                    {"message_id": message_id, "index": index, "text": piece},
                     tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
                 )
                 state.index += 1
+                if conn is not None:
+                    try:
+                        from polyopus.domains.orchestration.bridge import (
+                            relay_delegation_delta,
+                        )
+
+                        relay_delegation_delta(
+                            conn, store, tenant_id=tenant_id,
+                            thread_id=thread_id, text=piece, index=index,
+                        )
+                    except Exception:  # noqa: BLE001
+                        pass
             pending_text.clear()
         else:
             flush_text()

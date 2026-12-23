@@ -130,11 +130,22 @@ def test_team_run_executes_member_and_summarizes(
             " AND type LIKE 'delegation.%' ORDER BY seq", (room,),
         ).fetchall()
         types = [row[0] for row in events]
-        assert types == ["delegation.started", "delegation.ended"]
+        assert types[0] == "delegation.started"
+        assert "delegation.progress" in types
+        assert "delegation.delta" in types
+        assert "delegation.summary" in types
+        assert types[-1] == "delegation.ended"
         speakers = {
             json.loads(str(row[1])).get("speaker") for row in events
         }
         assert speakers == {"执行者"}
+        summary_event = next(
+            json.loads(str(row[1])) for row in events
+            if row[0] == "delegation.summary"
+        )
+        assert summary_event["status"] == "completed"
+        assert summary_event["parent_run_id"] == run["parentRunId"]
+        assert summary_event["room_thread_id"] == room
 
         summary = conn.execute(
             "SELECT content FROM messages WHERE thread_id = ? AND role = 'assistant'"

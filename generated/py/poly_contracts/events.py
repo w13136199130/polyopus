@@ -538,6 +538,95 @@ class UsageRecordedPayload(BaseModel):
     currency: Literal["CNY", "USD"]
     price_version: str
 
+class TeamPlanPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    run_id: str
+    planner: Literal["none", "caller", "lead", "fallback"]
+    tasks: dict[str, Any]
+    fallback_reason: str | None = None
+    recovered: bool | None = None
+
+class DelegationDeltaPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    delegation_id: str
+    parent_run_id: str
+    room_thread_id: str | None = None
+    child_thread_id: str | None = None
+    member_agent_id: str | None = None
+    speaker: str
+    text: str
+    index: int | None = None
+    coalesced: bool | None = None
+
+class DelegationToolPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    delegation_id: str
+    parent_run_id: str
+    room_thread_id: str | None = None
+    child_thread_id: str | None = None
+    member_agent_id: str | None = None
+    speaker: str
+    tool_call_id: str
+    name: str
+    phase: Literal["started", "completed", "failed", "denied"]
+    risk: Literal["low", "medium", "high", "critical"] | None = None
+    code: str | None = None
+    message: str | None = None
+    args_preview: str | None = None
+
+class DelegationProgressPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    delegation_id: str
+    parent_run_id: str
+    room_thread_id: str | None = None
+    child_thread_id: str | None = None
+    member_agent_id: str | None = None
+    speaker: str
+    task_id: str | None = None
+    state: Literal["pending", "running", "ended", "dead"]
+    phase: str | None = None
+    round: int | None = None
+    summary: str | None = None
+    result: dict[str, Any] | None = None
+
+class DelegationSummaryPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    delegation_id: str
+    parent_run_id: str
+    room_thread_id: str | None = None
+    child_thread_id: str | None = None
+    member_agent_id: str | None = None
+    speaker: str
+    task_id: str | None = None
+    summary: str
+    status: Literal["completed", "failed", "cancelled", "degraded"]
+    artifacts: dict[str, Any] | None = None
+    result: dict[str, Any] | None = None
+
+class SubagentRoundPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    tool_call_id: str
+    agent_id: str | None = None
+    agent_name: str | None = None
+    round: int
+    phase: Literal["started", "completed", "failed", "cancelled"]
+    model: str | None = None
+    tool_calls: int | None = None
+    duration_ms: int | None = None
+
+class SubagentToolPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    tool_call_id: str
+    agent_id: str | None = None
+    agent_name: str | None = None
+    child_call_id: str | None = None
+    name: str
+    phase: Literal["started", "completed", "failed"]
+    risk: Literal["low", "medium", "high", "critical"] | None = None
+    code: str | None = None
+    message: str | None = None
+    args_preview: str | None = None
+
 
 # ---- events ---------------------------------------------------------
 
@@ -785,8 +874,36 @@ class UsageRecordedEvent(EventBase):
     type: Literal["usage.recorded"] = "usage.recorded"
     payload: UsageRecordedPayload
 
+class TeamPlanEvent(EventBase):
+    type: Literal["team.plan"] = "team.plan"
+    payload: TeamPlanPayload
 
-PolyEvent = Annotated[Union[TurnQueuedEvent, TurnStartedEvent, TurnResumedEvent, TurnFinishedEvent, MessageStartedEvent, MessageDeltaEvent, MessageCompletedEvent, ReasoningDeltaEvent, ReasoningSummaryEvent, ToolStartedEvent, ToolDeltaEvent, ToolCompletedEvent, ToolFailedEvent, ToolAsyncStartedEvent, ToolAsyncCompletedEvent, ToolAsyncCancelledEvent, ApprovalRequestedEvent, ApprovalResolvedEvent, SteerQueuedEvent, SteerDrainedEvent, SteerRemovedEvent, SteerRejectedEvent, ContextUpdatedEvent, ContextCompactedEvent, PlanUpdatedEvent, ArtifactCreatedEvent, ArtifactUpdatedEvent, ErrorEvent, TriggerReceivedEvent, TriggerFilteredEvent, TriggerFannedOutEvent, EvalStartedEvent, EvalDecidedEvent, CronFiredEvent, ChannelInboundEvent, TicketOpenedEvent, TicketResumedEvent, TicketEndedEvent, TicketMandateInvalidatedEvent, TicketMergedEvent, AssignmentStartedEvent, AssignmentReportedEvent, AssignmentEndedEvent, AssignmentDeadEvent, DelegationStartedEvent, DelegationEndedEvent, AttentionRequestedEvent, AttentionResolvedEvent, WatchdogAlertEvent, ChannelSentEvent, ChannelFailedEvent, MemoryWrittenEvent, MemoryUpdatedEvent, PluginInstalledEvent, PluginFailedEvent, NotificationCreatedEvent, WorkspaceChangedEvent, ControlStartedEvent, ControlEndedEvent, SubscriptionCreatedEvent, UsageRecordedEvent], Field(discriminator="type")]
+class DelegationDeltaEvent(EventBase):
+    type: Literal["delegation.delta"] = "delegation.delta"
+    payload: DelegationDeltaPayload
+
+class DelegationToolEvent(EventBase):
+    type: Literal["delegation.tool"] = "delegation.tool"
+    payload: DelegationToolPayload
+
+class DelegationProgressEvent(EventBase):
+    type: Literal["delegation.progress"] = "delegation.progress"
+    payload: DelegationProgressPayload
+
+class DelegationSummaryEvent(EventBase):
+    type: Literal["delegation.summary"] = "delegation.summary"
+    payload: DelegationSummaryPayload
+
+class SubagentRoundEvent(EventBase):
+    type: Literal["subagent.round"] = "subagent.round"
+    payload: SubagentRoundPayload
+
+class SubagentToolEvent(EventBase):
+    type: Literal["subagent.tool"] = "subagent.tool"
+    payload: SubagentToolPayload
+
+
+PolyEvent = Annotated[Union[TurnQueuedEvent, TurnStartedEvent, TurnResumedEvent, TurnFinishedEvent, MessageStartedEvent, MessageDeltaEvent, MessageCompletedEvent, ReasoningDeltaEvent, ReasoningSummaryEvent, ToolStartedEvent, ToolDeltaEvent, ToolCompletedEvent, ToolFailedEvent, ToolAsyncStartedEvent, ToolAsyncCompletedEvent, ToolAsyncCancelledEvent, ApprovalRequestedEvent, ApprovalResolvedEvent, SteerQueuedEvent, SteerDrainedEvent, SteerRemovedEvent, SteerRejectedEvent, ContextUpdatedEvent, ContextCompactedEvent, PlanUpdatedEvent, ArtifactCreatedEvent, ArtifactUpdatedEvent, ErrorEvent, TriggerReceivedEvent, TriggerFilteredEvent, TriggerFannedOutEvent, EvalStartedEvent, EvalDecidedEvent, CronFiredEvent, ChannelInboundEvent, TicketOpenedEvent, TicketResumedEvent, TicketEndedEvent, TicketMandateInvalidatedEvent, TicketMergedEvent, AssignmentStartedEvent, AssignmentReportedEvent, AssignmentEndedEvent, AssignmentDeadEvent, DelegationStartedEvent, DelegationEndedEvent, AttentionRequestedEvent, AttentionResolvedEvent, WatchdogAlertEvent, ChannelSentEvent, ChannelFailedEvent, MemoryWrittenEvent, MemoryUpdatedEvent, PluginInstalledEvent, PluginFailedEvent, NotificationCreatedEvent, WorkspaceChangedEvent, ControlStartedEvent, ControlEndedEvent, SubscriptionCreatedEvent, UsageRecordedEvent, TeamPlanEvent, DelegationDeltaEvent, DelegationToolEvent, DelegationProgressEvent, DelegationSummaryEvent, SubagentRoundEvent, SubagentToolEvent], Field(discriminator="type")]
 
 EVENT_TYPES: tuple[str, ...] = (
     "turn.queued",
@@ -850,6 +967,13 @@ EVENT_TYPES: tuple[str, ...] = (
     "control.ended",
     "subscription.created",
     "usage.recorded",
+    "team.plan",
+    "delegation.delta",
+    "delegation.tool",
+    "delegation.progress",
+    "delegation.summary",
+    "subagent.round",
+    "subagent.tool",
 )
 
 EVENT_MODELS: dict[str, type[EventBase]] = {
@@ -914,6 +1038,13 @@ EVENT_MODELS: dict[str, type[EventBase]] = {
     "control.ended": ControlEndedEvent,
     "subscription.created": SubscriptionCreatedEvent,
     "usage.recorded": UsageRecordedEvent,
+    "team.plan": TeamPlanEvent,
+    "delegation.delta": DelegationDeltaEvent,
+    "delegation.tool": DelegationToolEvent,
+    "delegation.progress": DelegationProgressEvent,
+    "delegation.summary": DelegationSummaryEvent,
+    "subagent.round": SubagentRoundEvent,
+    "subagent.tool": SubagentToolEvent,
 }
 
 _event_adapter = TypeAdapter(PolyEvent)
