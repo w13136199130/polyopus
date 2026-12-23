@@ -22,6 +22,7 @@ const DEFAULT_DRAFT: Draft = {
   emotionTrigger: true,
   conversationTrigger: true,
   cooldownHours: 4,
+  modelEnabled: true,
 };
 
 const TRIGGER_LABELS: Record<ProactiveEvent["trigger"], string> = {
@@ -30,6 +31,12 @@ const TRIGGER_LABELS: Record<ProactiveEvent["trigger"], string> = {
   emotion: "情绪关怀",
   conversation: "对话关怀",
   manual: "手动触发",
+};
+
+const SOURCE_LABELS: Record<ProactiveEvent["generationSource"], string> = {
+  template: "模板",
+  model: "模型生成",
+  model_filtered: "模型过滤回退",
 };
 
 function formatTime(value: string | null | undefined) {
@@ -65,6 +72,7 @@ export function ProactiveCareTab({
       emotionTrigger: data.emotionTrigger,
       conversationTrigger: data.conversationTrigger,
       cooldownHours: data.cooldownHours,
+      modelEnabled: data.modelEnabled ?? true,
     });
   }, [settingsQuery.data]);
 
@@ -241,6 +249,21 @@ export function ProactiveCareTab({
               <span className={styles.unit}>小时</span>
             </span>
           </div>
+
+          <div className={styles.option}>
+            <span>
+              <b>模型生成文案</b>
+              <small>
+                已配置模型时尝试生成；未配置、失败或输出未通过安全过滤时回退模板。
+              </small>
+            </span>
+            <Switch
+              testId="proactive-model"
+              label="开启模型生成文案"
+              checked={draft.modelEnabled}
+              onChange={(modelEnabled) => patch({ modelEnabled })}
+            />
+          </div>
         </div>
 
         <div className={styles.actions}>
@@ -295,12 +318,22 @@ export function ProactiveCareTab({
                   <StatusTag tone={event.status === "sent" ? "green" : "red"}>
                     {event.status === "sent" ? "已发送" : "发送失败"}
                   </StatusTag>
+                  <span data-testid="proactive-event-source">
+                    <StatusTag
+                      tone={event.generationSource === "model" ? "blue" : "neutral"}
+                    >
+                      {SOURCE_LABELS[event.generationSource] ?? event.generationSource}
+                    </StatusTag>
+                  </span>
                   <span className={styles.spacer} />
                   <time>{formatTime(event.createdAt)}</time>
                 </div>
                 <p>{event.message}</p>
                 <div className={styles.eventFoot}>
-                  <span>{event.reason || "—"}</span>
+                  <span>
+                    {event.generationModel ? `模型：${event.generationModel} · ` : ""}
+                    {event.reason || "—"}
+                  </span>
                   <span className={styles.spacer} />
                   {event.threadId ? (
                     <Link to={`/chat?threadId=${event.threadId}`}>打开会话</Link>

@@ -49,6 +49,7 @@ def test_settings_manual_run_and_events(client: TestClient) -> None:
     default = client.get(f"/api/v1/proactive/settings?agentId={agent_id}")
     assert default.status_code == 200
     assert default.json()["enabled"] is False
+    assert default.json()["modelEnabled"] is True
 
     saved = client.put(
         "/api/v1/proactive/settings",
@@ -61,11 +62,13 @@ def test_settings_manual_run_and_events(client: TestClient) -> None:
             "emotionTrigger": False,
             "conversationTrigger": True,
             "cooldownHours": 2,
+            "modelEnabled": False,
         },
     )
     assert saved.status_code == 200, saved.text
     assert saved.json()["dailyTime"] == "09:30"
     assert saved.json()["idleHours"] == 6
+    assert saved.json()["modelEnabled"] is False
 
     invalid = client.put(
         "/api/v1/proactive/settings",
@@ -79,6 +82,7 @@ def test_settings_manual_run_and_events(client: TestClient) -> None:
     event = ran.json()
     assert event["trigger"] == "manual"
     assert event["status"] == "sent"
+    assert event["generationSource"] == "template"
     assert event["threadId"]
 
     events = client.get(f"/api/v1/proactive/events?agentId={agent_id}")

@@ -27,7 +27,7 @@ import { SkillDetailMeta } from "@/features/skills/SkillDetailMeta";
 import styles from "./PersonalizationPage.module.css";
 
 import {
-  MARKET_CATEGORIES, ReadonlyField, SUB_TABS, SkillCard, skillActionError,
+  ReadonlyField, SUB_TABS, SkillCard, marketCategoriesFor, skillActionError,
   type MarketCategory, type SkillSub,
 } from "./SkillsPanelParts";
 import { SkillsTable } from "./SkillsPanelTable";
@@ -87,9 +87,6 @@ export function SkillsPanel({
   const [sub, setSub] = useState<SkillSub>("installed");
   const [marketCategory, setMarketCategory] =
     useState<MarketCategory>("recommended");
-  const categoryIndex = MARKET_CATEGORIES.findIndex(
-    ([key]) => key === marketCategory,
-  );
   const [query, setQuery] = useState("");
   const debouncedQuery = useDebouncedValue(query, 300);
   const marketQuery = useSkillMarket(
@@ -278,6 +275,12 @@ export function SkillsPanel({
     (pack) => pack.source !== "market" && pack.source !== "expert-install",
   );
   const market = useMemo(() => marketQuery.data?.items ?? [], [marketQuery.data]);
+  const marketStatsSource = marketQuery.data?.statsSource;
+  const availableMarketCategories = marketCategoriesFor(marketStatsSource);
+  const categoryIndex = Math.max(
+    0,
+    availableMarketCategories.findIndex(([key]) => key === marketCategory),
+  );
   const needle = query.trim().toLowerCase();
   const boundSkillIds = useMemo(
     () => new Set(
@@ -627,13 +630,22 @@ export function SkillsPanel({
               刷新
             </Button>
           </div>
-          <div className={styles.marketCategories} data-testid="personal-market-categories">
+          <div
+            className={styles.marketCategories}
+            data-testid="personal-market-categories"
+            style={{
+              gridTemplateColumns: `repeat(${availableMarketCategories.length}, minmax(0, 1fr))`,
+            }}
+          >
             <span
               className={styles.marketIndicator}
               aria-hidden="true"
-              style={{ transform: `translateX(${categoryIndex * 100}%)` }}
+              style={{
+                width: `${100 / availableMarketCategories.length}%`,
+                transform: `translateX(${categoryIndex * 100}%)`,
+              }}
             />
-            {MARKET_CATEGORIES.map(([key, label]) => (
+            {availableMarketCategories.map(([key, label]) => (
               <button
                 key={key}
                 type="button"
@@ -645,6 +657,14 @@ export function SkillsPanel({
               </button>
             ))}
           </div>
+          {marketStatsSource === "none" ? (
+            <p
+              className={styles.marketStatsNote}
+              data-testid="personal-market-stats-note"
+            >
+              本地技能目录仅展示清单，不包含下载量与热度统计。
+            </p>
+          ) : null}
           {marketQuery.isLoading ? (
             <Loading label="正在连接 SkillHub…" />
           ) : marketQuery.isError ? (

@@ -1677,6 +1677,7 @@ export interface ProactiveSettings {
   emotionTrigger: boolean;
   conversationTrigger: boolean;
   cooldownHours: number;
+  modelEnabled: boolean;
   lastRunAt?: string | null;
 }
 
@@ -1688,6 +1689,8 @@ export interface ProactiveEvent {
   messageId: string | null;
   message: string;
   reason: string | null;
+  generationSource: "template" | "model" | "model_filtered";
+  generationModel?: string | null;
   createdAt: string;
 }
 
@@ -1725,6 +1728,7 @@ export interface SkillMarketEntry {
   featured: boolean;
   trending: boolean;
   downloads: number;
+  statsSource: "none" | "hub";
   publishedAt: string;
   skills: string[];
   skillCount: number;
@@ -1733,6 +1737,7 @@ export interface SkillMarketEntry {
 
 export interface SkillMarketList {
   items: SkillMarketEntry[];
+  statsSource: "none" | "hub";
 }
 
 export interface ExpertMarketEntry {

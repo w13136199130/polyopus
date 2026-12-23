@@ -630,6 +630,7 @@ class SkillMarketEntry(BaseModel):
     featured: bool
     trending: bool
     downloads: int
+    statsSource: Literal["none", "hub"]
     publishedAt: str
     skills: list[str]
     skillCount: int
@@ -638,6 +639,7 @@ class SkillMarketEntry(BaseModel):
 class SkillMarketList(BaseModel):
     model_config = ConfigDict(extra="forbid")
     items: list[SkillMarketEntry]
+    statsSource: Literal["none", "hub"]
 
 class ExpertMarketEntry(BaseModel):
     model_config = ConfigDict(extra="forbid")

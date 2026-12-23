@@ -424,14 +424,20 @@ def list_market(
 ) -> dict[str, object]:
     settings = request.app.state.settings
     if settings.skill_market_mode == "hub":
-        return {"items": hub.list_entries(
-            settings.skill_market_origin,
-            category=category,
-            query=q,
-            timeout=settings.skill_hub_timeout_seconds,
-        )}
+        return {
+            "items": hub.list_entries(
+                settings.skill_market_origin,
+                category=category,
+                query=q,
+                timeout=settings.skill_hub_timeout_seconds,
+            ),
+            "statsSource": "hub",
+        }
     root = market.catalog_root(settings.skill_market_dir)
-    return {"items": market.list_entries(root, category=category, query=q)}
+    return {
+        "items": market.list_entries(root, category=category, query=q),
+        "statsSource": "none",
+    }
 
 
 @market_router.post("/{entry_id}/install", status_code=201)

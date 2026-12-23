@@ -615,6 +615,7 @@ export interface SkillMarketEntry {
   featured: boolean;
   trending: boolean;
   downloads: number;
+  statsSource: "none" | "hub";
   publishedAt: string;
   skills: string[];
   skillCount: number;
@@ -623,6 +624,7 @@ export interface SkillMarketEntry {
 
 export interface SkillMarketList {
   items: SkillMarketEntry[];
+  statsSource: "none" | "hub";
 }
 
 export interface ExpertMarketEntry {

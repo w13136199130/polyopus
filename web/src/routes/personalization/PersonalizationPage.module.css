@@ -781,6 +781,12 @@
   font-weight: 600;
 }
 
+.marketStatsNote {
+  margin: 8px 0 0;
+  color: var(--text-3);
+  font-size: 12px;
+}
+
 .marketIndicator {
   position: absolute;
   left: 0;

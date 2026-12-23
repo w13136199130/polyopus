@@ -69,13 +69,10 @@ def _filter_entries(
                 " ".join(str(tag) for tag in entry.get("tags") or []),
             ]).lower()
         ]
-    if category == "trending":
-        return [entry for entry in entries if entry.get("trending")]
-    if category == "downloads":
-        return sorted(
-            (entry for entry in entries if int(entry.get("downloads") or 0) > 0),
-            key=lambda entry: int(entry.get("downloads") or 0), reverse=True,
-        )
+    # O-24: the local catalog has no real download/trending telemetry, so
+    # those rankings are not fabricated from static index.json values.
+    if category in {"trending", "downloads"}:
+        return []
     if category == "newest":
         return sorted(
             entries, key=lambda entry: str(entry.get("publishedAt") or ""),
@@ -119,8 +116,10 @@ def list_entries(
                 str(tag)[:32] for tag in tags if isinstance(tag, str)
             ][:8] if isinstance(tags, list) else [],
             "featured": bool(raw.get("featured", True)),
-            "trending": bool(raw.get("trending", False)),
-            "downloads": max(0, int(raw.get("downloads") or 0)),
+            # Local catalog statistics are unavailable, never invented.
+            "trending": False,
+            "downloads": 0,
+            "statsSource": "none",
             "publishedAt": str(raw.get("publishedAt") or ""),
             "skills": skills,
             "skillCount": len(skills),

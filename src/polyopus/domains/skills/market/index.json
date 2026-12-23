@@ -15,8 +15,6 @@
       "path": "entries/ops-toolkit",
       "emoji": "🛠️",
       "featured": true,
-      "trending": true,
-      "downloads": 1280,
       "publishedAt": "2026-11-28"
     },
     {
@@ -33,8 +31,6 @@
       "path": "entries/doc-toolkit",
       "emoji": "📚",
       "featured": true,
-      "trending": false,
-      "downloads": 640,
       "publishedAt": "2026-11-20"
     }
   ]

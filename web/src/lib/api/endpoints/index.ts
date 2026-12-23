@@ -2333,6 +2333,7 @@ export const proactive = {
     emotionTrigger: boolean;
     conversationTrigger: boolean;
     cooldownHours: number;
+    modelEnabled?: boolean;
     agentId?: string;
   }) => apiFetch<ProactiveSettings>("/proactive/settings", {
     method: "PUT", body: JSON.stringify(body),

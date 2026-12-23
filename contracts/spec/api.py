@@ -370,11 +370,15 @@ MODELS: tuple[Model, ...] = (
         f("entryId", "str"), f("name", "str"), f("description", "str"),
         f("emoji", "str"), f("author", "str"), f("version", "str"),
         f("tags", "arr:str"), f("featured", "bool"), f("trending", "bool"),
-        f("downloads", "int"), f("publishedAt", "str"),
+        f("downloads", "int"), f("statsSource", "enum:none|hub"),
+        f("publishedAt", "str"),
         f("skills", "arr:str"), f("skillCount", "int"),
         f("source", "enum:local|hub", required=False),
     )),
-    Model("SkillMarketList", (f("items", "arr:obj:SkillMarketEntry"),)),
+    Model("SkillMarketList", (
+        f("items", "arr:obj:SkillMarketEntry"),
+        f("statsSource", "enum:none|hub"),
+    )),
     Model("ExpertMarketEntry", (
         f("slug", "str"), f("name", "str"), f("description", "str"),
         f("scene", "str"), f("emoji", "str"),

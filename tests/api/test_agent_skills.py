@@ -217,9 +217,16 @@ def test_local_skill_market_lists_and_installs(client: TestClient) -> None:
     assert entries["ops-toolkit"]["name"] == "运维排障包"
     assert entries["ops-toolkit"]["skillCount"] == 2
     assert "运维" in entries["ops-toolkit"]["tags"]
-    assert entries["ops-toolkit"]["trending"] is True
-    assert entries["ops-toolkit"]["downloads"] == 1280
+    assert listing.json()["statsSource"] == "none"
+    # O-24: local catalog has no real telemetry, so stats stay empty/honest.
+    assert entries["ops-toolkit"]["trending"] is False
+    assert entries["ops-toolkit"]["downloads"] == 0
+    assert entries["ops-toolkit"]["statsSource"] == "none"
     assert "日志排查" in entries["ops-toolkit"]["skills"]
+    for category in ("trending", "downloads"):
+        ranked = client.get(f"/api/v1/skill-market?category={category}")
+        assert ranked.status_code == 200
+        assert ranked.json()["items"] == []
 
     installed = client.post("/api/v1/skill-market/ops-toolkit/install")
     assert installed.status_code == 201, installed.text

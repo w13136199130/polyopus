@@ -203,11 +203,19 @@ def test_hub_search_rankings_install_and_uninstall(
         login(client)
         listed = client.get("/api/v1/skill-market?category=recommended")
         assert listed.status_code == 200, listed.text
+        assert listed.json()["statsSource"] == "hub"
         entry = listed.json()["items"][0]
         assert entry["entryId"] == f"hub:{SLUG}"
         assert entry["name"] == NAME
         assert entry["source"] == "hub"
         assert entry["skillCount"] == 1
+        assert entry["statsSource"] == "hub"
+        assert entry["downloads"] == 1280
+
+        trending = client.get("/api/v1/skill-market?category=trending")
+        assert trending.status_code == 200, trending.text
+        assert trending.json()["statsSource"] == "hub"
+        assert trending.json()["items"][0]["trending"] is True
 
         searched = client.get("/api/v1/skill-market?q=运维")
         assert searched.status_code == 200

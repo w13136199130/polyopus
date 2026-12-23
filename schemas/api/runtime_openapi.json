@@ -5333,6 +5333,11 @@
             "title": "Idlehours",
             "type": "integer"
           },
+          "modelEnabled": {
+            "default": true,
+            "title": "Modelenabled",
+            "type": "boolean"
+          },
           "scheduleEnabled": {
             "default": true,
             "title": "Scheduleenabled",

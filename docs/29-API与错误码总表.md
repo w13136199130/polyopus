@@ -648,8 +648,8 @@
 | POST | `/memories/topics/rebuild` | 按最新生效记忆重建主题聚类（`agentId` 可选） |
 | PATCH | `/memories/topics/{topicId}` | 修改主题标题/摘要 |
 | DELETE | `/memories/topics/{topicId}` | 删除主题分组，原子记忆保留 |
-| GET/PUT | `/proactive/settings` | 主动关怀设置：启停、每日时间、空闲小时、情绪/对话触发、发送间隔 |
-| GET | `/proactive/events` | 主动关怀发送记录（含失败原因与会话链接） |
+| GET/PUT | `/proactive/settings` | 主动关怀设置：启停、每日时间、空闲小时、情绪/对话触发、发送间隔、模型生成开关（modelEnabled；未配置/失败/不安全输出回退模板） |
+| GET | `/proactive/events` | 主动关怀发送记录（含失败原因、generationSource/generationModel 生成来源与会话链接） |
 | POST | `/proactive/run` | 手动发送一条主动关怀（`agentId` 可选） |
 | POST | `/memories/{memoryId}/resolve` | 解决冲突：`keep=new|old` |
 | GET | `/memories/export` | 导出 JSONL/JSON |

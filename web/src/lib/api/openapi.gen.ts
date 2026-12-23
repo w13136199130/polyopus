@@ -160,7 +160,7 @@ export interface PolicyBody { rules: Array<Record<string, unknown>> }
 export interface PostTurnBody { attachmentIds?: Array<string> | null; attachments?: Array<string>; clientMessageId?: string | null; content?: string; mode?: "act" | "ask" | "plan" }
 export interface PostTurnResponse { messageId: string; status: string; turnId: string }
 export interface ProactiveRunBody { agentId?: string | null }
-export interface ProactiveSettingsBody { agentId?: string | null; conversationTrigger?: boolean; cooldownHours?: number; dailyTime?: string; emotionTrigger?: boolean; enabled?: boolean; idleHours?: number; scheduleEnabled?: boolean }
+export interface ProactiveSettingsBody { agentId?: string | null; conversationTrigger?: boolean; cooldownHours?: number; dailyTime?: string; emotionTrigger?: boolean; enabled?: boolean; idleHours?: number; modelEnabled?: boolean; scheduleEnabled?: boolean }
 export interface ProviderBody { apiKey?: string; baseUrl: string; defaultModel?: string | null; disabledModels?: Array<string>; fallbackChain?: Array<string>; models?: Array<string>; name: string; note?: string }
 export interface ProviderFetchModelsBody { apiKey?: string | null; baseUrl?: string | null; providerId?: string | null }
 export interface ProviderPatchBody { apiKey?: string | null; baseUrl?: string | null; clearApiKey?: boolean; defaultModel?: string | null; disabledModels?: Array<string> | null; enabled?: boolean | null; fallbackChain?: Array<string> | null; models?: Array<string> | null; name?: string | null; note?: string | null; status?: string | null }

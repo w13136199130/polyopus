@@ -42,6 +42,10 @@ class ProactiveSettingsBody(BaseModel):
         default=4,
         validation_alias=AliasChoices("cooldownHours", "cooldown_hours"),
     )
+    model_enabled: bool = Field(
+        default=True,
+        validation_alias=AliasChoices("modelEnabled", "model_enabled"),
+    )
     agent_id: str | None = Field(
         default=None,
         validation_alias=AliasChoices("agentId", "agent_id"),
@@ -81,6 +85,7 @@ def set_settings(
         emotion_trigger=body.emotion_trigger,
         conversation_trigger=body.conversation_trigger,
         cooldown_hours=body.cooldown_hours,
+        model_enabled=body.model_enabled,
         agent_id=body.agent_id or "",
     )
 

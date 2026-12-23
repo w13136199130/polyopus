@@ -192,6 +192,7 @@ def entry_from_raw(
         "featured": featured,
         "trending": trending,
         "downloads": downloads,
+        "statsSource": "hub",
         "publishedAt": _published(
             raw.get("publishedAt") or raw.get("updatedAt") or raw.get("createdAt"),
         ),

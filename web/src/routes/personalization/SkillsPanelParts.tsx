@@ -27,6 +27,16 @@ export const MARKET_CATEGORIES: Array<[MarketCategory, string]> = [
   ["newest", "最近上新"],
 ];
 
+/** O-24: only SkillHub exposes real trend/download telemetry. */
+export function marketCategoriesFor(
+  statsSource?: "none" | "hub" | null,
+): Array<[MarketCategory, string]> {
+  if (statsSource === "hub") return MARKET_CATEGORIES;
+  return MARKET_CATEGORIES.filter(
+    ([key]) => key === "recommended" || key === "newest",
+  );
+}
+
 export function ReadonlyField({
   label, value, testId, mono, multiline, action,
 }: {

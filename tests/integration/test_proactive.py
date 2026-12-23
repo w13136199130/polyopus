@@ -163,4 +163,155 @@ def test_manual_run_works_when_disabled(env: tuple[sqlite3.Connection, str, str]
     )
     assert event["trigger"] == "manual"
     assert event["status"] == "sent"
+    assert event["generationSource"] == "template"
     assert "主动关怀测试" in _assistant_messages(conn, thread_id)[0]
+
+
+def test_model_generation_records_provenance(
+    env: tuple[sqlite3.Connection, str, str],
+) -> None:
+    conn, agent_id, thread_id = env
+    _settings(conn, agent_id)
+    contexts: list[dict[str, object]] = []
+
+    def generator(ctx: dict[str, object]) -> tuple[str, str]:
+        contexts.append(ctx)
+        return ("今天想先推进哪件小事？我可以陪你拆成下一步。", "model-x")
+
+    assert proactive.proactive_once(conn, now=NINE_AM, generator=generator) == 1
+    assert contexts and contexts[0]["trigger"] == "schedule"
+    assert "今天想先推进哪件小事" in _assistant_messages(conn, thread_id)[0]
+    event = proactive.list_events(conn, "default", "u", agent_id=agent_id)[0]
+    assert event["generationSource"] == "model"
+    assert event["generationModel"] == "model-x"
+
+
+def test_model_generation_disabled_uses_template(
+    env: tuple[sqlite3.Connection, str, str],
+) -> None:
+    conn, agent_id, thread_id = env
+    _settings(conn, agent_id, model_enabled=False)
+
+    def generator(_ctx: dict[str, object]) -> str:
+        raise AssertionError("generator must not run when disabled")
+
+    assert proactive.proactive_once(conn, now=NINE_AM, generator=generator) == 1
+    assert "早上好" in _assistant_messages(conn, thread_id)[0]
+    event = proactive.list_events(conn, "default", "u", agent_id=agent_id)[0]
+    assert event["generationSource"] == "template"
+    assert event["generationModel"] is None
+
+
+def test_unsafe_model_output_falls_back_to_template(
+    env: tuple[sqlite3.Connection, str, str],
+) -> None:
+    conn, agent_id, thread_id = env
+    _settings(conn, agent_id)
+    unsafe = (
+        "建议每天服药并确诊抑郁症，点击 https://example.test 获取更多",
+        "model-bad",
+    )
+    assert proactive.proactive_once(
+        conn, now=NINE_AM, generator=lambda _ctx: unsafe,
+    ) == 1
+    assert "早上好" in _assistant_messages(conn, thread_id)[0]
+    event = proactive.list_events(conn, "default", "u", agent_id=agent_id)[0]
+    assert event["generationSource"] == "model_filtered"
+    assert event["generationModel"] == "model-bad"
+    assert "已过滤" in str(event["reason"])
+
+
+def test_model_generation_failure_falls_back_to_template(
+    env: tuple[sqlite3.Connection, str, str],
+) -> None:
+    conn, agent_id, thread_id = env
+    _settings(conn, agent_id)
+
+    def boom(_ctx: dict[str, object]) -> str:
+        raise RuntimeError("provider down")
+
+    assert proactive.proactive_once(conn, now=NINE_AM, generator=boom) == 1
+    assert "早上好" in _assistant_messages(conn, thread_id)[0]
+    event = proactive.list_events(conn, "default", "u", agent_id=agent_id)[0]
+    assert event["generationSource"] == "template"
+
+
+def test_negated_distress_and_recovery_do_not_trigger(
+    env: tuple[sqlite3.Connection, str, str],
+) -> None:
+    conn, agent_id, thread_id = env
+    _settings(
+        conn, agent_id, schedule_enabled=False, emotion_trigger=False,
+        conversation_trigger=True, idle_hours=0, cooldown_hours=1,
+    )
+    _user_message(conn, thread_id, "我不累，别担心，就是来报个平安", NINE_AM - 60)
+    assert proactive.proactive_once(conn, now=NINE_AM) == 0
+
+    _settings(
+        conn, agent_id, schedule_enabled=False, emotion_trigger=True,
+        conversation_trigger=False, idle_hours=0, cooldown_hours=1,
+    )
+    conn.execute(
+        "INSERT INTO emotion_diaries"
+        " (tenant_id, user_id, agent_id, mood, note, created_at)"
+        " VALUES ('default', 'u', ?, 'anxious', '项目压力有点大', ?)",
+        (agent_id, NINE_AM - 3600),
+    )
+    _user_message(conn, thread_id, "我没事，好多了", NINE_AM - 600)
+    assert proactive.proactive_once(conn, now=NINE_AM) == 0
+
+
+def test_daily_frequency_cap_blocks_extra_messages(
+    env: tuple[sqlite3.Connection, str, str],
+) -> None:
+    conn, agent_id, _thread_id = env
+    _settings(conn, agent_id, schedule_enabled=True, daily_time="09:00")
+    for index in range(4):
+        proactive.deliver(
+            conn,
+            tenant_id="default",
+            user_id="u",
+            agent_id=agent_id,
+            trigger="manual",
+            key=f"pre-cap-{index}",
+            message=f"之前发送的关怀消息 {index} 号",
+            reason="测试频率上限",
+            now=NINE_AM - (5 - index) * 3600,
+        )
+    assert proactive.proactive_once(conn, now=NINE_AM) == 0
+
+
+
+def test_default_model_generator_uses_gateway_and_never_fake(
+    env: tuple[sqlite3.Connection, str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from polyopus.kernel.models.gateway import TextDelta
+
+    conn, agent_id, thread_id = env
+    _settings(conn, agent_id)
+
+    class _Gateway:
+        async def stream(self, _req: object):
+            yield TextDelta(text="新的一天，先挑一件最顺手的小事开始吧。")
+
+    class _Resolved:
+        fake = False
+        model = "live-model"
+        gateway = _Gateway()
+
+    class _Registry:
+        def __init__(self, *_args: object, **_kwargs: object) -> None:
+            pass
+
+        def resolve(self) -> _Resolved:
+            return _Resolved()
+
+    monkeypatch.setattr(
+        "polyopus.domains.agents.models.Registry", _Registry,
+    )
+    assert proactive.proactive_once(conn, now=NINE_AM) == 1
+    assert "最顺手的小事" in _assistant_messages(conn, thread_id)[0]
+    event = proactive.list_events(conn, "default", "u", agent_id=agent_id)[0]
+    assert event["generationSource"] == "model"
+    assert event["generationModel"] == "live-model"
