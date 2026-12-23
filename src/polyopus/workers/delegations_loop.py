@@ -24,8 +24,10 @@ POLL_SECONDS = 1.0
 
 def process_once(conn: sqlite3.Connection) -> dict[str, int]:
     store = EventStore(conn)
+    expired_runs = orchestration.enforce_run_deadlines(conn, store)
     recovered = orchestration.recover_stale_runs(conn, store)
-    finished = orchestration.observe_running(conn, store)
+    reclaimed = orchestration.reclaim_expired_delegations(conn, store)
+    finished = orchestration.observe_running(conn, store, limit=100)
     claimed = orchestration.claim_pending(conn, limit=5, store=store)
     started = 0
     for row in claimed:
@@ -39,7 +41,8 @@ def process_once(conn: sqlite3.Connection) -> dict[str, int]:
             )
     return {
         "started": started, "finished": finished,
-        "recovered": len(recovered),
+        "recovered": len(recovered), "expired_runs": expired_runs,
+        "reclaimed": reclaimed,
     }
 
 

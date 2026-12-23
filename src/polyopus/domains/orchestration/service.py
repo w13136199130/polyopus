@@ -28,6 +28,7 @@ from typing import Any, cast
 from polyopus.domains.audit import service as audit
 from polyopus.domains.orchestration import supervisor
 from polyopus.platform.errors import AppError
+from polyopus.platform.events import projection
 
 DELEGATION_MAX_ATTEMPTS = 3
 DELEGATION_LEASE_SECONDS = 120
@@ -483,6 +484,7 @@ def _delegation_view(
         "dependsOn": _depends_on(row),
         "priority": int(row["priority"] or payload.get("priority") or 0),
         "summary": payload.get("summary"),
+        "result": payload.get("result"),
         "reason": payload.get("reason"),
         "roomThreadId": payload.get("room_thread_id"),
         "agentVersionId": payload.get("agent_version_id"),
@@ -644,7 +646,9 @@ def retry_delegation(
     if int(row["attempts"] or 0) >= int(row["max_attempts"] or 0):
         raise AppError("CONFLICT", details={"reason": "attempts_exhausted"})
     payload = _delegation_payload(row)
-    for key in ("child_turn_id", "summary", "reason"):
+    for key in (
+        "child_turn_id", "child_thread_id", "summary", "reason", "result",
+    ):
         payload.pop(key, None)
     conn.execute(
         "UPDATE delegations SET state = 'pending', next_retry_at = NULL,"
@@ -701,7 +705,10 @@ def _reset_dependency_blocked(
             deps = _depends_on(candidate)
             if not any(dep in frontier for dep in deps):
                 continue
-            for key in ("reason", "summary", "child_turn_id"):
+            for key in (
+                "reason", "summary", "child_turn_id", "child_thread_id",
+                "result",
+            ):
                 payload.pop(key, None)
             conn.execute(
                 "UPDATE delegations SET state = 'pending', next_retry_at = NULL,"
@@ -769,6 +776,54 @@ def _stop_delegation(
     )
 
 
+def _build_delegation_result(
+    conn: sqlite3.Connection, *,
+    tenant_id: str,
+    thread_id: str,
+    state: str,
+    reason: str,
+    summary: str,
+) -> dict[str, Any]:
+    """Structured per-task result persisted in the delegation payload."""
+    artifacts: list[dict[str, Any]] = []
+    if thread_id:
+        try:
+            rows = conn.execute(
+                "SELECT artifact_id, kind, mime, size, ref FROM artifacts"
+                " WHERE tenant_id = ? AND thread_id = ? ORDER BY id DESC LIMIT 20",
+                (tenant_id, thread_id),
+            ).fetchall()
+            artifacts = [
+                {
+                    "artifactId": str(row["artifact_id"]),
+                    "kind": str(row["kind"]),
+                    "mime": row["mime"],
+                    "size": row["size"],
+                    "ref": row["ref"],
+                }
+                for row in rows
+            ]
+        except sqlite3.Error:
+            artifacts = []
+    reason_text = str(reason or "")
+    if reason_text.startswith("stopped_") or reason_text in (
+        "cancelled", "turn_cancelled", "dependency_cancelled",
+    ):
+        status = "cancelled"
+    elif state == "ended":
+        status = "completed"
+    else:
+        status = "failed"
+    return {
+        "summary": summary[:6000],
+        "facts": [],
+        "artifacts": artifacts,
+        "citations": [],
+        "openIssues": [] if status == "completed" else [reason or "failed"],
+        "status": status,
+    }
+
+
 def _finish_delegation(
     conn: sqlite3.Connection, store: Any, row: sqlite3.Row, *,
     state: str, reason: str, summary: str,
@@ -779,6 +834,13 @@ def _finish_delegation(
         payload["summary"] = summary
     if reason:
         payload["reason"] = reason
+    child_thread = str(
+        row["child_thread_id"] or payload.get("child_thread_id") or ""
+    )
+    payload["result"] = _build_delegation_result(
+        conn, tenant_id=str(row["tenant_id"]), thread_id=child_thread,
+        state=state, reason=reason, summary=summary,
+    )
     changed = conn.execute(
         "UPDATE delegations SET state = ?, ended_at = ?, payload_json = ?,"
         " lease_until = NULL, last_heartbeat_at = NULL"
@@ -804,14 +866,21 @@ def _finish_delegation(
             tenant_id=str(row["tenant_id"]),
         )
         _maybe_summarize(
-            conn, str(row["tenant_id"]), str(row["parent_run_id"]), room,
+            conn, store, str(row["tenant_id"]), str(row["parent_run_id"]), room,
         )
 
 
 def _maybe_summarize(
-    conn: sqlite3.Connection, tenant_id: str, parent_run_id: str, room: str,
+    conn: sqlite3.Connection, store: Any,
+    tenant_id: str, parent_run_id: str, room: str,
 ) -> None:
-    """Write the room's closing message once every delegation is terminal."""
+    """Write the room's closing message once every delegation is terminal.
+
+    In supervisor mode a bounded lead-model synthesis is attempted over the
+    structured results; its text is appended above the deterministic bullets
+    so failures never lose the per-member evidence. The closing message is
+    emitted through the EventStore projection (SSE-visible), not raw SQL.
+    """
     rows = conn.execute(
         "SELECT * FROM delegations WHERE tenant_id = ? AND parent_run_id = ?"
         " ORDER BY id", (tenant_id, parent_run_id),
@@ -826,31 +895,75 @@ def _maybe_summarize(
     ).fetchone()
     if exists is not None:
         return
-    first = _delegation_payload(rows[0])
-    task = str(first.get("task") or "")[:80]
+    run_row = conn.execute(
+        "SELECT * FROM team_runs WHERE tenant_id = ? AND run_id = ?",
+        (tenant_id, parent_run_id),
+    ).fetchone()
+    run_task = str(run_row["task"] or "") if run_row is not None else ""
+    task = run_task[:80] or str(
+        _delegation_payload(rows[0]).get("task") or ""
+    )[:80]
     lines = [f"【总结】{task}" if task else "【总结】"]
+    structured: list[dict[str, Any]] = []
     for row in rows:
         payload = _delegation_payload(row)
         speaker = str(payload.get("speaker") or row["member_agent_id"])
         state = str(row["state"])
-        summary = str(payload.get("summary") or "")
+        raw_result = payload.get("result")
+        result: dict[str, Any] = (
+            raw_result if isinstance(raw_result, dict) else {}
+        )
+        summary = str(result.get("summary") or payload.get("summary") or "")
+        structured.append({
+            "taskId": str(row["task_id"] or ""),
+            "speaker": speaker,
+            "state": state,
+            "status": result.get("status") or state,
+            "summary": summary[:2000],
+            "artifacts": result.get("artifacts") or [],
+            "openIssues": result.get("openIssues") or [],
+        })
         if state == "ended":
             lines.append(f"- {speaker}：{summary or '已完成'}")
         else:
             reason = str(payload.get("reason") or "失败")
             lines.append(f"- {speaker}：未完成（{reason}）")
-    content = "\n".join(lines)[:4000]
+    lead_text = ""
+    if run_row is not None and str(run_row["mode"]) == supervisor.MODE_SUPERVISOR:
+        try:
+            budget = json.loads(str(run_row["budget_json"] or "{}"))
+        except ValueError:
+            budget = {}
+        lead_row = conn.execute(
+            "SELECT agent_id FROM team_members WHERE tenant_id = ? AND team_id = ?"
+            " AND role = 'lead' ORDER BY id LIMIT 1",
+            (tenant_id, str(run_row["team_id"])),
+        ).fetchone()
+        if lead_row is not None:
+            synth = supervisor.synthesize_summary(
+                conn, tenant_id=tenant_id, task=run_task or task,
+                results=structured, lead_id=str(lead_row["agent_id"]),
+                budget=budget,
+            )
+            lead_text = str(synth.get("text") or "").strip()
+    content = "\n".join(lines)
+    if lead_text:
+        content = f"【总结】{task}\n{lead_text[:2000]}\n\n" + "\n".join(lines[1:])
+    content = content[:4000]
     now = _now()
-    seq = int(conn.execute(
-        "SELECT COALESCE(MAX(seq), 0) + 1 FROM messages WHERE thread_id = ?",
-        (room,),
-    ).fetchone()[0])
-    conn.execute(
-        "INSERT INTO messages (tenant_id, message_id, thread_id, turn_id, role,"
-        " content, status, seq, created_at, updated_at)"
-        " VALUES (?, ?, ?, NULL, 'assistant', ?, 'completed', ?, ?, ?)",
-        (tenant_id, "msg_" + secrets.token_hex(8), room, content, seq, now, now),
+    message_id = "msg_" + secrets.token_hex(8)
+    event = store.append(
+        room,
+        "message.completed",
+        {
+            "message_id": message_id,
+            "blocks": [{"type": "text", "text": content}],
+            "finish_reason": "stop",
+        },
+        tenant_id=tenant_id,
+        turn_id=None,
     )
+    projection.apply(conn, event)
     conn.execute(
         "UPDATE threads SET last_message_at = ?, updated_at = ? WHERE thread_id = ?",
         (now, now, room),
@@ -888,11 +1001,15 @@ def start_team_run(
 
 def claim_pending(
     conn: sqlite3.Connection, *, limit: int = 5, store: Any | None = None,
+    tenant_id: str | None = None, after_id: int = 0,
 ) -> list[sqlite3.Row]:
     """CAS pending -> running with a lease; enforce persisted dependencies."""
     from polyopus.domains.orchestration import runs
 
-    return runs.claim_pending(conn, limit=limit, store=store)
+    return runs.claim_pending(
+        conn, limit=limit, store=store, tenant_id=tenant_id,
+        after_id=after_id,
+    )
 
 
 def start_claimed(
@@ -906,11 +1023,38 @@ def start_claimed(
 
 def observe_running(
     conn: sqlite3.Connection, store: Any, *, limit: int = 20,
+    tenant_id: str | None = None, after_id: int = 0,
 ) -> int:
     """Finalize running delegations whose child turn reached a terminal state."""
     from polyopus.domains.orchestration import runs
 
-    return runs.observe_running(conn, store, limit=limit)
+    return runs.observe_running(
+        conn, store, limit=limit, tenant_id=tenant_id, after_id=after_id,
+    )
+
+
+def reclaim_expired_delegations(
+    conn: sqlite3.Connection, store: Any, *,
+    now: int | None = None, tenant_id: str | None = None,
+) -> int:
+    """Mark running delegations with expired leases dead."""
+    from polyopus.domains.orchestration import runs
+
+    return runs.reclaim_expired_delegations(
+        conn, store, now=now, tenant_id=tenant_id,
+    )
+
+
+def enforce_run_deadlines(
+    conn: sqlite3.Connection, store: Any, *,
+    now: int | None = None, tenant_id: str | None = None,
+) -> int:
+    """Fail runs that exceeded maxTotalSeconds."""
+    from polyopus.domains.orchestration import runs
+
+    return runs.enforce_run_deadlines(
+        conn, store, now=now, tenant_id=tenant_id,
+    )
 
 
 def recover_stale_runs(

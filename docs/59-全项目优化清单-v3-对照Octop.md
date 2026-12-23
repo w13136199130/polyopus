@@ -90,7 +90,7 @@
   5. 子智能体上下文加入父任务压缩摘要与可用 artifact 引用。
 - **验收**：超时/取消/崩溃/审批恢复/轮次耗尽测试；失败路径 token 有账。
 
-### [ ] O-06 团队 DAG 结果传递 + lead 综合 + 状态语义
+### [x] O-06 团队 DAG 结果传递 + lead 综合 + 状态语义
 
 - **现状问题**：`dependsOn` 只排序不传结果（`orchestration/runs.py:282-302,364-392`）；汇总为模板 SQL 直写绕过事件（`service.py:811-862`）；标题取首个 task；无自动重试/租约回收；`maxTotalSeconds` 未用；stop 后下游误放行；`observe_running` 只扫全局前 20 条；`claim_pending` 全局扫描。
 - **Octop 思路**：成员输出实时 relay 到 room；host 综合流回房间；`_peer_result_messages` 汇总成员结果；`fan_in_peer_turn` 处理收尾（`team_manager.py:378-600,729-768,1661-1694`）。
@@ -311,6 +311,7 @@
 ## 6. 完成日志
 
 - 2026-12-23：清单建立（基于现状审计与 Octop 源码复核）。
+- 2026-12-23：完成 `O-06`：delegation 持久化结构化结果 `result={summary,facts,artifacts,citations,openIssues,status}`（`_build_delegation_result`，含子会话 artifacts）；`start_claimed` 将显式依赖的上游结果摘要与 artifactId 注入下游子任务 `【上游任务结果】`；`_maybe_summarize` 改用 `team_runs.task` 标题、supervisor 模式按预算（`maxSynthesisTokens`/`synthesisTimeoutSeconds`）调用 lead 综合并保留确定性 bullet 兜底，终态总结经 `EventStore.append("message.completed") + projection.apply` 写入（SSE 可见）；终态语义：部分成功为 `degraded`、全失败 `failed`、planner fallback 全成功 `degraded`；停止上游以 `reason=stopped_*` 标记且下游级联 `dependency_cancelled`；`maxTotalSeconds` 由 `enforce_run_deadlines` 执行；`reclaim_expired_delegations` 回收租约过期的 running 委派；`claim_pending`/`observe_running` 支持 `tenant_id`/`after_id`，`observe_running` 改为 join 子 turn 仅取终态候选避免活跃行饿死；重试清理子会话/结果复用新上下文。新增 `tests/integration/test_team_collaboration.py`（上游结果/产物注入、停止级联、事件化总结+标题、超时、租约回收、观察公平性、租户过滤与游标）。
 - 2026-12-23：完成 `O-05`：`delegation.py` 子智能体循环改 `while True` + `state.rounds < max_rounds`（严格上限）；新增 `subagent_max_tokens`/`subagent_timeout_seconds` 三重预算并在 usage delta 到达时累计（超限/超时抛 `SUBAGENT_BUDGET_EXCEEDED`/`SUBAGENT_TIMEOUT`）；耗尽轮次/空结果不再伪造占位完成，记录 `subagent_runs.status=failed` 并结算 usage（`_settle_child_failure`），取消记录 `cancelled`；每轮 model/tool 后持久化 `subagent_runs`；取消检查提升到每 2 个 delta；审批恢复前校验 `capabilities_hash`（变更则 fail-closed `SUBAGENT_CAPABILITIES_CHANGED`）；子上下文追加父任务压缩摘要与最多 5 个可用 artifact 引用；delegation steps 状态按 `ok` 记 completed/failed。新增 `tests/integration/test_subagent_reliability.py`（轮次上限与用量/消息持久化、token 预算、超时、取消状态与用量、恢复能力哈希校验）。
 - 2026-12-23：完成 `O-04`：`worker_loop.claim_next` 改为会话级互斥（同 `thread_id` 存在 `running/cancel_requested/waiting_approval` 时其 queued turn 不被领取，其他会话仍可并发领取；SELECT+UPDATE 双重 NOT EXISTS CAS）；`run_worker_loop` 支持独立 `executor_id`；`start_embedded(concurrency=N)` 与 `poly worker --concurrency N` 支持 1–32 个 turn worker 线程（各自唯一 executor 身份），`Settings.turn_worker_concurrency`（`POLY_TURN_WORKER_CONCURRENCY`）与 `poly serve` 接线；`--once` 按并发数均分上限。新增 `tests/integration/test_thread_serialization.py`（同会话排队/跨会话并发、审批等待阻塞同会话、并发 claim 仅一个赢家、多 worker executor 身份唯一、CLI 参数）。
 - 2026-12-23：完成 `O-03`：`recovery.recover_expired` 改为每个 expired run 一个事务（run CAS + turn 状态迁移 + 终态事件一次提交，故障注入可整体回滚重试）；新增 orphan turn 扫描（`claim_next` 后崩溃无 run、run 终态而 turn 仍活跃、有检查点可续跑），`fail_turn`/`_cleanup_streaming_messages`/`_clear_checkpoints` 支持 `commit=False` 复用外层事务；`worker_loop.run_worker_loop` 启动恢复后每 25s（可配 `sweep_seconds`）周期 sweep，连接重建时重置。新增 `tests/integration/test_orphan_recovery.py`（事务回滚原子性、无 run 孤儿失败、终态 run 对账、检查点孤儿回队、周期 sweep）。

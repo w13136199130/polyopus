@@ -8,6 +8,7 @@ stale-planning recovery.
 
 from __future__ import annotations
 
+import json
 import secrets
 import sqlite3
 from typing import Any
@@ -288,34 +289,105 @@ def _dependency_block(
         return "", ""
     placeholders = ",".join("?" for _ in deps)
     dep_rows = conn.execute(
-        "SELECT task_id, state FROM delegations WHERE tenant_id = ?"
+        "SELECT task_id, state, payload_json FROM delegations"
+        " WHERE tenant_id = ?"
         f" AND parent_run_id = ? AND task_id IN ({placeholders})",
         (row["tenant_id"], row["parent_run_id"], *deps),
     ).fetchall()
-    states = {str(dep["task_id"]): str(dep["state"]) for dep in dep_rows}
+    states = {
+        str(dep["task_id"]): (
+            str(dep["state"]),
+            str(_delegation_payload(dep).get("reason") or ""),
+        )
+        for dep in dep_rows
+    }
     for dep_id in deps:
-        state = states.get(dep_id)
-        if state is None or state == "dead":
+        state, reason = states.get(dep_id, ("", ""))
+        if state == "ended":
+            if reason.startswith(("stopped_", "cancelled")):
+                return "dead", "dependency_cancelled"
+            continue
+        if not state or state == "dead":
+            if state == "dead" and reason.startswith(("stopped_", "cancelled")):
+                return "dead", "dependency_cancelled"
             return "dead", "dependency_failed"
         if state != "ended":
             return "wait", ""
     return "", ""
 
 
+def _task_with_dependency_results(
+    conn: sqlite3.Connection, row: sqlite3.Row, task: str,
+) -> str:
+    """Append explicit upstream task results/artifact refs to the child task."""
+    deps = _depends_on(row)
+    if not deps:
+        return task
+    placeholders = ",".join("?" for _ in deps)
+    dep_rows = conn.execute(
+        "SELECT * FROM delegations WHERE tenant_id = ?"
+        f" AND parent_run_id = ? AND task_id IN ({placeholders})",
+        (row["tenant_id"], row["parent_run_id"], *deps),
+    ).fetchall()
+    by_task = {str(dep["task_id"]): dep for dep in dep_rows}
+    sections: list[str] = []
+    for dep_id in deps:
+        dep = by_task.get(dep_id)
+        if dep is None or str(dep["state"]) != "ended":
+            continue
+        payload = _delegation_payload(dep)
+        raw_result = payload.get("result")
+        result: dict[str, Any] = (
+            raw_result if isinstance(raw_result, dict) else {}
+        )
+        speaker = str(payload.get("speaker") or dep["member_agent_id"])
+        summary = str(
+            result.get("summary") or payload.get("summary") or ""
+        ).strip()
+        line = (
+            f"- {dep_id}（{speaker}）状态={result.get('status') or 'completed'}: "
+            f"{summary[:1500] or '无摘要'}"
+        )
+        artifacts = result.get("artifacts")
+        if isinstance(artifacts, list) and artifacts:
+            ids = [
+                str(item.get("artifactId"))
+                for item in artifacts
+                if isinstance(item, dict) and item.get("artifactId")
+            ][:8]
+            if ids:
+                line += "\n  产物: " + ", ".join(ids)
+        sections.append(line)
+    if not sections:
+        return task
+    return task + "\n\n【上游任务结果】\n" + "\n".join(sections)
+
+
 def claim_pending(
     conn: sqlite3.Connection, *, limit: int = 5, store: Any | None = None,
+    tenant_id: str | None = None, after_id: int = 0,
 ) -> list[sqlite3.Row]:
     """CAS pending -> running with a lease; enforce persisted dependencies.
 
     Higher-priority tasks are claimed first. A task starts only after all
     `depends_on` tasks ended; failed/missing dependencies mark it dead with
-    `dependency_failed` so downstream tasks fail fast without wedging.
+    `dependency_failed` (or `dependency_cancelled` when the upstream was
+    stopped) so downstream tasks fail fast without wedging.
     """
     now = _now()
+    where = [
+        "state = 'pending'",
+        "(next_retry_at IS NULL OR next_retry_at <= ?)",
+        "id > ?",
+    ]
+    params: list[object] = [now, max(0, int(after_id))]
+    if tenant_id is not None:
+        where.insert(0, "tenant_id = ?")
+        params.insert(0, tenant_id)
     rows = conn.execute(
-        "SELECT * FROM delegations WHERE state = 'pending'"
-        " AND (next_retry_at IS NULL OR next_retry_at <= ?)"
-        " ORDER BY priority DESC, id ASC", (now,),
+        "SELECT * FROM delegations WHERE " + " AND ".join(where)
+        + " ORDER BY priority DESC, id ASC",
+        tuple(params),
     ).fetchall()
     active_store = store
     claimed: list[sqlite3.Row] = []
@@ -386,9 +458,10 @@ def start_claimed(
             conn.commit()
         turn_id = str(payload.get("child_turn_id") or "")
         if not turn_id:
+            dispatch_task = _task_with_dependency_results(conn, row, task)
             turn_id, _ = conversations.post_turn(
                 conn, store, tenant_id=tenant_id, owner_id=by,
-                thread_id=child, content=task, mode="act",
+                thread_id=child, content=dispatch_task, mode="act",
             )
             payload["child_turn_id"] = turn_id
             _save_payload(conn, str(row["delegation_id"]), payload)
@@ -418,56 +491,178 @@ def start_claimed(
 
 def observe_running(
     conn: sqlite3.Connection, store: Any, *, limit: int = 20,
+    tenant_id: str | None = None, after_id: int = 0,
 ) -> int:
-    """Finalize running delegations whose child turn reached a terminal state."""
+    """Finalize running delegations whose child turn reached a terminal state.
+
+    Candidate selection joins the child turn so active rows cannot starve
+    finished ones behind the ``limit`` window; active rows still get their
+    lease heartbeat refreshed in bulk. ``tenant_id``/``after_id`` allow
+    tenant-scoped paging.
+    """
     now = _now()
+    update_sql = (
+        "UPDATE delegations SET lease_until = ?, last_heartbeat_at = ?"
+        " WHERE state = 'running'"
+    )
+    update_params: list[object] = [now + DELEGATION_LEASE_SECONDS, now]
+    if tenant_id is not None:
+        update_sql += " AND tenant_id = ?"
+        update_params.append(tenant_id)
+    conn.execute(update_sql, tuple(update_params))
+    where = [
+        "d.state = 'running'",
+        "d.id > ?",
+        "json_extract(d.payload_json, '$.child_turn_id') IS NOT NULL",
+        "json_extract(d.payload_json, '$.child_turn_id') <> ''",
+        "(t.turn_id IS NULL OR t.status IN ('completed', 'failed', 'cancelled'))",
+    ]
+    params: list[object] = [max(0, int(after_id))]
+    if tenant_id is not None:
+        where.insert(0, "d.tenant_id = ?")
+        params.insert(0, tenant_id)
+    params.append(max(1, int(limit)))
     rows = conn.execute(
-        "SELECT * FROM delegations WHERE state = 'running'"
-        " ORDER BY id LIMIT ?", (max(1, limit),),
+        "SELECT d.*, t.status AS child_turn_status FROM delegations d"
+        " LEFT JOIN turns t ON t.tenant_id = d.tenant_id"
+        " AND t.turn_id = json_extract(d.payload_json, '$.child_turn_id')"
+        " WHERE " + " AND ".join(where)
+        + " ORDER BY d.id LIMIT ?",
+        tuple(params),
     ).fetchall()
     finished = 0
     for row in rows:
-        payload = _delegation_payload(row)
-        turn_id = str(payload.get("child_turn_id") or "")
-        if not turn_id:
-            conn.execute(
-                "UPDATE delegations SET lease_until = ?, last_heartbeat_at = ?"
-                " WHERE delegation_id = ?",
-                (now + DELEGATION_LEASE_SECONDS, now, row["delegation_id"]),
-            )
-            conn.commit()
-            continue
-        turn = conn.execute(
-            "SELECT status FROM turns WHERE tenant_id = ? AND turn_id = ?",
-            (row["tenant_id"], turn_id),
-        ).fetchone()
-        if turn is None:
+        status = row["child_turn_status"]
+        if status is None:
             _finish_delegation(
                 conn, store, row, state="dead", reason="missing_turn", summary="",
             )
             finished += 1
             continue
-        status = str(turn["status"])
-        if status == "completed":
+        status_text = str(status)
+        if status_text == "completed":
             _finish_delegation(
                 conn, store, row, state="ended", reason="",
                 summary=_latest_answer(conn, str(row["child_thread_id"] or "")),
             )
             finished += 1
-        elif status in ("failed", "cancelled"):
+        elif status_text in ("failed", "cancelled"):
             _finish_delegation(
-                conn, store, row, state="dead", reason=f"turn_{status}",
+                conn, store, row, state="dead", reason=f"turn_{status_text}",
                 summary=_latest_answer(conn, str(row["child_thread_id"] or "")),
             )
             finished += 1
-        else:  # queued|running|waiting_approval|cancel_requested
-            conn.execute(
-                "UPDATE delegations SET lease_until = ?, last_heartbeat_at = ?"
-                " WHERE delegation_id = ?",
-                (now + DELEGATION_LEASE_SECONDS, now, row["delegation_id"]),
-            )
-            conn.commit()
+    conn.commit()
     return finished
+
+
+def _stop_child_turn(conn: sqlite3.Connection, store: Any, row: sqlite3.Row,
+                     *, by: str = "system") -> None:
+    payload = _delegation_payload(row)
+    turn_id = str(payload.get("child_turn_id") or "")
+    thread_id = str(row["child_thread_id"] or payload.get("child_thread_id") or "")
+    if not turn_id or not thread_id:
+        return
+    from polyopus.domains.conversations import service as conversations
+
+    try:
+        conversations.stop_turn(
+            conn, store, tenant_id=str(row["tenant_id"]),
+            owner_id=str(payload.get("by") or by),
+            thread_id=thread_id, turn_id=turn_id,
+        )
+    except Exception:  # noqa: BLE001 - stopping is best effort
+        pass
+
+
+def reclaim_expired_delegations(
+    conn: sqlite3.Connection, store: Any, *,
+    now: int | None = None, tenant_id: str | None = None,
+) -> int:
+    """Reclaim running delegations whose lease expired without a heartbeat."""
+    ts = _now() if now is None else int(now)
+    sql = (
+        "SELECT * FROM delegations WHERE state = 'running'"
+        " AND lease_until IS NOT NULL AND lease_until < ?"
+    )
+    params: list[object] = [ts]
+    if tenant_id is not None:
+        sql += " AND tenant_id = ?"
+        params.append(tenant_id)
+    rows = conn.execute(sql + " ORDER BY id", tuple(params)).fetchall()
+    reclaimed = 0
+    for row in rows:
+        payload = _delegation_payload(row)
+        turn_id = str(payload.get("child_turn_id") or "")
+        if turn_id:
+            turn = conn.execute(
+                "SELECT status FROM turns WHERE tenant_id = ? AND turn_id = ?",
+                (str(row["tenant_id"]), turn_id),
+            ).fetchone()
+            if turn is not None and str(turn["status"]) in (
+                "completed", "failed", "cancelled",
+            ):
+                # Terminal child turns are finalized by observe_running.
+                continue
+        _stop_child_turn(conn, store, row)
+        _finish_delegation(
+            conn, store, row, state="dead", reason="lease_expired", summary="",
+        )
+        reclaimed += 1
+    return reclaimed
+
+
+def enforce_run_deadlines(
+    conn: sqlite3.Connection, store: Any, *,
+    now: int | None = None, tenant_id: str | None = None,
+) -> int:
+    """Fail runs that exceeded their persisted maxTotalSeconds deadline."""
+    ts = _now() if now is None else int(now)
+    sql = (
+        "SELECT * FROM team_runs WHERE state IN ('planning', 'planned', 'running')"
+    )
+    params: list[object] = []
+    if tenant_id is not None:
+        sql += " AND tenant_id = ?"
+        params.append(tenant_id)
+    expired = 0
+    for run in conn.execute(sql + " ORDER BY id", tuple(params)).fetchall():
+        try:
+            budget = json.loads(str(run["budget_json"] or "{}"))
+        except ValueError:
+            budget = {}
+        try:
+            limit = int(budget.get(
+                "maxTotalSeconds", supervisor.DEFAULT_BUDGET["maxTotalSeconds"],
+            ))
+        except (TypeError, ValueError):
+            limit = int(supervisor.DEFAULT_BUDGET["maxTotalSeconds"])
+        started_at = int(run["updated_at"] or run["created_at"] or 0)
+        if ts - started_at < max(1, limit):
+            continue
+        run_tenant = str(run["tenant_id"])
+        run_id = str(run["run_id"])
+        rows = conn.execute(
+            "SELECT * FROM delegations WHERE tenant_id = ? AND parent_run_id = ?"
+            " AND state IN ('pending', 'running') ORDER BY id",
+            (run_tenant, run_id),
+        ).fetchall()
+        for row in rows:
+            if str(row["state"]) == "running":
+                _stop_child_turn(conn, store, row)
+            _finish_delegation(
+                conn, store, row, state="dead", reason="run_timeout", summary="",
+            )
+        conn.execute(
+            "UPDATE team_runs SET state = 'failed',"
+            " ended_at = COALESCE(ended_at, ?), updated_at = ?"
+            " WHERE tenant_id = ? AND run_id = ?"
+            " AND state IN ('planning', 'planned', 'running')",
+            (ts, ts, run_tenant, run_id),
+        )
+        conn.commit()
+        expired += 1
+    return expired
 
 
 def _latest_answer(conn: sqlite3.Connection, thread_id: str) -> str:

@@ -31,6 +31,8 @@ DEFAULT_BUDGET: dict[str, Any] = {
     "maxPlannerTokens": 4000,
     "planningTimeoutSeconds": 10.0,
     "maxTotalSeconds": 3600,
+    "maxSynthesisTokens": 1200,
+    "synthesisTimeoutSeconds": 10.0,
 }
 
 _TASK_MAX_CHARS = 2000
@@ -76,6 +78,17 @@ def normalize_budget(
         timeout = max(0.05, min(120.0, float(timeout_raw)))
     except (TypeError, ValueError):
         timeout = float(DEFAULT_BUDGET["planningTimeoutSeconds"])
+    synth_timeout_raw = merged.get(
+        "synthesisTimeoutSeconds",
+        merged.get(
+            "synthesis_timeout_seconds",
+            DEFAULT_BUDGET["synthesisTimeoutSeconds"],
+        ),
+    )
+    try:
+        synth_timeout = max(0.05, min(120.0, float(synth_timeout_raw)))
+    except (TypeError, ValueError):
+        synth_timeout = float(DEFAULT_BUDGET["synthesisTimeoutSeconds"])
     return {
         "maxTasks": _int_budget(merged, "maxTasks", "max_tasks", 8, 1, 32),
         "maxPlanningRounds": _int_budget(
@@ -88,6 +101,11 @@ def normalize_budget(
         "maxTotalSeconds": _int_budget(
             merged, "maxTotalSeconds", "max_total_seconds", 3600, 1, 86_400,
         ),
+        "maxSynthesisTokens": _int_budget(
+            merged, "maxSynthesisTokens", "max_synthesis_tokens",
+            1200, 1, 16_000,
+        ),
+        "synthesisTimeoutSeconds": synth_timeout,
     }
 
 
@@ -405,6 +423,81 @@ def generate_plan(
     )
 
 
+def synthesize_summary(
+    conn: sqlite3.Connection, *,
+    tenant_id: str,
+    task: str,
+    results: list[dict[str, Any]],
+    lead_id: str | None,
+    budget: dict[str, Any],
+    gateway: Any | None = None,
+) -> dict[str, Any]:
+    """Bounded lead-model synthesis over member results; deterministic fallback.
+
+    Returns ``{"text", "synthesized", "reason", "usage"}``. Any model failure,
+    timeout or budget overrun yields empty text + a reason so the caller keeps
+    its deterministic bullet summary.
+    """
+    if not lead_id:
+        return {
+            "text": "", "synthesized": False, "reason": "no_lead", "usage": {},
+        }
+    timeout = float(budget.get(
+        "synthesisTimeoutSeconds", DEFAULT_BUDGET["synthesisTimeoutSeconds"],
+    ))
+    max_tokens = int(budget.get(
+        "maxSynthesisTokens", DEFAULT_BUDGET["maxSynthesisTokens"],
+    ))
+    if timeout <= 0 or max_tokens <= 0:
+        return {
+            "text": "", "synthesized": False, "reason": "synthesis_disabled",
+            "usage": {},
+        }
+    system = (
+        "你是团队协调者（supervisor）。请基于成员的结构化结果，用简洁中文"
+        "总结：关键结论、产物/依据、遗留问题与建议下一步；不要编造未出现的"
+        "事实。只输出总结正文。"
+    )
+    payload = {
+        "task": task[:2000],
+        "results": results[:32],
+    }
+    try:
+        gw = gateway
+        model = "synthesis"
+        if gw is None:
+            gw, model = _resolve_lead_gateway(
+                conn, tenant_id=tenant_id, lead_id=lead_id,
+            )
+        request = gt.ModelRequest(
+            model=model,
+            messages=(
+                gt.ChatMessage(role="system", content=system),
+                gt.ChatMessage(
+                    role="user",
+                    content=json.dumps(payload, ensure_ascii=False)[:16000],
+                ),
+            ),
+            max_output_tokens=min(1200, max_tokens),
+            tenant_id=tenant_id,
+        )
+        text, usage = asyncio.run(_collect_planner_stream(
+            gw, request, timeout_seconds=timeout, max_tokens=max_tokens,
+        ))
+        clean = (text or "").strip()
+        return {
+            "text": clean,
+            "synthesized": bool(clean),
+            "reason": "" if clean else "synthesis_empty",
+            "usage": usage,
+        }
+    except Exception as exc:  # noqa: BLE001 - deterministic fallback wins
+        return {
+            "text": "", "synthesized": False,
+            "reason": f"synthesis_failed:{type(exc).__name__}", "usage": {},
+        }
+
+
 def _finish_usage(usage: dict[str, Any], started: float) -> dict[str, Any]:
     return {
         **usage,
@@ -541,7 +634,8 @@ def finish_run_for_parent(
     if all(state == "ended" for state in delegation_states):
         state = "degraded" if planner == "fallback" else "completed"
     elif any(state == "ended" for state in delegation_states):
-        state = "failed"
+        # Partial success: some tasks completed, others failed/stopped.
+        state = "degraded"
     else:
         state = "failed"
     now = int(time.time())
@@ -636,5 +730,6 @@ __all__ = [
     "parse_plan_text",
     "random_run_id",
     "recover_stale_planning_runs",
+    "synthesize_summary",
     "update_run_plan",
 ]
