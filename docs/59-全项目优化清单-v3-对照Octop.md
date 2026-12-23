@@ -142,7 +142,7 @@
   - intake：trigger 增加 `attempts/next_retry_at/terminal_state`，指数退避 + 死信可人工重放；批量改小或单条 claim；leader lease 续租。
 - **验收**：慢 ticket 不被重排；并发双 worker outbox 不互相覆盖；毒 trigger 进入 dead 且不饿死后续。
 
-### [ ] O-10 统一 JobRuntime 真正落地
+### [x] O-10 统一 JobRuntime 真正落地（运行时硬化 + 去重 handler；剩余 loop 迁移见 O-10b）
 
 - **现状问题**：只有 `data_jobs`/`knowledge.embed` 真正入队；`memory.extract`/`outbox.reply` handler 重复包装专用循环；8+ loop 仍各自实现租约/轮询；PG 心跳被禁用；enqueue 幂等复用旧终态任务；lease 过期重排无退避；claim 只扫前 200 条。
 - **Octop 思路**：DB 当队列 + 单一 claim/lease 语义；后台任务有明确 `Semaphore` 并发上限与启动 resume。
@@ -152,6 +152,11 @@
   3. 修 PG 心跳（不依赖 `_db_file`）；backoff 加 jitter；租约过期重排也退避；`enqueue` 区分 active 去重与显式 requeue；claim 按队列分页 / 索引匹配（`ORDER BY` 与索引对齐）。
   4. legacy/unified 双状态（knowledge job）收敛成单一真相源。
 - **验收**：kill worker 后任务在租约到期后由另一 worker 接管一次；PG 集成测试长任务租约有效；死信可重放且不误复用旧键。
+
+### [ ] O-10b 其余 worker loop 迁移到统一 JobRuntime + knowledge 单一路径
+
+- **剩余项**：`ticket/delegation/intake/scheduler/channels/proactive/backup` 等 loop 仍保留各自轮询/租约实现；knowledge `_schedule_embedding_job` 仍有同步内联执行路径，统一队列与 legacy 表仍双写镜像。
+- **后续方向**：逐个把 loop 迁移为 JobHandler（保留现有 lease/CAS 语义），删除 legacy 轮询代码；为 knowledge 索引建立唯一执行入口（统一 jobs 驱动，legacy 表只做只读镜像或合并）；补未迁移白名单门禁。
 
 ### [ ] O-11 安全默认值与“文档 → 代码”一致性
 
@@ -316,6 +321,7 @@
 ## 6. 完成日志
 
 - 2026-12-23：清单建立（基于现状审计与 Octop 源码复核）。
+- 2026-12-23：完成 `O-10`（运行时硬化 + 去重 handler）：`JobRuntime.enqueue` 对 terminal（done/dead/cancelled）idempotency key 重新打开为 pending 新尝试而非返回旧终态；`fail` 退避加 jitter；`_reconcile_locked` 首次过期立即接管、重复崩溃按 attempts 指数退避+jitter；`claim` 改为按 due queue 分别选取最佳候选并跳过已饱和队列（消除 200 行窗口导致的跨队列饥饿）；`_start_heartbeat` 支持 PostgreSQL DSN（独立 `PostgresConnection`）并对瞬时 DB 错误重试而非静默停止；移除 `jobs_loop` 中重复包装的 `memory.extract`/`outbox.reply` handler；`knowledge.embed` handler 以统一 job lease 为唯一执行权威，允许恢复 stale legacy running 行并按统一 attempts 同步。新增 `tests/integration/test_jobs_runtime_o10.py`（终态 key 重开、重复租约过期退避、饱和队列公平、knowledge stale running 恢复）；更新 `test_jobs_runtime.py` handler 断言。剩余 loop 迁移与 knowledge 单一路径登记为 `O-10b`。
 - 2026-12-23：完成 `O-09`：Ticket `run_assignment` 增加独立连接心跳线程（默认 15s，检测 assignment 已结束自动退出）并拆分 `_run_assignment_body`；`watchdog_scan` 回收前检查最新 turn 状态（queued/running/waiting_approval/cancel_requested 不回收）；Outbox 默认 event_id 改为确定性 sha256（跨进程稳定），`OutboxItem` 增加 `lease_until`，`mark_sent/mark_failed/mark_dead` 按 `status='pending' AND attempts AND next_retry_at` CAS，过期 worker 不可覆盖新租约；`_notify_safe` 按 item 隔离通知/审计异常；新增 `migrations/0108_intake_retry.sql`（+PG twin）为 triggers 增加 `attempts/next_retry_at/last_error`，intake 单触发 CAS 递增 attempts、失败指数退避、达 `MAX_ATTEMPTS` 进入 `disposition=dead`，提供 `replay_dead_triggers` 重放；批次每触发 `renew` leader lease，默认批次降为 10。新增 `tests/integration/test_queue_reliability.py`（心跳续期、活跃 turn 不回收、确定性 event id、outbox 租约 CAS、通知失败隔离、intake 毒 trigger 退避/死信/重放）。
 - 2026-12-23：完成 `O-08`（核心韧性修复）：新增 `migrations/0107_async_tool_child_pid.sql`（+PG twin）记录异步工具子进程 PID；`_run_job` 轮询 DB 状态实现跨进程取消（远端取消后 0.25s 内杀进程组且不覆盖终态事件），记 `child_pid`；`async_control.recover_orphaned_async_calls` 同主机按 `child_pid` 强杀孤儿进程，并将行 CAS + `tool.failed` 事件放同一事务；`_finalize` 改为单事务 CAS + artifact + 事件（失败 CAS 不产生孤儿 artifact/事件），大输出写入 workspace `tool_outputs/<thread>/<artifactId>.txt` 且 `artifact.read` 可读；配额计数忽略心跳超过 300s 的 stale running 行；`_db_path` 对 PostgreSQL/内存库明确 fail-fast `SERVICE_UNAVAILABLE/ASYNC_TOOL_UNSUPPORTED`；新增内置只读工具 `async.result`（按 tool_call_id、同会话校验查询异步结果，运行中返回 pollAfterSeconds）并加入 baseline；`async_tool_child` 导入 domain 工具注册以支持无 DB 的 web.fetch 等真实工具。新增 `tests/integration/test_async_tool_reliability.py`（跨进程取消、失败 CAS 无残留、artifact 可读、孤儿 PID 强杀、stale 配额、async.result、PG fail-fast）。
 - 2026-12-23：完成 `O-07`：`delegation._child_resource_briefing` 按“父快照 ∩ 子 profile”计算并注入子智能体请求级 system briefing（技能名称/描述/内容摘要、KB 检索依据、按 `memoryScope` 过滤的记忆；越权声明的技能/知识库显式标注“未授权…已忽略”）；briefing 仅拼到当次 `ModelRequest.messages` 首条 system（`_with_system_briefing`），不写入 `subagent_runs.messages_json` 与聊天消息；`delegation_child._child_profile` 统一解析冻结/实时 profile；团队 `start_claimed` 为成员子会话写入 `dispatchBriefing`（团队任务+子任务+角色），engine/approval 在模型请求时以 `_with_system_briefing` 合并（含审批恢复轮），不落聊天历史；成员仍使用各自发布版本的技能/KB/记忆快照。新增 `tests/integration/test_resource_injection.py`（技能/KB/记忆可见性与未授权显式拒绝、跨 owner 记忆隔离、briefing 不落盘、团队派发 briefing 请求级注入）。

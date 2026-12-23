@@ -411,9 +411,8 @@ def test_builtin_handlers_and_legacy_adoption_are_idempotent(
     conn: sqlite3.Connection,
 ) -> None:
     runtime = jobs_loop.register_builtin_handlers(JobRuntime(conn, owner="w"))
-    assert {"data_jobs", "knowledge.embed", "memory.extract", "outbox.reply"} <= (
-        set(runtime.handlers)
-    )
+    assert {"data_jobs", "knowledge.embed"} <= set(runtime.handlers)
+    assert not ({"memory.extract", "outbox.reply"} & set(runtime.handlers))
     now = int(time.time())
     conn.execute(
         "INSERT INTO data_jobs (job_id, tenant_id, user_id, kind, scope_json,"

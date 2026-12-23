@@ -76,19 +76,14 @@ def _knowledge_embed_handler(
         status = str(row["status"])
         if status == "done":
             return {"jobId": job_id, "status": "done", "skipped": True}
-        if status == "running":
-            raise AppError(
-                "CONFLICT", details={
-                    "jobId": job_id,
-                    "reason": "job_already_running",
-                },
-            )
+        # The unified job lease is the single authority: a legacy "running"
+        # row is stale after a crash/reclaim and must be resumable here.
         now = int(time.time())
         ctx.conn.execute(
             "UPDATE knowledge_embedding_jobs SET status = 'running',"
-            " attempts = attempts + 1, locked_at = ?, updated_at = ?"
+            " attempts = ?, locked_at = ?, updated_at = ?"
             " WHERE id = ? AND status != 'done'",
-            (now, now, int(row["id"])),
+            (max(1, int(ctx.attempts)), now, now, int(row["id"])),
         )
     job = knowledge_jobs.get_job(ctx.conn, tenant_id, job_id)
     ctx.heartbeat()
@@ -112,46 +107,15 @@ def _knowledge_embed_handler(
     return {"jobId": job_id, "status": str(updated["status"])}
 
 
-def _memory_extract_handler(
-    ctx: JobContext, payload: dict[str, Any],
-) -> dict[str, Any]:
-    from polyopus.workers import memory_loop
-
-    ctx.heartbeat()
-    now_value = payload.get("now")
-    now = int(now_value) if isinstance(now_value, (int, float)) else None
-    handled = memory_loop.memory_once(ctx.conn, now=now)
-    return {"handled": handled}
-
-
-def _outbox_reply_handler(
-    ctx: JobContext, payload: dict[str, Any],
-) -> dict[str, Any]:
-    from polyopus.workers import outbox_loop
-
-    del payload
-    ctx.heartbeat()
-    stats = outbox_loop.dispatch_once(ctx.conn)
-    return {"stats": stats}
-
-
 def register_builtin_handlers(runtime: JobRuntime) -> JobRuntime:
-    """Register the first-wave migrated queues on a job runtime."""
+    """Register migrated queues on a job runtime (no duplicate wrappers)."""
     runtime.register(JobHandler(
         "data_jobs", _data_jobs_handler, max_attempts=1,
         lease_seconds=300, max_concurrency=2,
     ))
     runtime.register(JobHandler(
-        "knowledge.embed", _knowledge_embed_handler, max_attempts=5,
+        "knowledge.embed", _knowledge_embed_handler, max_attempts=3,
         lease_seconds=180, max_concurrency=1,
-    ))
-    runtime.register(JobHandler(
-        "memory.extract", _memory_extract_handler, max_attempts=3,
-        lease_seconds=300, max_concurrency=1,
-    ))
-    runtime.register(JobHandler(
-        "outbox.reply", _outbox_reply_handler, max_attempts=3,
-        lease_seconds=60, max_concurrency=1,
     ))
     return runtime
 

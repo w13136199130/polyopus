@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import os
+import random
 import secrets
 import sqlite3
 import threading
@@ -363,14 +364,6 @@ class JobRuntime:
         key = str(idempotency_key or "")
         with transaction(self.conn):
             ts = db_now(self.conn, now)
-            if key:
-                existing = self.conn.execute(
-                    "SELECT * FROM jobs WHERE queue = ? AND idempotency_key = ?",
-                    (queue, key),
-                ).fetchone()
-                if existing is not None:
-                    return _job_from_row(existing)
-            jid = job_id or "jb_" + secrets.token_hex(8)
             scheduled = (
                 int(run_after) if run_after is not None
                 else ts + max(0, int(delay_seconds))
@@ -384,6 +377,34 @@ class JobRuntime:
                 ),
             )
             prio = int(priority) if priority is not None else 0
+            if key:
+                existing = self.conn.execute(
+                    "SELECT * FROM jobs WHERE queue = ? AND idempotency_key = ?",
+                    (queue, key),
+                ).fetchone()
+                if existing is not None:
+                    if str(existing["status"]) in ("pending", "running"):
+                        return _job_from_row(existing)
+                    # Reopening a terminal key must schedule fresh work instead
+                    # of silently returning the old done/dead/cancelled job.
+                    self.conn.execute(
+                        "UPDATE jobs SET status = 'pending', payload_json = ?,"
+                        " kind = ?, priority = ?, attempts = 0,"
+                        " max_attempts = ?, tenant_id = ?, lease_owner = NULL,"
+                        " lease_until = NULL, run_after = ?, error_code = '',"
+                        " error_text = '', result_json = NULL, finished_at = NULL,"
+                        " updated_at = ? WHERE id = ?",
+                        (
+                            body, kind, prio, attempts_limit, tenant_id,
+                            scheduled, ts, int(existing["id"]),
+                        ),
+                    )
+                    row = self.conn.execute(
+                        "SELECT * FROM jobs WHERE id = ?", (int(existing["id"]),),
+                    ).fetchone()
+                    assert row is not None
+                    return _job_from_row(row)
+            jid = job_id or "jb_" + secrets.token_hex(8)
             self.conn.execute(
                 "INSERT INTO jobs (job_id, tenant_id, queue, kind, payload_json,"
                 " status, priority, attempts, max_attempts, idempotency_key,"
@@ -410,19 +431,38 @@ class JobRuntime:
             " AND attempts >= max_attempts",
             (ts, ts, ts),
         )
-        requeued = self.conn.execute(
-            "UPDATE jobs SET status = 'pending', lease_owner = NULL,"
-            " lease_until = NULL, run_after = ?, updated_at = ?,"
-            " error_code = CASE WHEN error_code = ''"
-            "   THEN 'lease_expired' ELSE error_code END,"
-            " error_text = CASE WHEN error_text = ''"
-            "   THEN 'worker lease expired; retrying' ELSE error_text END"
-            " WHERE status = 'running' AND lease_until IS NOT NULL"
-            " AND lease_until < ? AND attempts < max_attempts",
-            (ts, ts, ts),
-        )
+        expired = self.conn.execute(
+            "SELECT * FROM jobs WHERE status = 'running'"
+            " AND lease_until IS NOT NULL AND lease_until < ?"
+            " AND attempts < max_attempts ORDER BY id",
+            (ts,),
+        ).fetchall()
+        requeued_count = 0
+        for row in expired:
+            queue = str(row["queue"])
+            handler = self._handlers.get(queue)
+            base = handler.backoff_base if handler is not None else self.backoff_base
+            cap = handler.backoff_max if handler is not None else self.backoff_max
+            attempts = int(row["attempts"] or 0)
+            # First expiry is recoverable immediately (crash takeover); a job
+            # that repeatedly loses its worker back offs with jitter.
+            delay = 0
+            if attempts > 1:
+                raw = min(base * (2 ** (attempts - 2)), cap)
+                delay = int(raw + random.uniform(0, min(1.0, raw * 0.1)))
+            cur = self.conn.execute(
+                "UPDATE jobs SET status = 'pending', lease_owner = NULL,"
+                " lease_until = NULL, run_after = ?, updated_at = ?,"
+                " error_code = CASE WHEN error_code = ''"
+                "   THEN 'lease_expired' ELSE error_code END,"
+                " error_text = CASE WHEN error_text = ''"
+                "   THEN 'worker lease expired; retrying' ELSE error_text END"
+                " WHERE id = ? AND status = 'running'",
+                (ts + delay, ts, int(row["id"])),
+            )
+            requeued_count += int(cur.rowcount or 0)
         return {
-            "requeued": int(requeued.rowcount or 0),
+            "requeued": requeued_count,
             "dead": int(dead.rowcount or 0),
         }
 
@@ -462,16 +502,16 @@ class JobRuntime:
                 " FOR UPDATE SKIP LOCKED"
                 if dialect_of_connection(self.conn) == POSTGRESQL else ""
             )
-            rows = self.conn.execute(
-                "SELECT * FROM jobs WHERE " + " AND ".join(where)
-                + " ORDER BY priority DESC, run_after ASC, id ASC LIMIT 200"
-                + lock_clause,
-                tuple(params),
-            ).fetchall()
+            queue_sql = (
+                "SELECT DISTINCT queue FROM jobs WHERE " + " AND ".join(where)
+                + " ORDER BY queue"
+            )
+            queue_rows = self.conn.execute(queue_sql, tuple(params)).fetchall()
             chosen: sqlite3.Row | None = None
             chosen_handler: JobHandler | None = None
-            for row in rows:
-                row_queue = str(row["queue"])
+            chosen_key: tuple[int, int, int] | None = None
+            for qrow in queue_rows:
+                row_queue = str(qrow[0])
                 handler = self._handlers.get(row_queue)
                 if handler is not None and handler.max_concurrency is not None:
                     running = self.conn.execute(
@@ -483,9 +523,23 @@ class JobRuntime:
                         handler.max_concurrency
                     ):
                         continue
-                chosen = row
-                chosen_handler = handler
-                break
+                row = self.conn.execute(
+                    "SELECT * FROM jobs WHERE " + " AND ".join(where)
+                    + " AND queue = ? ORDER BY priority DESC, run_after ASC,"
+                    " id ASC LIMIT 1" + lock_clause,
+                    (*params, row_queue),
+                ).fetchone()
+                if row is None:
+                    continue
+                key = (
+                    -int(row["priority"] or 0),
+                    int(row["run_after"] or 0),
+                    int(row["id"]),
+                )
+                if chosen_key is None or key < chosen_key:
+                    chosen = row
+                    chosen_handler = handler
+                    chosen_key = key
             if chosen is None:
                 return None
             ttl = max(
@@ -603,7 +657,10 @@ class JobRuntime:
             delay = (
                 int(max(0, float(retry_after)))
                 if retry_after is not None
-                else min(base * (2 ** max(0, attempts - 1)), cap)
+                else int(
+                    min(base * (2 ** max(0, attempts - 1)), cap)
+                    + random.uniform(0, min(1.0, max(1, base) * 0.1))
+                )
             )
             self.conn.execute(
                 "UPDATE jobs SET status = 'pending', lease_owner = NULL,"
@@ -758,18 +815,28 @@ class JobRuntime:
         if self.heartbeat_seconds <= 0:
             return None
         path = self._db_file()
-        if not path:
+        dsn = str(getattr(self.conn, "dsn", "") or "")
+        if not path and not dsn:
             return None
         stop = threading.Event()
         interval = max(0.01, self.heartbeat_seconds)
         ttl = max(1, int(lease_seconds))
 
+        def open_hb() -> Any:
+            if path:
+                conn = sqlite3.connect(path, timeout=5)
+                conn.row_factory = sqlite3.Row
+                conn.execute("PRAGMA busy_timeout=5000")
+                return conn
+            from polyopus.platform.db.connection import PostgresConnection
+
+            return PostgresConnection(dsn)
+
         def run() -> None:
+            hb_conn: Any = None
             try:
-                hb_conn = sqlite3.connect(path, timeout=5)
-                hb_conn.row_factory = sqlite3.Row
-                hb_conn.execute("PRAGMA busy_timeout=5000")
-            except sqlite3.Error:
+                hb_conn = open_hb()
+            except Exception:  # noqa: BLE001 - heartbeat is best effort
                 return
             try:
                 while not stop.wait(interval):
@@ -782,12 +849,15 @@ class JobRuntime:
                             (ts + ttl, ts, ts, job_id, owner),
                         )
                         hb_conn.commit()
-                        if cur.rowcount != 1:
-                            break
-                    except sqlite3.Error:
+                    except Exception:  # noqa: BLE001 - transient DB busy: retry
+                        continue
+                    if cur.rowcount != 1:
                         break
             finally:
-                hb_conn.close()
+                try:
+                    hb_conn.close()
+                except Exception:  # noqa: BLE001
+                    pass
 
         thread = threading.Thread(
             target=run, name=f"job-heartbeat-{job_id}", daemon=True,
