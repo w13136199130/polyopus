@@ -48,12 +48,12 @@ def test_pg_migrations_transactions_json_time_identity(pg_dsn: str) -> None:
     conn = open_connection(pg_dsn)
     try:
         migrations = migrator.discover(MIGRATIONS, dialect="postgresql")
-        assert len(migrations) == 109
+        assert len(migrations) == 110
         applied = migrator.apply(conn, migrations)
-        assert len(applied) == 109
+        assert len(applied) == 110
         assert migrator.pending(conn, migrations) == []
         done = migrator.applied(conn)
-        assert max(done) == 109
+        assert max(done) == 110
 
         # identity/autoincrement + JSON/time expression differences
         now_row = conn.execute("SELECT CAST(strftime('%s','now') AS INTEGER)").fetchone()
@@ -153,5 +153,66 @@ def test_pg_job_runtime_skip_locked_concurrent_claims(pg_dsn: str) -> None:
             "SELECT count(*) FROM jobs WHERE queue = 'pg.race' AND status = 'done'",
         ).fetchone()[0]
         assert int(done) == 40
+    finally:
+        check.close()
+
+
+def test_pg_concurrent_event_append_never_hits_unique_conflict(pg_dsn: str) -> None:
+    """O-16: per-thread advisory lock + retry keeps PG appends conflict-free."""
+    from polyopus.platform.events.store import EventStore
+
+    setup = open_connection(pg_dsn)
+    try:
+        migrations = migrator.discover(MIGRATIONS, dialect="postgresql")
+        migrator.apply(setup, migrations)
+        setup.execute(
+            "DELETE FROM events WHERE thread_id = ?", ("pg_evt_thread",),
+        )
+        setup.commit()
+    finally:
+        setup.close()
+
+    errors: list[str] = []
+    lock = threading.Lock()
+    barrier = threading.Barrier(8)
+    per_worker = 5
+
+    def worker(number: int) -> None:
+        conn = open_connection(pg_dsn)
+        try:
+            store = EventStore(conn)
+            barrier.wait(timeout=10)
+            for index in range(per_worker):
+                store.append(
+                    "pg_evt_thread", "step.completed",
+                    {"worker": number, "index": index},
+                )
+        except Exception as exc:  # noqa: BLE001 - surface in main thread
+            with lock:
+                errors.append(repr(exc))
+        finally:
+            conn.close()
+
+    threads = [
+        threading.Thread(target=worker, args=(i,)) for i in range(8)
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=60)
+    assert not errors, errors
+
+    check = open_connection(pg_dsn)
+    try:
+        rows = check.execute(
+            "SELECT seq FROM events WHERE thread_id = ? ORDER BY seq",
+            ("pg_evt_thread",),
+        ).fetchall()
+        seqs = [int(row["seq"]) for row in rows]
+        assert seqs == list(range(1, 8 * per_worker + 1))
+        check.execute(
+            "DELETE FROM events WHERE thread_id = ?", ("pg_evt_thread",),
+        )
+        check.commit()
     finally:
         check.close()

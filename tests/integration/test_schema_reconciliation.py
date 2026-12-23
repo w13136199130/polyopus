@@ -52,7 +52,7 @@ def test_upgrade_rehearsal_from_0089_to_latest_preserves_data_and_integrity(
         applied = m.apply(
             conn, [item for item in migrations if item.version > 89],
         )
-        assert [item.version for item in applied] == [90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109]
+        assert [item.version for item in applied] == [90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110]
         assert "source_actors" in _tables(conn)
         assert "rate_limit_buckets" in _tables(conn)
         assert "secrets" in _tables(conn)
@@ -75,6 +75,8 @@ def test_upgrade_rehearsal_from_0089_to_latest_preserves_data_and_integrity(
             "idx_actor_link", "idx_actor_status",
             "idx_chmsg_thread", "idx_chmsg_actor",
             "idx_attachments_thread", "idx_steer_turn",
+            "idx_turns_thread_status", "idx_deleg_child_thread",
+            "idx_toolcall_status_heartbeat", "idx_events_ts",
         } <= indexes
         assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert conn.execute(

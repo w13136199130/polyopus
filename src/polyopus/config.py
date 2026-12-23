@@ -143,6 +143,11 @@ class Settings(BaseSettings):
     approval_ttl_seconds: int = 10 * 60
     # V1-06: audit retention (docs/31 says 12 months); 0 keeps forever.
     audit_retention_days: int = 365
+    # O-16: stream delta merge window and event/tool-call retention.
+    stream_delta_batch_deltas: int = 4
+    stream_delta_flush_ms: int = 80
+    event_retention_days: int = 0
+    tool_call_retention_days: int = 0
 
     # Application config overlay / editable config file.
     config_file: Path = Path("config.json")

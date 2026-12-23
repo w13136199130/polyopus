@@ -159,7 +159,15 @@ class PostgresConnection:
         self, sql: str, seq_of_params: Iterable[Iterable[Any]],
     ) -> PgResult:
         cursor = self._raw.cursor()
-        cursor.executemany(self._translate(sql), [tuple(p) for p in seq_of_params])
+        try:
+            cursor.executemany(
+                self._translate(sql), [tuple(p) for p in seq_of_params],
+            )
+        except Exception as exc:  # noqa: BLE001 - map common SQLite expectations
+            mapped = _map_pg_error(exc)
+            if mapped is not None:
+                raise mapped from exc
+            raise
         return PgResult(cursor)
 
     def commit(self) -> None:

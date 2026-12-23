@@ -113,6 +113,8 @@ def connect(db_path: Path) -> sqlite3.Connection:
         pass
     conn.execute("PRAGMA foreign_keys=ON")
     conn.execute("PRAGMA busy_timeout=5000")  # concurrent writers wait, not fail
+    conn.execute("PRAGMA wal_autocheckpoint=1000")  # O-16: bound WAL growth
+    conn.execute("PRAGMA journal_size_limit=67108864")
     if os.name == "nt":
         conn.execute("PRAGMA synchronous=NORMAL")
     return conn

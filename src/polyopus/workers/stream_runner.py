@@ -15,7 +15,7 @@ from typing import cast
 from polyopus.domains.security import ai_guard
 from polyopus.kernel.models import gateway as gateway_types
 from polyopus.platform.errors import AppError
-from polyopus.platform.events.store import EventStore
+from polyopus.platform.events.store import EventDraft, EventStore
 from polyopus.platform.queue import lease
 from polyopus.workers.engine_common import (
     _cancel_requested,
@@ -74,6 +74,16 @@ def _mode_prompt(system_prompt: str, mode: str) -> str:
     return "\n\n".join(part for part in parts if part)
 
 
+def delta_window() -> tuple[int, float]:
+    """O-16: configurable delta merge threshold (delta count, seconds)."""
+    from polyopus.config import load_settings
+
+    settings = load_settings()
+    batch = max(1, int(settings.stream_delta_batch_deltas))
+    flush_seconds = max(0, int(settings.stream_delta_flush_ms)) / 1000.0
+    return batch, flush_seconds
+
+
 async def _stream_round(
     store: EventStore,
     gateway: gateway_types.ModelGateway,
@@ -103,6 +113,7 @@ async def _stream_round(
     last_heartbeat = time.monotonic()
     last_flush = time.monotonic()
     last_reasoning_flush = last_flush
+    delta_batch, delta_flush_seconds = delta_window()
     pending_text: list[str] = []
     pending_reasoning: list[str] = []
 
@@ -210,7 +221,10 @@ async def _stream_round(
                     )
                 state.text += delta.text
                 pending_text.append(delta.text)
-                if len(pending_text) >= 4 or time.monotonic() - last_flush >= 0.08:
+                if (
+                    len(pending_text) >= delta_batch
+                    or time.monotonic() - last_flush >= delta_flush_seconds
+                ):
                     flush_text()
                     last_flush = time.monotonic()
             elif isinstance(delta, gateway_types.ReasoningDelta):
@@ -221,8 +235,8 @@ async def _stream_round(
                 state.reasoning += delta.text
                 pending_reasoning.append(delta.text)
                 if (
-                    len(pending_reasoning) >= 4
-                    or time.monotonic() - last_reasoning_flush >= 0.08
+                    len(pending_reasoning) >= delta_batch
+                    or time.monotonic() - last_reasoning_flush >= delta_flush_seconds
                 ):
                     flush_reasoning()
                     last_reasoning_flush = time.monotonic()
@@ -243,30 +257,41 @@ async def _stream_round(
     flush_reasoning()
     if pending_text:
         # Short streams preserve at least two frames for incremental UI;
-        # long streams coalesce every 4 deltas / 80ms.
+        # long streams coalesce per the configured delta window.
         if state.index == 0 and len(pending_text) > 1:
-            for piece in pending_text:
-                index = state.index
-                store.append(
-                    thread_id,
-                    "message.delta",
-                    {"message_id": message_id, "index": index, "text": piece},
+            pieces = list(pending_text)
+            pending_text.clear()
+            start_index = state.index
+            drafts = [
+                EventDraft(
+                    thread_id=thread_id,
+                    type="message.delta",
+                    payload={
+                        "message_id": message_id,
+                        "index": start_index + offset,
+                        "text": piece,
+                    },
                     tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
                 )
-                state.index += 1
-                if conn is not None:
-                    try:
-                        from polyopus.domains.orchestration.bridge import (
-                            relay_delegation_delta,
-                        )
+                for offset, piece in enumerate(pieces)
+            ]
+            # One transaction for the whole short stream (O-16).
+            store.append_many(drafts)
+            state.index += len(pieces)
+            if conn is not None:
+                try:
+                    from polyopus.domains.orchestration.bridge import (
+                        relay_delegation_delta,
+                    )
 
+                    for offset, piece in enumerate(pieces):
                         relay_delegation_delta(
                             conn, store, tenant_id=tenant_id,
-                            thread_id=thread_id, text=piece, index=index,
+                            thread_id=thread_id, text=piece,
+                            index=start_index + offset,
                         )
-                    except Exception:  # noqa: BLE001
-                        pass
-            pending_text.clear()
+                except Exception:  # noqa: BLE001
+                    pass
         else:
             flush_text()
     return calls

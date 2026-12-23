@@ -39,10 +39,18 @@ def _retention_tick(conn: sqlite3.Connection) -> None:
         return
     from polyopus.config import load_settings
     from polyopus.domains.audit import service as audit
+    from polyopus.platform.events import retention as event_retention
 
+    settings = load_settings()
     audit.purge_expired(
         conn,
-        retention_days=int(load_settings().audit_retention_days),
+        retention_days=int(settings.audit_retention_days),
+    )
+    event_retention.run_scheduled_retention(
+        conn,
+        data_dir=Path(settings.data_dir),
+        event_retention_days=int(settings.event_retention_days),
+        tool_call_retention_days=int(settings.tool_call_retention_days),
     )
     _last_purge_at = now
 
