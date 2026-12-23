@@ -100,13 +100,17 @@
 | `TOKEN_EXPIRED` | 401 | 登录过期 | 刷新或登录 |
 | `CONFLICT` | 409 | 通用冲突 | 提示刷新 |
 | `VERSION_CONFLICT` | 409 | 乐观锁冲突，details.currentVersion | 刷新/覆盖 |
-| `IDEMPOTENCY_CONFLICT` | 409 | 同一幂等键不同请求体 | 提示重试 |
+| `IDEMPOTENCY_CONFLICT` | 409 | 保留错误码；通用幂等表/请求体哈希语义未落，当前无端点返回 | 提示重试 |
 | `RATE_LIMITED` | 429 | 限流，Retry-After | 倒计时 |
 | `QUEUE_FULL` | 429 | 队列准入已满（pending turn 超过租户/全局上限），带 Retry-After | 稍后重试 |
 | `PAYLOAD_TOO_LARGE` | 413 | 请求体/上传超限 | 提示大小 |
 | `UNSUPPORTED_MEDIA_TYPE` | 415 | 类型不支持 | 提示格式 |
 | `SERVICE_UNAVAILABLE` | 503 | 依赖不可用 | 重试 |
 | `INTERNAL_ERROR` | 500 | 未预期错误 | 重试/反馈 |
+
+> **Retry-After 对齐（O-28）**：响应头由 `AppError.retry_after` 统一写入；实际落点为
+> `LOGIN_LOCKED`（423）、`RATE_LIMITED`（429 全局限流）与 `QUEUE_FULL`（429 turn/团队准入）。
+> 普通 `409 CONFLICT` / `VERSION_CONFLICT` 不设置 `Retry-After`。
 
 ### 2.2 认证 / 租户
 
@@ -814,20 +818,11 @@
 
 ### 5.1 幂等键
 
-以下写操作要求 `Idempotency-Key`（UUID/ULID）：
+当前实现（O-28 对齐）：
 
-- `POST /threads/{id}/turns`
-- `POST /attentions/{id}/answer`
-- `POST /connectors/oauth/start`
-- `POST /admin/backup`
-- 批量操作
-
-规则：
-
-1. 同 key + 同 body：返回首次响应（24h）。
-2. 同 key + 不同 body：409 `IDEMPOTENCY_CONFLICT`。
-3. 处理中：409 `CONFLICT` + `Retry-After: 1`。
-4. 服务端表 `idempotency_keys(key, user_id, route, request_hash, response_json, expires_at)`。
+- `POST /threads/{id}/turns` 接受 `Idempotency-Key` 或 body `clientMessageId`，用 `(tenant, thread, key)` 生成稳定 `message_id`；重复提交返回既有 `{turnId, messageId}`。当前**不**做请求体哈希比对、不占用处理中锁、不返回 `409 IDEMPOTENCY_CONFLICT`。
+- 后台/工具幂等使用各自稳定键：JobRuntime `(queue, idempotency_key)`（`tool.call` 用 `tool_call_id`，`knowledge.embed` 用 `job_id`）；工具副作用用 `tool_ledger`；outbox/触发/渠道以事件或来源键去重。
+- 尚未落地：`POST /attentions/{id}/answer`、`POST /connectors/oauth/start`、`POST /admin/backup`、批量操作的通用 `Idempotency-Key` 24h 回放/冲突语义与 `idempotency_keys` 表（`contracts/schema_status.json` 标 planned）。
 
 ### 5.2 乐观锁
 
