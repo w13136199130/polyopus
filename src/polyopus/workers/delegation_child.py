@@ -60,6 +60,7 @@ class _ChildState:
     parent_user: str
     messages: list[gateway_types.ChatMessage]
     owner: str = "engine"
+    lease_token: str | None = None
     pending: dict[str, object] | None = None
     input_tokens: int = 0
     output_tokens: int = 0
@@ -475,7 +476,10 @@ def _pause_child(
         "UPDATE runs SET status = 'waiting' WHERE run_id = ?",
         (state.parent_run_id,),
     )
-    lease.release(conn, state.parent_run_id, state.owner)
+    lease.release(
+        conn, state.parent_run_id, state.owner, token=state.lease_token,
+    )
+    lease.stop_heartbeat(state.parent_run_id, state.lease_token)
     conn.commit()
     store.append(
         state.thread_id,

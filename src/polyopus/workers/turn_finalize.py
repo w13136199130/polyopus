@@ -10,6 +10,7 @@ import sqlite3
 
 from polyopus.platform.events import projection
 from polyopus.platform.events.store import EventStore
+from polyopus.platform.queue import lease
 from polyopus.workers.engine_common import _now, _set_turn_status
 from polyopus.workers.engine_context import _record_usage
 from polyopus.workers.turn_checkpoint import (
@@ -30,6 +31,8 @@ def _cancel_turn(
     state: _StreamState,
     message_id: str,
     model: str,
+    owner: str | None = None,
+    lease_token: str | None = None,
 ) -> None:
     """Close a turn that was cancelled while streaming or delegating."""
     projection.apply(
@@ -55,7 +58,7 @@ def _cancel_turn(
     _finish(
         conn, store, tenant_id=tenant_id, thread_id=thread_id,
         turn_id=turn_id, run_id=run_id, status="cancelled",
-        note="cancelled_by_human",
+        note="cancelled_by_human", owner=owner, lease_token=lease_token,
     )
 
 
@@ -69,7 +72,11 @@ def _finish(
     run_id: str,
     status: str,
     note: str | None = None,
+    owner: str | None = None,
+    lease_token: str | None = None,
 ) -> None:
+    if owner is not None:
+        lease.assert_owned(conn, run_id, owner=owner, token=lease_token)
     now = _now()
     try:
         from polyopus.domains.conversations import steer as steer_svc
@@ -96,11 +103,26 @@ def _finish(
         turn_id=turn_id,
         run_id=run_id,
     )
-    conn.execute(
-        "UPDATE runs SET status = ?, finished_at = ?, lease_owner = NULL, "
-        "lease_until = NULL WHERE run_id = ?",
-        (status, now, run_id),
-    )
+    if owner is not None:
+        sql = (
+            "UPDATE runs SET status = ?, finished_at = ?, lease_owner = NULL, "
+            "lease_until = NULL, lease_token = NULL"
+            " WHERE run_id = ? AND lease_owner = ?"
+        )
+        params: list[object] = [status, now, run_id, owner]
+        if lease_token is not None:
+            sql += " AND lease_token = ?"
+            params.append(lease_token)
+        updated = conn.execute(sql, tuple(params)).rowcount
+        if updated != 1:
+            raise lease.LeaseLost(f"run {run_id} lost its lease before finish")
+    else:
+        conn.execute(
+            "UPDATE runs SET status = ?, finished_at = ?, lease_owner = NULL, "
+            "lease_until = NULL, lease_token = NULL WHERE run_id = ?",
+            (status, now, run_id),
+        )
+    lease.stop_heartbeat(run_id, lease_token)
     _set_turn_status(conn, turn_id, status, now)
     _clear_checkpoints(conn, turn_id)
     _ = note  # reserved for richer finish payloads

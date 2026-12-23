@@ -66,7 +66,12 @@ from polyopus.workers.tool_runtime import (
     _security_decision,
     _security_options,
 )
-from polyopus.workers.turn_checkpoint import _message_blocks, _StreamState
+from polyopus.workers.turn_checkpoint import (
+    HEARTBEAT_INTERVAL_SECONDS,
+    LEASE_TTL_SECONDS,
+    _message_blocks,
+    _StreamState,
+)
 from polyopus.workers.turn_finalize import _cancel_turn, _finish
 
 
@@ -140,7 +145,13 @@ def resume_after_approval(
         (run_capabilities_hash, run_id),
     )
     conn.commit()
-    lease.claim(conn, run_id, owner, 60)
+    lease_token = lease.claim(conn, run_id, owner, 60)
+    if not lease_token:
+        raise lease.LeaseLost(f"run {run_id} is owned by another worker")
+    lease.start_heartbeat(
+        conn, run_id, owner, lease_token,
+        ttl=LEASE_TTL_SECONDS, interval=HEARTBEAT_INTERVAL_SECONDS,
+    )
     _set_turn_status(conn, turn_id, "running")
 
     approval = conn.execute(
@@ -201,8 +212,10 @@ def resume_after_approval(
             child_output = _resume_child_delegation(
                 conn, store, delegation_row,
                 decision=decision, owner=owner,
-                registry=registry, cfg=cfg,
+                registry=registry, cfg=cfg, lease_token=lease_token,
             )
+        except lease.LeaseLost:
+            raise
         except (ToolError, AppError, OSError, RuntimeError) as exc:
             code = exc.code if isinstance(exc, (ToolError, AppError)) else "SUBAGENT_FAILED"
             child_output = None
@@ -287,7 +300,7 @@ def resume_after_approval(
                     parent_user=user_content,
                     parent_agent_id=_agent_of(conn, thread_id),
                     workspace=workspace, registry=registry, cfg=cfg,
-                    owner=owner,
+                    owner=owner, lease_token=lease_token,
                     ticket_id=str(turn["ticket_id"]) if turn["ticket_id"] else None,
                 ))
             elif (
@@ -411,6 +424,7 @@ def resume_after_approval(
                 store, source, request, state,
                 thread_id=thread_id, turn_id=turn_id, run_id=run_id,
                 tenant_id=tenant_id, message_id=message_id, conn=conn,
+                owner=owner, lease_token=lease_token,
             )
         )
     except _Cancelled:
@@ -418,6 +432,7 @@ def resume_after_approval(
             conn, store, tenant_id=tenant_id, thread_id=thread_id,
             turn_id=turn_id, run_id=run_id, state=state,
             message_id=message_id, model=resolved.model,
+            owner=owner, lease_token=lease_token,
         )
         return "cancelled"
     projection.apply(
@@ -451,9 +466,10 @@ def resume_after_approval(
             getattr(source, "last_provider_id", "") or resolved.provider_id
         ),
     )
+    lease.assert_owned(conn, run_id, owner=owner, token=lease_token)
     _finish(conn, store, tenant_id=tenant_id, thread_id=thread_id,
             turn_id=turn_id, run_id=run_id, status="completed",
-            note=f"approval {decision}")
+            note=f"approval {decision}", owner=owner, lease_token=lease_token)
     asyncio.run(_harvest_memory(
         conn, tenant_id=tenant_id, thread_id=thread_id, turn_id=turn_id,
     ))

@@ -17,6 +17,7 @@ from sqlite3 import Connection
 
 from polyopus.platform.errors import AppError
 from polyopus.platform.events.store import EventStore
+from polyopus.platform.queue import lease
 from polyopus.platform.telemetry import log as tlog
 from polyopus.platform.telemetry import tracing
 
@@ -24,6 +25,8 @@ logger = tlog.get_logger("polyopus.worker")
 
 POLL_SECONDS = 0.2
 ACTIVE_BACKOFF_SECONDS = 0.5
+# O-01: process-unique executor identity (never the shared literal "worker").
+_EXECUTOR_ID = lease.new_executor_id("turn-worker")
 
 
 def _workspace() -> Path:
@@ -55,7 +58,9 @@ def claim_next(conn: Connection) -> str | None:
         return turn_id if cur.rowcount == 1 else None
 
 
-def process_one(conn: Connection, turn_id: str) -> str:
+def process_one(
+    conn: Connection, turn_id: str, *, owner: str | None = None,
+) -> str:
     from polyopus.workers import engine
     from polyopus.workers.turn_checkpoint import fail_turn
 
@@ -64,12 +69,16 @@ def process_one(conn: Connection, turn_id: str) -> str:
             return asyncio.run(
                 engine.run_turn(
                     conn, EventStore(conn), turn_id,
-                    owner="worker",
+                    owner=owner or _EXECUTOR_ID,
                     config=engine.EngineConfig(
                         chunk_words=2, workspace=_workspace(), workspace_scoped=True
                     ),
                 )
             )
+    except lease.LeaseLost as exc:
+        # Another worker owns this run now; do not fail its turn.
+        tlog.log(logger, 30, "turn.lease_lost", turn_id=turn_id, error=str(exc))
+        return "lease_lost"
     except AppError as exc:
         if exc.normalized_code() == "THREAD_TURN_ACTIVE":
             raise
@@ -93,7 +102,7 @@ def _recover_once(conn: Connection) -> None:
     from polyopus.workers.recovery import recover_expired
 
     try:
-        recover_expired(conn, EventStore(conn), owner="worker-startup")
+        recover_expired(conn, EventStore(conn), owner=f"{_EXECUTOR_ID}:startup")
     except Exception as exc:  # noqa: BLE001 - startup must not crash on legacy db
         tlog.log(logger, 30, "worker_recovery_failed", error=str(exc))
 

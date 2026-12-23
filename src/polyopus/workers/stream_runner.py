@@ -87,12 +87,16 @@ async def _stream_round(
     message_id: str,
     conn: sqlite3.Connection | None = None,
     owner: str | None = None,
+    lease_token: str | None = None,
 ) -> list[gateway_types.ToolCallDelta]:
     """Stream one model round into events; returns accumulated tool calls.
 
     `conn` enables cooperative cancellation: a human stop flips the turn to
     `cancel_requested` and the next delta check aborts the stream.
-    `owner` enables lease heartbeats during long model streams."""
+    `owner`/`lease_token` enable fenced lease heartbeats during long model
+    streams."""
+    if conn is not None and owner is not None and lease_token is not None:
+        lease.assert_owned(conn, run_id, owner=owner, token=lease_token)
     calls: list[gateway_types.ToolCallDelta] = []
     state.reasoning = ""  # reasoning belongs to this round's assistant message
     seen = 0
@@ -152,10 +156,15 @@ async def _stream_round(
             and time.monotonic() - last_heartbeat >= HEARTBEAT_INTERVAL_SECONDS
         ):
             try:
-                lease.heartbeat(conn, run_id, owner, LEASE_TTL_SECONDS)
+                renewed = lease.heartbeat(
+                    conn, run_id, owner, LEASE_TTL_SECONDS,
+                    token=lease_token,
+                )
             except sqlite3.Error:
-                pass
+                renewed = True
             last_heartbeat = time.monotonic()
+            if not renewed:
+                raise lease.LeaseLost(f"run {run_id} lease lost during stream")
 
     pump_task = asyncio.create_task(pump())
     try:

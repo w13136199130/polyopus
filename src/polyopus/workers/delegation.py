@@ -29,6 +29,7 @@ from polyopus.kernel.tools import (
 )
 from polyopus.platform.errors import AppError
 from polyopus.platform.events.store import EventStore
+from polyopus.platform.queue import lease
 from polyopus.workers.delegation_child import (
     _child_allowed_tools as _child_allowed_tools,
 )
@@ -373,6 +374,7 @@ async def _delegate_to_subagent(
     registry: agents_registry.Registry,
     cfg: EngineConfig,
     ticket_id: str | None = None,
+    lease_token: str | None = None,
 ) -> dict[str, object]:
     """Start a delegated child; may raise _DelegationPaused."""
     args = _args_of(arguments_json)
@@ -482,6 +484,7 @@ async def _delegate_to_subagent(
             gateway_types.ChatMessage(role="user", content=user_content),
         ],
         owner=owner,
+        lease_token=lease_token,
         ticket_id=ticket_id,
         capabilities_hash=child_capabilities_hash,
     )
@@ -517,12 +520,14 @@ def _resume_child_delegation(
     owner: str,
     registry: agents_registry.Registry,
     cfg: EngineConfig,
+    lease_token: str | None = None,
 ) -> dict[str, object] | None:
     """Continue a parked child; None means it paused again."""
     import asyncio
 
     state = _load_child(row)
     state.owner = owner
+    state.lease_token = lease_token
     state.approval_id = None
     state.status = "running"
     session = _thread_settings(conn, state.thread_id)
@@ -574,6 +579,7 @@ async def _execute_delegation(
     cfg: EngineConfig,
     owner: str = "engine",
     ticket_id: str | None = None,
+    lease_token: str | None = None,
 ) -> tuple[str, bool]:
     """Wrap a delegation with tool.started/completed events + a steps row."""
     args = _args_of(arguments_json)
@@ -604,7 +610,7 @@ async def _execute_delegation(
             conn, store,
             tenant_id=tenant_id, thread_id=thread_id,
             parent_turn_id=turn_id, run_id=run_id, call_id=call_id,
-            owner=owner, ticket_id=ticket_id,
+            owner=owner, ticket_id=ticket_id, lease_token=lease_token,
             parent_agent_id=parent_agent_id,
             arguments_json=arguments_json, parent_user=parent_user,
             workspace=workspace, registry=registry, cfg=cfg,
@@ -641,6 +647,8 @@ async def _execute_delegation(
              "source": "builtin"},
             tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
         )
+        raise
+    except lease.LeaseLost:
         raise
     except (ToolError, AppError, OSError, RuntimeError) as exc:
         code = exc.code if isinstance(exc, (ToolError, AppError)) else "SUBAGENT_FAILED"

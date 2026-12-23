@@ -104,7 +104,7 @@ def recover_expired(
         with transaction(conn):
             claimed = conn.execute(
                 "UPDATE runs SET status = 'failed', finished_at = ?,"
-                " lease_owner = NULL, lease_until = NULL"
+                " lease_owner = NULL, lease_until = NULL, lease_token = NULL"
                 " WHERE run_id = ? AND status IN ('leased', 'running')"
                 " AND lease_until IS NOT NULL AND lease_until < ?",
                 (ts, old_run_id, ts),

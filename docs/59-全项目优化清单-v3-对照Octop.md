@@ -39,7 +39,7 @@
 
 ## 1. P0 清单：正确性、持久性、可信度（先做，1–2 周）
 
-### [ ] O-01 执行器租约归因与围栏（根因，最先修）
+### [x] O-01 执行器租约归因与围栏（根因，最先修）
 
 - **现状问题**：`workers/worker_loop.py:67` 传 `owner="worker"`；`platform/queue/lease.py:41-49` 的 `claim()` 允许 `lease_owner = ?`（同 owner 可重复抢）；多进程/多线程下租约形同虚设，旧 worker 也能 heartbeat；`heartbeat` 只按 owner 校验，所有 worker owner 相同。
 - **Octop 思路**：租约带 `lease_token`，renew 与记录结果都 `WHERE token=?`，丢失 token 即中止（`cron/manager.py:374-432`、`cron/job.py:153-175`）。
@@ -49,7 +49,7 @@
   3. checkpoint / 事件 / `_finish` / 消息更新前校验“当前仍持有该 run 的 lease”，失败即停止写入并按 `LeaseLost` 退出。
 - **验收**：两个 worker 进程 + 同一 turn 双写注入测试；旧 owner 被替换后所有写被拒；owner 隔离单测。
 
-### [ ] O-02 全生命周期心跳（不是只在模型流中）
+### [x] O-02 全生命周期心跳（不是只在模型流中）
 
 - **现状问题**：心跳只在 `stream_runner.py:148-170` 与 checkpoint；工具批次、子智能体流、审批恢复轮、记忆抽取都可能 >60s 不续租；`lease.claim` 失败在 `approval.py:131-144` 未检查。
 - **Octop 思路**：独立 renew task 与 run 并行，`asyncio.wait(FIRST_COMPLETED)`，租约丢失时取消 run（`cron/manager.py:389-432`）。
@@ -310,4 +310,5 @@
 
 ## 6. 完成日志
 
-- （待填）2026-12-23：清单建立（基于现状审计与 Octop 源码复核）。
+- 2026-12-23：清单建立（基于现状审计与 Octop 源码复核）。
+- 2026-12-23：完成 `O-01` + `O-02`：新增 `migrations/0106_run_lease_token.sql`（+PG twin）为 `runs` 增加 `lease_token`；`platform/queue/lease.py` 增加唯一 `executor_id`、per-claim token、严格 `claim/heartbeat/release/assert_owned`（过期/他主租约不可续、不可写）与后台租约心跳监视线程（独立短连接，覆盖同步阻塞调用）；`worker_loop.process_one` 使用进程唯一 executor 身份并识别 `LeaseLost` 不误伤 turn；`engine`/`approval`/`stream_runner`/`turn_checkpoint`/`turn_finalize`/`delegation` 全链路透传 `lease_token` 并在 checkpoint/工具/流/结束写入前校验；审批恢复重新 claim+心跳+fencing；子智能体暂停释放带 token 并停止心跳；`recovery`/`fail_turn`/`_finish` 清理 `lease_token`。新增 `tests/integration/test_run_lease.py`（executor 身份、活租约不可抢占、token fencing、后台心跳跨阻塞工作、engine 阻塞轮超过 lease TTL 仍完成）。迁移/契约/相关集成与 e2e 测试见门禁记录。

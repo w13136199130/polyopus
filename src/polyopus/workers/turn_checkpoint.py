@@ -175,7 +175,10 @@ def _save_checkpoint(
     pending_calls: list[gateway_types.ToolCallDelta],
     batch_in_flight: bool,
     owner: str | None = None,
+    lease_token: str | None = None,
 ) -> None:
+    if owner is not None:
+        lease.assert_owned(conn, run_id, owner=owner, token=lease_token)
     payload = {
         "v": 1,
         "turn_id": turn_id,
@@ -213,16 +216,34 @@ def _save_checkpoint(
             now,
         ),
     )
-    conn.execute(
-        "UPDATE runs SET last_step_idx = ? WHERE run_id = ?",
-        (idx, run_id),
-    )
+    if owner is not None:
+        sql = (
+            "UPDATE runs SET last_step_idx = ? WHERE run_id = ?"
+            " AND lease_owner = ?"
+        )
+        params: list[object] = [idx, run_id, owner]
+        if lease_token is not None:
+            sql += " AND lease_token = ?"
+            params.append(lease_token)
+        cur = conn.execute(sql, tuple(params))
+        if cur.rowcount != 1:
+            conn.rollback()
+            raise lease.LeaseLost(f"run {run_id} lost its lease during checkpoint")
+    else:
+        conn.execute(
+            "UPDATE runs SET last_step_idx = ? WHERE run_id = ?",
+            (idx, run_id),
+        )
     conn.commit()
     if owner:
         try:
-            lease.heartbeat(conn, run_id, owner, LEASE_TTL_SECONDS)
+            renewed = lease.heartbeat(
+                conn, run_id, owner, LEASE_TTL_SECONDS, token=lease_token,
+            )
         except sqlite3.Error:
-            pass
+            renewed = True
+        if not renewed:
+            raise lease.LeaseLost(f"run {run_id} lease lost while checkpointing")
 
 
 def _load_checkpoint(
@@ -335,10 +356,12 @@ def fail_turn(
         (turn_id,),
     ).fetchone()
     run_id = str(run_row[0]) if run_row is not None else ""
+    if run_id:
+        lease.stop_heartbeat(run_id)
     now = _now()
     conn.execute(
         "UPDATE runs SET status = 'failed', finished_at = COALESCE(finished_at, ?),"
-        " lease_owner = NULL, lease_until = NULL"
+        " lease_owner = NULL, lease_until = NULL, lease_token = NULL"
         " WHERE turn_id = ? AND status IN ('leased', 'running', 'waiting')",
         (now, turn_id),
     )

@@ -95,6 +95,7 @@ from polyopus.workers.tool_runtime import (
     _security_options,
 )
 from polyopus.workers.turn_checkpoint import (
+    HEARTBEAT_INTERVAL_SECONDS,
     LEASE_TTL_SECONDS,
     _cleanup_streaming_messages,
     _clear_checkpoints,
@@ -166,6 +167,9 @@ async def run_turn(
             owner=owner, config=cfg, model=model,
             registry=registry, trace_id=trace_id,
         )
+    except lease.LeaseLost:
+        # Another worker owns this run now; never overwrite its turn state.
+        raise
     except AppError as exc:
         if exc.normalized_code() != "THREAD_TURN_ACTIVE":
             fail_turn(
@@ -301,7 +305,8 @@ async def _run_turn(
                heartbeat_at, last_step_idx, started_at, capabilities_hash)
             VALUES (?, ?, ?, ?, 'leased', ?, ?, ?, -1, ?, ?)
             """,
-            (tenant_id, run_id, turn_id, attempt, owner, now + 60, now, now,
+            (tenant_id, run_id, turn_id, attempt, owner,
+             now + LEASE_TTL_SECONDS, now, now,
              run_capabilities_hash),
         )
     except sqlite3.IntegrityError as exc:
@@ -309,7 +314,13 @@ async def _run_turn(
         raise AppError("THREAD_TURN_ACTIVE",
                        details={"turn_id": turn_id, "status": "race"}) from exc
     conn.commit()
-    lease.claim(conn, run_id, owner, LEASE_TTL_SECONDS)
+    lease_token = lease.claim(conn, run_id, owner, LEASE_TTL_SECONDS)
+    if not lease_token:
+        raise lease.LeaseLost(f"run {run_id} is owned by another worker")
+    lease.start_heartbeat(
+        conn, run_id, owner, lease_token,
+        ttl=LEASE_TTL_SECONDS, interval=HEARTBEAT_INTERVAL_SECONDS,
+    )
     _set_turn_status(conn, turn_id, "running", now)
     checkpoint = _load_checkpoint(conn, turn_id)
     if checkpoint is not None:
@@ -577,6 +588,7 @@ async def _run_turn(
                 delegations=delegations, message_id=message_id,
                 model_in_flight=True, pending_calls=[],
                 batch_in_flight=False, owner=owner,
+                lease_token=lease_token,
             )
             reasoning_cfg = None
             if resolved.caps.supports_reasoning and resolved.caps.reasoning_effort in (
@@ -599,13 +611,14 @@ async def _run_turn(
                     store, source, request, state,
                     thread_id=thread_id, turn_id=turn_id, run_id=run_id,
                     tenant_id=tenant_id, message_id=message_id, conn=conn,
-                    owner=owner,
+                    owner=owner, lease_token=lease_token,
                 )
             except _Cancelled:
                 _cancel_turn(
                     conn, store, tenant_id=tenant_id, thread_id=thread_id,
                     turn_id=turn_id, run_id=run_id, state=state,
                     message_id=message_id, model=resolved.model,
+                    owner=owner, lease_token=lease_token,
                 )
                 return "cancelled"
             if not calls:
@@ -639,6 +652,7 @@ async def _run_turn(
                 delegations=delegations, message_id=message_id,
                 model_in_flight=False, pending_calls=calls,
                 batch_in_flight=False, owner=owner,
+                lease_token=lease_token,
             )
 
         raw_calls = pending_calls
@@ -649,9 +663,13 @@ async def _run_turn(
             delegations=delegations, message_id=message_id,
             model_in_flight=False, pending_calls=raw_calls,
             batch_in_flight=True, owner=owner,
+            lease_token=lease_token,
         )
         paused = False
         for call in raw_calls:
+            lease.assert_owned(
+                conn, run_id, owner=owner, token=lease_token,
+            )
             call_id = call.id or f"tc_{tool_round}"
             internal = wire_to_internal.get(call.name, internal_name(call.name))
             runtime_tool = runtime_tools.get(internal)
@@ -721,12 +739,13 @@ async def _run_turn(
                                 parent_user=user_content,
                                 parent_agent_id=quota_agent,
                                 workspace=cfg.workspace, registry=registry,
-                                cfg=cfg, owner=owner,
+                                cfg=cfg, owner=owner, lease_token=lease_token,
                                 ticket_id=str(ticket_id) if ticket_id else None,
                             )
                         except _DelegationPaused:
                             # The child write is parked as an approval bound to
                             # this turn; the delegate tool stays "running".
+                            lease.stop_heartbeat(run_id, lease_token)
                             _clear_checkpoints(conn, turn_id)
                             return "waiting_approval"
                         except _Cancelled:
@@ -735,6 +754,7 @@ async def _run_turn(
                                 thread_id=thread_id, turn_id=turn_id,
                                 run_id=run_id, state=state,
                                 message_id=message_id, model=resolved.model,
+                                owner=owner, lease_token=lease_token,
                             )
                             return "cancelled"
                 elif (
@@ -803,7 +823,8 @@ async def _run_turn(
                     ),
                 )
                 _set_turn_status(conn, turn_id, "waiting_approval")
-                lease.release(conn, run_id, owner)
+                lease.release(conn, run_id, owner, token=lease_token)
+                lease.stop_heartbeat(run_id, lease_token)
                 conn.execute(
                     "UPDATE runs SET status = 'waiting' WHERE run_id = ?",
                     (run_id,),
@@ -849,8 +870,10 @@ async def _run_turn(
             delegations=delegations, message_id=message_id,
             model_in_flight=False, pending_calls=[],
             batch_in_flight=False, owner=owner,
+            lease_token=lease_token,
         )
 
+    lease.assert_owned(conn, run_id, owner=owner, token=lease_token)
     if not state.text.strip() and (tool_round > 0 or not tools_enabled):
         state.text = (
             "工具调用已完成，但模型没有返回最终文字。"
@@ -905,7 +928,8 @@ async def _run_turn(
             pass
 
     _finish(conn, store, tenant_id=tenant_id, thread_id=thread_id,
-            turn_id=turn_id, run_id=run_id, status="completed")
+            turn_id=turn_id, run_id=run_id, status="completed",
+            owner=owner, lease_token=lease_token)
     await _harvest_memory(conn, tenant_id=tenant_id, thread_id=thread_id,
                           turn_id=turn_id)
     return "completed"
