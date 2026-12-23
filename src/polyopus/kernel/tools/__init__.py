@@ -9,6 +9,7 @@ from polyopus.kernel.tools.artifact_read import (
     artifact_read,
     execute_artifact_read,
 )
+from polyopus.kernel.tools.async_result import ASYNC_RESULT_SPEC
 from polyopus.kernel.tools.cron_tools import (
     CRON_CREATE_SPEC,
     CRON_DELETE_SPEC,
@@ -95,12 +96,14 @@ WIRE_NAMES = {
     "agent_list": AGENT_LIST_SPEC.name,
     "skill_read": SKILL_READ_TOOL,
     "artifact_read": ARTIFACT_READ_SPEC.name,
+    "async_result": ASYNC_RESULT_SPEC.name,
     SUBAGENT_WIRE: SUBAGENT_TOOL,
 }
 
 # gateway specs (model-visible) keyed by internal name
 GATEWAY_SPECS = {
     ARTIFACT_READ_SPEC.name: ARTIFACT_READ_SPEC,
+    ASYNC_RESULT_SPEC.name: ASYNC_RESULT_SPEC,
     FS_LIST_SPEC.name: FS_LIST_SPEC,
     FS_READ_SPEC.name: FS_READ_SPEC,
     FS_WRITE_SPEC.name: FS_WRITE_SPEC,
@@ -128,6 +131,8 @@ GATEWAY_SPECS = {
 # Tools backed by domain services/database or safe egress rather than the
 # workspace filesystem. They stay available when a turn has no workspace.
 NON_WORKSPACE_TOOLS = frozenset({
+    ARTIFACT_READ_SPEC.name,
+    ASYNC_RESULT_SPEC.name,
     WEB_SEARCH_SPEC.name,
     WEB_FETCH_SPEC.name,
     MEMORY_SEARCH_SPEC.name,
@@ -148,6 +153,7 @@ NON_WORKSPACE_TOOLS = frozenset({
 # read tools stay open — chat threads run read-only by convention.
 POLICY_SPECS = {
     ARTIFACT_READ_SPEC.name: ToolPolicySpec(ARTIFACT_READ_SPEC.name, "low", False),
+    ASYNC_RESULT_SPEC.name: ToolPolicySpec(ASYNC_RESULT_SPEC.name, "low", False),
     FS_LIST_SPEC.name: ToolPolicySpec(FS_LIST_SPEC.name, "low", False),
     FS_READ_SPEC.name: ToolPolicySpec(FS_READ_SPEC.name, "low", False),
     FS_WRITE_SPEC.name: ToolPolicySpec(
@@ -240,6 +246,7 @@ def dispatch(
 __all__ = [
     "AGENT_LIST_SPEC",
     "ARTIFACT_READ_SPEC",
+    "ASYNC_RESULT_SPEC",
     "CRON_CREATE_SPEC",
     "CRON_DELETE_SPEC",
     "CRON_GET_SPEC",

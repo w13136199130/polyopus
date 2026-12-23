@@ -54,6 +54,10 @@ ARTIFACT_INLINE_LIMIT = 8000
 DEFAULT_TIMEOUT_SECONDS = 300.0
 _POLL_SECONDS = 0.05
 _HEARTBEAT_SECONDS = 5.0
+_DB_POLL_SECONDS = 0.25
+# Running rows whose supervisor heartbeat is older than this no longer count
+# against concurrency quotas (orphan sweep marks them interrupted).
+STALE_HEARTBEAT_SECONDS = 300
 _EXECUTOR_ID = f"{socket.gethostname()}:{os.getpid()}:{secrets.token_hex(4)}"
 
 
@@ -123,10 +127,29 @@ def active_job_count() -> int:
 
 
 def _db_path(conn: sqlite3.Connection) -> Path:
+    from polyopus.platform.db.dialect import (
+        POSTGRESQL,
+        dialect_of_connection,
+    )
+
+    dialect = dialect_of_connection(conn)
+    if dialect == POSTGRESQL:
+        raise AppError(
+            "SERVICE_UNAVAILABLE",
+            message="异步工具当前仅支持 SQLite 后端",
+            details={
+                "reason": "ASYNC_TOOL_UNSUPPORTED",
+                "backend": "postgresql",
+            },
+        )
     row = conn.execute("PRAGMA database_list").fetchone()
     raw = str(row[2]) if row is not None else ""
     if not raw or raw == ":memory:":
-        raise RuntimeError("async tools need a file-backed SQLite database")
+        raise AppError(
+            "SERVICE_UNAVAILABLE",
+            message="异步工具需要文件型 SQLite 数据库",
+            details={"reason": "ASYNC_TOOL_UNSUPPORTED", "backend": "memory"},
+        )
     return Path(raw)
 
 
@@ -140,6 +163,7 @@ def _thread_of(conn: sqlite3.Connection, turn_id: str) -> str:
 def _artifact_for(
     conn: sqlite3.Connection,
     *,
+    workspace: Path | None,
     tenant_id: str,
     thread_id: str,
     turn_id: str,
@@ -147,17 +171,34 @@ def _artifact_for(
     tool_call_id: str,
     output_json: str,
 ) -> str | None:
-    """Large async results get an artifact row (tool_calls keeps the JSON)."""
+    """Large async results are written to workspace artifacts (readable via read)."""
     if len(output_json) <= ARTIFACT_INLINE_LIMIT:
         return None
     artifact_id = "ar_" + secrets.token_hex(8)
+    data = output_json.encode("utf-8")
+    ref = f"tool_call:{tool_call_id}"
+    if workspace is not None:
+        safe_thread = "".join(
+            ch if ch.isalnum() or ch in "._-" else "_"
+            for ch in (thread_id or "thread")
+        )[:80] or "thread"
+        rel = Path("tool_outputs") / safe_thread / f"{artifact_id}.txt"
+        root = workspace.resolve()
+        target = (root / rel).resolve()
+        try:
+            if target.is_relative_to(root):
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(data)
+                ref = rel.as_posix()
+        except OSError:
+            ref = f"tool_call:{tool_call_id}"
     conn.execute(
         "INSERT INTO artifacts "
         "(artifact_id, tenant_id, thread_id, turn_id, run_id, kind, ref, mime,"
         " size, sha256, created_at) VALUES (?, ?, ?, ?, ?, 'report', ?, ?, ?, ?, ?)",
         (artifact_id, tenant_id, thread_id, turn_id, run_id,
-         f"tool_call:{tool_call_id}", "application/json", len(output_json),
-         hashlib.sha256(output_json.encode()).hexdigest(), int(time.time())),
+         ref, "application/json", len(data),
+         hashlib.sha256(data).hexdigest(), int(time.time())),
     )
     return artifact_id
 
@@ -167,6 +208,7 @@ def _artifact_for(
 def _finalize(
     conn: sqlite3.Connection,
     *,
+    workspace: Path | None = None,
     tool_call_id: str,
     handle_id: str,
     tenant_id: str,
@@ -178,56 +220,68 @@ def _finalize(
     error_code: str | None = None,
     error_message: str = "",
 ) -> bool:
-    """CAS running -> terminal; append the matching contract event. Returns
-    False when a cancel already won the race (no second event)."""
-    output_json = json.dumps(output, ensure_ascii=False) if output is not None else None
-    artifact_ids: list[str] = []
-    if output_json is not None:
-        artifact_id = _artifact_for(
-            conn, tenant_id=tenant_id, thread_id=thread_id, turn_id=turn_id,
-            run_id=run_id, tool_call_id=tool_call_id, output_json=output_json,
-        )
-        if artifact_id:
-            artifact_ids.append(artifact_id)
-    db_status = "completed" if status == "completed" else "failed"
-    changed = conn.execute(
-        "UPDATE tool_calls SET status = ?, result_json = ?, ended_at = ?, "
-        "error_code = ? WHERE tool_call_id = ? AND status = 'running'",
-        (db_status, output_json, int(time.time()), error_code, tool_call_id),
-    ).rowcount
-    conn.commit()
-    if not changed:
-        return False
+    """CAS running -> terminal + artifact + event in one transaction.
 
-    store = EventStore(conn)
-    if status == "completed":
-        body: dict[str, Any] = dict(output or {})
-        if artifact_ids:
-            body["artifact_ids"] = artifact_ids
-        store.append(
-            thread_id,
-            "tool.async_completed",
-            {"tool_call_id": tool_call_id, "handle_id": handle_id,
-             "output": body},
-            tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
-        )
-    elif status == "cancelled":
-        store.append(
-            thread_id,
-            "tool.async_cancelled",
-            {"tool_call_id": tool_call_id, "handle_id": handle_id,
-             "reason": error_message or "cancelled"},
-            tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
-        )
-    else:
-        store.append(
-            thread_id,
-            "tool.failed",
-            {"tool_call_id": tool_call_id,
-             "code": error_code or "TOOL_FAILED",
-             "message": error_message, "retryable": False},
-            tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
-        )
+    Returns False when a cancel already won the race; in that case no artifact
+    or event is written.
+    """
+    output_json = json.dumps(output, ensure_ascii=False) if output is not None else None
+    db_status = "completed" if status == "completed" else "failed"
+    artifact_ids: list[str] = []
+    with transaction(conn):
+        changed = conn.execute(
+            "UPDATE tool_calls SET status = ?, result_json = ?, ended_at = ?, "
+            "error_code = ? WHERE tool_call_id = ? AND status = 'running'",
+            (db_status, output_json, int(time.time()), error_code, tool_call_id),
+        ).rowcount
+        if not changed:
+            return False
+        if output_json is not None:
+            artifact_id = _artifact_for(
+                conn, workspace=workspace, tenant_id=tenant_id,
+                thread_id=thread_id, turn_id=turn_id, run_id=run_id,
+                tool_call_id=tool_call_id, output_json=output_json,
+            )
+            if artifact_id:
+                artifact_ids.append(artifact_id)
+        store = EventStore(conn)
+        if status == "completed":
+            body: dict[str, Any] = dict(output or {})
+            if artifact_ids:
+                body["artifact_ids"] = artifact_ids
+            store.append(
+                thread_id,
+                "tool.async_completed",
+                {"tool_call_id": tool_call_id, "handle_id": handle_id,
+                 "output": body},
+                tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
+                commit=False,
+            )
+        elif status == "cancelled":
+            store.append(
+                thread_id,
+                "tool.async_cancelled",
+                {"tool_call_id": tool_call_id, "handle_id": handle_id,
+                 "reason": error_message or "cancelled"},
+                tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
+                commit=False,
+            )
+        else:
+            store.append(
+                thread_id,
+                "tool.failed",
+                {"tool_call_id": tool_call_id,
+                 "code": error_code or "TOOL_FAILED",
+                 "message": error_message, "retryable": False},
+                tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
+                commit=False,
+            )
+    try:
+        from polyopus.platform.events.bus import bus
+
+        bus.notify(thread_id)
+    except Exception:  # noqa: BLE001 - notification is best effort
+        pass
     return True
 
 
@@ -332,7 +386,8 @@ def _run_job(
             response_path = tmp_root / "response.json"
             if cancel.is_set():
                 _finalize(
-                    conn, tool_call_id=tool_call_id, handle_id=handle_id,
+                    conn, workspace=workspace, tool_call_id=tool_call_id,
+                    handle_id=handle_id,
                     tenant_id=tenant_id, thread_id=thread_id, turn_id=turn_id,
                     run_id=run_id, status="cancelled", error_code="cancelled",
                     error_message="cancelled by user",
@@ -346,29 +401,55 @@ def _run_job(
                 )
             except OSError as exc:
                 _finalize(
-                    conn, tool_call_id=tool_call_id, handle_id=handle_id,
+                    conn, workspace=workspace, tool_call_id=tool_call_id,
+                    handle_id=handle_id,
                     tenant_id=tenant_id, thread_id=thread_id, turn_id=turn_id,
                     run_id=run_id, status="failed", error_code="TOOL_SPAWN_FAILED",
                     error_message=str(exc)[:300],
                 )
                 return
+            try:
+                conn.execute(
+                    "UPDATE tool_calls SET child_pid = ?"
+                    " WHERE tool_call_id = ? AND status = 'running'",
+                    (proc.pid, tool_call_id),
+                )
+                conn.commit()
+            except sqlite3.Error:
+                pass
             deadline = time.monotonic() + max(0.05, float(timeout_seconds))
             last_heartbeat = time.monotonic()
+            next_db_poll = time.monotonic() + _DB_POLL_SECONDS
             while proc.poll() is None:
                 if cancel.is_set():
                     _kill_process(proc)
                     _finalize(
-                        conn, tool_call_id=tool_call_id, handle_id=handle_id,
+                        conn, workspace=workspace, tool_call_id=tool_call_id,
+                        handle_id=handle_id,
                         tenant_id=tenant_id, thread_id=thread_id, turn_id=turn_id,
                         run_id=run_id, status="cancelled", error_code="cancelled",
                         error_message="cancelled by user",
                     )
                     return
                 now = time.monotonic()
+                if now >= next_db_poll:
+                    next_db_poll = now + _DB_POLL_SECONDS
+                    try:
+                        row = conn.execute(
+                            "SELECT status FROM tool_calls WHERE tool_call_id = ?",
+                            (tool_call_id,),
+                        ).fetchone()
+                    except sqlite3.Error:
+                        row = None
+                    if row is None or str(row["status"]) != "running":
+                        # Cancelled/finalized by another process; never overwrite.
+                        _kill_process(proc)
+                        return
                 if now >= deadline:
                     _kill_process(proc)
                     _finalize(
-                        conn, tool_call_id=tool_call_id, handle_id=handle_id,
+                        conn, workspace=workspace, tool_call_id=tool_call_id,
+                        handle_id=handle_id,
                         tenant_id=tenant_id, thread_id=thread_id, turn_id=turn_id,
                         run_id=run_id, status="timeout", error_code="timeout",
                         error_message=f"tool exceeded {timeout_seconds}s",
@@ -388,7 +469,8 @@ def _run_job(
                 time.sleep(_POLL_SECONDS)
             if cancel.is_set():
                 _finalize(
-                    conn, tool_call_id=tool_call_id, handle_id=handle_id,
+                    conn, workspace=workspace, tool_call_id=tool_call_id,
+                    handle_id=handle_id,
                     tenant_id=tenant_id, thread_id=thread_id, turn_id=turn_id,
                     run_id=run_id, status="cancelled", error_code="cancelled",
                     error_message="cancelled by user",
@@ -422,7 +504,8 @@ def _run_job(
                 code = str(payload.get("code") or "TOOL_FAILED")
                 message = str(payload.get("message") or "")
                 _finalize(
-                    conn, tool_call_id=tool_call_id, handle_id=handle_id,
+                    conn, workspace=workspace, tool_call_id=tool_call_id,
+                    handle_id=handle_id,
                     tenant_id=tenant_id, thread_id=thread_id, turn_id=turn_id,
                     run_id=run_id, status="failed", error_code=code,
                     error_message=message,
@@ -446,21 +529,24 @@ def _run_job(
                         )
                     except Exception as exc:  # noqa: BLE001 - report remote failure
                         _finalize(
-                            conn, tool_call_id=tool_call_id, handle_id=handle_id,
+                            conn, workspace=workspace, tool_call_id=tool_call_id,
+                            handle_id=handle_id,
                             tenant_id=tenant_id, thread_id=thread_id, turn_id=turn_id,
                             run_id=run_id, status="failed",
                             error_code="STORAGE_IO_FAILED", error_message=str(exc),
                         )
                         return
             _finalize(
-                conn, tool_call_id=tool_call_id, handle_id=handle_id,
+                conn, workspace=workspace, tool_call_id=tool_call_id,
+                handle_id=handle_id,
                 tenant_id=tenant_id, thread_id=thread_id, turn_id=turn_id,
                 run_id=run_id, status="completed", output=output,
             )
     except Exception as exc:  # noqa: BLE001 - a dead job must stay visible
         try:
             _finalize(
-                conn, tool_call_id=tool_call_id, handle_id=handle_id,
+                conn, workspace=workspace, tool_call_id=tool_call_id,
+                handle_id=handle_id,
                 tenant_id=tenant_id, thread_id=thread_id, turn_id=turn_id,
                 run_id=run_id, status="failed", error_code="TOOL_FAILED",
                 error_message=str(exc)[:300],
@@ -506,9 +592,11 @@ def start_async_call(
     run_id: str,
 ) -> dict[str, Any]:
     """Persist + start one bounded async tool call; returns the handle."""
+    db_path = _db_path(conn)
     tool_call_id = "tc_" + secrets.token_hex(8)
     handle_id = tool_call_id
     now = int(time.time())
+    stale_cutoff = now - STALE_HEARTBEAT_SECONDS
     limits = _limits()
     scope = ""
     limit = 0
@@ -516,16 +604,20 @@ def start_async_call(
     with transaction(conn):
         active_turn = int(conn.execute(
             "SELECT count(*) FROM tool_calls WHERE tenant_id = ?"
-            " AND turn_id = ? AND status = 'running'",
-            (tenant_id, turn_id),
+            " AND turn_id = ? AND status = 'running'"
+            " AND (heartbeat_at IS NULL OR heartbeat_at >= ?)",
+            (tenant_id, turn_id, stale_cutoff),
         ).fetchone()[0])
         active_tenant = int(conn.execute(
             "SELECT count(*) FROM tool_calls WHERE tenant_id = ?"
-            " AND status = 'running'",
-            (tenant_id,),
+            " AND status = 'running'"
+            " AND (heartbeat_at IS NULL OR heartbeat_at >= ?)",
+            (tenant_id, stale_cutoff),
         ).fetchone()[0])
         active_global = int(conn.execute(
-            "SELECT count(*) FROM tool_calls WHERE status = 'running'",
+            "SELECT count(*) FROM tool_calls WHERE status = 'running'"
+            " AND (heartbeat_at IS NULL OR heartbeat_at >= ?)",
+            (stale_cutoff,),
         ).fetchone()[0])
         if active_turn >= limits.max_per_turn:
             scope, limit, active = "turn", limits.max_per_turn, active_turn
@@ -603,7 +695,7 @@ def start_async_call(
         executor = _executor(limits.max_workers)
         executor.submit(
             _run_job,
-            db_path=_db_path(conn),
+            db_path=db_path,
             tool_call_id=tool_call_id,
             handle_id=handle_id,
             internal=internal,
@@ -619,7 +711,8 @@ def start_async_call(
     except Exception as exc:  # noqa: BLE001 - executor failure must be visible
         drop_cancel_event(tool_call_id)
         _finalize(
-            conn, tool_call_id=tool_call_id, handle_id=handle_id,
+            conn, workspace=workspace, tool_call_id=tool_call_id,
+            handle_id=handle_id,
             tenant_id=tenant_id, thread_id=thread_id, turn_id=turn_id,
             run_id=run_id, status="failed", error_code="TOOL_SPAWN_FAILED",
             error_message=str(exc)[:300],

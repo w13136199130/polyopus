@@ -112,7 +112,7 @@
   3. 未授权资源解析为“显式拒绝/空”，不要静默全放或全不放。
 - **验收**：成员/子智能体可见自己声明的 KB/skill，不可见父未授权的；历史消息不含 briefing system 消息。
 
-### [ ] O-08 异步工具体系“真起来或收口”
+### [x] O-08 异步工具体系“真起来或收口”（核心韧性修复；剩余统一队列见 O-08b）
 
 - **现状问题**：只有 `demo.sleep` 是 async（`kernel/tools/demo_sleep.py:21-36`）；结果不回 turn；跨进程取消失效；子进程孤儿；仅 SQLite；artifact 只有元数据；`_finalize` 非原子；stale `running` 行占配额直到重启。
 - **Octop 思路**：I/O 重活 `run_in_executor` + 有界 semaphore + 启动恢复（`infra/knowledge/jobs.py:23-32,69-88`）。
@@ -124,6 +124,11 @@
   5. PG：要么适配（不依赖 PRAGMA，用方言路径），要么启动时明确报 `ASYNC_TOOL_UNSUPPORTED`。
   6. 先接入 1–2 个真实长任务（`web.fetch` / MCP 调用 / 知识 ingest）验证；`demo.sleep` 移入测试/演示工具开关。
 - **验收**：跨进程取消 1s 内杀子进程；重启恢复不重复副作用；大输出走 artifact 可 `artifact.read` 取回；PG 明确可用或明确拒绝。
+
+### [ ] O-08b 异步工具统一到 JobRuntime 队列 + 接入真实长任务
+
+- **剩余项**：当前异步工具仍由进程内 supervisor 线程池 + 子进程执行，尚未统一建模为 `jobs` 的 `tool.call` 队列（JobRuntime 租约/重试/死信/重放）；生产默认仍主要验证 `demo.sleep`。
+- **后续方向**：将 `start_async_call` 入队 `tool.call`、由统一 worker 驱动子进程并回写 `tool_calls`/事件；保留并发配额与取消语义；接入 1–2 个真实长任务（如 `web.fetch`/MCP 调用/知识 ingest）作为回归；`demo.sleep` 移入测试/演示开关。
 
 ### [ ] O-09 Ticket / Outbox / Intake 竞态修复
 
@@ -311,6 +316,7 @@
 ## 6. 完成日志
 
 - 2026-12-23：清单建立（基于现状审计与 Octop 源码复核）。
+- 2026-12-23：完成 `O-08`（核心韧性修复）：新增 `migrations/0107_async_tool_child_pid.sql`（+PG twin）记录异步工具子进程 PID；`_run_job` 轮询 DB 状态实现跨进程取消（远端取消后 0.25s 内杀进程组且不覆盖终态事件），记 `child_pid`；`async_control.recover_orphaned_async_calls` 同主机按 `child_pid` 强杀孤儿进程，并将行 CAS + `tool.failed` 事件放同一事务；`_finalize` 改为单事务 CAS + artifact + 事件（失败 CAS 不产生孤儿 artifact/事件），大输出写入 workspace `tool_outputs/<thread>/<artifactId>.txt` 且 `artifact.read` 可读；配额计数忽略心跳超过 300s 的 stale running 行；`_db_path` 对 PostgreSQL/内存库明确 fail-fast `SERVICE_UNAVAILABLE/ASYNC_TOOL_UNSUPPORTED`；新增内置只读工具 `async.result`（按 tool_call_id、同会话校验查询异步结果，运行中返回 pollAfterSeconds）并加入 baseline；`async_tool_child` 导入 domain 工具注册以支持无 DB 的 web.fetch 等真实工具。新增 `tests/integration/test_async_tool_reliability.py`（跨进程取消、失败 CAS 无残留、artifact 可读、孤儿 PID 强杀、stale 配额、async.result、PG fail-fast）。
 - 2026-12-23：完成 `O-07`：`delegation._child_resource_briefing` 按“父快照 ∩ 子 profile”计算并注入子智能体请求级 system briefing（技能名称/描述/内容摘要、KB 检索依据、按 `memoryScope` 过滤的记忆；越权声明的技能/知识库显式标注“未授权…已忽略”）；briefing 仅拼到当次 `ModelRequest.messages` 首条 system（`_with_system_briefing`），不写入 `subagent_runs.messages_json` 与聊天消息；`delegation_child._child_profile` 统一解析冻结/实时 profile；团队 `start_claimed` 为成员子会话写入 `dispatchBriefing`（团队任务+子任务+角色），engine/approval 在模型请求时以 `_with_system_briefing` 合并（含审批恢复轮），不落聊天历史；成员仍使用各自发布版本的技能/KB/记忆快照。新增 `tests/integration/test_resource_injection.py`（技能/KB/记忆可见性与未授权显式拒绝、跨 owner 记忆隔离、briefing 不落盘、团队派发 briefing 请求级注入）。
 - 2026-12-23：完成 `O-06`：delegation 持久化结构化结果 `result={summary,facts,artifacts,citations,openIssues,status}`（`_build_delegation_result`，含子会话 artifacts）；`start_claimed` 将显式依赖的上游结果摘要与 artifactId 注入下游子任务 `【上游任务结果】`；`_maybe_summarize` 改用 `team_runs.task` 标题、supervisor 模式按预算（`maxSynthesisTokens`/`synthesisTimeoutSeconds`）调用 lead 综合并保留确定性 bullet 兜底，终态总结经 `EventStore.append("message.completed") + projection.apply` 写入（SSE 可见）；终态语义：部分成功为 `degraded`、全失败 `failed`、planner fallback 全成功 `degraded`；停止上游以 `reason=stopped_*` 标记且下游级联 `dependency_cancelled`；`maxTotalSeconds` 由 `enforce_run_deadlines` 执行；`reclaim_expired_delegations` 回收租约过期的 running 委派；`claim_pending`/`observe_running` 支持 `tenant_id`/`after_id`，`observe_running` 改为 join 子 turn 仅取终态候选避免活跃行饿死；重试清理子会话/结果复用新上下文。新增 `tests/integration/test_team_collaboration.py`（上游结果/产物注入、停止级联、事件化总结+标题、超时、租约回收、观察公平性、租户过滤与游标）。
 - 2026-12-23：完成 `O-05`：`delegation.py` 子智能体循环改 `while True` + `state.rounds < max_rounds`（严格上限）；新增 `subagent_max_tokens`/`subagent_timeout_seconds` 三重预算并在 usage delta 到达时累计（超限/超时抛 `SUBAGENT_BUDGET_EXCEEDED`/`SUBAGENT_TIMEOUT`）；耗尽轮次/空结果不再伪造占位完成，记录 `subagent_runs.status=failed` 并结算 usage（`_settle_child_failure`），取消记录 `cancelled`；每轮 model/tool 后持久化 `subagent_runs`；取消检查提升到每 2 个 delta；审批恢复前校验 `capabilities_hash`（变更则 fail-closed `SUBAGENT_CAPABILITIES_CHANGED`）；子上下文追加父任务压缩摘要与最多 5 个可用 artifact 引用；delegation steps 状态按 `ok` 记 completed/failed。新增 `tests/integration/test_subagent_reliability.py`（轮次上限与用量/消息持久化、token 预算、超时、取消状态与用量、恢复能力哈希校验）。

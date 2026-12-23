@@ -12,6 +12,9 @@ import json
 import sys
 from pathlib import Path
 
+# Importing the domain service registers non-filesystem builtin handlers
+# (web.fetch, agent.list, ...) that are safe to run without a DB connection.
+from polyopus.domains.tools import service as _tool_domain  # noqa: F401
 from polyopus.kernel.tools import ToolError, dispatch
 
 

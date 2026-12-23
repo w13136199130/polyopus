@@ -18,6 +18,7 @@ from typing import Any
 from polyopus.domains.audit import service as audit
 from polyopus.kernel.tools import (
     AGENT_LIST_SPEC,
+    ASYNC_RESULT_SPEC,
     CRON_CREATE_SPEC,
     CRON_DELETE_SPEC,
     CRON_GET_SPEC,
@@ -710,8 +711,59 @@ def execute_agent_list(
     return ToolResult(ok=True, output={"count": len(items), "items": items})
 
 
+def execute_async_result(
+    _root: Path,
+    arguments_json: str,
+    *,
+    conn: object | None = None,
+    tenant_id: str = "default",
+    thread_id: str | None = None,
+    **_context: object,
+) -> ToolResult:
+    if conn is None:
+        raise ToolError("TOOL_CONTEXT", "async.result needs a database connection")
+    args = _parse_tool_args(arguments_json)
+    call_id = str(
+        args.get("tool_call_id") or args.get("toolCallId") or ""
+    ).strip()
+    if not call_id:
+        raise ToolError("TOOL_ARGS_INVALID", "tool_call_id is required")
+    db: Any = conn
+    row = db.execute(
+        "SELECT tc.tool_call_id, tc.tool_key, tc.status, tc.result_json,"
+        " tc.error_code, t.thread_id AS thread_id"
+        " FROM tool_calls tc LEFT JOIN turns t ON t.turn_id = tc.turn_id"
+        " WHERE tc.tool_call_id = ? AND tc.tenant_id = ?",
+        (call_id, tenant_id),
+    ).fetchone()
+    if row is None:
+        raise ToolError("TOOL_NOT_FOUND", f"async tool call not found: {call_id}")
+    if thread_id and str(row["thread_id"] or "") != thread_id:
+        raise ToolError("TOOL_NOT_ALLOWED", "只能查询当前会话的异步工具结果")
+    status = str(row["status"])
+    output: dict[str, Any] = {
+        "tool_call_id": call_id,
+        "tool_key": str(row["tool_key"]),
+        "status": status,
+    }
+    if status == "completed":
+        try:
+            output["output"] = json.loads(str(row["result_json"] or "{}"))
+        except ValueError:
+            output["output"] = row["result_json"]
+    elif status == "failed":
+        output["errorCode"] = str(row["error_code"] or "TOOL_FAILED")
+    else:
+        output["pollAfterSeconds"] = 2
+        output["message"] = (
+            "异步工具仍在运行，可稍后使用同一 tool_call_id 再次查询"
+        )
+    return ToolResult(ok=True, output=output)
+
+
 register_web_search_handler(execute_web_search)
 register_domain_handler(WEB_FETCH_SPEC.name, execute_web_fetch)
+register_domain_handler(ASYNC_RESULT_SPEC.name, execute_async_result)
 register_domain_handler(MEMORY_SEARCH_SPEC.name, execute_memory_search)
 register_domain_handler(MEMORY_GET_SPEC.name, execute_memory_get)
 register_domain_handler(MEMORY_SAVE_SPEC.name, execute_memory_save)
@@ -749,7 +801,8 @@ def _spec_payload(internal: str) -> dict[str, Any]:
 # plus file writes (still policy-gated); demo/plugin/MCP tools are opt-in.
 # `read_only` is exported for future expert presets.
 READ_ONLY_TOOLS: tuple[str, ...] = (
-    "artifact.read", "fs.read", "fs.list", "fs.glob", "fs.grep", "time.now",
+    "artifact.read", "async.result", "fs.read", "fs.list", "fs.glob",
+    "fs.grep", "time.now",
     "web.search", "web.fetch", "memory.search", "memory.get",
     "knowledge.search", "cron.list", "cron.get", "agent.list",
 )

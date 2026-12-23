@@ -7,11 +7,14 @@ async tools without importing ``polyopus.workers.async_tools``.
 from __future__ import annotations
 
 import os
+import signal
 import socket
 import sqlite3
+import subprocess
 import threading
 import time
 
+from polyopus.platform.db.tx import transaction
 from polyopus.platform.events.store import EventStore
 
 _CANCEL_LOCK = threading.Lock()
@@ -132,6 +135,38 @@ def _executor_alive(
     return _pid_alive(pid)
 
 
+def _executor_host(executor_id: str) -> str:
+    return executor_id.split(":", 1)[0] if executor_id else ""
+
+
+def _kill_child_pid(pid: int) -> None:
+    """Best-effort process-group kill for a local orphaned child process."""
+    if pid <= 0:
+        return
+    try:
+        if os.name == "nt":
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(pid)],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                check=False,
+            )
+        else:
+            killpg = getattr(os, "killpg", None)
+            getpgid = getattr(os, "getpgid", None)
+            sigkill = getattr(signal, "SIGKILL", signal.SIGTERM)
+            if killpg is not None and getpgid is not None:
+                pgid = getpgid(pid)
+                if pgid == pid:
+                    # Process-group leader (async children use start_new_session).
+                    killpg(pgid, sigkill)
+                else:
+                    os.kill(pid, sigkill)
+            else:
+                os.kill(pid, sigkill)
+    except OSError:
+        pass
+
+
 def recover_orphaned_async_calls(
     conn: sqlite3.Connection,
     store: EventStore,
@@ -139,11 +174,16 @@ def recover_orphaned_async_calls(
     ttl_seconds: int = 300,
     now: int | None = None,
 ) -> list[str]:
-    """Mark running async tool rows whose supervisor is gone as interrupted."""
+    """Mark running async tool rows whose supervisor is gone as interrupted.
+
+    Same-host orphaned child processes are killed before the row/event commit;
+    the row CAS and `tool.failed` event share one transaction so a crash
+    cannot emit the event without terminalizing the call.
+    """
     ts = int(now if now is not None else time.time())
     rows = conn.execute(
         "SELECT tc.tool_call_id, tc.tenant_id, tc.turn_id, tc.run_id,"
-        " tc.executor_id, tc.heartbeat_at, t.thread_id"
+        " tc.executor_id, tc.heartbeat_at, tc.child_pid, t.thread_id"
         " FROM tool_calls tc LEFT JOIN turns t ON t.turn_id = tc.turn_id"
         " WHERE tc.status = 'running'",
     ).fetchall()
@@ -160,29 +200,37 @@ def recover_orphaned_async_calls(
             executor_id, heartbeat_at, ttl_seconds=ttl_seconds, now=ts,
         ):
             continue
-        changed = conn.execute(
-            "UPDATE tool_calls SET status = 'failed', error_code = 'interrupted',"
-            " ended_at = ? WHERE tool_call_id = ? AND status = 'running'",
-            (ts, tool_call_id),
-        ).rowcount
-        conn.commit()
-        if not changed:
-            continue
+        child_pid = int(row["child_pid"] or 0)
+        if (
+            child_pid > 0
+            and _executor_host(executor_id) == socket.gethostname()
+        ):
+            _kill_child_pid(child_pid)
         thread_id = str(row["thread_id"] or "")
-        if thread_id:
-            store.append(
-                thread_id,
-                "tool.failed",
-                {
-                    "tool_call_id": tool_call_id,
-                    "code": "interrupted",
-                    "message": "async tool interrupted by process restart",
-                    "retryable": True,
-                },
-                tenant_id=str(row["tenant_id"]),
-                turn_id=str(row["turn_id"]),
-                run_id=str(row["run_id"]) if row["run_id"] else None,
-            )
+        with transaction(conn):
+            changed = conn.execute(
+                "UPDATE tool_calls SET status = 'failed',"
+                " error_code = 'interrupted', ended_at = ?"
+                " WHERE tool_call_id = ? AND status = 'running'",
+                (ts, tool_call_id),
+            ).rowcount
+            if not changed:
+                continue
+            if thread_id:
+                store.append(
+                    thread_id,
+                    "tool.failed",
+                    {
+                        "tool_call_id": tool_call_id,
+                        "code": "interrupted",
+                        "message": "async tool interrupted by process restart",
+                        "retryable": True,
+                    },
+                    tenant_id=str(row["tenant_id"]),
+                    turn_id=str(row["turn_id"]),
+                    run_id=str(row["run_id"]) if row["run_id"] else None,
+                    commit=False,
+                )
         recovered.append(tool_call_id)
     return recovered
 

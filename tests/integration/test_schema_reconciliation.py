@@ -52,7 +52,7 @@ def test_upgrade_rehearsal_from_0089_to_latest_preserves_data_and_integrity(
         applied = m.apply(
             conn, [item for item in migrations if item.version > 89],
         )
-        assert [item.version for item in applied] == [90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106]
+        assert [item.version for item in applied] == [90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107]
         assert "source_actors" in _tables(conn)
         assert "rate_limit_buckets" in _tables(conn)
         assert "secrets" in _tables(conn)

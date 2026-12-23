@@ -27,7 +27,7 @@ def test_pg_twins_exist_and_are_in_sync() -> None:
 
 def test_pg_twins_are_translated() -> None:
     files = list(MIGRATIONS.glob("*.pg.sql"))
-    assert len(files) == len(pg.sqlite_files()) == 106
+    assert len(files) == len(pg.sqlite_files()) == 107
     for path in files:
         text = chr(10).join(
             line for line in path.read_text(encoding="utf-8").splitlines()
