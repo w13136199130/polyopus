@@ -39,6 +39,7 @@
     "jobs": "Unified durable job queue introduced by migration 0100 (LV2-01)",
     "context_calibrations": "Provider-usage token calibration table introduced by migration 0101 (LV2-03)",
     "audit_chain_heads": "Audit hash-chain tip anchor introduced by migration 0104 (LV3-04)",
-    "team_runs": "Durable team supervisor runs/plans introduced by migration 0105 (LV4-01)"
+    "team_runs": "Durable team supervisor runs/plans introduced by migration 0105 (LV4-01)",
+    "tool_ledger": "Tool idempotency ledger (intent/result) introduced by migration 0109 (O-13)"
   }
 }

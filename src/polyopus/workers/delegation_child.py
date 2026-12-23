@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, cast
@@ -377,6 +378,65 @@ def _child_gate(
     return decision
 
 
+async def _execute_child_tool_async(
+    conn: sqlite3.Connection,
+    store: EventStore,
+    state: _ChildState,
+    *,
+    call: dict[str, object],
+    internal: str,
+    arguments_json: str,
+    risk: str,
+    workspace: Path | None,
+) -> str:
+    """Run one child inline tool in the bounded pool with ToolSpec timeout."""
+    import asyncio
+
+    from polyopus.workers.tool_loop import tool_pool
+
+    spec = GATEWAY_SPECS.get(internal)
+    timeout = float(spec.timeout_seconds if spec is not None else 300.0)
+    abort = threading.Event()
+    loop = asyncio.get_running_loop()
+    def run_child() -> str:
+        if abort.is_set():
+            return json.dumps(
+                {"error": "tool.timeout", "message": "tool abandoned"},
+                ensure_ascii=False,
+            )
+        return _execute_child_tool(
+            conn, store, state, call=call, internal=internal,
+            arguments_json=arguments_json, risk=risk,
+            workspace=workspace, cancel_event=abort,
+        )
+
+    future = loop.run_in_executor(tool_pool(), run_child)
+    try:
+        return await asyncio.wait_for(asyncio.shield(future), timeout=timeout)
+    except TimeoutError:
+        abort.set()
+        future.cancel()
+        call_id = str(call.get("call_id") or "")
+        message = f"tool execution timed out after {timeout:g}s"
+        output_json = json.dumps(
+            {"error": "tool.timeout", "message": message}, ensure_ascii=False,
+        )
+        store.append(
+            state.thread_id,
+            "tool.failed",
+            {
+                "tool_call_id": call_id,
+                "code": "tool.timeout",
+                "message": message,
+                "retryable": False,
+                "source": "subagent",
+            },
+            tenant_id=state.tenant_id,
+            turn_id=state.parent_turn_id, run_id=state.parent_run_id,
+        )
+        return output_json
+
+
 def _execute_child_tool(
     conn: sqlite3.Connection,
     store: EventStore,
@@ -387,6 +447,7 @@ def _execute_child_tool(
     arguments_json: str,
     risk: str,
     workspace: Path | None,
+    cancel_event: threading.Event | None = None,
 ) -> str:
     call_id = str(call.get("call_id") or "")
     display = f"子智能体 · {internal}"
@@ -416,6 +477,11 @@ def _execute_child_tool(
             agent_id=state.agent_id,
         )
         output = result.output
+        if cancel_event is not None and cancel_event.is_set():
+            return json.dumps(
+                {"error": "tool.timeout", "message": "tool abandoned"},
+                ensure_ascii=False,
+            )
         if internal == "fs.write":
             rel_path = str(output.get("path") or "")
             if rel_path:
@@ -442,13 +508,56 @@ def _execute_child_tool(
                 "SENSITIVE_BLOCKED", "工具输出包含疑似 API Key，已阻断",
             )
         output_json = json.dumps(output, ensure_ascii=False)
+        offload_meta: dict[str, object] | None = None
+        if internal != "artifact.read":
+            try:
+                from polyopus.config import load_settings
+                from polyopus.domains.conversations import offload as output_offload
+
+                offload_workspace = workspace or Path(load_settings().workspace_dir)
+                output_json, offload_meta = output_offload.maybe_offload_tool_output(
+                    conn, tenant_id=state.tenant_id, thread_id=state.thread_id,
+                    turn_id=state.parent_turn_id, run_id=state.parent_run_id,
+                    tool_key=internal, workspace=offload_workspace,
+                    output_json=output_json,
+                )
+            except Exception:  # noqa: BLE001 - offload is best effort
+                offload_meta = None
+        if cancel_event is not None and cancel_event.is_set():
+            return json.dumps(
+                {"error": "tool.timeout", "message": "tool abandoned"},
+                ensure_ascii=False,
+            )
+        event_output: object = (
+            json.loads(output_json) if offload_meta is not None else output
+        )
+        completed_payload: dict[str, object] = {
+            "tool_call_id": call_id, "output": event_output,
+            "source": "subagent",
+        }
+        if offload_meta is not None:
+            completed_payload["artifacts"] = [offload_meta]
         store.append(
             state.thread_id,
             "tool.completed",
-            {"tool_call_id": call_id, "output": output, "source": "subagent"},
+            completed_payload,
             tenant_id=state.tenant_id,
             turn_id=state.parent_turn_id, run_id=state.parent_run_id,
         )
+        if offload_meta is not None:
+            store.append(
+                state.thread_id,
+                "artifact.created",
+                {
+                    "artifact_id": str(offload_meta["artifactId"]),
+                    "kind": str(offload_meta["kind"]),
+                    "mime": str(offload_meta.get("mime") or "text/plain"),
+                    "size": int(str(offload_meta.get("size") or 0)),
+                    "ref": str(offload_meta["ref"]),
+                },
+                tenant_id=state.tenant_id,
+                turn_id=state.parent_turn_id, run_id=state.parent_run_id,
+            )
         if internal not in state.tools_used:
             state.tools_used.append(internal)
         return output_json
@@ -458,6 +567,8 @@ def _execute_child_tool(
         output_json = json.dumps(
             {"error": code, "message": message}, ensure_ascii=False
         )
+        if cancel_event is not None and cancel_event.is_set():
+            return output_json
         store.append(
             state.thread_id,
             "tool.failed",

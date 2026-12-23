@@ -12,7 +12,7 @@ import secrets
 import sqlite3
 from dataclasses import replace
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 from polyopus.domains import runtime as _domain_runtime
 from polyopus.domains.agents import models as agents_registry
@@ -86,7 +86,10 @@ from polyopus.workers.stream_runner import (
 )
 from polyopus.workers.tool_loop import (
     _decision_filter_runtime,
-    _execute_call,
+    can_parallelize,
+    execute_parallel_batch,
+    execute_prepared,
+    prepare_call,
 )
 from polyopus.workers.tool_runtime import (
     _auto_approve_of,
@@ -116,6 +119,50 @@ from polyopus.workers.turn_finalize import (
 )
 
 logger = tlog.get_logger("polyopus.engine")
+_DUPLICATE_EXEMPT_TOOLS = frozenset({"async.result"})
+
+
+def _recover_tool_batch_from_ledger(
+    conn: sqlite3.Connection,
+    *,
+    tenant_id: str,
+    old_run_id: str,
+    tool_round: int,
+    raw_calls: list[gateway_types.ToolCallDelta],
+    wire_to_internal: dict[str, str],
+) -> list[tuple[str, str, str]] | None:
+    """Reconstruct tool messages for a crashed batch when every call settled.
+
+    Returns ``None`` when there is no ledger row or any call is still only an
+    ``intent`` (unknown side-effect state) — callers then fail the turn safely.
+    """
+    if not raw_calls or not old_run_id:
+        return None
+    try:
+        rows = conn.execute(
+            "SELECT call_id, tool_key, status, result_json, error_code"
+            " FROM tool_ledger WHERE tenant_id = ? AND run_id = ?"
+            " AND tool_round = ?",
+            (tenant_id, old_run_id, int(tool_round)),
+        ).fetchall()
+    except sqlite3.Error:
+        return None
+    by_call = {str(row["call_id"]): row for row in rows}
+    recovered: list[tuple[str, str, str]] = []
+    for call in raw_calls:
+        call_id = call.id or f"tc_{tool_round}"
+        row = by_call.get(call_id)
+        if row is None or str(row["status"]) == "intent":
+            return None
+        internal = wire_to_internal.get(call.name, internal_name(call.name))
+        output_json = str(row["result_json"] or "")
+        if not output_json:
+            output_json = json.dumps({
+                "error": str(row["error_code"] or "TOOL_INTERRUPTED"),
+                "message": "tool batch recovered from ledger",
+            }, ensure_ascii=False)
+        recovered.append((call_id, internal, output_json))
+    return recovered
 
 
 def _drain_steers(
@@ -501,11 +548,38 @@ async def _run_turn(
         tool_round = int(checkpoint.get("tool_round") or 0)
         delegations = int(checkpoint.get("delegations") or 0)
         if checkpoint.get("batch_in_flight"):
-            raise AppError(
-                "INTERNAL_ERROR",
-                message="turn interrupted during tool execution",
+            saved_calls = _deserialize_calls(checkpoint.get("pending_calls"))
+            recovered = _recover_tool_batch_from_ledger(
+                conn,
+                tenant_id=tenant_id,
+                old_run_id=str(checkpoint.get("run_id") or ""),
+                tool_round=tool_round,
+                raw_calls=saved_calls,
+                wire_to_internal=wire_to_internal,
             )
-        if checkpoint.get("model_in_flight"):
+            if recovered is None:
+                raise AppError(
+                    "INTERNAL_ERROR",
+                    message="turn interrupted during tool execution",
+                )
+            message_id = str(
+                checkpoint.get("message_id") or ("msg_" + secrets.token_hex(8))
+            )
+            state = _restore_state(checkpoint.get("state"))
+            for call_id, internal, output_json in recovered:
+                tool_content = (
+                    output_json if internal == "artifact.read"
+                    else output_json[:16000]
+                )
+                messages.append(gateway_types.ChatMessage(
+                    role="tool",
+                    content=ai_guard.wrap_untrusted_tool_output(
+                        tool_content, tool_key=internal,
+                    ),
+                    tool_call_id=call_id,
+                ))
+            pending_calls = []
+        elif checkpoint.get("model_in_flight"):
             _cleanup_streaming_messages(
                 conn, store, tenant_id=tenant_id, thread_id=thread_id,
                 turn_id=turn_id, reason="interrupted_model",
@@ -577,6 +651,8 @@ async def _run_turn(
             **_security_options(conn, tenant_id),
         )
     )
+    duplicate_signature: tuple[str, str] | None = None
+    duplicate_streak = 0
 
     while True:
         if not pending_calls:
@@ -670,6 +746,8 @@ async def _run_turn(
             lease_token=lease_token,
         )
         paused = False
+        planned: list[dict[str, Any]] = []
+        duplicate_terminated = False
         for call in raw_calls:
             lease.assert_owned(
                 conn, run_id, owner=owner, token=lease_token,
@@ -686,6 +764,20 @@ async def _run_turn(
                 if connector is not None else internal
             )
             tool_source = "mcp" if connector is not None else "builtin"
+            duplicate_blocked = False
+            if internal not in _DUPLICATE_EXEMPT_TOOLS:
+                signature = (
+                    internal,
+                    json.dumps(args, sort_keys=True, ensure_ascii=False, default=str),
+                )
+                if signature == duplicate_signature:
+                    duplicate_streak += 1
+                else:
+                    duplicate_signature = signature
+                    duplicate_streak = 1
+                if duplicate_streak >= max(1, int(cfg.max_duplicate_tool_calls)):
+                    duplicate_blocked = True
+                    duplicate_terminated = True
             if spec is None:
                 decision = Decision("deny", (), "unknown tool")
             else:
@@ -715,9 +807,65 @@ async def _run_turn(
                     )
                 ):
                     decision = Decision("deny", decision.matched, "tool_disabled")
+                if duplicate_blocked and decision.effect != "deny":
+                    decision = Decision(
+                        "deny", decision.matched, "duplicate_tool_call",
+                    )
+            planned.append({
+                "call": call,
+                "call_id": call_id,
+                "internal": internal,
+                "runtime_tool": runtime_tool,
+                "spec": spec,
+                "risk": risk,
+                "args": args,
+                "connector": connector,
+                "tool_label": tool_label,
+                "tool_source": tool_source,
+                "decision": decision,
+            })
+            if decision.effect == "ask":
+                break
+
+        def _append_tool_message(
+            call_id: str, internal: str, source: str, output_json: str,
+        ) -> None:
+            tool_content = (
+                output_json if internal == "artifact.read"
+                else output_json[:16000]
+            )
+            messages.append(
+                gateway_types.ChatMessage(
+                    role="tool",
+                    content=ai_guard.wrap_untrusted_tool_output(
+                        tool_content, tool_key=internal, source=source,
+                    ),
+                    tool_call_id=call_id,
+                )
+            )
+
+        async def _execute_group(
+            group_prepared: list[dict[str, Any]],
+        ) -> tuple[list[tuple[str, bool]], bool]:
+            return await execute_parallel_batch(
+                conn, store, group_prepared, turn_id=turn_id,
+            )
+
+        index = 0
+        while index < len(planned):
+            entry = planned[index]
+            call = entry["call"]
+            call_id = str(entry["call_id"])
+            internal = str(entry["internal"])
+            runtime_tool = entry["runtime_tool"]
+            spec = entry["spec"]
+            risk = str(entry["risk"])
+            tool_label = str(entry["tool_label"])
+            tool_source = str(entry["tool_source"])
+            decision = entry["decision"]
+            gateway_spec = runtime_tool.gateway if runtime_tool else None
 
             if spec is not None and decision.effect == "allow":
-                gateway_spec = runtime_tool.gateway if runtime_tool else None
                 if internal == SUBAGENT_TOOL:
                     if delegations >= cfg.max_delegations:
                         output_json = _refuse_call(
@@ -747,8 +895,6 @@ async def _run_turn(
                                 ticket_id=str(ticket_id) if ticket_id else None,
                             )
                         except _DelegationPaused:
-                            # The child write is parked as an approval bound to
-                            # this turn; the delegate tool stays "running".
                             lease.stop_heartbeat(run_id, lease_token)
                             _clear_checkpoints(conn, turn_id)
                             return "waiting_approval"
@@ -761,7 +907,12 @@ async def _run_turn(
                                 owner=owner, lease_token=lease_token,
                             )
                             return "cancelled"
-                elif (
+                    _append_tool_message(
+                        call_id, internal, tool_source, output_json,
+                    )
+                    index += 1
+                    continue
+                if (
                     runtime_tool is not None
                     and runtime_tool.connector is None
                     and gateway_spec is not None
@@ -792,22 +943,99 @@ async def _run_turn(
                             "message": exc.message or str(exc),
                             "details": dict(exc.details),
                         }, ensure_ascii=False)
-                else:
+                    _append_tool_message(
+                        call_id, internal, tool_source, output_json,
+                    )
+                    index += 1
+                    continue
+
+                if cfg.tool_parallel_readonly and can_parallelize(
+                    runtime_tool, internal,
+                ):
+                    group_prepared: list[dict[str, Any]] = []
+                    j = index
+                    while j < len(planned):
+                        next_entry = planned[j]
+                        next_spec = next_entry["spec"]
+                        next_rt = next_entry["runtime_tool"]
+                        next_internal = str(next_entry["internal"])
+                        if (
+                            next_spec is None
+                            or next_entry["decision"].effect != "allow"
+                            or next_internal == SUBAGENT_TOOL
+                            or next_rt is None
+                            or next_rt.connector is not None
+                            or next_rt.gateway.execution == "async"
+                            or not can_parallelize(next_rt, next_internal)
+                        ):
+                            break
+                        next_call = next_entry["call"]
+                        group_prepared.append(prepare_call(
+                            conn, store,
+                            internal=next_internal,
+                            arguments_json=next_call.arguments_json,
+                            call_id=str(next_entry["call_id"]),
+                            risk=str(next_entry["risk"]),
+                            run_id=run_id, thread_id=thread_id,
+                            turn_id=turn_id, tenant_id=tenant_id,
+                            tool_round=tool_round, workspace=cfg.workspace,
+                            runtime_tool=next_rt,
+                            display_name=str(next_entry["tool_label"]),
+                            allowed_skills=agent_ctx.skills,
+                            timeout_seconds=cfg.tool_timeout_seconds,
+                        ))
+                        j += 1
+                    results, was_cancelled = await _execute_group(group_prepared)
+                    if was_cancelled:
+                        _cancel_turn(
+                            conn, store, tenant_id=tenant_id,
+                            thread_id=thread_id, turn_id=turn_id,
+                            run_id=run_id, state=state,
+                            message_id=message_id, model=resolved.model,
+                            owner=owner, lease_token=lease_token,
+                        )
+                        return "cancelled"
+                    for next_entry, (output_json, _ok) in zip(
+                        planned[index:j], results, strict=True,
+                    ):
+                        _append_tool_message(
+                            str(next_entry["call_id"]),
+                            str(next_entry["internal"]),
+                            str(next_entry["tool_source"]),
+                            output_json,
+                        )
+                    index = j
+                    continue
+
+                prepared = prepare_call(
+                    conn, store, internal=internal,
+                    arguments_json=call.arguments_json,
+                    call_id=call_id, risk=risk, run_id=run_id,
+                    thread_id=thread_id, turn_id=turn_id,
+                    tenant_id=tenant_id, tool_round=tool_round,
+                    workspace=cfg.workspace, runtime_tool=runtime_tool,
+                    display_name=tool_label, allowed_skills=agent_ctx.skills,
+                    timeout_seconds=cfg.tool_timeout_seconds,
+                )
+                try:
                     with tracing.span(
                         "tool.call", tool=internal, turn_id=turn_id,
                     ):
-                        output_json, _ok = _execute_call(
-                            conn, store,
-                            internal=internal, arguments_json=call.arguments_json,
-                            call_id=call_id, risk=risk, run_id=run_id,
-                            thread_id=thread_id,
-                            turn_id=turn_id, tenant_id=tenant_id,
-                            tool_round=tool_round,
-                            workspace=cfg.workspace,
-                            runtime_tool=runtime_tool,
-                            display_name=tool_label,
-                            allowed_skills=agent_ctx.skills,
+                        output_json, _ok = await execute_prepared(
+                            conn, store, prepared, turn_id=turn_id,
                         )
+                except _Cancelled:
+                    _cancel_turn(
+                        conn, store, tenant_id=tenant_id,
+                        thread_id=thread_id, turn_id=turn_id,
+                        run_id=run_id, state=state,
+                        message_id=message_id, model=resolved.model,
+                        owner=owner, lease_token=lease_token,
+                    )
+                    return "cancelled"
+                _append_tool_message(
+                    call_id, internal, tool_source, output_json,
+                )
             elif spec is not None and decision.effect == "ask":
                 # pipeline step 6: pause with the REAL tool and args
                 approval_id, _ = attention.request(
@@ -839,6 +1067,8 @@ async def _run_turn(
             else:
                 if spec is None:
                     code = "tool_not_found"
+                elif decision.reason == "duplicate_tool_call":
+                    code = "tool_duplicate_call"
                 elif decision.reason == "tool_disabled":
                     code = "tool_disabled"
                 else:
@@ -851,20 +1081,12 @@ async def _run_turn(
                     tool_round=tool_round, arguments_json=call.arguments_json,
                     display_name=tool_label, source=tool_source,
                 )
-            tool_content = (
-                output_json if internal == "artifact.read"
-                else output_json[:16000]
-            )
-            messages.append(
-                gateway_types.ChatMessage(
-                    role="tool",
-                    content=ai_guard.wrap_untrusted_tool_output(
-                        tool_content, tool_key=internal,
-                        source=tool_source,
-                    ),
-                    tool_call_id=call_id,
+                _append_tool_message(
+                    call_id, internal, tool_source, output_json,
                 )
-            )
+            index += 1
+        if duplicate_terminated:
+            tools_enabled = False
         if paused:
             _clear_checkpoints(conn, turn_id)
             return "waiting_approval"

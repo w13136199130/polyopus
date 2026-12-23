@@ -57,6 +57,9 @@ from polyopus.workers.delegation_child import (
     _execute_child_tool as _execute_child_tool,
 )
 from polyopus.workers.delegation_child import (
+    _execute_child_tool_async as _execute_child_tool_async,
+)
+from polyopus.workers.delegation_child import (
     _live_parent_tools as _live_parent_tools,
 )
 from polyopus.workers.delegation_child import (
@@ -230,7 +233,7 @@ async def _process_child_pending(
                         message=f"规则变更后拒绝：{verdict.reason}",
                     )
                 else:
-                    output_json = _execute_child_tool(
+                    output_json = await _execute_child_tool_async(
                         conn, store, state, call=call, internal=internal,
                         arguments_json=arguments_json,
                         risk=str(POLICY_SPECS[internal].risk),
@@ -265,7 +268,7 @@ async def _process_child_pending(
                     code="policy_denied", message=verdict.reason,
                 )
             else:
-                output_json = _execute_child_tool(
+                output_json = await _execute_child_tool_async(
                     conn, store, state, call=call, internal=internal,
                     arguments_json=arguments_json,
                     risk=str(POLICY_SPECS[internal].risk),

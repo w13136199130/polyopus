@@ -45,6 +45,10 @@ class EngineConfig:
     # to users/<owner>/workspaces/agents/<agent>; tests pass a tmp root as-is.
     workspace_scoped: bool = False
     max_tool_rounds: int = 8
+    # O-13: inline tool safety controls.
+    tool_parallel_readonly: bool = True
+    max_duplicate_tool_calls: int = 3
+    tool_timeout_seconds: float | None = None
     policy_rules: tuple[Rule, ...] = ()  # empty -> default_rules()
     # v1.1 single-level delegation: cap how many children one turn may spawn
     # and how many model rounds each child gets (read-only tools only).
