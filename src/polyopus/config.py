@@ -158,6 +158,15 @@ class Settings(BaseSettings):
     async_tool_max_workers: int = 8
     async_tool_max_per_tenant: int = 4
     async_tool_max_per_turn: int = 2
+    # O-15 backpressure and fairness. 0 disables a limit.
+    max_pending_turns_per_tenant: int = 200
+    max_pending_turns_global: int = 1000
+    queue_retry_after_seconds: int = 5
+    team_max_concurrent_per_run: int = 32
+    team_max_concurrent_per_tenant: int = 64
+    team_max_pending_per_tenant: int = 100
+    subagent_max_concurrent_per_parent: int = 3
+    subagent_max_concurrent_per_tenant: int = 8
     # LV1-06A/B plugin sandbox mode and OS resource limits.
     plugin_sandbox_mode: Literal["auto", "process", "container", "wasm"] = "auto"
     plugin_sandbox_memory_mb: int = 256

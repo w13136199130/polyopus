@@ -62,10 +62,12 @@ def next_queued_ticket(conn: sqlite3.Connection) -> str | None:
 def process_next(
     conn: sqlite3.Connection, store: EventStore, *, _lock: threading.Lock | None = None
 ) -> str | None:
-    """Claim and run one queued ticket. Returns its report state, or None
-    when the queue is empty / the claim was lost to another worker."""
-    from polyopus.workers import engine
+    """Claim a queued ticket and enqueue its turn; returns state or None.
 
+    O-15: the ticket loop no longer runs turns inline. The queued turn is
+    executed by the unified turn worker; a later tick observes its terminal
+    state in ``tickets.observe_assignments`` and writes the Report.
+    """
     lock = _lock or _CLAIM_LOCK
     if not lock.acquire(timeout=0.2):
         return None  # the sibling thread already owns this process's slot
@@ -74,11 +76,8 @@ def process_next(
         if ticket_id is None:
             return None
         try:
-            state = tickets.run_assignment(
-                conn, store, ticket_id,
-                engine_config=engine.EngineConfig(workspace=_workspace(), workspace_scoped=True),
-            )
-            tlog.log(logger, 20, "ticket.processed", ticket_id=ticket_id, state=state)
+            state = tickets.enqueue_assignment(conn, store, ticket_id)
+            tlog.log(logger, 20, "ticket.enqueued", ticket_id=ticket_id, state=state)
             return state
         except sqlite3.IntegrityError:
             return None  # another PROCESS won UNIQUE(ticket, attempt)
@@ -88,6 +87,10 @@ def process_next(
                      error=str(exc))
             return None
         except Exception as exc:  # noqa: BLE001 - park visibly, never spin
+            from polyopus.platform.errors import AppError
+
+            if isinstance(exc, AppError) and exc.normalized_code() == "QUEUE_FULL":
+                return None  # leave ticket queued for a later tick
             tlog.log(logger, 30, "ticket.parked", ticket_id=ticket_id,
                      error=str(exc))
             state = conn.execute(
@@ -204,25 +207,21 @@ _last_sweep_at = 0.0
 def ticket_tick(
     conn: sqlite3.Connection, *, sweep_seconds: float = SWEEP_SECONDS,
 ) -> int:
-    """One O-10b tick: periodic sweep + at most one queued ticket."""
+    """One O-15 tick: observe finished turns, sweep, enqueue one ticket."""
     global _last_sweep_at
+    store = EventStore(conn)
+    finished = tickets.observe_assignments(conn, store)
     now = time.monotonic()
     if now - _last_sweep_at > sweep_seconds:
         try:
-            tickets.watchdog_scan(conn, EventStore(conn))
+            tickets.watchdog_scan(conn, store)
         except Exception as exc:  # noqa: BLE001 - sweep must survive
             tlog.log(logger, 40, "watchdog_scan_failed", error=str(exc))
         recover_stale_running(conn)
         expire_pending_approvals(conn)
         _last_sweep_at = now
-    started = time.perf_counter()
-    state = process_next(conn, EventStore(conn))
-    if state is None:
-        return 0
-    from polyopus.platform.observability import metrics
-
-    metrics.turn_finished(state, time.perf_counter() - started)
-    return 1
+    state = process_next(conn, store)
+    return finished + (1 if state is not None else 0)
 
 
 def run_ticket_loop(

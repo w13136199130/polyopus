@@ -170,6 +170,54 @@ def post_turn(
     quota_subject_for_error: str | None = None
     try:
         with transaction(conn):
+            from polyopus.config import load_settings
+
+            if status == "queued":
+                queue_settings = load_settings()
+                retry_after = max(
+                    1, int(getattr(queue_settings, "queue_retry_after_seconds", 5) or 5),
+                )
+                tenant_limit = max(
+                    0, int(getattr(queue_settings, "max_pending_turns_per_tenant", 200) or 0),
+                )
+                global_limit = max(
+                    0, int(getattr(queue_settings, "max_pending_turns_global", 1000) or 0),
+                )
+                if tenant_limit:
+                    pending_tenant = int(conn.execute(
+                        "SELECT COUNT(*) FROM turns WHERE tenant_id = ?"
+                        " AND status = 'queued'", (tenant_id,),
+                    ).fetchone()[0])
+                    if pending_tenant >= tenant_limit:
+                        raise AppError(
+                            "QUEUE_FULL",
+                            message="当前租户排队任务已满，请稍后重试",
+                            details={
+                                "reason": "queue_full",
+                                "scope": "tenant",
+                                "pending": pending_tenant,
+                                "limit": tenant_limit,
+                                "retryAfterSeconds": retry_after,
+                            },
+                            retry_after=retry_after,
+                        )
+                if global_limit:
+                    pending_global = int(conn.execute(
+                        "SELECT COUNT(*) FROM turns WHERE status = 'queued'",
+                    ).fetchone()[0])
+                    if pending_global >= global_limit:
+                        raise AppError(
+                            "QUEUE_FULL",
+                            message="系统排队任务已满，请稍后重试",
+                            details={
+                                "reason": "queue_full",
+                                "scope": "global",
+                                "pending": pending_global,
+                                "limit": global_limit,
+                                "retryAfterSeconds": retry_after,
+                            },
+                            retry_after=retry_after,
+                        )
             from polyopus.domains.usage import budget_guard
             from polyopus.domains.usage import quota as quota_svc
 

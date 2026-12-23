@@ -102,6 +102,7 @@
 | `VERSION_CONFLICT` | 409 | 乐观锁冲突，details.currentVersion | 刷新/覆盖 |
 | `IDEMPOTENCY_CONFLICT` | 409 | 同一幂等键不同请求体 | 提示重试 |
 | `RATE_LIMITED` | 429 | 限流，Retry-After | 倒计时 |
+| `QUEUE_FULL` | 429 | 队列准入已满（pending turn 超过租户/全局上限），带 Retry-After | 稍后重试 |
 | `PAYLOAD_TOO_LARGE` | 413 | 请求体/上传超限 | 提示大小 |
 | `UNSUPPORTED_MEDIA_TYPE` | 415 | 类型不支持 | 提示格式 |
 | `SERVICE_UNAVAILABLE` | 503 | 依赖不可用 | 重试 |

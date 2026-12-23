@@ -184,22 +184,15 @@ def _start_assignment_heartbeat(
     return stop
 
 
-def _run_assignment_body(
+def _precheck_assignment(
     conn: sqlite3.Connection,
-    store: EventStore,
     ticket: sqlite3.Row,
-    ticket_id: str,
     tenant: str,
     thread_id: str,
-    assignment_id: str,
-    *,
-    content: str | None = None,
-    engine_config: object | None = None,
-) -> str:
-    # V05-18 source/day + V1-05/CAP-22a tenant/user/expert quotas are
-    # pre-checked before this assignment starts; then no turn is launched.
+) -> tuple[bool, str, Any, Any, str | None]:
+    """V05-18 source/day + V1-05/CAP-22a tenant/user/expert quota precheck."""
     budget = Budget.of(ticket)
-    status = "blocked"
+    from polyopus.domains.usage import budget_guard
     from polyopus.domains.usage import quota as quota_svc
 
     actor = json.loads(ticket["actor_json"] or "{}").get("id")
@@ -213,8 +206,6 @@ def _run_assignment_body(
         str(thread_agent[0]) if thread_agent is not None and thread_agent[0]
         else None
     )
-    from polyopus.domains.usage import budget_guard
-
     breaker = budget_guard.active_for_assignment(
         conn, tenant_id=tenant, ticket=ticket, user_id=quota_subject,
         agent_id=quota_agent,
@@ -235,6 +226,25 @@ def _run_assignment_body(
             )
         else:
             pre_exceeded, pre_reason = _budget_exceeded(conn, ticket, budget)
+    return pre_exceeded, pre_reason, breaker, quota_violation, quota_subject
+
+
+def _run_assignment_body(
+    conn: sqlite3.Connection,
+    store: EventStore,
+    ticket: sqlite3.Row,
+    ticket_id: str,
+    tenant: str,
+    thread_id: str,
+    assignment_id: str,
+    *,
+    content: str | None = None,
+    engine_config: object | None = None,
+) -> str:
+    status = "blocked"
+    (
+        pre_exceeded, pre_reason, breaker, quota_violation, quota_subject,
+    ) = _precheck_assignment(conn, ticket, tenant, thread_id)
     if not pre_exceeded:
         # S8 人消息优先：a resumed ticket is driven by the latest human
         # instruction, not the original webhook title (which may just loop back
@@ -261,6 +271,32 @@ def _run_assignment_body(
             else:
                 raise
 
+    return _complete_assignment(
+        conn, store, ticket, ticket_id, tenant, thread_id, assignment_id,
+        status=status, pre_exceeded=pre_exceeded, pre_reason=pre_reason,
+        breaker=breaker, quota_violation=quota_violation,
+    )
+
+
+def _complete_assignment(
+    conn: sqlite3.Connection,
+    store: EventStore,
+    ticket: sqlite3.Row,
+    ticket_id: str,
+    tenant: str,
+    thread_id: str,
+    assignment_id: str,
+    *,
+    status: str,
+    pre_exceeded: bool = False,
+    pre_reason: str = "",
+    breaker: Any = None,
+    quota_violation: Any = None,
+) -> str:
+    """Write Report + ticket effects for an assignment outcome."""
+    from polyopus.domains.usage import budget_guard
+
+    budget = Budget.of(ticket)
     total_tokens = _usage_of_thread(conn, thread_id)
     if pre_exceeded:
         exceeded, budget_reason = True, pre_reason
@@ -391,6 +427,118 @@ def _run_assignment_body(
     if effects and state in ("ready", "blocked", "failed"):
         _enqueue_reply(conn, ticket_id, report_id, state, summary)
     return state
+
+
+
+def enqueue_assignment(
+    conn: sqlite3.Connection,
+    store: EventStore,
+    ticket_id: str,
+    *,
+    content: str | None = None,
+) -> str:
+    """Create assignment and enqueue its turn; execution is done by turn workers (O-15)."""
+    ticket = _ticket(conn, ticket_id)
+    tenant = str(ticket["tenant_id"] or TENANT)
+    thread_id = thread_of_ticket(conn, ticket_id)
+    assignment_id = assign(conn, store, ticket_id)
+    (
+        pre_exceeded, pre_reason, breaker, quota_violation, quota_subject,
+    ) = _precheck_assignment(conn, ticket, tenant, thread_id)
+    if pre_exceeded:
+        conn.execute(
+            "UPDATE assignments SET state = 'running', heartbeat_at = ?"
+            " WHERE assignment_id = ?", (_now(), assignment_id),
+        )
+        conn.commit()
+        return _complete_assignment(
+            conn, store, ticket, ticket_id, tenant, thread_id, assignment_id,
+            status="blocked", pre_exceeded=True, pre_reason=pre_reason,
+            breaker=breaker, quota_violation=quota_violation,
+        )
+    text = content or _latest_human_message(conn, ticket_id) or str(ticket["title"])
+    try:
+        conversations.post_turn(
+            conn, store,
+            tenant_id=tenant, owner_id="system", thread_id=thread_id,
+            content=text, status="queued",
+            quota_user_id=quota_subject,
+        )
+    except AppError as exc:
+        if exc.normalized_code() == "QUEUE_FULL":
+            now = _now()
+            conn.execute(
+                "UPDATE assignments SET state = 'dead', ended_at = ?"
+                " WHERE assignment_id = ?", (now, assignment_id),
+            )
+            conn.execute(
+                "UPDATE tickets SET bucket = 'queued', summary = '等待重新执行',"
+                " updated_at = ? WHERE ticket_id = ? AND state = 'open'"
+                " AND bucket = 'running'", (now, ticket_id),
+            )
+            conn.commit()
+        raise
+    conn.execute(
+        "UPDATE assignments SET state = 'running', heartbeat_at = ?"
+        " WHERE assignment_id = ?", (_now(), assignment_id),
+    )
+    conn.commit()
+    return "queued"
+
+
+def observe_assignments(
+    conn: sqlite3.Connection, store: EventStore,
+) -> int:
+    """Finalize queued ticket assignments whose turns reached a terminal state."""
+    rows = conn.execute(
+        "SELECT a.* FROM assignments a JOIN tickets t"
+        " ON t.tenant_id = a.tenant_id AND t.ticket_id = a.ticket_id"
+        " WHERE a.state = 'running' AND t.state = 'open' ORDER BY a.id",
+    ).fetchall()
+    finalized = 0
+    for row in rows:
+        ticket_id = str(row["ticket_id"])
+        tenant = str(row["tenant_id"])
+        assignment_id = str(row["assignment_id"])
+        try:
+            thread_id = thread_of_ticket(conn, ticket_id)
+        except AppError:
+            continue
+        turn = conn.execute(
+            "SELECT status FROM turns WHERE thread_id = ?"
+            " ORDER BY id DESC LIMIT 1", (thread_id,),
+        ).fetchone()
+        if turn is None:
+            continue
+        turn_status = str(turn["status"])
+        if turn_status in ("queued", "running", "cancel_requested"):
+            conn.execute(
+                "UPDATE assignments SET heartbeat_at = ? WHERE assignment_id = ?",
+                (_now(), assignment_id),
+            )
+            conn.commit()
+            continue
+        claimed = conn.execute(
+            "UPDATE assignments SET state = 'ended', ended_at = ?"
+            " WHERE assignment_id = ? AND state = 'running'",
+            (_now(), assignment_id),
+        ).rowcount
+        conn.commit()
+        if claimed != 1:
+            continue
+        ticket = _ticket(conn, ticket_id)
+        if turn_status == "waiting_approval":
+            status = "waiting_approval"
+        elif turn_status == "completed":
+            status = "completed"
+        else:
+            status = "failed"
+        _complete_assignment(
+            conn, store, ticket, ticket_id, tenant, thread_id, assignment_id,
+            status=status,
+        )
+        finalized += 1
+    return finalized
 
 
 def _enqueue_reply(

@@ -95,6 +95,12 @@ from polyopus.domains.tickets.runner import (
     assign as assign,
 )
 from polyopus.domains.tickets.runner import (
+    enqueue_assignment as enqueue_assignment,
+)
+from polyopus.domains.tickets.runner import (
+    observe_assignments as observe_assignments,
+)
+from polyopus.domains.tickets.runner import (
     run_assignment as run_assignment,
 )
 from polyopus.domains.tickets.watchdog import (

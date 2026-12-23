@@ -712,6 +712,37 @@ async def _delegate_to_subagent(
         raise ToolError("SUBAGENT_NOT_SELECTED", "当前会话没有绑定专家")
 
     from polyopus.config import load_settings
+
+    sub_cfg = load_settings()
+    parent_limit = max(
+        0, int(getattr(sub_cfg, "subagent_max_concurrent_per_parent", 3) or 0),
+    )
+    tenant_limit = max(
+        0, int(getattr(sub_cfg, "subagent_max_concurrent_per_tenant", 8) or 0),
+    )
+    if parent_limit:
+        active_parent = int(conn.execute(
+            "SELECT COUNT(*) FROM subagent_runs WHERE tenant_id = ?"
+            " AND parent_turn_id = ?"
+            " AND status IN ('running', 'waiting_approval')",
+            (tenant_id, parent_turn_id),
+        ).fetchone()[0])
+        if active_parent >= parent_limit:
+            raise ToolError(
+                "SUBAGENT_CONCURRENCY_LIMIT",
+                f"同一轮最多并行 {parent_limit} 个子智能体，请等待现有子任务结束",
+            )
+    if tenant_limit:
+        active_tenant = int(conn.execute(
+            "SELECT COUNT(*) FROM subagent_runs WHERE tenant_id = ?"
+            " AND status IN ('running', 'waiting_approval')",
+            (tenant_id,),
+        ).fetchone()[0])
+        if active_tenant >= tenant_limit:
+            raise ToolError(
+                "SUBAGENT_CONCURRENCY_LIMIT",
+                f"租户子智能体并发已达上限（{tenant_limit}），请稍后重试",
+            )
     from polyopus.domains.agents import service as agents_service
     from polyopus.domains.subagents import service as subagents_service
 

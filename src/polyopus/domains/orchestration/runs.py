@@ -67,6 +67,33 @@ def start_team_run(
     if requested_mode not in supervisor.MODES:
         raise AppError("VALIDATION_FAILED", details={"field": "mode"})
     run_budget = supervisor.normalize_budget(routing, budget)
+    from polyopus.config import load_settings
+
+    team_cfg = load_settings()
+    pending_limit = max(
+        0, int(getattr(team_cfg, "team_max_pending_per_tenant", 100) or 0),
+    )
+    if pending_limit:
+        active_delegations = int(conn.execute(
+            "SELECT COUNT(*) FROM delegations WHERE tenant_id = ?"
+            " AND state IN ('pending', 'running')", (tenant_id,),
+        ).fetchone()[0])
+        if active_delegations >= pending_limit:
+            retry_after = max(
+                1, int(getattr(team_cfg, "queue_retry_after_seconds", 5) or 5),
+            )
+            raise AppError(
+                "QUEUE_FULL",
+                message="团队任务队列已满，请稍后重试",
+                details={
+                    "reason": "team_queue_full",
+                    "scope": "tenant",
+                    "pending": active_delegations,
+                    "limit": pending_limit,
+                    "retryAfterSeconds": retry_after,
+                },
+                retry_after=retry_after,
+            )
     members = _members(conn, tenant_id, team_id)
     member_ids_all = {str(item["agentId"]) for item in members}
     workers = [item for item in members if item["role"] == "member"]
@@ -394,9 +421,22 @@ def claim_pending(
     if tenant_id is not None:
         where.insert(0, "tenant_id = ?")
         params.insert(0, tenant_id)
+    from polyopus.config import load_settings
+
+    cfg = load_settings()
+    max_run = max(0, int(getattr(cfg, "team_max_concurrent_per_run", 4) or 0))
+    max_tenant = max(0, int(getattr(cfg, "team_max_concurrent_per_tenant", 8) or 0))
     rows = conn.execute(
-        "SELECT * FROM delegations WHERE " + " AND ".join(where)
-        + " ORDER BY priority DESC, id ASC",
+        "SELECT d.* FROM delegations d WHERE " + " AND ".join(where)
+        # O-15 tenant fairness: fewer running tasks first, then rotate away
+        # from the tenant most recently served, then priority/id.
+        + " ORDER BY ("
+        "   SELECT COUNT(*) FROM delegations r WHERE r.tenant_id = d.tenant_id"
+        "    AND r.state = 'running'"
+        " ) ASC, COALESCE(("
+        "   SELECT MAX(COALESCE(x.ended_at, x.last_heartbeat_at, x.created_at))"
+        "    FROM delegations x WHERE x.tenant_id = d.tenant_id"
+        " ), 0) ASC, priority DESC, id ASC",
         tuple(params),
     ).fetchall()
     active_store = store
@@ -416,6 +456,23 @@ def claim_pending(
                 conn, active_store, row, state="dead", reason=reason, summary="",
             )
             continue
+        row_tenant = str(row["tenant_id"])
+        parent_run = str(row["parent_run_id"] or "")
+        if max_run:
+            running_run = int(conn.execute(
+                "SELECT COUNT(*) FROM delegations WHERE tenant_id = ?"
+                " AND parent_run_id = ? AND state = 'running'",
+                (row_tenant, parent_run),
+            ).fetchone()[0])
+            if running_run >= max_run:
+                continue
+        if max_tenant:
+            running_tenant = int(conn.execute(
+                "SELECT COUNT(*) FROM delegations WHERE tenant_id = ?"
+                " AND state = 'running'", (row_tenant,),
+            ).fetchone()[0])
+            if running_tenant >= max_tenant:
+                continue
         changed = conn.execute(
             "UPDATE delegations SET state = 'running', attempts = attempts + 1,"
             " lease_until = ?, last_heartbeat_at = ?"

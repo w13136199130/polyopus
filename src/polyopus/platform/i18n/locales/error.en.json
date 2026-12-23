@@ -106,6 +106,7 @@
   "error.PROVIDER_INVALID": "Provider invalid",
   "error.PROVIDER_NAME_TAKEN": "Provider name taken",
   "error.PROVIDER_REFERENCED": "Provider referenced",
+  "error.QUEUE_FULL": "Queue full",
   "error.QUOTA_EXCEEDED": "Quota exceeded",
   "error.RATE_LIMITED": "Rate limited",
   "error.REAUTH_REQUIRED": "Reauth required",

@@ -106,6 +106,7 @@
   "error.PROVIDER_INVALID": "配置无效",
   "error.PROVIDER_NAME_TAKEN": "提供商名占用",
   "error.PROVIDER_REFERENCED": "被模型引用",
+  "error.QUEUE_FULL": "队列准入已满（pending turn 超过租户/全局上限），带 Retry-After",
   "error.QUOTA_EXCEEDED": "配额超限",
   "error.RATE_LIMITED": "限流，Retry-After",
   "error.REAUTH_REQUIRED": "敏感操作需要 step-up",

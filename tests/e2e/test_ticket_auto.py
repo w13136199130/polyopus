@@ -29,7 +29,7 @@ from polyopus.config import Settings
 from polyopus.platform.db import migrator as m
 from polyopus.platform.db.seed import ensure_admin
 from polyopus.platform.telemetry import log as tlog
-from polyopus.workers import ticket_loop
+from polyopus.workers import ticket_loop, worker_loop
 
 tlog.configure()  # JSON logs so worker fields (ticket.parked error=) are visible
 
@@ -120,8 +120,15 @@ def test_two_workers_ten_tickets_exactly_once(tmp_path: Path) -> None:
         run = ticket_loop.run_ticket_loop(lambda: db, stop=stop)
         assert run >= 0
 
-    threads = [threading.Thread(target=worker, name=f"ticket-worker-{i}")
-               for i in range(2)]
+    def turn_worker() -> None:
+        worker_loop.run_worker_loop(lambda: db, stop=stop, poll_seconds=0.05)
+
+    threads = [
+        *(threading.Thread(target=worker, name=f"ticket-worker-{i}")
+          for i in range(2)),
+        *(threading.Thread(target=turn_worker, name=f"turn-worker-{i}")
+          for i in range(2)),
+    ]
     for thread in threads:
         thread.start()
 

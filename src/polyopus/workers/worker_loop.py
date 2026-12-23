@@ -62,7 +62,17 @@ def claim_next(conn: Connection) -> str | None:
             "     AND b.turn_id != t.turn_id"
             f"    AND b.status IN {_ACTIVE_SQL}"
             " )"
-            " ORDER BY t.id LIMIT 1"
+            # O-15 tenant fairness: prefer tenants with fewer active turns;
+            # ties rotate away from the tenant served most recently.
+            " ORDER BY ("
+            "   SELECT COUNT(*) FROM turns r WHERE r.tenant_id = t.tenant_id"
+            f"    AND r.status IN {_ACTIVE_SQL}"
+            " ) ASC,"
+            " COALESCE(("
+            "   SELECT MAX(x.updated_at) FROM turns x"
+            "    WHERE x.tenant_id = t.tenant_id"
+            " ), 0) ASC,"
+            " t.id ASC LIMIT 1"
         ).fetchone()
         if row is None:
             return None
