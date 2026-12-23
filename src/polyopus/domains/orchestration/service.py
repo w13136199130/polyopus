@@ -160,9 +160,7 @@ def _view(
                 " AND parent_run_id = ? ORDER BY priority DESC, id ASC",
                 (str(row["tenant_id"]), str(latest["runId"])),
             ).fetchall()
-            latest_delegations = [
-                _delegation_view(conn, dep_row) for dep_row in dep_rows
-            ]
+            latest_delegations = _delegation_views(conn, dep_rows)
         except sqlite3.Error:
             latest_delegations = []
     return {
@@ -471,17 +469,55 @@ def _depends_on(row: sqlite3.Row) -> list[str]:
     return []
 
 
+def _agent_names(
+    conn: sqlite3.Connection, tenant_id: str, agent_ids: list[str],
+) -> dict[str, str]:
+    ids = sorted({str(item) for item in agent_ids if item})
+    if not ids:
+        return {}
+    marks = ",".join("?" for _ in ids)
+    rows = conn.execute(
+        "SELECT agent_id, name FROM agents"
+        f" WHERE tenant_id = ? AND agent_id IN ({marks})",
+        (tenant_id, *ids),
+    ).fetchall()
+    return {
+        str(row[0]): str(row[1]) if row[1] is not None else ""
+        for row in rows
+    }
+
+
+def _delegation_views(
+    conn: sqlite3.Connection, rows: list[sqlite3.Row],
+) -> list[dict[str, Any]]:
+    """O-17: batch agent-name lookup for delegation lists (no N+1)."""
+    if not rows:
+        return []
+    names = _agent_names(
+        conn, str(rows[0]["tenant_id"]),
+        [str(row["member_agent_id"]) for row in rows],
+    )
+    return [_delegation_view(conn, row, agent_names=names) for row in rows]
+
+
 def _delegation_view(
     conn: sqlite3.Connection, row: sqlite3.Row,
+    *, agent_names: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     payload = _delegation_payload(row)
-    agent = conn.execute(
-        "SELECT name FROM agents WHERE tenant_id = ? AND agent_id = ?",
-        (row["tenant_id"], row["member_agent_id"]),
-    ).fetchone()
+    agent_name: str | None = None
+    if agent_names is not None:
+        agent_name = agent_names.get(str(row["member_agent_id"]))
+    else:
+        agent = conn.execute(
+            "SELECT name FROM agents WHERE tenant_id = ? AND agent_id = ?",
+            (row["tenant_id"], row["member_agent_id"]),
+        ).fetchone()
+        if agent is not None:
+            agent_name = str(agent["name"])
     speaker = str(
         payload.get("speaker")
-        or (agent["name"] if agent is not None else row["member_agent_id"])
+        or (agent_name if agent_name is not None else row["member_agent_id"])
     )
     return {
         "id": row["delegation_id"],
@@ -644,10 +680,7 @@ def list_delegations(
         params.append(parent_run_id)
     sql += " ORDER BY id DESC LIMIT ? OFFSET ?"
     params.extend([max(1, min(limit, 200)), max(0, offset)])
-    return [
-        _delegation_view(conn, row)
-        for row in conn.execute(sql, params).fetchall()
-    ]
+    return _delegation_views(conn, conn.execute(sql, params).fetchall())
 
 
 def retry_delegation(

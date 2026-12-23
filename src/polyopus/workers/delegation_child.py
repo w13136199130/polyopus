@@ -7,7 +7,7 @@ import sqlite3
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal, cast
+from typing import Any, Literal, cast
 
 from polyopus.domains.attention import service as attention
 from polyopus.domains.capabilities.snapshot import (
@@ -224,22 +224,21 @@ def _child_tool_specs(
     from polyopus.domains.tools import service as tools_svc
 
     if allowed_tools is None:
+        access = tools_svc.tool_enablement(
+            conn, tenant_id=tenant_id, agent_id=parent_agent_id,
+        )
         allowed_tools = frozenset(
             key for key in ("fs.read", "fs.write")
-            if tools_svc.effective_enabled(
-                conn, tenant_id=tenant_id, agent_id=parent_agent_id,
-                tool_key=key,
-            )
+            if access.enabled(key)
         )
     # Child subagents run only workspace tools; skill.read needs the parent
     # turn's skill allowlist and is intentionally not exposed to children.
-    from polyopus.domains.tools import service as tools_svc
-
+    demo_enabled = tools_svc.demo_tools_enabled()
     return tuple(
         GATEWAY_SPECS[key]
         for key in sorted(GATEWAY_SPECS)
         if key in allowed_tools and key != "skill.read"
-        and (key != "demo.sleep" or tools_svc.demo_tools_enabled())
+        and (key != "demo.sleep" or demo_enabled)
     )
 
 
@@ -248,12 +247,13 @@ def _live_parent_tools(
 ) -> frozenset[str]:
     from polyopus.domains.tools import service as tools_svc
 
+    access = tools_svc.tool_enablement(
+        conn, tenant_id=tenant_id, agent_id=agent_id,
+    )
+    demo_enabled = tools_svc.demo_tools_enabled()
     return frozenset(
         key for key in GATEWAY_SPECS
-        if (key != "demo.sleep" or tools_svc.demo_tools_enabled())
-        and tools_svc.effective_enabled(
-            conn, tenant_id=tenant_id, agent_id=agent_id, tool_key=key,
-        )
+        if (key != "demo.sleep" or demo_enabled) and access.enabled(key)
     )
 
 
@@ -329,6 +329,7 @@ def _child_gate(
     internal: str,
     args: dict[str, object],
     workspace: Path | None = None,
+    tool_access: Any = None,
 ) -> Decision:
     from polyopus.domains.policy import service as policy_service
     from polyopus.domains.tools import service as tools_svc
@@ -366,13 +367,14 @@ def _child_gate(
             "deny", decision.matched,
             f"scope_violation: {spec.required_scope} not in mandate scope",
         )
+    if tool_access is None:
+        tool_access = tools_svc.tool_enablement(
+            conn, tenant_id=tenant_id, agent_id=parent_agent_id,
+        )
     if (
         decision.effect != "deny"
         and internal != SUBAGENT_TOOL  # governed by session selection, not the registry
-        and not tools_svc.effective_enabled(
-            conn, tenant_id=tenant_id, agent_id=parent_agent_id,
-            tool_key=internal,
-        )
+        and not tool_access.enabled(internal)
     ):
         decision = Decision("deny", decision.matched, "tool_disabled")
     return decision

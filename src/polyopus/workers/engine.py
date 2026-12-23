@@ -408,6 +408,10 @@ async def _run_turn(
         "SELECT agent_id FROM threads WHERE thread_id = ?", (thread_id,)
     ).fetchone()
     quota_agent = str(agent_row[0]) if agent_row is not None and agent_row[0] else None
+    # O-17: one batch snapshot of tool switches for the whole turn.
+    tool_access = tools_svc.tool_enablement(
+        conn, tenant_id=tenant_id, agent_id=quota_agent,
+    )
     runtime_tools = {} if mode != "act" else _runtime_tools(
         conn, tenant_id=tenant_id,
         workspace=cfg.workspace, agent_id=quota_agent, session=session,
@@ -415,6 +419,7 @@ async def _run_turn(
         allowed_subagents=snapshot.subagents,
         subagent_specs=snapshot.subagent_specs,
         allowed_skills=frozenset(agent_ctx.skills),
+        tool_access=tool_access,
     )
     decision_ctx, runtime_tools = _decision_filter_runtime(
         conn, tenant_id=tenant_id, thread_id=thread_id,
@@ -801,10 +806,7 @@ async def _run_turn(
                 if (
                     decision.effect != "deny"
                     and internal != SUBAGENT_TOOL
-                    and not tools_svc.effective_enabled(
-                        conn, tenant_id=tenant_id, agent_id=quota_agent,
-                        tool_key=internal,
-                    )
+                    and not tool_access.enabled(internal)
                 ):
                     decision = Decision("deny", decision.matched, "tool_disabled")
                 if duplicate_blocked and decision.effect != "deny":

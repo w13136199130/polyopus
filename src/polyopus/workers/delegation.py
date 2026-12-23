@@ -212,6 +212,11 @@ async def _process_child_pending(
         state.pending = None
         return False
     index = int(str(pending.get("index") or 0))
+    from polyopus.domains.tools import service as tools_svc
+
+    tool_access = tools_svc.tool_enablement(
+        conn, tenant_id=state.tenant_id, agent_id=parent_agent_id,
+    )
     while index < len(calls):
         call = calls[index] if isinstance(calls[index], dict) else {}
         internal = internal_name(str(call.get("name") or ""))
@@ -224,6 +229,7 @@ async def _process_child_pending(
                     parent_agent_id=parent_agent_id, session=session,
                     ticket_id=state.ticket_id, cfg=cfg,
                     internal=internal, args=args, workspace=workspace,
+                    tool_access=tool_access,
                 )
                 if verdict.effect == "deny":
                     output_json = _deny_child_tool(
@@ -252,6 +258,7 @@ async def _process_child_pending(
                 parent_agent_id=parent_agent_id, session=session,
                 ticket_id=state.ticket_id, cfg=cfg,
                 internal=internal, args=args, workspace=workspace,
+                tool_access=tool_access,
             )
             if verdict.effect == "ask":
                 state.pending = {"calls": calls, "index": index}

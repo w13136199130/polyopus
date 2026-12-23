@@ -945,7 +945,7 @@ def list_tools(
     q: str | None = None,
     limit: int = 100,
 ) -> list[dict[str, Any]]:
-    ensure_builtin_tools(conn)
+    # O-17: builtin rows are materialised at startup/migration, not per read.
     sql = "SELECT * FROM tools WHERE 1=1"
     params: list[object] = []
     if source:
@@ -973,7 +973,6 @@ def list_tools(
 
 
 def get_tool(conn: sqlite3.Connection, tool_key: str) -> dict[str, Any]:
-    ensure_builtin_tools(conn)
     row = conn.execute(
         "SELECT * FROM tools WHERE tool_key = ?", (tool_key,)
     ).fetchone()
@@ -1010,7 +1009,6 @@ def agent_bindings(
     from polyopus.domains.agents import service as agents
 
     agents.get_agent(conn, tenant_id=tenant_id, agent_id=agent_id)
-    ensure_builtin_tools(conn)
     rows = conn.execute(
         """
         SELECT t.tool_key, t.enabled_global, t.spec_json, s.enabled, s.config_json
@@ -1043,7 +1041,6 @@ def set_agent_bindings(
     from polyopus.domains.agents import service as agents
 
     agents.get_agent(conn, tenant_id=tenant_id, agent_id=agent_id)
-    ensure_builtin_tools(conn)
     before = {
         str(item["toolKey"]): bool(item["enabled"])
         for item in agent_bindings(
@@ -1089,6 +1086,69 @@ def set_agent_bindings(
         extra={"toolKeys": sorted(keys)},
     )
     return after
+
+
+class ToolEnablement:
+    """Per-turn snapshot of global + per-agent switches (O-17).
+
+    Builds the two maps with two queries once; ``enabled`` is then a pure
+    in-memory lookup so turn startup cost is constant in the number of tools.
+    """
+
+    def __init__(
+        self,
+        conn: sqlite3.Connection,
+        *,
+        tenant_id: str,
+        agent_id: str | None,
+    ) -> None:
+        self._tenant_id = tenant_id
+        self._agent_id = agent_id
+        self._demo = demo_tools_enabled()
+        rows = conn.execute(
+            "SELECT tool_key, enabled_global FROM tools",
+        ).fetchall()
+        self._global = {
+            str(row[0]): bool(row[1]) for row in rows
+        }
+        self._settings: dict[str, bool] = {}
+        self._has_settings = False
+        if agent_id:
+            rows = conn.execute(
+                "SELECT tool_key, enabled FROM tool_settings"
+                " WHERE tenant_id = ? AND agent_id = ?",
+                (tenant_id, agent_id),
+            ).fetchall()
+            self._settings = {
+                str(row[0]): bool(row[1]) for row in rows
+            }
+            self._has_settings = bool(self._settings)
+
+    def globally_enabled(self, tool_key: str) -> bool:
+        """Instance-level kill switch; per-expert switches do not apply."""
+        value = self._global.get(tool_key)
+        return True if value is None else value
+
+    def enabled(self, tool_key: str) -> bool:
+        if tool_key == DEMO_SLEEP_SPEC.name and not self._demo:
+            return False
+        if not self.globally_enabled(tool_key):
+            return False
+        if not self._agent_id:
+            return True
+        if tool_key in self._settings:
+            return self._settings[tool_key]
+        # Legacy compatibility: an expert with no rows at all predates CAP-12
+        # and keeps the old default-open behaviour until the backfill runs.
+        return not self._has_settings
+
+
+def tool_enablement(
+    conn: sqlite3.Connection, *,
+    tenant_id: str,
+    agent_id: str | None,
+) -> ToolEnablement:
+    return ToolEnablement(conn, tenant_id=tenant_id, agent_id=agent_id)
 
 
 def effective_enabled(

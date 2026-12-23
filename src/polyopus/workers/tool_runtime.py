@@ -60,6 +60,7 @@ def _runtime_tools(
     allowed_subagents: frozenset[str] | None = None,
     subagent_specs: Mapping[str, Mapping[str, object]] | None = None,
     allowed_skills: frozenset[str] | None = None,
+    tool_access: Any = None,
 ) -> dict[str, _RuntimeTool]:
     """Builtin + enabled MCP tools for this turn.
 
@@ -71,27 +72,28 @@ def _runtime_tools(
     from polyopus.domains.connectors import tool_catalog
     from polyopus.domains.tools import service as tools_svc
 
+    if tool_access is None:
+        tool_access = tools_svc.tool_enablement(
+            conn, tenant_id=tenant_id, agent_id=agent_id,
+        )
+    demo_enabled = tools_svc.demo_tools_enabled()
     out: dict[str, _RuntimeTool] = {}
     for key, spec in GATEWAY_SPECS.items():
-        if key == "demo.sleep" and not tools_svc.demo_tools_enabled():
+        if key == "demo.sleep" and not demo_enabled:
             continue
         if key == SKILL_READ_TOOL:
             # Progressive disclosure: expose skill.read whenever the turn has
             # an allowlisted skill index, even for snapshots published before
             # the tool existed. The global kill switch still applies.
-            if allowed_skills and _global_tool_enabled(conn, key):
+            if allowed_skills and tool_access.globally_enabled(key):
                 out[key] = _RuntimeTool(key, spec, POLICY_SPECS[key])
             continue
         if workspace is None and key not in NON_WORKSPACE_TOOLS:
             continue
         if allowed_tools is not None:
-            if key not in allowed_tools or not _global_tool_enabled(
-                conn, key,
-            ):
+            if key not in allowed_tools or not tool_access.globally_enabled(key):
                 continue
-        elif not tools_svc.effective_enabled(
-            conn, tenant_id=tenant_id, agent_id=agent_id, tool_key=key
-        ):
+        elif not tool_access.enabled(key):
             continue
         out[key] = _RuntimeTool(key, spec, POLICY_SPECS[key])
     selected = session.get("connectorIds")
@@ -104,10 +106,7 @@ def _runtime_tools(
     except Exception:  # noqa: BLE001 - a broken connector must not kill turns
         bindings = []
     for binding in bindings:
-        if not tools_svc.effective_enabled(
-            conn, tenant_id=tenant_id, agent_id=agent_id,
-            tool_key=binding.tool_key,
-        ):
+        if not tool_access.enabled(binding.tool_key):
             continue
         spec = gateway_types.ToolSpec(
             name=binding.wire_name,
@@ -129,10 +128,7 @@ def _runtime_tools(
     except Exception:  # noqa: BLE001 - one bad plugin must not kill turns
         plugin_bindings = []
     for plugin_binding in plugin_bindings:
-        if not tools_svc.effective_enabled(
-            conn, tenant_id=tenant_id, agent_id=agent_id,
-            tool_key=plugin_binding.tool_key,
-        ):
+        if not tool_access.enabled(plugin_binding.tool_key):
             continue
         spec = gateway_types.ToolSpec(
             name=plugin_binding.wire_name,

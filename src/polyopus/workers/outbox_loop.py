@@ -18,6 +18,7 @@ from __future__ import annotations
 import random
 import sqlite3
 import threading
+import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
@@ -36,6 +37,25 @@ MAX_ATTEMPTS = 3
 RETRY_DELAYS = (0.5, 1.0, 2.0)  # docs/16 §3; tests shrink this for speed
 JITTER_SECONDS = 0.25
 TOPIC_LIMITS = {"reply": 4}
+RECONCILE_INTERVAL_SECONDS = 30.0
+_reconcile_lock = threading.Lock()
+_last_reconcile_at: float | None = None
+
+
+def _reconcile_due(interval: float) -> bool:
+    """O-17: rate-limit the full reports scan; 0 or negative means every tick."""
+    global _last_reconcile_at
+    if interval <= 0:
+        return True
+    with _reconcile_lock:
+        now = time.monotonic()
+        if (
+            _last_reconcile_at is not None
+            and now - _last_reconcile_at < interval
+        ):
+            return False
+        _last_reconcile_at = now
+        return True
 
 
 def _retry_delay(item_attempt: int, retry_after: float | None) -> float:
@@ -148,11 +168,13 @@ def dispatch_once(
     transport: ReplyTransport | None = None,
     *,
     store: EventStore | None = None,
+    reconcile_interval: float | None = None,
 ) -> dict[str, int]:
     """Lease and deliver one batch. Returns {"sent","retried","dead"} counts."""
     box = Outbox(conn)
     store = store or EventStore(conn)
-    _reconcile_missing_replies(conn)
+    if reconcile_interval is None or _reconcile_due(reconcile_interval):
+        _reconcile_missing_replies(conn)
     stats = {"sent": 0, "retried": 0, "dead": 0}
     for item in box.lease_batch(lease_seconds=LEASE_SECONDS, limits=TOPIC_LIMITS):
         if str(item.payload.get("kind")) != "reply":

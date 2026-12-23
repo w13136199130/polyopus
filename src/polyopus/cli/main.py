@@ -198,6 +198,9 @@ def cmd_migrate(args: argparse.Namespace) -> int:
         try:
             pending(conn, migrations)  # validate gaps / unknown applied versions
             applied = apply(conn, migrations)
+            from polyopus.domains.tools import service as tools_service
+
+            tools_service.ensure_builtin_tools(conn)
             if not has_owner(conn):
                 created_admin, one_time_password = ensure_admin(
                     conn, password=os.environ.get("POLY_ADMIN_PASSWORD")
@@ -280,6 +283,9 @@ def _migrate_and_seed() -> int:
         try:
             pending(conn, migrations)  # validate gaps / unknown applied versions
             applied = apply(conn, migrations)
+            from polyopus.domains.tools import service as tools_service
+
+            tools_service.ensure_builtin_tools(conn)
             if not has_owner(conn):
                 created, password = ensure_admin(
                     conn, password=os.environ.get("POLY_ADMIN_PASSWORD")

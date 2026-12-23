@@ -70,7 +70,13 @@ def _scheduler_tick(ctx: Any, _payload: dict[str, Any]) -> dict[str, Any]:
 def _outbox_tick(ctx: Any, _payload: dict[str, Any]) -> dict[str, Any]:
     from polyopus.workers import outbox_loop
 
-    stats = outbox_loop.dispatch_once(ctx.conn)
+    try:
+        from polyopus.config import load_settings
+
+        interval = float(load_settings().outbox_reconcile_interval_seconds)
+    except Exception:  # noqa: BLE001 - fall back to the default cadence
+        interval = outbox_loop.RECONCILE_INTERVAL_SECONDS
+    stats = outbox_loop.dispatch_once(ctx.conn, reconcile_interval=interval)
     work = sum(int(value or 0) for value in stats.values())
     return {"work": work, **stats}
 

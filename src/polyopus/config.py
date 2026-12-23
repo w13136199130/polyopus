@@ -148,6 +148,8 @@ class Settings(BaseSettings):
     stream_delta_flush_ms: int = 80
     event_retention_days: int = 0
     tool_call_retention_days: int = 0
+    # O-17: outbox lost-reply reconcile cadence (0 = every tick).
+    outbox_reconcile_interval_seconds: float = 30.0
 
     # Application config overlay / editable config file.
     config_file: Path = Path("config.json")

@@ -121,6 +121,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 recover_expired(
                     startup_conn, EventStore(startup_conn), owner="startup"
                 )
+                # O-17: materialise builtin tool rows/backfill once at startup
+                # instead of on every list_tools/agent_bindings call.
+                from polyopus.domains.tools import service as tools_service
+
+                tools_service.ensure_builtin_tools(startup_conn)
                 from polyopus.domains.knowledge import service as knowledge_service
                 from polyopus.domains.models import presets as model_presets
 
