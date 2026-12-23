@@ -54,6 +54,16 @@ def watchdog_scan(
         ticket_id = str(row["ticket_id"])
         tenant = _tenant_of_ticket(conn, ticket_id)
         thread_id = thread_of_ticket(conn, ticket_id)
+        # O-09: never requeue a ticket whose child turn is still active — the
+        # heartbeat thread may lag behind a legitimately long model/tool run.
+        turn = conn.execute(
+            "SELECT status FROM turns WHERE thread_id = ?"
+            " ORDER BY id DESC LIMIT 1", (thread_id,),
+        ).fetchone()
+        if turn is not None and str(turn["status"]) in (
+            "queued", "running", "waiting_approval", "cancel_requested",
+        ):
+            continue
         prior = conn.execute(
             "SELECT count(*) FROM watchdog_alerts WHERE assignment_id = ? "
             "AND kind = 'stalled'", (assignment_id,),

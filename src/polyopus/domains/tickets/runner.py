@@ -9,6 +9,8 @@ import asyncio
 import json
 import secrets
 import sqlite3
+import threading
+from pathlib import Path
 from typing import Any
 
 from polyopus.domains import conversations
@@ -107,7 +109,6 @@ def run_assignment(
     ticket = _ticket(conn, ticket_id)
     tenant = str(ticket["tenant_id"] or TENANT)
     thread_id = thread_of_ticket(conn, ticket_id)
-    budget = Budget.of(ticket)
     assignment_id = assign(conn, store, ticket_id)
 
     conn.execute(
@@ -117,8 +118,87 @@ def run_assignment(
     )
     conn.commit()
 
+    # O-09: a long ticket turn must keep its heartbeat fresh so the watchdog
+    # does not requeue a live assignment.
+    heartbeat_stop = _start_assignment_heartbeat(conn, assignment_id)
+    try:
+        return _run_assignment_body(
+            conn, store, ticket, ticket_id, tenant, thread_id, assignment_id,
+            content=content, engine_config=engine_config,
+        )
+    finally:
+        heartbeat_stop.set()
+
+
+def _db_file(conn: sqlite3.Connection) -> str:
+    try:
+        rows = conn.execute("PRAGMA database_list").fetchall()
+    except sqlite3.Error:
+        return ""
+    for row in rows:
+        if len(row) >= 3 and str(row[1]) == "main" and row[2]:
+            return str(Path(str(row[2])).resolve())
+    return ""
+
+
+ASSIGNMENT_HEARTBEAT_SECONDS = 15.0
+
+
+def _start_assignment_heartbeat(
+    conn: sqlite3.Connection, assignment_id: str,
+    *, interval: float | None = None,
+) -> threading.Event:
+    interval_value = (
+        ASSIGNMENT_HEARTBEAT_SECONDS if interval is None else interval
+    )
+    stop = threading.Event()
+    path = _db_file(conn)
+    if not path:
+        return stop
+
+    def beat() -> None:
+        from polyopus.platform.db.migrator import connect
+
+        hconn: sqlite3.Connection | None = None
+        try:
+            hconn = connect(Path(path))
+            while not stop.wait(max(0.05, float(interval_value))):
+                try:
+                    cur = hconn.execute(
+                        "UPDATE assignments SET heartbeat_at = ?"
+                        " WHERE assignment_id = ? AND state = 'running'",
+                        (_now(), assignment_id),
+                    )
+                    hconn.commit()
+                    if cur.rowcount == 0:
+                        return
+                except sqlite3.Error:
+                    pass
+        finally:
+            if hconn is not None:
+                hconn.close()
+
+    threading.Thread(
+        target=beat, name=f"assignment-heartbeat-{assignment_id}", daemon=True,
+    ).start()
+    return stop
+
+
+def _run_assignment_body(
+    conn: sqlite3.Connection,
+    store: EventStore,
+    ticket: sqlite3.Row,
+    ticket_id: str,
+    tenant: str,
+    thread_id: str,
+    assignment_id: str,
+    *,
+    content: str | None = None,
+    engine_config: object | None = None,
+) -> str:
     # V05-18 source/day + V1-05/CAP-22a tenant/user/expert quotas are
     # pre-checked before this assignment starts; then no turn is launched.
+    budget = Budget.of(ticket)
     status = "blocked"
     from polyopus.domains.usage import quota as quota_svc
 

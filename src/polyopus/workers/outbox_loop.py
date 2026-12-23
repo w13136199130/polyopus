@@ -127,6 +127,22 @@ def _reconcile_missing_replies(conn: sqlite3.Connection, *, limit: int = 50) -> 
     return enqueued
 
 
+def _notify_safe(
+    store: EventStore, conn: sqlite3.Connection, event_id: str,
+    payload: Mapping[str, Any], kind: str, *, code: str,
+    message: str | None, tenant_id: str,
+) -> None:
+    """Notification/audit failures must never abort the rest of the batch."""
+    try:
+        _notify(
+            store, conn, event_id, payload, kind,
+            code=code, message=message, tenant_id=tenant_id,
+        )
+    except Exception as exc:  # noqa: BLE001 - per-item isolation
+        tlog.log(logger, 30, "outbox.notify_failed", kind=kind,
+                 error=str(exc))
+
+
 def dispatch_once(
     conn: sqlite3.Connection,
     transport: ReplyTransport | None = None,
@@ -140,39 +156,50 @@ def dispatch_once(
     stats = {"sent": 0, "retried": 0, "dead": 0}
     for item in box.lease_batch(lease_seconds=LEASE_SECONDS, limits=TOPIC_LIMITS):
         if str(item.payload.get("kind")) != "reply":
-            box.mark_dead(item)  # unknown shape: retrying cannot fix it
-            stats["dead"] += 1
+            if box.mark_dead(item):  # unknown shape: retrying cannot fix it
+                stats["dead"] += 1
             continue
         target = outbound.resolve_delivery(conn, item.payload)
         if target is None:
-            box.mark_dead(item)
-            _notify(store, conn, item.event_id, item.payload, "channel.failed",
+            if box.mark_dead(item):
+                _notify_safe(
+                    store, conn, item.event_id, item.payload, "channel.failed",
                     code="undeliverable", message="source or callback_url gone",
-                    tenant_id=item.tenant_id)
-            stats["dead"] += 1
+                    tenant_id=item.tenant_id,
+                )
+                stats["dead"] += 1
             continue
         url, secret = target
         result = outbound.send(url, secret, item.payload, transport)
         outcome = outbound.outcome_of(result)
         if outcome == "sent":
-            box.mark_sent(item)
-            _notify(store, conn, item.event_id, item.payload, "channel.sent",
-                    code="ok", message=None, tenant_id=item.tenant_id)
-            stats["sent"] += 1
+            if box.mark_sent(item):
+                _notify_safe(
+                    store, conn, item.event_id, item.payload, "channel.sent",
+                    code="ok", message=None, tenant_id=item.tenant_id,
+                )
+                stats["sent"] += 1
         elif outcome == "dead":
-            box.mark_dead(item)
-            _notify(store, conn, item.event_id, item.payload, "channel.failed",
+            if box.mark_dead(item):
+                _notify_safe(
+                    store, conn, item.event_id, item.payload, "channel.failed",
                     code=f"http_{result.status_code}", message=result.error,
-                    tenant_id=item.tenant_id)
-            stats["dead"] += 1
+                    tenant_id=item.tenant_id,
+                )
+                stats["dead"] += 1
         else:
             backoff = _retry_delay(item.attempts, result.retry_after)
-            if box.mark_failed(item, max_attempts=MAX_ATTEMPTS, backoff=backoff) == "failed":
-                _notify(store, conn, item.event_id, item.payload, "channel.failed",
-                        code=f"http_{result.status_code}", message=result.error,
-                        tenant_id=item.tenant_id)
+            outcome_mark = box.mark_failed(
+                item, max_attempts=MAX_ATTEMPTS, backoff=backoff,
+            )
+            if outcome_mark == "failed":
+                _notify_safe(
+                    store, conn, item.event_id, item.payload, "channel.failed",
+                    code=f"http_{result.status_code}", message=result.error,
+                    tenant_id=item.tenant_id,
+                )
                 stats["dead"] += 1
-            else:
+            elif outcome_mark == "pending":
                 stats["retried"] += 1
     return stats
 
