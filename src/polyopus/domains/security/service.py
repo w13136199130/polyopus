@@ -360,7 +360,16 @@ def snapshot_config(
             "rules": rules,
             "ruleCount": len(rules),
         },
-        "skillScan": cfg["skillScan"],
+        "skillScan": {
+            **cfg["skillScan"],
+            "supported": False,
+            "effective": False,
+            "reason": "skill_scan_not_integrated",
+            "note": (
+                "技能扫描器尚未接入，保存的模式不会执行扫描或阻断安装；"
+                "该入口已从管理界面隐藏。"
+            ),
+        },
         "defaults": {
             "sensitivePaths": list(DEFAULT_SENSITIVE_PATHS),
             "commandRulesYaml": DEFAULT_COMMAND_RULES_YAML,

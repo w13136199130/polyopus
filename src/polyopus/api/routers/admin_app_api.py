@@ -134,7 +134,9 @@ def _snapshot(request: Request, user: User, conn: Connection) -> dict[str, objec
             "latestVersion": "",
             "updateAvailable": False,
             "channel": "stable",
+            "supported": False,
             "mode": "not_integrated",
+            "reason": "update_not_integrated",
             "checked": False,
             "autoCheck": False,
             "note": (
@@ -407,6 +409,9 @@ def check_https(
     ]
     return {
         "ok": valid_domain and public_https and (not public_host or public_host == domain),
+        "supported": False,
+        "localCheckSupported": True,
+        "reason": "acme_not_integrated",
         "mode": "local_configuration_check",
         "acmeIntegrated": False,
         "certificateIssued": False,
@@ -428,7 +433,9 @@ def check_update(
         "latestVersion": "",
         "updateAvailable": False,
         "channel": "stable",
+        "supported": False,
         "mode": "not_integrated",
+        "reason": "update_not_integrated",
         "checked": False,
         "autoCheck": False,
         "checkedAt": None,

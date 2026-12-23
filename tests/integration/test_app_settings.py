@@ -125,52 +125,48 @@ def test_observability_captcha_passkeys_https_and_update(
     env: tuple[TestClient, Path],
 ) -> None:
     client, db = env
-    missing = client.put("/api/v1/admin/app/observability", json={
-        "enabled": True, "baseUrl": "https://cloud.langfuse.com",
-        "publicKey": "pk-lf", "secretKey": "sk-lf",
-    })
-    assert missing.status_code == 200, missing.text
-    assert missing.json()["observability"]["hasSecretKey"] is True
+    snapshot = client.get("/api/v1/admin/app").json()
+    assert snapshot["observability"]["supported"] is False
+    assert snapshot["observability"]["reason"] == "langfuse_trace_export_not_integrated"
+    assert snapshot["captcha"]["supported"] is False
+    assert snapshot["captcha"]["reason"] == "captcha_not_integrated"
+    assert snapshot["passkeys"]["supported"] is False
+    assert snapshot["passkeys"]["reason"] == "webauthn_not_integrated"
+    assert snapshot["https"]["supported"] is False
+    assert snapshot["https"]["localCheckSupported"] is True
+    assert snapshot["https"]["reason"] == "acme_not_integrated"
+    assert snapshot["update"]["supported"] is False
+    assert snapshot["update"]["reason"] == "update_not_integrated"
 
+    # O-25: no-op writes are rejected explicitly instead of returning 200.
+    unsupported = (
+        ("/api/v1/admin/app/observability", {
+            "enabled": True, "baseUrl": "https://cloud.langfuse.com",
+            "publicKey": "pk-lf", "secretKey": "sk-lf",
+        }, "observability", "langfuse_trace_export_not_integrated"),
+        ("/api/v1/admin/app/captcha", {"provider": "turnstile"},
+         "captcha", "captcha_not_integrated"),
+        ("/api/v1/admin/app/passkeys", {
+            "loginEnabled": True, "rpId": "example.com",
+            "rpName": "PolyOpus", "origins": ["https://example.com"],
+        }, "passkeys", "webauthn_not_integrated"),
+    )
+    for url, payload, field, reason in unsupported:
+        response = client.put(url, json=payload)
+        assert response.status_code == 400, response.text
+        details = response.json()["error"]["details"]
+        assert details["field"] == field
+        assert details["supported"] is False
+        assert details["reason"] == reason
+        assert details["note"]
     conn = m.connect(db)
     try:
         row = conn.execute(
             "SELECT config_json FROM app_settings WHERE tenant_id = 'default'"
         ).fetchone()
-        assert row is not None and "sk-lf" not in str(row[0])
+        assert row is None
     finally:
         conn.close()
-    reveal = client.post("/api/v1/admin/app/observability/reveal-key")
-    assert reveal.status_code == 200
-    assert reveal.json()["secretKey"] == "sk-lf"
-
-    bad_url = client.put("/api/v1/admin/app/observability", json={
-        "enabled": False, "baseUrl": "ftp://bad", "publicKey": "",
-    })
-    assert bad_url.status_code == 400
-
-    bad_captcha = client.put("/api/v1/admin/app/captcha", json={
-        "provider": "unknown",
-    })
-    assert bad_captcha.status_code == 400
-    captcha = client.put("/api/v1/admin/app/captcha", json={"provider": "turnstile"})
-    assert captcha.status_code == 200, captcha.text
-    assert captcha.json()["captcha"]["provider"] == "turnstile"
-    assert captcha.json()["captcha"]["effective"] is False
-    assert "不会生效" in captcha.json()["captcha"]["note"]
-
-    bad_passkey = client.put("/api/v1/admin/app/passkeys", json={
-        "loginEnabled": True, "rpId": "", "origins": [],
-    })
-    assert bad_passkey.status_code == 400
-    passkeys = client.put("/api/v1/admin/app/passkeys", json={
-        "loginEnabled": True, "rpId": "example.com",
-        "rpName": "PolyOpus", "origins": ["https://example.com"],
-    })
-    assert passkeys.status_code == 200, passkeys.text
-    assert passkeys.json()["passkeys"]["origins"] == ["https://example.com"]
-    assert passkeys.json()["passkeys"]["effective"] is False
-    assert "不会生效" in passkeys.json()["passkeys"]["note"]
 
     https = client.post("/api/v1/admin/app/https/check", json={
         "domain": "example.com", "staging": False,
@@ -179,6 +175,9 @@ def test_observability_captcha_passkeys_https_and_update(
     assert len(https.json()["steps"]) == 6
     assert "Let's Encrypt" in https.json()["message"]
     assert https.json()["mode"] == "local_configuration_check"
+    assert https.json()["supported"] is False
+    assert https.json()["localCheckSupported"] is True
+    assert https.json()["reason"] == "acme_not_integrated"
     assert https.json()["acmeIntegrated"] is False
     assert https.json()["certificateIssued"] is False
     assert https.json()["stagingRequested"] is False
@@ -188,7 +187,9 @@ def test_observability_captcha_passkeys_https_and_update(
     assert update.json()["currentVersion"]
     assert update.json()["latestVersion"] == ""
     assert update.json()["updateAvailable"] is False
+    assert update.json()["supported"] is False
     assert update.json()["mode"] == "not_integrated"
+    assert update.json()["reason"] == "update_not_integrated"
     assert update.json()["checked"] is False
     assert "未接入" in update.json()["note"]
 

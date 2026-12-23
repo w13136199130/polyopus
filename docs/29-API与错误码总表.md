@@ -586,19 +586,19 @@
 | GET | `/admin/audit/export` | 审计导出 CSV/JSONL/JSON |
 | GET/POST | `/admin/sso-providers` | SSO provider 列表/创建（含 allowlist/首登角色） |
 | PATCH | `/admin/sso-providers/{providerId}` | 修改 SSO provider |
-| GET | `/admin/app` | 应用设置快照（环境变量、可观测/验证码/通行密钥含 `effective=false/reason/note`、只读配置、更新 `mode=not_integrated`） |
+| GET | `/admin/app` | 应用设置快照（环境变量、可观测/验证码/通行密钥/HTTPS/更新均含 `supported=false`、`effective=false`、`reason/note`；只读配置；前端隐藏这些未接入入口） |
 | POST | `/admin/app/env-vars` | 新增环境变量（值加密保存） |
 | PATCH | `/admin/app/env-vars/{name}` | 修改环境变量（留空保持原值） |
 | DELETE | `/admin/app/env-vars/{name}` | 删除环境变量 |
 | POST | `/admin/app/env-vars/{name}/reveal` | 查看环境变量明文（仅管理员） |
 | PUT | `/admin/app/config` | 保存 config.json（校验字段并提示重启生效） |
-| PUT | `/admin/app/observability` | 保存 Langfuse 配置（Secret Key 加密；仅保存配置+连接测试，trace 导出未接入 `effective=false`） |
-| POST | `/admin/app/observability/test` | 真实请求 Langfuse 健康检查端点测试连通性 |
+| PUT | `/admin/app/observability` | 未接入：返回 `VALIDATION_FAILED`（`details.supported=false`、`reason=langfuse_trace_export_not_integrated`），不再保存“永远不生效”的配置；OTLP 导出请用 `OTEL_EXPORTER_OTLP_ENDPOINT` |
+| POST | `/admin/app/observability/test` | 真实请求 Langfuse 健康检查端点测试连通性（入口已隐藏，仅保留 API 探测能力） |
 | POST | `/admin/app/observability/reveal-key` | 查看 Langfuse Secret Key |
-| PUT | `/admin/app/captcha` | 保存登录验证码提供商配置（仅保存，登录不生效 `effective=false`） |
-| PUT | `/admin/app/passkeys` | 保存 WebAuthn Relying Party 配置（仅保存，实例 WebAuthn 未接入 `effective=false`） |
-| POST | `/admin/app/https/check` | 仅本地 HTTPS 配置检查（`mode=local_configuration_check`、`acmeIntegrated=false`，不申请/安装证书） |
-| GET | `/admin/app/update` | 应用版本信息（在线检查未接入：`mode=not_integrated`、`checked=false`、`latestVersion` 为空） |
+| PUT | `/admin/app/captcha` | 未接入：返回 `VALIDATION_FAILED`（`details.supported=false`、`reason=captcha_not_integrated`），前端隐藏入口 |
+| PUT | `/admin/app/passkeys` | 未接入：返回 `VALIDATION_FAILED`（`details.supported=false`、`reason=webauthn_not_integrated`），前端隐藏入口 |
+| POST | `/admin/app/https/check` | 仅本地 HTTPS 配置检查（`supported=false`、`localCheckSupported=true`、`mode=local_configuration_check`、`acmeIntegrated=false`，不申请/安装证书；前端隐藏入口） |
+| GET | `/admin/app/update` | 应用版本信息（`supported=false`、`mode=not_integrated`、`reason=update_not_integrated`、`checked=false`、`latestVersion` 为空；前端隐藏在线检查入口） |
 | GET | `/admin/backup` | 备份列表 |
 | GET | `/admin/backup/status` | 是否有备份/恢复进行中 |
 | GET | `/admin/backup/auto` | 自动备份设置 |

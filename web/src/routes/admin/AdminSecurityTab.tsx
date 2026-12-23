@@ -17,6 +17,7 @@ import {
 } from "@/features/admin/api";
 import { TOOL_LABELS, toolDisplay } from "@/features/tools/meta";
 import { AdminAuditTab } from "./AdminAuditTab";
+import { securityTabVisible } from "./adminTabs";
 import styles from "./AdminSecurity.module.css";
 
 type SubTab = "approval" | "files" | "pii" | "command" | "skill" | "audit";
@@ -117,7 +118,9 @@ export function AdminSecurityTab({
   const canAudit = useCan("audit:read");
   const [params, setParams] = useSearchParams();
   const subParam = params.get("sub");
-  const availableTabs = SUB_TABS.filter(([key]) => key !== "audit" || canAudit);
+  const availableTabs = SUB_TABS.filter(
+    ([key]) => securityTabVisible(key, query.data, canAudit),
+  );
   const sub: SubTab = availableTabs.some(([key]) => key === subParam)
     ? (subParam as SubTab)
     : "approval";
@@ -718,7 +721,7 @@ export function AdminSecurityTab({
                 保存全部安全设置
               </Button>
               <span className={styles.saveNotice}>
-                会一并保存所有安全页签（工具审批、文件访问、敏感信息、命令防护、技能扫描），
+                会一并保存所有安全页签（工具审批、文件访问、敏感信息、命令防护），
                 运行中的专家会在保存后自动重载。
               </span>
             </div>

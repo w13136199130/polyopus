@@ -747,6 +747,10 @@ export interface SecuritySnapshot {
     };
     skillScan: {
       mode: "warn" | "block";
+      supported?: boolean;
+      effective?: boolean;
+      reason?: string;
+      note?: string;
     };
     defaults: {
       sensitivePaths: string[];
@@ -1271,6 +1275,7 @@ export interface AppObservabilitySettings {
   baseUrl: string;
   publicKey: string;
   hasSecretKey: boolean;
+  supported?: boolean;
   effective?: boolean;
   traceExport?: boolean;
   connectionTestAvailable?: boolean;
@@ -1280,6 +1285,7 @@ export interface AppObservabilitySettings {
 
 export interface AppCaptchaSettings {
   provider: string;
+  supported?: boolean;
   effective?: boolean;
   reason?: string;
   note?: string;
@@ -1290,6 +1296,7 @@ export interface AppPasskeySettings {
   rpId: string;
   rpName: string;
   origins: string[];
+  supported?: boolean;
   effective?: boolean;
   reason?: string;
   note?: string;
@@ -1352,6 +1359,8 @@ export interface AppUpdateInfo {
   latestVersion: string;
   updateAvailable: boolean;
   channel: string;
+  supported?: boolean;
+  reason?: string;
   mode?: string;
   checked?: boolean;
   autoCheck?: boolean;
@@ -1359,11 +1368,19 @@ export interface AppUpdateInfo {
   note: string;
 }
 
+export interface AppHttpsSettings {
+  supported: boolean;
+  localCheckSupported?: boolean;
+  reason?: string;
+  note?: string;
+}
+
 export interface AdminAppSnapshot {
   envVars: AppEnvVarRow[];
   observability: AppObservabilitySettings;
   captcha: AppCaptchaSettings;
   passkeys: AppPasskeySettings;
+  https?: AppHttpsSettings;
   config: AppConfigSnapshot;
   update: AppUpdateInfo;
 }
@@ -1377,6 +1394,9 @@ export interface HttpsCheckStep {
 
 export interface HttpsCheckResult {
   ok: boolean;
+  supported?: boolean;
+  localCheckSupported?: boolean;
+  reason?: string;
   mode?: string;
   acmeIntegrated?: boolean;
   certificateIssued?: boolean;

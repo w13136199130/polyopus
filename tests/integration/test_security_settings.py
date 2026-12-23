@@ -73,6 +73,9 @@ def test_security_settings_roundtrip_and_validation(
     assert security_view["commandGuard"]["ruleCount"] == 10
     assert security_view["commandGuard"]["rules"][0]["id"]
     assert security_view["defaults"]["commandRulesYaml"]
+    assert security_view["skillScan"]["supported"] is False
+    assert security_view["skillScan"]["effective"] is False
+    assert security_view["skillScan"]["reason"] == "skill_scan_not_integrated"
 
     saved = client.put("/api/v1/admin/security/settings", json=_payload(
         toolApproval={"enabled": True, "tools": ["fs.read"]},
@@ -91,6 +94,7 @@ def test_security_settings_roundtrip_and_validation(
     assert body["sensitiveInfo"]["mode"] == "hash"
     assert body["commandGuard"]["mode"] == "block"
     assert body["skillScan"]["mode"] == "block"
+    assert body["skillScan"]["supported"] is False
 
     conn = m.connect(db)
     try:

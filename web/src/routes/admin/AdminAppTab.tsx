@@ -30,6 +30,7 @@ import {
 } from "./AdminAppConnectionSections";
 import { AdminAppConfigSection } from "./AdminAppConfigSection";
 import { AdminAppUpdatesSection } from "./AdminAppUpdatesSection";
+import { appTabVisible } from "./adminTabs";
 import {
   CAPTCHA_OPTIONS, DEFAULT_HTTPS_STEPS, ICONS, SUB_TABS, SvgIcon, messageOf,
 } from "./AdminAppShared";
@@ -58,7 +59,8 @@ export function AdminAppTab({
 
   const [params, setParams] = useSearchParams();
   const subParam = params.get("sub");
-  const sub: SubTab = SUB_TABS.some(([key]) => key === subParam)
+  const availableTabs = SUB_TABS.filter(([key]) => appTabVisible(key, query.data));
+  const sub: SubTab = availableTabs.some(([key]) => key === subParam)
     ? (subParam as SubTab)
     : "env";
   const setSub = (next: SubTab) => {
@@ -394,7 +396,7 @@ export function AdminAppTab({
             value={sub}
             onChange={setSub}
             size="lg"
-            items={SUB_TABS.map(([key, label]) => ({
+            items={availableTabs.map(([key, label]) => ({
               key,
               testId: `admin-subtab-${key}`,
               label: (

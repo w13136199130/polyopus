@@ -16,6 +16,21 @@ from polyopus.platform.errors import AppError
 from polyopus.platform.security import secretbox
 
 TENANT = "default"
+_UNSUPPORTED = {
+    "observability": (
+        "langfuse_trace_export_not_integrated",
+        "Langfuse Trace 导出尚未接入；该配置不会生效，已隐藏表单并拒绝保存。"
+        "如需导出请通过 OTEL_EXPORTER_OTLP_ENDPOINT 配置 OTLP。",
+    ),
+    "captcha": (
+        "captcha_not_integrated",
+        "登录页验证码与厂商校验尚未接入；该配置不会生效，已隐藏表单并拒绝保存。",
+    ),
+    "passkeys": (
+        "webauthn_not_integrated",
+        "实例级 WebAuthn 注册/登录尚未接入；该配置不会生效，已隐藏表单并拒绝保存。",
+    ),
+}
 MAX_ENV_VARS = 200
 MAX_VALUE_BYTES = 16_384
 _ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
@@ -234,36 +249,61 @@ def snapshot(
             "baseUrl": str(obs_raw.get("baseUrl") or ""),
             "publicKey": str(obs_raw.get("publicKey") or ""),
             "hasSecretKey": bool(obs_raw.get("secretKeyEnc")),
+            "supported": False,
             "effective": False,
             "traceExport": False,
             "connectionTestAvailable": True,
             "reason": "langfuse_trace_export_not_integrated",
-            "note": (
-                "仅保存 Langfuse 连接配置并支持连接测试；当前不会实际导出对话 trace，"
-                "启用后不会生效。"
-            ),
+            "note": _UNSUPPORTED["observability"][1],
         },
         "captcha": {
             "provider": provider,
+            "supported": False,
             "effective": False,
             "reason": "captcha_not_integrated",
-            "note": (
-                "仅保存提供商配置；登录页验证码与厂商校验尚未接入，当前不会生效。"
-            ),
+            "note": _UNSUPPORTED["captcha"][1],
         },
         "passkeys": {
             "loginEnabled": bool(passkey_raw.get("loginEnabled", False)),
             "rpId": str(passkey_raw.get("rpId") or ""),
             "rpName": str(passkey_raw.get("rpName") or "PolyOpus"),
             "origins": [str(item) for item in origins if str(item).strip()],
+            "supported": False,
             "effective": False,
             "reason": "webauthn_not_integrated",
+            "note": _UNSUPPORTED["passkeys"][1],
+        },
+        "update": {
+            "supported": False,
+            "mode": "not_integrated",
+            "reason": "update_not_integrated",
             "note": (
-                "仅保存 WebAuthn Relying Party 配置；实例级通行密钥注册/登录尚未接入，"
-                "当前不会生效。"
+                "在线检查更新与一键升级尚未接入；请通过更新代码或重新安装后重启升级。"
+            ),
+        },
+        "https": {
+            "supported": False,
+            "localCheckSupported": True,
+            "reason": "acme_not_integrated",
+            "note": (
+                "内置 ACME 申请/安装与自动续期尚未接入；仅保留本地配置检查，"
+                "请由 Nginx / Caddy 等反向代理终结 TLS。"
             ),
         },
     }
+
+
+def _raise_unsupported(field: str) -> None:
+    reason, note = _UNSUPPORTED[field]
+    raise AppError(
+        "VALIDATION_FAILED",
+        details={
+            "field": field,
+            "supported": False,
+            "reason": reason,
+            "note": note,
+        },
+    )
 
 
 def _clean_base_url(value: str) -> str:
@@ -292,6 +332,7 @@ def save_observability(
     secret_key: str,
     by: str,
 ) -> dict[str, Any]:
+    _raise_unsupported("observability")
     current = _stored(conn, tenant_id)
     previous = current.get("observability")
     previous = previous if isinstance(previous, dict) else {}
@@ -389,6 +430,7 @@ def test_observability(
 def save_captcha(
     conn: sqlite3.Connection, *, tenant_id: str, provider: str, by: str,
 ) -> dict[str, Any]:
+    _raise_unsupported("captcha")
     clean = (provider or "default").strip()
     if clean not in _CAPTCHA_PROVIDERS:
         raise AppError(
@@ -410,6 +452,7 @@ def save_passkeys(
     origins: list[str],
     by: str,
 ) -> dict[str, Any]:
+    _raise_unsupported("passkeys")
     clean_origins: list[str] = []
     for item in origins:
         clean = str(item).strip().rstrip("/")

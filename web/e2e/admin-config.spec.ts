@@ -388,30 +388,10 @@ test("admin: app settings tabs, env vars and update info", async ({ page }) => {
   await page.getByTestId("app-env-delete-confirm").click();
   await expect(page.getByTestId("toast")).toContainText(`已删除环境变量 ${varName}`);
 
-  await page.getByTestId("admin-subtab-observability").click();
-  await expect(page.getByTestId("app-observability-not-effective"))
-    .toContainText("不会实际导出对话 trace");
-  await page.getByTestId("app-observability-enabled").check();
-  await expect(page.getByTestId("app-langfuse-url")).toBeVisible();
-  await expect(page.getByTestId("app-observability-test")).toBeVisible();
-
-  await page.getByTestId("admin-subtab-https").click();
-  await expect(page.getByTestId("app-https-local-only"))
-    .toContainText("不会 DNS 验证、不会申请证书");
-  await page.getByTestId("app-https-check").click();
-  await expect(page.getByTestId("toast")).toContainText("HTTPS 检查");
-
-  await page.getByTestId("admin-subtab-captcha").click();
-  await expect(page.getByTestId("app-captcha-not-effective")).toContainText("不会生效");
-  await expect(page.getByTestId("app-captcha-provider")).toBeVisible();
-  await expect(page.getByTestId("app-captcha-provider")).toBeDisabled();
-  await expect(page.getByTestId("app-captcha-save")).toBeDisabled();
-
-  await page.getByTestId("admin-subtab-passkeys").click();
-  await expect(page.getByTestId("app-passkey-not-effective")).toContainText("当前不会生效");
-  await expect(page.getByTestId("app-passkey-fill-site")).toBeVisible();
-  await expect(page.getByTestId("app-passkey-enabled")).toBeDisabled();
-  await expect(page.getByTestId("app-passkey-save")).toBeDisabled();
+  // O-25: unsupported config surfaces return supported:false and are hidden.
+  for (const key of ["observability", "https", "captcha", "passkeys", "updates"]) {
+    await expect(page.getByTestId(`admin-subtab-${key}`)).toHaveCount(0);
+  }
 
   await page.getByTestId("admin-subtab-appconfig").click();
   await expect(page.getByTestId("app-config-editor")).toBeVisible();
@@ -419,10 +399,4 @@ test("admin: app settings tabs, env vars and update info", async ({ page }) => {
   await page.getByTestId("app-config-port").fill("8123");
   await expect(page.getByTestId("app-config-save")).toBeEnabled();
   await expect(page.getByText("修改写入文件后，需要重启服务才会生效。")).toBeVisible();
-
-  await page.getByTestId("admin-subtab-updates").click();
-  await expect(page.getByTestId("app-update-not-integrated")).toContainText("在线检查更新");
-  await expect(page.getByTestId("app-update-stable-only")).toBeDisabled();
-  await page.getByTestId("app-update-check").click();
-  await expect(page.getByTestId("toast")).toContainText("当前版本");
 });

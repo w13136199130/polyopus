@@ -153,7 +153,7 @@ def _snapshot(conn: Connection, request: Request, user: User) -> dict[str, Any]:
                 security_cfg["sensitiveInfo"]["mode"]
                 if security_cfg["sensitiveInfo"]["enabled"] else "disabled"
             ),
-            "skillScan": security_cfg["skillScan"]["mode"],
+            "skillScan": "not_integrated",
         },
     }
 
