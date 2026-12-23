@@ -170,10 +170,15 @@ class ApiRateLimitMiddleware:
                 limit=limit,
                 window_seconds=window,
             )
+        from polyopus.platform.observability import metrics
+
         if decision.allowed:
+            metrics.http_request("allowed")
             await self.app(scope, receive, send)
             return
 
+        metrics.http_request("rate_limited")
+        metrics.rate_limited("api_rate_limited")
         retry_after = max(1, int(decision.retry_after))
         await audit_security_event(
             request,

@@ -898,6 +898,13 @@ def _finish_delegation(
     conn.commit()
     if not changed:
         return
+    from polyopus.platform.observability import metrics
+
+    result_status = str(
+        (payload.get("result") or {}).get("status")
+        if isinstance(payload.get("result"), dict) else ""
+    ) or ("completed" if state == "ended" else "failed")
+    metrics.subagent_run(result_status)
     speaker = str(payload.get("speaker") or row["member_agent_id"])
     room = str(payload.get("room_thread_id") or "")
     if room:

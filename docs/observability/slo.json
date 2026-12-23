@@ -109,6 +109,42 @@
       "unit": "budget",
       "burnRate": 6.0,
       "alert": "PolyQuotaBudgetBurn"
+    },
+    {
+      "id": "lease_stability",
+      "title": "Leases renewed and owned without loss",
+      "metric": "poly_lease_lost_total",
+      "good": "no lost leases / renew failures",
+      "total": "lease renewal/assertion events",
+      "objective": 0.999,
+      "threshold": 0.001,
+      "unit": "ratio",
+      "burnRate": 14.4,
+      "alert": "PolyLeaseLostDetected"
+    },
+    {
+      "id": "job_health",
+      "title": "Durable jobs terminate without dead-lettering",
+      "metric": "poly_jobs_dead_total",
+      "good": "result != dead",
+      "total": "jobs finished in the last hour",
+      "objective": 0.99,
+      "threshold": 0.01,
+      "unit": "ratio",
+      "burnRate": 14.4,
+      "alert": "PolyJobDeadGrowth"
+    },
+    {
+      "id": "rate_limit_ratio",
+      "title": "API requests below the rate-limit rejection budget",
+      "metric": "poly_http_requests_total",
+      "good": "result=\"allowed\"",
+      "total": "all rate-limited API requests",
+      "objective": 0.95,
+      "threshold": 0.05,
+      "unit": "ratio",
+      "burnRate": 6.0,
+      "alert": "PolyRateLimitRatioHigh"
     }
   ]
 }

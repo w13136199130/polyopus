@@ -76,6 +76,35 @@ groups:
         labels: {severity: warn, slo: budget_compliance}
         annotations:
           summary: "Cost budget circuit breaker opened; new work is blocked"
+      - alert: PolyLeaseLostDetected
+        expr: |
+          increase(poly_lease_lost_total[5m]) > 0
+          or increase(poly_lease_renew_failures_total[5m]) > 0
+        for: 1m
+        labels: {severity: page, slo: lease_stability}
+        annotations:
+          summary: "A run/job/delegation lease was lost or failed to renew"
+      - alert: PolyQueueAgeP95High
+        expr: max(poly_queue_age_p95_seconds) > 120
+        for: 5m
+        labels: {severity: warn, slo: queue_freshness}
+        annotations:
+          summary: "A queue age p95 is above 120s; inspect the queue label/loop"
+      - alert: PolyJobDeadGrowth
+        expr: increase(poly_jobs_dead_total[1h]) > 0
+        for: 5m
+        labels: {severity: warn, slo: job_health}
+        annotations:
+          summary: "Durable jobs moved to dead-letter in the last hour"
+      - alert: PolyRateLimitRatioHigh
+        expr: |
+          sum(rate(poly_http_requests_total{result="rate_limited"}[5m]))
+          /
+          sum(rate(poly_http_requests_total[5m])) > 0.05
+        for: 10m
+        labels: {severity: warn, slo: rate_limit_ratio}
+        annotations:
+          summary: "Rate-limited (429) responses exceed 5% of API requests"
   - name: polyopus-sse
     rules:
       - alert: PolySseSlowConsumer

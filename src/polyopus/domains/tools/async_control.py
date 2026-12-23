@@ -270,6 +270,10 @@ def recover_orphaned_async_calls(
                     commit=False,
                 )
         recovered.append(tool_call_id)
+    if recovered:
+        from polyopus.platform.observability import metrics
+
+        metrics.recovery("async_tool", len(recovered))
     return recovered
 
 

@@ -133,6 +133,9 @@ def _check_login_lockout(
         conn, tenant_id=tenant, username=username,
     )
     if remaining > 0:
+        from polyopus.platform.observability import metrics
+
+        metrics.rate_limited("login_lockout")
         raise AppError(
             "LOGIN_LOCKED",
             details={"retryAfter": remaining},

@@ -231,6 +231,12 @@ def fallback_plan(
     *, worker_ids: list[str], task: str, reason: str,
     usage: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    from polyopus.platform.observability import metrics
+
+    metrics.team_fallback(reason)
+    elapsed = (usage or {}).get("elapsedSeconds")
+    if isinstance(elapsed, (int, float)):
+        metrics.planner_duration(float(elapsed), planner="fallback")
     return {
         "planner": "fallback",
         "tasks": fallback_tasks(worker_ids=worker_ids, task=task),
@@ -384,12 +390,19 @@ def generate_plan(
             except PlanError as exc:
                 last_error = f"invalid_plan: {exc}"
                 continue
+            from polyopus.platform.observability import metrics
+
+            finished_usage = _finish_usage(usage, started)
+            metrics.planner_duration(
+                float(finished_usage.get("elapsedSeconds") or 0.0),
+                planner="lead",
+            )
             return {
                 "planner": "lead",
                 "tasks": normalized["tasks"],
                 "summary": normalized["summary"],
                 "fallbackReason": "",
-                "usage": _finish_usage(usage, started),
+                "usage": finished_usage,
             }
         except PlanError as exc:
             if str(exc) == "planner token budget exceeded":

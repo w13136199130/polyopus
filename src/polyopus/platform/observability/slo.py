@@ -104,6 +104,33 @@ SLO_DEFINITIONS: dict[str, dict[str, Any]] = {
         "window": "30d",
         "alert": "PolyQuotaBudgetBurn",
     },
+    "lease_stability": {
+        "title": "Leases renewed and owned without loss",
+        "metric": "poly_lease_lost_total",
+        "unit": "ratio",
+        "threshold": 0.999,
+        "direction": "higher",
+        "window": "30d",
+        "alert": "PolyLeaseLostDetected",
+    },
+    "job_health": {
+        "title": "Durable jobs terminate without dead-lettering",
+        "metric": "poly_jobs_dead_total",
+        "unit": "ratio",
+        "threshold": 0.99,
+        "direction": "higher",
+        "window": "1h",
+        "alert": "PolyJobDeadGrowth",
+    },
+    "rate_limit_ratio": {
+        "title": "API requests below the rate-limit rejection budget",
+        "metric": "poly_http_requests_total",
+        "unit": "ratio",
+        "threshold": 0.95,
+        "direction": "higher",
+        "window": "30d",
+        "alert": "PolyRateLimitRatioHigh",
+    },
 }
 
 ALERT_THRESHOLDS: dict[str, dict[str, Any]] = {
@@ -176,6 +203,34 @@ ALERT_THRESHOLDS: dict[str, dict[str, Any]] = {
         "threshold": 1.0,
         "comparison": "circuit_open",
         "summary": "A cost budget circuit breaker is open; new work is blocked",
+    },
+    "PolyLeaseLostDetected": {
+        "slo": "lease_stability",
+        "severity": "page",
+        "threshold": 0.0,
+        "comparison": "lease_loss_above",
+        "summary": "A run/job/delegation lease was lost or failed to renew",
+    },
+    "PolyQueueAgeP95High": {
+        "slo": "queue_freshness",
+        "severity": "warn",
+        "threshold": 120.0,
+        "comparison": "p95_seconds_above",
+        "summary": "A queue age p95 is above 120s (check the named loop/queue)",
+    },
+    "PolyJobDeadGrowth": {
+        "slo": "job_health",
+        "severity": "warn",
+        "threshold": 0.0,
+        "comparison": "dead_jobs_recent_above",
+        "summary": "Durable jobs moved to dead-letter in the last hour",
+    },
+    "PolyRateLimitRatioHigh": {
+        "slo": "rate_limit_ratio",
+        "severity": "warn",
+        "threshold": 0.05,
+        "comparison": "ratio_above",
+        "summary": "Rate-limited (429) responses exceed 5% of API requests",
     },
 }
 
@@ -394,6 +449,98 @@ def _active_budget_breakers(conn: sqlite3.Connection, now: int) -> int:
     return active
 
 
+def _queue_stats(conn: sqlite3.Connection, now: int) -> dict[str, dict[str, float]]:
+    """O-21: per-queue depth / oldest age / age p95 so reports locate the loop."""
+    queues: dict[str, dict[str, float]] = {}
+
+    def record(queue: str, ages: list[float]) -> None:
+        if not ages:
+            return
+        queues[queue] = {
+            "depth": float(len(ages)),
+            "oldestAgeSeconds": round(max(ages), 4),
+            "ageP95Seconds": _percentile(ages, 0.95),
+        }
+
+    turn_rows = _rows(
+        conn,
+        "SELECT created_at FROM turns WHERE status IN"
+        " ('queued','picking','running','waiting_approval')",
+    )
+    record("turns", [
+        max(0.0, float(now - int(row["created_at"] or now))) for row in turn_rows
+    ])
+    outbox_rows = _rows(
+        conn,
+        "SELECT created_at FROM outbox WHERE status = 'pending'",
+    )
+    record("outbox", [
+        max(0.0, float(now - int(row["created_at"] or now)))
+        for row in outbox_rows
+    ])
+    assignment_rows = _rows(
+        conn,
+        "SELECT COALESCE(a.started_at, t.created_at) AS started_at"
+        " FROM assignments a LEFT JOIN tickets t ON t.ticket_id = a.ticket_id"
+        " WHERE a.state IN ('pending','running')",
+    )
+    record("assignments", [
+        max(0.0, float(now - int(row["started_at"] or now)))
+        for row in assignment_rows
+    ])
+    job_rows = _rows(
+        conn,
+        "SELECT queue, created_at FROM jobs"
+        " WHERE status IN ('pending','running')",
+    )
+    by_queue: dict[str, list[float]] = {}
+    for row in job_rows:
+        key = f"jobs:{row['queue']}"
+        by_queue.setdefault(key, []).append(
+            max(0.0, float(now - int(row["created_at"] or now)))
+        )
+    for queue, ages in by_queue.items():
+        record(queue, ages)
+    return queues
+
+
+def _job_health_stats(conn: sqlite3.Connection, now: int) -> dict[str, Any]:
+    since = int(now) - 3600
+    rows = _rows(
+        conn,
+        "SELECT status FROM jobs WHERE finished_at IS NOT NULL AND finished_at >= ?",
+        (since,),
+    )
+    total = len(rows)
+    dead = sum(1 for row in rows if str(row["status"]) == "dead")
+    ratio = round(1.0 - dead / total, 4) if total else 1.0
+    return {"samples": total, "deadRecent": dead, "ratio": ratio}
+
+
+def _lease_stats() -> dict[str, Any]:
+    lost = metrics.counter_total("poly_lease_lost_total")
+    renew_failed = metrics.counter_total("poly_lease_renew_failures_total")
+    events = lost + renew_failed
+    return {
+        "lost": lost,
+        "renewFailed": renew_failed,
+        "events": events,
+        "ratio": 1.0 if events <= 0 else 0.0,
+    }
+
+
+def _rate_limit_stats() -> dict[str, Any]:
+    total = metrics.counter_total("poly_http_requests_total")
+    limited = metrics.counter_value("poly_http_requests_total", result="rate_limited")
+    ratio = round(limited / total, 4) if total > 0 else 0.0
+    return {
+        "requests": total,
+        "rateLimited": limited,
+        "ratio": ratio,
+        "okRatio": round(1.0 - ratio, 4),
+    }
+
+
 def evaluate(
     conn: sqlite3.Connection, *, now: int | None = None,
 ) -> dict[str, Any]:
@@ -404,6 +551,17 @@ def evaluate(
     approvals = _approval_stats(conn, ts)
     tools = _tool_stats()
     backup = _backup_state(conn)
+    queues = _queue_stats(conn, ts)
+    job_health = _job_health_stats(conn, ts)
+    leases = _lease_stats()
+    rate_limit = _rate_limit_stats()
+    queue_age_p95_max = 0.0
+    queue_age_p95_name = ""
+    for queue_name, stats in queues.items():
+        p95 = float(stats.get("ageP95Seconds") or 0.0)
+        if p95 >= queue_age_p95_max:
+            queue_age_p95_max = p95
+            queue_age_p95_name = queue_name
 
     turn_latency_ratio = turns.get("latencyRatio")
     if turn_latency_ratio is None:
@@ -475,6 +633,29 @@ def evaluate(
             "samples": budget_breakers,
             "ok": budget_breakers == 0,
         },
+        "lease_stability": {
+            "value": leases["ratio"],
+            "ratio": leases["ratio"],
+            "leaseLost": leases["lost"],
+            "renewFailures": leases["renewFailed"],
+            "samples": int(leases["events"]),
+            "ok": leases["ratio"] >= SLO_TARGETS["lease_stability"],
+        },
+        "job_health": {
+            "value": job_health["ratio"],
+            "ratio": job_health["ratio"],
+            "deadRecent": job_health["deadRecent"],
+            "samples": job_health["samples"],
+            "ok": job_health["ratio"] >= SLO_TARGETS["job_health"],
+        },
+        "rate_limit_ratio": {
+            "value": rate_limit["okRatio"],
+            "ratio": rate_limit["okRatio"],
+            "rateLimitedRatio": rate_limit["ratio"],
+            "rateLimited": rate_limit["rateLimited"],
+            "samples": int(rate_limit["requests"]),
+            "ok": rate_limit["okRatio"] >= SLO_TARGETS["rate_limit_ratio"],
+        },
     }
 
     alert_values: dict[str, tuple[bool, float, str]] = {
@@ -526,6 +707,27 @@ def evaluate(
             budget_breakers > 0, float(budget_breakers),
             f"open_breakers={budget_breakers}",
         ),
+        "PolyLeaseLostDetected": (
+            leases["events"] > 0,
+            float(leases["events"]),
+            f"lost={leases['lost']} renew_failed={leases['renewFailed']}",
+        ),
+        "PolyQueueAgeP95High": (
+            queue_age_p95_max > ALERT_THRESHOLDS["PolyQueueAgeP95High"]["threshold"],
+            queue_age_p95_max,
+            f"queue={queue_age_p95_name or 'none'} p95={queue_age_p95_max:.3f}s",
+        ),
+        "PolyJobDeadGrowth": (
+            job_health["deadRecent"] > 0,
+            float(job_health["deadRecent"]),
+            f"dead_recent={job_health['deadRecent']} total={job_health['samples']}",
+        ),
+        "PolyRateLimitRatioHigh": (
+            rate_limit["requests"] > 0
+            and rate_limit["ratio"] > ALERT_THRESHOLDS["PolyRateLimitRatioHigh"]["threshold"],
+            float(rate_limit["ratio"]),
+            f"ratio={rate_limit['ratio']:.4f} limited={rate_limit['rateLimited']}",
+        ),
     }
     alerts: list[dict[str, Any]] = []
     for name, (active, value, observed) in alert_values.items():
@@ -556,6 +758,10 @@ def evaluate(
         "window": "30d",
         "slos": slos,
         "alerts": alerts,
+        "queues": queues,
+        "jobs": job_health,
+        "leases": leases,
+        "rateLimit": rate_limit,
         "thresholds": ALERT_THRESHOLDS,
     }
 
@@ -589,6 +795,25 @@ def sync_prometheus(report: dict[str, Any] | None = None) -> dict[str, Any]:
             float(slos["queue_freshness"].get("oldestAgeSeconds", 0.0)),
             queue="turns",
         )
+    queues = (report or {}).get("queues") or {}
+    if isinstance(queues, dict):
+        for queue_name, stats in queues.items():
+            if not isinstance(stats, dict):
+                continue
+            metrics.gauge(
+                "poly_queue_depth", float(stats.get("depth", 0.0)),
+                queue=str(queue_name),
+            )
+            metrics.gauge(
+                "poly_queue_oldest_age_seconds",
+                float(stats.get("oldestAgeSeconds", 0.0)),
+                queue=str(queue_name),
+            )
+            metrics.gauge(
+                "poly_queue_age_p95_seconds",
+                float(stats.get("ageP95Seconds", 0.0)),
+                queue=str(queue_name),
+            )
     if "backup_rto" in slos:
         metrics.gauge(
             "poly_backup_rto_seconds",

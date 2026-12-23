@@ -345,9 +345,17 @@ def recover_expired(
         if item is not None:
             out.append(item)
 
-    out.extend(_recover_orphaned_turns(
+    from polyopus.platform.observability import metrics
+
+    run_count = len(out)
+    if run_count:
+        metrics.recovery("run", run_count)
+    orphaned = _recover_orphaned_turns(
         conn, store, ts=ts, grace_seconds=orphan_grace_seconds,
-    ))
+    )
+    if orphaned:
+        metrics.recovery("turn", len(orphaned))
+    out.extend(orphaned)
     return out
 
 

@@ -488,6 +488,10 @@ def claim_pending(
             claimed.append(_delegation_row(
                 conn, str(row["tenant_id"]), str(row["delegation_id"]),
             ))
+        else:
+            from polyopus.platform.observability import metrics
+
+            metrics.duplicate_claim("delegation")
     conn.commit()
     return claimed
 
@@ -718,6 +722,11 @@ def reclaim_expired_delegations(
             conn, store, row, state="dead", reason="lease_expired", summary="",
         )
         reclaimed += 1
+    if reclaimed:
+        from polyopus.platform.observability import metrics
+
+        metrics.recovery("delegation", reclaimed)
+        metrics.lease_event("delegation", "lost", reclaimed)
     return reclaimed
 
 
@@ -881,4 +890,9 @@ def recover_stale_runs(
             "run": updated,
             "delegations": delegations,
         })
+    if recovered:
+        from polyopus.platform.observability import metrics
+
+        metrics.recovery("team_run", len(recovered))
+        metrics.team_fallback("recovered_stale_planning")
     return recovered

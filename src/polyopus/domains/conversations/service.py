@@ -189,6 +189,9 @@ def post_turn(
                         " AND status = 'queued'", (tenant_id,),
                     ).fetchone()[0])
                     if pending_tenant >= tenant_limit:
+                        from polyopus.platform.observability import metrics
+
+                        metrics.rate_limited("queue_full")
                         raise AppError(
                             "QUEUE_FULL",
                             message="当前租户排队任务已满，请稍后重试",
@@ -206,6 +209,9 @@ def post_turn(
                         "SELECT COUNT(*) FROM turns WHERE status = 'queued'",
                     ).fetchone()[0])
                     if pending_global >= global_limit:
+                        from polyopus.platform.observability import metrics
+
+                        metrics.rate_limited("queue_full")
                         raise AppError(
                             "QUEUE_FULL",
                             message="系统排队任务已满，请稍后重试",

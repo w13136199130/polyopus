@@ -102,7 +102,12 @@ def claim_next(conn: Connection) -> str | None:
             " )",
             (turn_id, thread_id, turn_id),
         )
-        return turn_id if cur.rowcount == 1 else None
+        if cur.rowcount == 1:
+            return turn_id
+        from polyopus.platform.observability import metrics
+
+        metrics.duplicate_claim("turn")
+        return None
 
 
 def process_one(

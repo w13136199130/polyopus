@@ -112,7 +112,12 @@ def heartbeat(
         params.append(token)
     cur = conn.execute(sql, tuple(params))
     conn.commit()
-    return cur.rowcount == 1
+    renewed = cur.rowcount == 1
+    if not renewed:
+        from polyopus.platform.observability import metrics
+
+        metrics.lease_event("run", "renew_failed")
+    return renewed
 
 
 def release(
@@ -143,6 +148,12 @@ def assert_owned(
     now: int | None = None,
 ) -> None:
     """Raise ``LeaseLost`` unless this owner/token still owns a live lease."""
+    from polyopus.platform.observability import metrics
+
+    def _lost(message: str) -> LeaseLost:
+        metrics.lease_event("run", "lost")
+        return LeaseLost(message)
+
     row = conn.execute(
         "SELECT status, lease_owner, lease_token, lease_until FROM runs"
         " WHERE run_id = ?",
@@ -150,21 +161,21 @@ def assert_owned(
     ).fetchone()
     ts = _now(conn, now)
     if row is None:
-        raise LeaseLost(f"run {run_id} does not exist")
+        raise _lost(f"run {run_id} does not exist")
     status = str(row["status"])
     lease_owner = row["lease_owner"]
     lease_token = row["lease_token"]
     lease_until = row["lease_until"]
     if status != "running":
-        raise LeaseLost(f"run {run_id} lease lost: status={status}")
+        raise _lost(f"run {run_id} lease lost: status={status}")
     if lease_owner != owner:
-        raise LeaseLost(
+        raise _lost(
             f"run {run_id} lease owned by {lease_owner!r}, not {owner!r}",
         )
     if token is not None and lease_token != token:
-        raise LeaseLost(f"run {run_id} lease token mismatch")
+        raise _lost(f"run {run_id} lease token mismatch")
     if lease_until is None or int(lease_until) < ts:
-        raise LeaseLost(f"run {run_id} lease expired")
+        raise _lost(f"run {run_id} lease expired")
 
 
 def expired(

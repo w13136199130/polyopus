@@ -122,6 +122,9 @@ def _settle_child_failure(
     state.status = status
     _persist_child(conn, state)
     _record_child_usage(conn, store, state)
+    from polyopus.platform.observability import metrics
+
+    metrics.subagent_run(status)
 
 
 async def _collect_child_round(
@@ -652,6 +655,9 @@ async def _drive_child(
     state.status = "completed"
     _persist_child(conn, state)
     _record_child_usage(conn, store, state)
+    from polyopus.platform.observability import metrics
+
+    metrics.subagent_run("completed")
     usage = {
         "input_tokens": state.input_tokens,
         "output_tokens": state.output_tokens,

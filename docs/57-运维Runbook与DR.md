@@ -105,7 +105,8 @@ RTO/RPO 目标：单机恢复 RTO ≤ 30 分钟；本地已确认消息 RPO=0；
 
 | 场景 | 首要动作 | 证据/恢复 |
 |---|---|---|
-| Turn/队列告警（`PolyTurnErrorBudgetBurn`/`PolyQueueBacklog`/`PolyQueueAgeHigh`） | 检查 `/metrics`、worker 日志与 `poly recover`；确认 DB 锁/模型健康 | `tests/chaos/test_slo_chaos.py` 场景复现；必要时切换模型 provider 或重启 worker |
+| Turn/队列告警（`PolyTurnErrorBudgetBurn`/`PolyQueueBacklog`/`PolyQueueAgeHigh`/`PolyQueueAgeP95High`） | 检查 `/metrics` 中 `poly_queue_depth/oldest_age_seconds/age_p95_seconds{queue=...}`、`poly_recovery_total`、worker 日志与 `poly recover`；按 queue 标签定位具体 loop（`jobs:tool.call`/`outbox`/`turns`/`assignments`） | `tests/chaos/test_slo_chaos.py`、`tests/integration/test_observability_o21.py` 场景复现；必要时切换模型 provider 或重启 worker |
+| 租约/任务/限流告警（`PolyLeaseLostDetected`/`PolyJobDeadGrowth`/`PolyRateLimitRatioHigh`） | 查看 `poly_lease_lost_total`/`renew_failures`、`poly_jobs_dead_total{queue=...}`、`poly_http_requests_total`/`poly_rate_limited_total` 与审计 `security.rate_limited`；检查 DB 锁、worker 心跳与队列积压 | `tests/integration/test_observability_o21.py`、`tests/integration/test_slo_observability.py`；清理 dead job 需显式 replay |
 | 模型超时/429（`PolyFirstTokenSlow`） | 检查 provider 健康与 fallback 链，确认 `poly_model_retries_total` | 参考 LV2-05 健康路由；避免直接关闭审计/鉴权 |
 | 备份失败/RTO 告警（`PolyBackupRtoHigh`） | 检查磁盘/密钥/对象存储凭证，重新创建备份并验证 checksum | 用 `restore_drill.py` 复验；保留失败审计行与日志 |
 | 疑似密钥泄露 | 立即轮换 `POLY_SECRET_KEY` / provider key / API key；吊销会话与 API key | 按 §5 轮换并存档审计；核查 `gitleaks`/`security_gate` 与外部披露 |

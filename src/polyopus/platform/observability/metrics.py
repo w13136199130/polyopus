@@ -17,7 +17,7 @@ from polyopus.kernel.models.gateway import ModelMetricsHooks
 _LABEL_WHITELIST = {
     "result", "tool", "queue", "direction", "slo", "status", "model",
     "capability", "kind", "pid", "operation", "alert", "severity",
-    "scope", "reason",
+    "scope", "reason", "planner",
 }
 _BUCKETS = (0.1, 0.5, 1.0, 2.0, 5.0, 10.0, 30.0, 60.0, 120.0, 300.0, 600.0, 1800.0, 3600.0)
 
@@ -31,6 +31,9 @@ SLO_TARGETS = {
     "backup_rto": 0.99,
     "tool_success": 0.99,
     "budget_compliance": 0.99,
+    "lease_stability": 0.999,
+    "job_health": 0.99,
+    "rate_limit_ratio": 0.95,
 }
 
 _KNOWN_COUNTERS = (
@@ -42,14 +45,23 @@ _KNOWN_COUNTERS = (
     "poly_slo_alert_total", "poly_backup_operations_total",
     "poly_sse_streams_total", "poly_sse_slow_consumer_total",
     "poly_budget_breaker_trips_total",
+    "poly_lease_renew_failures_total", "poly_lease_lost_total",
+    "poly_duplicate_claim_total", "poly_recovery_total",
+    "poly_tool_timeouts_total", "poly_tool_cancellations_total",
+    "poly_team_fallback_total", "poly_subagent_runs_total",
+    "poly_outbox_deliveries_total", "poly_intake_events_total",
+    "poly_jobs_dead_total", "poly_rate_limited_total",
+    "poly_http_requests_total",
 )
 _KNOWN_HISTOGRAMS = (
     "poly_turn_duration_seconds",
     "poly_model_first_token_seconds", "poly_model_duration_seconds",
     "poly_approval_wait_seconds", "poly_backup_duration_seconds",
+    "poly_planner_duration_seconds",
 )
 _KNOWN_GAUGES = (
     "poly_queue_depth", "poly_queue_oldest_age_seconds",
+    "poly_queue_age_p95_seconds",
     "poly_slo_target_ratio", "poly_slo_ratio", "poly_slo_alert_active",
     "poly_turn_p95_seconds", "poly_first_token_p95_seconds",
     "poly_approval_wait_p95_seconds", "poly_backup_rto_seconds",
@@ -115,6 +127,89 @@ def turn_finished(result: str, duration_seconds: float) -> None:
 def tool_call(tool: str, result: str) -> None:
     safe_tool = tool if tool in _KNOWN_TOOLS else "other"
     counter("poly_tool_calls_total", tool=safe_tool, result=result)
+
+
+def _safe_tool(tool: str) -> str:
+    return tool if tool in _KNOWN_TOOLS else "other"
+
+
+def tool_timeout(tool: str) -> None:
+    counter("poly_tool_timeouts_total", tool=_safe_tool(tool))
+
+
+def tool_cancelled(tool: str) -> None:
+    counter("poly_tool_cancellations_total", tool=_safe_tool(tool))
+
+
+def lease_event(scope: str, outcome: str, count: int = 1) -> None:
+    safe_scope = scope if scope in ("run", "job", "delegation", "turn", "loop") else "other"
+    value = max(0, int(count))
+    if value <= 0:
+        return
+    if outcome == "lost":
+        counter("poly_lease_lost_total", value, scope=safe_scope)
+    elif outcome == "renew_failed":
+        counter("poly_lease_renew_failures_total", value, scope=safe_scope)
+
+
+def duplicate_claim(scope: str) -> None:
+    safe_scope = scope if scope in (
+        "turn", "job", "delegation", "assignment", "intake",
+    ) else "other"
+    counter("poly_duplicate_claim_total", scope=safe_scope)
+
+
+def recovery(scope: str, count: int = 1) -> None:
+    safe_scope = scope if scope in (
+        "run", "turn", "async_tool", "delegation", "job", "team_run",
+    ) else "other"
+    counter("poly_recovery_total", scope=safe_scope, value=max(0, int(count)))
+
+
+def team_fallback(reason: str) -> None:
+    safe = (reason or "unknown")[:80]
+    counter("poly_team_fallback_total", reason=safe)
+
+
+def planner_duration(seconds: float, *, planner: str = "lead") -> None:
+    observe(
+        "poly_planner_duration_seconds", max(0.0, float(seconds)),
+        planner=planner if planner in ("lead", "fallback") else "other",
+    )
+
+
+def subagent_run(result: str) -> None:
+    safe = result if result in ("completed", "failed", "cancelled", "degraded") else "other"
+    counter("poly_subagent_runs_total", result=safe)
+
+
+def outbox_delivery(result: str) -> None:
+    safe = result if result in ("sent", "retried", "dead", "redelivered") else "other"
+    counter("poly_outbox_deliveries_total", result=safe)
+
+
+def intake_event(result: str) -> None:
+    safe = result if result in (
+        "processed", "filtered", "retried", "dead", "failed",
+    ) else "other"
+    counter("poly_intake_events_total", result=safe)
+
+
+def job_dead(queue: str) -> None:
+    counter("poly_jobs_dead_total", queue=(queue or "unknown")[:80])
+
+
+def rate_limited(reason: str) -> None:
+    safe = reason if reason in (
+        "api_rate_limited", "login_lockout", "queue_full",
+        "tool_quota", "subagent_quota", "team_queue_full",
+    ) else "other"
+    counter("poly_rate_limited_total", reason=safe)
+
+
+def http_request(result: str) -> None:
+    safe = result if result in ("allowed", "rate_limited") else "other"
+    counter("poly_http_requests_total", result=safe)
 
 
 def model_request(

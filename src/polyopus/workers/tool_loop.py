@@ -702,6 +702,9 @@ def _execute_call(
     except TimeoutError as exc:
         if not future.done():
             future.cancel()
+            from polyopus.platform.observability import metrics
+
+            metrics.tool_timeout(str(prepared["display_name"]))
             return _record_failure(
                 conn, store, prepared, code="tool.timeout",
                 message=_abandon_message("timeout", timeout),
@@ -770,8 +773,13 @@ async def execute_prepared(
             conn, store, prepared, code="tool.timeout", message=message,
             ledger_status="timeout",
         )
+        from polyopus.platform.observability import metrics
+
+        name = str(prepared["display_name"])
         if exc.reason == "cancelled":
+            metrics.tool_cancelled(name)
             raise _Cancelled() from exc
+        metrics.tool_timeout(name)
         return output_json, ok
     except (ToolError, AppError, OSError, RuntimeError) as exc:
         code, message = _exception_code(exc)
@@ -842,8 +850,14 @@ async def execute_parallel_batch(
                 message=_abandon_message(reason, timeout),
                 ledger_status="timeout",
             ))
+            from polyopus.platform.observability import metrics
+
+            name = str(prepared["display_name"])
             if reason == "cancelled":
+                metrics.tool_cancelled(name)
                 cancelled = True
+            else:
+                metrics.tool_timeout(name)
         else:
             assert isinstance(value, BaseException)
             code, message = _exception_code(value)

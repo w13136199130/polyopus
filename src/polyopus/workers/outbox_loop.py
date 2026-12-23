@@ -180,6 +180,9 @@ def dispatch_once(
         if str(item.payload.get("kind")) != "reply":
             if box.mark_dead(item):  # unknown shape: retrying cannot fix it
                 stats["dead"] += 1
+                from polyopus.platform.observability import metrics
+
+                metrics.outbox_delivery("dead")
             continue
         target = outbound.resolve_delivery(conn, item.payload)
         if target is None:
@@ -190,6 +193,9 @@ def dispatch_once(
                     tenant_id=item.tenant_id,
                 )
                 stats["dead"] += 1
+                from polyopus.platform.observability import metrics
+
+                metrics.outbox_delivery("dead")
             continue
         url, secret = target
         result = outbound.send(url, secret, item.payload, transport)
@@ -201,6 +207,11 @@ def dispatch_once(
                     code="ok", message=None, tenant_id=item.tenant_id,
                 )
                 stats["sent"] += 1
+                from polyopus.platform.observability import metrics
+
+                metrics.outbox_delivery("sent")
+                if int(item.attempts or 0) > 1:
+                    metrics.outbox_delivery("redelivered")
         elif outcome == "dead":
             if box.mark_dead(item):
                 _notify_safe(
@@ -209,6 +220,9 @@ def dispatch_once(
                     tenant_id=item.tenant_id,
                 )
                 stats["dead"] += 1
+                from polyopus.platform.observability import metrics
+
+                metrics.outbox_delivery("dead")
         else:
             backoff = _retry_delay(item.attempts, result.retry_after)
             outcome_mark = box.mark_failed(
@@ -221,8 +235,14 @@ def dispatch_once(
                     tenant_id=item.tenant_id,
                 )
                 stats["dead"] += 1
+                from polyopus.platform.observability import metrics
+
+                metrics.outbox_delivery("dead")
             elif outcome_mark == "pending":
                 stats["retried"] += 1
+                from polyopus.platform.observability import metrics
+
+                metrics.outbox_delivery("retried")
     return stats
 
 

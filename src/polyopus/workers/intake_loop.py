@@ -80,6 +80,9 @@ def intake_once(
             ).rowcount
             conn.commit()
             if not claimed:
+                from polyopus.platform.observability import metrics
+
+                metrics.duplicate_claim("intake")
                 continue
             try:
                 renew(conn, "intake_worker", lease_owner, ttl=LEASE_TTL_SECONDS)
@@ -97,10 +100,16 @@ def intake_once(
                 )
                 conn.commit()
                 tlog.log(logger, 30, "intake.source_missing", trigger_id=trigger_id)
+                from polyopus.platform.observability import metrics
+
+                metrics.intake_event("filtered")
                 continue
             try:
                 intake.process(conn, store, source, trigger_id)
                 processed += 1
+                from polyopus.platform.observability import metrics
+
+                metrics.intake_event("processed")
             except sqlite3.OperationalError as exc:
                 # Transient DB busy: roll back the attempt penalty and retry soon.
                 conn.execute(
@@ -132,6 +141,9 @@ def intake_once(
                         logger, 40, "intake.dead",
                         trigger_id=trigger_id, attempts=attempts, error=error_text,
                     )
+                    from polyopus.platform.observability import metrics
+
+                    metrics.intake_event("dead")
                 else:
                     delay = int(retry_delay(attempts))
                     conn.execute(
@@ -144,6 +156,9 @@ def intake_once(
                         trigger_id=trigger_id, attempts=attempts,
                         retry_in=delay, error=error_text,
                     )
+                    from polyopus.platform.observability import metrics
+
+                    metrics.intake_event("retried")
                 conn.commit()
         return processed
 

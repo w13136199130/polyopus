@@ -422,6 +422,14 @@ class JobRuntime:
         return _job_from_row(row)
 
     def _reconcile_locked(self, ts: int) -> dict[str, int]:
+        from polyopus.platform.observability import metrics
+
+        dead_rows = self.conn.execute(
+            "SELECT queue, COUNT(*) AS n FROM jobs WHERE status = 'running'"
+            " AND lease_until IS NOT NULL AND lease_until < ?"
+            " AND attempts >= max_attempts GROUP BY queue",
+            (ts,),
+        ).fetchall()
         dead = self.conn.execute(
             "UPDATE jobs SET status = 'dead', lease_owner = NULL,"
             " lease_until = NULL, error_code = 'lease_expired',"
@@ -431,6 +439,8 @@ class JobRuntime:
             " AND attempts >= max_attempts",
             (ts, ts, ts),
         )
+        for queue_row in dead_rows:
+            metrics.job_dead(str(queue_row["queue"]),)
         expired = self.conn.execute(
             "SELECT * FROM jobs WHERE status = 'running'"
             " AND lease_until IS NOT NULL AND lease_until < ?"
@@ -461,9 +471,14 @@ class JobRuntime:
                 (ts + delay, ts, int(row["id"])),
             )
             requeued_count += int(cur.rowcount or 0)
+        dead_count = int(dead.rowcount or 0)
+        recovered_count = requeued_count + dead_count
+        if recovered_count:
+            metrics.recovery("job", recovered_count)
+            metrics.lease_event("job", "lost", recovered_count)
         return {
             "requeued": requeued_count,
-            "dead": int(dead.rowcount or 0),
+            "dead": dead_count,
         }
 
     def reconcile_expired(self, *, now: int | None = None) -> dict[str, int]:
@@ -561,6 +576,9 @@ class JobRuntime:
                 (claim_owner, ts + ttl, ts, ts, int(chosen["id"])),
             )
             if cur.rowcount != 1:
+                from polyopus.platform.observability import metrics
+
+                metrics.duplicate_claim("job")
                 return None
             updated = self.conn.execute(
                 "SELECT * FROM jobs WHERE id = ?", (int(chosen["id"]),),
@@ -587,7 +605,12 @@ class JobRuntime:
             (ts + ttl, ts, ts, job_id, claim_owner, ts),
         )
         self.conn.commit()
-        return cur.rowcount == 1
+        renewed = cur.rowcount == 1
+        if not renewed:
+            from polyopus.platform.observability import metrics
+
+            metrics.lease_event("job", "renew_failed")
+        return renewed
 
     # ---- terminal transitions --------------------------------------------
 
@@ -650,6 +673,9 @@ class JobRuntime:
                     " finished_at = ?, updated_at = ? WHERE id = ?",
                     (code, text, ts, ts, int(row["id"])),
                 )
+                from polyopus.platform.observability import metrics
+
+                metrics.job_dead(str(row["queue"]))
                 return "dead"
             handler = self._handlers.get(str(row["queue"]))
             base = handler.backoff_base if handler is not None else self.backoff_base
