@@ -38,23 +38,46 @@ def _workspace() -> Path:
     return path
 
 
+# Statuses that keep a thread busy: a queued turn on the same thread must
+# wait until the active turn reaches a terminal state (O-04).
+ACTIVE_TURN_STATUSES = ("running", "cancel_requested", "waiting_approval")
+_ACTIVE_SQL = "('running', 'cancel_requested', 'waiting_approval')"
+
+
 def claim_next(conn: Connection) -> str | None:
-    """Atomically claim the oldest queued turn by flipping it to running."""
+    """Atomically claim the oldest eligible queued turn.
+
+    A thread runs at most one turn at a time: queued turns whose thread has a
+    running/cancel_requested/waiting_approval turn stay queued, and other
+    threads' turns can still be claimed.
+    """
     from polyopus.platform.db.tx import transaction
 
     with transaction(conn):
         row = conn.execute(
-            "SELECT turn_id FROM turns WHERE status = 'queued' ORDER BY id LIMIT 1"
+            "SELECT t.turn_id, t.thread_id FROM turns t"
+            " WHERE t.status = 'queued'"
+            " AND NOT EXISTS ("
+            "   SELECT 1 FROM turns b WHERE b.thread_id = t.thread_id"
+            "     AND b.turn_id != t.turn_id"
+            f"    AND b.status IN {_ACTIVE_SQL}"
+            " )"
+            " ORDER BY t.id LIMIT 1"
         ).fetchone()
         if row is None:
             return None
-        turn_id = str(row[0])
+        turn_id = str(row["turn_id"])
+        thread_id = str(row["thread_id"])
         cur = conn.execute(
             "UPDATE turns SET status = 'running',"
             " started_at = COALESCE(started_at, CAST(strftime('%s','now') AS INTEGER)),"
             " updated_at = CAST(strftime('%s','now') AS INTEGER)"
-            " WHERE turn_id = ? AND status = 'queued'",
-            (turn_id,),
+            " WHERE turn_id = ? AND status = 'queued'"
+            " AND NOT EXISTS ("
+            "   SELECT 1 FROM turns b WHERE b.thread_id = ? AND b.turn_id != ?"
+            f"    AND b.status IN {_ACTIVE_SQL}"
+            " )",
+            (turn_id, thread_id, turn_id),
         )
         return turn_id if cur.rowcount == 1 else None
 
@@ -98,12 +121,17 @@ def process_one(
         return "failed"
 
 
-def _recover_once(conn: Connection) -> None:
+def _recover_once(
+    conn: Connection, executor_id: str | None = None,
+) -> None:
     """Requeue/close runs whose lease expired or turns left orphaned."""
     from polyopus.workers.recovery import recover_expired
 
     try:
-        recover_expired(conn, EventStore(conn), owner=f"{_EXECUTOR_ID}:sweep")
+        recover_expired(
+            conn, EventStore(conn),
+            owner=f"{executor_id or _EXECUTOR_ID}:sweep",
+        )
     except Exception as exc:  # noqa: BLE001 - recovery must not crash the loop
         tlog.log(logger, 30, "worker_recovery_failed", error=str(exc))
 
@@ -115,16 +143,19 @@ def run_worker_loop(
     poll_seconds: float = POLL_SECONDS,
     max_turns: int | None = None,
     sweep_seconds: float = SWEEP_SECONDS,
+    executor_id: str | None = None,
 ) -> int:
     """Process queued turns until stopped (or max_turns reached).
 
     Recovery runs on startup and periodically (every ``sweep_seconds``) so
     expired leases and orphaned turns heal without a process restart.
+    ``executor_id`` gives each concurrent worker thread its own lease identity.
     Returns how many turns were driven. Failures on one turn are terminalized
     and never kill the loop.
     """
     from polyopus.platform.db.migrator import connect
 
+    exec_id = executor_id or _EXECUTOR_ID
     processed = 0
     conn: Connection | None = None
     last_sweep: float | None = None
@@ -136,7 +167,7 @@ def run_worker_loop(
                 last_sweep = None
             now_sweep = time.monotonic()
             if last_sweep is None or now_sweep - last_sweep >= sweep_every:
-                _recover_once(conn)
+                _recover_once(conn, exec_id)
                 last_sweep = now_sweep
             turn_id = claim_next(conn)
             if turn_id is None:
@@ -144,7 +175,7 @@ def run_worker_loop(
                 continue
             started = time.perf_counter()
             try:
-                result = process_one(conn, turn_id)
+                result = process_one(conn, turn_id, owner=exec_id)
             except AppError as exc:
                 if exc.normalized_code() == "THREAD_TURN_ACTIVE":
                     # Another worker owns the active run; back off instead of
@@ -175,15 +206,31 @@ def run_worker_loop(
     return processed
 
 
-def start_embedded(db_path_factory: Callable[[], Path]) -> threading.Event:
-    """Serve's dual role: one worker thread next to the API process."""
+MAX_WORKER_CONCURRENCY = 32
+
+
+def start_embedded(
+    db_path_factory: Callable[[], Path], *, concurrency: int = 1,
+) -> threading.Event:
+    """Serve's dual role: N turn worker threads next to the API process.
+
+    Each thread gets its own executor identity so leases and logs attribute
+    work unambiguously; the per-thread-serialization rule in ``claim_next``
+    keeps one thread's turns ordered while other threads run in parallel.
+    """
     stop = threading.Event()
-    thread = threading.Thread(
-        target=run_worker_loop,
-        args=(db_path_factory,),
-        kwargs={"stop": stop},
-        name="turn-worker",
-        daemon=True,
-    )
-    thread.start()
+    workers = max(1, min(MAX_WORKER_CONCURRENCY, int(concurrency)))
+    for index in range(workers):
+        name = "turn-worker" if workers == 1 else f"turn-worker-{index + 1}"
+        thread = threading.Thread(
+            target=run_worker_loop,
+            args=(db_path_factory,),
+            kwargs={
+                "stop": stop,
+                "executor_id": lease.new_executor_id(name),
+            },
+            name=name,
+            daemon=True,
+        )
+        thread.start()
     return stop

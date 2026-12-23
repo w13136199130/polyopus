@@ -167,7 +167,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             stops.append(start_presence(
                 effective.resolved_db_path, "serve_embedded",
             ))
-            stops.append(start_turns(effective.resolved_db_path))
+            stops.append(start_turns(
+                effective.resolved_db_path,
+                concurrency=max(1, min(32, int(
+                    getattr(effective, "turn_worker_concurrency", 1) or 1
+                ))),
+            ))
             stops.append(start_intake(effective.resolved_db_path))
             stops.append(start_tickets(effective.resolved_db_path))
             stops.append(start_outbox(effective.resolved_db_path))

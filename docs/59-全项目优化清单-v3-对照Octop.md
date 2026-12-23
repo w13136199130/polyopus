@@ -69,7 +69,7 @@
   3. 对 `batch_in_flight=True` 不再“直接失败”，配合 O-13 的工具幂等账本做可恢复策略。
 - **验收**：kill -9 三个崩溃点（claim 后、run 插入前、run 失败后 turn 回队前）都能恢复；故障注入测试。
 
-### [ ] O-04 同 thread 串行 + turn worker 并发模型
+### [x] O-04 同 thread 串行 + turn worker 并发模型
 
 - **现状问题**：`claim_next` 只按 `status='queued'`，两个 worker 可同时跑同一 `thread_id` 的两个 turn；默认 embed/standalone 只有 1 个 turn worker，“并行 fan-out”实际串行。
 - **Octop 思路**：WS 层 `blocks_other_sender` / busy 帧阻止同会话并发（`ws.py:226-310`、`steer/coordinator.py:191-210`）；用多进程 `--workers` 水平扩展。
@@ -311,5 +311,6 @@
 ## 6. 完成日志
 
 - 2026-12-23：清单建立（基于现状审计与 Octop 源码复核）。
+- 2026-12-23：完成 `O-04`：`worker_loop.claim_next` 改为会话级互斥（同 `thread_id` 存在 `running/cancel_requested/waiting_approval` 时其 queued turn 不被领取，其他会话仍可并发领取；SELECT+UPDATE 双重 NOT EXISTS CAS）；`run_worker_loop` 支持独立 `executor_id`；`start_embedded(concurrency=N)` 与 `poly worker --concurrency N` 支持 1–32 个 turn worker 线程（各自唯一 executor 身份），`Settings.turn_worker_concurrency`（`POLY_TURN_WORKER_CONCURRENCY`）与 `poly serve` 接线；`--once` 按并发数均分上限。新增 `tests/integration/test_thread_serialization.py`（同会话排队/跨会话并发、审批等待阻塞同会话、并发 claim 仅一个赢家、多 worker executor 身份唯一、CLI 参数）。
 - 2026-12-23：完成 `O-03`：`recovery.recover_expired` 改为每个 expired run 一个事务（run CAS + turn 状态迁移 + 终态事件一次提交，故障注入可整体回滚重试）；新增 orphan turn 扫描（`claim_next` 后崩溃无 run、run 终态而 turn 仍活跃、有检查点可续跑），`fail_turn`/`_cleanup_streaming_messages`/`_clear_checkpoints` 支持 `commit=False` 复用外层事务；`worker_loop.run_worker_loop` 启动恢复后每 25s（可配 `sweep_seconds`）周期 sweep，连接重建时重置。新增 `tests/integration/test_orphan_recovery.py`（事务回滚原子性、无 run 孤儿失败、终态 run 对账、检查点孤儿回队、周期 sweep）。
 - 2026-12-23：完成 `O-01` + `O-02`：新增 `migrations/0106_run_lease_token.sql`（+PG twin）为 `runs` 增加 `lease_token`；`platform/queue/lease.py` 增加唯一 `executor_id`、per-claim token、严格 `claim/heartbeat/release/assert_owned`（过期/他主租约不可续、不可写）与后台租约心跳监视线程（独立短连接，覆盖同步阻塞调用）；`worker_loop.process_one` 使用进程唯一 executor 身份并识别 `LeaseLost` 不误伤 turn；`engine`/`approval`/`stream_runner`/`turn_checkpoint`/`turn_finalize`/`delegation` 全链路透传 `lease_token` 并在 checkpoint/工具/流/结束写入前校验；审批恢复重新 claim+心跳+fencing；子智能体暂停释放带 token 并停止心跳；`recovery`/`fail_turn`/`_finish` 清理 `lease_token`。新增 `tests/integration/test_run_lease.py`（executor 身份、活租约不可抢占、token fencing、后台心跳跨阻塞工作、engine 阻塞轮超过 lease TTL 仍完成）。迁移/契约/相关集成与 e2e 测试见门禁记录。

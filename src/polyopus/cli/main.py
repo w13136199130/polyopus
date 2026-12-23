@@ -332,6 +332,7 @@ def cmd_worker(args: argparse.Namespace) -> int:
     import threading
 
     from polyopus.platform.events.store import EventStore  # noqa: F401 (warm import)
+    from polyopus.platform.queue import lease
     from polyopus.workers.data_jobs_loop import run_data_jobs_loop
     from polyopus.workers.delegations_loop import run_delegations_loop
     from polyopus.workers.intake_loop import run_intake_loop
@@ -358,16 +359,26 @@ def cmd_worker(args: argparse.Namespace) -> int:
             )
     finally:
         check_conn.close()
+    concurrency = max(1, min(32, int(getattr(args, "concurrency", 1) or 1)))
+    per_worker_turns: int | None = None
+    if args.once:
+        per_worker_turns = max(1, (int(args.once) + concurrency - 1) // concurrency)
     print(
         "worker: polling queued turns + tickets + outbox + data jobs +"
-        f" delegations on {db_path()}"
+        f" delegations on {db_path()} (turn workers: {concurrency})"
     )
 
-    turn_thread = threading.Thread(
-        target=run_worker_loop, args=(db_path,),
-        kwargs={"stop": stop, "max_turns": args.once or None},
-        name="turn-worker", daemon=True,
-    )
+    turn_threads: list[threading.Thread] = []
+    for index in range(concurrency):
+        name = "turn-worker" if concurrency == 1 else f"turn-worker-{index + 1}"
+        turn_threads.append(threading.Thread(
+            target=run_worker_loop, args=(db_path,),
+            kwargs={
+                "stop": stop, "max_turns": per_worker_turns,
+                "executor_id": lease.new_executor_id(name),
+            },
+            name=name, daemon=True,
+        ))
     ticket_thread = threading.Thread(
         target=run_ticket_loop, args=(db_path,),
         kwargs={"stop": stop, "max_tickets": args.once or None},
@@ -406,7 +417,7 @@ def cmd_worker(args: argparse.Namespace) -> int:
         name="presence-standalone", daemon=True,
     )
     crew = (
-        turn_thread, ticket_thread, outbox_thread, scheduler_thread,
+        *turn_threads, ticket_thread, outbox_thread, scheduler_thread,
         data_jobs_thread, delegations_thread, intake_thread, presence_thread,
     )
     for thread in crew:
@@ -780,6 +791,10 @@ def build_parser() -> argparse.ArgumentParser:
     worker = sub.add_parser("worker", help="drain queued turns (standalone)")
     worker.add_argument("--once", type=int, default=None,
                         help="process at most N turns then exit")
+    worker.add_argument(
+        "--concurrency", type=int, default=1,
+        help="turn worker threads (1-32); same-thread turns stay serialized",
+    )
     worker.set_defaults(func=cmd_worker)
 
     backup = sub.add_parser("backup", help="create a consistent backup")
