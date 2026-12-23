@@ -8,6 +8,7 @@ concurrent job leases.
 
 from __future__ import annotations
 
+import os
 import threading
 import time
 from collections.abc import Iterator
@@ -27,6 +28,14 @@ MIGRATIONS = ROOT / "migrations"
 
 @pytest.fixture(scope="module")
 def pg_dsn() -> Iterator[str]:
+    # O-22: CI supplies a real PostgreSQL service via POLY_TEST_PG_DSN so this
+    # suite is a required release gate; local dev without the env falls back to
+    # Testcontainers and skips only when Docker/psycopg are unavailable.
+    env_dsn = os.environ.get("POLY_TEST_PG_DSN", "").strip()
+    if env_dsn:
+        pytest.importorskip("psycopg")
+        yield env_dsn
+        return
     pytest.importorskip("psycopg")
     pytest.importorskip("testcontainers.postgres")
     from testcontainers.postgres import PostgresContainer  # type: ignore[import-not-found]

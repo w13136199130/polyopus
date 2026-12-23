@@ -172,7 +172,12 @@ describe("TeamPanel", () => {
       teamId: "tm_1",
       task: "检查发布说明",
       mode: "supervisor",
+      memberIds: ["ag_member"],
       budget: { maxTasks: 6, maxTotalSeconds: 120 },
+    });
+    // New state: the drawer closes after a real submit (not stale copy only).
+    await waitFor(() => {
+      expect(screen.queryByTestId("team-run-task")).not.toBeInTheDocument();
     });
   });
 });
