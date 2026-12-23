@@ -329,26 +329,17 @@ def cmd_serve(args: argparse.Namespace) -> int:
 
 
 def cmd_worker(args: argparse.Namespace) -> int:
-    import threading
-
-    from polyopus.platform.events.store import EventStore  # noqa: F401 (warm import)
-    from polyopus.platform.queue import lease
-    from polyopus.workers.data_jobs_loop import run_data_jobs_loop
-    from polyopus.workers.delegations_loop import run_delegations_loop
-    from polyopus.workers.intake_loop import run_intake_loop
-    from polyopus.workers.outbox_loop import run_outbox_loop
-    from polyopus.workers.ticket_loop import run_ticket_loop
-    from polyopus.workers.worker_loop import run_worker_loop
+    from polyopus.platform.db.migrator import connect
+    from polyopus.platform.db.worker_lease import is_active
+    from polyopus.workers.worker_loops import (
+        LoopSelectionError,
+        start_loops,
+    )
 
     if _migrate_and_seed() != 0:
         return 1
     settings = load_settings()
-    stop = threading.Event()
     db_path = settings.resolved_db_path
-    from polyopus.platform.db.migrator import connect
-    from polyopus.platform.db.worker_lease import is_active
-    from polyopus.workers.presence import run_presence_loop
-
     check_conn = connect(db_path())
     try:
         if is_active(check_conn, "serve_embedded"):
@@ -360,74 +351,35 @@ def cmd_worker(args: argparse.Namespace) -> int:
     finally:
         check_conn.close()
     concurrency = max(1, min(32, int(getattr(args, "concurrency", 1) or 1)))
-    per_worker_turns: int | None = None
-    if args.once:
-        per_worker_turns = max(1, (int(args.once) + concurrency - 1) // concurrency)
+    try:
+        running = start_loops(
+            db_path,
+            mode="standalone",
+            concurrency=concurrency,
+            once=args.once,
+            only=getattr(args, "only", None),
+            without=getattr(args, "without", None),
+        )
+    except LoopSelectionError as exc:
+        print(f"worker: {exc}", file=sys.stderr)
+        return 2
     print(
-        "worker: polling queued turns + tickets + outbox + data jobs +"
-        f" delegations on {db_path()} (turn workers: {concurrency})"
+        f"worker: polling on {db_path()} (turn workers: {concurrency})"
     )
-
-    turn_threads: list[threading.Thread] = []
-    for index in range(concurrency):
-        name = "turn-worker" if concurrency == 1 else f"turn-worker-{index + 1}"
-        turn_threads.append(threading.Thread(
-            target=run_worker_loop, args=(db_path,),
-            kwargs={
-                "stop": stop, "max_turns": per_worker_turns,
-                "executor_id": lease.new_executor_id(name),
-            },
-            name=name, daemon=True,
-        ))
-    ticket_thread = threading.Thread(
-        target=run_ticket_loop, args=(db_path,),
-        kwargs={"stop": stop, "max_tickets": args.once or None},
-        name="ticket-worker", daemon=True,
-    )
-    outbox_thread = threading.Thread(
-        target=run_outbox_loop, args=(db_path,),
-        kwargs={"stop": stop},
-        name="outbox-worker", daemon=True,
-    )
-    from polyopus.workers.scheduler_loop import run_scheduler_loop
-
-    scheduler_thread = threading.Thread(
-        target=run_scheduler_loop, args=(db_path,),
-        kwargs={"stop": stop},
-        name="scheduler-worker", daemon=True,
-    )
-    data_jobs_thread = threading.Thread(
-        target=run_data_jobs_loop, args=(db_path,),
-        kwargs={"stop": stop},
-        name="data-jobs-worker", daemon=True,
-    )
-    delegations_thread = threading.Thread(
-        target=run_delegations_loop, args=(db_path,),
-        kwargs={"stop": stop},
-        name="delegations-worker", daemon=True,
-    )
-    intake_thread = threading.Thread(
-        target=run_intake_loop, args=(db_path,),
-        kwargs={"stop": stop, "max_batches": args.once or None},
-        name="intake-worker", daemon=True,
-    )
-    presence_thread = threading.Thread(
-        target=run_presence_loop, args=(db_path,),
-        kwargs={"stop": stop, "name": "standalone_worker"},
-        name="presence-standalone", daemon=True,
-    )
-    crew = (
-        *turn_threads, ticket_thread, outbox_thread, scheduler_thread,
-        data_jobs_thread, delegations_thread, intake_thread, presence_thread,
-    )
-    for thread in crew:
-        thread.start()
+    print("worker: enabled loops: " + ", ".join(running.enabled))
+    if running.disabled:
+        detail = ", ".join(
+            f"{name} ({running.reasons.get(name, 'disabled')})"
+            for name in running.disabled
+        )
+        print("worker: disabled loops: " + detail)
+    crew = running.threads
     try:
         while any(t.is_alive() for t in crew):
             for t in crew:
                 t.join(0.5)
     except KeyboardInterrupt:
-        stop.set()
+        running.stop.set()
         for t in crew:
             t.join(5)
     print("worker: stopped")
@@ -788,12 +740,23 @@ def build_parser() -> argparse.ArgumentParser:
                        help="do not embed the turn worker (run `poly worker` separately)")
     serve.set_defaults(func=cmd_serve)
 
-    worker = sub.add_parser("worker", help="drain queued turns (standalone)")
+    worker = sub.add_parser(
+        "worker",
+        help="run the same background loops as embedded serve (standalone)",
+    )
     worker.add_argument("--once", type=int, default=None,
-                        help="process at most N turns then exit")
+                        help="limit turns/tickets/intake batches per worker")
     worker.add_argument(
         "--concurrency", type=int, default=1,
         help="turn worker threads (1-32); same-thread turns stay serialized",
+    )
+    worker.add_argument(
+        "--only", action="append", default=[], metavar="LOOPS",
+        help="comma-separated loop names to run (default: all)",
+    )
+    worker.add_argument(
+        "--without", action="append", default=[], metavar="LOOPS",
+        help="comma-separated loop names to disable",
     )
     worker.set_defaults(func=cmd_worker)
 

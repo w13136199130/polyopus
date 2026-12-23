@@ -168,7 +168,7 @@
   4. 应用环境变量：要么 MCP 也读 app env + 实现 per-agent `.env` 注入，要么改 UI/API 文案为“仅插件继承全局变量”。
 - **验收**：默认启动拒绝弱密钥；423 带 header；契约/文档门禁拦住“声称已闭环但未实现”。
 
-### [ ] O-12 独立 worker 与 embedded 启动一致性
+### [x] O-12 独立 worker 与 embedded 启动一致性
 
 - **现状问题**：`cli/main.py:331-412` 缺 channels/memory/proactive/backup；文档推荐分离部署会静默少跑功能。
 - **优化思路 / 落点**：抽出统一 `worker_loops` 注册表（名称、启动函数、依赖），embedded 与 `poly worker` 都从它启动；支持 `--only/--without`；启动日志列出已启用/禁用 loop；测试断言两个入口集合一致。
@@ -321,6 +321,7 @@
 ## 6. 完成日志
 
 - 2026-12-23：清单建立（基于现状审计与 Octop 源码复核）。
+- 2026-12-23：完成 `O-12`（worker 启动一致性）：新增 `workers/worker_loops.py` 统一注册表（名称/启动线程工厂/`depends_on`），`poly serve` 的 embedded lifespan 与 `poly worker` 都从 `start_loops` 启动；补齐 standalone 缺失的 `channels`/`memory`/`proactive`/`backup` loop，默认与 embedded 完全一致（12 个 loop）；`poly worker` 新增 `--only/--without`（逗号列表，未知/冲突报错，`delegations` 依赖 `turns`，`--only` 自动补依赖、`--without` 自动禁用依赖方并记录原因）；启动通过 `worker.loops_started` 日志与 CLI 输出列出 enabled/disabled loop 及原因；新增 `tests/integration/test_worker_loops.py`（注册表集合、依赖选择、两入口启动全部 loop、CLI 过滤参数、线程存活/停止）。
 - 2026-12-23：完成 `O-11`（安全默认值与文档一致性）：`POLY_ENV` 未显式设置时按生产校验（`is_dev_env()` 默认 false、`Settings.env` 默认 production、`validate_runtime_settings` 缺失默认 production），显式 `dev/test` 才允许弱密钥/FakeModel，补 `.env.example`、conftest 显式 `POLY_ENV=test` 与工具/演示脚本显式环境；`LOGIN_LOCKED` 设置 `AppError.retry_after`，`api/app.py` 异常处理输出 `Retry-After` 响应头并补测试；复核 `docs/44`/`docs/38`/`docs/04`/`docs/11`/`docs/28`，将未实现的 N-03 附件预缩、N-05 labels、N-08 WS 帧限流改为未落/planned 标注，新增 `tools/check_doc_claims.py`（+ `scripts/check.py` 的 doc-claims 门禁与单元测试）拦截“文档已闭环但代码缺失/能力仍 planned”；应用环境变量 UI 文案改为仅授权插件继承全局变量、不注入 MCP/工作区 `.env` 并重建前端 dist。
 - 2026-12-23：完成 `O-10`（运行时硬化 + 去重 handler）：`JobRuntime.enqueue` 对 terminal（done/dead/cancelled）idempotency key 重新打开为 pending 新尝试而非返回旧终态；`fail` 退避加 jitter；`_reconcile_locked` 首次过期立即接管、重复崩溃按 attempts 指数退避+jitter；`claim` 改为按 due queue 分别选取最佳候选并跳过已饱和队列（消除 200 行窗口导致的跨队列饥饿）；`_start_heartbeat` 支持 PostgreSQL DSN（独立 `PostgresConnection`）并对瞬时 DB 错误重试而非静默停止；移除 `jobs_loop` 中重复包装的 `memory.extract`/`outbox.reply` handler；`knowledge.embed` handler 以统一 job lease 为唯一执行权威，允许恢复 stale legacy running 行并按统一 attempts 同步。新增 `tests/integration/test_jobs_runtime_o10.py`（终态 key 重开、重复租约过期退避、饱和队列公平、knowledge stale running 恢复）；更新 `test_jobs_runtime.py` handler 断言。剩余 loop 迁移与 knowledge 单一路径登记为 `O-10b`。
 - 2026-12-23：完成 `O-09`：Ticket `run_assignment` 增加独立连接心跳线程（默认 15s，检测 assignment 已结束自动退出）并拆分 `_run_assignment_body`；`watchdog_scan` 回收前检查最新 turn 状态（queued/running/waiting_approval/cancel_requested 不回收）；Outbox 默认 event_id 改为确定性 sha256（跨进程稳定），`OutboxItem` 增加 `lease_until`，`mark_sent/mark_failed/mark_dead` 按 `status='pending' AND attempts AND next_retry_at` CAS，过期 worker 不可覆盖新租约；`_notify_safe` 按 item 隔离通知/审计异常；新增 `migrations/0108_intake_retry.sql`（+PG twin）为 triggers 增加 `attempts/next_retry_at/last_error`，intake 单触发 CAS 递增 attempts、失败指数退避、达 `MAX_ATTEMPTS` 进入 `disposition=dead`，提供 `replay_dead_triggers` 重放；批次每触发 `renew` leader lease，默认批次降为 10。新增 `tests/integration/test_queue_reliability.py`（心跳续期、活跃 turn 不回收、确定性 event id、outbox 租约 CAS、通知失败隔离、intake 毒 trigger 退避/死信/重放）。

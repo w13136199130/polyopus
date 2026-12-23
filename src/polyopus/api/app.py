@@ -151,41 +151,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             tlog.log(logger, 20, "startup_recovery_skipped", error=str(exc))
         stops: list[threading.Event] = []
         if effective.embedded_worker:
-            from polyopus.workers.backup_loop import start_embedded as start_backups
-            from polyopus.workers.channels_loop import start_embedded as start_channels
-            from polyopus.workers.data_jobs_loop import start_embedded as start_jobs
-            from polyopus.workers.delegations_loop import start_embedded as start_delegations
-            from polyopus.workers.intake_loop import start_embedded as start_intake
-            from polyopus.workers.memory_loop import start_embedded as start_memory
-            from polyopus.workers.outbox_loop import start_embedded as start_outbox
-            from polyopus.workers.presence import start_presence
-            from polyopus.workers.proactive_loop import start_embedded as start_proactive
-            from polyopus.workers.scheduler_loop import start_embedded as start_scheduler
-            from polyopus.workers.ticket_loop import start_embedded as start_tickets
-            from polyopus.workers.worker_loop import start_embedded as start_turns
+            from polyopus.workers.worker_loops import start_embedded_loops
 
-            stops.append(start_presence(
-                effective.resolved_db_path, "serve_embedded",
-            ))
-            stops.append(start_turns(
+            running = start_embedded_loops(
                 effective.resolved_db_path,
                 concurrency=max(1, min(32, int(
                     getattr(effective, "turn_worker_concurrency", 1) or 1
                 ))),
-            ))
-            stops.append(start_intake(effective.resolved_db_path))
-            stops.append(start_tickets(effective.resolved_db_path))
-            stops.append(start_outbox(effective.resolved_db_path))
-            stops.append(start_scheduler(effective.resolved_db_path))
-            stops.append(start_jobs(
-                effective.resolved_db_path,
                 workspace_dir_factory=lambda: effective.workspace_dir,
-            ))
-            stops.append(start_channels(effective.resolved_db_path))
-            stops.append(start_delegations(effective.resolved_db_path))
-            stops.append(start_memory(effective.resolved_db_path))
-            stops.append(start_proactive(effective.resolved_db_path))
-            stops.append(start_backups(effective.resolved_db_path))
+            )
+            stops.append(running.stop)
         try:
             yield
         finally:
