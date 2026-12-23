@@ -79,7 +79,7 @@
   3. 同 thread 新消息排队或返回 `THREAD_TURN_ACTIVE`，复用现有 steer/队列语义。
 - **验收**：并发领取测试同 thread 永不双跑；多进程下吞吐随 worker 数近似线性（FakeModel + 固定 sleep）。
 
-### [ ] O-05 内联子智能体循环修复
+### [x] O-05 内联子智能体循环修复
 
 - **现状问题**（`workers/delegation.py`）：`<=` 导致 3 轮而非 2 轮（`:242`）；耗尽轮次假完成（`:311-314`）；无超时/预算/心跳/每轮持久化；失败丢 usage；`subagent_runs.status='failed'` 从不写；恢复不校验 `capabilities_hash`；暂停丢同批剩余调用；子工具只来自内置 `GATEWAY_SPECS`；子上下文仅 `parent_user[:2000] + task`。
 - **优化思路 / 落点**：
@@ -311,6 +311,7 @@
 ## 6. 完成日志
 
 - 2026-12-23：清单建立（基于现状审计与 Octop 源码复核）。
+- 2026-12-23：完成 `O-05`：`delegation.py` 子智能体循环改 `while True` + `state.rounds < max_rounds`（严格上限）；新增 `subagent_max_tokens`/`subagent_timeout_seconds` 三重预算并在 usage delta 到达时累计（超限/超时抛 `SUBAGENT_BUDGET_EXCEEDED`/`SUBAGENT_TIMEOUT`）；耗尽轮次/空结果不再伪造占位完成，记录 `subagent_runs.status=failed` 并结算 usage（`_settle_child_failure`），取消记录 `cancelled`；每轮 model/tool 后持久化 `subagent_runs`；取消检查提升到每 2 个 delta；审批恢复前校验 `capabilities_hash`（变更则 fail-closed `SUBAGENT_CAPABILITIES_CHANGED`）；子上下文追加父任务压缩摘要与最多 5 个可用 artifact 引用；delegation steps 状态按 `ok` 记 completed/failed。新增 `tests/integration/test_subagent_reliability.py`（轮次上限与用量/消息持久化、token 预算、超时、取消状态与用量、恢复能力哈希校验）。
 - 2026-12-23：完成 `O-04`：`worker_loop.claim_next` 改为会话级互斥（同 `thread_id` 存在 `running/cancel_requested/waiting_approval` 时其 queued turn 不被领取，其他会话仍可并发领取；SELECT+UPDATE 双重 NOT EXISTS CAS）；`run_worker_loop` 支持独立 `executor_id`；`start_embedded(concurrency=N)` 与 `poly worker --concurrency N` 支持 1–32 个 turn worker 线程（各自唯一 executor 身份），`Settings.turn_worker_concurrency`（`POLY_TURN_WORKER_CONCURRENCY`）与 `poly serve` 接线；`--once` 按并发数均分上限。新增 `tests/integration/test_thread_serialization.py`（同会话排队/跨会话并发、审批等待阻塞同会话、并发 claim 仅一个赢家、多 worker executor 身份唯一、CLI 参数）。
 - 2026-12-23：完成 `O-03`：`recovery.recover_expired` 改为每个 expired run 一个事务（run CAS + turn 状态迁移 + 终态事件一次提交，故障注入可整体回滚重试）；新增 orphan turn 扫描（`claim_next` 后崩溃无 run、run 终态而 turn 仍活跃、有检查点可续跑），`fail_turn`/`_cleanup_streaming_messages`/`_clear_checkpoints` 支持 `commit=False` 复用外层事务；`worker_loop.run_worker_loop` 启动恢复后每 25s（可配 `sweep_seconds`）周期 sweep，连接重建时重置。新增 `tests/integration/test_orphan_recovery.py`（事务回滚原子性、无 run 孤儿失败、终态 run 对账、检查点孤儿回队、周期 sweep）。
 - 2026-12-23：完成 `O-01` + `O-02`：新增 `migrations/0106_run_lease_token.sql`（+PG twin）为 `runs` 增加 `lease_token`；`platform/queue/lease.py` 增加唯一 `executor_id`、per-claim token、严格 `claim/heartbeat/release/assert_owned`（过期/他主租约不可续、不可写）与后台租约心跳监视线程（独立短连接，覆盖同步阻塞调用）；`worker_loop.process_one` 使用进程唯一 executor 身份并识别 `LeaseLost` 不误伤 turn；`engine`/`approval`/`stream_runner`/`turn_checkpoint`/`turn_finalize`/`delegation` 全链路透传 `lease_token` 并在 checkpoint/工具/流/结束写入前校验；审批恢复重新 claim+心跳+fencing；子智能体暂停释放带 token 并停止心跳；`recovery`/`fail_turn`/`_finish` 清理 `lease_token`。新增 `tests/integration/test_run_lease.py`（executor 身份、活租约不可抢占、token fencing、后台心跳跨阻塞工作、engine 阻塞轮超过 lease TTL 仍完成）。迁移/契约/相关集成与 e2e 测试见门禁记录。

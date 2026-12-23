@@ -50,6 +50,10 @@ class EngineConfig:
     # and how many model rounds each child gets (read-only tools only).
     max_delegations: int = 3
     subagent_max_rounds: int = 2
+    # O-05: child token budget (input+output across rounds) and wall-clock
+    # deadline for one child run (including paused/resumed work each run).
+    subagent_max_tokens: int = 8000
+    subagent_timeout_seconds: float = 120.0
     # Test/dev hook: force the gateway used for child agents. Production
     # resolves the child's own model through the registry.
     subagent_model: gateway_types.ModelGateway | None = None

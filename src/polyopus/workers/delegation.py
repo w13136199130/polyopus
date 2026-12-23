@@ -6,6 +6,7 @@ delegation execution wrapper used by the main turn engine.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import secrets
 import sqlite3
@@ -83,51 +84,105 @@ from polyopus.workers.engine_context import (
 )
 
 
+def _record_child_usage(
+    conn: sqlite3.Connection, store: EventStore, state: _ChildState,
+) -> None:
+    _record_usage(
+        conn, store,
+        tenant_id=state.tenant_id, thread_id=state.thread_id,
+        turn_id=state.parent_turn_id, model=state.child_model,
+        input_tokens=state.input_tokens, output_tokens=state.output_tokens,
+        cached_tokens=state.cached_tokens,
+        cached_write_tokens=state.cached_write_tokens,
+        first_token_ms=state.first_token_ms,
+        agent_id=_agent_of(conn, state.thread_id),
+        subagent_id=state.agent_id,
+        delegation_id=state.delegation_id,
+    )
+
+
+def _settle_child_failure(
+    conn: sqlite3.Connection,
+    store: EventStore,
+    state: _ChildState,
+    *,
+    status: str = "failed",
+    code: str = "SUBAGENT_FAILED",
+    message: str = "",
+) -> None:
+    """Persist a terminal child status and settle accumulated usage."""
+    state.status = status
+    _persist_child(conn, state)
+    _record_child_usage(conn, store, state)
+
+
 async def _collect_child_round(
     gateway: gateway_types.ModelGateway,
     request: gateway_types.ModelRequest,
+    state: _ChildState,
     *,
     conn: sqlite3.Connection | None = None,
     parent_turn_id: str | None = None,
-) -> tuple[str, str, list[gateway_types.ToolCallDelta], int, int, int, int | None]:
+    max_tokens: int | None = None,
+    deadline: float | None = None,
+) -> tuple[str, str, list[gateway_types.ToolCallDelta], int | None]:
     """Consume one child model round without touching the parent message stream.
 
     The child's text is returned to the parent as a tool result, so it must not
-    emit `message.delta` events on the parent turn.
+    emit `message.delta` events on the parent turn. Usage deltas are accumulated
+    onto ``state`` as they arrive so a timeout/cancel still settles tokens.
     """
     text: list[str] = []
     reasoning: list[str] = []
     calls: list[gateway_types.ToolCallDelta] = []
-    input_tokens = output_tokens = cached_tokens = 0
     first_token_ms: int | None = None
     started = time.monotonic()
     seen = 0
-    async for delta in _traced_stream(
-        gateway, request, turn_id=parent_turn_id or "", model=request.model,
-    ):
-        seen += 1
-        if (
-            conn is not None and parent_turn_id
-            and seen % 8 == 0
-            and _cancel_requested(conn, parent_turn_id)
+
+    async def consume() -> None:
+        nonlocal first_token_ms, seen
+        async for delta in _traced_stream(
+            gateway, request, turn_id=parent_turn_id or "", model=request.model,
         ):
-            raise _Cancelled
-        if isinstance(delta, gateway_types.TextDelta):
-            if first_token_ms is None:
-                first_token_ms = int((time.monotonic() - started) * 1000)
-            text.append(delta.text)
-        elif isinstance(delta, gateway_types.ReasoningDelta):
-            reasoning.append(delta.text)
-        elif isinstance(delta, gateway_types.ToolCallDelta):
-            calls.append(delta)
-        elif isinstance(delta, gateway_types.UsageDelta):
-            input_tokens += delta.input_tokens
-            output_tokens += delta.output_tokens
-            cached_tokens += delta.cached_tokens
-    return (
-        "".join(text), "".join(reasoning), calls,
-        input_tokens, output_tokens, cached_tokens, first_token_ms,
-    )
+            seen += 1
+            if (
+                conn is not None and parent_turn_id
+                and seen % 2 == 0
+                and _cancel_requested(conn, parent_turn_id)
+            ):
+                raise _Cancelled
+            if isinstance(delta, gateway_types.TextDelta):
+                if first_token_ms is None:
+                    first_token_ms = int((time.monotonic() - started) * 1000)
+                text.append(delta.text)
+            elif isinstance(delta, gateway_types.ReasoningDelta):
+                reasoning.append(delta.text)
+            elif isinstance(delta, gateway_types.ToolCallDelta):
+                calls.append(delta)
+            elif isinstance(delta, gateway_types.UsageDelta):
+                state.input_tokens += delta.input_tokens
+                state.output_tokens += delta.output_tokens
+                state.cached_tokens += delta.cached_tokens
+                if (
+                    max_tokens is not None
+                    and state.input_tokens + state.output_tokens > max_tokens
+                ):
+                    raise ToolError(
+                        "SUBAGENT_BUDGET_EXCEEDED",
+                        f"子智能体 token 预算已用尽（上限 {max_tokens}）",
+                    )
+
+    if deadline is not None:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise ToolError("SUBAGENT_TIMEOUT", "子智能体执行超时")
+        try:
+            await asyncio.wait_for(consume(), timeout=remaining)
+        except TimeoutError as exc:
+            raise ToolError("SUBAGENT_TIMEOUT", "子智能体执行超时") from exc
+    else:
+        await consume()
+    return "".join(text), "".join(reasoning), calls, first_token_ms
 
 
 
@@ -238,9 +293,19 @@ async def _drive_child(
     cfg: EngineConfig,
     decision: str | None = None,
 ) -> dict[str, object] | None:
-    """Run or resume the child loop; None means it paused for an approval."""
+    """Run or resume the child loop; None means it paused for an approval.
+
+    Budgets are hard limits: model rounds, total tokens and wall-clock
+    deadline. Exhausting a budget or returning no text fails the child with a
+    structured error instead of fabricating a placeholder answer, and always
+    settles usage into the parent turn's ledger.
+    """
+    max_rounds = max(0, int(cfg.subagent_max_rounds))
+    max_tokens = max(1, int(cfg.subagent_max_tokens))
+    timeout = max(0.05, float(cfg.subagent_timeout_seconds))
+    deadline = time.monotonic() + timeout
     final_text = ""
-    while state.rounds <= cfg.subagent_max_rounds:
+    while True:
         if state.pending:
             paused = await _process_child_pending(
                 conn, store, state,
@@ -250,28 +315,65 @@ async def _drive_child(
             decision = None
             if paused:
                 return None
+            _persist_child(conn, state)
             continue
+        if state.rounds >= max_rounds:
+            break
+        if _cancel_requested(conn, state.parent_turn_id):
+            _settle_child_failure(
+                conn, store, state, status="cancelled",
+                code="cancelled", message="父任务已取消",
+            )
+            raise _Cancelled
+        used_tokens = state.input_tokens + state.output_tokens
+        if used_tokens >= max_tokens:
+            message = f"子智能体 token 预算已用尽（上限 {max_tokens}）"
+            _settle_child_failure(
+                conn, store, state, code="SUBAGENT_BUDGET_EXCEEDED",
+                message=message,
+            )
+            raise ToolError("SUBAGENT_BUDGET_EXCEEDED", message)
+        if time.monotonic() >= deadline:
+            message = f"子智能体执行超时（{timeout:.1f}s）"
+            _settle_child_failure(
+                conn, store, state, code="SUBAGENT_TIMEOUT", message=message,
+            )
+            raise ToolError("SUBAGENT_TIMEOUT", message)
         state.rounds += 1
         request = gateway_types.ModelRequest(
             model=state.child_model,
             messages=tuple(state.messages),
-            max_output_tokens=2048,
+            max_output_tokens=max(1, min(2048, max_tokens - used_tokens)),
             tools=tools,
             tenant_id=state.tenant_id,
         )
-        text, reasoning, calls, in_tok, out_tok, cache_tok, first = (
-            await _collect_child_round(
-                gateway, request,
+        try:
+            text, reasoning, calls, first = await _collect_child_round(
+                gateway, request, state,
                 conn=conn, parent_turn_id=state.parent_turn_id,
+                max_tokens=max_tokens, deadline=deadline,
             )
-        )
-        state.input_tokens += in_tok
-        state.output_tokens += out_tok
-        state.cached_tokens += cache_tok
+        except _Cancelled:
+            _settle_child_failure(
+                conn, store, state, status="cancelled",
+                code="cancelled", message="父任务已取消",
+            )
+            raise
+        except ToolError as exc:
+            _settle_child_failure(
+                conn, store, state, code=exc.code, message=str(exc),
+            )
+            raise
+        except Exception as exc:  # noqa: BLE001 - child failures stay contained
+            _settle_child_failure(
+                conn, store, state, code="SUBAGENT_FAILED", message=str(exc),
+            )
+            raise ToolError("SUBAGENT_FAILED", str(exc)) from exc
         if state.first_token_ms is None and first is not None:
             state.first_token_ms = first
         if not calls:
             final_text = text
+            _persist_child(conn, state)
             break
         state.messages.append(gateway_types.ChatMessage(
             role="assistant",
@@ -302,6 +404,7 @@ async def _drive_child(
             ],
             "index": 0,
         }
+        _persist_child(conn, state)
         paused = await _process_child_pending(
             conn, store, state,
             session=session, parent_agent_id=parent_agent_id,
@@ -309,28 +412,27 @@ async def _drive_child(
         )
         if paused:
             return None
+        _persist_child(conn, state)
     if not final_text.strip():
-        final_text = "（子智能体没有返回文本）"
+        exhausted = state.rounds >= max_rounds
+        code = "SUBAGENT_MAX_ROUNDS" if exhausted else "SUBAGENT_EMPTY_RESULT"
+        message = (
+            f"子智能体达到最大轮次上限（{max_rounds}），未返回最终结果"
+            if exhausted else "子智能体没有返回文本"
+        )
+        _settle_child_failure(
+            conn, store, state, code=code, message=message,
+        )
+        raise ToolError(code, message)
     state.status = "completed"
     _persist_child(conn, state)
+    _record_child_usage(conn, store, state)
     usage = {
         "input_tokens": state.input_tokens,
         "output_tokens": state.output_tokens,
         "cached_tokens": state.cached_tokens,
         "model": state.child_model,
     }
-    _record_usage(
-        conn, store,
-        tenant_id=state.tenant_id, thread_id=state.thread_id,
-        turn_id=state.parent_turn_id, model=state.child_model,
-        input_tokens=state.input_tokens, output_tokens=state.output_tokens,
-        cached_tokens=state.cached_tokens,
-        cached_write_tokens=state.cached_write_tokens,
-        first_token_ms=state.first_token_ms,
-        agent_id=_agent_of(conn, state.thread_id),
-        subagent_id=state.agent_id,
-        delegation_id=state.delegation_id,
-    )
     result: dict[str, object] = {
         "agentId": state.agent_id,
         "agentName": state.agent_name,
@@ -338,6 +440,7 @@ async def _drive_child(
         "rounds": state.rounds,
         "tools": state.tools_used,
         "usage": usage,
+        "truncated": False,
     }
     store.append(
         state.thread_id,
@@ -458,10 +561,43 @@ async def _delegate_to_subagent(
         "未解决项。不要寒暄。"
     )
     context = parent_user.strip()
-    user_content = (
-        f"主任务：{context[:2000]}\n\n子任务：{task}"
-        if context else f"子任务：{task}"
-    )
+    context_parts: list[str] = []
+    try:
+        from polyopus.domains.conversations import context_state
+
+        snapshot_ctx = context_state.latest_snapshot(
+            conn, tenant_id=tenant_id, thread_id=thread_id,
+            data_dir=Path(load_settings().data_dir),
+        )
+        summary_text = (
+            str(snapshot_ctx.get("summary") or "").strip()
+            if isinstance(snapshot_ctx, dict) else ""
+        )
+        if summary_text:
+            context_parts.append(f"父任务摘要：{summary_text[:1200]}")
+    except Exception:  # noqa: BLE001 - optional context enrichment
+        pass
+    if context:
+        context_parts.append(f"主任务：{context[:2000]}")
+    try:
+        artifact_rows = conn.execute(
+            "SELECT artifact_id, kind, mime FROM artifacts"
+            " WHERE tenant_id = ? AND thread_id = ?"
+            " ORDER BY id DESC LIMIT 5",
+            (tenant_id, thread_id),
+        ).fetchall()
+        if artifact_rows:
+            lines = "\n".join(
+                f"- {row['artifact_id']} ({row['kind']}, {row['mime'] or 'unknown'})"
+                for row in artifact_rows
+            )
+            context_parts.append(
+                "可用产物（可用 artifact.read 按 artifactId 读取）：\n" + lines
+            )
+    except Exception:  # noqa: BLE001 - legacy DBs / best effort
+        pass
+    context_parts.append(f"子任务：{task}")
+    user_content = "\n\n".join(context_parts)
     child_capabilities_hash = capabilities_hash(manifest_for_snapshot(
         conn, tenant_id=tenant_id, snapshot=snapshot, settings=session,
         workspace_root=workspace,
@@ -542,6 +678,23 @@ def _resume_child_delegation(
     else:
         gateway = resolved.gateway
     workspace = cfg.workspace or _workspace_default()
+    from polyopus.config import load_settings
+
+    snapshot = load_snapshot(
+        conn, tenant_id=state.tenant_id, thread_id=state.thread_id,
+        enabled=load_settings().capability_snapshot_read,
+    )
+    current_hash = capabilities_hash(manifest_for_snapshot(
+        conn, tenant_id=state.tenant_id, snapshot=snapshot, settings=session,
+        workspace_root=workspace,
+    ))
+    if state.capabilities_hash and current_hash != state.capabilities_hash:
+        message = "子智能体能力配置已变更，请重新委派"
+        _settle_child_failure(
+            conn, store, state, code="SUBAGENT_CAPABILITIES_CHANGED",
+            message=message,
+        )
+        raise ToolError("SUBAGENT_CAPABILITIES_CHANGED", message)
     parent_agent_id = _agent_of(conn, state.thread_id)
     allowed_tools = _child_allowed_tools(
         conn, tenant_id=state.tenant_id, thread_id=state.thread_id,
@@ -681,9 +834,10 @@ async def _execute_delegation(
         INSERT OR REPLACE INTO steps
           (tenant_id, step_id, run_id, idx, kind, status, input_json,
            output_json, started_at, finished_at)
-        VALUES (?, ?, ?, ?, 'tool', 'completed', ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, 'tool', ?, ?, ?, ?, ?)
         """,
         (tenant_id, f"st_{run_id}_sub{call_id[-6:]}", run_id, tool_round,
+         "completed" if ok else "failed",
          arguments_json[:500], output_json[:4000], started, _now()),
     )
     conn.commit()
