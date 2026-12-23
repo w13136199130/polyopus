@@ -26,6 +26,8 @@ from urllib.request import Request, urlopen
 from polyopus.domains.models import families
 from polyopus.platform.errors import AppError
 from polyopus.platform.security import secretbox
+from polyopus.platform.telemetry import log as tlog
+from polyopus.platform.telemetry import tracing
 
 from .core import (
     _FASTEMBED_LOCK,
@@ -52,6 +54,8 @@ from .core import (
     embedding_strategy,
     resolve_service,
 )
+
+logger = tlog.get_logger("polyopus.models.runtime")
 
 
 def _remote_embeddings_response(
@@ -194,10 +198,25 @@ def web_search(
             "provider": "builtin",
             "configured": False,
             "degraded": True,
+            "degradedReason": "search_service_not_configured",
             "query": clean_query,
             "results": [],
             "message": "未配置第三方搜索服务，已回退内置搜索（当前无联网结果）",
         }
+    supported, unsupported_reason = families.preset_support(
+        "search", service.provider_key,
+    )
+    if not supported:
+        raise AppError(
+            "CLOUD_PROVIDER_UNSUPPORTED",
+            details={
+                "family": "search",
+                "kind": service.kind,
+                "providerKey": service.provider_key,
+                "supported": False,
+                "reason": unsupported_reason,
+            },
+        )
     if service.kind == "tavily":
         if not service.api_key:
             raise _fail(service, "api_key 未配置")
@@ -255,6 +274,7 @@ def web_search(
         "kind": service.kind,
         "configured": True,
         "degraded": False,
+        "degradedReason": None,
         "query": clean_query,
         "results": results,
     }
@@ -302,10 +322,16 @@ def transcribe_audio(
     )
     if service is None:
         raise AppError("MODEL_NOT_CONFIGURED", details={"family": "voice_stt"})
-    if service.kind == "browser":
+    supported, unsupported_reason = families.preset_support(
+        "voice_stt", service.provider_key,
+    )
+    if not supported:
         raise AppError(
-            "VALIDATION_FAILED",
-            details={"reason": "browser_stt_is_client_side"},
+            "CLOUD_PROVIDER_UNSUPPORTED",
+            details={
+                "kind": service.kind, "family": "voice_stt",
+                "supported": False, "reason": unsupported_reason,
+            },
         )
     if service.kind != "openai_compat":
         raise AppError(
@@ -356,10 +382,16 @@ def synthesize_speech(
     )
     if service is None:
         raise AppError("MODEL_NOT_CONFIGURED", details={"family": "voice_tts"})
-    if service.kind == "browser":
+    supported, unsupported_reason = families.preset_support(
+        "voice_tts", service.provider_key,
+    )
+    if not supported:
         raise AppError(
-            "VALIDATION_FAILED",
-            details={"reason": "browser_tts_is_client_side"},
+            "CLOUD_PROVIDER_UNSUPPORTED",
+            details={
+                "kind": service.kind, "family": "voice_tts",
+                "supported": False, "reason": unsupported_reason,
+            },
         )
     if service.kind != "openai_compat":
         raise AppError(
@@ -425,6 +457,18 @@ def generate_media(
         raise AppError(
             "MODEL_NOT_CONFIGURED",
             details={"family": "generation", "capability": capability},
+        )
+    supported, unsupported_reason = families.preset_support(
+        "generation", service.provider_key,
+    )
+    if not supported:
+        raise AppError(
+            "CLOUD_PROVIDER_UNSUPPORTED",
+            details={
+                "family": "generation", "capability": capability,
+                "kind": service.kind, "providerKey": service.provider_key,
+                "supported": False, "reason": unsupported_reason,
+            },
         )
     return _generate_with_service(
         service, capability, clean_prompt, size=size, count=count,
@@ -533,34 +577,84 @@ def _parse_scores(content: str, ids: list[str]) -> dict[str, float]:
     return scores
 
 
-def decision_scores(
-    conn: sqlite3.Connection,
-    tenant_id: str,
-    items: list[dict[str, Any]],
-    *,
-    query: str = "",
-    service_id: str | None = None,
-) -> dict[str, float] | None:
-    """Score candidate items 0..1; None when decision model is disabled."""
-    if not items:
+def _direct_decision_url(base_url: str) -> bool:
+    """O-19: `/decisions` is the direct decision contract (not OpenAI chat)."""
+    return base_url.rstrip("/").endswith("/decisions")
+
+
+def _parse_decision_payload(payload: Any, ids: list[str]) -> dict[str, float]:
+    """Normalize direct `/decisions` responses into id -> 0..1 scores."""
+    if isinstance(payload, list):
+        return _parse_decision_payload({"results": payload}, ids)
+    if not isinstance(payload, dict):
         return {}
-    service = resolve_service(
-        conn, tenant_id, "decision", service_id=service_id,
-    )
-    if service is None:
-        return None
-    ids = [str(item["id"]) for item in items]
-    started = time.perf_counter()
-    if service.kind == "local" or not service.base_url or not service.model:
-        scores = _local_scores(query, items)
-        _record_service_usage(
-            conn, tenant_id, service, source="decision",
-            input_tokens=_estimate_tokens(
-                [query, json.dumps(items, ensure_ascii=False)],
-            ),
-            latency_ms=int((time.perf_counter() - started) * 1000),
+    raw: Any = payload.get("scores")
+    if not isinstance(raw, dict):
+        for key in ("results", "decisions", "items"):
+            entries = payload.get(key)
+            if not isinstance(entries, list):
+                continue
+            parsed: dict[str, float] = {}
+            for entry in entries:
+                if not isinstance(entry, dict):
+                    continue
+                entry_id = str(
+                    entry.get("id")
+                    or entry.get("itemId")
+                    or entry.get("item_id")
+                    or entry.get("candidateId")
+                    or ""
+                )
+                if not entry_id:
+                    continue
+                for field in (
+                    "score", "probability", "probability_score", "relevance",
+                ):
+                    value = entry.get(field)
+                    if isinstance(value, (int, float)):
+                        parsed[entry_id] = max(0.0, min(1.0, float(value)))
+                        break
+            if parsed:
+                return {key: value for key, value in parsed.items() if key in ids}
+        if any(str(key) in ids for key in payload):
+            raw = payload
+    if not isinstance(raw, dict):
+        return {}
+    scores: dict[str, float] = {}
+    for key in ids:
+        value = raw.get(key)
+        if isinstance(value, (int, float)):
+            scores[key] = max(0.0, min(1.0, float(value)))
+    return scores
+
+
+def _decision_remote_scores(
+    service: ResolvedService,
+    query: str,
+    items: list[dict[str, Any]],
+    ids: list[str],
+) -> tuple[dict[str, float], dict[str, int]]:
+    """One decision client for both direct `/decisions` and OpenAI compat."""
+    if _direct_decision_url(service.base_url):
+        raw, _ = _http(
+            service.base_url,
+            method="POST",
+            headers=_auth_headers(service),
+            payload={
+                "model": service.model,
+                "query": query,
+                "items": items,
+            },
+            service=service,
         )
-        return scores
+        payload = _json_payload(raw, service)
+        scores = _parse_decision_payload(payload, ids)
+        usage = _usage_from_payload(payload)
+        if not usage.get("input_tokens"):
+            usage["input_tokens"] = _estimate_tokens(
+                [query, json.dumps(items, ensure_ascii=False)],
+            )
+        return scores, usage
     messages = [
         {
             "role": "system",
@@ -599,8 +693,6 @@ def decision_scores(
             if isinstance(message, dict):
                 content = str(message.get("content") or "")
     scores = _parse_scores(content, ids)
-    if not scores:
-        scores = _local_scores(query, items)
     usage = _usage_from_payload(payload)
     if not usage.get("input_tokens"):
         usage["input_tokens"] = _estimate_tokens([
@@ -609,15 +701,109 @@ def decision_scores(
         ])
     if not usage.get("output_tokens"):
         usage["output_tokens"] = _estimate_tokens([content])
-    _record_service_usage(
-        conn, tenant_id, service, source="decision",
-        input_tokens=usage.get("input_tokens", 0),
-        output_tokens=usage.get("output_tokens", 0),
-        cached_tokens=usage.get("cached_tokens", 0),
-        cached_write_tokens=usage.get("cached_write_tokens", 0),
-        latency_ms=int((time.perf_counter() - started) * 1000),
+    return scores, usage
+
+
+def decision_scores(
+    conn: sqlite3.Connection,
+    tenant_id: str,
+    items: list[dict[str, Any]],
+    *,
+    query: str = "",
+    service_id: str | None = None,
+    model: str | None = None,
+    diagnostics: dict[str, Any] | None = None,
+) -> dict[str, float] | None:
+    """Score candidate items 0..1; None when decision model is disabled.
+
+    ``diagnostics`` (when provided) receives provider/model/mode and
+    ``degraded``/``degradedReason`` so callers can surface silent fallbacks.
+    """
+    diag = diagnostics if diagnostics is not None else {}
+    if not items:
+        diag.update(enabled=True, degraded=False, degradedReason=None)
+        return {}
+    service = resolve_service(
+        conn, tenant_id, "decision", service_id=service_id, model=model,
     )
-    return scores
+    if service is None:
+        diag.update(enabled=False, degraded=False, degradedReason=None)
+        return None
+    ids = [str(item["id"]) for item in items]
+    started = time.perf_counter()
+    local_mode = service.kind == "local" or not service.base_url or not service.model
+    mode = "local" if local_mode else (
+        "decisions" if _direct_decision_url(service.base_url) else "openai_compat"
+    )
+    diag.update({
+        "enabled": True,
+        "serviceId": service.service_id,
+        "provider": service.name,
+        "model": service.model,
+        "mode": mode,
+        "degraded": False,
+        "degradedReason": None,
+        "localFallback": local_mode,
+    })
+    if local_mode:
+        scores = _local_scores(query, items)
+        _record_service_usage(
+            conn, tenant_id, service, source="decision",
+            input_tokens=_estimate_tokens(
+                [query, json.dumps(items, ensure_ascii=False)],
+            ),
+            latency_ms=int((time.perf_counter() - started) * 1000),
+        )
+        return scores
+    with tracing.span(
+        "model.decision", service_id=service.service_id,
+        provider=service.name, mode=mode,
+    ) as current:
+        try:
+            scores, usage = _decision_remote_scores(
+                service, query, items, ids,
+            )
+            if not scores:
+                raise AppError(
+                    "MODEL_NOT_AVAILABLE",
+                    details={
+                        "reason": "empty_or_invalid_response",
+                        "family": "decision",
+                        "serviceId": service.service_id,
+                    },
+                )
+        except Exception as exc:  # noqa: BLE001 - degrade explicitly, never silent
+            if isinstance(exc, AppError):
+                details = exc.details if isinstance(exc.details, dict) else {}
+                reason = str(
+                    details.get("reason") or exc.message or exc.normalized_code()
+                )
+                degraded_reason = f"{exc.normalized_code()}: {reason}"
+            else:
+                degraded_reason = f"{type(exc).__name__}: {exc}"
+            degraded_reason = degraded_reason[:300]
+            scores = _local_scores(query, items)
+            diag["degraded"] = True
+            diag["degradedReason"] = degraded_reason
+            diag["localFallback"] = True
+            current.set_attribute("model.decision.degraded", True)
+            current.set_attribute("model.decision.degraded_reason", degraded_reason)
+            tlog.log(
+                logger, 30, "model.decision_degraded",
+                service_id=service.service_id, provider=service.name,
+                mode=mode, reason=degraded_reason,
+            )
+            return scores
+        current.set_attribute("model.decision.degraded", False)
+        _record_service_usage(
+            conn, tenant_id, service, source="decision",
+            input_tokens=usage.get("input_tokens", 0),
+            output_tokens=usage.get("output_tokens", 0),
+            cached_tokens=usage.get("cached_tokens", 0),
+            cached_write_tokens=usage.get("cached_write_tokens", 0),
+            latency_ms=int((time.perf_counter() - started) * 1000),
+        )
+        return scores
 
 
 def decision_filter_settings(
@@ -695,6 +881,17 @@ def test_service(
 ) -> dict[str, Any]:
     """Probe one configured model-family service (embedding/generation)."""
     family = families.service_family(conn, tenant_id, service_id)
+    _preset_family, preset_supported, preset_reason = families.service_support(
+        service_id,
+    )
+    if not preset_supported:
+        return {
+            "ok": False,
+            "family": family,
+            "serviceId": service_id,
+            "supported": False,
+            "detail": f"暂不支持：{preset_reason}",
+        }
     if family == "generation":
         cap = capability if capability in ("image", "video") else "image"
         try:
@@ -754,34 +951,12 @@ def test_service(
                     "family": family,
                     "detail": "服务地址未配置",
                 }
-            if service.base_url.rstrip("/").endswith("/decisions"):
-                raw, _ = _http(
-                    service.base_url,
-                    method="POST",
-                    headers=_auth_headers(service),
-                    payload={
-                        "model": service.model,
-                        "query": "ping",
-                        "items": [{
-                            "id": "ping", "name": "ping",
-                            "description": "connectivity probe",
-                        }],
-                    },
-                    service=service,
-                )
-                _json_payload(raw, service)
-                return {
-                    "ok": True,
-                    "family": family,
-                    "provider": service.name,
-                    "serviceId": service.service_id,
-                    "model": service.model,
-                    "detail": "服务可访问",
-                }
+            diag: dict[str, Any] = {}
             scores = decision_scores(
                 conn, tenant_id,
                 [{"id": "ping", "name": "ping", "description": "connectivity probe"}],
-                query="ping", service_id=service_id,
+                query="ping", service_id=service_id, model=model,
+                diagnostics=diag,
             )
             if scores is None:
                 return {
@@ -789,12 +964,24 @@ def test_service(
                     "family": family,
                     "detail": "服务未启用或尚未配置",
                 }
+            if diag.get("degraded"):
+                return {
+                    "ok": False,
+                    "family": family,
+                    "provider": service.name,
+                    "serviceId": service.service_id,
+                    "model": service.model,
+                    "degraded": True,
+                    "degradedReason": diag.get("degradedReason"),
+                    "detail": f"降级：{diag.get('degradedReason')}",
+                }
             return {
                 "ok": True,
                 "family": family,
                 "provider": service.name,
                 "serviceId": service.service_id,
                 "model": service.model,
+                "mode": diag.get("mode"),
                 "detail": "服务可访问",
             }
         except AppError as exc:
@@ -818,6 +1005,7 @@ def test_service(
                 return {
                     "ok": False,
                     "family": family,
+                    "supported": False,
                     "detail": "当前语音服务类型暂不支持在线探测",
                 }
             from polyopus.domains.models.service import fetch_models_from_url

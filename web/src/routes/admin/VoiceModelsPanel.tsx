@@ -36,14 +36,16 @@ function VoiceServiceCard({
   const update = useUpdateModelService();
   const initial = service.name.trim().slice(0, 1).toUpperCase() || "V";
   const kindCode = service.providerKey.replace(/_/g, " ").toUpperCase();
-  const freeLabel = !service.requiresKey
-    || service.providerKey === "tencent_cloud"
-    ? "免费"
-    : service.providerKey === "xiaomi_mimo" && family === "voice_tts"
-      ? "限时免费"
-      : null;
+  const unsupported = service.supported === false;
+  const freeLabel = unsupported
+    ? null
+    : !service.requiresKey || service.providerKey === "tencent_cloud"
+      ? "免费"
+      : service.providerKey === "xiaomi_mimo" && family === "voice_tts"
+        ? "限时免费"
+        : null;
   const free = Boolean(freeLabel);
-  const canUse = service.enabled && service.configured;
+  const canUse = service.enabled && service.configured && !unsupported;
 
   function toggleEnabled(next: boolean) {
     update.mutate(
@@ -75,7 +77,10 @@ function VoiceServiceCard({
           <span>{kindCode}</span>
         </div>
         <div className={styles.voiceBadges}>
-          {!service.enabled && service.configured ? (
+          {unsupported ? (
+            <span className={`${styles.badge} ${styles.badgeNeutral}`}>暂不支持</span>
+          ) : null}
+          {!unsupported && !service.enabled && service.configured ? (
             <span className={`${styles.badge} ${styles.badgeNeutral}`}>未启用</span>
           ) : null}
           {current && service.enabled ? (
@@ -93,10 +98,12 @@ function VoiceServiceCard({
         </div>
       </div>
       <p className={styles.voiceCardDesc}>
-        {service.description || `${service.name} 语音服务。`}
+        {unsupported
+          ? service.unsupportedReason || service.description || `${service.name} 暂不支持。`
+          : service.description || `${service.name} 语音服务。`}
       </p>
       <div className={styles.voiceCardFoot}>
-        {service.configured ? (
+        {service.configured && !unsupported ? (
           <span
             className={styles.serviceToggle}
             onClick={(event) => event.stopPropagation()}
@@ -110,7 +117,7 @@ function VoiceServiceCard({
           </span>
         ) : null}
         <span className={styles.spacer} />
-        {current && service.enabled ? (
+        {current && service.enabled && !unsupported ? (
           <Button size="sm" variant="secondary" disabled>使用中</Button>
         ) : null}
         {!current && canUse ? (
@@ -123,7 +130,7 @@ function VoiceServiceCard({
             设为当前
           </Button>
         ) : null}
-        {!service.builtin ? (
+        {!service.builtin && !unsupported ? (
           <Button
             size="sm"
             variant={canUse ? "outline" : "primary"}
@@ -155,10 +162,14 @@ export function VoiceModelsPanel({
   const sttSettings = sttQuery.data?.settings;
   const ttsSettings = ttsQuery.data?.settings;
   const sttCurrent = sttSettings?.defaultServiceId
-    ?? sttItems.find((item) => item.providerKey === "browser" && item.enabled)?.serviceId
+    ?? sttItems.find(
+      (item) => item.supported !== false && item.providerKey === "browser" && item.enabled,
+    )?.serviceId
     ?? null;
   const ttsCurrent = ttsSettings?.defaultServiceId
-    ?? ttsItems.find((item) => item.providerKey === "browser" && item.enabled)?.serviceId
+    ?? ttsItems.find(
+      (item) => item.supported !== false && item.providerKey === "browser" && item.enabled,
+    )?.serviceId
     ?? null;
 
   const loading = familyLoadingError(sttQuery, "语音服务")

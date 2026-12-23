@@ -549,10 +549,12 @@ export interface ModelServiceRow {
   baseUrl: string;
   configured: boolean;
   hasKey: boolean;
-  status: "available" | "configured" | "unconfigured" | string;
+  status: "available" | "configured" | "unconfigured" | "unsupported" | string;
   enabled: boolean;
   builtin: boolean;
   requiresKey: boolean;
+  supported?: boolean;
+  unsupportedReason?: string;
   isCustom: boolean;
   capabilities: string[];
   models: string[];

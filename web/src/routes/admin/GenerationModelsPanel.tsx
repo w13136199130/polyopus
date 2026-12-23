@@ -42,7 +42,7 @@ export function GenerationModelsPanel({
 
   const imageRouteOptions = useMemo(
     () => items
-      .filter((item) => item.configured && item.enabled)
+      .filter((item) => item.supported !== false && item.configured && item.enabled)
       .flatMap((item) => {
         if (item.config.imageEnabled === false) return [];
         const configured = configString(item.config, "imageModel");
@@ -56,7 +56,7 @@ export function GenerationModelsPanel({
   );
   const videoRouteOptions = useMemo(
     () => items
-      .filter((item) => item.configured && item.enabled)
+      .filter((item) => item.supported !== false && item.configured && item.enabled)
       .flatMap((item) => {
         if (item.config.videoEnabled === false) return [];
         const configured = configString(item.config, "videoModel");

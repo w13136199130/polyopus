@@ -204,6 +204,46 @@ CATALOG: dict[str, tuple[dict[str, Any], ...]] = {
     ),
 }
 
+# O-19: presets kept visible for honesty but with no runtime adapter/model
+# implemented yet. They are marked supported=false, cannot become defaults or
+# be configured, and are hidden from default route/selection guidance.
+UNSUPPORTED_PRESETS: dict[str, dict[str, str]] = {
+    "generation": {
+        "alibaba_model_studio": "暂未实现阿里云百炼图片/视频生成协议适配",
+        "minimax": "暂未实现 MiniMax 图片/视频生成协议适配",
+    },
+    "voice_stt": {
+        "browser": "浏览器 Web Speech 语音采集尚未接入前端",
+        "tencent_cloud": "暂未实现腾讯云 STT 协议适配",
+    },
+    "voice_tts": {
+        "browser": "浏览器 Web Speech 语音朗读尚未接入前端",
+        "edge": "暂未实现 Edge TTS 适配",
+        "tencent_cloud": "暂未实现腾讯云 TTS 协议适配",
+    },
+    "search": {
+        "deepseek": "暂未实现 DeepSeek 搜索协议适配",
+        "moonshot": "暂未实现 Kimi/Moonshot 搜索协议适配",
+        "yuanbao": "暂未实现腾讯元宝搜索协议适配",
+    },
+}
+
+
+def preset_support(family: str, provider_key: str) -> tuple[bool, str]:
+    reason = UNSUPPORTED_PRESETS.get(family, {}).get(provider_key)
+    return (False, reason) if reason else (True, "")
+
+
+def service_support(service_id: str) -> tuple[str, bool, str]:
+    """Return (family, supported, reason) for a known preset or custom id."""
+    prefetched = _preset_index().get(service_id)
+    if prefetched is None:
+        return "", True, ""
+    family, meta = prefetched
+    supported, reason = preset_support(family, str(meta["key"]))
+    return family, supported, reason
+
+
 DEFAULT_SETTINGS_CONFIG: dict[str, dict[str, Any]] = {
     "embedding": {},
     "generation": {
@@ -339,6 +379,7 @@ def _service_view(
     config = _config_json(row)
     builtin = bool(meta.get("builtin"))
     requires_key = bool(meta.get("requiresKey"))
+    supported, unsupported_reason = preset_support(family, provider_key)
     has_key = bool(row is not None and str(row["api_key_enc"] or ""))
     configured = builtin or (
         row is not None and (has_key or not requires_key)
@@ -347,7 +388,11 @@ def _service_view(
         builtin and family in ("voice_stt", "voice_tts")
         and provider_key == "browser"
     )
-    if builtin and not enabled:
+    if not supported:
+        enabled = False
+    if not supported:
+        status = "unsupported"
+    elif builtin and not enabled:
         status = "disabled"
     elif builtin:
         status = "available"
@@ -405,6 +450,8 @@ def _service_view(
         "enabled": enabled,
         "builtin": builtin,
         "requiresKey": requires_key,
+        "supported": supported,
+        "unsupportedReason": unsupported_reason,
         "isCustom": bool(meta.get("isCustom")),
         "capabilities": list(meta.get("capabilities") or []),
         "models": models,
@@ -609,6 +656,17 @@ def update_service(
     family, provider_key, meta, row = _resolve_service(
         conn, tenant_id, service_id,
     )
+    supported, unsupported_reason = preset_support(family, provider_key)
+    if not supported:
+        raise AppError(
+            "VALIDATION_FAILED",
+            details={
+                "field": "serviceId",
+                "reason": "service_unsupported",
+                "supported": False,
+                "detail": unsupported_reason,
+            },
+        )
     existing_config = _config_json(row)
     merged_config = dict(existing_config)
     if config is not None:
@@ -705,6 +763,23 @@ def save_settings(
     next_config = dict(current["config"])
     if config is not None:
         next_config.update(config)
+    if next_default:
+        prefetched_default = _preset_index().get(next_default)
+        if prefetched_default is not None:
+            default_family, default_meta = prefetched_default
+            supported, unsupported_reason = preset_support(
+                default_family, str(default_meta["key"]),
+            )
+            if not supported:
+                raise AppError(
+                    "VALIDATION_FAILED",
+                    details={
+                        "field": "defaultServiceId",
+                        "reason": "service_unsupported",
+                        "supported": False,
+                        "detail": unsupported_reason,
+                    },
+                )
     if fam == "decision" and next_enabled:
         if not next_default:
             raise AppError(

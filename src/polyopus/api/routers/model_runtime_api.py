@@ -141,6 +141,7 @@ def decision_score(
     user: User = Depends(require_permission("chat:read")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
+    diagnostics: dict[str, object] = {}
     scores = runtime.decision_scores(
         conn, user.tenant_id,
         [
@@ -148,5 +149,15 @@ def decision_score(
             for item in body.items
         ],
         query=body.query, service_id=body.service_id,
+        diagnostics=diagnostics,
     )
-    return {"enabled": scores is not None, "scores": scores or {}}
+    return {
+        "enabled": scores is not None,
+        "scores": scores or {},
+        "degraded": bool(diagnostics.get("degraded", False)),
+        "degradedReason": diagnostics.get("degradedReason"),
+        "provider": diagnostics.get("provider"),
+        "serviceId": diagnostics.get("serviceId"),
+        "model": diagnostics.get("model"),
+        "mode": diagnostics.get("mode"),
+    }

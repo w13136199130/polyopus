@@ -95,10 +95,10 @@ def _route_service(
             return None, None
         return str(settings.get("defaultServiceId") or "") or None, None
     if kind in ("voice_stt", "voice_tts"):
+        # O-19: unsupported browser default removed; only an explicitly
+        # configured, supported service resolves.
         current = str(settings.get("defaultServiceId") or "")
-        if current:
-            return current, None
-        return families._preset_id(kind, "browser"), None
+        return (current or None), None
     return str(settings.get("defaultServiceId") or "") or None, None
 
 
@@ -135,6 +135,17 @@ def resolve_service(
         (row for row in payload["items"] if row["serviceId"] == selected_id),
         None,
     )
+    if item is not None and item.get("supported") is False:
+        raise AppError(
+            "CLOUD_PROVIDER_UNSUPPORTED",
+            details={
+                "family": fam,
+                "serviceId": selected_id,
+                "kind": str(item.get("kind") or ""),
+                "supported": False,
+                "reason": str(item.get("unsupportedReason") or "service_unsupported"),
+            },
+        )
     if item is None or not item.get("configured") or not item.get("enabled"):
         return None
     models = tuple(str(value) for value in item.get("models") or [])

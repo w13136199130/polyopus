@@ -556,13 +556,13 @@
 | POST | `/admin/providers/probe` | 测试抽屉当前填写的配置（未保存也可测试） |
 | POST | `/admin/providers/fetch-models` | 通过 `/models` 获取远端模型列表 |
 | POST | `/admin/providers/{id}/reveal-key` | 查看已保存供应商 API Key（仅管理员） |
-| POST | `/search/web` | 使用模型配置中的当前搜索源联网搜索；未配置时返回内置降级说明 |
-| POST | `/voice/transcribe` | 使用当前 STT 服务转写 base64 音频 |
-| POST | `/voice/speech` | 使用当前 TTS 服务合成语音（返回 base64 音频） |
-| POST | `/generation/image` | 按默认生图路由调用生成服务 |
-| POST | `/generation/video` | 按默认生视频路由调用生成服务 |
-| POST | `/decision/score` | 用决策模型对候选技能/工具/成员打分 |
-| GET | `/admin/model-services/{family}` | 模型族服务目录与设置（embedding/generation/voice_stt/voice_tts/decision/search） |
+| POST | `/search/web` | 使用模型配置中的当前搜索源联网搜索（已适配 Tavily/Brave/Google 与自定义 `/search` 路径）；未配置时返回 `degraded=true` + `degradedReason=search_service_not_configured`；未适配预置（DeepSeek/Moonshot/元宝）返回 `CLOUD_PROVIDER_UNSUPPORTED` 且 `details.supported=false` |
+| POST | `/voice/transcribe` | 使用当前 STT 服务（仅 `openai_compat` 预置/自定义）转写 base64 音频；`browser`/`tencent_cloud` 预置 `supported=false` 返回 `CLOUD_PROVIDER_UNSUPPORTED`（浏览器语音采集前端未接入） |
+| POST | `/voice/speech` | 使用当前 TTS 服务（仅 `openai_compat` 预置/自定义）合成语音（返回 base64 音频）；`browser`/`edge`/`tencent_cloud` 预置 `supported=false` 返回 `CLOUD_PROVIDER_UNSUPPORTED` |
+| POST | `/generation/image` | 按默认生图路由调用生成服务（Volcengine Ark / 自定义 OpenAI 兼容路径）；阿里云百炼/MiniMax 预置 `supported=false` 返回 `CLOUD_PROVIDER_UNSUPPORTED` |
+| POST | `/generation/video` | 按默认生视频路由调用生成服务；未适配预置同样显式返回 `CLOUD_PROVIDER_UNSUPPORTED` |
+| POST | `/decision/score` | 用决策模型对候选技能/工具/成员打分；统一客户端按 Base URL 以 `/decisions` 结尾走直接决策协议，否则走 OpenAI 兼容 `/chat/completions`；响应 `{enabled,scores,degraded,degradedReason,provider,serviceId,model,mode}`，远端失败/无效响应降级为本地词面分并写明原因（同步写 trace span `model.decision` 与日志） |
+| GET | `/admin/model-services/{family}` | 模型族服务目录与设置（embedding/generation/voice_stt/voice_tts/decision/search）；每项含 `supported`/`unsupportedReason`，未适配预置标 `supported=false` 且不可配置/设为默认 |
 | POST | `/admin/model-services/{family}` | 新增自定义模型服务 |
 | PUT | `/admin/model-services/{family}/settings` | 保存模型族开关、默认服务与配置 |
 | PATCH | `/admin/model-services/{serviceId}` | 更新服务配置（密钥只写不读） |

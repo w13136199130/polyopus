@@ -31,6 +31,7 @@ export function kindLabel(kind: string): string {
 }
 
 function serviceStatus(service: ModelServiceRow): [string, string] {
+  if (service.supported === false) return ["暂不支持", styles.badgeNeutral];
   if (!service.enabled) return ["未启用", styles.badgeNeutral];
   if (service.builtin) return ["内置", styles.badgeBlue];
   if (service.configured) return ["已配置", styles.badgeGreen];
@@ -70,6 +71,7 @@ export function ServiceCard({
 }) {
   const update = useUpdateModelService();
   const [status, tone] = serviceStatus(service);
+  const unsupported = service.supported === false;
   const initial = service.name.trim().slice(0, 1).toUpperCase() || "M";
   const activeModels = service.modelItems && service.modelItems.length > 0
     ? service.modelItems
@@ -119,6 +121,11 @@ export function ServiceCard({
       </div>
       {service.description ? (
         <p className={styles.serviceDesc}>{service.description}</p>
+      ) : null}
+      {unsupported && service.unsupportedReason ? (
+        <p className={styles.serviceDesc} data-testid="model-service-unsupported-reason">
+          {service.unsupportedReason}
+        </p>
       ) : null}
       <dl className={styles.providerInfoList}>
         {service.baseUrl ? (
@@ -181,21 +188,23 @@ export function ServiceCard({
         {current ? <span className={styles.currentTag}>当前</span> : null}
         {selected ? <span className={styles.currentTag}>已选择</span> : null}
         <span className={styles.spacer} />
-        <span
-          className={styles.serviceToggle}
-          onClick={(event) => event.stopPropagation()}
-        >
-          <span className={styles.serviceEnabledLabel}>
-            {service.enabled ? "已启用" : "未启用"}
+        {!unsupported ? (
+          <span
+            className={styles.serviceToggle}
+            onClick={(event) => event.stopPropagation()}
+          >
+            <span className={styles.serviceEnabledLabel}>
+              {service.enabled ? "已启用" : "未启用"}
+            </span>
+            <Switch
+              checked={service.enabled}
+              label={`启用 ${service.name}`}
+              testId={`model-service-toggle-${service.providerKey}`}
+              onChange={toggleService}
+            />
           </span>
-          <Switch
-            checked={service.enabled}
-            label={`启用 ${service.name}`}
-            testId={`model-service-toggle-${service.providerKey}`}
-            onChange={toggleService}
-          />
-        </span>
-        {canSetCurrent && service.enabled && service.configured && !current && onSetCurrent ? (
+        ) : null}
+        {canSetCurrent && !unsupported && service.enabled && service.configured && !current && onSetCurrent ? (
           <Button
             size="sm"
             variant="ghost"
@@ -208,7 +217,7 @@ export function ServiceCard({
             设为当前
           </Button>
         ) : null}
-        {!service.builtin ? (
+        {!service.builtin && !unsupported ? (
           <Button
             size="sm"
             variant="outline"
