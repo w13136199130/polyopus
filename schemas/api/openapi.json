@@ -25700,6 +25700,24 @@
           "url": {
             "type": "string"
           },
+          "displayUrl": {
+            "type": "string"
+          },
+          "displayMime": {
+            "type": "string"
+          },
+          "displaySize": {
+            "type": "integer"
+          },
+          "width": {
+            "type": "integer"
+          },
+          "height": {
+            "type": "integer"
+          },
+          "resized": {
+            "type": "boolean"
+          },
           "createdAt": {
             "type": "string",
             "format": "date-time"

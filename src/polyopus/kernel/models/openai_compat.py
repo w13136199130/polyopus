@@ -231,7 +231,18 @@ class OpenAICompatProvider:
 
     def _payload(self, req: ModelRequest) -> dict[str, Any]:
         def to_wire(m: gt.ChatMessage) -> dict[str, object]:
-            body: dict[str, object] = {"role": m.role, "content": m.content}
+            content: object = m.content
+            if m.images and m.role == "user" and not m.tool_calls:
+                parts: list[dict[str, object]] = []
+                if m.content:
+                    parts.append({"type": "text", "text": m.content})
+                for image in m.images:
+                    parts.append({
+                        "type": "image_url",
+                        "image_url": {"url": image.data_url},
+                    })
+                content = parts
+            body: dict[str, object] = {"role": m.role, "content": content}
             if m.tool_calls:
                 body["tool_calls"] = [
                     {

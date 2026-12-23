@@ -104,6 +104,7 @@ def estimate_messages_tokens(
 ) -> int:
     return sum(
         estimate_message_tokens(message.content, calibration=calibration)
+        + 256 * len(getattr(message, "images", ()) or ())
         for message in messages
     )
 

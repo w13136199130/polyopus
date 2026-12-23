@@ -77,6 +77,10 @@ interface BubbleAttachment {
   mime: string;
   size: number;
   url: string;
+  displayUrl: string;
+  width?: number | null;
+  height?: number | null;
+  resized?: boolean;
 }
 
 interface Bubble {
@@ -95,13 +99,20 @@ function attachmentsOf(blocks?: Message["blocks"]): BubbleAttachment[] {
   if (!blocks?.length) return [];
   return blocks
     .filter((block) => block.type === "file" && block.attachmentId)
-    .map((block) => ({
-      attachmentId: String(block.attachmentId),
-      name: String(block.name ?? block.filename ?? "附件"),
-      mime: String(block.mime ?? "application/octet-stream"),
-      size: Number(block.size ?? 0),
-      url: String(block.url ?? `/api/v1/attachments/${block.attachmentId}`),
-    }));
+    .map((block) => {
+      const url = String(block.url ?? `/api/v1/attachments/${block.attachmentId}`);
+      return {
+        attachmentId: String(block.attachmentId),
+        name: String(block.name ?? block.filename ?? "附件"),
+        mime: String(block.mime ?? "application/octet-stream"),
+        size: Number(block.size ?? 0),
+        url,
+        displayUrl: String(block.displayUrl ?? url),
+        width: typeof block.width === "number" ? block.width : null,
+        height: typeof block.height === "number" ? block.height : null,
+        resized: Boolean(block.resized),
+      };
+    });
 }
 
 function buildBubbles(
@@ -650,13 +661,33 @@ const UserRow = memo(function UserRow({
             {bubble.attachments.map((file) => (
               <a
                 key={file.attachmentId}
-                className={styles.attachmentChip}
+                className={
+                  file.mime.startsWith("image/")
+                    ? styles.attachmentImage
+                    : styles.attachmentChip
+                }
                 href={file.url}
                 target="_blank"
                 rel="noreferrer"
-                title={`${file.mime} · ${file.size} B`}
+                title={
+                  `${file.mime} · ${file.size} B` +
+                  (file.width && file.height
+                    ? ` · ${file.width}×${file.height}`
+                    : "") +
+                  (file.resized ? " · 缩略图" : "")
+                }
               >
-                ▤ {file.name}
+                {file.mime.startsWith("image/") ? (
+                  <img
+                    className={styles.attachmentThumb}
+                    src={file.displayUrl}
+                    alt={file.name}
+                    loading="lazy"
+                    data-testid="attachment-thumb"
+                  />
+                ) : (
+                  <>▤ {file.name}</>
+                )}
               </a>
             ))}
           </div>

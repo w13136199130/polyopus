@@ -22,12 +22,13 @@ import json
 import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 from polyopus.domains.agents import persona as mbti_persona
 from polyopus.domains.agents import workspace as agent_workspace
 from polyopus.domains.conversations import context_state, token_budget
 from polyopus.domains.skills import service as skill_service
-from polyopus.kernel.models.gateway import ChatMessage
+from polyopus.kernel.models.gateway import ChatMessage, VisionImage
 
 DEFAULT_HISTORY_LIMIT = 60
 MIN_KEEP_MESSAGES = 2
@@ -346,10 +347,16 @@ def message_history(
     thread_id: str,
     limit: int = DEFAULT_HISTORY_LIMIT,
     data_dir: Path | None = None,
+    vision_max_images: int = 0,
+    vision_max_image_bytes: int = 4_000_000,
 ) -> list[ChatMessage]:
     """Completed user/assistant rows, oldest first. Tool rows are not replayed
     (their outcome is already folded into the assistant text). Compacted
-    snapshots hide only the summarized prefix; retained recent messages stay."""
+    snapshots hide only the summarized prefix; retained recent messages stay.
+
+    O-20: when ``vision_max_images > 0`` (vision-capable model), user messages
+    attach up to that many <=2048px display images (newest messages first);
+    omitted images get a text note in the message content."""
     through_seq = 0
     try:
         snapshot = context_state.latest_snapshot(
@@ -372,15 +379,44 @@ def message_history(
     ).fetchall()
     from polyopus.domains.conversations import attachments as attachments_svc
 
-    return [
-        ChatMessage(
-            role="assistant" if str(row["role"]) == "assistant" else "user",
-            content=attachments_svc.render_content(
-                str(row["content"]), row["content_json"],
-            ),
+    remaining = max(0, int(vision_max_images))
+    built: list[ChatMessage] = []
+    for row in rows:
+        role: Literal["system", "user", "assistant", "tool"] = (
+            "assistant" if str(row["role"]) == "assistant" else "user"
         )
-        for row in reversed(rows)
-    ]
+        content = attachments_svc.render_content(
+            str(row["content"]), row["content_json"],
+        )
+        images: list[VisionImage] = []
+        if (
+            role == "user"
+            and remaining > 0
+            and data_dir is not None
+            and row["content_json"]
+        ):
+            selected, notes = attachments_svc.vision_images(
+                conn, row["content_json"], data_dir=data_dir,
+                max_images=remaining,
+                max_image_bytes=max(1, int(vision_max_image_bytes)),
+            )
+            if notes:
+                content = (
+                    f"{content}\n\n" + "\n".join(notes)
+                    if content.strip() else "\n".join(notes)
+                )
+            images = [
+                VisionImage(
+                    mime=item["mime"], data_url=item["dataUrl"],
+                    name=item["name"], attachment_id=item["attachmentId"],
+                )
+                for item in selected
+            ]
+            remaining -= len(images)
+        built.append(ChatMessage(
+            role=role, content=content, images=tuple(images),
+        ))
+    return list(reversed(built))
 
 
 @dataclass(frozen=True)
@@ -477,7 +513,9 @@ def assemble(
                 f"{last.content}\n\n{memory_block}"
                 if last.content else memory_block
             )
-            with_memory[-1] = ChatMessage(role=last.role, content=content)
+            with_memory[-1] = ChatMessage(
+                role=last.role, content=content, images=last.images,
+            )
             messages.extend(with_memory)
         else:
             messages.extend(hist)
@@ -509,6 +547,7 @@ def assemble(
             hist[0] = ChatMessage(
                 role=first.role,
                 content=first.content[: max(1, len(first.content) - cut)],
+                images=first.images,
             )
             truncated = True
     if over() and hist:
@@ -518,7 +557,9 @@ def assemble(
             len(last.content)
             - (_tokens(build(), calibration=calibration) - budget) * 2,
         )
-        hist[-1] = ChatMessage(role=last.role, content=last.content[:keep])
+        hist[-1] = ChatMessage(
+            role=last.role, content=last.content[:keep], images=last.images,
+        )
         truncated = True
 
     messages = build()

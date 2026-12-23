@@ -35,6 +35,16 @@ class ToolCallMessagePart:
 
 
 @dataclass(frozen=True)
+class VisionImage:
+    """O-20: display-derivative image attached to a vision request."""
+
+    mime: str
+    data_url: str
+    name: str = ""
+    attachment_id: str = ""
+
+
+@dataclass(frozen=True)
 class ChatMessage:
     role: Literal["system", "user", "assistant", "tool"]
     content: str
@@ -43,6 +53,9 @@ class ChatMessage:
     # DeepSeek thinking models require the assistant reasoning to be passed
     # back on the next turn, including when the message carries tool calls.
     reasoning_content: str | None = None
+    # O-20: only populated for user messages when the resolved model declares
+    # supports_vision; images are <=2048px display derivatives.
+    images: tuple[VisionImage, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -65,6 +78,9 @@ class ModelCaps:
     reasoning_protocol: str = "auto"
     reasoning_strength_type: str = "effort"
     cache_style: Literal["anthropic", "openai", "none"] = "none"
+    # O-20 vision limits (only used when supports_vision is true).
+    max_images: int = 4
+    max_image_bytes: int = 4_000_000
 
 
 @dataclass(frozen=True)

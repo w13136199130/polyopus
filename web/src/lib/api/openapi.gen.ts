@@ -42,7 +42,7 @@ export interface AgentVersion { config?: Record<string, unknown>; files?: Record
 export interface AgentVersionListResponse { items: Array<AgentVersion> }
 export interface AnswerBody { answer?: string | null; decision?: string | null }
 export interface AppConfigBody { config: Record<string, unknown> }
-export interface AttachmentInfo { artifactId?: string; attachmentId?: string; createdAt: number; filename?: string; id: string; messageId?: string | null; mime: string; name: string; sha256?: string; size: number; status?: string; threadId?: string | null; url?: string }
+export interface AttachmentInfo { artifactId?: string; attachmentId?: string; createdAt: number; displayAvailable?: boolean; displayMime?: string; displaySize?: number; displayUrl?: string; filename?: string; height?: number | null; id: string; messageId?: string | null; mime: string; name: string; resized?: boolean; sha256?: string; size: number; status?: string; threadId?: string | null; url?: string; width?: number | null }
 export interface AuthMeResponse { user: SessionUser }
 export interface BackupAutoBody { autoEnabled?: boolean | null; includes?: Record<string, unknown> | null; intervalHours?: number | null; retentionCount?: number | null }
 export interface BackupCreateBody { includes?: Record<string, unknown> | null }
@@ -1653,7 +1653,7 @@ export interface OpenApiOperations {
     path: "/api/v1/attachments/{attachment_id}";
     parameters: {
       path: { attachment_id: string };
-      query: { inline?: boolean; meta?: boolean };
+      query: { display?: boolean; inline?: boolean; meta?: boolean };
     };
     response: AttachmentInfo;
     responses: {

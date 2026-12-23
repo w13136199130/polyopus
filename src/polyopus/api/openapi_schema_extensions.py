@@ -161,7 +161,10 @@ _model("PostTurnResponse", {
 _model("AttachmentInfo", {
     "id": _str(), "attachmentId": _str(), "name": _str(),
     "filename": _str(), "mime": _str(), "size": _int(), "sha256": _str(),
-    "url": _str(), "threadId": _nstr(), "messageId": _nstr(),
+    "url": _str(), "displayUrl": _str(), "displayMime": _str(),
+    "displaySize": _int(), "displayAvailable": _bool(),
+    "width": _nint(), "height": _nint(), "resized": _bool(),
+    "threadId": _nstr(), "messageId": _nstr(),
     "status": _str(), "artifactId": _str(), "createdAt": _int(),
 }, ("id", "name", "mime", "size", "createdAt"))
 

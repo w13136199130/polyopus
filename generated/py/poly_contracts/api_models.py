@@ -1060,6 +1060,12 @@ class Attachment(BaseModel):
     mime: str
     size: int
     url: str | None = None
+    displayUrl: str | None = None
+    displayMime: str | None = None
+    displaySize: int | None = None
+    width: int | None = None
+    height: int | None = None
+    resized: bool | None = None
     createdAt: datetime
 
 class AttachmentCreate(BaseModel):

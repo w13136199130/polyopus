@@ -191,6 +191,7 @@ def get_attachment(
     request: Request,
     meta: bool = Query(default=False),
     inline: bool = Query(default=False),
+    display: bool = Query(default=False),
     user: User = Depends(require_permission("chat:read")),
     conn: Connection = Depends(get_db),
 ) -> Any:
@@ -204,10 +205,16 @@ def get_attachment(
     )
     if meta:
         return attachments_svc.attachment_view(conn, row)
-    target = attachments_svc.download_path(conn, row, data_dir=_data_dir(request))
+    variant = "display" if display else "original"
+    target = attachments_svc.download_path(
+        conn, row, data_dir=_data_dir(request), variant=variant,
+    )
+    media_type = str(row["mime"] or "application/octet-stream")
+    if display and "display_mime" in row.keys() and row["display_mime"]:
+        media_type = str(row["display_mime"])
     return FileResponse(
         target,
-        media_type=str(row["mime"] or "application/octet-stream"),
+        media_type=media_type,
         filename=str(row["filename"] or target.name),
-        content_disposition_type="inline" if inline else "attachment",
+        content_disposition_type="inline" if (inline or display) else "attachment",
     )

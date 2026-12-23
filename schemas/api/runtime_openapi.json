@@ -1274,8 +1274,26 @@
           "createdAt": {
             "type": "integer"
           },
+          "displayAvailable": {
+            "type": "boolean"
+          },
+          "displayMime": {
+            "type": "string"
+          },
+          "displaySize": {
+            "type": "integer"
+          },
+          "displayUrl": {
+            "type": "string"
+          },
           "filename": {
             "type": "string"
+          },
+          "height": {
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "id": {
             "type": "string"
@@ -1291,6 +1309,9 @@
           },
           "name": {
             "type": "string"
+          },
+          "resized": {
+            "type": "boolean"
           },
           "sha256": {
             "type": "string"
@@ -1309,6 +1330,12 @@
           },
           "url": {
             "type": "string"
+          },
+          "width": {
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
         "required": [
@@ -13898,6 +13925,16 @@
             "schema": {
               "default": false,
               "title": "Inline",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "display",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Display",
               "type": "boolean"
             }
           }

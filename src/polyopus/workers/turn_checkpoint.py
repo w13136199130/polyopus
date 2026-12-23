@@ -69,6 +69,15 @@ def _serialize_messages(messages: list[gateway_types.ChatMessage]) -> list[dict[
             ],
             "tool_call_id": message.tool_call_id,
             "reasoning_content": message.reasoning_content,
+            "images": [
+                {
+                    "mime": image.mime,
+                    "data_url": image.data_url,
+                    "name": image.name,
+                    "attachment_id": image.attachment_id,
+                }
+                for image in (getattr(message, "images", ()) or ())
+            ],
         })
     return out
 
@@ -103,6 +112,16 @@ def _deserialize_messages(raw: object) -> list[gateway_types.ChatMessage]:
             reasoning_content=(
                 str(item["reasoning_content"])
                 if item.get("reasoning_content") is not None else None
+            ),
+            images=tuple(
+                gateway_types.VisionImage(
+                    mime=str(image.get("mime") or "image/png"),
+                    data_url=str(image.get("data_url") or ""),
+                    name=str(image.get("name") or ""),
+                    attachment_id=str(image.get("attachment_id") or ""),
+                )
+                for image in item.get("images") or []
+                if isinstance(image, dict) and image.get("data_url")
             ),
         ))
     return out

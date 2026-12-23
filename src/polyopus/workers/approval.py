@@ -384,6 +384,13 @@ def resume_after_approval(
         history=context_svc.message_history(
             conn, tenant_id=tenant_id, thread_id=thread_id,
             data_dir=context_data_dir,
+            vision_max_images=(
+                int(getattr(resolved.caps, "max_images", 0) or 0)
+                if bool(getattr(resolved.caps, "supports_vision", False)) else 0
+            ),
+            vision_max_image_bytes=int(
+                getattr(resolved.caps, "max_image_bytes", 4_000_000) or 4_000_000
+            ),
         ),
         current_user_content=user_content,
         max_input_tokens=resolved.caps.max_input_tokens,

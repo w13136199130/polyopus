@@ -598,7 +598,14 @@ MODELS: tuple[Model, ...] = (
     # ---- M0/M1: attachments / sources / health --------------------------
     Model("Attachment", (
         f("id", "ref:af"), f("name", "str"), f("mime", "str"), f("size", "int"),
-        f("url", "str", required=False), f("createdAt", "ts"),
+        f("url", "str", required=False),
+        f("displayUrl", "str", required=False),
+        f("displayMime", "str", required=False),
+        f("displaySize", "int", required=False),
+        f("width", "int", required=False),
+        f("height", "int", required=False),
+        f("resized", "bool", required=False),
+        f("createdAt", "ts"),
     )),
     # M1 先按 JSON metadata + base64 建模；生产可切 multipart，字段名保持一致
     Model("AttachmentCreate", (

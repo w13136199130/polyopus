@@ -816,3 +816,22 @@
 .attachmentChip:hover {
   border-color: var(--accent, #3b82f6);
 }
+
+.attachmentImage {
+  display: inline-flex;
+  border: 1px solid var(--border, #ddd);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--surface, transparent);
+}
+
+.attachmentImage:hover {
+  border-color: var(--accent, #3b82f6);
+}
+
+.attachmentThumb {
+  display: block;
+  max-width: 220px;
+  max-height: 160px;
+  object-fit: cover;
+}

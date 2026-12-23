@@ -477,9 +477,20 @@ async def _run_turn(
         conn, tenant_id=tenant_id, model=resolved.model,
     )
     system_prompt = _mode_prompt(agent_ctx.system_prompt, mode)
+    # O-20: vision-capable models receive display derivatives within limits;
+    # all other models get attachment references as text only.
+    vision_max_images = (
+        int(getattr(resolved.caps, "max_images", 0) or 0)
+        if bool(getattr(resolved.caps, "supports_vision", False)) else 0
+    )
+    vision_max_image_bytes = int(
+        getattr(resolved.caps, "max_image_bytes", 4_000_000) or 4_000_000
+    )
     history = context_svc.message_history(
         conn, tenant_id=tenant_id, thread_id=thread_id,
         data_dir=context_data_dir,
+        vision_max_images=vision_max_images,
+        vision_max_image_bytes=vision_max_image_bytes,
     )
     history_tokens = token_budget.estimate_messages_tokens(
         history, calibration=calibration,
@@ -509,6 +520,8 @@ async def _run_turn(
         history = context_svc.message_history(
             conn, tenant_id=tenant_id, thread_id=thread_id,
             data_dir=context_data_dir,
+            vision_max_images=vision_max_images,
+            vision_max_image_bytes=vision_max_image_bytes,
         )
     context_snapshot = context_state.latest_snapshot(
         conn, tenant_id=tenant_id, thread_id=thread_id,

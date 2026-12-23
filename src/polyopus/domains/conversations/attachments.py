@@ -8,6 +8,7 @@ written into the workspace ``inbound/`` directory.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import mimetypes
@@ -17,6 +18,7 @@ import secrets
 import sqlite3
 import tempfile
 import time
+from io import BytesIO
 from pathlib import Path
 from typing import Any, cast
 
@@ -26,6 +28,17 @@ from polyopus.platform.errors import AppError
 ATTACHMENTS_DIR = "attachments"
 MAX_ATTACHMENTS_PER_MESSAGE = 5
 MAX_FILENAME_CHARS = 200
+# O-20: images keep the original blob; a <=2048px display derivative is stored
+# in the CAS and used for chat thumbnails and vision requests.
+IMAGE_MAX_EDGE = 2048
+IMAGE_MAX_PIXELS = 40_000_000
+IMAGE_FORMAT_MIME = {
+    "PNG": "image/png",
+    "JPEG": "image/jpeg",
+    "GIF": "image/gif",
+    "WEBP": "image/webp",
+}
+IMAGE_MIME_FORMAT = {value: key for key, value in IMAGE_FORMAT_MIME.items()}
 ALLOWED_MIME_TYPES = frozenset({
     "text/plain",
     "text/markdown",
@@ -111,6 +124,96 @@ def validate_type(filename: str, mime: str) -> None:
         )
 
 
+def _process_image(
+    data: bytes, *, filename: str, mime: str,
+) -> dict[str, Any]:
+    """Validate real image content/dimensions and build a display derivative.
+
+    Returns width/height/resized plus optional display_bytes/display_mime.
+    Pillow is imported lazily; if unavailable the original is kept as-is.
+    """
+    try:
+        from PIL import Image, UnidentifiedImageError
+    except ImportError:
+        return {
+            "width": None, "height": None, "resized": False,
+            "display_bytes": None, "display_mime": None,
+        }
+    _ = UnidentifiedImageError
+    try:
+        with Image.open(BytesIO(data)) as probe:
+            width, height = int(probe.size[0]), int(probe.size[1])
+            detected = str(probe.format or "").upper()
+    except Exception as exc:  # noqa: BLE001 - includes bomb/truncated images
+        raise AppError(
+            "ATTACHMENT_UNSUPPORTED_TYPE",
+            details={
+                "name": filename, "mime": mime,
+                "reason": "invalid_image",
+            },
+        ) from exc
+    expected = IMAGE_MIME_FORMAT.get(mime)
+    if expected is None or detected != expected:
+        raise AppError(
+            "ATTACHMENT_UNSUPPORTED_TYPE",
+            details={
+                "name": filename, "mime": mime,
+                "reason": "mime_mismatch",
+                "detected": detected or "unknown",
+            },
+        )
+    if width <= 0 or height <= 0 or width * height > IMAGE_MAX_PIXELS:
+        raise AppError(
+            "ATTACHMENT_TOO_LARGE",
+            details={
+                "reason": "image_pixels", "width": width, "height": height,
+                "limitPixels": IMAGE_MAX_PIXELS,
+            },
+        )
+    if max(width, height) <= IMAGE_MAX_EDGE:
+        return {
+            "width": width, "height": height, "resized": False,
+            "display_bytes": None, "display_mime": mime,
+        }
+    try:
+        with Image.open(BytesIO(data)) as opened:
+            image: Any = opened
+            image.seek(0)
+            image.load()
+            image.thumbnail(
+                (IMAGE_MAX_EDGE, IMAGE_MAX_EDGE), Image.Resampling.LANCZOS,
+            )
+            has_alpha = image.mode in ("RGBA", "LA") or (
+                image.mode == "P" and "transparency" in image.info
+            )
+            if mime == "image/jpeg" and not has_alpha:
+                out_format, out_mime = "JPEG", "image/jpeg"
+                if image.mode not in ("RGB", "L"):
+                    image = image.convert("RGB")
+                save_kwargs: dict[str, Any] = {"quality": 85, "optimize": True}
+            else:
+                out_format, out_mime = "PNG", "image/png"
+                if image.mode not in ("RGB", "RGBA", "L", "LA", "P"):
+                    image = image.convert("RGBA")
+                save_kwargs = {"optimize": True}
+            buffer = BytesIO()
+            image.save(buffer, format=out_format, **save_kwargs)
+            return {
+                "width": width, "height": height, "resized": True,
+                "display_bytes": buffer.getvalue(), "display_mime": out_mime,
+            }
+    except AppError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - corrupt/unsupported image data
+        raise AppError(
+            "ATTACHMENT_UNSUPPORTED_TYPE",
+            details={
+                "name": filename, "mime": mime,
+                "reason": "invalid_image",
+            },
+        ) from exc
+
+
 def _root(data_dir: Path | str) -> Path:
     root = Path(data_dir).expanduser().resolve() / ATTACHMENTS_DIR
     root.mkdir(parents=True, exist_ok=True)
@@ -144,8 +247,15 @@ def store_blob(data_dir: Path | str, data: bytes) -> tuple[str, str]:
     return sha, storage_key
 
 
+def _row_get(row: sqlite3.Row, key: str, default: Any = None) -> Any:
+    return row[key] if key in row.keys() else default
+
+
 def _view(row: sqlite3.Row) -> dict[str, Any]:
     attachment_id = str(row["attachment_id"])
+    url = f"/api/v1/attachments/{attachment_id}"
+    resized = bool(_row_get(row, "resized", 0))
+    display_storage_key = str(_row_get(row, "display_storage_key", "") or "")
     return {
         "id": attachment_id,
         "attachmentId": attachment_id,
@@ -154,7 +264,18 @@ def _view(row: sqlite3.Row) -> dict[str, Any]:
         "mime": str(row["mime"]),
         "size": int(row["size"]),
         "sha256": str(row["sha256"]),
-        "url": f"/api/v1/attachments/{attachment_id}",
+        "url": url,
+        "displayUrl": f"{url}?display=1" if resized else url,
+        "displayMime": str(
+            _row_get(row, "display_mime", None) or row["mime"]
+        ),
+        "displaySize": int(
+            _row_get(row, "display_size", None) or row["size"]
+        ),
+        "displayAvailable": bool(display_storage_key or resized),
+        "width": _row_get(row, "width", None),
+        "height": _row_get(row, "height", None),
+        "resized": resized,
         "threadId": row["thread_id"],
         "messageId": row["message_id"],
         "status": str(row["status"]),
@@ -202,11 +323,25 @@ def create_attachment(
         ).fetchone()
         if exists is None:
             raise AppError("NOT_FOUND", details={"reason": "hidden"})
+    is_image = resolved_mime.startswith("image/")
+    image_info: dict[str, Any] = {
+        "width": None, "height": None, "resized": False,
+        "display_bytes": None, "display_mime": None,
+    }
+    if is_image:
+        image_info = _process_image(data, filename=clean, mime=resolved_mime)
     sha, storage_key = store_blob(data_dir, data)
+    display_key = storage_key
+    display_mime = resolved_mime
+    display_size = len(data)
+    if image_info.get("display_bytes"):
+        _, display_key = store_blob(data_dir, bytes(image_info["display_bytes"]))
+        display_mime = str(image_info["display_mime"] or resolved_mime)
+        display_size = len(image_info["display_bytes"])
     attachment_id = "af_" + secrets.token_hex(8)
     artifact_id = "ar_" + secrets.token_hex(8)
     kind = (
-        "image" if resolved_mime.startswith("image/")
+        "image" if is_image
         else "pdf" if resolved_mime == "application/pdf"
         else "file"
     )
@@ -215,11 +350,18 @@ def create_attachment(
         conn.execute(
             "INSERT INTO attachments"
             " (tenant_id, attachment_id, thread_id, owner_id, message_id,"
-            "  filename, mime, size, sha256, storage_key, status, created_at)"
-            " VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, 'ready', ?)",
+            "  filename, mime, size, sha256, storage_key, status, created_at,"
+            "  width, height, resized, display_storage_key, display_mime,"
+            "  display_size)"
+            " VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, 'ready', ?, ?, ?, ?, ?, ?, ?)",
             (
                 tenant_id, attachment_id, thread_id, actor_id or "", clean,
                 resolved_mime, len(data), sha, storage_key, now,
+                image_info.get("width"), image_info.get("height"),
+                int(bool(image_info.get("resized"))),
+                display_key if is_image else None,
+                display_mime if is_image else None,
+                display_size if is_image else None,
             ),
         )
         conn.execute(
@@ -248,6 +390,9 @@ def create_attachment(
                 "mime": resolved_mime,
                 "size": len(data),
                 "sha256": sha,
+                "width": image_info.get("width"),
+                "height": image_info.get("height"),
+                "resized": bool(image_info.get("resized")),
             },
         )
     row = conn.execute(
@@ -287,8 +432,14 @@ def download_path(
     row: sqlite3.Row,
     *,
     data_dir: Path | str,
+    variant: str = "original",
 ) -> Path:
-    target = _blob_path(data_dir, str(row["storage_key"]))
+    key = str(row["storage_key"])
+    if variant == "display":
+        display_key = str(_row_get(row, "display_storage_key", "") or "")
+        if display_key:
+            key = display_key
+    target = _blob_path(data_dir, key)
     if not target.is_file():
         raise AppError(
             "NOT_FOUND", details={"reason": "blob_missing"},
@@ -378,8 +529,34 @@ def bind_attachments(
             "size": meta["size"],
             "sha256": meta["sha256"],
             "url": meta["url"],
+            "displayUrl": meta.get("displayUrl", meta["url"]),
+            "displayMime": meta.get("displayMime", meta["mime"]),
+            "displaySize": meta.get("displaySize", meta["size"]),
+            "width": meta.get("width"),
+            "height": meta.get("height"),
+            "resized": bool(meta.get("resized", False)),
         })
     return blocks
+
+
+def _file_block(item: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "type": "file",
+        "attachmentId": item["attachmentId"],
+        "fileId": item["attachmentId"],
+        "name": item["name"],
+        "filename": item["name"],
+        "mime": item["mime"],
+        "size": item["size"],
+        "sha256": item["sha256"],
+        "url": item["url"],
+        "displayUrl": item.get("displayUrl", item["url"]),
+        "displayMime": item.get("displayMime", item["mime"]),
+        "displaySize": item.get("displaySize", item["size"]),
+        "width": item.get("width"),
+        "height": item.get("height"),
+        "resized": bool(item.get("resized", False)),
+    }
 
 
 def message_blocks(
@@ -389,17 +566,7 @@ def message_blocks(
     if content:
         blocks.append({"type": "text", "text": content})
     for item in attachments:
-        blocks.append({
-            "type": "file",
-            "attachmentId": item["attachmentId"],
-            "fileId": item["attachmentId"],
-            "name": item["name"],
-            "filename": item["name"],
-            "mime": item["mime"],
-            "size": item["size"],
-            "sha256": item["sha256"],
-            "url": item["url"],
-        })
+        blocks.append(_file_block(item))
     return blocks
 
 
@@ -434,6 +601,85 @@ def render_content(content: str, raw_blocks: object) -> str:
     return f"{content}\n\n{header}" if content.strip() else header
 
 
+def _blocks_of(raw_blocks: object) -> list[Any]:
+    if isinstance(raw_blocks, str) and raw_blocks:
+        try:
+            parsed = json.loads(raw_blocks)
+        except ValueError:
+            parsed = []
+        return parsed if isinstance(parsed, list) else []
+    if isinstance(raw_blocks, list):
+        return raw_blocks
+    return []
+
+
+def vision_images(
+    conn: sqlite3.Connection,
+    raw_blocks: object,
+    *,
+    data_dir: Path | str,
+    max_images: int = 0,
+    max_image_bytes: int = 4_000_000,
+) -> tuple[list[dict[str, str]], list[str]]:
+    """Select display images for a vision-capable model (O-20).
+
+    Always uses the <=2048px display derivative, never the original blob;
+    caps the image count and per-image bytes, returning human-readable notes
+    for skipped attachments so the model/user knows what was omitted.
+    """
+    if max_images <= 0:
+        return [], []
+    images: list[dict[str, str]] = []
+    notes: list[str] = []
+    for block in _blocks_of(raw_blocks):
+        if not isinstance(block, dict) or block.get("type") != "file":
+            continue
+        mime = str(block.get("mime") or "")
+        if not mime.startswith("image/"):
+            continue
+        aid = str(block.get("attachmentId") or block.get("fileId") or "")
+        name = str(block.get("name") or block.get("filename") or "image")
+        if not aid:
+            continue
+        if len(images) >= max_images:
+            notes.append(f"{name} 未发送：超过模型单次图片上限（{max_images}）")
+            continue
+        row = conn.execute(
+            "SELECT * FROM attachments WHERE attachment_id = ?"
+            " AND status = 'ready'",
+            (aid,),
+        ).fetchone()
+        if row is None:
+            notes.append(f"{name} 未发送：附件不存在")
+            continue
+        display_mime = str(
+            _row_get(row, "display_mime", None) or row["mime"] or mime
+        )
+        if not display_mime.startswith("image/"):
+            continue
+        try:
+            target = download_path(
+                conn, row, data_dir=data_dir, variant="display",
+            )
+            payload = target.read_bytes()
+        except (OSError, AppError):
+            notes.append(f"{name} 未发送：图片文件不可读")
+            continue
+        if len(payload) > max_image_bytes:
+            notes.append(
+                f"{name} 未发送：图片 {len(payload)} 字节超过模型限制（{max_image_bytes}）"
+            )
+            continue
+        encoded = base64.b64encode(payload).decode("ascii")
+        images.append({
+            "attachmentId": aid,
+            "name": name,
+            "mime": display_mime,
+            "dataUrl": f"data:{display_mime};base64,{encoded}",
+        })
+    return images, notes
+
+
 def ensure_download_access(
     conn: sqlite3.Connection,
     row: sqlite3.Row,
@@ -460,6 +706,8 @@ __all__ = [
     "ALLOWED_EXTENSIONS",
     "ALLOWED_MIME_TYPES",
     "ATTACHMENTS_DIR",
+    "IMAGE_MAX_EDGE",
+    "IMAGE_MAX_PIXELS",
     "MAX_ATTACHMENTS_PER_MESSAGE",
     "attachment_view",
     "bind_attachments",
@@ -474,4 +722,5 @@ __all__ = [
     "resolve_mime",
     "store_blob",
     "validate_type",
+    "vision_images",
 ]

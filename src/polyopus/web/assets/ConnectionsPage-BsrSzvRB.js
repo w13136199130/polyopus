@@ -1,4 +1,4 @@
-import{r as p,j as e,c as Re}from"./vendor-react-tMcgefMs.js";import{O as ke,Q as Ce,R as $e,U as Se,V as Ee,X as ze,Y as Ge,Z as Le,_ as Je,$ as He,a0 as De,a1 as fe,g as Fe,B as d,G as Be,D as Oe,a2 as Ue,a3 as Ke,a as Qe,j as Ve,e as We,T as qe,L as ue,E as je,p as Ye,P as Xe}from"./index-CUWtKXL1.js";import{a as Ze}from"./vendor-query-CussA1qs.js";const pe=`{
+import{r as p,j as e,c as Re}from"./vendor-react-tMcgefMs.js";import{O as ke,Q as Ce,R as $e,U as Se,V as Ee,X as ze,Y as Ge,Z as Le,_ as Je,$ as He,a0 as De,a1 as fe,g as Fe,B as d,G as Be,D as Oe,a2 as Ue,a3 as Ke,a as Qe,j as Ve,e as We,T as qe,L as ue,E as je,p as Ye,P as Xe}from"./index-BD4j_or3.js";import{a as Ze}from"./vendor-query-CussA1qs.js";const pe=`{
   "servers": {
     "my-mcp": {
       "type": "http",

@@ -1045,6 +1045,12 @@ export interface Attachment {
   mime: string;
   size: number;
   url?: string;
+  displayUrl?: string;
+  displayMime?: string;
+  displaySize?: number;
+  width?: number;
+  height?: number;
+  resized?: boolean;
   createdAt: string;
 }
 

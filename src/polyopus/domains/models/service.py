@@ -33,6 +33,8 @@ _BOOL_CAPS = (
 _INT_CAPS = {
     "max_input_tokens": (256, 10_000_000),
     "max_output_tokens": (1, 1_000_000),
+    "max_images": (1, 64),
+    "max_image_bytes": (64 * 1024, 64 * 1024 * 1024),
 }
 _EFFORTS = {"auto", "off", "low", "medium", "mid", "high", "max"}
 _REASONING_LEVELS = ("low", "medium", "high", "max")
