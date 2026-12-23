@@ -201,6 +201,7 @@ def _main() -> int:
     callback_port = int(callback_server.server_address[1])
     # Must be set before any load_settings()/Registry.resolve() call so the
     # demo never reaches a real provider configured in .env.
+    os.environ.setdefault("POLY_ENV", "dev")
     os.environ["POLY_MODEL_BASE_URL"] = f"http://127.0.0.1:{model_port}/v1"
     os.environ["POLY_MODEL_API_KEY"] = "demo-key"
     os.environ["POLY_MODEL_NAME"] = "deepseek-flash"

@@ -16,13 +16,19 @@ _DEV_ENVS = frozenset({"dev", "development", "test", "testing", "local"})
 
 
 def is_dev_env(env: str | None = None) -> bool:
-    value = (env if env is not None else (os.environ.get("POLY_ENV") or "dev"))
+    """True only for an explicit dev/test environment.
+
+    An unset ``POLY_ENV`` is production: security relaxations (weak secret,
+    fake model, plaintext cookies, unsigned webhooks) require an explicit
+    opt-in instead of being the default.
+    """
+    value = env if env is not None else (os.environ.get("POLY_ENV") or "")
     return value.strip().lower() in _DEV_ENVS
 
 
 def validate_runtime_settings(settings: Settings) -> None:
     """Refuse obvious insecure production startup configurations."""
-    env = (settings.env or "dev").strip().lower()
+    env = (settings.env or "production").strip().lower()
     key = (settings.secret_key or "").strip()
     if env not in _DEV_ENVS and (not key or key == DEFAULT_INSECURE_SECRET):
         raise RuntimeError(
@@ -55,7 +61,7 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    env: str = "dev"
+    env: str = "production"
     data_dir: Path = Path("data")
     db_path: Path = Path("data/polyopus.db")
     secret_key: str = DEFAULT_INSECURE_SECRET

@@ -205,7 +205,9 @@ def test_login_lockout_is_persistent_and_admin_can_unlock(tmp_path: Path) -> Non
         })
         assert locked.status_code == 423, locked.text
         assert locked.json()["error"]["code"] == "LOGIN_LOCKED"
-        assert locked.json()["error"]["details"]["retryAfter"] > 0
+        retry_after = locked.json()["error"]["details"]["retryAfter"]
+        assert retry_after > 0
+        assert locked.headers["Retry-After"] == str(retry_after)
 
     # A fresh app process/connection still sees the lockout from SQLite.
     with TestClient(create_app(settings)) as client:

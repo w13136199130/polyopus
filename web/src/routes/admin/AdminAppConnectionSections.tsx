@@ -33,8 +33,8 @@ export function AdminAppEnvSection({
                   title="环境变量"
                   subtitle={(
                     <>
-                      全局变量加密保存在实例设置中，插件 / MCP 运行时启动时会继承这些变量；
-                      单个智能体的变量写入其工作区 <code>.env</code>，执行时覆盖同名全局变量。
+                      全局变量加密保存在实例设置中，仅已授权声明 env 权限的插件运行时启动时会继承这些变量；
+                      不会注入 MCP 连接器，也不会写入智能体工作区 <code>.env</code>。
                     </>
                   )}
                 />

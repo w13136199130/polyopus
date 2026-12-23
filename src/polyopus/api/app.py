@@ -294,9 +294,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def app_error(request: Request, exc: AppError) -> JSONResponse:
         trace_id = getattr(request.state, "trace_id", None)
         locale = request.headers.get("Accept-Language") or "en"
+        headers = (
+            {"Retry-After": str(exc.retry_after)}
+            if exc.retry_after is not None
+            else None
+        )
         return JSONResponse(
             status_code=exc.status(),
             content=exc.to_payload(trace_id=trace_id, locale=locale),
+            headers=headers,
         )
 
     @app.exception_handler(RequestValidationError)

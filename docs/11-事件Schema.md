@@ -114,7 +114,7 @@ action: 过去时（事实）：started / delta / completed / failed / queued / 
 | `answer_attention` | `attention_id, answer` | 回答待决 |
 | `ping` | — | 心跳 |
 
-**帧校验（N-08）**：每个命令帧按 Pydantic 模型校验；非法帧回错误帧 `{type:"error", code:"FRAME_INVALID", cause:"..."}` 并**不关闭连接**；未知 `type` 同样回 `FRAME_INVALID`。每连接入站限 60 帧/分钟，超限回 `FRAME_RATE_LIMITED` 并关闭。
+**帧校验（N-08，状态：planned；当前仅 SSE，无 WebSocket 端点实现）**：每个命令帧按 Pydantic 模型校验；非法帧回错误帧 `{type:"error", code:"FRAME_INVALID", cause:"..."}` 并**不关闭连接**；未知 `type` 同样回 `FRAME_INVALID`。每连接入站限 60 帧/分钟，超限回 `FRAME_RATE_LIMITED` 并关闭。
 
 ---
 

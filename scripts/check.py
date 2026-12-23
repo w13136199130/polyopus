@@ -49,6 +49,7 @@ def build_steps() -> list[tuple[str, list[str] | None, str | None]]:
         ("openapi-ts", [PY, "tools/generate_openapi_ts.py", "--check"], None),
         ("capabilities", [PY, "tools/generate_capabilities.py", "--check"], None),
         ("contracts", [PY, "-m", "contracts.check"], None),
+        ("doc-claims", [PY, "tools/check_doc_claims.py"], None),
         ("coverage", [PY, "contracts/coverage_check.py"], None),
         ("runtime-contract", [PY, "tools/runtime_contract_gate.py"], None),
         ("runtime-models", [PY, "-m", "contracts.runtime_check"], None),

@@ -14,11 +14,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
+# O-11: introspection is schema-only and must not require production secrets.
+os.environ.setdefault("POLY_ENV", "test")
 sys.path.insert(0, str(ROOT / "generated/py"))
 
 OUT = ROOT / "schemas" / "api" / "implemented.json"

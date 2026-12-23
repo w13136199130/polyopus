@@ -594,7 +594,7 @@ export function AdminAppTab({
           </>
         )}
       >
-        <p className={styles.hint}>删除后新启动的插件 / MCP 运行时将不再继承该变量。</p>
+        <p className={styles.hint}>删除后新启动的插件运行时将不再继承该变量。</p>
       </Dialog>
     </div>
   );

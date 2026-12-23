@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import os
 
+# O-11: unset POLY_ENV is production; tests explicitly opt into test mode.
+os.environ["POLY_ENV"] = "test"
 os.environ["POLY_MODEL_BASE_URL"] = ""
 os.environ["POLY_MODEL_API_KEY"] = ""
 os.environ["POLY_MODEL_NAME"] = ""

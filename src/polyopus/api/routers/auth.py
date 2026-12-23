@@ -133,7 +133,11 @@ def _check_login_lockout(
         conn, tenant_id=tenant, username=username,
     )
     if remaining > 0:
-        raise AppError("LOGIN_LOCKED", details={"retryAfter": remaining})
+        raise AppError(
+            "LOGIN_LOCKED",
+            details={"retryAfter": remaining},
+            retry_after=remaining,
+        )
 
 
 def _require_mfa(

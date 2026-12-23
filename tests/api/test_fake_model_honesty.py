@@ -69,6 +69,17 @@ def test_registry_requires_explicit_dev_switch(
         assert status == "FAIL"
         assert "MODEL_NOT_CONFIGURED" in detail
 
+        # Unset POLY_ENV is production: even an explicit switch cannot enable
+        # FakeModel until dev/test is explicitly selected.
+        unset = Registry(
+            conn, env_base_url="", env_api_key="", env_model="",
+            allow_fake_model=True,
+        )
+        with pytest.raises(AppError) as unset_exc:
+            unset.resolve()
+        assert unset_exc.value.normalized_code() == "MODEL_NOT_CONFIGURED"
+
+        monkeypatch.setenv("POLY_ENV", "test")
         enabled = Registry(
             conn, env_base_url="", env_api_key="", env_model="",
             allow_fake_model=True,

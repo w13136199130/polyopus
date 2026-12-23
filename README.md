@@ -39,6 +39,7 @@ pnpm --dir web test         # Vitest
 |---|---|
 | `poly doctor` | 6 项自检（含模型探活） |
 | `POLY_MODEL_BASE_URL/_API_KEY/_NAME` | 接 OpenAI 兼容真模型（已实测 deepseek-flash）；生产不配置则返回 `MODEL_NOT_CONFIGURED`。**key 写 `.env`（已 gitignore），绝不入库** |
+| `POLY_ENV` | `dev`/`test` 必须显式设置才会放宽安全校验并允许 FakeModel；**未设置时按生产环境校验**（要求强 `POLY_SECRET_KEY`、拒绝 FakeModel）。本地开发见 `.env.example` |
 | `POLY_ALLOW_FAKE_MODEL` | 仅 dev/test 可设为 `1`，显式允许内置 FakeModel 模拟输出；默认 `0`，生产设置会启动失败 |
 | `POLY_PLUGIN_TRUSTED_KEYS` | 可选的 JSON 对象（或 `signer=key,...`），配置外部插件发布者的 Ed25519 公钥（base64/hex）；`local` 由实例 secret 派生，默认拒绝未签名插件 |
 | `poly migrate` / `--check` / `--sql` | 应用 / 只检查 / 只打印迁移 |

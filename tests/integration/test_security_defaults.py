@@ -30,6 +30,26 @@ def test_validate_runtime_settings_rejects_weak_production_secret() -> None:
     assert is_dev_env("dev") and not is_dev_env("production")
 
 
+def test_unset_poly_env_defaults_to_production_validation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("POLY_ENV", raising=False)
+    assert not is_dev_env()
+    default = Settings(_env_file=None)
+    assert default.env == "production"
+    with pytest.raises(RuntimeError, match="POLY_SECRET_KEY"):
+        validate_runtime_settings(default)
+    with pytest.raises(RuntimeError, match="POLY_ALLOW_FAKE_MODEL"):
+        validate_runtime_settings(Settings(
+            _env_file=None, secret_key="a-strong-production-secret",
+            allow_fake_model=True,
+        ))
+    # dev must be an explicit opt-in
+    validate_runtime_settings(Settings(
+        _env_file=None, env="dev", secret_key="s", allow_fake_model=True,
+    ))
+
+
 def test_read_config_file_rejects_corrupt_json(tmp_path: Path) -> None:
     path = tmp_path / "config.json"
     path.write_text("{broken", encoding="utf-8")

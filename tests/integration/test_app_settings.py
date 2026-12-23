@@ -64,7 +64,7 @@ def test_snapshot_and_env_var_crud(env: tuple[TestClient, Path]) -> None:
     assert body["update"]["checked"] is False
     assert body["config"]["readOnly"] is False
     assert body["config"]["raw"]["bind_host"] == "127.0.0.1"
-    assert body["config"]["deployment"]["env"] == "dev"
+    assert body["config"]["deployment"]["env"] == "test"
     assert "secret_key" not in str(body["config"]["raw"])
     assert "api_key" not in str(body["config"]["raw"])
 

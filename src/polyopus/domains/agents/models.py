@@ -83,7 +83,7 @@ class Registry:
                 allow_fake_model = settings.allow_fake_model
             env_name = settings.env
         else:
-            env_name = os.environ.get("POLY_ENV", "dev")
+            env_name = os.environ.get("POLY_ENV", "")
         self._allow_fake_model = bool(allow_fake_model) and is_dev_env(env_name)
         self._conn = conn
         self._tenant_id = (tenant_id or "default").strip() or "default"

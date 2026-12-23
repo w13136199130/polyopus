@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import tempfile
 from pathlib import Path
@@ -27,6 +28,9 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
+
+# O-11: explicit test env for the isolated in-process gate.
+os.environ.setdefault("POLY_ENV", "test")
 
 PASSWORD = "runtime-contract-pw"
 SECRET = "runtime-contract-secret-not-for-production"
@@ -158,6 +162,7 @@ def run_gate() -> dict[str, Any]:
         ensure_admin(conn, password=PASSWORD)
         conn.close()
         settings = Settings(
+            env="test",
             db_path=db_path,
             workspace_dir=workspace,
             secret_key=SECRET,

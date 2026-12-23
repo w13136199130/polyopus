@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sqlite3
 import sys
 import tempfile
@@ -23,6 +24,7 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
+os.environ.setdefault("POLY_ENV", "dev")
 
 from fastapi.testclient import TestClient  # noqa: E402
 
@@ -105,6 +107,7 @@ def main(argv: list[str] | None = None) -> int:
         conn.close()
 
         settings = Settings(
+            env="dev",
             db_path=db, secret_key="demo-secret", access_ttl_seconds=3600,
             session_ttl_seconds=86400, embedded_worker=False,
             data_dir=base / "data", workspace_dir=base / "workspace",
