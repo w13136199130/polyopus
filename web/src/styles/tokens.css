@@ -49,9 +49,13 @@ html[data-theme="light"] {
   --shadow-2: 0 4px 12px rgba(16, 24, 40, 0.08);
   --shadow-3: 0 12px 32px rgba(16, 24, 40, 0.14);
 
-  --font: "Inter", "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui,
-    -apple-system, sans-serif;
-  --font-mono: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+  --font: "Inter", "Segoe UI Variable", "Segoe UI", "PingFang SC",
+    "HarmonyOS Sans SC", "Noto Sans SC", "Source Han Sans SC",
+    "Microsoft YaHei UI", "Microsoft YaHei", system-ui, -apple-system,
+    sans-serif;
+  --font-sans: var(--font);
+  --font-mono: "JetBrains Mono", "Cascadia Code", "Cascadia Mono", Consolas,
+    monospace;
   --mono: var(--font-mono);
 
   --rail: 220px;

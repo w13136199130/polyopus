@@ -44,6 +44,17 @@ class ThinkingRecorder(Recorder):
         yield gt.FinishDelta(reason="stop")
 
 
+class VerboseThinkingRecorder(Recorder):
+    """Emits one tiny reasoning delta per token, like a streaming provider."""
+
+    async def stream(self, req: gt.ModelRequest) -> AsyncIterator[gt.ModelDelta]:
+        self.requests.append(req)
+        for index in range(20):
+            yield gt.ReasoningDelta(text=f"t{index} ")
+        yield gt.TextDelta(text="答案")
+        yield gt.FinishDelta(reason="stop")
+
+
 def _env(tmp_path: Path):
     conn = m.connect(tmp_path / "engine.db")
     m.apply(conn, m.discover(MIGRATIONS))
@@ -181,4 +192,35 @@ def test_reasoning_is_persisted_separately_from_text(tmp_path: Path) -> None:
         block.get("type") == "reasoning"
         for block in completed["payload"]["blocks"]
     )
+    conn.close()
+
+
+def test_reasoning_deltas_are_coalesced_into_fewer_events(tmp_path: Path) -> None:
+    conn = _env(tmp_path)
+    thread = conversations.create_thread(
+        conn, tenant_id="default", owner_id="u", title="思考流"
+    )
+    turn_id, _ = conversations.post_turn(
+        conn, EventStore(conn), tenant_id="default", owner_id="u",
+        thread_id=thread.thread_id, content="解释一下",
+    )
+    asyncio.run(
+        engine.run_turn(
+            conn, EventStore(conn), turn_id, owner="test",
+            model=VerboseThinkingRecorder(),
+        )
+    )
+    trace = EventStore(conn).read(thread.thread_id)
+    reasoning_events = [
+        item for item in trace if item.type == "message.reasoning"
+    ]
+    # 20 single-token deltas coalesce (every 4 deltas); one event per delta
+    # used to saturate SQLite/SSE and made the UI paint in bursts.
+    assert 1 <= len(reasoning_events) < 20
+    streamed = "".join(
+        str(item.payload.get("text") or "") for item in reasoning_events
+    )
+    assert streamed == "".join(f"t{index} " for index in range(20))
+    message = conversations.list_messages(conn, thread_id=thread.thread_id)[-1]
+    assert message["content"] == "答案"
     conn.close()

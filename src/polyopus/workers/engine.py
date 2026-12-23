@@ -479,6 +479,7 @@ async def _run_turn(
 
     pending_calls: list[gateway_types.ToolCallDelta] = []
     tool_round = 0
+    tools_enabled = True
     delegations = 0
     if checkpoint is not None:
         saved_messages = _deserialize_messages(checkpoint.get("messages"))
@@ -588,7 +589,7 @@ async def _run_turn(
                 model=resolved.model,
                 messages=tuple(messages),
                 max_output_tokens=2048,
-                tools=toolspecs,
+                tools=toolspecs if tools_enabled else (),
                 reasoning=reasoning_cfg,
                 tenant_id=tenant_id,
                 trace_id=trace_id,
@@ -615,7 +616,19 @@ async def _run_turn(
                     continue
                 break
             if tool_round >= cfg.max_tool_rounds:
-                break
+                if not tools_enabled:
+                    break
+                # Do not discard the model's request silently. Ask once more
+                # without tools so it must answer from the results collected.
+                tools_enabled = False
+                messages.append(gateway_types.ChatMessage(
+                    role="system",
+                    content=(
+                        "已达到工具调用次数上限。请不要再调用工具，直接基于已有"
+                        "工具结果向用户给出最终回答；信息不足时明确说明限制。"
+                    ),
+                ))
+                continue
             tool_round += 1
 
             messages.append(_tool_messages_parts(calls, tool_round, state.reasoning))
@@ -813,11 +826,15 @@ async def _run_turn(
                     tool_round=tool_round, arguments_json=call.arguments_json,
                     display_name=tool_label, source=tool_source,
                 )
+            tool_content = (
+                output_json if internal == "artifact.read"
+                else output_json[:16000]
+            )
             messages.append(
                 gateway_types.ChatMessage(
                     role="tool",
                     content=ai_guard.wrap_untrusted_tool_output(
-                        output_json[:4000], tool_key=internal,
+                        tool_content, tool_key=internal,
                         source=tool_source,
                     ),
                     tool_call_id=call_id,
@@ -834,6 +851,11 @@ async def _run_turn(
             batch_in_flight=False, owner=owner,
         )
 
+    if not state.text.strip() and (tool_round > 0 or not tools_enabled):
+        state.text = (
+            "工具调用已完成，但模型没有返回最终文字。"
+            "请重试，或把需求拆成更具体的一步。"
+        )
     projection.apply(
         conn,
         store.append(

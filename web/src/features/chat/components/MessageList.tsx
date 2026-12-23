@@ -1,8 +1,8 @@
-import { memo, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router";
 import type { ChatStreamSnapshot } from "../streamStore";
 import { mergeHistory } from "../merge-history";
-import { summarizeTrace, traceFor, type TurnTrace } from "../message-trace";
+import { summarizeTrace, toolLabel, traceFor, type TurnTrace } from "../message-trace";
 import type {
   AttentionItem, Message, SkillUsageEntry, TraceEvent,
 } from "@/lib/api/wire";
@@ -114,24 +114,44 @@ function buildBubbles(
     text: snapshot.text,
     status: snapshot.status,
   });
+  const liveActive = Boolean(
+    snapshot.turnId &&
+    (snapshot.status === "streaming" || snapshot.status === "waiting_approval"),
+  );
   const bubbles: Bubble[] = merged.messages
-    .map((message) => ({
-      key: message.messageId,
-      role: message.role === "assistant"
-        ? ("assistant" as const)
-        : message.role === "system"
-          ? ("system" as const)
-          : ("user" as const),
-      content: message.content,
-      turnId: message.turnId,
-      createdAt: message.createdAt,
-      reasoning: message.blocks
+    .map((message) => {
+      const projectionReasoning = message.blocks
         ?.filter((block) => block.type === "reasoning")
         .map((block) => block.text ?? "")
-        .join(""),
-      attachments: attachmentsOf(message.blocks),
-      usedSkills: message.usedSkills ?? [],
-    }));
+        .join("") ?? "";
+      // The projection row for the active turn can arrive before (or without)
+      // blocks: keep rendering it as live so reasoning and the pending cursor
+      // are never hidden until message.completed.
+      const liveAssistant = Boolean(
+        liveActive &&
+        snapshot.turnId &&
+        message.role === "assistant" &&
+        message.turnId === snapshot.turnId,
+      );
+      return {
+        key: message.messageId,
+        role: message.role === "assistant"
+          ? ("assistant" as const)
+          : message.role === "system"
+            ? ("system" as const)
+            : ("user" as const),
+        content: message.content,
+        turnId: message.turnId,
+        createdAt: message.createdAt,
+        streaming: liveAssistant && snapshot.status === "streaming"
+          ? true : undefined,
+        reasoning: liveAssistant && snapshot.reasoning
+          ? snapshot.reasoning
+          : projectionReasoning,
+        attachments: attachmentsOf(message.blocks),
+        usedSkills: message.usedSkills ?? [],
+      };
+    });
 
   // optimistic user bubble until the projection confirms it
   if (snapshot.pendingUser) {
@@ -140,32 +160,47 @@ function buildBubbles(
       role: "user",
       content: snapshot.pendingUser.content,
     });
+    // Immediate assistant reaction: the turn POST / worker / model TTFT can
+    // take seconds; show a live placeholder as soon as the user hits send.
+    if (snapshot.status === "optimistic") {
+      bubbles.push({
+        key: "optimistic-assistant",
+        role: "assistant",
+        content: "",
+        streaming: true,
+        turnId: null,
+      });
+    }
   }
 
   // Live tail: mergeHistory drops this when the same turn already has a
   // projected assistant row (richer side wins), so two streaming bubbles can
   // never render for one turn.
-  if (snapshot.turnId && merged.liveText) {
-    bubbles.push({
-      key: `${snapshot.turnId}-live`,
-      role: "assistant",
-      content: merged.liveText,
-      streaming: true,
-      turnId: snapshot.turnId,
-      reasoning: snapshot.reasoning,
-    });
-  } else if (
-    snapshot.status === "waiting_approval" &&
-    !merged.messages.some(
-      (message) => message.turnId === snapshot.turnId && message.role === "assistant",
-    )
-  ) {
-    bubbles.push({
-      key: `${snapshot.turnId ?? "waiting"}-placeholder`,
-      role: "assistant",
-      content: "已暂停，等待审批…",
-      turnId: snapshot.turnId,
-    });
+  if (snapshot.turnId && liveActive) {
+    const hasAssistantRow = merged.messages.some(
+      (message) =>
+        message.turnId === snapshot.turnId && message.role === "assistant",
+    );
+    if (snapshot.status === "streaming" && !hasAssistantRow) {
+      bubbles.push({
+        key: `${snapshot.turnId}-live`,
+        role: "assistant",
+        content: merged.liveText,
+        streaming: true,
+        turnId: snapshot.turnId,
+        reasoning: snapshot.reasoning,
+      });
+    } else if (
+      snapshot.status === "waiting_approval" &&
+      !hasAssistantRow
+    ) {
+      bubbles.push({
+        key: `${snapshot.turnId ?? "waiting"}-placeholder`,
+        role: "assistant",
+        content: "已暂停，等待审批…",
+        turnId: snapshot.turnId,
+      });
+    }
   }
 
   return bubbles;
@@ -182,13 +217,6 @@ function clock(ts?: number): string {
 function duration(ms?: number): string {
   if (!ms) return "";
   return ms < 1000 ? "<1s" : `${(ms / 1000).toFixed(1)}s`;
-}
-
-function toolLabel(name: string): string {
-  if (name === "fs.read") return "读取文件";
-  if (name === "fs.write") return "写入文件";
-  if (name === "demo.sleep") return "等待任务";
-  return name;
 }
 
 async function copyText(text: string, onNotice?: (message: string) => void) {
@@ -255,7 +283,9 @@ function ToolCard({ trace }: { trace: TurnTrace }) {
         <details key={step.id} className={styles.toolCard}>
           <summary className={styles.toolHead}>
             <span className={styles.toolIcon} aria-hidden="true">▸</span>
-            <b>{step.name}</b>
+            <b title={step.name === toolLabel(step.name) ? undefined : `工具：${step.name}`}>
+              {toolLabel(step.name)}
+            </b>
             <span className={styles.toolArg}>{step.args}</span>
             <span className={styles.spacer} />
             {step.durationMs ? (
@@ -288,7 +318,9 @@ function ToolCard({ trace }: { trace: TurnTrace }) {
               {step.children.map((child) => (
                 <details key={child.id} className={styles.toolChild}>
                   <summary className={styles.toolChildHead}>
-                    <b>{child.name}</b>
+                    <b title={child.name === toolLabel(child.name) ? undefined : `工具：${child.name}`}>
+                      {toolLabel(child.name)}
+                    </b>
                     <span>{child.args}</span>
                     <span className={styles.spacer} />
                     {child.durationMs ? <span>{duration(child.durationMs)}</span> : null}
@@ -520,17 +552,40 @@ function ModeCard({
 }
 
 function Thinking({ text, streaming }: { text?: string; streaming?: boolean }) {
-  if (!text?.trim() && !streaming) return null;
+  if (!text?.trim()) return null;
   return (
     <details className={styles.thinking} open={streaming || undefined}>
       <summary>
         <span className={styles.thinkingDot} aria-hidden="true" />
         {streaming ? "思考中…" : "思考过程"}
       </summary>
-      <pre className={styles.thinkingBody}>
-        {text?.trim() ? text : "模型正在阅读上下文并生成…"}
-      </pre>
+      <pre className={styles.thinkingBody}>{text}</pre>
     </details>
+  );
+}
+
+/** Immediate "working" feedback while waiting for the first token. */
+function Generating() {
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    const timer = window.setInterval(
+      () => setSeconds((value) => value + 1),
+      1000,
+    );
+    return () => window.clearInterval(timer);
+  }, []);
+  return (
+    <span
+      className={styles.generating}
+      role="status"
+      aria-live="polite"
+      data-testid="generating-indicator"
+    >
+      <span className={styles.generatingDots} aria-hidden="true">
+        <i /><i /><i />
+      </span>
+      <span>生成中 · {seconds}s</span>
+    </span>
   );
 }
 
@@ -700,7 +755,7 @@ const AssistantRow = memo(function AssistantRow({
           {body.trim() ? (
             <MarkdownView content={body} compact />
           ) : bubble.streaming ? (
-            <span className={styles.streamingDot} aria-label="生成中" />
+            <Generating />
           ) : null}
         </div>
         {!bubble.streaming && ask?.questions.length ? (

@@ -55,15 +55,29 @@ export function useChatTurnActions({
 
   /**
    * A server-started turn (regenerate/edit) may finish before the SSE client
-   * is tracking it. Track it for live painting, then fall back to the
-   * projection if no delta ever arrives.
+   * is tracking it. Track it for live painting; only fall back to the
+   * projection when that projection already has the completed answer (a
+   * thinking model can take seconds before its first text delta).
    */
-  function trackServerTurn(targetTurnId: string) {
-    trackTurn(targetTurnId);
+  function trackServerTurn(targetTurnId: string, afterSeq?: number) {
+    trackTurn(targetTurnId, afterSeq);
     window.setTimeout(() => {
-      void refetchMessages().then(() => {
+      void refetchMessages().then((result) => {
         const snap = store.getSnapshot();
-        if (snap.turnId === targetTurnId && snap.status === "streaming" && !snap.text) {
+        if (
+          snap.turnId !== targetTurnId
+          || snap.status !== "streaming"
+          || snap.text
+        ) {
+          return;
+        }
+        const items = (
+          result as { data?: { items?: Message[] } } | null | undefined
+        )?.data?.items ?? [];
+        const assistant = [...items].reverse().find(
+          (item) => item.turnId === targetTurnId && item.role === "assistant",
+        );
+        if (assistant?.status === "completed") {
           store.resetToIdle();
         }
       });
@@ -75,7 +89,7 @@ export function useChatTurnActions({
     regenerateTurn.mutate(
       { threadId, turnId: targetTurnId },
       {
-        onSuccess: (result) => trackServerTurn(result.turnId),
+        onSuccess: (result) => trackServerTurn(result.turnId, result.eventSeq),
         onError: (error) => toast.error(`重新生成失败：${error instanceof Error ? error.message : "请稍后重试"}`),
       },
     );
@@ -86,7 +100,7 @@ export function useChatTurnActions({
     editTurn.mutate(
       { threadId, turnId: message.turnId, content },
       {
-        onSuccess: (result) => trackServerTurn(result.turnId),
+        onSuccess: (result) => trackServerTurn(result.turnId, result.eventSeq),
         onError: (error) => toast.error(`编辑失败：${error instanceof Error ? error.message : "请稍后重试"}`),
       },
     );

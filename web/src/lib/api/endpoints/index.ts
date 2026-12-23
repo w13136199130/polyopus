@@ -154,6 +154,7 @@ import type {
   SubagentCreateBody,
   SubagentInstallBody,
   SubagentPatchBody,
+  ThreadBulkBody,
   ToolToggleBody,
   UpdateMeBody,
 } from "../openapi.gen";
@@ -233,6 +234,11 @@ export const threads = {
         path: { thread_id: threadId },
         body,
       }),
+  ),
+  bulk: opRoute(
+    "POST /api/v1/threads/bulk",
+    (body: ThreadBulkBody) =>
+      callOpenApi("POST /api/v1/threads/bulk", { body }),
   ),
   remove: opRoute(
     "DELETE /api/v1/threads/{thread_id}",

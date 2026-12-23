@@ -380,7 +380,8 @@
 | GET | `/threads` | 会话列表，`q/sort/cursor`；含真实来源 `source/sourceLabel`（网页/渠道/任务/分支） |
 | POST | `/threads` | 新建会话 |
 | GET | `/threads/{id}` | 会话详情 |
-| PATCH | `/threads/{id}` | 重命名/置顶 |
+| PATCH | `/threads/{id}` | 重命名/置顶/归档（`status=active\|archived`） |
+| POST | `/threads/bulk` | 批量会话管理：`{action: archive\|unarchive\|delete, threadIds: [...]}`，逐项返回 `affected/failed` |
 | DELETE | `/threads/{id}?compact=` | 删除；默认软删保留审计，`compact=true` 立即清理内容并 VACUUM |
 | POST | `/threads/{id}/read` | 清除未读（幂等） |
 | GET | `/threads/{id}/messages` | 历史消息，`before/after/limit` |

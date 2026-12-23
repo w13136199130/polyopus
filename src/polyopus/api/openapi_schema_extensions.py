@@ -191,8 +191,16 @@ _model("CompactResult", {
 _model("ThreadDeleteResponse", {
     "ok": _bool(), "threadId": _str(), "compact": _bool(), "vacuumed": _bool(),
 }, ("ok", "threadId"))
-_model("TurnActionResponse", {"turnId": _str(), "status": _str()},
-       ("turnId", "status"))
+_model("ThreadBulkResponse", {
+    "ok": _bool(), "action": _str(), "affected": _arr(_str()),
+    "failed": _arr(_ref("ThreadBulkFailure")),
+}, ("ok", "action", "affected", "failed"))
+_model("ThreadBulkFailure", {
+    "threadId": _str(), "reason": _str(),
+}, ("threadId", "reason"))
+_model("TurnActionResponse", {
+    "turnId": _str(), "status": _str(), "eventSeq": _int(),
+}, ("turnId", "status"))
 _model("ThreadTraceResponse", {
     "items": _arr(_ref("TraceEvent")),
 }, ("items",))
@@ -560,6 +568,7 @@ RESPONSES: dict[tuple[str, str], str] = {
 
     ("GET", "/api/v1/threads"): "ThreadListResponse",
     ("POST", "/api/v1/threads"): "Thread",
+    ("POST", "/api/v1/threads/bulk"): "ThreadBulkResponse",
     ("GET", "/api/v1/threads/{thread_id}/messages"): "MessageListResponse",
     ("PATCH", "/api/v1/threads/{thread_id}"): "Thread",
     ("DELETE", "/api/v1/threads/{thread_id}"): "ThreadDeleteResponse",

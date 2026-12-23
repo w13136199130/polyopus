@@ -93,6 +93,72 @@ describe("ChatStreamStore", () => {
     expect(store.getSnapshot().status).toBe("streaming");
   });
 
+  it("drops optimistic-race frames without advancing the cursor so ack can replay", () => {
+    store = new ChatStreamStore();
+    store.beginOptimistic("p", "第一问");
+    // A frame from the new turn reaches the live connection before the POST
+    // ack resolves. It must not paint yet, and the cursor must stay behind it.
+    store.ingest(delta(5, "早到的字", "tu_new"));
+    store.flush();
+    expect(store.getSnapshot().text).toBe("");
+    expect(store.getSnapshot().lastEventSeq).toBe(0);
+
+    store.ack("tu_new");
+    // The reconnect starts from the pre-send cursor: the same seq replays.
+    store.ingest(delta(5, "早到的字", "tu_new"));
+    store.flush();
+    expect(store.getSnapshot().text).toBe("早到的字");
+  });
+
+  it("coalesces reasoning paints on the same 50ms timer as text", () => {
+    vi.useFakeTimers();
+    store = new ChatStreamStore();
+    store.beginOptimistic("p", "x");
+    store.ack("tu_1");
+
+    const seen: string[] = [];
+    store.subscribe(() => seen.push(store.getSnapshot().reasoning));
+
+    store.ingest(frame(1, "message.reasoning", { payload: { text: "先看" } }));
+    store.ingest(frame(2, "message.reasoning", { payload: { text: "再答" } }));
+    expect(seen).toEqual([]);
+
+    vi.advanceTimersByTime(50);
+    expect(seen).toEqual(["先看再答"]);
+  });
+
+  it("beginTracking pins the replay cursor after the requeue event", () => {
+    store = new ChatStreamStore();
+    store.beginOptimistic("p", "旧问题");
+    store.ack("tu_1");
+    store.ingest(delta(11, "旧回答"));
+    store.flush();
+    store.ingest(frame(12, "turn.finished"));
+    expect(store.getSnapshot().status).toBe("finished");
+
+    store.beginTracking("tu_1", 50);
+    expect(store.getSnapshot()).toMatchObject({
+      turnId: "tu_1", status: "streaming", text: "", lastEventSeq: 50,
+    });
+    // Earlier attempts of the same turn_id must not replay into the bubble.
+    store.ingest(delta(49, "旧尝试"));
+    store.ingest(delta(51, "新回答"));
+    store.flush();
+    expect(store.getSnapshot().text).toBe("新回答");
+  });
+
+  it("keeps streaming while a thinking model has no text delta yet", () => {
+    store = new ChatStreamStore();
+    store.beginTracking("tu_1", 10);
+    store.ingest(frame(11, "message.reasoning", { payload: { text: "思考" } }));
+    store.flush();
+    expect(store.getSnapshot().status).toBe("streaming");
+    expect(store.getSnapshot().reasoning).toBe("思考");
+    store.ingest(delta(12, "答案"));
+    store.flush();
+    expect(store.getSnapshot().text).toBe("答案");
+  });
+
   it("ignores foreign turns (replayed history) but still tracks seq", () => {
     store = new ChatStreamStore();
     store.beginOptimistic("p", "hi");

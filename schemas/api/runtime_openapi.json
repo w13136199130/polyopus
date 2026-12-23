@@ -5056,6 +5056,21 @@
             ],
             "title": "Settings"
           },
+          "status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "active",
+                  "archived"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
           "title": {
             "anyOf": [
               {
@@ -7690,6 +7705,83 @@
         ],
         "type": "object"
       },
+      "ThreadBulkBody": {
+        "properties": {
+          "action": {
+            "enum": [
+              "archive",
+              "unarchive",
+              "delete"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "compact": {
+            "default": false,
+            "title": "Compact",
+            "type": "boolean"
+          },
+          "threadIds": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Threadids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "action",
+          "threadIds"
+        ],
+        "title": "ThreadBulkBody",
+        "type": "object"
+      },
+      "ThreadBulkFailure": {
+        "properties": {
+          "reason": {
+            "type": "string"
+          },
+          "threadId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "threadId",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "ThreadBulkResponse": {
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "affected": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "failed": {
+            "items": {
+              "$ref": "#/components/schemas/ThreadBulkFailure"
+            },
+            "type": "array"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "action",
+          "affected",
+          "failed"
+        ],
+        "type": "object"
+      },
       "ThreadDeleteResponse": {
         "properties": {
           "compact": {
@@ -7953,6 +8045,9 @@
       },
       "TurnActionResponse": {
         "properties": {
+          "eventSeq": {
+            "type": "integer"
+          },
           "status": {
             "type": "string"
           },
@@ -22282,6 +22377,48 @@
           }
         },
         "summary": "Create Thread",
+        "tags": [
+          "threads"
+        ]
+      }
+    },
+    "/api/v1/threads/bulk": {
+      "post": {
+        "description": "Batch archive/unarchive/delete conversations (management list).",
+        "operationId": "bulk_threads_api_v1_threads_bulk_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ThreadBulkBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThreadBulkResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Bulk Threads",
         "tags": [
           "threads"
         ]

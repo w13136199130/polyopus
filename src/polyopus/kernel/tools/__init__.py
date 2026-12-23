@@ -3,10 +3,19 @@
 from collections.abc import Callable
 from pathlib import Path
 
+from polyopus.kernel.tools.agent_tools import AGENT_LIST_SPEC
 from polyopus.kernel.tools.artifact_read import (
     ARTIFACT_READ_SPEC,
     artifact_read,
     execute_artifact_read,
+)
+from polyopus.kernel.tools.cron_tools import (
+    CRON_CREATE_SPEC,
+    CRON_DELETE_SPEC,
+    CRON_GET_SPEC,
+    CRON_LIST_SPEC,
+    CRON_RUN_NOW_SPEC,
+    CRON_UPDATE_SPEC,
 )
 from polyopus.kernel.tools.demo_sleep import DEMO_SLEEP_SPEC, execute_demo_sleep
 from polyopus.kernel.tools.fs_edit import FS_EDIT_SPEC, execute_fs_edit, fs_edit
@@ -21,6 +30,12 @@ from polyopus.kernel.tools.fs_read import (
     fs_read,
 )
 from polyopus.kernel.tools.fs_write import FS_WRITE_SPEC, execute_fs_write, fs_write
+from polyopus.kernel.tools.knowledge_tools import KNOWLEDGE_SEARCH_SPEC
+from polyopus.kernel.tools.memory_tools import (
+    MEMORY_GET_SPEC,
+    MEMORY_SAVE_SPEC,
+    MEMORY_SEARCH_SPEC,
+)
 from polyopus.kernel.tools.policy import (
     Decision,
     PolicyEngine,
@@ -36,16 +51,25 @@ from polyopus.kernel.tools.subagent import (
     SUBAGENT_WIRE,
 )
 from polyopus.kernel.tools.time_now import TIME_NOW_SPEC, execute_time_now, time_now
+from polyopus.kernel.tools.web_fetch import WEB_FETCH_SPEC
 from polyopus.kernel.tools.web_search import WEB_SEARCH_SPEC
 
 WebSearchHandler = Callable[..., ToolResult]
+_DOMAIN_HANDLERS: dict[str, WebSearchHandler] = {}
 _WEB_SEARCH_HANDLER: WebSearchHandler | None = None
 
 
+def register_domain_handler(tool_key: str, handler: WebSearchHandler) -> None:
+    """Domain layer injects a runner while keeping kernel free of IO imports."""
+    _DOMAIN_HANDLERS[tool_key] = handler
+
+
 def register_web_search_handler(handler: WebSearchHandler) -> None:
-    """Domain layer injects the provider-backed runner (keeps kernel pure)."""
+    """Backward-compatible entry point for the provider-backed search runner."""
     global _WEB_SEARCH_HANDLER
     _WEB_SEARCH_HANDLER = handler
+    register_domain_handler(WEB_SEARCH_SPEC.name, handler)
+
 
 WIRE_NAMES = {
     "fs_read": FS_READ_SPEC.name,
@@ -57,6 +81,18 @@ WIRE_NAMES = {
     "time_now": TIME_NOW_SPEC.name,
     "demo_sleep": DEMO_SLEEP_SPEC.name,
     "web_search": WEB_SEARCH_SPEC.name,
+    "web_fetch": WEB_FETCH_SPEC.name,
+    "memory_search": MEMORY_SEARCH_SPEC.name,
+    "memory_get": MEMORY_GET_SPEC.name,
+    "memory_save": MEMORY_SAVE_SPEC.name,
+    "knowledge_search": KNOWLEDGE_SEARCH_SPEC.name,
+    "cron_list": CRON_LIST_SPEC.name,
+    "cron_get": CRON_GET_SPEC.name,
+    "cron_create": CRON_CREATE_SPEC.name,
+    "cron_update": CRON_UPDATE_SPEC.name,
+    "cron_delete": CRON_DELETE_SPEC.name,
+    "cron_run_now": CRON_RUN_NOW_SPEC.name,
+    "agent_list": AGENT_LIST_SPEC.name,
     "skill_read": SKILL_READ_TOOL,
     "artifact_read": ARTIFACT_READ_SPEC.name,
     SUBAGENT_WIRE: SUBAGENT_TOOL,
@@ -74,8 +110,38 @@ GATEWAY_SPECS = {
     TIME_NOW_SPEC.name: TIME_NOW_SPEC,
     DEMO_SLEEP_SPEC.name: DEMO_SLEEP_SPEC,
     WEB_SEARCH_SPEC.name: WEB_SEARCH_SPEC,
+    WEB_FETCH_SPEC.name: WEB_FETCH_SPEC,
+    MEMORY_SEARCH_SPEC.name: MEMORY_SEARCH_SPEC,
+    MEMORY_GET_SPEC.name: MEMORY_GET_SPEC,
+    MEMORY_SAVE_SPEC.name: MEMORY_SAVE_SPEC,
+    KNOWLEDGE_SEARCH_SPEC.name: KNOWLEDGE_SEARCH_SPEC,
+    CRON_LIST_SPEC.name: CRON_LIST_SPEC,
+    CRON_GET_SPEC.name: CRON_GET_SPEC,
+    CRON_CREATE_SPEC.name: CRON_CREATE_SPEC,
+    CRON_UPDATE_SPEC.name: CRON_UPDATE_SPEC,
+    CRON_DELETE_SPEC.name: CRON_DELETE_SPEC,
+    CRON_RUN_NOW_SPEC.name: CRON_RUN_NOW_SPEC,
+    AGENT_LIST_SPEC.name: AGENT_LIST_SPEC,
     SKILL_READ_TOOL: SKILL_READ_SPEC,
 }
+
+# Tools backed by domain services/database or safe egress rather than the
+# workspace filesystem. They stay available when a turn has no workspace.
+NON_WORKSPACE_TOOLS = frozenset({
+    WEB_SEARCH_SPEC.name,
+    WEB_FETCH_SPEC.name,
+    MEMORY_SEARCH_SPEC.name,
+    MEMORY_GET_SPEC.name,
+    MEMORY_SAVE_SPEC.name,
+    KNOWLEDGE_SEARCH_SPEC.name,
+    CRON_LIST_SPEC.name,
+    CRON_GET_SPEC.name,
+    CRON_CREATE_SPEC.name,
+    CRON_UPDATE_SPEC.name,
+    CRON_DELETE_SPEC.name,
+    CRON_RUN_NOW_SPEC.name,
+    AGENT_LIST_SPEC.name,
+})
 
 # policy specs keyed by internal name (docs/09 §8.2 capability matrix).
 # required_scope: write-class tools must be covered by mandate.scope (V05-12);
@@ -95,6 +161,20 @@ POLICY_SPECS = {
     TIME_NOW_SPEC.name: ToolPolicySpec(TIME_NOW_SPEC.name, "low", False),
     DEMO_SLEEP_SPEC.name: ToolPolicySpec(DEMO_SLEEP_SPEC.name, "low", False),
     WEB_SEARCH_SPEC.name: ToolPolicySpec(WEB_SEARCH_SPEC.name, "low", False),
+    WEB_FETCH_SPEC.name: ToolPolicySpec(WEB_FETCH_SPEC.name, "low", False),
+    MEMORY_SEARCH_SPEC.name: ToolPolicySpec(MEMORY_SEARCH_SPEC.name, "low", False),
+    MEMORY_GET_SPEC.name: ToolPolicySpec(MEMORY_GET_SPEC.name, "low", False),
+    MEMORY_SAVE_SPEC.name: ToolPolicySpec(MEMORY_SAVE_SPEC.name, "medium", True),
+    KNOWLEDGE_SEARCH_SPEC.name: ToolPolicySpec(
+        KNOWLEDGE_SEARCH_SPEC.name, "low", False
+    ),
+    CRON_LIST_SPEC.name: ToolPolicySpec(CRON_LIST_SPEC.name, "low", False),
+    CRON_GET_SPEC.name: ToolPolicySpec(CRON_GET_SPEC.name, "low", False),
+    CRON_CREATE_SPEC.name: ToolPolicySpec(CRON_CREATE_SPEC.name, "high", True),
+    CRON_UPDATE_SPEC.name: ToolPolicySpec(CRON_UPDATE_SPEC.name, "high", True),
+    CRON_DELETE_SPEC.name: ToolPolicySpec(CRON_DELETE_SPEC.name, "high", True),
+    CRON_RUN_NOW_SPEC.name: ToolPolicySpec(CRON_RUN_NOW_SPEC.name, "high", True),
+    AGENT_LIST_SPEC.name: ToolPolicySpec(AGENT_LIST_SPEC.name, "low", False),
     SKILL_READ_TOOL: ToolPolicySpec(SKILL_READ_TOOL, "low", False, source="skill"),
     # Delegation itself is read-only: the child only gets fs.read. It is only
     # advertised when the thread selected at least one published subagent.
@@ -114,8 +194,19 @@ def dispatch(
     *,
     conn: object | None = None,
     tenant_id: str = "default",
+    thread_id: str | None = None,
+    owner_id: str | None = None,
+    agent_id: str | None = None,
+    user_id: str | None = None,
 ) -> ToolResult:
     """Execute one builtin tool by internal name (policy is checked by callers)."""
+    handler = _DOMAIN_HANDLERS.get(internal)
+    if handler is not None:
+        return handler(
+            root, arguments_json, conn=conn, tenant_id=tenant_id,
+            thread_id=thread_id, owner_id=owner_id, agent_id=agent_id,
+            user_id=user_id,
+        )
     if internal == ARTIFACT_READ_SPEC.name:
         return execute_artifact_read(
             root, arguments_json, conn=conn, tenant_id=tenant_id,
@@ -137,17 +228,24 @@ def dispatch(
     if internal == DEMO_SLEEP_SPEC.name:
         return execute_demo_sleep(root, arguments_json)
     if internal == WEB_SEARCH_SPEC.name:
-        handler = _WEB_SEARCH_HANDLER
-        if handler is None:
+        legacy = _WEB_SEARCH_HANDLER
+        if legacy is None:
             raise ToolError("TOOL_CONTEXT", "web.search runner is not registered")
-        return handler(
+        return legacy(
             root, arguments_json, conn=conn, tenant_id=tenant_id,
         )
     raise ToolError("TOOL_NOT_FOUND", f"unknown builtin tool: {internal}")
 
 
 __all__ = [
+    "AGENT_LIST_SPEC",
     "ARTIFACT_READ_SPEC",
+    "CRON_CREATE_SPEC",
+    "CRON_DELETE_SPEC",
+    "CRON_GET_SPEC",
+    "CRON_LIST_SPEC",
+    "CRON_RUN_NOW_SPEC",
+    "CRON_UPDATE_SPEC",
     "DEMO_SLEEP_SPEC",
     "FS_EDIT_SPEC",
     "FS_GLOB_SPEC",
@@ -158,9 +256,15 @@ __all__ = [
     "SKILL_READ_TOOL",
     "FS_WRITE_SPEC",
     "TIME_NOW_SPEC",
+    "WEB_FETCH_SPEC",
     "WEB_SEARCH_SPEC",
+    "KNOWLEDGE_SEARCH_SPEC",
+    "MEMORY_GET_SPEC",
+    "MEMORY_SAVE_SPEC",
+    "MEMORY_SEARCH_SPEC",
     "Decision",
     "GATEWAY_SPECS",
+    "NON_WORKSPACE_TOOLS",
     "POLICY_SPECS",
     "PolicyEngine",
     "Rule",
@@ -190,6 +294,7 @@ __all__ = [
     "fs_read",
     "fs_write",
     "internal_name",
+    "register_domain_handler",
     "register_web_search_handler",
     "time_now",
 ]

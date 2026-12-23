@@ -37,6 +37,9 @@ from polyopus.domains.conversations.threads import (
     branch_thread as branch_thread,
 )
 from polyopus.domains.conversations.threads import (
+    bulk_update_threads as bulk_update_threads,
+)
+from polyopus.domains.conversations.threads import (
     create_thread as create_thread,
 )
 from polyopus.domains.conversations.threads import (
@@ -422,6 +425,44 @@ def requeue_turn(
     turn_id: str,
     content: str | None = None,
 ) -> str:
+    """Regenerate / edit-and-resend the latest turn (returns turn_id)."""
+    requeued, _event_seq = _requeue_turn(
+        conn, store, tenant_id=tenant_id, owner_id=owner_id,
+        thread_id=thread_id, turn_id=turn_id, content=content,
+    )
+    return requeued
+
+
+def requeue_turn_event(
+    conn: sqlite3.Connection,
+    store: EventStore,
+    *,
+    tenant_id: str,
+    owner_id: str,
+    thread_id: str,
+    turn_id: str,
+    content: str | None = None,
+) -> tuple[str, int]:
+    """Regenerate / edit-resend; returns `(turn_id, requeued_event_seq)`.
+
+    The event seq lets the UI start its follow stream after the old attempts
+    of this turn, instead of replaying history into the same turn_id."""
+    return _requeue_turn(
+        conn, store, tenant_id=tenant_id, owner_id=owner_id,
+        thread_id=thread_id, turn_id=turn_id, content=content,
+    )
+
+
+def _requeue_turn(
+    conn: sqlite3.Connection,
+    store: EventStore,
+    *,
+    tenant_id: str,
+    owner_id: str,
+    thread_id: str,
+    turn_id: str,
+    content: str | None = None,
+) -> tuple[str, int]:
     """Regenerate / edit-and-resend the latest turn.
 
     The user message is updated in place (edit) or kept (regenerate); the old
@@ -477,14 +518,14 @@ def requeue_turn(
         (now, turn_id),
     )
     conn.commit()
-    store.append(
+    event = store.append(
         thread_id,
         "turn.requeued",
         {"turn_id": turn_id, "by": owner_id,
          "reason": "edit" if content is not None else "regenerate"},
         tenant_id=tenant_id, turn_id=turn_id,
     )
-    return turn_id
+    return turn_id, int(event.seq)
 
 
 def list_messages(

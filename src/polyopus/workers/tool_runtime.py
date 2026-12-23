@@ -17,6 +17,7 @@ from polyopus.domains.plugins.runtime import PluginToolBinding
 from polyopus.kernel.models import gateway as gateway_types
 from polyopus.kernel.tools import (
     GATEWAY_SPECS,
+    NON_WORKSPACE_TOOLS,
     POLICY_SPECS,
     SKILL_READ_TOOL,
     SUBAGENT_TOOL,
@@ -79,7 +80,7 @@ def _runtime_tools(
             if allowed_skills and _global_tool_enabled(conn, key):
                 out[key] = _RuntimeTool(key, spec, POLICY_SPECS[key])
             continue
-        if workspace is None and key != "web.search":
+        if workspace is None and key not in NON_WORKSPACE_TOOLS:
             continue
         if allowed_tools is not None:
             if key not in allowed_tools or not _global_tool_enabled(

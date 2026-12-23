@@ -29,6 +29,7 @@ import { useKnowledgeBases } from "@/features/knowledge/api";
 import { useConnectorInstances } from "@/features/connectors/api";
 import {
   useBranchThread,
+  useBulkThreadAction,
   useCreateThread,
   useDeleteThread,
   useMessages,
@@ -37,6 +38,7 @@ import {
   useThreads,
   useUpdateThread,
   useWorkspaceTree,
+  type BulkThreadAction,
 } from "@/features/chat/api";
 import {
   pendingApprovalsForTurn,
@@ -53,6 +55,7 @@ import { Composer } from "@/features/chat/components/Composer";
 import { Dock } from "@/features/chat/components/Dock";
 import { TraceExplorer } from "@/features/chat/components/TraceExplorer";
 import { MessageList } from "@/features/chat/components/MessageList";
+import { ThreadManageDialog } from "@/features/chat/components/ThreadManageDialog";
 import { ThreadRail } from "@/features/chat/components/ThreadRail";
 import { WorkspacePage } from "@/routes/workspace/WorkspacePage";
 import {
@@ -106,6 +109,7 @@ export function ChatPage() {
   const createThread = useCreateThread();
   const updateThread = useUpdateThread();
   const deleteThread = useDeleteThread();
+  const bulkThreadAction = useBulkThreadAction();
   const branchThread = useBranchThread();
   const messagesQuery = useMessages(threadId);
   const attentionsQuery = useAttentions();
@@ -129,6 +133,7 @@ export function ChatPage() {
   const [traceOpen, setTraceOpen] = useState(false);
   const [contextOpen, setContextOpen] = useState(false);
   const [sessionsOpen, setSessionsOpen] = useState(false);
+  const [manageOpen, setManageOpen] = useState(false);
   const [requestedPreview, setRequestedPreview] = useState<{
     path: string; key: number;
   } | null>(null);
@@ -474,6 +479,42 @@ export function ChatPage() {
     });
   }
 
+  async function handleBulkThreadAction(
+    action: BulkThreadAction,
+    targets: Thread[],
+    options?: { compact?: boolean },
+  ) {
+    const ids = targets.map((thread) => thread.threadId);
+    try {
+      const result = await bulkThreadAction.mutateAsync({
+        action,
+        threadIds: ids,
+        ...(options?.compact ? { compact: true } : {}),
+      });
+      const affected = new Set(result.affected);
+      if (
+        threadId
+        && affected.has(threadId)
+        && (action === "delete" || action === "archive")
+      ) {
+        setParams({});
+      }
+      const failed = result.failed?.length ?? 0;
+      if (failed > 0) {
+        toast.warning(`已处理 ${result.affected.length} 个会话，${failed} 个失败或不存在。`);
+      } else if (action === "archive") {
+        toast.success(`已归档 ${result.affected.length} 个会话。`);
+      } else if (action === "unarchive") {
+        toast.success(`已恢复 ${result.affected.length} 个会话。`);
+      } else {
+        toast.success(`已删除 ${result.affected.length} 个会话。`);
+      }
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "批量操作失败，请稍后重试。");
+      throw error;
+    }
+  }
+
   function exportTranscript() {
     const items = messagesQuery.data?.items ?? [];
     if (!items.length) {
@@ -537,6 +578,7 @@ export function ChatPage() {
           onSelect={(id) => setParams({ threadId: id })}
           onCreate={handleCreate}
           onOpenTeam={() => navigate("/agents?tab=team")}
+          onManage={() => setManageOpen(true)}
           onRetry={() => void threadsQuery.refetch()}
           onRename={openRename}
           onPin={togglePin}
@@ -798,6 +840,10 @@ export function ChatPage() {
         onSelectThread={(id) => setParams({ threadId: id })}
         onCreate={handleCreate}
         onOpenTeam={() => navigate("/agents?tab=team")}
+        onManage={() => {
+          setSessionsOpen(false);
+          setManageOpen(true);
+        }}
         onRetry={() => void threadsQuery.refetch()}
         onRename={openRename}
         onPin={togglePin}
@@ -841,6 +887,15 @@ export function ChatPage() {
         onClose={() => setDeleteTarget(null)}
         onConfirm={confirmDelete}
         pending={deleteThread.isPending}
+      />
+
+      <ThreadManageDialog
+        open={manageOpen}
+        onOpenChange={setManageOpen}
+        threads={threadsQuery.data?.items}
+        agents={agentsQuery.data?.items ?? []}
+        pending={bulkThreadAction.isPending}
+        onAction={handleBulkThreadAction}
       />
 
       {workspaceOpen ? (

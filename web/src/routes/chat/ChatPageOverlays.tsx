@@ -24,6 +24,7 @@ interface SessionsDrawerProps {
   onSelectThread: (threadId: string) => void;
   onCreate: (agentId: string | null) => void;
   onOpenTeam: () => void;
+  onManage?: () => void;
   onRetry: () => void;
   onRename: (thread: Thread) => void;
   onPin: (thread: Thread) => void;
@@ -46,6 +47,7 @@ export function SessionsDrawer({
   onSelectThread,
   onCreate,
   onOpenTeam,
+  onManage,
   onRetry,
   onRename,
   onPin,
@@ -83,6 +85,7 @@ export function SessionsDrawer({
           onOpenChange(false);
           onOpenTeam();
         }}
+        onManage={onManage}
         onRetry={onRetry}
         onRename={onRename}
         onPin={onPin}

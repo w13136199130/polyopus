@@ -27,6 +27,8 @@ interface Props {
   onSelectAgent: (agentId: string) => void;
   /** Teams run their tasks on the experts page (v1.1 orchestration). */
   onOpenTeam?: () => void;
+  /** Open the scrollable multi-select conversation manager. */
+  onManage?: () => void;
   onRetry: () => void;
   onRename: (thread: Thread) => void;
   onPin: (thread: Thread) => void;
@@ -86,12 +88,15 @@ function sortThreads(list: Thread[], mode: SortMode): Thread[] {
 export function ThreadRail({
   threads, loading, activeId, error, agents, teams = [], teamsLoading,
   onSelect, onCreate, onRetry, onRename, onPin, onBranch, onDelete,
-  selectedAgentId, onSelectAgent, onOpenTeam, className, embedded, width,
+  selectedAgentId, onSelectAgent, onOpenTeam, onManage, className, embedded, width,
 }: Props) {
   const [query, setQuery] = useState("");
   const [tab, setTab] = useState<RailTab>("expert");
   const [selectedTeam, setSelectedTeam] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  // Accordion-style focus: clicking an expert collapses the other experts'
+  // conversations. null means every group is visible (initial state/search).
+  const [openGroup, setOpenGroup] = useState<string | null>(null);
   const [sort, setSort] = useState<SortMode>(() => {
     try {
       const saved = localStorage.getItem("poly:chat-sort");
@@ -122,6 +127,7 @@ export function ThreadRail({
   const groups = useMemo<ExpertGroup[]>(() => {
     const byAgent = new Map<string, Thread[]>();
     for (const thread of threads ?? []) {
+      if (thread.status === "archived") continue;
       const key = thread.agentId ?? "";
       const list = byAgent.get(key);
       if (list) list.push(thread);
@@ -244,6 +250,22 @@ export function ThreadRail({
             ＋ 创建专家
           </Link>
           <RailSortMenu value={sort} onChange={setSort} />
+          {onManage ? (
+            <button
+              type="button"
+              className={styles.sortTrigger}
+              title="管理会话（多选归档/删除）"
+              aria-label="管理会话"
+              data-testid="rail-manage-threads"
+              onClick={onManage}
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24"
+                fill="none" stroke="currentColor" strokeWidth="2"
+                strokeLinecap="round" strokeLinejoin="round">
+                <path d={icons.checks} />
+              </svg>
+            </button>
+          ) : null}
         </div>
       ) : null}
 
@@ -272,20 +294,24 @@ export function ThreadRail({
                   : agentId === selectedAgentId;
                 const name = agent?.name ?? (isDefault ? "默认助手" : "已删除专家");
                 const isExpanded = expanded.has(group.key);
+                const searching = Boolean(query.trim());
+                const groupOpen = searching || openGroup === null
+                  || openGroup === group.key;
                 // A group with many conversations collapses to keep the rail
                 // scannable. The active thread stays visible even when the
                 // group is collapsed, but it no longer forces every thread
                 // open — otherwise "展开更多"/"收起" disappear at random as
                 // the user switches threads.
-                const searching = Boolean(query.trim());
                 const activeThread = group.threads.find(
                   (thread) => thread.threadId === activeId,
                 );
-                let visibleThreads = isExpanded || searching
-                  ? group.threads
-                  : group.threads.slice(0, MAX_VISIBLE_THREADS);
+                let visibleThreads = !groupOpen
+                  ? []
+                  : isExpanded || searching
+                    ? group.threads
+                    : group.threads.slice(0, MAX_VISIBLE_THREADS);
                 if (
-                  !isExpanded && !searching && activeThread
+                  groupOpen && !isExpanded && !searching && activeThread
                   && !visibleThreads.some(
                     (thread) => thread.threadId === activeThread.threadId,
                   )
@@ -315,9 +341,13 @@ export function ThreadRail({
                         className={styles.expertMain}
                         data-testid="expert-pick"
                         aria-pressed={activeGroup}
+                        aria-expanded={groupOpen}
                         title={agent || isDefault ? `选择「${name}」作为新对话的专家` : "专家不可用"}
                         disabled={!agent && !isDefault}
-                        onClick={() => onSelectAgent(agentId)}
+                        onClick={() => {
+                          onSelectAgent(agentId);
+                          setOpenGroup((current) => current === group.key ? null : group.key);
+                        }}
                       >
                         <span className={`${styles.expertAvatar} ${agent ? "" : styles.avatarDefault}`}>
                           {initials(name)}
@@ -326,6 +356,11 @@ export function ThreadRail({
                           <b>{name}</b>
                           <small>{description}</small>
                         </span>
+                        {group.threads.length ? (
+                          <span className={styles.expertCount} data-testid="expert-count">
+                            {group.threads.length}
+                          </span>
+                        ) : null}
                         {agent && agent.status === "published" ? (
                           <span className={styles.onlineDot} aria-label="已发布" />
                         ) : null}
@@ -362,10 +397,11 @@ export function ThreadRail({
                       </span>
                     </div>
 
-                    {group.threads.length ? (
+                    {group.threads.length > 0 && groupOpen ? (
                       <div className={styles.threads}>
                         {visibleThreads.map((thread) => {
                           const active = thread.threadId === activeId;
+                          const unread = active ? 0 : (thread.unreadCount ?? 0);
                           return (
                             <div
                               key={thread.threadId}
@@ -378,19 +414,21 @@ export function ThreadRail({
                                 onClick={() => onSelect(thread.threadId)}
                                 aria-current={active ? "true" : undefined}
                               >
-                                {thread.pinned ? <span className={styles.pin}>置顶</span> : null}
-                                <span className={styles.title}>
-                                  {thread.title || "未命名会话"}
-                                </span>
-                                {(thread.unreadCount ?? 0) > 0 ? (
-                                  <span
-                                    className={styles.unreadBadge}
-                                    data-testid="thread-unread"
-                                    aria-label={`${thread.unreadCount} 条未读`}
-                                  >
-                                    {thread.unreadCount > 99 ? "99+" : thread.unreadCount}
+                                <span className={styles.titleRow}>
+                                  {thread.pinned ? <span className={styles.pin}>置顶</span> : null}
+                                  <span className={styles.title}>
+                                    {thread.title || "未命名会话"}
                                   </span>
-                                ) : null}
+                                  {unread > 0 ? (
+                                    <span
+                                      className={styles.unreadBadge}
+                                      data-testid="thread-unread"
+                                      aria-label={`${unread} 条未读`}
+                                    >
+                                      {unread > 99 ? "99+" : unread}
+                                    </span>
+                                  ) : null}
+                                </span>
                                 {thread.preview ? (
                                   <span className={styles.meta}>
                                     <span className={styles.preview}>{thread.preview}</span>
@@ -450,9 +488,9 @@ export function ThreadRail({
                           </button>
                         ) : null}
                       </div>
-                    ) : (
+                    ) : group.threads.length === 0 ? (
                       <p className={styles.emptyHint}>还没有对话</p>
-                    )}
+                    ) : null}
                   </section>
                 );
               })

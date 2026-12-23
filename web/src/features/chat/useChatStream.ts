@@ -30,7 +30,7 @@ export interface UseChatStream {
   store: ChatStreamStore;
   transport: StreamTransport;
   /** Track a server-started turn (regenerate / edit) so deltas keep painting. */
-  trackTurn: (turnId: string) => void;
+  trackTurn: (turnId: string, afterSeq?: number) => void;
   /**
    * Send with optimistic bubble + 2s ack rollback. Returns false when the
    * optimistic message was withdrawn (caller restores the composer text).
@@ -274,8 +274,8 @@ export function useChatStream(
     }
   };
 
-  const trackTurn = (turnId: string) => {
-    store.beginTracking(turnId);
+  const trackTurn = (turnId: string, afterSeq?: number) => {
+    store.beginTracking(turnId, afterSeq);
     const id = threadIdRef.current;
     if (id) {
       openStream(id, store.getSnapshot().lastEventSeq, sessionEpoch.current);

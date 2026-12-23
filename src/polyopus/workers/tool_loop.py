@@ -13,6 +13,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from polyopus.kernel.tools import (
+    NON_WORKSPACE_TOOLS,
     SKILL_READ_TOOL,
     SUBAGENT_TOOL,
     ToolError,
@@ -236,11 +237,11 @@ def _execute_call(
                 reason="skill.read",
             )
         else:
-            if workspace is None and internal != "web.search":
+            if workspace is None and internal not in NON_WORKSPACE_TOOLS:
                 raise ToolError("TOOL_WORKSPACE", "工作区未配置，无法执行内置工具")
             result = dispatch(
                 internal, workspace or Path("."), arguments_json,
-                conn=conn, tenant_id=tenant_id,
+                conn=conn, tenant_id=tenant_id, thread_id=thread_id,
             )
             output = result.output
             if internal == "fs.write":
@@ -283,18 +284,21 @@ def _execute_call(
                         "toolCallId": call_id, "source": source},
             )
         offload_meta: dict[str, object] | None = None
-        try:
-            from polyopus.config import load_settings
-            from polyopus.domains.conversations import offload as output_offload
+        # artifact.read is the recovery path for an offloaded output; offloading
+        # its page again would trap the model in a read -> artifact loop.
+        if internal != "artifact.read":
+            try:
+                from polyopus.config import load_settings
+                from polyopus.domains.conversations import offload as output_offload
 
-            offload_workspace = workspace or Path(load_settings().workspace_dir)
-            output_json, offload_meta = output_offload.maybe_offload_tool_output(
-                conn, tenant_id=tenant_id, thread_id=thread_id,
-                turn_id=turn_id, run_id=run_id, tool_key=internal,
-                workspace=offload_workspace, output_json=output_json,
-            )
-        except Exception:  # noqa: BLE001 - offload is best effort
-            offload_meta = None
+                offload_workspace = workspace or Path(load_settings().workspace_dir)
+                output_json, offload_meta = output_offload.maybe_offload_tool_output(
+                    conn, tenant_id=tenant_id, thread_id=thread_id,
+                    turn_id=turn_id, run_id=run_id, tool_key=internal,
+                    workspace=offload_workspace, output_json=output_json,
+                )
+            except Exception:  # noqa: BLE001 - offload is best effort
+                offload_meta = None
         event_output: object = (
             json.loads(output_json) if offload_meta is not None else output
         )

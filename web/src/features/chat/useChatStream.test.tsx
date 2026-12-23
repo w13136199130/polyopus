@@ -286,6 +286,32 @@ describe("useChatStream stream ownership", () => {
     expect(onSendError).toHaveBeenCalledTimes(1);
   });
 
+  it("trackTurn starts from a supplied requeue cursor and keeps painting", () => {
+    const { result } = renderStream("t1");
+    act(() => {
+      result.current.trackTurn("tu_1", 1092);
+    });
+    const active = fake.connects.at(-1);
+    expect(active?.afterSeq).toBe(1092);
+    expect(result.current.store.getSnapshot().lastEventSeq).toBe(1092);
+
+    act(() => {
+      fake.emitFrame(delta(1091, "旧尝试", "tu_1", "t1"));
+      fake.emitFrame({
+        seq: 1093,
+        type: "message.reasoning",
+        ts: 1093,
+        turnId: "tu_1",
+        threadId: "t1",
+        payload: { text: "先思考" },
+      });
+      fake.emitFrame(delta(1100, "新回答", "tu_1", "t1"));
+      result.current.store.flush();
+    });
+    expect(result.current.store.getSnapshot().text).toBe("新回答");
+    expect(result.current.store.getSnapshot().reasoning).toBe("先思考");
+  });
+
   it("reconnects an active stream on transport closed with a fresh controller", async () => {
     const pending = deferred<PostTurnResult>();
     vi.mocked(threads.postTurn).mockImplementation(() => pending.promise);

@@ -79,7 +79,11 @@ export function SessionMenu({
         data-testid="thread-menu"
         onClick={open}
       >
-        ⋯
+        <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="12" cy="5" r="1.7" />
+          <circle cx="12" cy="12" r="1.7" />
+          <circle cx="12" cy="19" r="1.7" />
+        </svg>
       </button>
       {pos
         ? createPortal(

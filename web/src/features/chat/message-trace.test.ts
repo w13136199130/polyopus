@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { TraceEvent } from "@/lib/api/wire";
-import { formatArgs, summarizeTrace, traceFor } from "./message-trace";
+import {
+  formatArgs, formatOutput, formatToolError, summarizeTrace, toolLabel, traceFor,
+} from "./message-trace";
 
 function event(seq: number, type: string, payload: Record<string, unknown>, turnId = "tu_1"): TraceEvent {
   return { seq, type, ts: 1000 + seq, turnId, payload };
@@ -124,6 +126,69 @@ describe("message-trace", () => {
     expect(turn.steps[0].children).toHaveLength(1);
     expect(turn.steps[0].children?.[0].name).toBe("子智能体 · fs.read");
     expect(turn.steps[0].children?.[0].output).toContain("alpha");
+  });
+
+  it("discards tool steps from earlier edit/regenerate attempts of the same turn", () => {
+    const trace = summarizeTrace([
+      event(1, "turn.started", { model: "deepseek-flash", mode: "act" }),
+      event(2, "tool.started", {
+        tool_call_id: "old_tc", name: "skill.read", args_preview: '{"slug":"sk_old"}',
+      }),
+      event(3, "tool.failed", {
+        tool_call_id: "old_tc", code: "tool_disabled", message: "tool_disabled",
+      }),
+      event(4, "tool.started", {
+        tool_call_id: "old_list", name: "fs.list", args_preview: "{}",
+      }),
+      event(5, "tool.completed", { tool_call_id: "old_list", output: { items: [] } }),
+      event(6, "turn.finished", { status: "completed", finish_reason: "stop" }),
+      event(7, "turn.requeued", { reason: "edit" }),
+      event(8, "turn.started", { model: "deepseek-flash", mode: "act" }),
+      event(9, "tool.started", {
+        tool_call_id: "new_list", name: "fs.list", args_preview: "{}",
+      }),
+      event(10, "tool.completed", { tool_call_id: "new_list", output: { items: [] } }),
+      event(11, "turn.finished", { status: "completed", finish_reason: "stop" }),
+    ]);
+    const turn = traceFor(trace, "tu_1");
+    expect(turn.steps).toHaveLength(1);
+    expect(turn.steps[0]).toMatchObject({ id: "new_list", name: "fs.list", status: "ok" });
+    expect(turn.finished).toBe(true);
+    expect(turn.durationMs).toBe(3000);
+  });
+
+  it("renders fs.list with a readable Chinese label, path and folder summary", () => {
+    const trace = summarizeTrace([
+      event(1, "tool.started", {
+        tool_call_id: "tc_list", name: "fs.list", args_preview: "{}",
+      }),
+      event(2, "tool.completed", {
+        tool_call_id: "tc_list",
+        output: {
+          path: ".",
+          items: [
+            { name: "notes", path: "notes", type: "dir", size: 0 },
+            { name: "outputs", path: "outputs", type: "dir", size: 0 },
+            { name: "hello.md", path: "hello.md", type: "file", size: 22 },
+          ],
+          truncated: false,
+        },
+      }),
+    ]);
+    const step = traceFor(trace, "tu_1").steps[0];
+    expect(toolLabel("fs.list")).toBe("查看文件夹");
+    expect(toolLabel("fs.grep")).toBe("搜索文件内容");
+    expect(step.args).toBe("根目录");
+    expect(step.output).toContain("位置：根目录");
+    expect(step.output).toContain("notes/（文件夹）");
+    expect(step.output).toContain("hello.md（22 B）");
+    expect(step.output).not.toContain('"items"');
+    expect(formatArgs("fs.list", '{"path":"notes"}')).toBe("notes");
+    expect(formatArgs("fs.grep", '{"pattern":"TODO","path":"outputs"}'))
+      .toBe("“TODO” · outputs");
+    expect(formatOutput("fs.write", { path: "outputs/a.py", bytes: 1024 }))
+      .toContain("已写入 outputs/a.py");
+    expect(formatToolError("tool_disabled")).toBe("该工具当前未启用");
   });
 
   it("formatArgs prefers the path and trims unknown payloads", () => {

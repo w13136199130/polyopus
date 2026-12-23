@@ -62,13 +62,20 @@ export class ChatStreamStore {
 
   /** Immediate notify (status/structure changes). */
   private commit(patch: Partial<ChatStreamSnapshot>): void {
+    // The snapshot already carries any buffered delta text, so an immediate
+    // paint supersedes the pending coalesced one.
+    if (this.paintTimer) {
+      clearTimeout(this.paintTimer);
+      this.paintTimer = null;
+    }
+    this.dirtyText = false;
     this.snapshot = { ...this.snapshot, ...patch };
     this.notify();
   }
 
-  /** Coalesced notify for high-frequency text deltas. */
-  private commitText(text: string): void {
-    this.snapshot = { ...this.snapshot, text };
+  /** Coalesced notify for high-frequency streaming deltas. */
+  private commitStreaming(patch: Partial<ChatStreamSnapshot>): void {
+    this.snapshot = { ...this.snapshot, ...patch };
     this.dirtyText = true;
     if (this.paintTimer) return;
     this.paintTimer = setTimeout(() => {
@@ -76,6 +83,11 @@ export class ChatStreamStore {
       this.dirtyText = false;
       this.notify();
     }, PAINT_MS);
+  }
+
+  /** Coalesced notify for high-frequency text deltas. */
+  private commitText(text: string): void {
+    this.commitStreaming({ text });
   }
 
   /** Flush any pending paint immediately (turn end, unmount). */
@@ -168,6 +180,11 @@ export class ChatStreamStore {
     // Duplicate/replayed seqs (e.g. an old connection racing a reconnect) are
     // never applied twice.
     if (frame.seq <= snapshot.lastEventSeq) return;
+    // Before the POST ack arrives we don't know our turnId yet. Frames that
+    // arrive in this window may be the new turn's early deltas; drop them but
+    // do NOT advance the cursor, so the reconnect after ack() replays them
+    // instead of permanently skipping the first tokens.
+    if (snapshot.status === "optimistic") return;
     // Optimistic send has no turnId yet: replayed frames belong to an older
     // turn and must not paint into the new bubble. Only advance the cursor.
     if (!snapshot.turnId && frame.turnId) {
@@ -188,7 +205,9 @@ export class ChatStreamStore {
       }
       case "message.reasoning": {
         const text = String((frame.payload as { text?: string })?.text ?? "");
-        if (text) this.commit({ reasoning: this.snapshot.reasoning + text });
+        if (text) {
+          this.commitStreaming({ reasoning: this.snapshot.reasoning + text });
+        }
         break;
       }
       case "message.completed": {
@@ -231,8 +250,10 @@ export class ChatStreamStore {
   }
 
   /** Track a turn started outside this store (regenerate / edit-resend):
-   * future deltas paint until its terminal event. */
-  beginTracking(turnId: string): void {
+   * future deltas paint until its terminal event. `afterSeq` pins the replay
+   * cursor to the server's requeue event so earlier attempts of the same
+   * turn_id are not replayed into this bubble. */
+  beginTracking(turnId: string, afterSeq?: number): void {
     this.flush();
     this.commit({
       turnId,
@@ -241,6 +262,7 @@ export class ChatStreamStore {
       reasoning: "",
       userMessageId: null,
       pendingUser: null,
+      lastEventSeq: afterSeq ?? this.snapshot.lastEventSeq,
     });
   }
 

@@ -152,7 +152,7 @@ export interface PackPatchBody { description?: string | null; name?: string | nu
 export interface PackageValidateBody { contentBase64: string; filename?: string; signature?: string | null; signer?: string }
 export interface PasskeyBody { loginEnabled?: boolean; origins?: Array<string>; rpId?: string; rpName?: string }
 export interface PatchCronBody { enabled?: boolean | null; name?: string | null; schedule?: string | null; text?: string | null; timezone?: string | null }
-export interface PatchThreadBody { pinned?: boolean | null; settings?: Record<string, unknown> | null; title?: string | null }
+export interface PatchThreadBody { pinned?: boolean | null; settings?: Record<string, unknown> | null; status?: "active" | "archived" | null; title?: string | null }
 export interface Personality { mbti?: string | null }
 export interface PersonalityBody { mbti?: string | null }
 export interface PluginPatchBody { enabled?: boolean | null; reason?: string; revoked?: boolean | null; version?: string }
@@ -212,6 +212,9 @@ export interface TeamStopBody { scope?: string }
 export interface TenantPurgeBody { confirmName: string; reason: string }
 export interface TestReplyBody { callback_url?: string | null }
 export interface Thread { agentId?: string | null; agentVersionId?: string | null; branchOf?: string | null; createdAt: number; lastMessageAt: number | null; ownerId?: string; pinned?: boolean; preview?: string | null; readOnly?: boolean; settings?: ThreadSettings; source?: string; sourceLabel?: string; status: string; threadId: string; title: string; unreadCount: number; visibility?: string }
+export interface ThreadBulkBody { action: "archive" | "unarchive" | "delete"; compact?: boolean; threadIds: Array<string> }
+export interface ThreadBulkFailure { reason: string; threadId: string }
+export interface ThreadBulkResponse { action: string; affected: Array<string>; failed: Array<ThreadBulkFailure>; ok: boolean }
 export interface ThreadDeleteResponse { compact?: boolean; ok: boolean; threadId: string; vacuumed?: boolean }
 export interface ThreadListResponse { items: Array<Thread> }
 export interface ThreadSettings { approvalPolicy?: "ask" | "auto"; approvedTools?: Array<string>; connectorIds?: Array<string>; dismissedTaskTurns?: Array<string>; kbIds?: Array<string>; mode?: "act" | "ask" | "plan"; model?: string; subagentIds?: Array<string>; ticketCards?: Record<string, string>; [key: string]: unknown }
@@ -222,7 +225,7 @@ export interface TopicPatchBody { summary?: string | null; title?: string | null
 export interface TopicRebuildBody { agentId?: string | null }
 export interface TraceEvent { payload: Record<string, unknown>; runId?: string | null; seq: number; ts: number; turnId?: string | null; type: string }
 export interface TranscribeBody { audioBase64: string; contentType?: string; filename?: string; model?: string | null }
-export interface TurnActionResponse { status: string; turnId: string }
+export interface TurnActionResponse { eventSeq?: number; status: string; turnId: string }
 export interface UpdateMeBody { displayName?: string | null; notificationPrefs?: Record<string, boolean> | null }
 export interface UpdateQuotaBody { limit: number }
 export interface UpdateTicketBody { assigneeId?: string | null; content?: string | null; title?: string | null }
@@ -542,6 +545,7 @@ export const OPENAPI_ROUTES = {
   "POST /api/v1/teams/{team_id}/runs": "start_team_run_api_v1_teams__team_id__runs_post",
   "POST /api/v1/teams/{team_id}/stop": "stop_team_api_v1_teams__team_id__stop_post",
   "POST /api/v1/threads": "create_thread_api_v1_threads_post",
+  "POST /api/v1/threads/bulk": "bulk_threads_api_v1_threads_bulk_post",
   "POST /api/v1/threads/{thread_id}/branch": "branch_thread_api_v1_threads__thread_id__branch_post",
   "POST /api/v1/threads/{thread_id}/compact": "compact_thread_api_v1_threads__thread_id__compact_post",
   "POST /api/v1/threads/{thread_id}/read": "mark_thread_read_api_v1_threads__thread_id__read_post",
@@ -4958,6 +4962,21 @@ export interface OpenApiOperations {
     response: Thread;
     responses: {
     "201": Thread;
+    "422": HTTPValidationError;
+    };
+  };
+  "POST /api/v1/threads/bulk": {
+    operationId: "bulk_threads_api_v1_threads_bulk_post";
+    method: "POST";
+    path: "/api/v1/threads/bulk";
+  requestBody: ThreadBulkBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: ThreadBulkResponse;
+    responses: {
+    "200": ThreadBulkResponse;
     "422": HTTPValidationError;
     };
   };

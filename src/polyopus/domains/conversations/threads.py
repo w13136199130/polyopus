@@ -241,10 +241,11 @@ def update_thread(
     thread_id: str,
     title: str | None = None,
     pinned: bool | None = None,
+    status: str | None = None,
     settings: dict[str, Any] | None = None,
     viewer_id: str | None = None,
 ) -> Thread:
-    """Rename / pin / replace composer settings for one session.
+    """Rename / pin / archive / replace composer settings for one session.
 
     Only fields present in the request change; `settings` is a full
     replacement, which is what the composer's toggle handlers send (they
@@ -265,6 +266,13 @@ def update_thread(
     if pinned is not None:
         updates.append("pinned = ?")
         params.append(1 if pinned else 0)
+    if status is not None:
+        if status not in ("active", "archived"):
+            raise AppError(
+                "VALIDATION_FAILED", details={"fields": {"status": "active|archived"}}
+            )
+        updates.append("status = ?")
+        params.append(status)
     if settings is not None:
         merged = {**current.settings, **settings}
         if viewer_id is not None:
@@ -390,6 +398,82 @@ def delete_thread(
     result["purged"] = counts
     result["vacuumed"] = vacuumed
     return result
+
+
+def bulk_update_threads(
+    conn: sqlite3.Connection,
+    *,
+    tenant_id: str,
+    owner_id: str,
+    thread_ids: list[str],
+    action: str,
+    compact: bool = False,
+) -> dict[str, Any]:
+    """Archive/unarchive or delete many owned conversations in one request.
+
+    The management dialog sends explicit ids (from its scrollable multi-select
+    list); each row is still permission-checked and failures are returned per
+    thread instead of rolling back the successful ones."""
+    if action not in ("archive", "unarchive", "delete"):
+        raise AppError("VALIDATION_FAILED", details={"fields": {"action": "invalid"}})
+    unique_ids: list[str] = []
+    seen: set[str] = set()
+    for raw in thread_ids:
+        thread_id = str(raw).strip()
+        if thread_id and thread_id not in seen:
+            seen.add(thread_id)
+            unique_ids.append(thread_id)
+    if not unique_ids:
+        raise AppError(
+            "VALIDATION_FAILED", details={"fields": {"threadIds": "required"}}
+        )
+    if len(unique_ids) > 500:
+        raise AppError(
+            "VALIDATION_FAILED", details={"fields": {"threadIds": "too_many"}}
+        )
+    affected: list[str] = []
+    failed: list[dict[str, str]] = []
+    now = int(time.time())
+    for thread_id in unique_ids:
+        try:
+            if action == "delete":
+                delete_thread(
+                    conn, tenant_id=tenant_id, owner_id=owner_id,
+                    thread_id=thread_id, compact=compact,
+                )
+            else:
+                get_thread(
+                    conn, tenant_id=tenant_id, owner_id=owner_id,
+                    thread_id=thread_id,
+                )
+                status = "archived" if action == "archive" else "active"
+                conn.execute(
+                    "UPDATE threads SET status = ?, updated_at = ?"
+                    " WHERE tenant_id = ? AND thread_id = ?"
+                    " AND owner_id = ? AND deleted_at IS NULL",
+                    (status, now, tenant_id, thread_id, owner_id),
+                )
+                conn.commit()
+            affected.append(thread_id)
+        except AppError as exc:
+            failed.append({
+                "threadId": thread_id,
+                "reason": exc.normalized_code(),
+            })
+    from polyopus.domains.audit import service as audit
+
+    audit.record(
+        conn, tenant_id=tenant_id, action=f"thread.bulk.{action}", result="ok",
+        actor_id=owner_id, resource_type="thread",
+        detail={"affected": affected, "failed": failed, "compact": compact},
+    )
+    conn.commit()
+    return {
+        "ok": True,
+        "action": action,
+        "affected": affected,
+        "failed": failed,
+    }
 
 
 def branch_thread(

@@ -53,6 +53,7 @@ class PostTurnBody(BaseModel):
 class PatchThreadBody(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=200)
     pinned: bool | None = None
+    status: Literal["active", "archived"] | None = None
     # Full replacement of the composer state; the UI always sends the whole
     # object so removing the last KB/connector is expressible.
     settings: dict[str, Any] | None = None
@@ -86,6 +87,15 @@ class PatchThreadBody(BaseModel):
         if value.get("approvalPolicy") not in (None, "ask", "auto"):
             raise ValueError("approvalPolicy must be ask or auto")
         return value
+
+
+class ThreadBulkBody(BaseModel):
+    action: Literal["archive", "unarchive", "delete"]
+    thread_ids: list[str] = Field(
+        min_length=1, max_length=500,
+        validation_alias=AliasChoices("threadIds", "thread_ids"),
+    )
+    compact: bool = False
 
 
 class BranchThreadBody(BaseModel):
@@ -232,9 +242,22 @@ def patch_thread(
     thread = service.update_thread(
         conn, tenant_id=user.tenant_id, owner_id=user.user_id,
         thread_id=thread_id, title=body.title, pinned=body.pinned,
-        settings=body.settings, viewer_id=user.user_id,
+        status=body.status, settings=body.settings, viewer_id=user.user_id,
     )
     return _thread_payload(thread, user.user_id)
+
+
+@router.post("/bulk")
+def bulk_threads(
+    body: ThreadBulkBody,
+    user: User = Depends(require_permission("chat:write")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    """Batch archive/unarchive/delete conversations (management list)."""
+    return service.bulk_update_threads(
+        conn, tenant_id=user.tenant_id, owner_id=user.user_id,
+        thread_ids=body.thread_ids, action=body.action, compact=body.compact,
+    )
 
 
 @router.delete("/{thread_id}")
@@ -391,11 +414,11 @@ def regenerate_turn(
     conn: Connection = Depends(get_db),
     store: EventStore = Depends(get_store),
 ) -> dict[str, object]:
-    service.requeue_turn(
+    _turn_id, event_seq = service.requeue_turn_event(
         conn, store, tenant_id=user.tenant_id, owner_id=user.user_id,
         thread_id=thread_id, turn_id=turn_id,
     )
-    return {"turnId": turn_id, "status": "queued"}
+    return {"turnId": turn_id, "status": "queued", "eventSeq": event_seq}
 
 
 @router.post("/{thread_id}/turns/{turn_id}/edit", status_code=202)
@@ -407,11 +430,11 @@ def edit_turn(
     conn: Connection = Depends(get_db),
     store: EventStore = Depends(get_store),
 ) -> dict[str, object]:
-    service.requeue_turn(
+    _turn_id, event_seq = service.requeue_turn_event(
         conn, store, tenant_id=user.tenant_id, owner_id=user.user_id,
         thread_id=thread_id, turn_id=turn_id, content=body.content,
     )
-    return {"turnId": turn_id, "status": "queued"}
+    return {"turnId": turn_id, "status": "queued", "eventSeq": event_seq}
 
 
 @router.get("/{thread_id}/trace")

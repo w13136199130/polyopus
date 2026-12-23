@@ -140,6 +140,9 @@ def test_regenerate_soft_deletes_old_answer_and_requeues(client: TestClient, tmp
         f"/api/v1/threads/{thread_id}/turns/{turn_id}/regenerate"
     )
     assert response.status_code == 202, response.text
+    trace = client.get(f"/api/v1/threads/{thread_id}/trace").json()["items"]
+    requeued = next(item for item in trace if item["type"] == "turn.requeued")
+    assert response.json()["eventSeq"] == requeued["seq"]
     conn = m.connect(tmp_path / "turns.db")
     turn = conn.execute(
         "SELECT status FROM turns WHERE turn_id = ?", (turn_id,)
@@ -166,7 +169,8 @@ def test_edit_latest_user_message_and_requeue(client: TestClient, tmp_path: Path
     user = next(item for item in messages if item["role"] == "user")
     assert user["content"] == "新问题"
     trace = client.get(f"/api/v1/threads/{thread_id}/trace").json()["items"]
-    assert any(item["type"] == "turn.requeued" for item in trace)
+    requeued = next(item for item in trace if item["type"] == "turn.requeued")
+    assert response.json()["eventSeq"] == requeued["seq"]
 
 
 def test_message_branch_copies_only_up_to_that_message(client: TestClient) -> None:

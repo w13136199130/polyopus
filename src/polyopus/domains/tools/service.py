@@ -7,18 +7,33 @@ never override the policy engine's allow/ask/deny decision.
 
 from __future__ import annotations
 
+import http.client
 import json
 import sqlite3
 import time
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
 
 from polyopus.domains.audit import service as audit
 from polyopus.kernel.tools import (
+    AGENT_LIST_SPEC,
+    CRON_CREATE_SPEC,
+    CRON_DELETE_SPEC,
+    CRON_GET_SPEC,
+    CRON_LIST_SPEC,
+    CRON_RUN_NOW_SPEC,
+    CRON_UPDATE_SPEC,
     GATEWAY_SPECS,
+    KNOWLEDGE_SEARCH_SPEC,
+    MEMORY_GET_SPEC,
+    MEMORY_SAVE_SPEC,
+    MEMORY_SEARCH_SPEC,
     POLICY_SPECS,
+    WEB_FETCH_SPEC,
     ToolError,
     ToolResult,
+    register_domain_handler,
     register_web_search_handler,
 )
 from polyopus.kernel.tools.web_search import parse_web_search_arguments
@@ -33,6 +48,7 @@ def execute_web_search(
     *,
     conn: object | None = None,
     tenant_id: str = "default",
+    **_context: object,
 ) -> ToolResult:
     """Domain-backed implementation injected into the pure kernel dispatcher."""
     from polyopus.domains.models import runtime
@@ -49,7 +65,664 @@ def execute_web_search(
     return ToolResult(ok=True, output=output)
 
 
+def _parse_tool_args(arguments_json: str) -> dict[str, Any]:
+    try:
+        parsed = json.loads(arguments_json or "{}")
+    except json.JSONDecodeError as exc:
+        raise ToolError("TOOL_ARGS_INVALID", str(exc)) from exc
+    if not isinstance(parsed, dict):
+        raise ToolError("TOOL_ARGS_INVALID", "工具参数必须是 JSON 对象")
+    return parsed
+
+
+def _int_arg(value: Any, default: int, low: int, high: int) -> int:
+    try:
+        parsed = int(value if value is not None else default)
+    except (TypeError, ValueError):
+        parsed = default
+    return max(low, min(high, parsed))
+
+
+def _tool_context(
+    conn: object | None,
+    tenant_id: str,
+    *,
+    thread_id: str | None = None,
+    owner_id: str | None = None,
+    user_id: str | None = None,
+    agent_id: str | None = None,
+) -> tuple[str, str]:
+    """Resolve the acting owner/agent from explicit context or the thread row."""
+    owner = owner_id or user_id or ""
+    agent = agent_id or ""
+    if conn is not None and thread_id:
+        row = conn.execute(  # type: ignore[attr-defined]
+            "SELECT owner_id, agent_id FROM threads"
+            " WHERE tenant_id = ? AND thread_id = ?",
+            (tenant_id, thread_id),
+        ).fetchone()
+        if row is not None:
+            owner = owner or str(row["owner_id"] or "")
+            agent = agent or str(row["agent_id"] or "")
+    return owner, agent
+
+
+class _PageText(HTMLParser):
+    """Small stdlib HTML -> readable title/text extractor."""
+
+    SKIP = {"script", "style", "noscript", "svg", "template"}
+    BLOCK = {
+        "p", "div", "br", "li", "tr", "td", "th", "h1", "h2", "h3",
+        "h4", "h5", "h6", "section", "article", "header", "footer",
+    }
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.parts: list[str] = []
+        self.title_parts: list[str] = []
+        self._skip = 0
+        self._in_title = False
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        name = tag.lower()
+        if name in self.SKIP:
+            self._skip += 1
+        if name == "title":
+            self._in_title = True
+        if self._skip == 0 and name in self.BLOCK:
+            self.parts.append(" ")
+
+    def handle_endtag(self, tag: str) -> None:
+        name = tag.lower()
+        if name in self.SKIP and self._skip:
+            self._skip -= 1
+        if name == "title":
+            self._in_title = False
+        if self._skip == 0 and name in self.BLOCK:
+            self.parts.append(" ")
+
+    def handle_data(self, data: str) -> None:
+        if self._skip:
+            return
+        if self._in_title:
+            self.title_parts.append(data)
+        else:
+            self.parts.append(data)
+
+
+def _extract_html(body: str) -> tuple[str, str]:
+    parser = _PageText()
+    try:
+        parser.feed(body)
+        parser.close()
+    except Exception:  # noqa: BLE001 - malformed HTML still keeps text
+        return "", body
+    title = " ".join("".join(parser.title_parts).split())
+    text = " ".join("".join(parser.parts).split())
+    return title, text
+
+
+def _web_fetch_error(exc: AppError) -> str:
+    details = exc.details if isinstance(exc.details, dict) else {}
+    reason = str(details.get("reason") or "")
+    host = str(details.get("host") or "")
+    if reason == "https_required":
+        return "web.fetch 仅支持 HTTPS 公开网页；当前地址是 HTTP 或缺少协议"
+    if reason == "private_target_blocked":
+        return f"出于安全限制，不能访问本地/内网地址（{host or 'private'}）"
+    if reason == "credentials in url are not allowed":
+        return "URL 中不允许包含用户名或密码"
+    if reason == "missing host":
+        return "URL 缺少有效域名"
+    return f"网页地址未通过安全校验：{reason or exc.code}"
+
+
+def execute_web_fetch(
+    _root: Path,
+    arguments_json: str,
+    *,
+    conn: object | None = None,
+    tenant_id: str = "default",
+    **_context: object,
+) -> ToolResult:
+    from polyopus.platform.security import egress
+
+    args = _parse_tool_args(arguments_json)
+    url = str(args.get("url") or "").strip()
+    if not url:
+        raise ToolError("TOOL_ARGS_INVALID", "url is required")
+    max_chars = _int_arg(args.get("max_chars"), 4000, 200, 12000)
+    try:
+        response = egress.pinned_http_request(
+            "GET",
+            url,
+            headers={
+                "User-Agent": "PolyOpus-WebFetch/1.0",
+                "Accept": "text/html,text/plain,application/json;q=0.9,*/*;q=0.5",
+            },
+            timeout=10.0,
+            field="url",
+            max_bytes=256 * 1024,
+            dev=False,
+            require_https=True,
+            allow_private=False,
+        )
+    except AppError as exc:
+        raise ToolError(exc.normalized_code(), _web_fetch_error(exc)) from exc
+    except (TimeoutError, OSError, http.client.HTTPException, ValueError) as exc:
+        raise ToolError("TOOL_FAILED", f"网页请求失败：{exc}") from exc
+    status = int(response.status)
+    if status >= 400:
+        raise ToolError("TOOL_FAILED", f"网页返回 HTTP {status}")
+    content_type = str(response.headers.get("content-type") or "").lower()
+    body = response.body.decode("utf-8", errors="replace")
+    if "html" in content_type or body.lstrip().startswith("<"):
+        title, text = _extract_html(body)
+    elif (
+        not content_type
+        or content_type.startswith("text/")
+        or "json" in content_type
+        or "xml" in content_type
+    ):
+        title, text = "", " ".join(body.split())
+    else:
+        raise ToolError("TOOL_UNSUPPORTED", f"不支持的内容类型：{content_type}")
+    truncated = bool(response.truncated) or len(text) > max_chars
+    return ToolResult(ok=True, output={
+        "url": url,
+        "status": status,
+        "contentType": content_type or "text/plain",
+        "title": title[:200],
+        "text": text[:max_chars],
+        "truncated": truncated,
+    })
+
+
+def execute_memory_search(
+    _root: Path,
+    arguments_json: str,
+    *,
+    conn: object | None = None,
+    tenant_id: str = "default",
+    thread_id: str | None = None,
+    owner_id: str | None = None,
+    agent_id: str | None = None,
+    user_id: str | None = None,
+    **_context: object,
+) -> ToolResult:
+    if conn is None:
+        raise ToolError("TOOL_CONTEXT", "memory.search needs a database connection")
+    args = _parse_tool_args(arguments_json)
+    query = str(args.get("query") or "").strip()
+    if not query:
+        raise ToolError("TOOL_ARGS_INVALID", "query is required")
+    kind = str(args.get("kind") or "").strip() or None
+    if kind and kind not in {"fact", "preference", "episode", "profile", "skill"}:
+        raise ToolError("TOOL_ARGS_INVALID", "kind is invalid")
+    limit = _int_arg(args.get("limit"), 5, 1, 20)
+    owner, _agent = _tool_context(
+        conn, tenant_id, thread_id=thread_id, owner_id=owner_id,
+        user_id=user_id, agent_id=agent_id,
+    )
+    from polyopus.domains.memory import api as memory_api
+
+    try:
+        rows = memory_api.search_atoms(
+            conn, tenant_id, query, owner_id=owner or None, limit=limit,  # type: ignore[arg-type]
+        )
+    except AppError as exc:
+        raise ToolError(exc.normalized_code(), str(exc)) from exc
+    items = []
+    for row in rows:
+        atom = row["atom"]
+        if kind and atom.get("kind") != kind:
+            continue
+        items.append({
+            "atomId": atom.get("id"),
+            "kind": atom.get("kind"),
+            "text": atom.get("text"),
+            "score": row.get("score"),
+            "source": atom.get("source"),
+            "updatedAt": atom.get("updatedAt"),
+        })
+    return ToolResult(ok=True, output={
+        "query": query, "count": len(items), "items": items,
+    })
+
+
+def execute_memory_get(
+    _root: Path,
+    arguments_json: str,
+    *,
+    conn: object | None = None,
+    tenant_id: str = "default",
+    thread_id: str | None = None,
+    owner_id: str | None = None,
+    agent_id: str | None = None,
+    user_id: str | None = None,
+    **_context: object,
+) -> ToolResult:
+    if conn is None:
+        raise ToolError("TOOL_CONTEXT", "memory.get needs a database connection")
+    args = _parse_tool_args(arguments_json)
+    atom_id = str(args.get("atom_id") or "").strip()
+    if not atom_id:
+        raise ToolError("TOOL_ARGS_INVALID", "atom_id is required")
+    owner, _agent = _tool_context(
+        conn, tenant_id, thread_id=thread_id, owner_id=owner_id,
+        user_id=user_id, agent_id=agent_id,
+    )
+    from polyopus.domains.memory import api as memory_api
+
+    atom = memory_api.get_atom(
+        conn, tenant_id, atom_id, owner_id=owner or None,  # type: ignore[arg-type]
+    )
+    if atom is None:
+        raise ToolError("TOOL_NOT_FOUND", "未找到该记忆")
+    return ToolResult(ok=True, output={"atom": atom})
+
+
+def execute_memory_save(
+    _root: Path,
+    arguments_json: str,
+    *,
+    conn: object | None = None,
+    tenant_id: str = "default",
+    thread_id: str | None = None,
+    owner_id: str | None = None,
+    agent_id: str | None = None,
+    user_id: str | None = None,
+    **_context: object,
+) -> ToolResult:
+    if conn is None:
+        raise ToolError("TOOL_CONTEXT", "memory.save needs a database connection")
+    args = _parse_tool_args(arguments_json)
+    text = str(args.get("text") or "").strip()
+    if not text:
+        raise ToolError("TOOL_ARGS_INVALID", "text is required")
+    if len(text) > 2000:
+        raise ToolError("TOOL_ARGS_INVALID", "text must be at most 2000 characters")
+    kind = str(args.get("kind") or "fact").strip() or "fact"
+    if kind not in {"fact", "preference", "episode", "profile", "skill"}:
+        raise ToolError("TOOL_ARGS_INVALID", "kind is invalid")
+    owner, agent = _tool_context(
+        conn, tenant_id, thread_id=thread_id, owner_id=owner_id,
+        user_id=user_id, agent_id=agent_id,
+    )
+    if not owner:
+        raise ToolError("TOOL_CONTEXT", "无法确定要保存到哪个用户")
+    from polyopus.domains.memory import api as memory_api
+    from polyopus.domains.memory import atoms as memory_atoms
+
+    sensitive = memory_atoms.screen_sensitive(text)
+    if sensitive:
+        raise ToolError("TOOL_ARGS_INVALID", f"内容疑似敏感信息（{sensitive}），不会写入记忆")
+    atom = memory_api.create_atom(
+        conn, tenant_id, kind=kind, text=text, owner_id=owner,  # type: ignore[arg-type]
+        agent_id=agent or "*", scope="user", by=owner,
+    )
+    return ToolResult(ok=True, output={
+        "atomId": atom.get("id"),
+        "kind": atom.get("kind"),
+        "text": atom.get("text"),
+        "status": atom.get("status"),
+    })
+
+
+def execute_knowledge_search(
+    _root: Path,
+    arguments_json: str,
+    *,
+    conn: object | None = None,
+    tenant_id: str = "default",
+    thread_id: str | None = None,
+    owner_id: str | None = None,
+    agent_id: str | None = None,
+    user_id: str | None = None,
+    **_context: object,
+) -> ToolResult:
+    if conn is None:
+        raise ToolError("TOOL_CONTEXT", "knowledge.search needs a database connection")
+    args = _parse_tool_args(arguments_json)
+    query = str(args.get("query") or "").strip()
+    if not query:
+        raise ToolError("TOOL_ARGS_INVALID", "query is required")
+    kb_id = str(args.get("kb_id") or "").strip()
+    top_k = _int_arg(args.get("top_k"), 5, 1, 10)
+    owner, _agent = _tool_context(
+        conn, tenant_id, thread_id=thread_id, owner_id=owner_id,
+        user_id=user_id, agent_id=agent_id,
+    )
+    from polyopus.domains.knowledge import service as knowledge
+
+    try:
+        if kb_id:
+            knowledge.ensure_access(
+                conn, kb_id, tenant_id=tenant_id, user_id=owner, write=False,  # type: ignore[arg-type]
+            )
+            kb = knowledge.get_kb(conn, kb_id, tenant_id=tenant_id)  # type: ignore[arg-type]
+            kbs = [{"kbId": kb_id, "name": kb.get("name") or kb_id}]
+        else:
+            kbs = knowledge.list_kbs(
+                conn, tenant_id=tenant_id, viewer_id=owner or None,  # type: ignore[arg-type]
+            )
+    except AppError as exc:
+        raise ToolError(exc.normalized_code(), str(exc)) from exc
+    hits: list[dict[str, Any]] = []
+    for kb_item in kbs[:10]:
+        current_kb = str(kb_item["kbId"])
+        try:
+            result = knowledge.search(
+                conn, current_kb, query, tenant_id=tenant_id, top_k=top_k,  # type: ignore[arg-type]
+                mode="auto",
+            )
+        except AppError as exc:
+            if kb_id:
+                raise ToolError(exc.normalized_code(), str(exc)) from exc
+            continue
+        for hit in result.get("hits") or []:
+            hits.append({
+                "kbId": current_kb,
+                "kbName": kb_item.get("name") or current_kb,
+                "doc": hit.get("doc"),
+                "heading": hit.get("heading"),
+                "score": hit.get("score"),
+                "content": hit.get("content"),
+            })
+        if len(hits) >= top_k and not kb_id:
+            break
+    return ToolResult(ok=True, output={
+        "query": query,
+        "count": len(hits[:top_k]),
+        "items": hits[:top_k],
+    })
+
+
+def _cron_context(
+    conn: object | None, tenant_id: str, *, thread_id: str | None,
+    owner_id: str | None, user_id: str | None, agent_id: str | None,
+) -> tuple[sqlite3.Connection, str]:
+    if conn is None:
+        raise ToolError("TOOL_CONTEXT", "定时任务工具需要数据库连接")
+    owner, _agent = _tool_context(
+        conn, tenant_id, thread_id=thread_id, owner_id=owner_id,
+        user_id=user_id, agent_id=agent_id,
+    )
+    if not owner:
+        raise ToolError("TOOL_CONTEXT", "无法确定定时任务所属用户")
+    return conn, owner  # type: ignore[return-value]
+
+
+def execute_cron_list(
+    _root: Path,
+    arguments_json: str,
+    *,
+    conn: object | None = None,
+    tenant_id: str = "default",
+    thread_id: str | None = None,
+    owner_id: str | None = None,
+    agent_id: str | None = None,
+    user_id: str | None = None,
+    **_context: object,
+) -> ToolResult:
+    db, owner = _cron_context(
+        conn, tenant_id, thread_id=thread_id, owner_id=owner_id,
+        user_id=user_id, agent_id=agent_id,
+    )
+    _parse_tool_args(arguments_json)
+    from polyopus.domains.intake import schedule as schedule_svc
+
+    items = schedule_svc.list_jobs(db, tenant_id, viewer_id=owner)[:100]
+    return ToolResult(ok=True, output={"count": len(items), "items": items})
+
+
+def execute_cron_get(
+    _root: Path,
+    arguments_json: str,
+    *,
+    conn: object | None = None,
+    tenant_id: str = "default",
+    thread_id: str | None = None,
+    owner_id: str | None = None,
+    agent_id: str | None = None,
+    user_id: str | None = None,
+    **_context: object,
+) -> ToolResult:
+    db, owner = _cron_context(
+        conn, tenant_id, thread_id=thread_id, owner_id=owner_id,
+        user_id=user_id, agent_id=agent_id,
+    )
+    args = _parse_tool_args(arguments_json)
+    job_id = str(args.get("cron_job_id") or "").strip()
+    if not job_id:
+        raise ToolError("TOOL_ARGS_INVALID", "cron_job_id is required")
+    from polyopus.domains.intake import schedule as schedule_svc
+
+    try:
+        view = schedule_svc.job_for_viewer(
+            db, job_id, tenant_id=tenant_id, viewer_id=owner,
+        )
+    except AppError as exc:
+        raise ToolError(exc.normalized_code(), str(exc)) from exc
+    if view is None:
+        raise ToolError("TOOL_NOT_FOUND", "未找到该定时任务")
+    return ToolResult(ok=True, output={"job": view})
+
+
+def execute_cron_create(
+    _root: Path,
+    arguments_json: str,
+    *,
+    conn: object | None = None,
+    tenant_id: str = "default",
+    thread_id: str | None = None,
+    owner_id: str | None = None,
+    agent_id: str | None = None,
+    user_id: str | None = None,
+    **_context: object,
+) -> ToolResult:
+    db, owner = _cron_context(
+        conn, tenant_id, thread_id=thread_id, owner_id=owner_id,
+        user_id=user_id, agent_id=agent_id,
+    )
+    args = _parse_tool_args(arguments_json)
+    name = str(args.get("name") or "").strip()[:100]
+    schedule = str(args.get("schedule") or "").strip()[:100]
+    timezone = str(args.get("timezone") or "UTC").strip()[:64]
+    text = str(args.get("text") or "/polyopus 定时任务").strip()[:500]
+    if not name or not schedule:
+        raise ToolError("TOOL_ARGS_INVALID", "name 和 schedule 必填")
+    from polyopus.domains.intake import schedule as schedule_svc
+
+    try:
+        schedule_svc.parse_schedule(schedule)
+        schedule_svc.timezone_of(timezone)
+        source_id = schedule_svc.create_schedule_source(
+            db, name=name, timezone=timezone, tenant_id=tenant_id,
+            created_by=owner,
+        )
+        try:
+            job_id = schedule_svc.upsert_job(
+                db, source_id=source_id, name=name, schedule=schedule,
+                timezone=timezone, text=text, tenant_id=tenant_id,
+                created_by=owner,
+            )
+        except Exception:
+            db.execute(
+                "DELETE FROM sources WHERE tenant_id = ? AND source_id = ?",
+                (tenant_id, source_id),
+            )
+            db.commit()
+            raise
+        view = schedule_svc.job(db, job_id, tenant_id, owner_id=owner)
+    except AppError as exc:
+        raise ToolError(exc.normalized_code(), str(exc)) from exc
+    if view is None:
+        raise ToolError("TOOL_FAILED", "定时任务创建失败")
+    return ToolResult(ok=True, output={"job": view})
+
+
+def execute_cron_update(
+    _root: Path,
+    arguments_json: str,
+    *,
+    conn: object | None = None,
+    tenant_id: str = "default",
+    thread_id: str | None = None,
+    owner_id: str | None = None,
+    agent_id: str | None = None,
+    user_id: str | None = None,
+    **_context: object,
+) -> ToolResult:
+    db, owner = _cron_context(
+        conn, tenant_id, thread_id=thread_id, owner_id=owner_id,
+        user_id=user_id, agent_id=agent_id,
+    )
+    args = _parse_tool_args(arguments_json)
+    job_id = str(args.get("cron_job_id") or "").strip()
+    if not job_id:
+        raise ToolError("TOOL_ARGS_INVALID", "cron_job_id is required")
+    name = args.get("name")
+    schedule = args.get("schedule")
+    timezone = args.get("timezone")
+    text = args.get("text")
+    enabled = args.get("enabled")
+    if all(value is None for value in (name, schedule, timezone, text, enabled)):
+        raise ToolError("TOOL_ARGS_INVALID", "至少提供一个要修改的字段")
+    from polyopus.domains.intake import schedule as schedule_svc
+
+    view: dict[str, Any] | None
+    try:
+        if any(value is not None for value in (name, schedule, timezone, text)):
+            view = schedule_svc.update_job(
+                db, job_id,
+                name=str(name) if name is not None else None,
+                schedule=str(schedule) if schedule is not None else None,
+                timezone=str(timezone) if timezone is not None else None,
+                text=str(text) if text is not None else None,
+                tenant_id=tenant_id, owner_id=owner,
+            )
+        else:
+            view = schedule_svc.job(db, job_id, tenant_id, owner_id=owner)
+            if view is None:
+                raise AppError("NOT_FOUND", details={"cronJobId": job_id})
+        if enabled is not None:
+            view = schedule_svc.set_enabled(
+                db, job_id, bool(enabled), tenant_id=tenant_id, owner_id=owner,
+            )
+    except AppError as exc:
+        raise ToolError(exc.normalized_code(), str(exc)) from exc
+    if view is None:
+        raise ToolError("TOOL_NOT_FOUND", "未找到该定时任务")
+    return ToolResult(ok=True, output={"job": view})
+
+
+def execute_cron_delete(
+    _root: Path,
+    arguments_json: str,
+    *,
+    conn: object | None = None,
+    tenant_id: str = "default",
+    thread_id: str | None = None,
+    owner_id: str | None = None,
+    agent_id: str | None = None,
+    user_id: str | None = None,
+    **_context: object,
+) -> ToolResult:
+    db, owner = _cron_context(
+        conn, tenant_id, thread_id=thread_id, owner_id=owner_id,
+        user_id=user_id, agent_id=agent_id,
+    )
+    args = _parse_tool_args(arguments_json)
+    job_id = str(args.get("cron_job_id") or "").strip()
+    if not job_id:
+        raise ToolError("TOOL_ARGS_INVALID", "cron_job_id is required")
+    from polyopus.domains.intake import schedule as schedule_svc
+
+    try:
+        schedule_svc.delete_job(db, job_id, tenant_id, owner_id=owner)
+    except AppError as exc:
+        raise ToolError(exc.normalized_code(), str(exc)) from exc
+    return ToolResult(ok=True, output={"cronJobId": job_id, "deleted": True})
+
+
+def execute_cron_run_now(
+    _root: Path,
+    arguments_json: str,
+    *,
+    conn: object | None = None,
+    tenant_id: str = "default",
+    thread_id: str | None = None,
+    owner_id: str | None = None,
+    agent_id: str | None = None,
+    user_id: str | None = None,
+    **_context: object,
+) -> ToolResult:
+    db, owner = _cron_context(
+        conn, tenant_id, thread_id=thread_id, owner_id=owner_id,
+        user_id=user_id, agent_id=agent_id,
+    )
+    args = _parse_tool_args(arguments_json)
+    job_id = str(args.get("cron_job_id") or "").strip()
+    if not job_id:
+        raise ToolError("TOOL_ARGS_INVALID", "cron_job_id is required")
+    from polyopus.domains.intake import schedule as schedule_svc
+    from polyopus.platform.events.store import EventStore
+
+    try:
+        result = schedule_svc.run_now(
+            db, EventStore(db), job_id, tenant_id=tenant_id, owner_id=owner,
+        )
+    except AppError as exc:
+        raise ToolError(exc.normalized_code(), str(exc)) from exc
+    return ToolResult(ok=True, output={"cronJobId": job_id, **result})
+
+
+def execute_agent_list(
+    _root: Path,
+    arguments_json: str,
+    *,
+    conn: object | None = None,
+    tenant_id: str = "default",
+    **_context: object,
+) -> ToolResult:
+    if conn is None:
+        raise ToolError("TOOL_CONTEXT", "agent.list needs a database connection")
+    args = _parse_tool_args(arguments_json)
+    limit = _int_arg(args.get("limit"), 50, 1, 100)
+    rows = conn.execute(  # type: ignore[attr-defined]
+        "SELECT agent_id, name, description, status, model, published_version"
+        " FROM agents WHERE tenant_id = ? AND deleted_at IS NULL"
+        " ORDER BY updated_at DESC LIMIT ?",
+        (tenant_id, limit),
+    ).fetchall()
+    items = [
+        {
+            "agentId": str(row["agent_id"]),
+            "name": str(row["name"]),
+            "description": str(row["description"] or ""),
+            "status": str(row["status"] or "draft"),
+            "model": str(row["model"] or ""),
+            "published": row["published_version"] is not None,
+        }
+        for row in rows
+    ]
+    return ToolResult(ok=True, output={"count": len(items), "items": items})
+
+
 register_web_search_handler(execute_web_search)
+register_domain_handler(WEB_FETCH_SPEC.name, execute_web_fetch)
+register_domain_handler(MEMORY_SEARCH_SPEC.name, execute_memory_search)
+register_domain_handler(MEMORY_GET_SPEC.name, execute_memory_get)
+register_domain_handler(MEMORY_SAVE_SPEC.name, execute_memory_save)
+register_domain_handler(KNOWLEDGE_SEARCH_SPEC.name, execute_knowledge_search)
+register_domain_handler(CRON_LIST_SPEC.name, execute_cron_list)
+register_domain_handler(CRON_GET_SPEC.name, execute_cron_get)
+register_domain_handler(CRON_CREATE_SPEC.name, execute_cron_create)
+register_domain_handler(CRON_UPDATE_SPEC.name, execute_cron_update)
+register_domain_handler(CRON_DELETE_SPEC.name, execute_cron_delete)
+register_domain_handler(CRON_RUN_NOW_SPEC.name, execute_cron_run_now)
+register_domain_handler(AGENT_LIST_SPEC.name, execute_agent_list)
 
 
 def _now() -> int:
@@ -77,11 +750,21 @@ def _spec_payload(internal: str) -> dict[str, Any]:
 # `read_only` is exported for future expert presets.
 READ_ONLY_TOOLS: tuple[str, ...] = (
     "artifact.read", "fs.read", "fs.list", "fs.glob", "fs.grep", "time.now",
+    "web.search", "web.fetch", "memory.search", "memory.get",
+    "knowledge.search", "cron.list", "cron.get", "agent.list",
 )
 WORKSPACE_WRITE_TOOLS: tuple[str, ...] = (
     *READ_ONLY_TOOLS, "fs.write", "fs.edit",
 )
-BASELINE_TOOLS = frozenset((*WORKSPACE_WRITE_TOOLS, "skill.read"))
+BASELINE_TOOLS = frozenset((
+    *WORKSPACE_WRITE_TOOLS,
+    "skill.read",
+    "memory.save",
+    "cron.create",
+    "cron.update",
+    "cron.delete",
+    "cron.run_now",
+))
 
 
 def ensure_builtin_tools(
@@ -99,6 +782,23 @@ def ensure_builtin_tools(
         )
     if backfill:
         backfill_legacy_agents(conn, now=now)
+        # Existing experts already have explicit settings rows; materialise
+        # newly added builtin tools so they appear in the UI with the baseline
+        # default instead of looking permanently missing/disabled.
+        for key in GATEWAY_SPECS:
+            conn.execute(
+                "INSERT INTO tool_settings"
+                " (tenant_id, agent_id, tool_key, enabled, updated_at)"
+                " SELECT a.tenant_id, a.agent_id, ?, ?, ? FROM agents a"
+                " WHERE a.deleted_at IS NULL"
+                "  AND EXISTS ("
+                "    SELECT 1 FROM tool_settings s WHERE s.tenant_id = a.tenant_id"
+                "      AND s.agent_id = a.agent_id)"
+                "  AND NOT EXISTS ("
+                "    SELECT 1 FROM tool_settings s2 WHERE s2.tenant_id = a.tenant_id"
+                "      AND s2.agent_id = a.agent_id AND s2.tool_key = ?)",
+                (key, int(key in BASELINE_TOOLS), now, key),
+            )
     conn.commit()
 
 

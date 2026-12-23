@@ -78,21 +78,23 @@
 .time { font-size: 11px; color: var(--text-4); }
 
 .assistantText {
-  font-size: 14px;
-  line-height: 1.75;
+  font-size: 15px;
+  line-height: 1.82;
+  letter-spacing: 0.012em;
   color: var(--text);
   max-width: 840px;
 }
 
 .userBubble {
-  max-width: 620px;
-  padding: 9px 13px;
+  max-width: 640px;
+  padding: 10px 14px;
   border-radius: 12px 12px 3px 12px;
   background: var(--primary-soft);
   border: 1px solid var(--primary-border);
   color: var(--text);
-  font-size: 13.5px;
-  line-height: 1.7;
+  font-size: 14.5px;
+  line-height: 1.75;
+  letter-spacing: 0.01em;
   white-space: pre-wrap;
   word-break: break-word;
 }
@@ -116,6 +118,38 @@
 }
 
 @keyframes blink { 50% { opacity: 0; } }
+
+/* immediate "generating" feedback while waiting for the first token */
+.generating {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-3);
+  font-size: 12px;
+  min-height: 22px;
+}
+
+.generatingDots {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.generatingDots i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--primary);
+  animation: generatingPulse 1.2s ease-in-out infinite;
+}
+
+.generatingDots i:nth-child(2) { animation-delay: 0.15s; }
+.generatingDots i:nth-child(3) { animation-delay: 0.3s; }
+
+@keyframes generatingPulse {
+  0%, 60%, 100% { opacity: 0.25; transform: translateY(0); }
+  30% { opacity: 1; transform: translateY(-2px); }
+}
 
 /* thinking (reasoning) block */
 .thinking {

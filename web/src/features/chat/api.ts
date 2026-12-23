@@ -126,6 +126,33 @@ export function useDeleteThread() {
   });
 }
 
+export type BulkThreadAction = "archive" | "unarchive" | "delete";
+
+/** Batch archive/unarchive/delete from the conversation management dialog. */
+export function useBulkThreadAction() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: {
+      action: BulkThreadAction;
+      threadIds: string[];
+      compact?: boolean;
+    }) => threads.bulk({
+      action: input.action,
+      threadIds: input.threadIds,
+      ...(input.compact ? { compact: true } : {}),
+    }),
+    onSuccess: (result, input) => {
+      void client.invalidateQueries({ queryKey: chatKeys.threads });
+      if (input.action === "delete") {
+        for (const threadId of result.affected) {
+          client.removeQueries({ queryKey: chatKeys.messages(threadId) });
+          client.removeQueries({ queryKey: chatKeys.trace(threadId) });
+        }
+      }
+    },
+  });
+}
+
 export function useBranchThread() {
   const client = useQueryClient();
   return useMutation({

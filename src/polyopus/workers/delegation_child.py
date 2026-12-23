@@ -17,6 +17,7 @@ from polyopus.domains.security import ai_guard
 from polyopus.kernel.models import gateway as gateway_types
 from polyopus.kernel.tools import (
     GATEWAY_SPECS,
+    NON_WORKSPACE_TOOLS,
     POLICY_SPECS,
     SUBAGENT_TOOL,
     Decision,
@@ -373,11 +374,12 @@ def _execute_child_tool(
         turn_id=state.parent_turn_id, run_id=state.parent_run_id,
     )
     try:
-        if workspace is None and internal != "web.search":
+        if workspace is None and internal not in NON_WORKSPACE_TOOLS:
             raise ToolError("TOOL_WORKSPACE", "工作区未配置，无法执行内置工具")
         result = dispatch(
             internal, workspace or Path("."), arguments_json,
-            conn=conn, tenant_id=state.tenant_id,
+            conn=conn, tenant_id=state.tenant_id, thread_id=state.thread_id,
+            agent_id=state.agent_id,
         )
         output = result.output
         if internal == "fs.write":

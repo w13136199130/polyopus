@@ -1,0 +1,11 @@
+Noto Sans SC
+============
+
+Bundled UI font (WOFF2 subsets, weights 400..700) fetched from Google Fonts
+for consistent Chinese/Latin rendering on Windows, macOS and Linux.
+
+Copyright 2014-2024 Adobe (http://www.adobe.com/) and Google LLC.
+Noto is a trademark of Google LLC.
+
+License: SIL Open Font License, Version 1.1 (see LICENSE.txt).
+Source: https://fonts.google.com/noto/specimen/Noto+Sans+SC

@@ -65,42 +65,279 @@ function compact(value: unknown, max = 600): string {
   return text.length > max ? `${text.slice(0, max)}…` : text;
 }
 
-function pathOf(raw: unknown): string | null {
-  const text = typeof raw === "string" ? raw : "";
-  try {
-    const parsed = JSON.parse(text) as { path?: unknown };
-    if (typeof parsed.path === "string") return parsed.path;
-  } catch {
-    /* args_preview may be truncated: fall back to a regex */
+const TOOL_LABELS: Record<string, string> = {
+  "fs.list": "查看文件夹",
+  "fs.read": "读取文件",
+  "fs.write": "写入文件",
+  "fs.edit": "编辑文件",
+  "fs.delete": "删除文件",
+  "fs.glob": "查找文件",
+  "fs.grep": "搜索文件内容",
+  "shell.exec": "执行命令",
+  "git.push": "推送代码",
+  "http.post": "发送请求",
+  "web.search": "搜索网页",
+  "web.fetch": "读取网页",
+  "memory.search": "检索记忆",
+  "memory.get": "读取记忆",
+  "memory.save": "保存记忆",
+  "knowledge.search": "检索知识库",
+  "cron.list": "查看定时任务",
+  "cron.get": "查看定时任务详情",
+  "cron.create": "创建定时任务",
+  "cron.update": "更新定时任务",
+  "cron.delete": "删除定时任务",
+  "cron.run_now": "立即执行定时任务",
+  "agent.list": "查看可用专家",
+  "skill.read": "读取技能",
+  "artifact.read": "读取产物",
+  "time.now": "查看时间",
+  "demo.sleep": "等待任务",
+};
+
+/** Human-readable tool name; unknown/plugin/MCP tools keep a clear prefix. */
+export function toolLabel(name: string): string {
+  if (!name) return "工具";
+  if (TOOL_LABELS[name]) return TOOL_LABELS[name];
+  if (name.startsWith("子智能体")) return name;
+  if (name.startsWith("mcp__") || name.startsWith("mcp.")) {
+    return `MCP 工具 · ${name.replace(/^mcp[._]+/, "")}`;
   }
+  if (name.startsWith("plugin.")) return `插件工具 · ${name.slice(7)}`;
+  return name;
+}
+
+function parseObject(raw: unknown): Record<string, unknown> | null {
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+    return raw as Record<string, unknown>;
+  }
+  if (typeof raw !== "string" || !raw.trim()) return null;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? parsed as Record<string, unknown>
+      : null;
+  } catch {
+    /* args_preview may be truncated: callers fall back to regex/excerpt */
+    return null;
+  }
+}
+
+function firstString(
+  obj: Record<string, unknown> | null, keys: string[],
+): string {
+  if (!obj) return "";
+  for (const key of keys) {
+    const value = obj[key];
+    if (typeof value === "string" && value.trim()) return value;
+    if (typeof value === "number") return String(value);
+  }
+  return "";
+}
+
+function pathOf(raw: unknown): string | null {
+  const parsed = parseObject(raw);
+  if (parsed && typeof parsed.path === "string") return parsed.path;
+  const text = typeof raw === "string" ? raw : "";
   const match = text.match(/"path"\s*:\s*"([^"]+)"/);
   return match ? match[1] : null;
 }
 
-/** Human-readable argument label: fs.read/write show the path, subagent
- * calls show the task, others trim. */
+function pathLabel(path: string | null | undefined): string {
+  const value = (path ?? "").trim();
+  return !value || value === "." || value === "./" ? "根目录" : value;
+}
+
+/** Human-readable argument label: folder/file tools show paths, search tools
+ * show the query, subagent calls show the task, others trim. */
 export function formatArgs(_name: string, raw: unknown): string {
-  const path = pathOf(raw);
-  if (path) return path;
+  const args = parseObject(raw);
   const text = typeof raw === "string" ? raw : compact(raw, 80);
-  if (_name.startsWith("子智能体")) {
-    try {
-      const parsed = JSON.parse(text) as { task?: unknown };
-      if (typeof parsed.task === "string") return compact(parsed.task, 80);
-    } catch {
-      /* args_preview may be truncated */
+  const path = pathOf(raw);
+  if (_name === "fs.list") return pathLabel(path);
+  if (["fs.read", "fs.write", "fs.edit", "fs.delete"].includes(_name) && path) {
+    return path;
+  }
+  if (_name === "fs.glob") {
+    const pattern = firstString(args, ["pattern"]);
+    if (pattern) return `匹配 ${compact(pattern, 70)}`;
+  }
+  if (_name === "fs.grep") {
+    const pattern = firstString(args, ["pattern"]);
+    if (pattern) {
+      const scope = path && path !== "." && path !== "./" ? ` · ${path}` : "";
+      return `“${compact(pattern, 50)}”${scope}`;
     }
+  }
+  if (_name === "skill.read") {
+    const slug = firstString(args, ["slug"]);
+    return slug && !slug.startsWith("sk_") ? compact(slug, 80) : "技能详情";
+  }
+  if (_name === "time.now") {
+    const timezone = firstString(args, ["timezone"]);
+    return timezone ? `时区 ${timezone}` : "本地时间";
+  }
+  if (_name === "demo.sleep") {
+    const seconds = firstString(args, ["seconds"]);
+    return seconds ? `等待 ${seconds} 秒` : "等待";
+  }
+  if (_name === "web.search") {
+    const query = firstString(args, ["query"]);
+    if (query) return compact(query, 80);
+  }
+  if (_name === "artifact.read") {
+    const artifactId = firstString(args, ["artifactId"]);
+    if (artifactId) return compact(artifactId, 80);
+  }
+  if (_name === "shell.exec") {
+    const command = firstString(args, ["cmd", "command"]);
+    if (command) return compact(command, 80);
+  }
+  if (_name.startsWith("子智能体")) {
+    const task = firstString(args, ["task"]);
+    if (task) return compact(task, 80);
     const match = text.match(/"task"\s*:\s*"([^"]*)"/);
     if (match) return compact(match[1], 80);
   }
+  if (path) return path;
+  const generic = firstString(args, [
+    "query", "task", "path", "name", "cmd", "slug", "artifactId",
+  ]);
+  if (generic) return compact(generic, 80);
   return text.length > 80 ? `${text.slice(0, 80)}…` : text;
 }
 
-/** Delegation output is a structured result; show the child's summary. */
-function summaryOf(value: unknown): string | null {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const summary = (value as Record<string, unknown>).summary;
-  return typeof summary === "string" ? summary : null;
+function bytesLabel(value: unknown): string {
+  if (typeof value !== "number" || !Number.isFinite(value)) return "";
+  if (value < 1024) return `${value} B`;
+  if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`;
+  return `${(value / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function formatListOutput(obj: Record<string, unknown>): string {
+  const items = Array.isArray(obj.items) ? obj.items : [];
+  const lines = [`位置：${pathLabel(String(obj.path ?? ""))}`];
+  if (!items.length) {
+    lines.push("内容：空文件夹");
+  } else {
+    lines.push(`内容（${items.length} 项）：`);
+    for (const item of items.slice(0, 50)) {
+      if (!item || typeof item !== "object") continue;
+      const row = item as Record<string, unknown>;
+      const isDir = row.type === "dir";
+      const name = String(row.name ?? row.path ?? "未命名");
+      lines.push(
+        `- ${name}${isDir ? "/（文件夹）" : `（${bytesLabel(row.size) || "文件"}）`}`,
+      );
+    }
+    if (items.length > 50) lines.push(`…另有 ${items.length - 50} 项`);
+  }
+  if (obj.truncated) lines.push("（结果已截断）");
+  return lines.join("\n");
+}
+
+/** Turn a tool result into readable text instead of raw JSON. */
+export function formatOutput(name: string, value: unknown): string {
+  if (value == null) return "";
+  if (typeof value === "string") return value;
+  if (typeof value !== "object" || Array.isArray(value)) return compact(value);
+  const obj = value as Record<string, unknown>;
+  if (typeof obj.summary === "string") return obj.summary;
+  if (name === "fs.list") return formatListOutput(obj);
+  if (name === "fs.read" || name === "artifact.read") {
+    if (typeof obj.content === "string") return obj.content;
+  }
+  if (name === "fs.write") {
+    const path = String(obj.path ?? "");
+    const bytes = bytesLabel(obj.bytes);
+    return `已写入 ${path || "文件"}${bytes ? `（${bytes}）` : ""}`;
+  }
+  if (name === "fs.edit") {
+    const path = String(obj.path ?? "");
+    const count = Number(obj.replacements ?? 1);
+    const bytes = bytesLabel(obj.bytes);
+    const suffix = bytes ? `，${bytes}` : "";
+    return `已修改 ${path || "文件"}（${count} 处${suffix}）`;
+  }
+  if (name === "fs.glob") {
+    const items = Array.isArray(obj.items) ? obj.items : [];
+    const pattern = String(obj.pattern ?? "");
+    const lines = [pattern ? `匹配模式：${pattern}` : "查找文件"];
+    if (!items.length) return `${lines[0]}\n没有找到匹配文件`;
+    lines.push(`找到 ${items.length} 项：`);
+    for (const item of items.slice(0, 30)) {
+      if (!item || typeof item !== "object") continue;
+      const row = item as Record<string, unknown>;
+      const path = String(row.path ?? row.name ?? "");
+      lines.push(`- ${path}${row.type === "dir" ? "/" : ""}`);
+    }
+    if (items.length > 30) lines.push(`…另有 ${items.length - 30} 项`);
+    return lines.join("\n");
+  }
+  if (name === "fs.grep") {
+    const items = Array.isArray(obj.items) ? obj.items : [];
+    const pattern = String(obj.pattern ?? "");
+    const lines = [pattern ? `搜索内容：${pattern}` : "搜索文件内容"];
+    if (!items.length) return `${lines[0]}\n没有找到匹配内容`;
+    lines.push(`找到 ${items.length} 处匹配：`);
+    for (const item of items.slice(0, 30)) {
+      if (!item || typeof item !== "object") continue;
+      const row = item as Record<string, unknown>;
+      lines.push(`- ${row.path ?? ""}:${row.line ?? ""}  ${row.text ?? ""}`);
+    }
+    if (items.length > 30) lines.push(`…另有 ${items.length - 30} 处`);
+    return lines.join("\n");
+  }
+  if (name === "time.now") {
+    const iso = String(obj.iso ?? "");
+    const timezone = String(obj.timezone ?? "");
+    return timezone ? `${iso}（${timezone}）` : iso;
+  }
+  if (name === "demo.sleep") {
+    return `已等待 ${String(obj.slept_seconds ?? 0)} 秒`;
+  }
+  if (name === "web.search") {
+    const query = String(obj.query ?? "");
+    const results = Array.isArray(obj.results) ? obj.results : [];
+    const lines = [query ? `搜索：${query}` : "网页搜索"];
+    if (typeof obj.message === "string" && obj.message) lines.push(obj.message);
+    if (results.length) {
+      lines.push(`找到 ${results.length} 条结果：`);
+      for (const item of results.slice(0, 8)) {
+        if (!item || typeof item !== "object") continue;
+        const row = item as Record<string, unknown>;
+        const title = String(row.title ?? row.url ?? "未命名结果");
+        lines.push(`- ${title}`);
+        if (row.url) lines.push(`  ${String(row.url)}`);
+        if (row.snippet) lines.push(`  ${compact(row.snippet, 160)}`);
+      }
+    } else if (!obj.message) {
+      lines.push("没有找到结果");
+    }
+    return lines.join("\n");
+  }
+  return compact(value);
+}
+
+/** Map stable error codes to readable failure reasons for the tool card. */
+export function formatToolError(value: unknown): string {
+  const raw = String(value ?? "").trim();
+  const labels: Record<string, string> = {
+    tool_disabled: "该工具当前未启用",
+    TOOL_PATH_DENIED: "路径不允许访问",
+    TOOL_NOT_FOUND: "未找到目标",
+    TOOL_ARGS_INVALID: "工具参数不正确",
+    TOOL_TIMEOUT: "工具执行超时",
+    TOOL_FAILED: "工具执行失败",
+    TOOL_OUTPUT_TOO_LARGE: "输出内容过大",
+    TOOL_CONTEXT: "缺少执行上下文",
+    VALIDATION_FAILED: "请求参数或地址未通过安全校验",
+    FORBIDDEN: "没有权限执行该操作",
+    NOT_FOUND: "未找到目标",
+  };
+  if (labels[raw]) return labels[raw];
+  if (raw.startsWith("TOOL_")) return `工具执行失败（${raw}）`;
+  return raw || "工具执行失败";
 }
 
 /**
@@ -114,7 +351,7 @@ export function summarizeTrace(
   const started = new Map<string, number>();
   const open = new Map<string, { turnId: string; step: ToolStep; startedAt: number }>();
   // delegate call id -> child tool call prefix ("<callId>_sub")
-  const childParents = new Map<string, ToolStep>();
+  const childParents = new Map<string, { turnId: string; step: ToolStep }>();
 
   const ensure = (turnId: string): TurnTrace => {
     let trace = byTurn.get(turnId);
@@ -125,13 +362,39 @@ export function summarizeTrace(
     return trace;
   };
 
+  /** Edit/regenerate reuses the same turn_id for a new run; old attempts
+   * stay in the append-only event log, so discard their decorations before
+   * rendering the new attempt. */
+  const resetTurn = (turnId: string): TurnTrace => {
+    const trace = ensure(turnId);
+    trace.model = undefined;
+    trace.mode = undefined;
+    trace.finished = false;
+    trace.durationMs = undefined;
+    trace.steps = [];
+    trace.files = [];
+    trace.citations = [];
+    started.delete(turnId);
+    for (const [callId, entry] of open) {
+      if (entry.turnId === turnId) open.delete(callId);
+    }
+    for (const [prefix, entry] of childParents) {
+      if (entry.turnId === turnId) childParents.delete(prefix);
+    }
+    return trace;
+  };
+
   for (const event of items ?? []) {
     const turnId = turnOf(event);
     if (!turnId) continue;
     const payload = payloadOf(event);
 
+    if (event.type === "turn.requeued") {
+      resetTurn(turnId);
+      continue;
+    }
     if (event.type === "turn.started") {
-      const trace = ensure(turnId);
+      const trace = resetTurn(turnId);
       trace.model = String(payload.model ?? "");
       const mode = String(payload.mode ?? "act");
       if (mode === "ask" || mode === "plan") trace.mode = mode;
@@ -171,7 +434,7 @@ export function summarizeTrace(
           name: String(payload.agent_name ?? "子智能体"),
           model: payload.model ? String(payload.model) : undefined,
         };
-        childParents.set(`${callId}_sub`, entry.step);
+        childParents.set(`${callId}_sub`, { turnId, step: entry.step });
       }
       continue;
     }
@@ -205,7 +468,7 @@ export function summarizeTrace(
       let parent: ToolStep | undefined;
       for (const [prefix, candidate] of childParents) {
         if (callId.startsWith(prefix)) {
-          parent = candidate;
+          parent = candidate.step;
           break;
         }
       }
@@ -226,8 +489,8 @@ export function summarizeTrace(
       const step = entry.step;
       step.status = event.type === "tool.completed" ? "ok" : "failed";
       step.output = event.type === "tool.completed"
-        ? summaryOf(payload.output) ?? compact(payload.output)
-        : compact(payload.message ?? payload.code ?? "工具执行失败");
+        ? formatOutput(step.name, payload.output)
+        : formatToolError(payload.message ?? payload.code ?? "工具执行失败");
       const seconds = event.ts - entry.startedAt;
       if (seconds > 0) step.durationMs = seconds * 1000;
 
