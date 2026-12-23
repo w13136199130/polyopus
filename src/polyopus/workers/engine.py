@@ -54,10 +54,12 @@ from polyopus.workers.engine_common import (
     _args_of,
     _Cancelled,
     _DelegationPaused,
+    _dispatch_briefing,
     _now,
     _refuse_call,
     _set_turn_status,
     _thread_settings,
+    _with_system_briefing,
 )
 from polyopus.workers.engine_context import (
     _agent_of,
@@ -599,7 +601,9 @@ async def _run_turn(
                 )
             request = gateway_types.ModelRequest(
                 model=resolved.model,
-                messages=tuple(messages),
+                messages=_with_system_briefing(
+                    messages, _dispatch_briefing(session),
+                ),
                 max_output_tokens=2048,
                 tools=toolspecs if tools_enabled else (),
                 reasoning=reasoning_cfg,

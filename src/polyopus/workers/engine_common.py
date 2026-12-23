@@ -83,6 +83,37 @@ def _thread_settings(conn: sqlite3.Connection, thread_id: str) -> dict[str, obje
     return value if isinstance(value, dict) else {}
 
 
+def _dispatch_briefing(session: dict[str, object]) -> str:
+    """Per-dispatch briefing stored in thread settings (never chat history)."""
+    raw = session.get("dispatchBriefing")
+    if not isinstance(raw, str):
+        return ""
+    return raw.strip()[:4000]
+
+
+def _with_system_briefing(
+    messages: tuple[gateway_types.ChatMessage, ...] | list[gateway_types.ChatMessage],
+    briefing: str,
+) -> tuple[gateway_types.ChatMessage, ...]:
+    """Merge a briefing into the leading system message for one model call.
+
+    The briefing is request-scoped: callers keep their persisted/checkpointed
+    messages without it (O-07), avoiding mid-history system messages and
+    checkpoint pollution.
+    """
+    text = (briefing or "").strip()
+    items = tuple(messages)
+    if not text:
+        return items
+    if items and items[0].role == "system":
+        merged = gateway_types.ChatMessage(
+            role="system",
+            content=f"{items[0].content}\n\n{text}" if items[0].content else text,
+        )
+        return (merged, *items[1:])
+    return (gateway_types.ChatMessage(role="system", content=text), *items)
+
+
 def _set_turn_status(
     conn: sqlite3.Connection, turn_id: str, status: str, now: int | None = None
 ) -> None:

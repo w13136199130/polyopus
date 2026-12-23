@@ -10,9 +10,14 @@ from typing import Literal, cast
 
 from polyopus.domains.attention import service as attention
 from polyopus.domains.capabilities.snapshot import (
+    CapabilitySnapshot,
     load_snapshot,
 )
-from polyopus.domains.capabilities.subagents import child_tools, parse_profile
+from polyopus.domains.capabilities.subagents import (
+    SubagentCapabilityProfile,
+    child_tools,
+    parse_profile,
+)
 from polyopus.domains.security import ai_guard
 from polyopus.kernel.models import gateway as gateway_types
 from polyopus.kernel.tools import (
@@ -247,6 +252,38 @@ def _live_parent_tools(
     )
 
 
+def _child_profile(
+    conn: sqlite3.Connection,
+    *,
+    tenant_id: str,
+    thread_id: str,
+    parent_agent_id: str | None,
+    child_agent_id: str,
+    snapshot: CapabilitySnapshot | None = None,
+) -> SubagentCapabilityProfile:
+    """Frozen (or live) subagent capability profile; corrupt rows use default."""
+    from polyopus.config import load_settings
+    from polyopus.domains.subagents import service as subagents_service
+
+    cap_snapshot = snapshot
+    if cap_snapshot is None:
+        cap_snapshot = load_snapshot(
+            conn, tenant_id=tenant_id, thread_id=thread_id,
+            enabled=load_settings().capability_snapshot_read,
+        )
+    frozen = (cap_snapshot.subagent_specs or {}).get(child_agent_id)
+    if frozen is not None:
+        return parse_profile(frozen.get("capabilities"))
+    try:
+        row = subagents_service.get_subagent(
+            conn, tenant_id=tenant_id, agent_id=parent_agent_id or "",
+            subagent_id=child_agent_id,
+        )
+    except AppError:
+        return parse_profile(None)
+    return parse_profile(row.get("capabilities"))
+
+
 def _child_allowed_tools(
     conn: sqlite3.Connection,
     *,
@@ -257,7 +294,6 @@ def _child_allowed_tools(
 ) -> frozenset[str]:
     """parent snapshot tools ∩ the child profile (CAP-15b)."""
     from polyopus.config import load_settings
-    from polyopus.domains.subagents import service as subagents_service
 
     snapshot = load_snapshot(
         conn, tenant_id=tenant_id, thread_id=thread_id,
@@ -269,18 +305,11 @@ def _child_allowed_tools(
             conn, tenant_id=tenant_id, agent_id=parent_agent_id,
         )
     )
-    frozen = (snapshot.subagent_specs or {}).get(child_agent_id)
-    if frozen is not None:
-        profile = parse_profile(frozen.get("capabilities"))
-    else:
-        try:
-            row = subagents_service.get_subagent(
-                conn, tenant_id=tenant_id, agent_id=parent_agent_id or "",
-                subagent_id=child_agent_id,
-            )
-        except AppError:
-            return frozenset(child_tools(parent_tools, parse_profile(None)))
-        profile = parse_profile(row.get("capabilities"))
+    profile = _child_profile(
+        conn, tenant_id=tenant_id, thread_id=thread_id,
+        parent_agent_id=parent_agent_id, child_agent_id=child_agent_id,
+        snapshot=snapshot,
+    )
     return frozenset(child_tools(parent_tools, profile))
 
 

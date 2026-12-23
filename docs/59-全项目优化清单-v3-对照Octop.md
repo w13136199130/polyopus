@@ -102,7 +102,7 @@
   5. 修复汇总标题使用 `team_runs.task`；重试复用子会话时明确清空 / 快照上下文。
 - **验收**：依赖任务能读到上游结果；停止上游下游不执行；汇总事件被 SSE 观测；>20 个 running 的公平性测试。
 
-### [ ] O-07 子智能体 / 团队资源注入（briefing + 能力）
+### [x] O-07 子智能体 / 团队资源注入（briefing + 能力）
 
 - **现状问题**：subagent profile 的 `skills/knowledge/memoryScope` 解析后从未消费（`domains/capabilities/subagents.py:23-71`）；子智能体没有父历史/知识/记忆；团队派发未注入成员资源。
 - **Octop 思路**：dispatch briefing 在 model-call 时追加到 system prompt，不落历史（`middleware/team_dispatch.py`）；`_stamp_member_knowledge/_stamp_member_connectors/_stamp_member_model` 按回合下发成员资源（`team_manager.py:796-1034`）。
@@ -311,6 +311,7 @@
 ## 6. 完成日志
 
 - 2026-12-23：清单建立（基于现状审计与 Octop 源码复核）。
+- 2026-12-23：完成 `O-07`：`delegation._child_resource_briefing` 按“父快照 ∩ 子 profile”计算并注入子智能体请求级 system briefing（技能名称/描述/内容摘要、KB 检索依据、按 `memoryScope` 过滤的记忆；越权声明的技能/知识库显式标注“未授权…已忽略”）；briefing 仅拼到当次 `ModelRequest.messages` 首条 system（`_with_system_briefing`），不写入 `subagent_runs.messages_json` 与聊天消息；`delegation_child._child_profile` 统一解析冻结/实时 profile；团队 `start_claimed` 为成员子会话写入 `dispatchBriefing`（团队任务+子任务+角色），engine/approval 在模型请求时以 `_with_system_briefing` 合并（含审批恢复轮），不落聊天历史；成员仍使用各自发布版本的技能/KB/记忆快照。新增 `tests/integration/test_resource_injection.py`（技能/KB/记忆可见性与未授权显式拒绝、跨 owner 记忆隔离、briefing 不落盘、团队派发 briefing 请求级注入）。
 - 2026-12-23：完成 `O-06`：delegation 持久化结构化结果 `result={summary,facts,artifacts,citations,openIssues,status}`（`_build_delegation_result`，含子会话 artifacts）；`start_claimed` 将显式依赖的上游结果摘要与 artifactId 注入下游子任务 `【上游任务结果】`；`_maybe_summarize` 改用 `team_runs.task` 标题、supervisor 模式按预算（`maxSynthesisTokens`/`synthesisTimeoutSeconds`）调用 lead 综合并保留确定性 bullet 兜底，终态总结经 `EventStore.append("message.completed") + projection.apply` 写入（SSE 可见）；终态语义：部分成功为 `degraded`、全失败 `failed`、planner fallback 全成功 `degraded`；停止上游以 `reason=stopped_*` 标记且下游级联 `dependency_cancelled`；`maxTotalSeconds` 由 `enforce_run_deadlines` 执行；`reclaim_expired_delegations` 回收租约过期的 running 委派；`claim_pending`/`observe_running` 支持 `tenant_id`/`after_id`，`observe_running` 改为 join 子 turn 仅取终态候选避免活跃行饿死；重试清理子会话/结果复用新上下文。新增 `tests/integration/test_team_collaboration.py`（上游结果/产物注入、停止级联、事件化总结+标题、超时、租约回收、观察公平性、租户过滤与游标）。
 - 2026-12-23：完成 `O-05`：`delegation.py` 子智能体循环改 `while True` + `state.rounds < max_rounds`（严格上限）；新增 `subagent_max_tokens`/`subagent_timeout_seconds` 三重预算并在 usage delta 到达时累计（超限/超时抛 `SUBAGENT_BUDGET_EXCEEDED`/`SUBAGENT_TIMEOUT`）；耗尽轮次/空结果不再伪造占位完成，记录 `subagent_runs.status=failed` 并结算 usage（`_settle_child_failure`），取消记录 `cancelled`；每轮 model/tool 后持久化 `subagent_runs`；取消检查提升到每 2 个 delta；审批恢复前校验 `capabilities_hash`（变更则 fail-closed `SUBAGENT_CAPABILITIES_CHANGED`）；子上下文追加父任务压缩摘要与最多 5 个可用 artifact 引用；delegation steps 状态按 `ok` 记 completed/failed。新增 `tests/integration/test_subagent_reliability.py`（轮次上限与用量/消息持久化、token 预算、超时、取消状态与用量、恢复能力哈希校验）。
 - 2026-12-23：完成 `O-04`：`worker_loop.claim_next` 改为会话级互斥（同 `thread_id` 存在 `running/cancel_requested/waiting_approval` 时其 queued turn 不被领取，其他会话仍可并发领取；SELECT+UPDATE 双重 NOT EXISTS CAS）；`run_worker_loop` 支持独立 `executor_id`；`start_embedded(concurrency=N)` 与 `poly worker --concurrency N` 支持 1–32 个 turn worker 线程（各自唯一 executor 身份），`Settings.turn_worker_concurrency`（`POLY_TURN_WORKER_CONCURRENCY`）与 `poly serve` 接线；`--once` 按并发数均分上限。新增 `tests/integration/test_thread_serialization.py`（同会话排队/跨会话并发、审批等待阻塞同会话、并发 claim 仅一个赢家、多 worker executor 身份唯一、CLI 参数）。

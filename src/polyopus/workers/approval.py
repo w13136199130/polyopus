@@ -39,9 +39,11 @@ from polyopus.workers.engine_common import (
     EngineConfig,
     _args_of,
     _Cancelled,
+    _dispatch_briefing,
     _refuse_call,
     _set_turn_status,
     _thread_settings,
+    _with_system_briefing,
 )
 from polyopus.workers.engine_context import (
     _agent_of,
@@ -415,8 +417,9 @@ def resume_after_approval(
     else:
         source = resolved.gateway
     request = gateway_types.ModelRequest(
-        model=resolved.model, messages=tuple(messages), max_output_tokens=2048,
-        tools=(), tenant_id=tenant_id,
+        model=resolved.model,
+        messages=_with_system_briefing(messages, _dispatch_briefing(session)),
+        max_output_tokens=2048, tools=(), tenant_id=tenant_id,
     )
     try:
         asyncio.run(

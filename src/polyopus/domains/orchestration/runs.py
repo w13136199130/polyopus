@@ -456,6 +456,34 @@ def start_claimed(
                 (child, row["delegation_id"]),
             )
             conn.commit()
+        run_row = conn.execute(
+            "SELECT task FROM team_runs WHERE tenant_id = ? AND run_id = ?",
+            (tenant_id, str(row["parent_run_id"] or "")),
+        ).fetchone()
+        run_task = str(run_row["task"]) if run_row is not None else task
+        briefing = (
+            f"你是团队成员（非协调者），请独立完成分配的子任务，"
+            f"结果会汇总回团队房间。\n团队任务：{run_task[:1200]}\n"
+            f"你的子任务：{task[:1200]}"
+        )[:4000]
+        thread_row = conn.execute(
+            "SELECT settings_json FROM threads"
+            " WHERE tenant_id = ? AND thread_id = ?",
+            (tenant_id, child),
+        ).fetchone()
+        try:
+            settings = json.loads(str(thread_row[0] or "{}")) if thread_row else {}
+        except ValueError:
+            settings = {}
+        if not isinstance(settings, dict):
+            settings = {}
+        settings["dispatchBriefing"] = briefing
+        conn.execute(
+            "UPDATE threads SET settings_json = ?, updated_at = ?"
+            " WHERE tenant_id = ? AND thread_id = ?",
+            (json.dumps(settings, ensure_ascii=False), _now(), tenant_id, child),
+        )
+        conn.commit()
         turn_id = str(payload.get("child_turn_id") or "")
         if not turn_id:
             dispatch_task = _task_with_dependency_results(conn, row, task)

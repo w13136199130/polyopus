@@ -12,6 +12,7 @@ import secrets
 import sqlite3
 import time
 from pathlib import Path
+from typing import Any
 
 from polyopus.domains.agents import models as agents_registry
 from polyopus.domains.capabilities.manifest import capabilities_hash
@@ -36,6 +37,9 @@ from polyopus.workers.delegation_child import (
 )
 from polyopus.workers.delegation_child import (
     _child_gate as _child_gate,
+)
+from polyopus.workers.delegation_child import (
+    _child_profile,
 )
 from polyopus.workers.delegation_child import (
     _child_tool_specs as _child_tool_specs,
@@ -76,6 +80,7 @@ from polyopus.workers.engine_common import (
     _now,
     _thread_settings,
     _traced_stream,
+    _with_system_briefing,
 )
 from polyopus.workers.engine_context import (
     _agent_of,
@@ -280,6 +285,175 @@ async def _process_child_pending(
     return False
 
 
+def _child_resource_briefing(
+    conn: sqlite3.Connection,
+    state: _ChildState,
+    *,
+    parent_agent_id: str | None,
+    workspace: Path | None,
+    session: dict[str, object],
+) -> str:
+    """Build the request-scoped resource briefing for a child agent (O-07).
+
+    Effective resources are the intersection of the parent's snapshot and the
+    child's capability profile (`child_tools/skills/knowledge`); anything the
+    child asked for but the parent did not grant is explicitly listed as
+    unauthorized (fail-closed) instead of silently inherited.
+    """
+    from polyopus.config import load_settings
+    from polyopus.domains.capabilities.subagents import (
+        child_knowledge,
+        child_skills,
+    )
+    from polyopus.domains.conversations import context as context_svc
+    from polyopus.domains.skills import service as skill_service
+    from polyopus.workers.engine_context import _effective_kb_ids, _kb_evidence
+
+    snapshot = load_snapshot(
+        conn, tenant_id=state.tenant_id, thread_id=state.thread_id,
+        enabled=load_settings().capability_snapshot_read,
+    )
+    profile = _child_profile(
+        conn, tenant_id=state.tenant_id, thread_id=state.thread_id,
+        parent_agent_id=parent_agent_id, child_agent_id=state.agent_id,
+        snapshot=snapshot,
+    )
+    sections: list[str] = []
+
+    # Skills: parent agent context skills ∩ child profile.
+    parent_skills: tuple[str, ...] = ()
+    if workspace is not None:
+        try:
+            parent_skills = context_svc.agent_context(
+                conn, tenant_id=state.tenant_id, thread_id=state.thread_id,
+                workspace_root=workspace,
+            ).skills
+        except Exception:  # noqa: BLE001 - optional resource context
+            parent_skills = ()
+    allowed_skills = child_skills(parent_skills, profile)
+    if allowed_skills:
+        library: dict[str, dict[str, Any]] = {}
+        if workspace is not None:
+            try:
+                library = skill_service.all_skills(
+                    workspace, tenant_id=state.tenant_id,
+                )
+            except Exception:  # noqa: BLE001
+                library = {}
+        lines: list[str] = []
+        for skill_id in allowed_skills[:10]:
+            meta = library.get(skill_id) or {}
+            name = str(meta.get("name") or skill_id)
+            desc = str(meta.get("description") or "").strip()
+            when = str(meta.get("whenToUse") or "").strip()
+            body = ""
+            if workspace is not None:
+                try:
+                    loaded = skill_service.get_any_skill(
+                        workspace, tenant_id=state.tenant_id, skill_id=skill_id,
+                    )
+                    body = str(loaded.get("content") or "").strip()
+                except Exception:  # noqa: BLE001
+                    body = ""
+            line = f"- {name}（{skill_id}）：{desc}"
+            if when:
+                line += f"；适用：{when}"
+            if body:
+                line += f"\n  内容摘要：{body[:600]}"
+            lines.append(line)
+        if lines:
+            sections.append("可用技能（仅以下授权技能）：\n" + "\n".join(lines))
+    if profile.skills is not None:
+        denied_skills = [
+            item for item in profile.skills if item not in parent_skills
+        ]
+        if denied_skills:
+            sections.append(
+                "未授权技能（已忽略）：" + ", ".join(denied_skills[:10])
+            )
+
+    # Knowledge: parent allowed KBs ∩ child profile, retrieve evidence for task.
+    parent_kb_obj = _effective_kb_ids(session, snapshot)
+    if isinstance(parent_kb_obj, list):
+        parent_kb = [str(item) for item in parent_kb_obj if str(item).strip()]
+    elif isinstance(parent_kb_obj, tuple):
+        parent_kb = [str(item) for item in parent_kb_obj]
+    elif snapshot.knowledge:
+        parent_kb = sorted(snapshot.knowledge)
+    else:
+        parent_kb = []
+    allowed_kb = child_knowledge(parent_kb, profile)
+    if allowed_kb:
+        try:
+            block, _citations = _kb_evidence(
+                conn, tenant_id=state.tenant_id, query=state.task,
+                kb_ids=list(allowed_kb),
+            )
+        except Exception:  # noqa: BLE001
+            block = None
+        if block:
+            sections.append("知识库依据：\n" + str(block)[:3000])
+    if profile.knowledge is not None:
+        denied_kb = [item for item in profile.knowledge if item not in parent_kb]
+        if denied_kb:
+            sections.append(
+                "未授权知识库（已忽略）：" + ", ".join(denied_kb[:10])
+            )
+
+    # Memory: parent scope keeps the parent agent's atoms; user scope reads
+    # only the same thread owner's atoms across agents.
+    try:
+        from polyopus.domains.memory import service as memory_svc
+
+        owner_id = memory_svc.owner_of_thread(conn, state.thread_id)
+        hints: list[dict[str, Any]] = []
+        if profile.memory_scope == "parent" and parent_agent_id:
+            hints = memory_svc.recall(
+                conn, state.tenant_id, parent_agent_id, state.task,
+                owner_id=owner_id,
+            )
+        else:
+            rows = conn.execute(
+                "SELECT text, kind, confidence FROM memory_atoms"
+                " WHERE tenant_id = ? AND status = 'active'"
+                " AND (valid_to IS NULL OR valid_to > ?)"
+                " AND (? IS NULL OR owner_id = ?)"
+                " ORDER BY updated_at DESC, id DESC LIMIT 100",
+                (state.tenant_id, int(time.time()), owner_id, owner_id),
+            ).fetchall()
+            scored = []
+            for row in rows:
+                score = memory_svc.keyword_score(
+                    state.task, str(row["text"]),
+                    confidence=float(row["confidence"] or 1.0),
+                )
+                if score > 0:
+                    scored.append((score, row))
+            scored.sort(key=lambda item: item[0], reverse=True)
+            hints = [
+                {"kind": str(row["kind"]), "text": str(row["text"])}
+                for _score, row in scored[:5]
+            ]
+        if hints:
+            memory_lines = "\n".join(
+                f"- [{item.get('kind') or 'fact'}] {item.get('text') or ''}"
+                for item in hints
+            )
+            sections.append(
+                f"相关记忆（scope={profile.memory_scope}）：\n"
+                + memory_lines[:2000]
+            )
+    except Exception:  # noqa: BLE001 - memory recall is best effort
+        pass
+
+    if not sections:
+        return ""
+    return (
+        "【子智能体资源（按能力授权，仅本次模型调用有效）】\n"
+        + "\n\n".join(sections)
+    )
+
+
 async def _drive_child(
     conn: sqlite3.Connection,
     store: EventStore,
@@ -304,6 +478,14 @@ async def _drive_child(
     max_tokens = max(1, int(cfg.subagent_max_tokens))
     timeout = max(0.05, float(cfg.subagent_timeout_seconds))
     deadline = time.monotonic() + timeout
+    try:
+        resource_briefing = _child_resource_briefing(
+            conn, state,
+            parent_agent_id=parent_agent_id, workspace=workspace,
+            session=session,
+        )
+    except Exception:  # noqa: BLE001 - resource context must not block child
+        resource_briefing = ""
     final_text = ""
     while True:
         if state.pending:
@@ -342,7 +524,9 @@ async def _drive_child(
         state.rounds += 1
         request = gateway_types.ModelRequest(
             model=state.child_model,
-            messages=tuple(state.messages),
+            messages=_with_system_briefing(
+                state.messages, resource_briefing,
+            ),
             max_output_tokens=max(1, min(2048, max_tokens - used_tokens)),
             tools=tools,
             tenant_id=state.tenant_id,
