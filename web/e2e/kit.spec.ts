@@ -3,11 +3,14 @@ import { expect, test } from "@playwright/test";
 /**
  * V05-06 acceptance: the kit page fits 1280 and 1024 without horizontal
  * overflow, and the Radix dialog really traps focus / closes on Esc.
+ * O-26: /__kit is served only by the dev server (port 4178); the production
+ * preview build must render 404.
  */
+const KIT_URL = process.env.PW_KIT_URL ?? "http://127.0.0.1:4178/__kit";
 for (const width of [1280, 1024]) {
   test(`kit page has no horizontal overflow at ${width}`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
-    await page.goto("/__kit");
+    await page.goto(KIT_URL);
     await expect(page.getByRole("heading", { name: "UI Kit", level: 1 })).toBeVisible();
 
     const overflow = await page.evaluate(
@@ -21,7 +24,7 @@ for (const width of [1280, 1024]) {
 }
 
 test("dialog traps focus and closes on Escape", async ({ page }) => {
-  await page.goto("/__kit");
+  await page.goto(KIT_URL);
   await page.getByRole("button", { name: "打开对话框" }).click();
 
   const dialog = page.getByRole("dialog", { name: "确认操作" });
@@ -42,7 +45,7 @@ test("dialog traps focus and closes on Escape", async ({ page }) => {
 });
 
 test("drawer opens and closes", async ({ page }) => {
-  await page.goto("/__kit");
+  await page.goto(KIT_URL);
   await page.getByRole("button", { name: "打开抽屉" }).click();
   const drawer = page.getByRole("dialog", { name: "详情抽屉" });
   await expect(drawer).toBeVisible();
@@ -52,14 +55,14 @@ test("drawer opens and closes", async ({ page }) => {
 
 test("dark theme applies via prefers-color-scheme", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "dark" });
-  await page.goto("/__kit");
+  await page.goto(KIT_URL);
   await expect(page.getByRole("heading", { name: "UI Kit", level: 1 })).toBeVisible();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await page.screenshot({ path: ".screenshots/kit-dark-1280.png", fullPage: true });
 });
 
 test("toast tones follow the shared standard", async ({ page }) => {
-  await page.goto("/__kit");
+  await page.goto(KIT_URL);
   const toast = page.getByTestId("toast");
   const cases = [
     ["成功提示", "success", "保存成功"],
@@ -74,4 +77,9 @@ test("toast tones follow the shared standard", async ({ page }) => {
   }
   await toast.click();
   await expect(toast).toBeHidden();
+});
+
+test("production build hides /__kit", async ({ page }) => {
+  await page.goto("/__kit");
+  await expect(page.getByTestId("error-page-404")).toBeVisible();
 });

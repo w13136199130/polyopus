@@ -54,6 +54,8 @@ const PersonalizationPage = routePage(() =>
 const SettingsPage = routePage(() =>
   import("@/routes/settings/SettingsPage")
     .then((m) => ({ default: m.SettingsPage })));
+const KIT_ENABLED =
+  import.meta.env.DEV || import.meta.env.VITE_ENABLE_KIT === "1";
 const KitPage = routePage(() =>
   import("@/routes/kit/KitPage").then((m) => ({ default: m.KitPage })));
 const TasksPage = routePage(() =>
@@ -104,11 +106,15 @@ const plannedPageRoutes: RouteObject[] = CAPABILITIES.flatMap((capability) => {
  *
  * `/settings`, `/teams`, `/notifications` and `/extensions` stay as
  * compatibility routes but are absent from the nav model. `/__kit` renders the
- * UI kit gallery for Playwright/visual checks and is public (no data).
+ * UI kit gallery for dev/visual checks; production builds render 404 and the
+ * server also blocks the path outside dev/test (O-26).
  */
 export const appRoutes: RouteObject[] = [
   { path: "/login", element: <LoginPage /> },
-  { path: "/__kit", element: load(<KitPage />) },
+  {
+    path: "/__kit",
+    element: KIT_ENABLED ? load(<KitPage />) : <NotFoundPage />,
+  },
   {
     path: "/",
     element: <AppShell />,

@@ -36,7 +36,23 @@ DEMO_SLEEP_SPEC = ToolSpec(
 )
 
 
+def _demo_allowed() -> bool:
+    try:
+        from polyopus.config import is_dev_env, load_settings
+
+        settings = load_settings()
+        return bool(getattr(settings, "enable_demo_tools", False)) or is_dev_env(
+            settings.env
+        )
+    except Exception:  # noqa: BLE001 - fail closed outside dev/demo
+        return False
+
+
 def execute_demo_sleep(_root: Path, arguments_json: str) -> ToolResult:
+    if not _demo_allowed():
+        raise ToolError(
+            "TOOL_NOT_FOUND", "demo.sleep is only available in dev/test/demo mode",
+        )
     try:
         args: dict[str, Any] = json.loads(arguments_json or "{}")
     except json.JSONDecodeError as exc:

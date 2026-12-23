@@ -973,6 +973,11 @@ def list_tools(
 
 
 def get_tool(conn: sqlite3.Connection, tool_key: str) -> dict[str, Any]:
+    if tool_key == DEMO_SLEEP_SPEC.name and not demo_tools_enabled():
+        raise AppError(
+            "NOT_FOUND",
+            details={"toolKey": tool_key, "reason": "demo_tool_disabled"},
+        )
     row = conn.execute(
         "SELECT * FROM tools WHERE tool_key = ?", (tool_key,)
     ).fetchone()
@@ -1009,16 +1014,18 @@ def agent_bindings(
     from polyopus.domains.agents import service as agents
 
     agents.get_agent(conn, tenant_id=tenant_id, agent_id=agent_id)
-    rows = conn.execute(
-        """
+    sql = """
         SELECT t.tool_key, t.enabled_global, t.spec_json, s.enabled, s.config_json
         FROM tools t
         LEFT JOIN tool_settings s
           ON s.tool_key = t.tool_key AND s.tenant_id = ? AND s.agent_id = ?
-        ORDER BY t.tool_key
-        """,
-        (tenant_id, agent_id),
-    ).fetchall()
+    """
+    params: list[object] = [tenant_id, agent_id]
+    if not demo_tools_enabled():
+        sql += " WHERE t.tool_key != ?"
+        params.append(DEMO_SLEEP_SPEC.name)
+    sql += " ORDER BY t.tool_key"
+    rows = conn.execute(sql, tuple(params)).fetchall()
     items = []
     for row in rows:
         config = json.loads(row["config_json"] or "{}")
@@ -1056,6 +1063,14 @@ def set_agent_bindings(
     unknown = sorted(keys - known)
     if unknown:
         raise AppError("VALIDATION_FAILED", details={"toolKey": unknown})
+    if not demo_tools_enabled() and DEMO_SLEEP_SPEC.name in keys:
+        raise AppError(
+            "VALIDATION_FAILED",
+            details={
+                "toolKey": DEMO_SLEEP_SPEC.name,
+                "reason": "demo_tool_disabled",
+            },
+        )
     now = _now()
     conn.execute(
         "DELETE FROM tool_settings WHERE tenant_id = ? AND agent_id = ?",

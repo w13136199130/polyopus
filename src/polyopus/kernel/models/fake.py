@@ -2,8 +2,7 @@
 
 Implements the ModelGateway protocol: `stream(ModelRequest)` yields
 TextDelta/UsageDelta/FinishDelta so the engine treats it exactly like a real
-provider. The legacy `reply()`/`echo_stream()` helpers stay for the older
-turn_worker fake runner.
+provider. The legacy `reply()`/`echo_stream()` helpers remain for tests.
 """
 
 from __future__ import annotations

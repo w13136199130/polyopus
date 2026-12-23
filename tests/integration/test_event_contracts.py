@@ -9,7 +9,7 @@ from poly_contracts import parse_event
 
 from polyopus.platform.db import migrator as m
 from polyopus.platform.events.store import EventStore
-from polyopus.workers import turn_worker
+from tests.support import fake_turn_runner as turn_worker
 
 ROOT = Path(__file__).resolve().parents[2]
 MIGRATIONS = ROOT / "migrations"

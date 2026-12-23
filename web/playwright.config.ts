@@ -65,7 +65,15 @@ export default defineConfig({
     },
     {
       command: "pnpm preview --port 4177 --strictPort",
-      url: "http://127.0.0.1:4177/__kit",
+      url: "http://127.0.0.1:4177/login",
+      reuseExistingServer: !process.env.CI,
+      timeout: 60_000,
+      env: { POLY_API_TARGET: `http://127.0.0.1:${API_PORT}` },
+    },
+    {
+      // O-26: /__kit is dev-only, so its Playwright checks target Vite dev.
+      command: "pnpm dev --port 4178 --strictPort",
+      url: "http://127.0.0.1:4178/__kit",
       reuseExistingServer: !process.env.CI,
       timeout: 60_000,
       env: { POLY_API_TARGET: `http://127.0.0.1:${API_PORT}` },

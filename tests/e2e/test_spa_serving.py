@@ -107,3 +107,29 @@ def test_hashed_assets_immutable(client: TestClient) -> None:
 
     missing = client.get("/assets/does-not-exist-12345678.js")
     assert missing.status_code == 404
+
+
+def test_kit_gallery_is_dev_only(tmp_path: Path) -> None:
+    db = tmp_path / "kit.db"
+    conn = m.connect(db)
+    m.apply(conn, m.discover(MIGRATIONS))
+    ensure_admin(conn, password="p")
+    conn.close()
+    prod = Settings(
+        db_path=db, secret_key="s", access_ttl_seconds=3600,
+        session_ttl_seconds=86400, embedded_worker=False, env="production",
+        allow_fake_model=False,
+    )
+    with TestClient(create_app(prod)) as client:
+        blocked = client.get("/__kit")
+        assert blocked.status_code == 404
+        assert blocked.headers["content-type"].startswith("application/json")
+    dev = Settings(
+        db_path=db, secret_key="s", access_ttl_seconds=3600,
+        session_ttl_seconds=86400, embedded_worker=False, env="test",
+    )
+    with TestClient(create_app(dev)) as client:
+        allowed = client.get("/__kit")
+        if (WEB / "index.html").is_file():
+            assert allowed.status_code == 200
+            assert "id=\"root\"" in allowed.text

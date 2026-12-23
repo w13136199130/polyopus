@@ -62,7 +62,12 @@ from polyopus.api.routers import (
     webhooks,
     workspace_api,
 )
-from polyopus.config import Settings, load_settings, validate_runtime_settings
+from polyopus.config import (
+    Settings,
+    is_dev_env,
+    load_settings,
+    validate_runtime_settings,
+)
 from polyopus.platform.errors import AppError
 from polyopus.platform.telemetry import log as tlog
 
@@ -414,6 +419,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/{path:path}", include_in_schema=False)
     def spa_fallback(path: str) -> Response:
+        # O-26: UI kit gallery is a dev/test-only tool.
+        if path.rstrip("/") == "__kit" and not is_dev_env(effective.env):
+            raise StarletteHTTPException(status_code=404)
         if not effective.enable_dashboard:
             if path.startswith("api/"):
                 raise StarletteHTTPException(status_code=404)

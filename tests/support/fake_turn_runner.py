@@ -1,8 +1,7 @@
-"""Fake turn runner (M0-16).
+"""Test-only fake turn runner (moved out of production in O-26).
 
-No model, no tools: it only exercises the durable path
-(event append -> run lease -> step cursor -> completion) so crash recovery can
-be demonstrated without an API key.
+No model, no tools: it only exercises the durable event/lease path in tests.
+Production recovery and turns use the real `workers.engine` path.
 """
 
 from __future__ import annotations
