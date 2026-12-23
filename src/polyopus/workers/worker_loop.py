@@ -28,6 +28,19 @@ ACTIVE_BACKOFF_SECONDS = 0.5
 SWEEP_SECONDS = 25.0
 # O-01: process-unique executor identity (never the shared literal "worker").
 _EXECUTOR_ID = lease.new_executor_id("turn-worker")
+# O-18: turns currently executing in this process (for graceful shutdown).
+_ACTIVE_LOCK = threading.Lock()
+_ACTIVE_TURNS: dict[str, str] = {}
+
+
+def active_turn_ids() -> list[str]:
+    with _ACTIVE_LOCK:
+        return sorted(_ACTIVE_TURNS)
+
+
+def active_turn_owners() -> dict[str, str]:
+    with _ACTIVE_LOCK:
+        return dict(_ACTIVE_TURNS)
 
 
 def _workspace() -> Path:
@@ -184,15 +197,21 @@ def run_worker_loop(
                 stop.wait(poll_seconds)
                 continue
             started = time.perf_counter()
+            with _ACTIVE_LOCK:
+                _ACTIVE_TURNS[turn_id] = exec_id
             try:
-                result = process_one(conn, turn_id, owner=exec_id)
-            except AppError as exc:
-                if exc.normalized_code() == "THREAD_TURN_ACTIVE":
-                    # Another worker owns the active run; back off instead of
-                    # spinning, and leave that run's turn state alone.
-                    stop.wait(ACTIVE_BACKOFF_SECONDS)
-                    continue
-                raise
+                try:
+                    result = process_one(conn, turn_id, owner=exec_id)
+                except AppError as exc:
+                    if exc.normalized_code() == "THREAD_TURN_ACTIVE":
+                        # Another worker owns the active run; back off instead
+                        # of spinning, and leave that turn's state alone.
+                        stop.wait(ACTIVE_BACKOFF_SECONDS)
+                        continue
+                    raise
+            finally:
+                with _ACTIVE_LOCK:
+                    _ACTIVE_TURNS.pop(turn_id, None)
             from polyopus.platform.observability import metrics
 
             metrics.turn_finished(result, time.perf_counter() - started)

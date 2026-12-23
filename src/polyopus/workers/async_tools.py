@@ -119,6 +119,52 @@ def _executor(max_workers: int) -> ThreadPoolExecutor:
         return _EXECUTOR
 
 
+def shutdown_async_tools(
+    *,
+    conn: sqlite3.Connection | None = None,
+    db_path: Path | None = None,
+    wait: bool = False,
+) -> dict[str, Any]:
+    """O-18: close the supervisor executor and kill our child processes."""
+    global _EXECUTOR
+    with _EXECUTOR_LOCK:
+        executor = _EXECUTOR
+        _EXECUTOR = None
+    executor_closed = executor is not None
+    if executor is not None:
+        executor.shutdown(wait=wait, cancel_futures=True)
+    killed = 0
+    own_conn = False
+    if conn is None and db_path is not None:
+        try:
+            if Path(db_path).exists():
+                conn = migrator.connect(Path(db_path))
+                own_conn = True
+        except Exception:  # noqa: BLE001 - best effort during shutdown
+            conn = None
+    if conn is not None:
+        try:
+            rows = conn.execute(
+                "SELECT child_pid FROM tool_calls"
+                " WHERE status = 'running' AND executor_id = ?"
+                " AND child_pid IS NOT NULL",
+                (_EXECUTOR_ID,),
+            ).fetchall()
+            from polyopus.domains.tools import async_control
+
+            for row in rows:
+                pid = int(row[0] or 0)
+                if pid > 0:
+                    async_control.kill_child_pid(pid)
+                    killed += 1
+        except Exception:  # noqa: BLE001 - shutdown must not raise
+            pass
+        finally:
+            if own_conn:
+                conn.close()
+    return {"killed_children": killed, "executor_closed": executor_closed}
+
+
 def active_job_count() -> int:
     """Test/introspection hook: supervisor jobs still registered locally."""
     from polyopus.domains.tools import async_control

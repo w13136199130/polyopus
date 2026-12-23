@@ -150,6 +150,10 @@ class Settings(BaseSettings):
     tool_call_retention_days: int = 0
     # O-17: outbox lost-reply reconcile cadence (0 = every tick).
     outbox_reconcile_interval_seconds: float = 30.0
+    # O-18: graceful shutdown waits this long for running work before
+    # cancelling it, then joins worker threads for at most the second bound.
+    shutdown_grace_seconds: float = 4.0
+    shutdown_join_timeout_seconds: float = 4.0
 
     # Application config overlay / editable config file.
     config_file: Path = Path("config.json")

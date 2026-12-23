@@ -187,6 +187,18 @@ def _tool_pool() -> ThreadPoolExecutor:
         return _TOOL_POOL
 
 
+def shutdown_tool_pool(*, wait: bool = False) -> bool:
+    """O-18: stop accepting inline tool work and drop queued tasks."""
+    global _TOOL_POOL
+    with _POOL_LOCK:
+        pool = _TOOL_POOL
+        _TOOL_POOL = None
+    if pool is None:
+        return False
+    pool.shutdown(wait=wait, cancel_futures=True)
+    return True
+
+
 class _ToolAbandoned(Exception):
     def __init__(self, reason: str) -> None:
         super().__init__(reason)

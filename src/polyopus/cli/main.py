@@ -379,16 +379,47 @@ def cmd_worker(args: argparse.Namespace) -> int:
             for name in running.disabled
         )
         print("worker: disabled loops: " + detail)
+    import signal
+    import threading
+
+    from polyopus.workers.shutdown import shutdown_workers
+
     crew = running.threads
-    try:
-        while any(t.is_alive() for t in crew):
-            for t in crew:
-                t.join(0.5)
-    except KeyboardInterrupt:
+    shutdown_requested = threading.Event()
+
+    def _on_signal(_signum: int, _frame: object) -> None:
         running.stop.set()
-        for t in crew:
-            t.join(5)
-    print("worker: stopped")
+        shutdown_requested.set()
+
+    handlers: dict[int, object] = {}
+    for sig_name in ("SIGINT", "SIGTERM"):
+        sig = getattr(signal, sig_name, None)
+        if sig is None:
+            continue
+        try:
+            handlers[int(sig)] = signal.getsignal(sig)
+            signal.signal(sig, _on_signal)
+        except (ValueError, OSError):
+            pass
+    try:
+        while not shutdown_requested.wait(0.5):
+            if not any(t.is_alive() for t in crew):
+                break
+    finally:
+        report = shutdown_workers(
+            db_path(),
+            stop=running.stop,
+            threads=crew,
+            reason="signal" if shutdown_requested.is_set() else "worker_exit",
+            grace_seconds=settings.shutdown_grace_seconds,
+            join_timeout_seconds=settings.shutdown_join_timeout_seconds,
+        )
+        for sig_num, old in handlers.items():
+            try:
+                signal.signal(sig_num, old)  # type: ignore[arg-type]
+            except (ValueError, OSError, TypeError):
+                pass
+    print(f"worker: stopped ({report.reason})")
     return 0
 
 

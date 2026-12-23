@@ -184,6 +184,11 @@ def _kill_child_pid(pid: int) -> None:
         pass
 
 
+def kill_child_pid(pid: int) -> None:
+    """Public wrapper used by graceful shutdown (O-18)."""
+    _kill_child_pid(pid)
+
+
 def recover_orphaned_async_calls(
     conn: sqlite3.Connection,
     store: EventStore,
@@ -274,6 +279,7 @@ __all__ = [
     "cancel_for_thread",
     "cancel_for_turn",
     "drop_cancel_event",
+    "kill_child_pid",
     "make_cancel_event",
     "recover_orphaned_async_calls",
 ]

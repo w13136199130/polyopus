@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import threading
 from pathlib import Path
 
 from fastapi import FastAPI, Request
@@ -154,10 +153,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 startup_conn.close()
         except Exception as exc:  # noqa: BLE001 - startup keeps serving
             tlog.log(logger, 20, "startup_recovery_skipped", error=str(exc))
-        stops: list[threading.Event] = []
-        if effective.embedded_worker:
-            from polyopus.workers.worker_loops import start_embedded_loops
+        from polyopus.workers.worker_loops import (
+            RunningLoops,
+            start_embedded_loops,
+        )
 
+        running: RunningLoops | None = None
+        if effective.embedded_worker:
             running = start_embedded_loops(
                 effective.resolved_db_path,
                 concurrency=max(1, min(32, int(
@@ -165,12 +167,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 ))),
                 workspace_dir_factory=lambda: effective.workspace_dir,
             )
-            stops.append(running.stop)
         try:
             yield
         finally:
-            for stop in stops:
-                stop.set()
+            from polyopus.workers.shutdown import shutdown_workers
+
+            shutdown_workers(
+                effective.resolved_db_path(),
+                stop=running.stop if running is not None else None,
+                threads=list(running.threads) if running is not None else None,
+                reason="serve_shutdown",
+                grace_seconds=effective.shutdown_grace_seconds,
+                join_timeout_seconds=effective.shutdown_join_timeout_seconds,
+            )
 
     app = FastAPI(
         title="PolyOpus",
