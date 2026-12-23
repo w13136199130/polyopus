@@ -25,6 +25,7 @@ logger = tlog.get_logger("polyopus.worker")
 
 POLL_SECONDS = 0.2
 ACTIVE_BACKOFF_SECONDS = 0.5
+SWEEP_SECONDS = 25.0
 # O-01: process-unique executor identity (never the shared literal "worker").
 _EXECUTOR_ID = lease.new_executor_id("turn-worker")
 
@@ -98,12 +99,12 @@ def process_one(
 
 
 def _recover_once(conn: Connection) -> None:
-    """Requeue/close runs whose lease expired before the worker started."""
+    """Requeue/close runs whose lease expired or turns left orphaned."""
     from polyopus.workers.recovery import recover_expired
 
     try:
-        recover_expired(conn, EventStore(conn), owner=f"{_EXECUTOR_ID}:startup")
-    except Exception as exc:  # noqa: BLE001 - startup must not crash on legacy db
+        recover_expired(conn, EventStore(conn), owner=f"{_EXECUTOR_ID}:sweep")
+    except Exception as exc:  # noqa: BLE001 - recovery must not crash the loop
         tlog.log(logger, 30, "worker_recovery_failed", error=str(exc))
 
 
@@ -113,9 +114,12 @@ def run_worker_loop(
     stop: threading.Event,
     poll_seconds: float = POLL_SECONDS,
     max_turns: int | None = None,
+    sweep_seconds: float = SWEEP_SECONDS,
 ) -> int:
     """Process queued turns until stopped (or max_turns reached).
 
+    Recovery runs on startup and periodically (every ``sweep_seconds``) so
+    expired leases and orphaned turns heal without a process restart.
     Returns how many turns were driven. Failures on one turn are terminalized
     and never kill the loop.
     """
@@ -123,14 +127,17 @@ def run_worker_loop(
 
     processed = 0
     conn: Connection | None = None
-    recovered = False
+    last_sweep: float | None = None
+    sweep_every = max(0.01, float(sweep_seconds))
     while not stop.is_set() and (max_turns is None or processed < max_turns):
         try:
             if conn is None:
                 conn = connect(db_path_factory())
-            if not recovered:
+                last_sweep = None
+            now_sweep = time.monotonic()
+            if last_sweep is None or now_sweep - last_sweep >= sweep_every:
                 _recover_once(conn)
-                recovered = True
+                last_sweep = now_sweep
             turn_id = claim_next(conn)
             if turn_id is None:
                 stop.wait(poll_seconds)

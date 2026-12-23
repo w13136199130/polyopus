@@ -267,7 +267,9 @@ def _load_checkpoint(
     return parsed if isinstance(parsed, dict) else None
 
 
-def _clear_checkpoints(conn: sqlite3.Connection, turn_id: str) -> None:
+def _clear_checkpoints(
+    conn: sqlite3.Connection, turn_id: str, *, commit: bool = True,
+) -> None:
     conn.execute(
         """
         DELETE FROM steps
@@ -276,7 +278,8 @@ def _clear_checkpoints(conn: sqlite3.Connection, turn_id: str) -> None:
         """,
         (CHECKPOINT_KIND, turn_id),
     )
-    conn.commit()
+    if commit:
+        conn.commit()
 
 
 def _event_message_text(
@@ -300,6 +303,7 @@ def _cleanup_streaming_messages(
     thread_id: str,
     turn_id: str,
     reason: str,
+    commit: bool = True,
 ) -> None:
     rows = conn.execute(
         "SELECT message_id, content FROM messages"
@@ -322,9 +326,10 @@ def _cleanup_streaming_messages(
             },
             tenant_id=tenant_id,
             turn_id=turn_id,
+            commit=commit,
         )
         projection.apply(conn, event)
-    if rows:
+    if rows and commit:
         conn.commit()
 
 
@@ -335,10 +340,13 @@ def fail_turn(
     *,
     code: str = "INTERNAL_ERROR",
     message: str = "",
+    commit: bool = True,
 ) -> None:
     """Mark a turn and its active run failed and close its projection.
 
-    Safe to call more than once: terminal turns are left untouched.
+    Safe to call more than once: terminal turns are left untouched. When
+    ``commit=False`` the caller owns the surrounding transaction (used by
+    atomic recovery so run failure + turn transition + events land together).
     """
     turn = conn.execute(
         "SELECT tenant_id, thread_id, status FROM turns WHERE turn_id = ?",
@@ -365,10 +373,11 @@ def fail_turn(
         " WHERE turn_id = ? AND status IN ('leased', 'running', 'waiting')",
         (now, turn_id),
     )
-    conn.commit()
+    if commit:
+        conn.commit()
     _cleanup_streaming_messages(
         conn, store, tenant_id=tenant_id, thread_id=thread_id,
-        turn_id=turn_id, reason=code,
+        turn_id=turn_id, reason=code, commit=commit,
     )
     store.append(
         thread_id,
@@ -389,11 +398,13 @@ def fail_turn(
         tenant_id=tenant_id,
         turn_id=turn_id,
         run_id=run_id or None,
+        commit=commit,
     )
     conn.execute(
         "UPDATE turns SET status = 'failed', finished_at = ?, updated_at = ?"
         " WHERE turn_id = ? AND status NOT IN ('completed', 'cancelled', 'failed')",
         (now, now, turn_id),
     )
-    conn.commit()
-    _clear_checkpoints(conn, turn_id)
+    if commit:
+        conn.commit()
+    _clear_checkpoints(conn, turn_id, commit=commit)
