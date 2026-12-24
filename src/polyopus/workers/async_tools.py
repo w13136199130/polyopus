@@ -265,6 +265,7 @@ def _finalize(
     output: dict[str, Any] | None = None,
     error_code: str | None = None,
     error_message: str = "",
+    obligations: tuple[str, ...] = (),
 ) -> bool:
     """CAS running -> terminal + artifact + event in one transaction.
 
@@ -322,6 +323,18 @@ def _finalize(
                 tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
                 commit=False,
             )
+    if status == "completed" and output is not None:
+        try:
+            _record_async_governance(
+                conn, workspace=workspace, tool_call_id=tool_call_id,
+                tenant_id=tenant_id, thread_id=thread_id, turn_id=turn_id,
+                output=output, obligations=obligations,
+            )
+        except Exception as exc:  # noqa: BLE001 - accounting is best effort
+            tlog.log(
+                logger, 40, "async_tool_governance_error",
+                tool_call_id=tool_call_id, error=str(exc),
+            )
     try:
         from polyopus.platform.events.bus import bus
 
@@ -329,6 +342,63 @@ def _finalize(
     except Exception:  # noqa: BLE001 - notification is best effort
         pass
     return True
+
+
+def _record_async_governance(
+    conn: sqlite3.Connection,
+    *,
+    workspace: Path | None,
+    tool_call_id: str,
+    tenant_id: str,
+    thread_id: str,
+    turn_id: str,
+    output: dict[str, Any],
+    obligations: tuple[str, ...],
+) -> None:
+    """G-CAP-02: cache completed async results and charge tool cost."""
+    row = conn.execute(
+        "SELECT tool_key, args_json FROM tool_calls WHERE tool_call_id = ?",
+        (tool_call_id,),
+    ).fetchone()
+    if row is None:
+        return
+    internal = str(row["tool_key"])
+    from polyopus.domains.tools import limits as tool_limits
+    from polyopus.kernel.tools import GATEWAY_SPECS, POLICY_SPECS
+    from polyopus.platform.observability import metrics
+
+    gateway_spec = GATEWAY_SPECS.get(internal)
+    policy_spec = POLICY_SPECS.get(internal)
+    resolved = tool_limits.resolve_limits(
+        gateway_spec,
+        side_effects=bool(policy_spec.side_effects) if policy_spec else True,
+        obligations=obligations,
+    )
+    prepared: dict[str, Any] = {
+        "tenant_id": tenant_id,
+        "thread_id": thread_id,
+        "turn_id": turn_id,
+        "internal": internal,
+        "display_name": internal,
+        "limits": resolved,
+        "cacheable": resolved.cacheable,
+        "cache_ttl_seconds": resolved.cache_ttl_seconds,
+        "cache_hit": False,
+    }
+    if resolved.cacheable:
+        prepared["cache_key"] = tool_limits.cache_key(
+            tenant_id=tenant_id,
+            thread_id=thread_id,
+            tool_key=internal,
+            arguments_json=str(row["args_json"] or "{}"),
+            workspace=workspace,
+        )
+        evicted = tool_limits.store_cached(prepared, output)
+        for _ in range(evicted):
+            metrics.tool_cache_event(internal, "eviction")
+    charged = tool_limits.charge_tool_cost(conn, prepared)
+    if charged:
+        metrics.tool_cost(internal, charged)
 
 
 def _kill_process(proc: subprocess.Popen[bytes]) -> None:
@@ -429,6 +499,9 @@ def _run_tool_job(ctx: Any, payload: dict[str, Any]) -> dict[str, Any]:
     thread_id = str(payload.get("thread_id") or "")
     turn_id = str(payload.get("turn_id") or "")
     run_id = str(payload.get("run_id") or "")
+    obligations = tuple(
+        str(item) for item in (payload.get("obligations") or []) if str(item)
+    )
     proc: subprocess.Popen[bytes] | None = None
     started = False
     try:
@@ -630,7 +703,7 @@ def _run_tool_job(ctx: Any, payload: dict[str, Any]) -> dict[str, Any]:
                 conn, workspace=workspace, tool_call_id=tool_call_id,
                 handle_id=handle_id, tenant_id=tenant_id,
                 thread_id=thread_id, turn_id=turn_id, run_id=run_id,
-                status="completed", output=output,
+                status="completed", output=output, obligations=obligations,
             )
             return {"status": "completed", "tool_call_id": tool_call_id}
     except (JobCancelled, JobLeaseLost):
@@ -730,6 +803,7 @@ def start_async_call(
     thread_id: str,
     turn_id: str,
     run_id: str,
+    obligations: tuple[str, ...] = (),
 ) -> dict[str, Any]:
     """Persist + enqueue one bounded async tool call; returns the handle."""
     if internal == "demo.sleep":
@@ -747,6 +821,132 @@ def start_async_call(
     now = int(time.time())
     stale_cutoff = now - STALE_HEARTBEAT_SECONDS
     limits = _limits()
+    from polyopus.domains.tools import limits as tool_limits
+    from polyopus.kernel.tools import GATEWAY_SPECS, POLICY_SPECS
+    from polyopus.platform.observability import metrics
+
+    gateway_spec = GATEWAY_SPECS.get(internal)
+    policy_spec = POLICY_SPECS.get(internal)
+    resolved = tool_limits.resolve_limits(
+        gateway_spec,
+        side_effects=bool(policy_spec.side_effects) if policy_spec else True,
+        obligations=obligations,
+    )
+    governance_prepared: dict[str, Any] = {
+        "tenant_id": tenant_id,
+        "thread_id": thread_id,
+        "turn_id": turn_id,
+        "internal": internal,
+        "display_name": internal,
+        "limits": resolved,
+        "cacheable": resolved.cacheable,
+        "cache_ttl_seconds": resolved.cache_ttl_seconds,
+        "cache_hit": False,
+    }
+    if resolved.cacheable:
+        governance_prepared["cache_key"] = tool_limits.cache_key(
+            tenant_id=tenant_id,
+            thread_id=thread_id,
+            tool_key=internal,
+            arguments_json=arguments_json,
+            workspace=workspace,
+        )
+        cached = tool_limits.lookup_cached(governance_prepared)
+        if cached is not None:
+            metrics.tool_cache_event(internal, "hit")
+            metrics.tool_call(internal, "ok")
+            conn.execute(
+                "INSERT INTO tool_calls"
+                " (tool_call_id, tenant_id, turn_id, run_id, tool_key,"
+                "  args_json, result_json, status, risk, started_at,"
+                "  ended_at, error_code, executor_id, heartbeat_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, 'completed', ?, ?, ?,"
+                "  NULL, 'cache', ?)",
+                (
+                    tool_call_id, tenant_id, turn_id, run_id, internal,
+                    arguments_json, json.dumps(cached, ensure_ascii=False),
+                    risk, now, now, now,
+                ),
+            )
+            conn.commit()
+            store.append(
+                thread_id,
+                "tool.started",
+                {
+                    "tool_call_id": tool_call_id, "name": internal,
+                    "source": "builtin", "risk": risk,
+                    "args_digest": str(len(arguments_json)),
+                    "args_preview": arguments_json[:200],
+                },
+                tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
+            )
+            store.append(
+                thread_id,
+                "tool.completed",
+                {
+                    "tool_call_id": tool_call_id, "output": cached,
+                    "source": "builtin",
+                },
+                tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
+            )
+            return cached
+        metrics.tool_cache_event(internal, "miss")
+
+    def _reject_async_governance(code: str, message: str, reason: str) -> None:
+        conn.execute(
+            "INSERT INTO tool_calls"
+            " (tool_call_id, tenant_id, turn_id, run_id, tool_key, args_json,"
+            "  status, risk, started_at, ended_at, error_code, executor_id,"
+            "  heartbeat_at) VALUES (?, ?, ?, ?, ?, ?, 'failed', ?, ?, ?, ?,"
+            "  '', NULL)",
+            (
+                tool_call_id, tenant_id, turn_id, run_id, internal,
+                arguments_json, risk, now, now, code,
+            ),
+        )
+        conn.commit()
+        store.append(
+            thread_id,
+            "tool.started",
+            {
+                "tool_call_id": tool_call_id, "name": internal,
+                "source": "builtin", "risk": risk,
+                "args_digest": str(len(arguments_json)),
+                "args_preview": arguments_json[:200],
+            },
+            tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
+        )
+        store.append(
+            thread_id,
+            "tool.failed",
+            {
+                "tool_call_id": tool_call_id, "code": code,
+                "message": message, "retryable": code == "TOOL_RATE_LIMITED",
+            },
+            tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
+        )
+        raise AppError(
+            code, message=message, details={"reason": reason},
+        )
+
+    ok, cap_message = tool_limits.check_cost_limit(
+        conn, governance_prepared, now=now,
+    )
+    if not ok:
+        metrics.tool_cost_capped(internal)
+        _reject_async_governance(
+            "TOOL_COST_CAP", cap_message, "tool_cost_cap",
+        )
+    allowed, retry_after = tool_limits.consume_rate_limit(
+        conn, governance_prepared, now=float(time.time()),
+    )
+    if not allowed:
+        metrics.tool_rate_limited(internal)
+        _reject_async_governance(
+            "TOOL_RATE_LIMITED",
+            f"工具 {internal} 触发每分钟限速，请在 {retry_after} 秒后重试",
+            "tool_rate_limited",
+        )
     scope = ""
     limit = 0
     active = 0
@@ -853,6 +1053,7 @@ def start_async_call(
         "thread_id": thread_id,
         "turn_id": turn_id,
         "run_id": run_id,
+        "obligations": list(obligations),
     }
     job_id = ""
     try:

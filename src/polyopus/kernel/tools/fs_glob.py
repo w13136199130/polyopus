@@ -20,6 +20,8 @@ FS_GLOB_SPEC = ToolSpec(
         },
         "required": ["pattern"],
     },
+    cache_ttl_seconds=5.0,
+    rate_limit_per_minute=300,
 )
 
 MAX_MATCHES = 200

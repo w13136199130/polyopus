@@ -52,6 +52,9 @@ _KNOWN_COUNTERS = (
     "poly_outbox_deliveries_total", "poly_intake_events_total",
     "poly_jobs_dead_total", "poly_rate_limited_total",
     "poly_http_requests_total", "poly_memory_extraction_failures_total",
+    "poly_tool_cache_hits_total", "poly_tool_cache_misses_total",
+    "poly_tool_cache_evictions_total", "poly_tool_rate_limited_total",
+    "poly_tool_cost_micros_total", "poly_tool_cost_capped_total",
 )
 _KNOWN_HISTOGRAMS = (
     "poly_turn_duration_seconds",
@@ -70,7 +73,14 @@ _KNOWN_GAUGES = (
     "poly_memory_extraction_oldest_failed_seconds",
     "poly_process_info", "poly_process_start_time_seconds",
 )
-_KNOWN_TOOLS = frozenset({"fs.read", "fs.write", "demo.sleep"})
+_KNOWN_TOOLS = frozenset({
+    "fs.read", "fs.write", "fs.edit", "fs.list", "fs.glob", "fs.grep",
+    "time.now", "demo.sleep", "web.search", "web.fetch", "memory.search",
+    "memory.get", "memory.save", "knowledge.search", "cron.list", "cron.get",
+    "cron.create", "cron.update", "cron.delete", "cron.run_now",
+    "agent.list", "skill.read", "artifact.read", "async.result",
+    "subagent.delegate",
+})
 
 
 @dataclass
@@ -141,6 +151,31 @@ def tool_timeout(tool: str) -> None:
 
 def tool_cancelled(tool: str) -> None:
     counter("poly_tool_cancellations_total", tool=_safe_tool(tool))
+
+
+def tool_cache_event(tool: str, result: str) -> None:
+    names = {
+        "hit": "poly_tool_cache_hits_total",
+        "miss": "poly_tool_cache_misses_total",
+        "eviction": "poly_tool_cache_evictions_total",
+    }
+    name = names.get(result)
+    if name is not None:
+        counter(name, tool=_safe_tool(tool))
+
+
+def tool_rate_limited(tool: str) -> None:
+    counter("poly_tool_rate_limited_total", tool=_safe_tool(tool))
+
+
+def tool_cost(tool: str, cost_micros: int) -> None:
+    value = max(0, int(cost_micros))
+    if value > 0:
+        counter("poly_tool_cost_micros_total", value, tool=_safe_tool(tool))
+
+
+def tool_cost_capped(tool: str) -> None:
+    counter("poly_tool_cost_capped_total", tool=_safe_tool(tool))
 
 
 def lease_event(scope: str, outcome: str, count: int = 1) -> None:

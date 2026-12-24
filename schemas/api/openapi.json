@@ -27102,6 +27102,15 @@
           },
           "renderer": {
             "type": "string"
+          },
+          "cacheTtlSeconds": {
+            "type": "number"
+          },
+          "rateLimitPerMinute": {
+            "type": "integer"
+          },
+          "costMicros": {
+            "type": "integer"
           }
         },
         "required": [

@@ -12,6 +12,9 @@ WEB_FETCH_SPEC = ToolSpec(
     ),
     execution="async",
     timeout_seconds=30.0,
+    cache_ttl_seconds=120.0,
+    rate_limit_per_minute=120,
+    cost_micros=500,
     parameters_json_schema={
         "type": "object",
         "required": ["url"],

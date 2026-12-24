@@ -27,6 +27,9 @@ WEB_SEARCH_SPEC = ToolSpec(
             },
         },
     },
+    cache_ttl_seconds=300.0,
+    rate_limit_per_minute=60,
+    cost_micros=2000,
 )
 
 

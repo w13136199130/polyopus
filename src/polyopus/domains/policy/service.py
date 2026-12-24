@@ -32,12 +32,39 @@ TENANT = "default"
 
 def rule_to_dict(rule: Rule) -> dict[str, Any]:
     return {"rid": rule.rid, "priority": rule.priority,
-            "when": rule.when, "effect": rule.effect}
+            "when": rule.when, "effect": rule.effect,
+            "obligations": list(rule.obligations)}
+
+
+def _normalize_obligations(raw: object) -> tuple[str, ...]:
+    if raw is None:
+        return ()
+    if isinstance(raw, str):
+        value = raw.strip()
+        return (value,) if value else ()
+    if isinstance(raw, dict):
+        items: list[str] = []
+        for key, value in raw.items():
+            if value is None or value is False:
+                continue
+            if value is True:
+                items.append(str(key))
+            else:
+                items.append(f"{key}={value}")
+        return tuple(sorted(items))
+    if isinstance(raw, (list, tuple, set)):
+        return tuple(
+            str(item).strip() for item in raw if str(item).strip()
+        )
+    raise ValueError("obligations must be a list, object, or string")
 
 
 def rule_from_dict(data: dict[str, Any]) -> Rule:
-    return Rule(str(data["rid"]), int(data["priority"]),
-                dict(data.get("when") or {}), str(data["effect"]))
+    return Rule(
+        str(data["rid"]), int(data["priority"]),
+        dict(data.get("when") or {}), str(data["effect"]),
+        _normalize_obligations(data.get("obligations")),
+    )
 
 
 def _parse_rules(text: str | None) -> list[Rule] | None:
@@ -204,10 +231,12 @@ def _sync_rule_rows(
             INSERT INTO policy_rules
               (rule_id, tenant_id, bundle_id, priority, when_json, effect,
                obligations_json, version, enabled, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, NULL, ?, 1, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
             """,
             (rule.rid, tenant_id, bundle_id, rule.priority,
              json.dumps(rule.when, ensure_ascii=False), rule.effect,
+             json.dumps(list(rule.obligations), ensure_ascii=False)
+             if rule.obligations else None,
              version, now),
         )
 
@@ -251,5 +280,6 @@ def dry_run(
         decision: Decision = engine.evaluate(spec, dict(sample.get("args") or {}))
         counts[decision.effect] = counts.get(decision.effect, 0) + 1
         results.append({"tool": tool_key, "effect": decision.effect,
-                        "reason": decision.reason})
+                        "reason": decision.reason,
+                        "obligations": list(decision.obligations)})
     return {"version": version, "counts": counts, "results": results}

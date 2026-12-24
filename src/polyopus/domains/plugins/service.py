@@ -402,6 +402,18 @@ def _register_tools(
         if not isinstance(tool, dict):
             continue
         key = str(tool["key"])
+        try:
+            cache_ttl = max(0.0, float(tool.get("cacheTtlSeconds") or 0))
+        except (TypeError, ValueError):
+            cache_ttl = 0.0
+        try:
+            rate_limit = max(0, int(tool.get("rateLimitPerMinute") or 0))
+        except (TypeError, ValueError):
+            rate_limit = 0
+        try:
+            cost_micros = max(0, int(tool.get("costMicros") or 0))
+        except (TypeError, ValueError):
+            cost_micros = 0
         spec = {
             "name": tool.get("name") or key,
             "description": tool.get("description") or "",
@@ -412,6 +424,9 @@ def _register_tools(
             "sideEffects": bool(tool.get("sideEffects")),
             "idempotent": not bool(tool.get("sideEffects")),
             "scopes": list(tool.get("scopes") or []),
+            "cacheTtlSeconds": cache_ttl,
+            "rateLimitPerMinute": rate_limit,
+            "costMicros": cost_micros,
             "pluginId": plugin_id,
         }
         conn.execute(

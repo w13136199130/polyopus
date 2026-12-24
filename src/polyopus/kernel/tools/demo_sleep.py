@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -33,17 +34,24 @@ DEMO_SLEEP_SPEC = ToolSpec(
     },
     execution="async",
     timeout_seconds=DEMO_SLEEP_MAX_SECONDS + 30.0,
+    rate_limit_per_minute=60,
 )
 
 
-def _demo_allowed() -> bool:
-    try:
-        from polyopus.config import is_dev_env, load_settings
+_DEMO_GUARD: Callable[[], bool] | None = None
 
-        settings = load_settings()
-        return bool(getattr(settings, "enable_demo_tools", False)) or is_dev_env(
-            settings.env
-        )
+
+def register_demo_guard(guard: Callable[[], bool]) -> None:
+    """Domain layer injects the dev/demo gate (keeps kernel config-free)."""
+    global _DEMO_GUARD
+    _DEMO_GUARD = guard
+
+
+def _demo_allowed() -> bool:
+    if _DEMO_GUARD is None:
+        return False
+    try:
+        return bool(_DEMO_GUARD())
     except Exception:  # noqa: BLE001 - fail closed outside dev/demo
         return False
 

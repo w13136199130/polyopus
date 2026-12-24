@@ -17,6 +17,9 @@
   "T-CAP-04": [
     "tests/requirements/test_spikes_promoted.py"
   ],
+  "T-CAP-06": [
+    "tests/integration/test_tool_governance_gcap02.py"
+  ],
   "T-CHAT-02": [
     "tests/api/test_api.py"
   ],

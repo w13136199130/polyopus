@@ -27,6 +27,8 @@ MEMORY_SEARCH_SPEC = ToolSpec(
             },
         },
     },
+    cache_ttl_seconds=10.0,
+    rate_limit_per_minute=120,
 )
 
 MEMORY_GET_SPEC = ToolSpec(
@@ -39,6 +41,8 @@ MEMORY_GET_SPEC = ToolSpec(
             "atom_id": {"type": "string", "description": "记忆原子 ID（ma_...）"},
         },
     },
+    cache_ttl_seconds=10.0,
+    rate_limit_per_minute=120,
 )
 
 MEMORY_SAVE_SPEC = ToolSpec(
@@ -63,4 +67,5 @@ MEMORY_SAVE_SPEC = ToolSpec(
             },
         },
     },
+    rate_limit_per_minute=120,
 )

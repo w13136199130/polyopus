@@ -23,6 +23,9 @@ class ConnectorToolBinding:
     tool_name: str
     description: str
     input_schema: dict[str, Any]
+    cache_ttl_seconds: float = 0.0
+    rate_limit_per_minute: int = 0
+    cost_micros: int = 0
 
 
 def _instance(conn: sqlite3.Connection, tenant_id: str, instance_id: str) -> sqlite3.Row:
@@ -302,14 +305,22 @@ def bindings(
     placeholders = ",".join("?" for _ in ids)
     out: list[ConnectorToolBinding] = []
     for row in conn.execute(
-        "SELECT ct.*, ci.display_name AS instance_name "
+        "SELECT ct.*, ci.display_name AS instance_name,"
+        " t.spec_json AS tool_spec_json "
         "FROM connector_tools ct "
         "JOIN connector_instances ci "
         "  ON ci.tenant_id = ct.tenant_id AND ci.instance_id = ct.instance_id "
+        "LEFT JOIN tools t ON t.tool_key = ct.tool_key "
         "WHERE ct.tenant_id = ? AND ct.enabled = 1 "
         f"AND ct.instance_id IN ({placeholders}) ORDER BY ct.id",
         (tenant_id, *ids),
     ).fetchall():
+        try:
+            tool_meta = json.loads(str(row["tool_spec_json"] or "{}"))
+            if not isinstance(tool_meta, dict):
+                tool_meta = {}
+        except (TypeError, ValueError):
+            tool_meta = {}
         out.append(ConnectorToolBinding(
             tool_key=str(row["tool_key"]),
             wire_name=str(row["wire_name"]),
@@ -319,6 +330,9 @@ def bindings(
             tool_name=str(row["tool_name"]),
             description=str(row["description"] or ""),
             input_schema=json.loads(row["input_schema_json"] or "{}"),
+            cache_ttl_seconds=float(tool_meta.get("cacheTtlSeconds") or 0),
+            rate_limit_per_minute=int(tool_meta.get("rateLimitPerMinute") or 0),
+            cost_micros=int(tool_meta.get("costMicros") or 0),
         ))
     return out
 

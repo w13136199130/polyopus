@@ -25,6 +25,8 @@ FS_READ_SPEC = ToolSpec(
         },
         "required": ["path"],
     },
+    cache_ttl_seconds=5.0,
+    rate_limit_per_minute=600,
 )
 
 

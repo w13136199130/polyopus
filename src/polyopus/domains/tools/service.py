@@ -38,6 +38,7 @@ from polyopus.kernel.tools import (
     register_domain_handler,
     register_web_search_handler,
 )
+from polyopus.kernel.tools.demo_sleep import register_demo_guard
 from polyopus.kernel.tools.web_search import parse_web_search_arguments
 from polyopus.platform.errors import AppError
 
@@ -784,6 +785,7 @@ def execute_async_result(
 
 
 register_web_search_handler(execute_web_search)
+register_demo_guard(demo_tools_enabled)
 register_domain_handler(WEB_FETCH_SPEC.name, execute_web_fetch)
 register_domain_handler(ASYNC_RESULT_SPEC.name, execute_async_result)
 register_domain_handler(MEMORY_SEARCH_SPEC.name, execute_memory_search)
@@ -816,6 +818,9 @@ def _spec_payload(internal: str) -> dict[str, Any]:
         "sideEffects": policy.side_effects,
         "idempotent": not policy.side_effects,
         "scopes": [policy.required_scope] if policy.required_scope else [],
+        "cacheTtlSeconds": float(spec.cache_ttl_seconds),
+        "rateLimitPerMinute": int(spec.rate_limit_per_minute),
+        "costMicros": int(spec.cost_micros),
     }
 
 
@@ -935,6 +940,9 @@ def _view(row: sqlite3.Row) -> dict[str, Any]:
         "inputSchema": spec.get("inputSchema") or {},
         "outputSchema": spec.get("outputSchema"),
         "renderer": spec.get("renderer"),
+        "cacheTtlSeconds": float(spec.get("cacheTtlSeconds") or 0),
+        "rateLimitPerMinute": int(spec.get("rateLimitPerMinute") or 0),
+        "costMicros": int(spec.get("costMicros") or 0),
     }
 
 

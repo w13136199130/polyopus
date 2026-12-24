@@ -55,6 +55,11 @@ class Rule:
     priority: int
     when: dict[str, Any]  # {tool|tools, risk, args_prefix, source}
     effect: Effect
+    # G-CAP-02: policy obligations such as "cache_ttl=30",
+    # "rate_limit_per_minute=10", "max_cost_micros=500",
+    # "tool_cost_cap_micros=10000". Obligations are carried on the Decision so
+    # the execution runtime can enforce them without re-evaluating rules.
+    obligations: tuple[str, ...] = ()
 
     def matches(self, tool: ToolPolicySpec, args: dict[str, Any]) -> bool:
         w = self.when
@@ -122,10 +127,12 @@ class PolicyEngine:
                 "ask",
                 decision.matched or ("security:tool_approval",),
                 f"approval required: {tool.tool_key}",
+                decision.obligations,
             )
         if decision.effect == "ask":
             return Decision(
                 "allow", decision.matched, "not in approval list",
+                decision.obligations,
             )
         return decision
 
@@ -133,7 +140,10 @@ class PolicyEngine:
         for rule in self.rules:
             if rule.matches(tool, args):
                 decision = self._apply_approval_override(
-                    tool, Decision(rule.effect, (rule.rid,), f"rule {rule.rid}"),
+                    tool, Decision(
+                        rule.effect, (rule.rid,), f"rule {rule.rid}",
+                        tuple(getattr(rule, "obligations", ()) or ()),
+                    ),
                 )
                 return self._maybe_auto_approve(tool, decision)
         decision = self._apply_approval_override(tool, self._default(tool))
@@ -148,7 +158,8 @@ class PolicyEngine:
             and _risk_at_most(tool.risk, self.auto_approve_max_risk)
         ):
             return Decision("allow", decision.matched,
-                            f"auto_approved: {tool.tool_key}")
+                            f"auto_approved: {tool.tool_key}",
+                            decision.obligations)
         return decision
 
     @staticmethod

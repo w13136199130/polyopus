@@ -23,6 +23,8 @@ FS_LIST_SPEC = ToolSpec(
             "path": {"type": "string", "description": "相对工作区根的目录路径，默认根目录"},
         },
     },
+    cache_ttl_seconds=5.0,
+    rate_limit_per_minute=600,
 )
 
 

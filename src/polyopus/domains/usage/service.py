@@ -158,6 +158,71 @@ def record_usage(
     return cost
 
 
+def record_tool_usage(
+    conn: sqlite3.Connection,
+    *,
+    tenant_id: str = TENANT,
+    tool_key: str,
+    cost_micros: int,
+    thread_id: str | None = None,
+    turn_id: str | None = None,
+    cached: bool = False,
+    commit: bool = True,
+    now: int | None = None,
+) -> Cost:
+    """Record an external tool invocation's estimated cost in usage_ledger.
+
+    G-CAP-02: tool calls that hit the TTL cache or have no configured cost do
+    not add a ledger row. Non-zero rows feed tenant/ticket cost rollups and the
+    per-tool daily cost cap.
+    """
+    amount = 0 if cached else max(0, int(cost_micros))
+    version = "tool-v1"
+    if amount <= 0:
+        return Cost(0, "CNY", version)
+    ticket_id: str | None = None
+    if turn_id:
+        row = conn.execute(
+            "SELECT ticket_id FROM turns WHERE tenant_id = ? AND turn_id = ?",
+            (tenant_id, turn_id),
+        ).fetchone()
+        if row is not None and row[0]:
+            ticket_id = str(row[0])
+    owner_id: str | None = None
+    agent_id: str | None = None
+    if thread_id:
+        row = conn.execute(
+            "SELECT owner_id, agent_id FROM threads"
+            " WHERE tenant_id = ? AND thread_id = ?",
+            (tenant_id, thread_id),
+        ).fetchone()
+        if row is not None:
+            raw_owner = str(row["owner_id"] or "")
+            owner_id = raw_owner if raw_owner and raw_owner != "system" else None
+            agent_id = str(row["agent_id"] or "") or None
+    entry_id = "us_" + secrets.token_hex(8)
+    conn.execute(
+        """
+        INSERT INTO usage_ledger
+          (tenant_id, entry_id, user_id, agent_id, ticket_id, turn_id,
+           model, provider, source, input_tokens, output_tokens,
+           cache_read, cache_write, latency_ms, cost_micros, currency,
+           price_version, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, 'tool', 'tool', 0, 0, 0, 0, NULL, ?, ?, ?, ?)
+        """,
+        (
+            tenant_id, entry_id, owner_id, agent_id, ticket_id, turn_id,
+            f"tool:{tool_key}", amount, "CNY", version,
+            int(now if now is not None else time.time()),
+        ),
+    )
+    if commit:
+        conn.commit()
+    if ticket_id and commit:
+        refresh_ticket_cost(conn, ticket_id, tenant_id=tenant_id)
+    return Cost(amount, "CNY", version)
+
+
 # ---- cost rollups (V05-18) ----------------------------------------------------
 
 

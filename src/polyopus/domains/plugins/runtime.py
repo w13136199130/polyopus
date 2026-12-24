@@ -49,6 +49,9 @@ class PluginToolBinding:
     wire_name: str
     description: str
     input_schema: dict[str, Any]
+    cache_ttl_seconds: float = 0.0
+    rate_limit_per_minute: int = 0
+    cost_micros: int = 0
 
 
 def tool_key(plugin_id: str, tool_name: str) -> str:
@@ -694,8 +697,10 @@ def bindings(
         "SELECT p.plugin_id, p.version, p.manifest_json, p.status, p.signature,"
         " ps.signer AS signer, ps.public_key AS public_key, pt.tool_name,"
         " pt.tool_key, pt.wire_name, pt.description, pt.input_schema_json,"
-        " pt.enabled FROM plugins p JOIN plugin_tools pt"
+        " pt.enabled, t.spec_json AS tool_spec_json FROM plugins p"
+        " JOIN plugin_tools pt"
         "  ON pt.tenant_id = p.tenant_id AND pt.plugin_id = p.plugin_id"
+        " LEFT JOIN tools t ON t.tool_key = pt.tool_key"
         " LEFT JOIN plugin_signatures ps"
         "  ON ps.plugin_id = p.plugin_id AND ps.version = p.version"
         " WHERE p.tenant_id = ? AND p.status = 'ready' AND pt.enabled = 1"
@@ -724,6 +729,12 @@ def bindings(
         )
         if isolation["blocked"]:
             continue
+        try:
+            tool_meta = json.loads(str(row["tool_spec_json"] or "{}"))
+            if not isinstance(tool_meta, dict):
+                tool_meta = {}
+        except (TypeError, ValueError):
+            tool_meta = {}
         out.append(PluginToolBinding(
             plugin_id=plugin_id,
             plugin_name=str(manifest.get("name") or plugin_id),
@@ -732,6 +743,9 @@ def bindings(
             wire_name=str(row["wire_name"]),
             description=str(row["description"] or ""),
             input_schema=json.loads(str(row["input_schema_json"]) or "{}"),
+            cache_ttl_seconds=float(tool_meta.get("cacheTtlSeconds") or 0),
+            rate_limit_per_minute=int(tool_meta.get("rateLimitPerMinute") or 0),
+            cost_micros=int(tool_meta.get("costMicros") or 0),
         ))
     return out
 

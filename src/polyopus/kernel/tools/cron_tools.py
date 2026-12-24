@@ -13,6 +13,8 @@ CRON_LIST_SPEC = ToolSpec(
     name="cron.list",
     description="列出当前用户可见的定时任务（schedule 使用 cron:/interval:/once: 前缀）。",
     parameters_json_schema={"type": "object", "properties": {}},
+    cache_ttl_seconds=2.0,
+    rate_limit_per_minute=120,
 )
 
 CRON_GET_SPEC = ToolSpec(
@@ -23,6 +25,8 @@ CRON_GET_SPEC = ToolSpec(
         "required": ["cron_job_id"],
         "properties": {"cron_job_id": CRON_JOB_ID},
     },
+    cache_ttl_seconds=2.0,
+    rate_limit_per_minute=120,
 )
 
 CRON_CREATE_SPEC = ToolSpec(
@@ -41,6 +45,7 @@ CRON_CREATE_SPEC = ToolSpec(
             "text": {"type": "string", "maxLength": 500, "description": "到点要执行的任务内容"},
         },
     },
+    rate_limit_per_minute=60
 )
 
 CRON_UPDATE_SPEC = ToolSpec(
@@ -58,6 +63,7 @@ CRON_UPDATE_SPEC = ToolSpec(
             "enabled": {"type": "boolean"},
         },
     },
+    rate_limit_per_minute=60
 )
 
 CRON_DELETE_SPEC = ToolSpec(
@@ -68,6 +74,7 @@ CRON_DELETE_SPEC = ToolSpec(
         "required": ["cron_job_id"],
         "properties": {"cron_job_id": CRON_JOB_ID},
     },
+    rate_limit_per_minute=60
 )
 
 CRON_RUN_NOW_SPEC = ToolSpec(
@@ -78,4 +85,5 @@ CRON_RUN_NOW_SPEC = ToolSpec(
         "required": ["cron_job_id"],
         "properties": {"cron_job_id": CRON_JOB_ID},
     },
+    rate_limit_per_minute=60
 )

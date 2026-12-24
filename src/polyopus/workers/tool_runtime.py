@@ -112,6 +112,9 @@ def _runtime_tools(
             name=binding.wire_name,
             description=binding.description or f"MCP tool {binding.tool_name}",
             parameters_json_schema=binding.input_schema,
+            cache_ttl_seconds=binding.cache_ttl_seconds,
+            rate_limit_per_minute=binding.rate_limit_per_minute,
+            cost_micros=binding.cost_micros,
         )
         policy = ToolPolicySpec(
             binding.tool_key, "high", True, source="mcp",
@@ -137,6 +140,9 @@ def _runtime_tools(
                 or f"Plugin tool {plugin_binding.tool_name}"
             ),
             parameters_json_schema=plugin_binding.input_schema,
+            cache_ttl_seconds=plugin_binding.cache_ttl_seconds,
+            rate_limit_per_minute=plugin_binding.rate_limit_per_minute,
+            cost_micros=plugin_binding.cost_micros,
         )
         policy = ToolPolicySpec(
             plugin_binding.tool_key, "high", True, source="plugin",

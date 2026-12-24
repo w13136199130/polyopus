@@ -614,6 +614,7 @@ def apply_decision(
             "deny",
             (*decision.matched, f"path:{path_pattern}"),
             f"sensitive_path:{path_pattern}",
+            decision.obligations,
         )
     hit = command_guard_hit(conn, tenant_id, tool_key, arguments)
     if hit is None:
@@ -623,12 +624,14 @@ def apply_decision(
             "deny",
             (*decision.matched, hit["ruleId"]),
             f"command_guard:{hit['ruleId']}",
+            decision.obligations,
         )
     if hit["mode"] == "ask" and decision.effect == "allow":
         return Decision(
             "ask",
             (*decision.matched, hit["ruleId"]),
             f"command_guard:{hit['ruleId']}",
+            decision.obligations,
         )
     if hit["mode"] == "warn":
         try:

@@ -23,4 +23,5 @@ SKILL_READ_SPEC = ToolSpec(
             },
         },
     },
+    rate_limit_per_minute=120,
 )

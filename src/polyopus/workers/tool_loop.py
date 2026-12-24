@@ -298,6 +298,7 @@ def prepare_call(
     allowed_skills: Iterable[str] | None = None,
     skill_workspace_root: Path | None = None,
     timeout_seconds: float | None = None,
+    obligations: Iterable[str] = (),
 ) -> dict[str, Any]:
     """Emit tool.started + ledger intent; returns metadata for execution."""
     connector = runtime_tool.connector if runtime_tool is not None else None
@@ -349,6 +350,24 @@ def prepare_call(
             if runtime_tool is not None else DEFAULT_TOOL_TIMEOUT_SECONDS
         )
     )
+    from polyopus.domains.tools import limits as tool_limits
+    from polyopus.kernel.tools import GATEWAY_SPECS, POLICY_SPECS
+
+    gateway_spec = (
+        runtime_tool.gateway if runtime_tool is not None
+        else GATEWAY_SPECS.get(internal)
+    )
+    policy_spec = (
+        runtime_tool.policy if runtime_tool is not None
+        else POLICY_SPECS.get(internal)
+    )
+    resolved_limits = tool_limits.resolve_limits(
+        gateway_spec,
+        side_effects=(
+            bool(policy_spec.side_effects) if policy_spec is not None else True
+        ),
+        obligations=obligations,
+    )
     prepared: dict[str, Any] = {
         "internal": internal,
         "arguments_json": arguments_json,
@@ -369,7 +388,22 @@ def prepare_call(
         "skill_workspace_root": skill_workspace_root,
         "timeout_seconds": max(0.05, timeout),
         "now_tool": now_tool,
+        "obligations": tuple(str(item) for item in obligations),
+        "limits": resolved_limits,
+        "cache_ttl_seconds": resolved_limits.cache_ttl_seconds,
+        "rate_limit_per_minute": resolved_limits.rate_limit_per_minute,
+        "cost_micros": resolved_limits.cost_micros,
+        "cacheable": resolved_limits.cacheable,
+        "cache_hit": False,
     }
+    if resolved_limits.cacheable:
+        prepared["cache_key"] = tool_limits.cache_key(
+            tenant_id=tenant_id,
+            thread_id=thread_id,
+            tool_key=internal,
+            arguments_json=arguments_json,
+            workspace=workspace,
+        )
     prepared["parallel_safe"] = _is_parallel_readonly(prepared)
     _ledger_intent(conn, prepared)
     return prepared
@@ -485,6 +519,22 @@ def _record_success(
     from polyopus.domains.tools import ui as tool_ui
 
     output = tool_ui.apply_ui_contract(output)
+    if prepared.get("cacheable") and not prepared.get("cache_hit"):
+        from polyopus.domains.tools import limits as tool_limits
+        from polyopus.platform.observability import metrics
+
+        evicted = tool_limits.store_cached(prepared, output)
+        for _ in range(evicted):
+            metrics.tool_cache_event(display_name, "eviction")
+    if internal in {
+        "fs.write", "fs.edit", "memory.save",
+        "cron.create", "cron.update", "cron.delete", "cron.run_now",
+    }:
+        # A successful mutation invalidates cached read results so the next
+        # read in the same thread sees the new state.
+        from polyopus.domains.tools import limits as tool_limits
+
+        tool_limits.reset_tool_cache()
     output_json = json.dumps(output, ensure_ascii=False)
     from polyopus.domains.security import ai_guard
 
@@ -516,9 +566,24 @@ def _record_success(
     event_output: object = (
         json.loads(output_json) if offload_meta is not None else output
     )
+    charged_cost = 0
+    if not prepared.get("cache_hit") and prepared.get("limits") is not None:
+        from polyopus.domains.tools import limits as tool_limits
+        from polyopus.platform.observability import metrics
+
+        charged_cost = tool_limits.charge_tool_cost(conn, prepared)
+        if charged_cost:
+            metrics.tool_cost(display_name, charged_cost)
     completed_payload: dict[str, object] = {
         "tool_call_id": call_id, "output": event_output, "source": source,
     }
+    if charged_cost:
+        completed_payload["usage"] = {
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "cost_micros": charged_cost,
+            "model": f"tool:{internal}",
+        }
     if offload_meta is not None:
         completed_payload["artifacts"] = [offload_meta]
     _ledger_result(
@@ -591,6 +656,7 @@ def _record_failure(
     code: str,
     message: str,
     ledger_status: str = "failed",
+    retryable: bool = False,
 ) -> tuple[str, bool]:
     call_id = str(prepared["call_id"])
     tenant_id = str(prepared["tenant_id"])
@@ -615,7 +681,7 @@ def _record_failure(
         thread_id,
         "tool.failed",
         {"tool_call_id": call_id, "code": code, "message": safe_message,
-         "retryable": False, "source": source},
+         "retryable": retryable, "source": source},
         tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
     )
     if plugin is not None:
@@ -665,6 +731,55 @@ def _exception_code(exc: BaseException) -> tuple[str, str]:
     return "TOOL_FAILED", str(exc)
 
 
+def _preflight_call(
+    conn: sqlite3.Connection,
+    store: EventStore,
+    prepared: dict[str, Any],
+) -> tuple[str, bool] | None:
+    """Apply cache, cost cap and rate limit before invoking a tool.
+
+    Returns a recorded ``(output_json, ok)`` tuple when the call was fully
+    handled (cache hit or denied), or None when it should execute normally.
+    """
+    from polyopus.domains.tools import limits as tool_limits
+    from polyopus.platform.observability import metrics
+
+    display_name = str(prepared["display_name"])
+    if prepared.get("cacheable"):
+        cached = tool_limits.lookup_cached(prepared)
+        if cached is not None:
+            prepared["cache_hit"] = True
+            metrics.tool_cache_event(display_name, "hit")
+            try:
+                return _record_success(conn, store, prepared, cached)
+            except (ToolError, AppError, OSError, RuntimeError) as exc:
+                code, message = _exception_code(exc)
+                return _record_failure(
+                    conn, store, prepared, code=code, message=message,
+                )
+        metrics.tool_cache_event(display_name, "miss")
+    ok, message = tool_limits.check_cost_limit(conn, prepared, now=_now())
+    if not ok:
+        metrics.tool_cost_capped(display_name)
+        return _record_failure(
+            conn, store, prepared, code="TOOL_COST_CAP", message=message,
+        )
+    allowed, retry_after = tool_limits.consume_rate_limit(
+        conn, prepared, now=float(_now()),
+    )
+    if not allowed:
+        metrics.tool_rate_limited(display_name)
+        return _record_failure(
+            conn, store, prepared, code="TOOL_RATE_LIMITED",
+            message=(
+                f"工具 {prepared['internal']} 触发每分钟限速，"
+                f"请在 {retry_after} 秒后重试"
+            ),
+            retryable=True,
+        )
+    return None
+
+
 def _execute_call(
     conn: sqlite3.Connection,
     store: EventStore,
@@ -684,6 +799,7 @@ def _execute_call(
     allowed_skills: Iterable[str] | None = None,
     skill_workspace_root: Path | None = None,
     timeout_seconds: float | None = None,
+    obligations: Iterable[str] = (),
 ) -> tuple[str, bool]:
     """Run one allowed builtin, MCP or plugin tool in the bounded pool.
 
@@ -698,8 +814,11 @@ def _execute_call(
         workspace=workspace, runtime_tool=runtime_tool,
         display_name=display_name, allowed_skills=allowed_skills,
         skill_workspace_root=skill_workspace_root,
-        timeout_seconds=timeout_seconds,
+        timeout_seconds=timeout_seconds, obligations=obligations,
     )
+    preflight = _preflight_call(conn, store, prepared)
+    if preflight is not None:
+        return preflight
     timeout = float(prepared["timeout_seconds"])
     future = _tool_pool().submit(_invoke_call, conn, prepared)
     try:
@@ -763,6 +882,9 @@ async def execute_prepared(
     timeout_seconds: float | None = None,
 ) -> tuple[str, bool]:
     """Execute a prepared tool in the bounded pool with per-tool timeout."""
+    preflight = _preflight_call(conn, store, prepared)
+    if preflight is not None:
+        return preflight
     timeout = float(
         timeout_seconds if timeout_seconds is not None
         else prepared.get("timeout_seconds") or DEFAULT_TOOL_TIMEOUT_SECONDS
@@ -809,10 +931,15 @@ async def execute_parallel_batch(
     cancelled mid-flight (caller should finalize the turn as cancelled).
     """
     loop = asyncio.get_running_loop()
-    futures = [
-        loop.run_in_executor(_tool_pool(), _invoke_call, None, prepared)
-        for prepared in prepared_calls
-    ]
+    preflight_results: dict[int, tuple[str, bool]] = {}
+    work: list[tuple[int, dict[str, Any], asyncio.Future[dict[str, object]]]] = []
+    for index, prepared in enumerate(prepared_calls):
+        handled = _preflight_call(conn, store, prepared)
+        if handled is not None:
+            preflight_results[index] = handled
+            continue
+        future = loop.run_in_executor(_tool_pool(), _invoke_call, None, prepared)
+        work.append((index, prepared, future))
 
     async def wait_one(
         prepared: dict[str, Any], future: asyncio.Future[dict[str, object]],
@@ -828,13 +955,21 @@ async def execute_parallel_batch(
         except (ToolError, AppError, OSError, RuntimeError) as exc:
             return "error", exc
 
-    outcomes = await asyncio.gather(*[
-        wait_one(prepared, future)
-        for prepared, future in zip(prepared_calls, futures, strict=True)
+    work_outcomes = await asyncio.gather(*[
+        wait_one(prepared, future) for _, prepared, future in work
     ])
+    outcomes_by_index: dict[int, tuple[str, object]] = {}
+    for (index, _prepared, _future), outcome in zip(
+        work, work_outcomes, strict=True,
+    ):
+        outcomes_by_index[index] = outcome
     results: list[tuple[str, bool]] = []
     cancelled = False
-    for prepared, (kind, value) in zip(prepared_calls, outcomes, strict=True):
+    for index, prepared in enumerate(prepared_calls):
+        if index in preflight_results:
+            results.append(preflight_results[index])
+            continue
+        kind, value = outcomes_by_index[index]
         if kind == "ok":
             try:
                 results.append(_record_success(

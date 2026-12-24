@@ -18,4 +18,6 @@ AGENT_LIST_SPEC = ToolSpec(
             },
         },
     },
+    cache_ttl_seconds=15.0,
+    rate_limit_per_minute=60,
 )

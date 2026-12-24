@@ -94,6 +94,12 @@ class ToolSpec:
     # a `tool.async_completed` event carrying the original turn_id.
     execution: Literal["sync", "async"] = "sync"
     timeout_seconds: float = 300.0
+    # G-CAP-02 tool governance: read-only/idempotent results can be cached for
+    # this many seconds, actual invocations are token-bucket limited per
+    # minute, and cost_micros is charged to usage_ledger on cache misses.
+    cache_ttl_seconds: float = 0.0
+    rate_limit_per_minute: int = 0
+    cost_micros: int = 0
 
 
 @dataclass(frozen=True)

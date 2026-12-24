@@ -200,6 +200,8 @@
 | `EXPERT_TEMPLATE_NOT_FOUND` | 404 | 模板不存在 |
 | `TOOL_NOT_ALLOWED` | 403 | 工具不在 Mandate |
 | `TOOL_APPROVAL_REQUIRED` | 409 | 需要审批 |
+| `TOOL_RATE_LIMITED` | 429 | 工具触发每分钟限速（`tool.failed` 事件 retryable=true，可按提示重试） |
+| `TOOL_COST_CAP` | 402 | 单次或当日工具成本超过策略/上限配置 |
 
 ### 2.7 连接器 / 扩展
 

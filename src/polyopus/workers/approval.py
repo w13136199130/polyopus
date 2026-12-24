@@ -331,11 +331,16 @@ def resume_after_approval(
                             thread_id=thread_id,
                             turn_id=turn_id,
                             run_id=run_id,
+                            obligations=verdict.obligations,
                         ),
                         ensure_ascii=False,
                     )
                 except AppError as exc:
-                    if exc.details.get("reason") != "async_tool_concurrency_limit":
+                    if exc.details.get("reason") not in (
+                        "async_tool_concurrency_limit",
+                        "tool_rate_limited",
+                        "tool_cost_cap",
+                    ):
                         raise
                     output_json = json.dumps({
                         "error": exc.code,
@@ -352,6 +357,7 @@ def resume_after_approval(
                         tenant_id=tenant_id, tool_round=99,
                         workspace=workspace, runtime_tool=runtime_tool,
                         allowed_skills=agent_ctx.skills,
+                        obligations=verdict.obligations,
                     )
     else:
         output_json = _refuse_call(

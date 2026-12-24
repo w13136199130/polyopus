@@ -1361,6 +1361,9 @@ export interface Tool {
   inputSchema: Record<string, unknown>;
   outputSchema?: Record<string, unknown>;
   renderer?: string;
+  cacheTtlSeconds?: number;
+  rateLimitPerMinute?: number;
+  costMicros?: number;
 }
 
 export interface ToolList {

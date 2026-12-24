@@ -955,11 +955,16 @@ async def _run_turn(
                                 thread_id=thread_id,
                                 turn_id=turn_id,
                                 run_id=run_id,
+                                obligations=decision.obligations,
                             ),
                             ensure_ascii=False,
                         )
                     except AppError as exc:
-                        if exc.details.get("reason") != "async_tool_concurrency_limit":
+                        if exc.details.get("reason") not in (
+                            "async_tool_concurrency_limit",
+                            "tool_rate_limited",
+                            "tool_cost_cap",
+                        ):
                             raise
                         output_json = json.dumps({
                             "error": exc.code,
@@ -1006,6 +1011,7 @@ async def _run_turn(
                             display_name=str(next_entry["tool_label"]),
                             allowed_skills=agent_ctx.skills,
                             timeout_seconds=cfg.tool_timeout_seconds,
+                            obligations=next_entry["decision"].obligations,
                         ))
                         j += 1
                     results, was_cancelled = await _execute_group(group_prepared)
@@ -1039,6 +1045,7 @@ async def _run_turn(
                     workspace=cfg.workspace, runtime_tool=runtime_tool,
                     display_name=tool_label, allowed_skills=agent_ctx.skills,
                     timeout_seconds=cfg.tool_timeout_seconds,
+                    obligations=decision.obligations,
                 )
                 try:
                     with tracing.span(

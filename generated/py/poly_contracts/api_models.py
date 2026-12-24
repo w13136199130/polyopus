@@ -1376,6 +1376,9 @@ class Tool(BaseModel):
     inputSchema: dict[str, Any]
     outputSchema: dict[str, Any] | None = None
     renderer: str | None = None
+    cacheTtlSeconds: float | None = None
+    rateLimitPerMinute: int | None = None
+    costMicros: int | None = None
 
 class ToolList(BaseModel):
     model_config = ConfigDict(extra="forbid")

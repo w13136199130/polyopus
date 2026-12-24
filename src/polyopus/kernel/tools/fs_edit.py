@@ -23,6 +23,7 @@ FS_EDIT_SPEC = ToolSpec(
         },
         "required": ["path", "old_text", "new_text"],
     },
+    rate_limit_per_minute=120,
 )
 
 MAX_EDIT_BYTES = 1_000_000

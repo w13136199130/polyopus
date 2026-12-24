@@ -27,6 +27,7 @@ FS_WRITE_SPEC = ToolSpec(
         },
         "required": ["path", "content"],
     },
+    rate_limit_per_minute=120,
 )
 
 
