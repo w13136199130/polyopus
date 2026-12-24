@@ -447,10 +447,11 @@ def test_memory_extraction_batch_limits_prompt() -> None:
         for index in range(80)
     ]
     batch = extractor.batch_items(raw)
-    assert len(batch) == extractor.MAX_BATCH_ITEMS == 20
+    assert 0 < len(batch) <= extractor.MAX_BATCH_ITEMS == 20
+    assert sum(len(str(item["text"])) for item in batch) <= extractor.MAX_RAW_CHARS
+    assert len(batch) == 16
     prompt = extractor._prompt(raw)
-    assert len(prompt) <= extractor.MAX_INPUT
+    assert len(prompt) <= extractor.MAX_INPUT == 10_000
     assert "batch-item-0" in prompt
-    assert "batch-item-19" not in prompt or len(prompt) >= extractor.MAX_INPUT
     assert "batch-item-25" not in prompt
-    assert extractor.MAX_OUTPUT_TOKENS <= 1200
+    assert extractor.MAX_OUTPUT_TOKENS == 2048

@@ -202,16 +202,26 @@ def _probe_memory_extraction(root: Path) -> bool:
 
 
 def _probe_memory_batch(root: Path) -> bool:
-    """ME-1 documented target: 10k raw / 2048 output / 300s idle / 6h interval."""
+    """ME-1 target: 10k raw / 20 items+candidates / 2048 output / 5m idle / 6h interval."""
     extractor = root / "src/polyopus/domains/memory/extractor.py"
-    migration = root / "migrations/0049_memory_settings.sql"
-    if not extractor.is_file() or not migration.is_file():
+    atoms = root / "src/polyopus/domains/memory/atoms.py"
+    api = root / "src/polyopus/domains/memory/api.py"
+    ui = root / "web/src/routes/personalization/MemorySettingsTab.tsx"
+    if not all(path.is_file() for path in (extractor, atoms, api, ui)):
         return False
     code = extractor.read_text(encoding="utf-8")
-    mig = migration.read_text(encoding="utf-8")
+    review = atoms.read_text(encoding="utf-8")
+    settings = api.read_text(encoding="utf-8")
+    web = ui.read_text(encoding="utf-8")
     return (
-        "10_000" in code and "2048" in code
-        and "300" in mig and "21600" in mig
+        "MAX_RAW_CHARS = 10_000" in code
+        and "MAX_OUTPUT_TOKENS = 2048" in code
+        and "MAX_BATCH_ITEMS = 20" in code
+        and "REVIEW_BATCH_LIMIT = 20" in review
+        and '"idleMinutes": 5' in settings
+        and '"intervalMinutes": 360' in settings
+        and "idleMinutes: 5" in web
+        and "intervalMinutes: 360" in web
     )
 
 

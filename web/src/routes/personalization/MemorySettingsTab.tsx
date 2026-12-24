@@ -20,8 +20,8 @@ import styles from "./MemoryPanel.module.css";
 const DEFAULTS: MemorySettings = {
   enabled: true,
   captureMode: "turn_end",
-  idleMinutes: 15,
-  intervalMinutes: 60,
+  idleMinutes: 5,
+  intervalMinutes: 360,
   extractorModel: "",
   lastRunAt: null,
 };

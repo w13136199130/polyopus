@@ -20,6 +20,7 @@ from typing import Any
 RAW_MIN_CHARS = 12
 DEDUPE_RATIO = 0.92
 PROMOTE_CONFIDENCE = 0.8
+REVIEW_BATCH_LIMIT = 20
 CANDIDATE_TTL_DAYS = 30
 CANDIDATE_TTL_SECONDS = CANDIDATE_TTL_DAYS * 24 * 60 * 60
 RECALL_BUDGET_CHARS = 1500
@@ -319,8 +320,8 @@ def promote(
     rows = conn.execute(
         "SELECT * FROM memory_atoms WHERE tenant_id = ? AND agent_id = ? "
         "AND COALESCE(owner_id, '') = ? "
-        "AND status = 'candidate' ORDER BY id",
-        (tenant_id, agent_id, owner_id or ""),
+        "AND status = 'candidate' ORDER BY id LIMIT ?",
+        (tenant_id, agent_id, owner_id or "", REVIEW_BATCH_LIMIT),
     ).fetchall()
     for row in rows:
         text = str(row["text"])

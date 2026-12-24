@@ -567,8 +567,8 @@ CAPTURE_MODES = {"turn_end", "idle", "interval"}
 SETTINGS_DEFAULTS = {
     "enabled": True,
     "captureMode": "turn_end",
-    "idleMinutes": 15,
-    "intervalMinutes": 60,
+    "idleMinutes": 5,
+    "intervalMinutes": 360,
     "extractorModel": "",
     "lastRunAt": None,
 }
