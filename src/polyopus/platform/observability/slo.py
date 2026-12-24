@@ -133,6 +133,35 @@ SLO_DEFINITIONS: dict[str, dict[str, Any]] = {
     },
 }
 
+# D-18: dual-window burn-rate rules (fast 5m / slow 1h).
+# Threshold = burnRate * (1 - objective); PromQL windows live in alerts.yml.
+BURN_RATE_RULES: dict[str, dict[str, Any]] = {
+    "PolyTurnBudgetBurnFast": {
+        "slo": "turn_success", "severity": "page", "window": "5m",
+        "burnRate": 14.4, "objective": 0.995, "threshold": 14.4 * 0.005,
+    },
+    "PolyTurnBudgetBurnSlow": {
+        "slo": "turn_success", "severity": "ticket", "window": "1h",
+        "burnRate": 6.0, "objective": 0.995, "threshold": 6.0 * 0.005,
+    },
+    "PolyFirstTokenBurnFast": {
+        "slo": "first_token_p95", "severity": "page", "window": "5m",
+        "burnRate": 6.0, "objective": 0.95, "threshold": 6.0 * 0.05,
+    },
+    "PolyFirstTokenBurnSlow": {
+        "slo": "first_token_p95", "severity": "ticket", "window": "1h",
+        "burnRate": 3.0, "objective": 0.95, "threshold": 3.0 * 0.05,
+    },
+    "PolyToolBudgetBurnFast": {
+        "slo": "tool_success", "severity": "page", "window": "5m",
+        "burnRate": 14.4, "objective": 0.99, "threshold": 14.4 * 0.01,
+    },
+    "PolyToolBudgetBurnSlow": {
+        "slo": "tool_success", "severity": "ticket", "window": "1h",
+        "burnRate": 6.0, "objective": 0.99, "threshold": 6.0 * 0.01,
+    },
+}
+
 ALERT_THRESHOLDS: dict[str, dict[str, Any]] = {
     "PolyTurnErrorBudgetBurn": {
         "slo": "turn_success",
@@ -231,6 +260,42 @@ ALERT_THRESHOLDS: dict[str, dict[str, Any]] = {
         "threshold": 0.05,
         "comparison": "ratio_above",
         "summary": "Rate-limited (429) responses exceed 5% of API requests",
+    },
+    "PolyTurnBudgetBurnFast": {
+        "slo": "turn_success", "severity": "page",
+        "threshold": 14.4 * 0.005, "comparison": "burn_rate_above",
+        "window": "5m", "burnRate": 14.4,
+        "summary": "Turn error budget is burning 14.4x over 5m",
+    },
+    "PolyTurnBudgetBurnSlow": {
+        "slo": "turn_success", "severity": "ticket",
+        "threshold": 6.0 * 0.005, "comparison": "burn_rate_above",
+        "window": "1h", "burnRate": 6.0,
+        "summary": "Turn error budget is burning 6x over 1h",
+    },
+    "PolyFirstTokenBurnFast": {
+        "slo": "first_token_p95", "severity": "page",
+        "threshold": 6.0 * 0.05, "comparison": "burn_rate_above",
+        "window": "5m", "burnRate": 6.0,
+        "summary": "First-token latency error budget is burning 6x over 5m",
+    },
+    "PolyFirstTokenBurnSlow": {
+        "slo": "first_token_p95", "severity": "ticket",
+        "threshold": 3.0 * 0.05, "comparison": "burn_rate_above",
+        "window": "1h", "burnRate": 3.0,
+        "summary": "First-token latency error budget is burning 3x over 1h",
+    },
+    "PolyToolBudgetBurnFast": {
+        "slo": "tool_success", "severity": "page",
+        "threshold": 14.4 * 0.01, "comparison": "burn_rate_above",
+        "window": "5m", "burnRate": 14.4,
+        "summary": "Tool failure error budget is burning 14.4x over 5m",
+    },
+    "PolyToolBudgetBurnSlow": {
+        "slo": "tool_success", "severity": "ticket",
+        "threshold": 6.0 * 0.01, "comparison": "burn_rate_above",
+        "window": "1h", "burnRate": 6.0,
+        "summary": "Tool failure error budget is burning 6x over 1h",
     },
 }
 
@@ -790,6 +855,7 @@ def evaluate(
         "memoryExtraction": memory_extraction,
         "rateLimit": rate_limit,
         "thresholds": ALERT_THRESHOLDS,
+        "burnRateRules": BURN_RATE_RULES,
     }
 
 
@@ -889,6 +955,7 @@ def slo_report(conn: sqlite3.Connection, *, now: int | None = None) -> dict[str,
 
 __all__ = [
     "ALERT_THRESHOLDS",
+    "BURN_RATE_RULES",
     "SLO_DEFINITIONS",
     "SLO_TARGETS",
     "evaluate",

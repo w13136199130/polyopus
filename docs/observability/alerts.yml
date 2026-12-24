@@ -1,15 +1,88 @@
 groups:
   - name: polyopus-slo
     rules:
+      # D-18: dual-window burn-rate alerts (fast 5m / slow 1h).
       - alert: PolyTurnErrorBudgetBurn
         expr: |
           sum(rate(poly_turn_finished_total{result="failed"}[1h]))
           /
-          sum(rate(poly_turn_finished_total[1h])) > (14.4 * 0.005)
+          clamp_min(sum(rate(poly_turn_finished_total[1h])), 1e-9) > (14.4 * 0.005)
         for: 5m
-        labels: {severity: page, slo: turn_success}
+        labels: {severity: page, slo: turn_success, burn_rate: "14.4", window: 1h}
         annotations:
           summary: "Turn error budget is burning too fast"
+      - alert: PolyTurnBudgetBurnFast
+        expr: |
+          (
+            sum(rate(poly_turn_finished_total{result="failed"}[5m]))
+            /
+            clamp_min(sum(rate(poly_turn_finished_total[5m])), 1e-9)
+          ) > (14.4 * (1 - 0.995))
+        for: 2m
+        labels: {severity: page, slo: turn_success, burn_rate: "14.4", window: 5m}
+        annotations:
+          summary: "Turn error budget is burning 14.4x over 5m"
+      - alert: PolyTurnBudgetBurnSlow
+        expr: |
+          (
+            sum(rate(poly_turn_finished_total{result="failed"}[1h]))
+            /
+            clamp_min(sum(rate(poly_turn_finished_total[1h])), 1e-9)
+          ) > (6.0 * (1 - 0.995))
+        for: 15m
+        labels: {severity: ticket, slo: turn_success, burn_rate: "6.0", window: 1h}
+        annotations:
+          summary: "Turn error budget is burning 6x over 1h"
+      - alert: PolyFirstTokenBurnFast
+        expr: |
+          (
+            (
+              sum(rate(poly_model_first_token_seconds_count[5m]))
+              - sum(rate(poly_model_first_token_seconds_bucket{le="5"}[5m]))
+            )
+            /
+            clamp_min(sum(rate(poly_model_first_token_seconds_count[5m])), 1e-9)
+          ) > (6.0 * (1 - 0.95))
+        for: 5m
+        labels: {severity: page, slo: first_token_p95, burn_rate: "6.0", window: 5m}
+        annotations:
+          summary: "First-token latency error budget is burning 6x over 5m"
+      - alert: PolyFirstTokenBurnSlow
+        expr: |
+          (
+            (
+              sum(rate(poly_model_first_token_seconds_count[1h]))
+              - sum(rate(poly_model_first_token_seconds_bucket{le="5"}[1h]))
+            )
+            /
+            clamp_min(sum(rate(poly_model_first_token_seconds_count[1h])), 1e-9)
+          ) > (3.0 * (1 - 0.95))
+        for: 15m
+        labels: {severity: ticket, slo: first_token_p95, burn_rate: "3.0", window: 1h}
+        annotations:
+          summary: "First-token latency error budget is burning 3x over 1h"
+      - alert: PolyToolBudgetBurnFast
+        expr: |
+          (
+            sum(rate(poly_tool_calls_total{result="failed"}[5m]))
+            /
+            clamp_min(sum(rate(poly_tool_calls_total{result=~"ok|failed"}[5m])), 1e-9)
+          ) > (14.4 * (1 - 0.99))
+        for: 5m
+        labels: {severity: page, slo: tool_success, burn_rate: "14.4", window: 5m}
+        annotations:
+          summary: "Tool failure error budget is burning 14.4x over 5m"
+      - alert: PolyToolBudgetBurnSlow
+        expr: |
+          (
+            sum(rate(poly_tool_calls_total{result="failed"}[1h]))
+            /
+            clamp_min(sum(rate(poly_tool_calls_total{result=~"ok|failed"}[1h])), 1e-9)
+          ) > (6.0 * (1 - 0.99))
+        for: 15m
+        labels: {severity: ticket, slo: tool_success, burn_rate: "6.0", window: 1h}
+        annotations:
+          summary: "Tool failure error budget is burning 6x over 1h"
       - alert: PolyTurnLatencyHigh
         expr: |
           histogram_quantile(0.95,
