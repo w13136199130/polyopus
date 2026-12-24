@@ -20,6 +20,8 @@ from typing import Any
 RAW_MIN_CHARS = 12
 DEDUPE_RATIO = 0.92
 PROMOTE_CONFIDENCE = 0.8
+CANDIDATE_TTL_DAYS = 30
+CANDIDATE_TTL_SECONDS = CANDIDATE_TTL_DAYS * 24 * 60 * 60
 RECALL_BUDGET_CHARS = 1500
 RECALL_BUDGET_TOKENS = 900
 RECALL_TIME_BUDGET_MS = 250.0
@@ -263,12 +265,13 @@ def stage_candidates(
             INSERT INTO memory_atoms
               (atom_id, tenant_id, agent_id, owner_id, scope, kind, text,
                confidence, status, valid_from, source, evidence_json,
-               created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'candidate', ?, ?, ?, ?, ?)
+               created_at, updated_at, expires_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'candidate', ?, ?, ?, ?, ?, ?)
             """,
             (atom_id, tenant_id, agent_id, owner_id or "", scope,
              cand.kind, cand.text, cand.confidence, now, cand.source,
-             json.dumps(cand.evidence, ensure_ascii=False), now, now),
+             json.dumps(cand.evidence, ensure_ascii=False), now, now,
+             now + CANDIDATE_TTL_SECONDS),
         )
         atom_ids.append(atom_id)
     conn.commit()
@@ -282,12 +285,35 @@ def _normalize(text: str) -> str:
     return re.sub(r"[\s，。,.!！？?：:；;、]+", "", text).lower()
 
 
+def expire_candidates(
+    conn: sqlite3.Connection,
+    tenant_id: str | None = None,
+    *,
+    now: int | None = None,
+) -> int:
+    """Retire candidate memories whose 30-day TTL elapsed."""
+    ts = _now() if now is None else int(now)
+    where = "status = 'candidate' AND expires_at IS NOT NULL AND expires_at <= ?"
+    params: list[object] = [ts, ts, ts]
+    if tenant_id is not None:
+        where += " AND tenant_id = ?"
+        params.append(tenant_id)
+    cursor = conn.execute(
+        "UPDATE memory_atoms SET status = 'retired', valid_to = ?, updated_at = ? "
+        f"WHERE {where}",
+        tuple(params),
+    )
+    conn.commit()
+    return int(cursor.rowcount or 0)
+
+
 def promote(
     conn: sqlite3.Connection, tenant_id: str, agent_id: str,
     *, owner_id: str | None = None, now: int | None = None,
 ) -> dict[str, int]:
     """Apply the rule ladder to every candidate. Returns counters."""
     ts = now or _now()
+    expire_candidates(conn, tenant_id=tenant_id, now=ts)
     stats = {"promoted": 0, "merged": 0, "skipped_low_confidence": 0,
              "conflict_review": 0, "rejected_sensitive": 0}
     rows = conn.execute(

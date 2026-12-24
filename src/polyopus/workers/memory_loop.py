@@ -50,6 +50,10 @@ def memory_once(
 ) -> int:
     """Process due idle/interval settings; returns the number of threads handled."""
     ts = now or int(time.time())
+    from polyopus.domains.memory import extraction_jobs
+
+    extraction_jobs.reclaim_expired(conn, now=ts)
+    memory_svc.expire_candidates(conn, now=ts)
     settings = conn.execute(
         "SELECT * FROM memory_settings"
         " WHERE enabled = 1 AND capture_mode IN ('idle', 'interval')"

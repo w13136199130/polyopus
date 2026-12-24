@@ -18,6 +18,8 @@ from typing import Any, cast
 from polyopus.platform.observability import metrics
 
 STATUSES = ("failed", "running", "done")
+DEFAULT_LEASE_SECONDS = 300
+MAX_CHECKPOINT_BYTES = 32 * 1024
 
 
 def _now() -> int:
@@ -29,6 +31,14 @@ def _view(row: sqlite3.Row) -> dict[str, Any]:
         event_ids = json.loads(str(row["raw_event_ids_json"] or "[]"))
     except (TypeError, ValueError):
         event_ids = []
+    keys = set(row.keys()) if hasattr(row, "keys") else set()
+    try:
+        checkpoint = (
+            json.loads(str(row["checkpoint_json"] or "{}"))
+            if "checkpoint_json" in keys else {}
+        )
+    except (TypeError, ValueError):
+        checkpoint = {}
     return {
         "id": int(row["id"]),
         "jobId": str(row["job_id"]),
@@ -40,6 +50,9 @@ def _view(row: sqlite3.Row) -> dict[str, Any]:
         "errorCode": row["error_code"],
         "error": row["error_detail"],
         "rawEventIds": event_ids if isinstance(event_ids, list) else [],
+        "leaseUntil": int(row["lease_until"] or 0) if "lease_until" in keys else 0,
+        "leaseOwner": str(row["lease_owner"] or "") if "lease_owner" in keys else "",
+        "checkpoint": checkpoint if isinstance(checkpoint, dict) else {},
         "createdAt": int(row["created_at"]),
         "updatedAt": int(row["updated_at"]),
     }
@@ -212,6 +225,7 @@ def record_failure(
             conn.execute(
                 "UPDATE memory_extraction_jobs SET status = 'failed',"
                 " attempts = attempts + 1, error_code = ?, error_detail = ?,"
+                " lease_until = 0, lease_owner = '',"
                 " owner_id = CASE WHEN owner_id = '' THEN ? ELSE owner_id END,"
                 " thread_id = ?, raw_event_ids_json = ?, raw_items_json = ?,"
                 " updated_at = ? WHERE id = ?",
@@ -269,8 +283,8 @@ def record_success(
             return None
         conn.execute(
             "UPDATE memory_extraction_jobs SET status = 'done',"
-            " error_code = NULL, error_detail = NULL, updated_at = ?"
-            " WHERE id = ?",
+            " error_code = NULL, error_detail = NULL, lease_until = 0,"
+            " lease_owner = '', updated_at = ? WHERE id = ?",
             (_now(), int(row["id"])),
         )
         conn.commit()
@@ -279,19 +293,112 @@ def record_success(
         return None
 
 
+def lease_active(job: dict[str, Any], *, now: int | None = None) -> bool:
+    """True when a running job holds an unexpired lease."""
+    if str(job.get("status")) != "running":
+        return False
+    ts = _now() if now is None else int(now)
+    return int(job.get("leaseUntil") or 0) > ts
+
+
 def mark_running(
-    conn: sqlite3.Connection, tenant_id: str, job_id: str,
+    conn: sqlite3.Connection,
+    tenant_id: str,
+    job_id: str,
+    *,
+    owner: str = "",
+    lease_seconds: int = DEFAULT_LEASE_SECONDS,
+    now: int | None = None,
 ) -> dict[str, Any] | None:
-    now = _now()
+    """Atomically claim a failed job or an expired running lease."""
+    ts = _now() if now is None else int(now)
+    lease_until = ts + max(1, int(lease_seconds))
     cursor = conn.execute(
-        "UPDATE memory_extraction_jobs SET status = 'running', updated_at = ?"
-        " WHERE tenant_id = ? AND job_id = ? AND status = 'failed'",
-        (now, tenant_id, job_id),
+        "UPDATE memory_extraction_jobs SET status = 'running',"
+        " lease_owner = ?, lease_until = ?, updated_at = ?"
+        " WHERE tenant_id = ? AND job_id = ?"
+        " AND (status = 'failed' OR (status = 'running' AND lease_until <= ?))",
+        (owner[:128], lease_until, ts, tenant_id, job_id, ts),
     )
     conn.commit()
+    current = get_job(conn, tenant_id, job_id)
     if cursor.rowcount == 0:
-        return get_job(conn, tenant_id, job_id)
-    return get_job(conn, tenant_id, job_id)
+        return current
+    return current
+
+
+def renew_lease(
+    conn: sqlite3.Connection,
+    tenant_id: str,
+    job_id: str,
+    *,
+    owner: str,
+    lease_seconds: int = DEFAULT_LEASE_SECONDS,
+    now: int | None = None,
+) -> dict[str, Any] | None:
+    """Extend a live lease only while the caller still owns it."""
+    ts = _now() if now is None else int(now)
+    lease_until = ts + max(1, int(lease_seconds))
+    cursor = conn.execute(
+        "UPDATE memory_extraction_jobs SET lease_until = ?, updated_at = ?"
+        " WHERE tenant_id = ? AND job_id = ? AND status = 'running'"
+        " AND lease_owner = ? AND lease_until > ?",
+        (lease_until, ts, tenant_id, job_id, owner[:128], ts),
+    )
+    conn.commit()
+    return get_job(conn, tenant_id, job_id) if cursor.rowcount else None
+
+
+def set_checkpoint(
+    conn: sqlite3.Connection,
+    tenant_id: str,
+    job_id: str,
+    checkpoint: dict[str, Any],
+    *,
+    owner: str,
+    now: int | None = None,
+) -> bool:
+    """Persist bounded progress for a running, lease-owned extraction job."""
+    try:
+        encoded = json.dumps(checkpoint, ensure_ascii=False)
+    except (TypeError, ValueError):
+        return False
+    if len(encoded.encode("utf-8")) > MAX_CHECKPOINT_BYTES:
+        return False
+    ts = _now() if now is None else int(now)
+    cursor = conn.execute(
+        "UPDATE memory_extraction_jobs SET checkpoint_json = ?, updated_at = ?"
+        " WHERE tenant_id = ? AND job_id = ? AND status = 'running'"
+        " AND lease_owner = ? AND lease_until > ?",
+        (encoded, ts, tenant_id, job_id, owner[:128], ts),
+    )
+    conn.commit()
+    return cursor.rowcount == 1
+
+
+def reclaim_expired(
+    conn: sqlite3.Connection,
+    tenant_id: str | None = None,
+    *,
+    now: int | None = None,
+) -> int:
+    """Fail running jobs whose lease elapsed so they can be retried."""
+    ts = _now() if now is None else int(now)
+    where = "status = 'running' AND lease_until <= ?"
+    params: list[object] = [ts]
+    if tenant_id is not None:
+        where += " AND tenant_id = ?"
+        params.append(tenant_id)
+    cursor = conn.execute(
+        "UPDATE memory_extraction_jobs SET status = 'failed',"
+        " error_code = 'lease_expired',"
+        " error_detail = 'extraction lease expired',"
+        " lease_until = 0, lease_owner = '', updated_at = ? "
+        f"WHERE {where}",
+        (ts, *params),
+    )
+    conn.commit()
+    return int(cursor.rowcount or 0)
 
 
 def mark_done(
@@ -299,7 +406,8 @@ def mark_done(
 ) -> dict[str, Any] | None:
     conn.execute(
         "UPDATE memory_extraction_jobs SET status = 'done',"
-        " error_code = NULL, error_detail = NULL, updated_at = ?"
+        " error_code = NULL, error_detail = NULL, lease_until = 0,"
+        " lease_owner = '', updated_at = ?"
         " WHERE tenant_id = ? AND job_id = ?",
         (_now(), tenant_id, job_id),
     )
@@ -318,7 +426,8 @@ def mark_failed(
     conn.execute(
         "UPDATE memory_extraction_jobs SET status = 'failed',"
         " attempts = attempts + 1, error_code = ?, error_detail = ?,"
-        " updated_at = ? WHERE tenant_id = ? AND job_id = ?",
+        " lease_until = 0, lease_owner = '', updated_at = ?"
+        " WHERE tenant_id = ? AND job_id = ?",
         (error_code[:80], error_detail[:500], _now(), tenant_id, job_id),
     )
     conn.commit()
@@ -327,16 +436,22 @@ def mark_failed(
 
 
 __all__ = [
+    "DEFAULT_LEASE_SECONDS",
+    "MAX_CHECKPOINT_BYTES",
     "STATUSES",
     "event_ids",
     "fingerprint",
     "get_job",
     "job_payload",
+    "lease_active",
     "list_jobs",
     "mark_done",
     "mark_failed",
     "mark_running",
+    "reclaim_expired",
     "record_failure",
     "record_success",
+    "renew_lease",
+    "set_checkpoint",
     "stats",
 ]

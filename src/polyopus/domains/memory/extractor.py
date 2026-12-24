@@ -151,6 +151,7 @@ async def extract_with_model(
     *,
     model_hint: str,
     tenant_id: str = "default",
+    record_job: bool = True,
 ) -> list[Candidate] | None:
     """Return candidates, or None when the model is unavailable/invalid.
 
@@ -249,9 +250,10 @@ async def extract_with_model(
             source="model_inferred",
             evidence={"rule": "model_extractor", "model": resolved.model},
         ))
-    extraction_jobs.record_success(
-        conn, tenant_id, raw_items, model=hint,
-    )
+    if record_job:
+        extraction_jobs.record_success(
+            conn, tenant_id, raw_items, model=hint,
+        )
     return out
 
 async def retry_extraction_job(
@@ -270,7 +272,9 @@ async def retry_extraction_job(
         raise AppError("MEMORY_NOT_FOUND", details={"jobId": job_id}) from exc
     if owner_id and job["ownerId"] and job["ownerId"] != owner_id:
         raise AppError("MEMORY_NOT_FOUND", details={"jobId": job_id})
-    if job["status"] == "done" or job["status"] == "running":
+    if job["status"] == "done":
+        return job
+    if extraction_jobs.lease_active(job):
         return job
     model_hint = str(job["model"] or "").strip()
     if not model_hint:
@@ -279,10 +283,13 @@ async def retry_extraction_job(
             error_detail="job has no extractor model",
         )
         return failed or job
-    running = extraction_jobs.mark_running(conn, tenant_id, job_id)
+    lease_owner = f"retry:{owner_id or 'system'}"
+    running = extraction_jobs.mark_running(
+        conn, tenant_id, job_id, owner=lease_owner,
+    )
     if running is None:
         return job
-    if running["status"] != "running":
+    if running["status"] != "running" or running.get("leaseOwner") != lease_owner:
         return running
     ids = list(job.get("rawEventIds") or [])
     # Restore event ids onto raw items (stored payloads may omit them).
@@ -291,8 +298,13 @@ async def retry_extraction_job(
             item["_event_id"] = ids[index]
     candidates = await extract_with_model(
         conn, raw_items, model_hint=model_hint, tenant_id=tenant_id,
+        record_job=False,
     )
     if candidates is None:
+        return extraction_jobs.get_job(conn, tenant_id, job_id) or running
+    if extraction_jobs.renew_lease(
+        conn, tenant_id, job_id, owner=lease_owner,
+    ) is None:
         return extraction_jobs.get_job(conn, tenant_id, job_id) or running
 
     thread_id = str(job["threadId"] or "")
@@ -320,5 +332,10 @@ async def retry_extraction_job(
         )
     if ids:
         memory_service.mark_raw_processed(conn, tenant_id, ids)
+    extraction_jobs.set_checkpoint(
+        conn, tenant_id, job_id,
+        {"stage": "candidates_staged", "candidateCount": len(candidates)},
+        owner=lease_owner,
+    )
     return extraction_jobs.mark_done(conn, tenant_id, job_id) or running
 

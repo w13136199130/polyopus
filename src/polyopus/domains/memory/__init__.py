@@ -3,6 +3,7 @@
 from polyopus.domains.memory.service import (
     capture_raw,
     clear_query_embedding_cache,
+    expire_candidates,
     extract_candidates,
     hybrid_rank,
     load_raw,
@@ -22,6 +23,7 @@ __all__ = [
     "capture_raw",
     "clear_query_embedding_cache",
     "query_embedding_cache_info",
+    "expire_candidates",
     "extract_candidates",
     "load_raw",
     "mark_raw_processed",
