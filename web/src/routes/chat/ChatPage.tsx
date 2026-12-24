@@ -37,6 +37,7 @@ import {
   useThreadTrace,
   useThreads,
   useUpdateThread,
+  useUpgradeThreadAgentVersion,
   useWorkspaceTree,
   type BulkThreadAction,
 } from "@/features/chat/api";
@@ -111,6 +112,7 @@ export function ChatPage() {
   const deleteThread = useDeleteThread();
   const bulkThreadAction = useBulkThreadAction();
   const branchThread = useBranchThread();
+  const upgradeThreadAgentVersion = useUpgradeThreadAgentVersion();
   const messagesQuery = useMessages(threadId);
   const attentionsQuery = useAttentions();
   const answerMutation = useAnswerAttention();
@@ -466,6 +468,23 @@ export function ChatPage() {
     });
   }
 
+  function handleUpgrade(thread: Thread) {
+    upgradeThreadAgentVersion.mutate(thread.threadId, {
+      onSuccess: (updated) => {
+        if (updated.agentVersionId === thread.agentVersionId) {
+          toast.info("会话已是最新版本。旧消息继续使用原版本。");
+        } else {
+          toast.success("会话已升级到最新版本，后续消息将使用新版本。");
+        }
+      },
+      onError: (error) => toast.error(
+        error instanceof Error && error.message
+          ? error.message
+          : "升级失败，请稍后重试。",
+      ),
+    });
+  }
+
   function confirmDelete(compact: boolean) {
     if (!deleteTarget) return;
     const target = deleteTarget;
@@ -584,6 +603,7 @@ export function ChatPage() {
           onPin={togglePin}
           onBranch={handleBranch}
           onDelete={setDeleteTarget}
+          onUpgrade={handleUpgrade}
         />
       ) : null}
 
@@ -627,6 +647,7 @@ export function ChatPage() {
           onPin={togglePin}
           onBranch={handleBranch}
           onDelete={setDeleteTarget}
+          onUpgrade={handleUpgrade}
           onOpenSessions={() => setSessionsOpen(true)}
           onOpenContext={() => setContextOpen(true)}
         />
@@ -849,6 +870,7 @@ export function ChatPage() {
         onPin={togglePin}
         onBranch={handleBranch}
         onDelete={setDeleteTarget}
+        onUpgrade={handleUpgrade}
       />
 
       <ShareThreadDrawer

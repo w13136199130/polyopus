@@ -259,6 +259,14 @@ export const threads = {
       });
     },
   ),
+  upgradeAgentVersion: opRoute(
+    "POST /api/v1/threads/{thread_id}/upgrade-agent-version",
+    (threadId: string) =>
+      callOpenApi(
+        "POST /api/v1/threads/{thread_id}/upgrade-agent-version",
+        { path: { thread_id: threadId } },
+      ),
+  ),
   stopTurn: opRoute(
     "POST /api/v1/threads/{thread_id}/turns/{turn_id}/stop",
     (threadId: string, turnId: string) =>

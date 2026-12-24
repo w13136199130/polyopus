@@ -107,8 +107,8 @@
       "area": "concurrency",
       "file": "src/polyopus/workers/async_tools.py",
       "description": "Timed-out async tool child process must be killed",
-      "old": "                if now >= deadline:\n                    _kill_process(proc)\n                    _finalize(",
-      "new": "                if now >= deadline:\n                    pass\n                    _finalize(",
+      "old": "                if mono >= deadline:\n                    _kill_process(proc)\n                    _finalize(",
+      "new": "                if mono >= deadline:\n                    pass\n                    _finalize(",
       "tests": [
         "tests/integration/test_async_tools.py::test_timeout_kills_child_process_and_leaves_no_worker"
       ]

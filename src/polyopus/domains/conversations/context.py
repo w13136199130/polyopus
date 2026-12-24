@@ -187,6 +187,7 @@ def _draft_files(
 def thread_skill_files(
     conn: sqlite3.Connection, *, tenant_id: str, thread_id: str,
     workspace_root: Path | None = None,
+    version_id: str | None = None,
 ) -> dict[str, str]:
     """The same pinned file snapshot `agent_context` builds (for skill.read)."""
     row = conn.execute(
@@ -197,6 +198,9 @@ def thread_skill_files(
     if row is None or not row["agent_id"]:
         return {}
     agent_id = str(row["agent_id"])
+    effective_version = (
+        version_id if version_id is not None else row["agent_version_id"]
+    )
     version = conn.execute(
         """
         SELECT files_json, version FROM agent_versions
@@ -204,7 +208,7 @@ def thread_skill_files(
           AND (? IS NULL OR CAST(id AS TEXT) = ?)
         ORDER BY is_current DESC, version DESC LIMIT 1
         """,
-        (tenant_id, agent_id, row["agent_version_id"], row["agent_version_id"]),
+        (tenant_id, agent_id, effective_version, effective_version),
     ).fetchone()
     files: dict[str, str] = {}
     version_no = 0
@@ -242,8 +246,13 @@ def agent_context(
     workspace_root: Path | None = None,
     allowed_skills: set[str] | None = None,
     prompt_mode: str | None = None,
+    version_id: str | None = None,
 ) -> AgentContext:
-    """The expert config pinned at thread creation (never the live draft)."""
+    """The expert config pinned at thread creation (never the live draft).
+
+    D-12: callers processing a turn pass ``version_id=turns.agent_version_id``
+    so a thread upgrade cannot change an already-started turn.
+    """
     row = conn.execute(
         """
         SELECT t.agent_id, t.agent_version_id, t.owner_id, a.name
@@ -256,6 +265,9 @@ def agent_context(
     if row is None or not row["agent_id"]:
         return AgentContext()
     agent_id = str(row["agent_id"])
+    effective_version = (
+        version_id if version_id is not None else row["agent_version_id"]
+    )
     version = conn.execute(
         """
         SELECT config_json, files_json, version FROM agent_versions
@@ -263,7 +275,7 @@ def agent_context(
           AND (? IS NULL OR CAST(id AS TEXT) = ?)
         ORDER BY is_current DESC, version DESC LIMIT 1
         """,
-        (tenant_id, agent_id, row["agent_version_id"], row["agent_version_id"]),
+        (tenant_id, agent_id, effective_version, effective_version),
     ).fetchone()
     config: dict[str, object] = {}
     files: dict[str, str] = {}

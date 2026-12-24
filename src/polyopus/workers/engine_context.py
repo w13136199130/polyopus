@@ -58,7 +58,16 @@ def _agent_of(conn: sqlite3.Connection, thread_id: str) -> str:
     return str(row[0]) if row else "agent:default"
 
 
-def _thread_version_id(conn: sqlite3.Connection, thread_id: str) -> str | None:
+def _thread_version_id(
+    conn: sqlite3.Connection, thread_id: str, *,
+    turn_id: str | None = None,
+) -> str | None:
+    if turn_id:
+        row = conn.execute(
+            "SELECT agent_version_id FROM turns WHERE turn_id = ?", (turn_id,),
+        ).fetchone()
+        if row is not None and row[0]:
+            return str(row[0])
     row = conn.execute(
         "SELECT agent_version_id FROM threads WHERE thread_id = ?", (thread_id,),
     ).fetchone()
@@ -67,12 +76,14 @@ def _thread_version_id(conn: sqlite3.Connection, thread_id: str) -> str | None:
 
 def _thread_snapshot(
     conn: sqlite3.Connection, *, tenant_id: str, thread_id: str,
+    version_id: str | None = None,
 ) -> CapabilitySnapshot:
     from polyopus.config import load_settings
 
     snapshot = load_snapshot(
         conn, tenant_id=tenant_id, thread_id=thread_id,
         enabled=load_settings().capability_snapshot_read,
+        version_id=version_id,
     )
     if snapshot.source == "missing":
         from polyopus.platform.observability import metrics
@@ -162,6 +173,7 @@ def _shadow_capabilities(
     model: str | None,
     skills: tuple[str, ...],
     workspace_root: Path | None,
+    version_id: str | None = None,
 ) -> None:
     """CAP-03: log resolver drift, never change the turn.
 
@@ -178,7 +190,7 @@ def _shadow_capabilities(
     from polyopus.domains.capabilities import shadow as capability_shadow
     from polyopus.platform.observability import metrics
 
-    version_id = _thread_version_id(conn, thread_id)
+    version_id = version_id or _thread_version_id(conn, thread_id)
     try:
         observed = capability_shadow.observed_capabilities(
             conn,

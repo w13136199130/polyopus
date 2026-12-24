@@ -296,14 +296,16 @@ def _child_allowed_tools(
     thread_id: str,
     parent_agent_id: str | None,
     child_agent_id: str,
+    snapshot: CapabilitySnapshot | None = None,
 ) -> frozenset[str]:
     """parent snapshot tools ∩ the child profile (CAP-15b)."""
     from polyopus.config import load_settings
 
-    snapshot = load_snapshot(
-        conn, tenant_id=tenant_id, thread_id=thread_id,
-        enabled=load_settings().capability_snapshot_read,
-    )
+    if snapshot is None:
+        snapshot = load_snapshot(
+            conn, tenant_id=tenant_id, thread_id=thread_id,
+            enabled=load_settings().capability_snapshot_read,
+        )
     parent_tools = (
         snapshot.tools if snapshot.tools is not None
         else _live_parent_tools(

@@ -92,33 +92,49 @@ def load_snapshot(
     tenant_id: str,
     thread_id: str,
     enabled: bool = True,
+    version_id: str | None = None,
 ) -> CapabilitySnapshot:
+    """Load the pinned manifest for a thread or an explicit turn snapshot.
+
+    D-12: a running turn keeps the `turns.agent_version_id` captured when it
+    was posted, so upgrading the thread only affects future turns.
+    """
     row = cast(
         sqlite3.Row | None,
         conn.execute(
-            "SELECT t.agent_version_id, t.agent_id, v.version,"
-            " v.capabilities_json"
-            " FROM threads t"
-            " LEFT JOIN agent_versions v"
-            "   ON v.tenant_id = t.tenant_id AND v.agent_id = t.agent_id"
-            "  AND CAST(v.id AS TEXT) = t.agent_version_id"
-            " WHERE t.tenant_id = ? AND t.thread_id = ?",
+            "SELECT agent_version_id, agent_id FROM threads"
+            " WHERE tenant_id = ? AND thread_id = ?",
             (tenant_id, thread_id),
         ).fetchone(),
     )
     if row is None:
         return _empty(None, "missing")
-    version_id = str(row["agent_version_id"]) if row["agent_version_id"] else None
+    version_id = (
+        str(version_id) if version_id is not None
+        else (str(row["agent_version_id"]) if row["agent_version_id"] else None)
+    )
     agent_id = str(row["agent_id"]) if row["agent_id"] else None
     if not enabled:
         return _empty(version_id, "disabled", agent_id)
     if version_id is None:
         return _empty(None, "draft", agent_id)
-    if row["version"] is not None and int(row["version"]) == 0:
+    version_row = cast(
+        sqlite3.Row | None,
+        conn.execute(
+            "SELECT version, capabilities_json FROM agent_versions"
+            " WHERE tenant_id = ? AND agent_id = ?"
+            " AND CAST(id AS TEXT) = ?",
+            (tenant_id, agent_id, version_id),
+        ).fetchone(),
+    )
+    if version_row is None:
+        return _empty(version_id, "missing", agent_id)
+    if version_row["version"] is not None and int(version_row["version"]) == 0:
         return _empty(version_id, "draft", agent_id)
 
     manifest = manifest_from_text(
-        str(row["capabilities_json"]) if row["capabilities_json"] else None,
+        str(version_row["capabilities_json"])
+        if version_row["capabilities_json"] else None,
     )
     if manifest is None:
         return _empty(version_id, "missing", agent_id)

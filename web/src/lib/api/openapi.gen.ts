@@ -555,6 +555,7 @@ export const OPENAPI_ROUTES = {
   "POST /api/v1/threads/{thread_id}/turns/{turn_id}/edit": "edit_turn_api_v1_threads__thread_id__turns__turn_id__edit_post",
   "POST /api/v1/threads/{thread_id}/turns/{turn_id}/regenerate": "regenerate_turn_api_v1_threads__thread_id__turns__turn_id__regenerate_post",
   "POST /api/v1/threads/{thread_id}/turns/{turn_id}/stop": "stop_turn_api_v1_threads__thread_id__turns__turn_id__stop_post",
+  "POST /api/v1/threads/{thread_id}/upgrade-agent-version": "upgrade_thread_agent_version_api_v1_threads__thread_id__upgrade_agent_version_post",
   "POST /api/v1/tickets": "create_ticket_api_v1_tickets_post",
   "POST /api/v1/tickets/watchdog/run": "run_watchdog_api_v1_tickets_watchdog_run_post",
   "POST /api/v1/tickets/{ticket_id}/budget": "add_ticket_budget_api_v1_tickets__ticket_id__budget_post",
@@ -5109,6 +5110,20 @@ export interface OpenApiOperations {
     response: TurnActionResponse;
     responses: {
     "200": TurnActionResponse;
+    "422": HTTPValidationError;
+    };
+  };
+  "POST /api/v1/threads/{thread_id}/upgrade-agent-version": {
+    operationId: "upgrade_thread_agent_version_api_v1_threads__thread_id__upgrade_agent_version_post";
+    method: "POST";
+    path: "/api/v1/threads/{thread_id}/upgrade-agent-version";
+    parameters: {
+      path: { thread_id: string };
+      query: Record<string, never>;
+    };
+    response: Thread;
+    responses: {
+    "200": Thread;
     "422": HTTPValidationError;
     };
   };

@@ -9,6 +9,8 @@ export interface SessionMenuProps {
   onPin: (thread: Thread) => void;
   onBranch: (thread: Thread) => void;
   onDelete: (thread: Thread) => void;
+  /** D-12: explicit upgrade to the expert's latest published version. */
+  onUpgrade?: (thread: Thread) => void;
   /** "rail" hides the share entry; the header owns sharing. */
   variant?: "rail" | "header";
   onShare?: (thread: Thread) => void;
@@ -22,10 +24,13 @@ export interface SessionMenuProps {
  * cannot clip it. Closes on outside click, Escape, scroll and resize.
  */
 export function SessionMenu({
-  thread, onRename, onPin, onBranch, onDelete, variant = "rail", onShare,
+  thread, onRename, onPin, onBranch, onDelete, onUpgrade, variant = "rail",
+  onShare,
 }: SessionMenuProps) {
   const trigger = useRef<HTMLButtonElement | null>(null);
   const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
+  const showShare = variant === "header" && Boolean(onShare);
+  const showUpgrade = Boolean(thread.agentId && onUpgrade);
 
   useEffect(() => {
     if (!pos) return;
@@ -55,7 +60,7 @@ export function SessionMenu({
     const rect = trigger.current?.getBoundingClientRect();
     if (!rect) return;
     const width = 188;
-    const height = variant === "header" && onShare ? 212 : 176;
+    const height = 176 + (showShare ? 36 : 0) + (showUpgrade ? 36 : 0);
     setPos({
       x: Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8)),
       y: Math.max(8, Math.min(rect.bottom + 4, window.innerHeight - height - 8)),
@@ -102,7 +107,17 @@ export function SessionMenu({
               <button type="button" role="menuitem" onClick={() => run(onBranch)}>
                 创建分支
               </button>
-              {variant === "header" && onShare ? (
+              {showUpgrade ? (
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="thread-menu-upgrade"
+                  onClick={() => run(onUpgrade!)}
+                >
+                  升级到最新版本
+                </button>
+              ) : null}
+              {showShare && onShare ? (
                 <button type="button" role="menuitem" onClick={() => run(onShare)}>
                   分享链接
                 </button>

@@ -322,9 +322,17 @@ def _child_resource_briefing(
     from polyopus.domains.skills import service as skill_service
     from polyopus.workers.engine_context import _effective_kb_ids, _kb_evidence
 
+    turn_row = conn.execute(
+        "SELECT agent_version_id FROM turns WHERE turn_id = ?",
+        (state.parent_turn_id,),
+    ).fetchone()
+    turn_version = (
+        str(turn_row[0]) if turn_row is not None and turn_row[0] else None
+    )
     snapshot = load_snapshot(
         conn, tenant_id=state.tenant_id, thread_id=state.thread_id,
         enabled=load_settings().capability_snapshot_read,
+        version_id=turn_version,
     )
     profile = _child_profile(
         conn, tenant_id=state.tenant_id, thread_id=state.thread_id,
@@ -339,7 +347,7 @@ def _child_resource_briefing(
         try:
             parent_skills = context_svc.agent_context(
                 conn, tenant_id=state.tenant_id, thread_id=state.thread_id,
-                workspace_root=workspace,
+                workspace_root=workspace, version_id=turn_version,
             ).skills
         except Exception:  # noqa: BLE001 - optional resource context
             parent_skills = ()
@@ -759,9 +767,17 @@ async def _delegate_to_subagent(
     from polyopus.domains.agents import service as agents_service
     from polyopus.domains.subagents import service as subagents_service
 
+    turn_row = conn.execute(
+        "SELECT agent_version_id FROM turns WHERE turn_id = ?",
+        (parent_turn_id,),
+    ).fetchone()
+    turn_version = (
+        str(turn_row[0]) if turn_row is not None and turn_row[0] else None
+    )
     snapshot = load_snapshot(
         conn, tenant_id=tenant_id, thread_id=thread_id,
         enabled=load_settings().capability_snapshot_read,
+        version_id=turn_version,
     )
     frozen = (snapshot.subagent_specs or {}).get(agent_id)
     if frozen is not None:
@@ -804,6 +820,7 @@ async def _delegate_to_subagent(
     allowed_tools = _child_allowed_tools(
         conn, tenant_id=tenant_id, thread_id=thread_id,
         parent_agent_id=parent_agent_id, child_agent_id=agent_id,
+        snapshot=snapshot,
     )
     tools = _child_tool_specs(
         conn, tenant_id=tenant_id, parent_agent_id=parent_agent_id,
@@ -942,9 +959,18 @@ def _resume_child_delegation(
     workspace = cfg.workspace or _workspace_default()
     from polyopus.config import load_settings
 
+    resume_turn_row = conn.execute(
+        "SELECT agent_version_id FROM turns WHERE turn_id = ?",
+        (state.parent_turn_id,),
+    ).fetchone()
+    resume_version = (
+        str(resume_turn_row[0])
+        if resume_turn_row is not None and resume_turn_row[0] else None
+    )
     snapshot = load_snapshot(
         conn, tenant_id=state.tenant_id, thread_id=state.thread_id,
         enabled=load_settings().capability_snapshot_read,
+        version_id=resume_version,
     )
     current_hash = capabilities_hash(manifest_for_snapshot(
         conn, tenant_id=state.tenant_id, snapshot=snapshot, settings=session,
@@ -961,6 +987,7 @@ def _resume_child_delegation(
     allowed_tools = _child_allowed_tools(
         conn, tenant_id=state.tenant_id, thread_id=state.thread_id,
         parent_agent_id=parent_agent_id, child_agent_id=state.agent_id,
+        snapshot=snapshot,
     )
     tools = _child_tool_specs(
         conn, tenant_id=state.tenant_id,

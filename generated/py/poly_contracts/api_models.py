@@ -930,6 +930,24 @@ class ThreadPatch(BaseModel):
     title: str | None = None
     status: Literal["active", "archived"] | None = None
 
+class ThreadBulk(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    action: Literal["archive", "unarchive", "delete"]
+    threadIds: list[str]
+    compact: bool | None = None
+
+class ThreadBulkFailure(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    threadId: str
+    reason: str
+
+class ThreadBulkResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    ok: bool
+    action: str
+    affected: list[str]
+    failed: list[ThreadBulkFailure]
+
 class Message(BaseModel):
     model_config = ConfigDict(extra="forbid")
     id: str

@@ -389,6 +389,7 @@
 | POST | `/threads/bulk` | 批量会话管理：`{action: archive\|unarchive\|delete, threadIds: [...]}`，逐项返回 `affected/failed` |
 | DELETE | `/threads/{id}?compact=` | 删除；默认软删保留审计，`compact=true` 立即清理内容并 VACUUM |
 | POST | `/threads/{id}/read` | 清除未读（幂等） |
+| POST | `/threads/{id}/upgrade-agent-version` | D-12：显式把会话升级到专家最新已发布版本；旧 Turn 保持各自 `agent_version_id` 快照，新 Turn 使用新版本；无已发布版本返回 409 `CONFLICT`（`agent_not_published`），重复升级幂等；需会话 owner + `chat:write` |
 | GET | `/threads/{id}/messages` | 历史消息，`before/after/limit` |
 | POST | `/threads/{id}/turns` | 发送消息，幂等键 |
 | GET | `/threads/{id}/events` | SSE，`after_seq`/Last-Event-ID |

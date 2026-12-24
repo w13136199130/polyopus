@@ -44,6 +44,7 @@ def _decision_filter_runtime(
     query: str,
     agent_ctx: object,
     runtime_tools: dict[str, _RuntimeTool],
+    version_id: str | None = None,
 ) -> tuple[object, dict[str, _RuntimeTool]]:
     """Apply the configured decision model to tools, skills and members.
 
@@ -153,6 +154,7 @@ def _decision_filter_runtime(
                     conn, tenant_id=tenant_id, thread_id=thread_id,
                     workspace_root=load_settings().workspace_dir,
                     allowed_skills=kept_skills,
+                    version_id=version_id,
                 )
         return new_ctx, filtered
     except Exception:  # noqa: BLE001 - routing is an optimization, fail open

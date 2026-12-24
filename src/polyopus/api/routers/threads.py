@@ -273,6 +273,20 @@ def delete_thread(
     )
 
 
+@router.post("/{thread_id}/upgrade-agent-version")
+def upgrade_thread_agent_version(
+    thread_id: str,
+    user: User = Depends(require_permission("chat:write")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    """D-12: explicitly switch future turns to the latest published expert."""
+    thread = service.upgrade_thread_agent_version(
+        conn, tenant_id=user.tenant_id, owner_id=user.user_id,
+        thread_id=thread_id, by=user.user_id,
+    )
+    return _thread_payload(thread, user.user_id)
+
+
 @router.post("/{thread_id}/read")
 def mark_thread_read(
     thread_id: str,

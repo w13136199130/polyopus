@@ -164,6 +164,21 @@ export function useBranchThread() {
   });
 }
 
+/** D-12: move future turns to the expert's latest published version. */
+export function useUpgradeThreadAgentVersion() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (threadId: string) => threads.upgradeAgentVersion(threadId),
+    onSuccess: (thread: Thread) => {
+      void client.invalidateQueries({ queryKey: chatKeys.threads });
+      void client.invalidateQueries({ queryKey: ["agent-effective"] });
+      void client.invalidateQueries({ queryKey: ["agent-explain"] });
+      void client.invalidateQueries({ queryKey: chatKeys.context(thread.threadId) });
+      return thread;
+    },
+  });
+}
+
 /** Stop one turn (queued/running/approval). */
 export function useStopTurn() {
   const client = useQueryClient();

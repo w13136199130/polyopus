@@ -116,9 +116,16 @@ def read_skill(
 
     from polyopus.domains.conversations import context as context_svc
 
+    skill_version_id: str | None = None
+    if turn_id:
+        version_row = conn.execute(
+            "SELECT agent_version_id FROM turns WHERE turn_id = ?", (turn_id,),
+        ).fetchone()
+        if version_row is not None and version_row[0]:
+            skill_version_id = str(version_row[0])
     files = context_svc.thread_skill_files(
         conn, tenant_id=tenant_id, thread_id=thread_id,
-        workspace_root=workspace_root,
+        workspace_root=workspace_root, version_id=skill_version_id,
     )
     bound = {
         parts[1]

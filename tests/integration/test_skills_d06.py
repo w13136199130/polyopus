@@ -347,6 +347,12 @@ def test_skill_dependency_validation_enable_and_bind(
     ]
 
     # A tool dependency also needs the tool enabled for that expert.
+    # web.search is baseline-enabled for new experts, so disable it here first.
+    toggled = client.patch(
+        f"/api/v1/agents/{agent_id}/tools",
+        json={"items": [{"toolKey": "web.search", "enabled": False}]},
+    )
+    assert toggled.status_code == 200, toggled.text
     tool_disabled = client.put(
         f"/api/v1/agents/{agent_id}/skills",
         json={"skillIds": [good_tool_id]},

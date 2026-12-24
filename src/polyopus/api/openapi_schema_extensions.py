@@ -576,6 +576,7 @@ RESPONSES: dict[tuple[str, str], str] = {
     ("PATCH", "/api/v1/threads/{thread_id}"): "Thread",
     ("DELETE", "/api/v1/threads/{thread_id}"): "ThreadDeleteResponse",
     ("POST", "/api/v1/threads/{thread_id}/branch"): "Thread",
+    ("POST", "/api/v1/threads/{thread_id}/upgrade-agent-version"): "Thread",
     ("POST", "/api/v1/threads/{thread_id}/turns/{turn_id}/stop"): "TurnActionResponse",
     ("POST", "/api/v1/threads/{thread_id}/turns/{turn_id}/regenerate"): "TurnActionResponse",
     ("POST", "/api/v1/threads/{thread_id}/turns/{turn_id}/edit"): "TurnActionResponse",

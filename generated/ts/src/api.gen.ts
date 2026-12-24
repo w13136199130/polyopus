@@ -916,6 +916,24 @@ export interface ThreadPatch {
   status?: "active" | "archived";
 }
 
+export interface ThreadBulk {
+  action: "archive" | "unarchive" | "delete";
+  threadIds: string[];
+  compact?: boolean;
+}
+
+export interface ThreadBulkFailure {
+  threadId: string;
+  reason: string;
+}
+
+export interface ThreadBulkResponse {
+  ok: boolean;
+  action: string;
+  affected: string[];
+  failed: ThreadBulkFailure[];
+}
+
 export interface Message {
   id: string;
   threadId: string;

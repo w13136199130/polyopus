@@ -23282,6 +23282,49 @@
         ]
       }
     },
+    "/api/v1/threads/{thread_id}/upgrade-agent-version": {
+      "post": {
+        "description": "D-12: explicitly switch future turns to the latest published expert.",
+        "operationId": "upgrade_thread_agent_version_api_v1_threads__thread_id__upgrade_agent_version_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "thread_id",
+            "required": true,
+            "schema": {
+              "title": "Thread Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Thread"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Upgrade Thread Agent Version",
+        "tags": [
+          "threads"
+        ]
+      }
+    },
     "/api/v1/tickets": {
       "get": {
         "operationId": "list_tickets_api_v1_tickets_get",

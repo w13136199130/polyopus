@@ -34,6 +34,7 @@ interface Props {
   onPin: (thread: Thread) => void;
   onBranch: (thread: Thread) => void;
   onDelete: (thread: Thread) => void;
+  onUpgrade?: (thread: Thread) => void;
   className?: string;
   /** Render inside the mobile session drawer (full width, not hidden). */
   embedded?: boolean;
@@ -87,7 +88,7 @@ function sortThreads(list: Thread[], mode: SortMode): Thread[] {
  */
 export function ThreadRail({
   threads, loading, activeId, error, agents, teams = [], teamsLoading,
-  onSelect, onCreate, onRetry, onRename, onPin, onBranch, onDelete,
+  onSelect, onCreate, onRetry, onRename, onPin, onBranch, onDelete, onUpgrade,
   selectedAgentId, onSelectAgent, onOpenTeam, onManage, className, embedded, width,
 }: Props) {
   const [query, setQuery] = useState("");
@@ -453,6 +454,7 @@ export function ThreadRail({
                                     onPin={onPin}
                                     onBranch={onBranch}
                                     onDelete={onDelete}
+                                    onUpgrade={onUpgrade}
                                   />
                                 )}
                               </div>

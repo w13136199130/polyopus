@@ -72,6 +72,9 @@ from polyopus.domains.conversations.threads import (
 from polyopus.domains.conversations.threads import (
     update_thread as update_thread,
 )
+from polyopus.domains.conversations.threads import (
+    upgrade_thread_agent_version as upgrade_thread_agent_version,
+)
 from polyopus.platform.db.tx import transaction
 from polyopus.platform.errors import AppError
 from polyopus.platform.events.store import EventStore
@@ -99,18 +102,23 @@ def post_turn(
     the private-by-default ownership check."""
     if system_thread_ok:
         row = conn.execute(
-            "SELECT thread_id, agent_id FROM threads WHERE tenant_id = ?"
-            " AND thread_id = ? AND owner_id = 'system' AND deleted_at IS NULL",
+            "SELECT thread_id, agent_id, agent_version_id FROM threads"
+            " WHERE tenant_id = ? AND thread_id = ?"
+            " AND owner_id = 'system' AND deleted_at IS NULL",
             (tenant_id, thread_id),
         ).fetchone()
         if row is None:
             raise AppError("NOT_FOUND", details={"reason": "hidden"})
         agent_id = str(row["agent_id"]) if row["agent_id"] else None
+        turn_agent_version_id = (
+            str(row["agent_version_id"]) if row["agent_version_id"] else None
+        )
     else:
         thread_view = get_thread(
             conn, tenant_id=tenant_id, owner_id=owner_id, thread_id=thread_id,
         )
         agent_id = thread_view.agent_id
+        turn_agent_version_id = thread_view.agent_version_id
     attachment_ids = [str(item) for item in (attachments or []) if str(item).strip()]
     if not content.strip() and not attachment_ids:
         raise AppError("VALIDATION_FAILED", details={"fields": {"content": "required"}})
@@ -301,12 +309,12 @@ def post_turn(
             conn.execute(
                 """
                 INSERT INTO turns
-                  (tenant_id, turn_id, thread_id, user_message_id, status, mode, seq,
-                   ticket_id, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                  (tenant_id, turn_id, thread_id, agent_version_id, user_message_id,
+                   status, mode, seq, ticket_id, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (tenant_id, turn_id, thread_id, message_id, status, mode, turn_seq,
-                 ticket_id, now, now),
+                (tenant_id, turn_id, thread_id, turn_agent_version_id, message_id,
+                 status, mode, turn_seq, ticket_id, now, now),
             )
             conn.execute(
                 "UPDATE threads SET last_message_at = ?, updated_at = ? WHERE thread_id = ?",

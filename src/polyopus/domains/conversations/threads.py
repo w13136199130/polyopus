@@ -354,6 +354,76 @@ def _purge_thread_content(
     return counts
 
 
+def upgrade_thread_agent_version(
+    conn: sqlite3.Connection,
+    *,
+    tenant_id: str,
+    owner_id: str,
+    thread_id: str,
+    by: str | None = None,
+) -> Thread:
+    """D-12: explicitly move a conversation to the latest published version.
+
+    Existing turns keep their own `turns.agent_version_id` snapshot; only
+    future turns see the new version. Repeating when already current is a
+    no-op (no update, no audit row). A draft-only agent cannot be upgraded.
+    """
+    current = get_thread(
+        conn, tenant_id=tenant_id, owner_id=owner_id, thread_id=thread_id,
+    )
+    if not current.agent_id:
+        raise AppError(
+            "VALIDATION_FAILED",
+            details={"field": "agentId", "reason": "thread_has_no_agent"},
+        )
+    from polyopus.domains.agents import service as agents_service
+
+    agents_service.get_agent(
+        conn, tenant_id=tenant_id, agent_id=current.agent_id,
+    )
+    latest = conn.execute(
+        "SELECT id, version FROM agent_versions WHERE tenant_id = ?"
+        " AND agent_id = ? AND is_current = 1"
+        " ORDER BY version DESC LIMIT 1",
+        (tenant_id, current.agent_id),
+    ).fetchone()
+    if latest is None:
+        raise AppError(
+            "CONFLICT",
+            details={
+                "reason": "agent_not_published",
+                "agentId": current.agent_id,
+            },
+        )
+    target_version_id = str(latest["id"])
+    if current.agent_version_id == target_version_id:
+        return current
+    now = int(time.time())
+    conn.execute(
+        "UPDATE threads SET agent_version_id = ?, updated_at = ?"
+        " WHERE tenant_id = ? AND thread_id = ? AND owner_id = ?"
+        " AND deleted_at IS NULL",
+        (target_version_id, now, tenant_id, thread_id, owner_id),
+    )
+    from polyopus.domains.audit import service as audit
+
+    audit.record(
+        conn, tenant_id=tenant_id, action="thread.agent_version.upgrade",
+        result="ok", actor_id=by or owner_id, resource_type="thread",
+        resource_id=thread_id,
+        detail={
+            "agentId": current.agent_id,
+            "fromVersionId": current.agent_version_id,
+            "toVersionId": target_version_id,
+            "toVersion": int(latest["version"] or 0),
+        },
+    )
+    conn.commit()
+    return get_thread(
+        conn, tenant_id=tenant_id, owner_id=owner_id, thread_id=thread_id,
+    )
+
+
 def delete_thread(
     conn: sqlite3.Connection, *, tenant_id: str, owner_id: str, thread_id: str,
     compact: bool = False,

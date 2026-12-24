@@ -30,6 +30,7 @@ interface SessionsDrawerProps {
   onPin: (thread: Thread) => void;
   onBranch: (thread: Thread) => void;
   onDelete: (thread: Thread) => void;
+  onUpgrade?: (thread: Thread) => void;
 }
 
 export function SessionsDrawer({
@@ -53,6 +54,7 @@ export function SessionsDrawer({
   onPin,
   onBranch,
   onDelete,
+  onUpgrade,
 }: SessionsDrawerProps) {
   return (
     <Drawer
@@ -91,6 +93,7 @@ export function SessionsDrawer({
         onPin={onPin}
         onBranch={onBranch}
         onDelete={onDelete}
+        onUpgrade={onUpgrade}
       />
     </Drawer>
   );

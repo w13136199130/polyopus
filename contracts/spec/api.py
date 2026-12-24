@@ -541,6 +541,19 @@ MODELS: tuple[Model, ...] = (
         f("title", "str", required=False),
         f("status", "enum:active|archived", required=False),
     )),
+    Model("ThreadBulk", (
+        f("action", "enum:archive|unarchive|delete"),
+        f("threadIds", "arr:str"),
+        f("compact", "bool", required=False),
+    )),
+    Model("ThreadBulkFailure", (
+        f("threadId", "str"), f("reason", "str"),
+    )),
+    Model("ThreadBulkResponse", (
+        f("ok", "bool"), f("action", "str"),
+        f("affected", "arr:str"),
+        f("failed", "arr:obj:ThreadBulkFailure"),
+    )),
     Model("Message", (
         f("id", "ref:ms"), f("threadId", "ref:th"), f("turnId", "ref:tu", required=False),
         f("role", "enum:user|assistant|tool|system"), f("content", "json"),
@@ -1582,8 +1595,14 @@ OPS: tuple[Op, ...] = (
        "Export the capabilities this thread resolves to", "threads",
        "ThreadCapabilities",
        params=(Param("threadId", "path", "str", required=True),)),
+    Op("POST", "/threads/bulk", "bulkUpdateThreads",
+       "Bulk archive / unarchive / delete threads", "threads",
+       "ThreadBulkResponse", body="ThreadBulk"),
     Op("PATCH", "/threads/{threadId}", "updateThread", "Rename / archive a thread", "threads", "Thread",
        params=(Param("threadId", "path", "str", required=True),), body="ThreadPatch"),
+    Op("POST", "/threads/{threadId}/upgrade-agent-version", "upgradeThreadAgentVersion",
+       "Move future turns to the latest published expert version", "threads", "Thread",
+       params=(Param("threadId", "path", "str", required=True),)),
     Op("DELETE", "/threads/{threadId}", "deleteThread",
        "Delete a thread (soft; compact also purges content)", "threads", "Ok",
        params=(
@@ -2632,7 +2651,7 @@ def assert_valid_name(name: str, where: str) -> None:
 
 
 def validate_spec() -> None:
-    assert len(MODELS) == 329, len(MODELS)
+    assert len(MODELS) == 332, len(MODELS)
     names = {m.name for m in MODELS}
     for m in MODELS:
         assert_valid_name(m.name, "model name")

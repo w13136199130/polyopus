@@ -269,15 +269,21 @@ async def _run_turn(
     from polyopus.config import load_settings
     from polyopus.domains.conversations import context as context_svc
 
+    turn_version_id = (
+        str(turn["agent_version_id"])
+        if "agent_version_id" in turn.keys() and turn["agent_version_id"] else None
+    )
     agent_ctx = context_svc.agent_context(
         conn, tenant_id=tenant_id, thread_id=thread_id,
         workspace_root=load_settings().workspace_dir,
+        version_id=turn_version_id,
     )
     # CAP-10: a published thread reads the frozen capability manifest. A
     # session model still wins (it is an allowed L2 override); a draft or
     # pre-CAP-08 thread has no snapshot and falls back to the pinned config.
     snapshot = _thread_snapshot(
         conn, tenant_id=tenant_id, thread_id=thread_id,
+        version_id=turn_version_id,
     )
     run_capabilities_hash = capabilities_hash(manifest_for_snapshot(
         conn, tenant_id=tenant_id, snapshot=snapshot, settings=session,
@@ -424,6 +430,7 @@ async def _run_turn(
     decision_ctx, runtime_tools = _decision_filter_runtime(
         conn, tenant_id=tenant_id, thread_id=thread_id,
         query=user_content, agent_ctx=agent_ctx, runtime_tools=runtime_tools,
+        version_id=turn_version_id,
     )
     if decision_ctx is not None:
         agent_ctx = cast("context_svc.AgentContext", decision_ctx)
@@ -438,6 +445,7 @@ async def _run_turn(
             model=model_hint,
             skills=agent_ctx.skills,
             workspace_root=load_settings().workspace_dir,
+            version_id=turn_version_id,
         )
     toolspecs = tuple(tool.gateway for tool in runtime_tools.values())
     wire_to_internal = {

@@ -4214,6 +4214,104 @@
         ]
       }
     },
+    "/threads/bulk": {
+      "post": {
+        "operationId": "bulkUpdateThreads",
+        "summary": "Bulk archive / unarchive / delete threads",
+        "tags": [
+          "threads"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThreadBulkResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ThreadBulk"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/threads/{threadId}/upgrade-agent-version": {
+      "post": {
+        "operationId": "upgradeThreadAgentVersion",
+        "summary": "Move future turns to the latest published expert version",
+        "tags": [
+          "threads"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Thread"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "threadId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
     "/threads/{threadId}/messages": {
       "get": {
         "operationId": "listMessages",
@@ -25191,6 +25289,79 @@
             ]
           }
         }
+      },
+      "ThreadBulk": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "archive",
+              "unarchive",
+              "delete"
+            ]
+          },
+          "threadIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "compact": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "action",
+          "threadIds"
+        ]
+      },
+      "ThreadBulkFailure": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "threadId": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "threadId",
+          "reason"
+        ]
+      },
+      "ThreadBulkResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "action": {
+            "type": "string"
+          },
+          "affected": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "failed": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ThreadBulkFailure"
+            }
+          }
+        },
+        "required": [
+          "ok",
+          "action",
+          "affected",
+          "failed"
+        ]
       },
       "Message": {
         "type": "object",

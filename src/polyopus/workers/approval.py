@@ -107,12 +107,18 @@ def resume_after_approval(
     from polyopus.config import load_settings
     from polyopus.domains.conversations import context as context_svc
 
+    turn_version_id = (
+        str(turn["agent_version_id"])
+        if "agent_version_id" in turn.keys() and turn["agent_version_id"] else None
+    )
     agent_ctx = context_svc.agent_context(
         conn, tenant_id=tenant_id, thread_id=thread_id,
         workspace_root=load_settings().workspace_dir,
+        version_id=turn_version_id,
     )
     snapshot = _thread_snapshot(
         conn, tenant_id=tenant_id, thread_id=thread_id,
+        version_id=turn_version_id,
     )
     run_capabilities_hash = capabilities_hash(manifest_for_snapshot(
         conn, tenant_id=tenant_id, snapshot=snapshot, settings=session,
@@ -199,6 +205,7 @@ def resume_after_approval(
             model=model_hint,
             skills=agent_ctx.skills,
             workspace_root=load_settings().workspace_dir,
+            version_id=turn_version_id,
         )
 
     # A child write paused the parent turn. Resume the child state machine

@@ -23,6 +23,7 @@ interface Props {
   onPin: (thread: Thread) => void;
   onBranch: (thread: Thread) => void;
   onDelete: (thread: Thread) => void;
+  onUpgrade?: (thread: Thread) => void;
   onOpenSessions: () => void;
   onOpenContext?: () => void;
 }
@@ -38,7 +39,7 @@ function initials(name: string | undefined): string {
 export function ChatHeader({
   thread, fallbackTitle, agent, modelLabel, mode = "Act", dockOpen,
   onToggleDock, railOpen, onToggleRail, compact = false, onShare, onRename,
-  onPin, onBranch, onDelete, onOpenSessions, onOpenContext,
+  onPin, onBranch, onDelete, onUpgrade, onOpenSessions, onOpenContext,
 }: Props) {
   const agentName = agent?.name ?? "默认助手";
   const title = thread?.title || fallbackTitle || "新对话";
@@ -105,6 +106,7 @@ export function ChatHeader({
             onPin={onPin}
             onBranch={onBranch}
             onDelete={onDelete}
+            onUpgrade={onUpgrade}
             onShare={onShare}
           />
         ) : null}

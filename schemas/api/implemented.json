@@ -1,5 +1,5 @@
 {
-  "count": 357,
+  "count": 358,
   "ops": [
     {
       "method": "DELETE",
@@ -1268,6 +1268,10 @@
     {
       "method": "POST",
       "path": "/api/v1/threads/{thread_id}/turns/{turn_id}/stop"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/threads/{thread_id}/upgrade-agent-version"
     },
     {
       "method": "POST",
