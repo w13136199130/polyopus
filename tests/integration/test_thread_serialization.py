@@ -81,6 +81,34 @@ def test_waiting_approval_also_blocks_same_thread_queue(
     assert worker_loop.claim_next(conn) == second
 
 
+def test_waiting_approval_yields_to_human_followup_on_system_thread(
+    conn: sqlite3.Connection,
+) -> None:
+    thread_id = conversations.create_thread(
+        conn, tenant_id="default", owner_id="system", title="ticket",
+    ).thread_id
+    first, _ = conversations.post_turn(
+        conn, EventStore(conn), tenant_id="default", owner_id="u",
+        thread_id=thread_id, content="parked", system_thread_ok=True,
+    )
+    second, _ = conversations.post_turn(
+        conn, EventStore(conn), tenant_id="default", owner_id="u",
+        thread_id=thread_id, content="human follow-up", system_thread_ok=True,
+    )
+    third, _ = conversations.post_turn(
+        conn, EventStore(conn), tenant_id="default", owner_id="u",
+        thread_id=thread_id, content="later follow-up", system_thread_ok=True,
+    )
+    assert worker_loop.claim_next(conn) == first
+    _finish(conn, first, "waiting_approval")
+    # Ticket S8: the human follow-up may run while the old turn waits on a
+    # decision; follow-ups still run one at a time (serial runs).
+    assert worker_loop.claim_next(conn) == second
+    assert worker_loop.claim_next(conn) is None
+    _finish(conn, second)
+    assert worker_loop.claim_next(conn) == third
+
+
 def test_concurrent_claims_only_one_wins_for_a_thread(
     conn: sqlite3.Connection, tmp_path: Path,
 ) -> None:

@@ -62,7 +62,9 @@ def claim_next(conn: Connection) -> str | None:
 
     A thread runs at most one turn at a time: queued turns whose thread has a
     running/cancel_requested/waiting_approval turn stay queued, and other
-    threads' turns can still be claimed.
+    threads' turns can still be claimed. Exception (ticket S8): on system-owned
+    execution threads a waiting_approval turn yields to a queued human
+    follow-up, which then wakes the parked ticket.
     """
     from polyopus.platform.db.tx import transaction
 
@@ -71,9 +73,14 @@ def claim_next(conn: Connection) -> str | None:
             "SELECT t.turn_id, t.thread_id FROM turns t"
             " WHERE t.status = 'queued'"
             " AND NOT EXISTS ("
-            "   SELECT 1 FROM turns b WHERE b.thread_id = t.thread_id"
+            "   SELECT 1 FROM turns b JOIN threads bt"
+            "     ON bt.tenant_id = b.tenant_id AND bt.thread_id = b.thread_id"
+            "    WHERE b.thread_id = t.thread_id"
             "     AND b.turn_id != t.turn_id"
-            f"    AND b.status IN {_ACTIVE_SQL}"
+            f"     AND b.status IN {_ACTIVE_SQL}"
+            # S8: a human follow-up on a ticket's system-owned execution
+            # thread must run while the parked assignment waits for approval.
+            "     AND NOT (bt.owner_id = 'system' AND b.status = 'waiting_approval')"
             " )"
             # O-15 tenant fairness: prefer tenants with fewer active turns;
             # ties rotate away from the tenant served most recently.
@@ -97,8 +104,11 @@ def claim_next(conn: Connection) -> str | None:
             " updated_at = CAST(strftime('%s','now') AS INTEGER)"
             " WHERE turn_id = ? AND status = 'queued'"
             " AND NOT EXISTS ("
-            "   SELECT 1 FROM turns b WHERE b.thread_id = ? AND b.turn_id != ?"
-            f"    AND b.status IN {_ACTIVE_SQL}"
+            "   SELECT 1 FROM turns b JOIN threads bt"
+            "     ON bt.tenant_id = b.tenant_id AND bt.thread_id = b.thread_id"
+            "    WHERE b.thread_id = ? AND b.turn_id != ?"
+            f"     AND b.status IN {_ACTIVE_SQL}"
+            "     AND NOT (bt.owner_id = 'system' AND b.status = 'waiting_approval')"
             " )",
             (turn_id, thread_id, turn_id),
         )
