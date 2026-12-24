@@ -5,12 +5,14 @@ import { useSession } from "@/lib/auth/session";
 import { hasPermission } from "@/lib/auth/permissions";
 import { pendingInbox, useAttentions } from "@/lib/api/hooks";
 import icons, { type IconName } from "./icons";
+import { t, useLocale } from "@/lib/i18n";
 import styles from "./MobileNav.module.css";
 
 const QUICK = ["/chat", "/tasks", "/agents"] as const;
 
 /** Bottom navigation for ≤720px; the rest of the 21 entries live in 更多. */
 export function MobileNav() {
+  useLocale();
   const { user } = useSession();
   const location = useLocation();
   const attentions = useAttentions();
@@ -41,9 +43,9 @@ export function MobileNav() {
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <path d={icons[item.icon as IconName]} />
         </svg>
-        <span>{item.label}</span>
+        <span>{t(item.i18nKey)}</span>
         {badge ? (
-          <i className={styles.badge} aria-label={`${badge} 条待决定`}>
+          <i className={styles.badge} aria-label={t("nav.pendingCount", undefined, { n: badge })}>
             {badge > 9 ? "9+" : badge}
           </i>
         ) : null}
@@ -54,24 +56,24 @@ export function MobileNav() {
   return (
     <>
       {moreOpen ? (
-        <div className={styles.sheet} role="dialog" aria-label="更多导航">
+        <div className={styles.sheet} role="dialog" aria-label={t("nav.moreLabel")}>
           <div className={styles.sheetHead}>
-            <b>全部功能</b>
+            <b>{t("nav.all")}</b>
             <button
               type="button"
               className={styles.sheetClose}
               onClick={() => setMoreOpen(false)}
             >
-              关闭
+              {t("common.close")}
             </button>
           </div>
           <div className={styles.sheetBody}>
-            {NAV_GROUPS.map(({ key, label }) => {
+            {NAV_GROUPS.map(({ key, label, i18nKey }) => {
               const items = visible.filter((item) => item.group === key);
               if (items.length === 0) return null;
               return (
                 <div key={key} className={styles.sheetGroup}>
-                  {label ? <div className={styles.sheetLabel}>{label}</div> : null}
+                  {label ? <div className={styles.sheetLabel}>{i18nKey ? t(i18nKey) : label}</div> : null}
                   {items.map((item) => link(item, styles.sheetItem))}
                 </div>
               );
@@ -80,7 +82,7 @@ export function MobileNav() {
         </div>
       ) : null}
 
-      <nav className={styles.nav} aria-label="移动端导航">
+      <nav className={styles.nav} aria-label={t("nav.mobileLabel")}>
         {quick[0] ? link(quick[0]) : null}
         {quick[1] ? link(quick[1]) : null}
         {inbox ? link(inbox) : null}
@@ -94,7 +96,7 @@ export function MobileNav() {
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d={icons.grid} />
           </svg>
-          <span>更多</span>
+          <span>{t("nav.more")}</span>
         </button>
       </nav>
     </>

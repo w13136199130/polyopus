@@ -5,6 +5,7 @@ import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { NAV_ADMIN, NAV_ITEMS, NAV_PRIMARY } from "@/app/nav";
 import { AuthProvider } from "@/lib/auth/session";
+import { setLocale } from "@/lib/i18n";
 import { Sidebar } from "./Sidebar";
 
 function renderAt(path: string) {
@@ -24,6 +25,7 @@ function renderAt(path: string) {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  setLocale("zh-CN");
 });
 
 function json(body: unknown) {
@@ -108,5 +110,14 @@ describe("Sidebar", () => {
     expect(screen.getByRole("menuitem", { name: "个人设置" })).toBeInTheDocument();
     expect(screen.getByRole("menuitem", { name: "切换明暗主题" })).toBeInTheDocument();
     expect(screen.getByRole("menuitem", { name: "退出登录" })).toBeInTheDocument();
+  });
+
+  it("toggles the shell language from the account menu", async () => {
+    renderAt("/chat");
+    await userEvent.click(screen.getByTestId("account-menu-trigger"));
+    await userEvent.click(screen.getByTestId("account-locale-toggle"));
+    expect(screen.getByRole("link", { name: /^Chat/ })).toBeInTheDocument();
+    expect(document.documentElement.lang).toBe("en-US");
+    expect(document.documentElement.dataset.locale).toBe("en-US");
   });
 });

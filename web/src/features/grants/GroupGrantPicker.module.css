@@ -3,9 +3,9 @@
   flex-direction: column;
   gap: 8px;
   padding: 10px 12px;
-  border: 1px solid var(--border-subtle, #e6e7eb);
+  border: 1px solid var(--line);
   border-radius: 9px;
-  background: var(--bg-secondary, #fafbfc);
+  background: var(--surface-2);
 }
 
 .head {
@@ -21,7 +21,7 @@
 }
 
 .head span {
-  color: var(--text-tertiary, #8a8f98);
+  color: var(--text-3);
   font-size: 11.5px;
 }
 
@@ -35,11 +35,11 @@
 
 .hint,
 .empty {
-  color: var(--text-tertiary, #8a8f98);
+  color: var(--text-3);
 }
 
 .empty a {
-  color: var(--brand, #d94f70);
+  color: var(--primary);
 }
 
 .error {
@@ -57,7 +57,7 @@
   align-items: center;
   gap: 6px;
   padding: 4px 9px;
-  border: 1px solid var(--border-subtle, #dfe1e6);
+  border: 1px solid var(--line);
   border-radius: 999px;
   background: var(--bg-primary, #fff);
   cursor: pointer;
@@ -65,7 +65,7 @@
 }
 
 .option input {
-  accent-color: var(--brand, #d94f70);
+  accent-color: var(--primary);
 }
 
 .modes {
@@ -76,10 +76,10 @@
 
 .mode {
   padding: 5px 10px;
-  border: 1px solid var(--border-subtle, #dfe1e6);
+  border: 1px solid var(--line);
   border-radius: 999px;
   background: var(--bg-primary, #fff);
-  color: var(--text-secondary, #5b6068);
+  color: var(--text-2);
   cursor: pointer;
   font: inherit;
   font-size: 12px;
@@ -92,8 +92,8 @@
 
 .modeOn {
   border-color: transparent;
-  background: color-mix(in srgb, var(--brand, #d94f70) 12%, transparent);
-  color: var(--brand, #d94f70);
+  background: color-mix(in srgb, var(--primary) 12%, transparent);
+  color: var(--primary);
   font-weight: 600;
 }
 
@@ -101,7 +101,7 @@
   width: 100%;
   min-height: 30px;
   padding: 5px 8px;
-  border: 1px solid var(--border-subtle, #dfe1e6);
+  border: 1px solid var(--line);
   border-radius: 7px;
   background: var(--bg-primary, #fff);
   color: inherit;
@@ -116,7 +116,7 @@
 }
 
 .sectionLabel {
-  color: var(--text-tertiary, #8a8f98);
+  color: var(--text-3);
   font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.04em;
@@ -124,7 +124,7 @@
 }
 
 .option small {
-  color: var(--text-tertiary, #8a8f98);
+  color: var(--text-3);
   font-size: 11px;
 }
 
@@ -134,7 +134,7 @@
   justify-content: space-between;
   gap: 10px;
   padding-top: 6px;
-  border-top: 1px solid var(--border-subtle, #eef0f3);
+  border-top: 1px solid var(--line);
 }
 
 .expiryRow {
@@ -148,14 +148,14 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
-  color: var(--text-secondary, #5b6068);
+  color: var(--text-2);
   font-size: 11.5px;
 }
 
 .expiryRow input {
   min-height: 30px;
   padding: 4px 8px;
-  border: 1px solid var(--border-subtle, #dfe1e6);
+  border: 1px solid var(--line);
   border-radius: 7px;
   background: var(--bg-primary, #fff);
   color: inherit;
@@ -166,10 +166,10 @@
 .clearExpiry {
   min-height: 30px;
   padding: 0 8px;
-  border: 1px solid var(--border-subtle, #dfe1e6);
+  border: 1px solid var(--line);
   border-radius: 7px;
   background: var(--bg-primary, #fff);
-  color: var(--text-secondary, #5b6068);
+  color: var(--text-2);
   cursor: pointer;
   font: inherit;
   font-size: 11.5px;
@@ -186,7 +186,7 @@
   flex-direction: column;
   gap: 7px;
   padding-top: 6px;
-  border-top: 1px solid var(--border-subtle, #eef0f3);
+  border-top: 1px solid var(--line);
 }
 
 .diagnoseBtn {
@@ -194,7 +194,7 @@
   padding: 0;
   border: 0;
   background: none;
-  color: var(--brand, #d94f70);
+  color: var(--primary);
   cursor: pointer;
   font: inherit;
   font-size: 11.5px;
@@ -214,7 +214,7 @@
   flex-direction: column;
   gap: 2px;
   padding: 6px 8px;
-  border: 1px solid var(--border-subtle, #e6e7eb);
+  border: 1px solid var(--line);
   border-radius: 7px;
   background: var(--bg-primary, #fff);
 }
@@ -227,13 +227,13 @@
 }
 
 .accessHead small {
-  color: var(--text-tertiary, #8a8f98);
+  color: var(--text-3);
   font-size: 11px;
 }
 
 .accessHead em {
   margin-left: auto;
-  color: var(--text-secondary, #5b6068);
+  color: var(--text-2);
   font-size: 11px;
   font-style: normal;
 }
@@ -242,12 +242,12 @@
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
-  color: var(--text-tertiary, #8a8f98);
+  color: var(--text-3);
   font-size: 11px;
 }
 
 .accessReasons span {
   padding: 0 5px;
   border-radius: 999px;
-  background: var(--bg-secondary, #fafbfc);
+  background: var(--surface-2);
 }

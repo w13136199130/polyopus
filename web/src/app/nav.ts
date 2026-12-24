@@ -8,6 +8,7 @@
  */
 
 import { PLANNED_ROUTES } from "@/lib/capabilities.gen";
+import type { MessageKey } from "@/lib/i18n";
 
 export type NavGroup = "main" | "setup" | "control" | "admin";
 
@@ -16,6 +17,7 @@ export interface NavItem {
   /** Query string appended to `path` (admin tabs, inbox bucket). */
   search?: string;
   label: string;
+  i18nKey: MessageKey;
   icon: string;
   /** Which milestone ships the real page; placeholders say so in the UI. */
   milestone: "v0.5" | "v1.0" | "v1.1";
@@ -30,11 +32,15 @@ export interface NavItem {
   match: (pathname: string, search: string) => boolean;
 }
 
-export const NAV_GROUPS: ReadonlyArray<{ key: NavGroup; label: string }> = [
+export const NAV_GROUPS: ReadonlyArray<{
+  key: NavGroup;
+  label: string;
+  i18nKey?: MessageKey;
+}> = [
   { key: "main", label: "" },
-  { key: "setup", label: "设置" },
-  { key: "control", label: "控制" },
-  { key: "admin", label: "管理" },
+  { key: "setup", label: "设置", i18nKey: "nav.group.setup" },
+  { key: "control", label: "控制", i18nKey: "nav.group.control" },
+  { key: "admin", label: "管理", i18nKey: "nav.group.admin" },
 ];
 
 const tabOf = (search: string) =>
@@ -62,6 +68,7 @@ export const NAV_ITEMS: readonly NavItem[] = [
   item({
     path: "/chat",
     label: "对话",
+    i18nKey: "nav.chat",
     icon: "chat",
     milestone: "v0.5",
     group: "main",
@@ -70,6 +77,7 @@ export const NAV_ITEMS: readonly NavItem[] = [
   item({
     path: "/tasks",
     label: "任务",
+    i18nKey: "nav.tasks",
     icon: "checks",
     milestone: "v0.5",
     group: "main",
@@ -80,6 +88,7 @@ export const NAV_ITEMS: readonly NavItem[] = [
   item({
     path: "/inbox",
     label: "收件箱",
+    i18nKey: "nav.inbox",
     icon: "inbox",
     milestone: "v0.5",
     group: "main",
@@ -90,6 +99,7 @@ export const NAV_ITEMS: readonly NavItem[] = [
   item({
     path: "/agents",
     label: "专家",
+    i18nKey: "nav.agents",
     icon: "bot",
     milestone: "v1.0",
     group: "main",
@@ -98,6 +108,7 @@ export const NAV_ITEMS: readonly NavItem[] = [
   item({
     path: "/automation",
     label: "自动化",
+    i18nKey: "nav.automation",
     icon: "clock",
     milestone: "v1.0",
     group: "main",
@@ -106,6 +117,7 @@ export const NAV_ITEMS: readonly NavItem[] = [
   item({
     path: "/usage",
     label: "Token 统计",
+    i18nKey: "nav.usage",
     icon: "chart",
     milestone: "v0.5",
     group: "main",
@@ -115,6 +127,7 @@ export const NAV_ITEMS: readonly NavItem[] = [
   item({
     path: "/personalization",
     label: "个性化",
+    i18nKey: "nav.personalization",
     icon: "spark",
     milestone: "v1.1",
     group: "setup",
@@ -123,6 +136,7 @@ export const NAV_ITEMS: readonly NavItem[] = [
   item({
     path: "/channels",
     label: "通道",
+    i18nKey: "nav.channels",
     icon: "send",
     milestone: "v1.0",
     group: "setup",
@@ -131,6 +145,7 @@ export const NAV_ITEMS: readonly NavItem[] = [
   item({
     path: "/connections",
     label: "连接器",
+    i18nKey: "nav.connections",
     icon: "plug",
     milestone: "v0.5",
     group: "setup",
@@ -139,6 +154,7 @@ export const NAV_ITEMS: readonly NavItem[] = [
   item({
     path: "/skills",
     label: "技能包",
+    i18nKey: "nav.skills",
     icon: "package",
     milestone: "v1.0",
     group: "setup",
@@ -147,6 +163,7 @@ export const NAV_ITEMS: readonly NavItem[] = [
   item({
     path: "/knowledge",
     label: "知识库",
+    i18nKey: "nav.knowledge",
     icon: "book",
     milestone: "v1.0",
     group: "setup",
@@ -155,6 +172,7 @@ export const NAV_ITEMS: readonly NavItem[] = [
   item({
     path: "/bridge",
     label: "云端协同",
+    i18nKey: "nav.bridge",
     icon: "cloud",
     milestone: "v1.1",
     group: "setup",
@@ -163,6 +181,7 @@ export const NAV_ITEMS: readonly NavItem[] = [
   item({
     path: "/workbench",
     label: "工作台",
+    i18nKey: "nav.workbench",
     icon: "monitor",
     milestone: "v1.1",
     group: "control",
@@ -170,6 +189,7 @@ export const NAV_ITEMS: readonly NavItem[] = [
   item({
     path: "/remote",
     label: "远程桌面",
+    i18nKey: "nav.remote",
     icon: "terminal",
     milestone: "v1.1",
     group: "control",
@@ -177,6 +197,7 @@ export const NAV_ITEMS: readonly NavItem[] = [
   item({
     path: "/acp",
     label: "智能体协作",
+    i18nKey: "nav.acp",
     icon: "cpu",
     milestone: "v1.1",
     group: "control",
@@ -186,6 +207,7 @@ export const NAV_ITEMS: readonly NavItem[] = [
     path: "/admin",
     search: "?tab=users",
     label: "用户管理",
+    i18nKey: "nav.admin.users",
     icon: "users",
     milestone: "v1.0",
     group: "admin",
@@ -196,6 +218,7 @@ export const NAV_ITEMS: readonly NavItem[] = [
     path: "/admin",
     search: "?tab=models",
     label: "模型配置",
+    i18nKey: "nav.admin.models",
     icon: "key",
     milestone: "v1.0",
     group: "admin",
@@ -206,6 +229,7 @@ export const NAV_ITEMS: readonly NavItem[] = [
     path: "/admin",
     search: "?tab=storage",
     label: "存储管理",
+    i18nKey: "nav.admin.storage",
     icon: "database",
     milestone: "v1.0",
     group: "admin",
@@ -216,6 +240,7 @@ export const NAV_ITEMS: readonly NavItem[] = [
     path: "/admin",
     search: "?tab=plugins",
     label: "插件管理",
+    i18nKey: "nav.admin.plugins",
     icon: "puzzle",
     milestone: "v1.0",
     group: "admin",
@@ -226,6 +251,7 @@ export const NAV_ITEMS: readonly NavItem[] = [
     path: "/admin",
     search: "?tab=security",
     label: "安全防护",
+    i18nKey: "nav.admin.security",
     icon: "shield",
     milestone: "v1.0",
     group: "admin",
@@ -236,6 +262,7 @@ export const NAV_ITEMS: readonly NavItem[] = [
     path: "/admin",
     search: "?tab=app",
     label: "应用设置",
+    i18nKey: "nav.admin.app",
     icon: "sliders",
     milestone: "v1.0",
     group: "admin",

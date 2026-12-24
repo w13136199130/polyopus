@@ -41,6 +41,7 @@ describe("apiFetch", () => {
     const headers = init?.headers as Record<string, string>;
     expect(headers["Content-Type"]).toBe("application/json");
     expect(headers["X-Trace-Id"]).toMatch(/^tr_fe_[0-9a-f]{16}$/);
+    expect(headers["Accept-Language"]).toBe("zh-CN");
     expect(headers["X-CSRF-Token"]).toBeUndefined();
   });
 

@@ -147,7 +147,7 @@
   min-width: 0;
 }
 
-.modelAlert b { color: var(--amber); font-size: 12px; }
+.modelAlert b { color: var(--text); font-size: 12px; }
 .modelAlert > a { margin-left: auto; color: var(--primary); font-weight: 600; white-space: nowrap; }
 
 .mobileRail {

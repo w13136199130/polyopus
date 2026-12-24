@@ -612,6 +612,9 @@ export function ChatPage() {
           role="separator"
           aria-label="调整会话列表宽度"
           aria-orientation="vertical"
+          aria-valuemin={RAIL_MIN}
+          aria-valuemax={railMaxWidth}
+          aria-valuenow={Math.round(railWidth)}
           tabIndex={0}
           className={`${styles.railResizer} ${railResizing ? styles.railResizing : ""}`}
           onPointerDown={beginRailResize}
@@ -800,6 +803,9 @@ export function ChatPage() {
               role="separator"
               aria-orientation="vertical"
               aria-label="调整 Dock 宽度"
+              aria-valuemin={DOCK_MIN}
+              aria-valuemax={dockMaxWidth}
+              aria-valuenow={Math.round(dockWidth)}
               tabIndex={0}
               className={`${styles.dockResizer} ${dockResizing ? styles.dockResizing : ""}`}
               onPointerDown={beginDockResize}
@@ -926,6 +932,9 @@ export function ChatPage() {
             role="separator"
             aria-label="调整工作区宽度"
             aria-orientation="vertical"
+            aria-valuemin={WORKSPACE_MIN}
+            aria-valuemax={workspaceMaxWidth}
+            aria-valuenow={Math.round(workspaceWidth)}
             tabIndex={0}
             className={`${styles.workspaceResizer} ${
               workspaceResizing ? styles.workspaceResizing : ""

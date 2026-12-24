@@ -2,9 +2,11 @@ import { useState, type FormEvent } from "react";
 import { Navigate, useLocation, useNavigate } from "react-router";
 import { ApiError } from "@/lib/api/client";
 import { useSession } from "@/lib/auth/session";
+import { t, useLocale } from "@/lib/i18n";
 import styles from "./LoginPage.module.css";
 
 export function LoginPage() {
+  useLocale();
   const { status, login } = useSession();
   const navigate = useNavigate();
   const location = useLocation();
@@ -27,7 +29,7 @@ export function LoginPage() {
     setError(null);
     const code = mfaCode.trim();
     if (mfaRequired && !code) {
-      setError("请输入 MFA 验证码或恢复码");
+      setError(t("login.errMfaRequired"));
       return;
     }
     setBusy(true);
@@ -38,21 +40,23 @@ export function LoginPage() {
       const apiErr = err instanceof ApiError ? err : null;
       if (apiErr?.status === 401 && apiErr.details.mfaRequired === true) {
         if (mfaRequired) {
-          setError("验证码错误或已过期");
+          setError(t("login.errMfaInvalid"));
         } else {
           setMfaRequired(true);
-          setError("该账号已启用 MFA，请输入验证码或恢复码");
+          setError(t("login.errMfaPrompt"));
         }
       } else if (apiErr?.code === "LOGIN_LOCKED") {
         const retryAfter = Number(apiErr.details.retryAfter ?? 0);
         setError(retryAfter > 0
-          ? `登录失败次数过多，请 ${retryAfter} 秒后重试`
-          : "登录失败次数过多，请稍后重试");
+          ? t("login.errLocked", undefined, { seconds: retryAfter })
+          : t("login.errLockedNoSeconds"));
       } else {
         setError(
           apiErr?.status === 401
-            ? "账号或密码错误"
-            : `登录失败：${err instanceof Error ? err.message : String(err)}`,
+            ? t("login.errCredentials")
+            : t("login.errGeneric", undefined, {
+              message: err instanceof Error ? err.message : String(err),
+            }),
         );
       }
     } finally {
@@ -61,11 +65,12 @@ export function LoginPage() {
   }
 
   return (
-    <form className={styles.card} onSubmit={onSubmit} aria-label="登录">
-      <h1 className={styles.title}>PolyOpus</h1>
-      <p className={styles.sub}>本地多智能体工作台</p>
+    <main className={styles.main}>
+      <form className={styles.card} onSubmit={onSubmit} aria-label={t("login.formLabel")}>
+      <h1 className={styles.title}>{t("login.title")}</h1>
+      <p className={styles.sub}>{t("login.subtitle")}</p>
       <label className={styles.field}>
-        用户名
+        {t("login.username")}
         <input
           value={username}
           onChange={(e) => setUsername(e.target.value)}
@@ -75,7 +80,7 @@ export function LoginPage() {
         />
       </label>
       <label className={styles.field}>
-        密码
+        {t("login.password")}
         <input
           type="password"
           value={password}
@@ -86,13 +91,13 @@ export function LoginPage() {
       </label>
       {mfaRequired ? (
         <label className={styles.field}>
-          MFA 验证码
+          {t("login.mfa")}
           <input
             value={mfaCode}
             onChange={(e) => setMfaCode(e.target.value)}
             autoComplete="one-time-code"
             inputMode="numeric"
-            placeholder="6 位动态码或恢复码"
+            placeholder={t("login.mfaPlaceholder")}
             autoFocus
             required
           />
@@ -102,7 +107,7 @@ export function LoginPage() {
         {error ?? ""}
       </p>
       <button type="submit" className={styles.submit} disabled={busy}>
-        {busy ? "登录中…" : mfaRequired ? "验证并登录" : "登录"}
+        {busy ? t("login.submitting") : mfaRequired ? t("login.verify") : t("login.submit")}
       </button>
       {mfaRequired ? (
         <button
@@ -114,9 +119,10 @@ export function LoginPage() {
             setError(null);
           }}
         >
-          使用其他账号
+          {t("login.switchAccount")}
         </button>
       ) : null}
-    </form>
+      </form>
+    </main>
   );
 }

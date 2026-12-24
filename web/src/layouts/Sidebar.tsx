@@ -11,6 +11,7 @@ import { useSession } from "@/lib/auth/session";
 import { hasPermission } from "@/lib/auth/permissions";
 import { pendingInbox, useAttentions } from "@/lib/api/hooks";
 import { toggleTheme } from "@/lib/theme";
+import { t, toggleLocale, useLocale } from "@/lib/i18n";
 import icons, { type IconName } from "./icons";
 import styles from "./Sidebar.module.css";
 
@@ -35,9 +36,10 @@ function NavButton({
 }) {
   const location = useLocation();
   const active = isNavActive(item, location.pathname, location.search);
+  const label = t(item.i18nKey);
   // Collapsed mode hides the label, so the title carries the accessible name.
   const title = collapsed
-    ? `${item.label}${item.soon ? "（规划中）" : ""}`
+    ? `${label}${item.soon ? ` (${t("nav.planned")})` : ""}`
     : undefined;
   const chatRailToggle = item.path === "/chat" && active && !collapsed;
   return (
@@ -53,13 +55,13 @@ function NavButton({
         <svg className={styles.icon} viewBox="0 0 24 24" aria-hidden="true">
           <path d={icons[item.icon as IconName]} />
         </svg>
-        <span className={styles.label}>{item.label}</span>
-        {item.soon ? <span className={styles.soon}>规划中</span> : null}
+        <span className={styles.label}>{label}</span>
+        {item.soon ? <span className={styles.soon}>{t("nav.planned")}</span> : null}
         {badge ? (
           <span
             className={styles.badge}
             data-testid="nav-badge"
-            aria-label={`${badge} 条待决定`}
+            aria-label={t("nav.pendingCount", undefined, { n: badge })}
           >
             {badge > 99 ? "99+" : badge}
           </span>
@@ -70,8 +72,8 @@ function NavButton({
           type="button"
           className={styles.chatRailToggle}
           data-testid="nav-chat-rail-toggle"
-          title="展开 / 收起会话列表"
-          aria-label="展开或收起会话列表"
+          title={t("shell.railToggle")}
+          aria-label={t("shell.railToggle")}
           onClick={() => window.dispatchEvent(
             new CustomEvent("poly:toggle-chat-rail"),
           )}
@@ -87,6 +89,7 @@ function NavButton({
 }
 
 export function Sidebar() {
+  const locale = useLocale();
   const { user, logout } = useSession();
   const [collapsed, setCollapsed] = useState(readCollapsed);
   const [accountOpen, setAccountOpen] = useState(false);
@@ -106,10 +109,10 @@ export function Sidebar() {
     (item) => !item.permission || hasPermission(user, item.permission),
   );
   const role = user?.roles?.includes("admin")
-    ? "管理员"
+    ? t("role.admin")
     : user?.roles?.includes("auditor")
-      ? "只读审计"
-      : "成员";
+      ? t("role.auditor")
+      : t("role.member");
   const canAdmin = hasPermission(user, "admin:write");
 
   useEffect(() => {
@@ -132,18 +135,18 @@ export function Sidebar() {
   return (
     <nav
       className={`${styles.rail} ${collapsed ? styles.collapsed : ""}`}
-      aria-label="主导航"
+      aria-label={t("nav.main")}
     >
       <div className={styles.brand}>
         <span className={styles.logo}>P</span>
         <span className={styles.brandText}>
           <b>PolyOpus</b>
-          <span>v1.0 底座</span>
+          <span>{t("shell.brandSub")}</span>
         </span>
         <button
           type="button"
           className={styles.collapse}
-          aria-label={collapsed ? "展开侧栏" : "折叠侧栏"}
+          aria-label={collapsed ? t("shell.expand") : t("shell.collapse")}
           data-testid="rail-collapse"
           onClick={() => setCollapsed((value) => !value)}
         >
@@ -154,12 +157,12 @@ export function Sidebar() {
       </div>
 
       <div className={styles.nav}>
-        {NAV_GROUPS.map(({ key, label }) => {
+        {NAV_GROUPS.map(({ key, label, i18nKey }) => {
           const items = visible.filter((entry) => entry.group === key);
           if (items.length === 0) return null;
           return (
             <div key={key} className={styles.group}>
-              {label ? <div className={styles.groupLabel}>{label}</div> : null}
+              {label ? <div className={styles.groupLabel}>{i18nKey ? t(i18nKey) : label}</div> : null}
               {items.map((entry) => (
                 <NavButton
                   key={`${entry.path}${entry.search ?? ""}`}
@@ -178,7 +181,6 @@ export function Sidebar() {
           <button
             type="button"
             className={styles.userTrigger}
-            aria-label="账户菜单"
             aria-haspopup="menu"
             aria-expanded={accountOpen}
             data-testid="account-menu-trigger"
@@ -189,7 +191,7 @@ export function Sidebar() {
               <span className={styles.userName} title={user?.displayName}>
                 {user?.displayName ?? user?.username ?? ""}
               </span>
-              <span className={styles.userRole}>{role} · 个人账户</span>
+              <span className={styles.userRole}>{role} · {t("account.personal")}</span>
             </span>
             <span className={`${styles.chev} ${accountOpen ? styles.chevOpen : ""}`} aria-hidden="true">⌃</span>
           </button>
@@ -201,15 +203,25 @@ export function Sidebar() {
                 <span>@{user?.username} · {role}</span>
               </div>
               <Link to="/settings" role="menuitem" onClick={() => setAccountOpen(false)}>
-                个人设置
+                {t("account.settings")}
               </Link>
               {canAdmin ? (
                 <Link to="/admin" role="menuitem" onClick={() => setAccountOpen(false)}>
-                  管理控制台
+                  {t("account.admin")}
                 </Link>
               ) : null}
               <button type="button" role="menuitem" onClick={() => toggleTheme()}>
-                切换明暗主题
+                {t("account.theme")}
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="account-locale-toggle"
+                onClick={() => toggleLocale()}
+              >
+                {t("account.language")} · {locale === "zh-CN"
+                  ? t("account.languageTo")
+                  : t("account.languageToBack")}
               </button>
               <button
                 type="button"
@@ -220,7 +232,7 @@ export function Sidebar() {
                   void logout();
                 }}
               >
-                退出登录
+                {t("account.logout")}
               </button>
             </div>
           ) : null}

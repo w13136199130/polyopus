@@ -2,9 +2,10 @@
    [data-theme] is the single source; components must not hardcode colors. */
 :root,
 html[data-theme="light"] {
-  --primary: #1677ff;
-  --primary-hover: #4096ff;
-  --primary-active: #0958d9;
+  /* D-17: white button text + links must clear WCAG AA 4.5:1 on light surfaces. */
+  --primary: #0958d9;
+  --primary-hover: #1677ff;
+  --primary-active: #0047b3;
   --primary-soft: #e6f4ff;
   --primary-border: #91caff;
 
@@ -17,8 +18,8 @@ html[data-theme="light"] {
 
   --text: #1f2329;
   --text-2: #51565d;
-  --text-3: #8a9099;
-  --text-4: #b3b8bf;
+  --text-3: #5f6977;
+  --text-4: #5f6977;
 
   --green: #00a870;
   --green-soft: #e8f8f2;
@@ -84,8 +85,8 @@ html[data-theme="dark"] {
 
   --text: #e9ebf0;
   --text-2: #b3b9c4;
-  --text-3: #7f8794;
-  --text-4: #5c6472;
+  --text-3: #9aa3b2;
+  --text-4: #8f98a8;
 
   --green: #3ddc97;
   --green-soft: #0f2a22;

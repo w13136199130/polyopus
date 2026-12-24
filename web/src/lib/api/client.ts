@@ -9,6 +9,8 @@
  *   (login itself opts out via `skipUnauthorized`)
  */
 
+import { getLocale } from "@/lib/i18n";
+
 export const UNAUTHORIZED_EVENT = "poly:unauthorized";
 
 export class ApiError extends Error {
@@ -100,6 +102,7 @@ export async function apiFetch<T>(
     headers: {
       ...(isForm ? {} : { "Content-Type": "application/json" }),
       "X-Trace-Id": newTraceId(),
+      "Accept-Language": getLocale(),
       ...(csrf ? { "X-CSRF-Token": csrf } : {}),
       ...(headers as Record<string, string> | undefined),
     },

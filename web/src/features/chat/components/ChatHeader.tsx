@@ -90,7 +90,7 @@ export function ChatHeader({
       </span>
 
       <div className={styles.titleBlock}>
-        <b className={styles.title} title={title}>{title}</b>
+        <h1 className={styles.title} title={title}>{title}</h1>
         <span className={styles.stateTag}>
           {thread ? "当前会话" : "新会话"}
         </span>

@@ -1,0 +1,106 @@
+import AxeBuilder from "@axe-core/playwright";
+import { expect, test, type Page } from "@playwright/test";
+
+/**
+ * D-17 page-level acceptance: every core page must pass an axe WCAG A/AA scan
+ * with no serious/critical findings, expose the three shared a11y contracts
+ * (single main landmark, visible h1, keyboard-reachable controls with no
+ * positive tabindex), and serve a localized shell (html lang + no raw keys).
+ */
+const PASSWORD = "chat-e2e";
+
+interface PageCase {
+  path: string;
+  heading: RegExp;
+}
+
+const PAGE_CASES: PageCase[] = [
+  { path: "/chat", heading: /./ },
+  { path: "/tasks", heading: /任务/ },
+  { path: "/agents", heading: /专家/ },
+  { path: "/knowledge", heading: /知识库/ },
+  { path: "/skills", heading: /技能包/ },
+  { path: "/admin?tab=users", heading: /用户管理/ },
+];
+
+async function login(page: Page) {
+  await page.goto("/login");
+  await page.getByLabel("用户名").fill("admin");
+  await page.getByLabel("密码").fill(PASSWORD);
+  await page.getByRole("button", { name: "登录", exact: true }).click();
+  await page.waitForURL("**/chat");
+}
+
+async function axeBlocking(page: Page) {
+  const results = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
+    .analyze();
+  return results.violations
+    .filter((item) => item.impact === "serious" || item.impact === "critical")
+    .map((item) => ({
+      id: item.id,
+      impact: item.impact,
+      help: item.help,
+      targets: item.nodes.slice(0, 3).map((node) => node.target.join(" ")),
+    }));
+}
+
+async function expectA11yContracts(page: Page) {
+  const violations = await axeBlocking(page);
+  expect(violations, JSON.stringify(violations, null, 2)).toEqual([]);
+
+  await expect(page.locator("main")).toHaveCount(1);
+  await expect(page.locator("h1").first()).toBeVisible();
+  expect(await page.locator("[tabindex]").evaluateAll(
+    (nodes) => nodes.filter((node) => Number(node.getAttribute("tabindex")) > 0).length,
+  )).toBe(0);
+
+  await page.keyboard.press("Tab");
+  const activeTag = await page.evaluate(() => document.activeElement?.tagName ?? "NONE");
+  expect(activeTag).not.toBe("BODY");
+  expect(activeTag).not.toBe("NONE");
+}
+
+async function switchToEnglish(page: Page) {
+  await page.evaluate(() => localStorage.setItem("poly:locale", "en-US"));
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("lang", "en-US");
+  await expect(page.locator("html")).toHaveAttribute("data-locale", "en-US");
+  const text = await page.locator("body").innerText();
+  expect(text).not.toMatch(/\b(?:nav|login|shell|account|role)\.[a-zA-Z.]+/);
+}
+
+test("login page: axe + main landmark + keyboard + English copy", async ({ page }) => {
+  await page.goto("/login");
+  await expect(page.getByRole("heading", { name: "PolyOpus" })).toBeVisible();
+  await expectA11yContracts(page);
+
+  await switchToEnglish(page);
+  await expect(page.getByLabel("Username")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Sign in", exact: true })).toBeVisible();
+});
+
+for (const item of PAGE_CASES) {
+  test(`${item.path}: axe + a11y contracts + localized shell`, async ({ page }) => {
+    await login(page);
+    await page.goto(item.path);
+    await expect(page.getByRole("heading", { name: item.heading, level: 1 }).first())
+      .toBeVisible();
+    await expectA11yContracts(page);
+
+    await switchToEnglish(page);
+    await expect(page.getByRole("link", { name: /^Chat/ })).toBeVisible();
+    await expect(page.getByRole("link", { name: /^Experts/ })).toBeVisible();
+  });
+}
+
+test("account menu language toggle switches locale without reload", async ({ page }) => {
+  await login(page);
+  await expect(page.locator("html")).toHaveAttribute("lang", "zh-CN");
+  await page.getByTestId("account-menu-trigger").click();
+  await page.getByTestId("account-locale-toggle").click();
+  await expect(page.locator("html")).toHaveAttribute("lang", "en-US");
+  await expect(page.getByRole("link", { name: /^Chat/ })).toBeVisible();
+  await expect(page.getByRole("link", { name: /^Tasks/ })).toBeVisible();
+  expect(await page.evaluate(() => localStorage.getItem("poly:locale"))).toBe("en-US");
+});
