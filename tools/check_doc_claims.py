@@ -16,6 +16,7 @@ import json
 import re
 from collections.abc import Callable
 from pathlib import Path
+from typing import cast
 
 ROOT = Path(__file__).resolve().parents[1]
 DOC_REL = Path("docs/44-深度审计清单.md")
@@ -170,6 +171,201 @@ def _probe_ws_frame_limits(root: Path) -> bool:
     )
 
 
+
+def _probe_context_budget(root: Path) -> bool:
+    token_budget = root / "src/polyopus/domains/conversations/token_budget.py"
+    doc = root / "docs/13-记忆与上下文设计.md"
+    if not token_budget.is_file() or not doc.is_file():
+        return False
+    code = token_budget.read_text(encoding="utf-8")
+    text = doc.read_text(encoding="utf-8")
+    return (
+        "max_input_tokens" in code
+        and "record_usage_calibration" in code
+        and "32k" in text and "200k" in text
+    )
+
+
+def _probe_memory_extraction(root: Path) -> bool:
+    """D-09 target: lease/checkpoint idempotency + candidate TTL."""
+    jobs = root / "src/polyopus/domains/memory/extraction_jobs.py"
+    atoms = root / "src/polyopus/domains/memory/atoms.py"
+    if not jobs.is_file() or not atoms.is_file():
+        return False
+    job_text = jobs.read_text(encoding="utf-8")
+    atom_text = atoms.read_text(encoding="utf-8")
+    return (
+        "lease_until" in job_text
+        and "checkpoint" in job_text
+        and ("expires_at" in atom_text or "candidate_ttl" in atom_text)
+    )
+
+
+def _probe_memory_batch(root: Path) -> bool:
+    """ME-1 documented target: 10k raw / 2048 output / 300s idle / 6h interval."""
+    extractor = root / "src/polyopus/domains/memory/extractor.py"
+    migration = root / "migrations/0049_memory_settings.sql"
+    if not extractor.is_file() or not migration.is_file():
+        return False
+    code = extractor.read_text(encoding="utf-8")
+    mig = migration.read_text(encoding="utf-8")
+    return (
+        "10_000" in code and "2048" in code
+        and "300" in mig and "21600" in mig
+    )
+
+
+def _probe_model_prices(root: Path) -> bool:
+    ops = _implemented_ops(root)
+    usage = root / "src/polyopus/domains/usage/service.py"
+    migrations = root / "migrations"
+    has_ddl = False
+    if migrations.is_dir():
+        for path in migrations.glob("*.sql"):
+            if "CREATE TABLE model_prices" in path.read_text(
+                encoding="utf-8", errors="ignore",
+            ):
+                has_ddl = True
+                break
+    return (
+        ("GET", "/api/v1/admin/model-prices") in ops
+        and ("PUT", "/api/v1/admin/model-prices") in ops
+        and usage.is_file()
+        and "model_prices" in usage.read_text(encoding="utf-8")
+        and has_ddl
+    )
+
+
+def _probe_security_loop(root: Path) -> bool:
+    files = [
+        root / "src/polyopus/domains/security/ai_guard.py",
+        root / "src/polyopus/platform/security/egress.py",
+        root / "src/polyopus/platform/security/secretbox.py",
+        root / "src/polyopus/platform/security/keyring_rotation.py",
+        root / "tests/security/test_ai_content_safety.py",
+    ]
+    if not all(path.is_file() for path in files):
+        return False
+    guard = files[0].read_text(encoding="utf-8")
+    egress = files[1].read_text(encoding="utf-8")
+    return "detect_prompt_injection" in guard and "pinned_http_request" in egress
+
+
+def _probe_agent_version_lock(root: Path) -> bool:
+    ops = _implemented_ops(root)
+    threads = root / "src/polyopus/domains/conversations/threads.py"
+    service = root / "src/polyopus/domains/conversations/service.py"
+    tests = root / "tests/integration/test_thread_upgrade_d12.py"
+    if not threads.is_file() or not service.is_file() or not tests.is_file():
+        return False
+    convo = service.read_text(encoding="utf-8") + threads.read_text(encoding="utf-8")
+    return (
+        ("POST", "/api/v1/threads/{thread_id}/upgrade-agent-version") in ops
+        and "upgrade_thread_agent_version" in convo
+        and "agent_version_id" in convo
+    )
+
+
+def _probe_stream_state_machine(root: Path) -> bool:
+    """D-16 full contract: explicit error/failed turn states, not only connection."""
+    store = root / "web/src/features/chat/streamStore.ts"
+    stream = root / "web/src/features/chat/useChatStream.ts"
+    if not store.is_file() or not stream.is_file():
+        return False
+    text = store.read_text(encoding="utf-8")
+    return (
+        '"idle"' in text and '"optimistic"' in text and '"streaming"' in text
+        and '"reconnecting"' in text and '"error"' in text and '"failed"' in text
+        and "rollback" in text
+    )
+
+
+def _probe_i18n_a11y_pages(root: Path) -> bool:
+    files = [
+        root / "web/src/lib/i18n.ts",
+        root / "web/e2e/a11y-i18n.spec.ts",
+        root / "web/src/features/chat/components/SessionMenu.test.tsx",
+    ]
+    if not all(path.is_file() for path in files):
+        return False
+    package = root / "web/package.json"
+    return package.is_file() and "@axe-core/playwright" in package.read_text(encoding="utf-8")
+
+
+def _probe_burn_rate_alerts(root: Path) -> bool:
+    """D-18 full contract: dual-window burn-rate rules + trace sampling."""
+    tracing = root / "src/polyopus/platform/telemetry/tracing.py"
+    alerts = root / "docs/observability/alerts.yml"
+    if not tracing.is_file() or not alerts.is_file():
+        return False
+    t = tracing.read_text(encoding="utf-8")
+    a = alerts.read_text(encoding="utf-8")
+    return (
+        "should_sample" in t
+        and "14.4" in a and "6.0" in a
+        and "burn_rate" in a
+        and "[5m]" in a and "[1h]" in a
+    )
+
+
+def _probe_backup_encryption(root: Path) -> bool:
+    service = root / "src/polyopus/domains/backup/service.py"
+    drill = root / "scripts/restore_drill.py"
+    reports = root / "docs/reports"
+    if not service.is_file() or not drill.is_file() or not reports.is_dir():
+        return False
+    text = service.read_text(encoding="utf-8")
+    return (
+        "POLYBOX1" in text and "secretbox" in text
+        and "cipherSha256" in text and "replicate_backup" in text
+        and any(reports.glob("*restore*drill*"))
+    )
+
+
+def _probe_dual_run(root: Path) -> bool:
+    dual = root / "src/polyopus/platform/db/dual_run.py"
+    if not dual.is_file():
+        return False
+    text = dual.read_text(encoding="utf-8")
+    return all(name in text for name in (
+        "def shadow_read", "def verify_sqlite_rollback", "def rollback_config_to_sqlite",
+    ))
+
+
+def _probe_compaction_ladder(root: Path) -> bool:
+    compact = root / "src/polyopus/domains/conversations/compaction.py"
+    routes = root / "src/polyopus/api/routers/threads.py"
+    dialog = root / "web/src/features/chat/components/ContextBudgetDialog.tsx"
+    if not compact.is_file() or not routes.is_file() or not dialog.is_file():
+        return False
+    text = compact.read_text(encoding="utf-8")
+    return (
+        "SUMMARY_INPUT_TIERS" in text and "8_000" in text and "4_000" in text
+        and "placeholder_summary" in text
+        and "compact_thread" in routes.read_text(encoding="utf-8")
+        and "chat-context-compact" in dialog.read_text(encoding="utf-8")
+    )
+
+
+def _probe_fe2_renderer_sdk(root: Path) -> bool:
+    files = [
+        root / "src/polyopus/domains/tools/ui.py",
+        root / "web/src/features/tools/renderer.ts",
+        root / "web/src/features/tools/ToolResultRenderer.tsx",
+        root / "tests/unit/test_tool_ui_contract.py",
+        root / "web/src/features/tools/renderer.test.tsx",
+    ]
+    if not all(path.is_file() for path in files):
+        return False
+    renderer = (root / "web/src/features/tools/renderer.ts").read_text(encoding="utf-8")
+    component = (root / "web/src/features/tools/ToolResultRenderer.tsx").read_text(encoding="utf-8")
+    return (
+        "TOOL_RENDERER_API_VERSION = 1" in renderer
+        and "loadToolRendererModule" in renderer
+        and "createToolRendererHost" in renderer
+        and "ErrorBoundary" in component
+    )
+
 CLAIMS: dict[str, dict[str, object]] = {
     "N-01": {
         "title": "backup endpoints + manifest/checksum + restore drill",
@@ -214,6 +410,71 @@ CLAIMS: dict[str, dict[str, object]] = {
     "N-09": {
         "title": "compact token format + exact token title",
         "probe": _probe_token_format,
+        "capabilities": (),
+    },
+    "D-08": {
+        "title": "per-model context budget tiers + calibration",
+        "probe": _probe_context_budget,
+        "capabilities": (),
+    },
+    "D-09": {
+        "title": "memory extraction lease/checkpoint + candidate lifecycle",
+        "probe": _probe_memory_extraction,
+        "capabilities": (),
+    },
+    "D-10": {
+        "title": "model_prices table + unified usage pricing",
+        "probe": _probe_model_prices,
+        "capabilities": (),
+    },
+    "D-11": {
+        "title": "prompt-injection / egress / keyring security loop",
+        "probe": _probe_security_loop,
+        "capabilities": (),
+    },
+    "D-12": {
+        "title": "agent version lock + turn snapshot + explicit upgrade",
+        "probe": _probe_agent_version_lock,
+        "capabilities": (),
+    },
+    "D-16": {
+        "title": "frontend stream state machine incl error/failed",
+        "probe": _probe_stream_state_machine,
+        "capabilities": (),
+    },
+    "D-17": {
+        "title": "page-level a11y/i18n acceptance gate",
+        "probe": _probe_i18n_a11y_pages,
+        "capabilities": (),
+    },
+    "D-18": {
+        "title": "dual-window burn-rate alerts + trace sampling",
+        "probe": _probe_burn_rate_alerts,
+        "capabilities": (),
+    },
+    "D-19": {
+        "title": "backup encryption/checksum/offsite + restore drill",
+        "probe": _probe_backup_encryption,
+        "capabilities": (),
+    },
+    "D-20": {
+        "title": "PostgreSQL dual-run/shadow read/rollback helpers",
+        "probe": _probe_dual_run,
+        "capabilities": (),
+    },
+    "ME-1": {
+        "title": "memory extraction batch parameters + triggers",
+        "probe": _probe_memory_batch,
+        "capabilities": (),
+    },
+    "CT-3": {
+        "title": "manual compact + 8k/4k/placeholder ladder",
+        "probe": _probe_compaction_ladder,
+        "capabilities": (),
+    },
+    "FE-2": {
+        "title": "versioned tool UI renderer SDK + error-boundary fallback",
+        "probe": _probe_fe2_renderer_sdk,
         "capabilities": (),
     },
 }
@@ -320,13 +581,15 @@ def check_claims(root: Path = ROOT) -> list[str]:
             errors.append(f"{claim_id}: missing row in {DOC_REL}")
             continue
         closed = _row_closed(cells)
-        probe = spec["probe"]
-        if not isinstance(probe, Callable):
+        probe_obj = spec["probe"]
+        if not callable(probe_obj):
             errors.append(f"{claim_id}: invalid probe configuration")
             continue
+        probe = cast(Callable[[Path], bool], probe_obj)
         implemented = bool(probe(root))
+        capabilities = cast(tuple[str, ...], spec["capabilities"])
         declared_planned = [
-            str(cap) for cap in spec["capabilities"] if str(cap) in planned
+            str(cap) for cap in capabilities if str(cap) in planned
         ]
         if closed and not implemented:
             errors.append(
