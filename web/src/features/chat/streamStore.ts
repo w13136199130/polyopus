@@ -14,7 +14,15 @@ export type TurnStatus =
   | "optimistic" // sent, waiting for server ack
   | "streaming" // deltas arriving
   | "waiting_approval" // paused at the policy gate
+  | "error" // retryable stream error; generated text is kept
+  | "failed" // non-retryable turn failure; message marked failed
   | "finished"; // turn.finished seen; messages query supersedes us
+
+export interface StreamError {
+  code?: string;
+  message: string;
+  retryable: boolean;
+}
 
 export interface ChatStreamSnapshot {
   turnId: string | null;
@@ -29,6 +37,8 @@ export interface ChatStreamSnapshot {
   connection: TransportState;
   /** Optimistic user message not yet confirmed by the server. */
   pendingUser: { id: string; content: string } | null;
+  /** D-16 error/failed state detail (null while healthy). */
+  error?: StreamError | null;
   lastEventSeq: number;
 }
 
@@ -44,6 +54,7 @@ export class ChatStreamStore {
     userMessageId: null,
     connection: "closed",
     pendingUser: null,
+    error: null,
     lastEventSeq: 0,
   };
   private paintTimer: ReturnType<typeof setTimeout> | null = null;
@@ -113,6 +124,7 @@ export class ChatStreamStore {
       reasoning: "",
       userMessageId: null,
       pendingUser: { id: pendingId, content },
+      error: null,
     });
   }
 
@@ -153,6 +165,7 @@ export class ChatStreamStore {
       lastEventSeq: input.seq,
       status: input.status,
       pendingUser: null,
+      error: null,
       connection: "connecting",
     });
   }
@@ -163,13 +176,36 @@ export class ChatStreamStore {
     const content = this.snapshot.pendingUser?.content ?? null;
     this.commit({
       turnId: null, status: "idle", text: "", reasoning: "", userMessageId: null,
-      pendingUser: null,
+      pendingUser: null, error: null,
     });
     return content;
   }
 
   setConnection(connection: TransportState): void {
     if (connection !== this.snapshot.connection) this.commit({ connection });
+  }
+
+  /** D-16: streaming error keeps generated text; retryable -> error else failed. */
+  fail(input: { code?: string; message?: string; retryable?: boolean }): void {
+    const retryable = input.retryable === true;
+    this.flush();
+    this.commit({
+      status: retryable ? "error" : "failed",
+      error: {
+        ...(input.code ? { code: input.code } : {}),
+        message: input.message || (retryable ? "生成中断，可重试" : "本轮生成失败"),
+        retryable,
+      },
+    });
+  }
+
+  /** D-16: retry a retryable error back into streaming (text preserved). */
+  retry(): boolean {
+    if (this.snapshot.status !== "error" || !this.snapshot.error?.retryable) {
+      return false;
+    }
+    this.commit({ status: "streaming", error: null });
+    return true;
   }
 
   // ---- event ingestion (transport frames) ----------------------------------
@@ -233,10 +269,33 @@ export class ChatStreamStore {
       case "turn.resumed":
         this.commit({ status: "streaming" });
         break;
-      case "turn.finished":
-        this.flush();
-        this.commit({ status: "finished", text: "", reasoning: "" });
+      case "error": {
+        const payload = (frame.payload ?? {}) as {
+          code?: string; message?: string; retryable?: boolean;
+        };
+        this.fail(payload);
         break;
+      }
+      case "turn.finished": {
+        const payload = (frame.payload ?? {}) as {
+          status?: string;
+          error?: { code?: string; message?: string; retryable?: boolean };
+          error_code?: string;
+          message?: string;
+          retryable?: boolean;
+        };
+        if (payload.status === "failed") {
+          this.fail({
+            code: payload.error?.code ?? payload.error_code,
+            message: payload.error?.message ?? payload.message,
+            retryable: payload.error?.retryable ?? payload.retryable,
+          });
+          break;
+        }
+        this.flush();
+        this.commit({ status: "finished", text: "", reasoning: "", error: null });
+        break;
+      }
       default:
         break;
     }
@@ -262,6 +321,7 @@ export class ChatStreamStore {
       reasoning: "",
       userMessageId: null,
       pendingUser: null,
+      error: null,
       lastEventSeq: afterSeq ?? this.snapshot.lastEventSeq,
     });
   }
@@ -271,7 +331,7 @@ export class ChatStreamStore {
     this.flush();
     this.commit({
       turnId: null, status: "idle", text: "", reasoning: "", userMessageId: null,
-      pendingUser: null, lastEventSeq: 0,
+      pendingUser: null, error: null, lastEventSeq: 0,
     });
   }
 }

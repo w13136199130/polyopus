@@ -5,22 +5,54 @@
 
 import type { RefObject } from "react";
 import { Link } from "react-router";
-import { StreamConnectingIndicator } from "@/components/ui";
+import { Button, StreamConnectingIndicator } from "@/components/ui";
+import type { StreamError, TurnStatus } from "@/features/chat/streamStore";
 import styles from "./ChatPage.module.css";
 
 interface ChatColumnTopNoticesProps {
   reconnecting: boolean;
   threadReadOnly: boolean;
   canWrite: boolean;
+  streamStatus?: TurnStatus;
+  streamError?: StreamError | null;
+  onRetryStream?: () => void;
 }
 
 export function ChatColumnTopNotices({
   reconnecting,
   threadReadOnly,
   canWrite,
+  streamStatus,
+  streamError,
+  onRetryStream,
 }: ChatColumnTopNoticesProps) {
   return (
     <>
+      {streamError ? (
+        <div
+          role="alert"
+          className={`${styles.modelAlert} ${styles.streamError}`}
+          data-testid="stream-error"
+        >
+          <span>
+            <b>{streamStatus === "failed" ? "本轮生成失败" : "生成中断"}</b>
+            <span>
+              {streamError.message}
+              {streamError.code ? `（${streamError.code}）` : ""}
+            </span>
+          </span>
+          {streamError.retryable && onRetryStream ? (
+            <Button
+              size="sm"
+              variant="outline"
+              data-testid="stream-error-retry"
+              onClick={onRetryStream}
+            >
+              重试
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
       {reconnecting ? (
         <div className={styles.connecting}><StreamConnectingIndicator /></div>
       ) : null}

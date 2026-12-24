@@ -151,7 +151,7 @@ export function ChatPage() {
       ?? "发送失败，请稍后重试";
     toast.error(text);
   }, [toast]);
-  const { store, send, trackTurn, transport } = useChatStream(threadId, onRollback, onSendError);
+  const { store, send, trackTurn, retry, transport } = useChatStream(threadId, onRollback, onSendError);
   const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const {
     rootRef,
@@ -661,6 +661,9 @@ export function ChatPage() {
               reconnecting={snapshot.connection === "reconnecting"}
               threadReadOnly={threadReadOnly}
               canWrite={canWrite}
+              streamStatus={snapshot.status}
+              streamError={snapshot.error}
+              onRetryStream={retry}
             />
 
             {threadId && messagesQuery.isLoading ? (

@@ -104,7 +104,8 @@ export function useChatSteerQueue({
   }, [activeSteerTurnId]);
 
   useEffect(() => {
-    if (status === "finished" || status === "idle") {
+    if (status === "finished" || status === "idle" || status === "failed"
+      || status === "error") {
       setSteers([]);
     }
   }, [status]);

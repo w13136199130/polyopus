@@ -23,7 +23,8 @@ export interface MergedHistory {
 }
 
 function isActive(status: string): boolean {
-  return status === "streaming" || status === "waiting_approval";
+  return status === "streaming" || status === "waiting_approval"
+    || status === "error" || status === "failed";
 }
 
 export function mergeHistory(
@@ -63,7 +64,7 @@ export function mergeHistory(
     merged[index] = {
       ...messages[index],
       content: live.text,
-      status: "streaming",
+      status: live.status === "streaming" ? "streaming" : live.status,
     };
     return { messages: merged, liveText: "" };
   }

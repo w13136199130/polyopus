@@ -33,7 +33,7 @@
 | 项 | 当前不足 | 是否需要调整 | 如何调整 | 位置 |
 |---|---|---|---|---|
 | **D-09 记忆抽取幂等/候选生命周期** | ✅ 已闭环（2026-12-24）：`0113` 增加 `lease_until`/`lease_owner`/`checkpoint_json` 与 `expires_at`；原子 claim/renew 围栏/checkpoint/expired reclaim + 30 天候选 TTL + memory loop 清理 + `test_memory_d09.py` | 已完成 | 租约 TTL 默认 300s，后续可按规模调优；无阻塞缺口 | `domains/memory/extraction_jobs.py`、`atoms.py`、`workers/memory_loop.py` |
-| **D-16 前端异步状态机** | `streamStore` 已有 idle/optimistic/streaming/waiting_approval/finished + 50ms coalesce + rollback；`useChatStream` 有 2s ack 回滚/SSE 重连/epoch 隔离；但缺 docs/33 §5.2.1 的显式 `TurnStatus=error/failed` 与失败重试动作（当前错误走 toast/connection 状态） | **需要（二选一）** | 方案 A：扩展 `TurnStatus` 为 error/failed + UI 重试并补状态图测试；方案 B：把 `docs/33 §5.2.1` 改写为 `status + connection` 双状态，明确 error 仅属于 connection/toast，不再声称单状态机 | `web/src/features/chat/streamStore.ts`、`useChatStream.ts`、`docs/33 §5.2.1` |
+| **D-16 前端异步状态机** | ✅ 已闭环（2026-12-24）：`TurnStatus` 补 `error/failed` + `StreamError` + `fail()/retry()`；保留已生成文本；`useChatStream.retry()` 从 lastEventSeq 重连；transport error 进入可重试 error；MessageList 保留 live 文本；ChatColumnTopNotices 错误横幅+重试按钮 | 已完成 | 与 docs/33 §5.2.1 对齐；新增 streamStore/useChatStream/ChatPageNotices 回归测试 | `web/src/features/chat/streamStore.ts`、`useChatStream.ts`、`routes/chat/ChatPageNotices.tsx` |
 | **D-18 burn-rate 告警** | ✅ 已闭环（2026-12-24）：`BURN_RATE_RULES` + `alerts.yml` 6 条 5m/1h 双窗口规则（turn_success 14.4×/6×、TTFT 6×/3×、tool_success 14.4×/6×）+ trace 四类例外采样；`test_slo_burn_d18.py` 覆盖 | 已完成 | 队列/租约使用固定阈值告警（无稳定总分母，不伪造 burn-rate，docs/06 已如实更新） | `platform/observability/slo.py`、`docs/observability/alerts.yml`、`docs/06 §6` |
 | **ME-1 记忆抽取批参/触发口径** | 代码实际为单批 20 条/8000 字符/1200 output tokens/候选 20；触发 `turn_end/idle/interval`，迁移默认 idle 15m、interval 60m；与 docs/43 目标 `10k raw/2048 output/300s/6h` 不一致 | **需要（先定口径）** | 产品口径统一后再改：若采用 Octop 同款，将 `MAX_INPUT/MAX_OUTPUT_TOKENS` 与迁移默认值调整并补测试；若接受当前更保守值，更新 docs/43/13 的目标数字，避免两套事实 | `domains/memory/extractor.py`、`workers/memory_loop.py`、`migrations/0049_memory_settings.sql`、`docs/43 §2.3` |
 | **D-19 季度演练排期** | 加密/校验和/异地/演练脚本与报告已落；但应用内无“每季度自动提醒/调度”，目前依赖 CI/运维 runbook 人工触发 | **可选（Ops）** | 若要求产品内自证：在 backup loop 增加 `next_drill_at`/季度提醒审计；否则在 docs/16/runbook 明确“CI/运维日历触发”，不改代码 | `domains/backup/service.py`、`workers/loop_jobs.py`、`docs/57` |
@@ -47,7 +47,7 @@
 
 ## 3. 调整结论
 
-1. **立即建议处理**（按性价比）：D-16（补 error/failed 重试或对齐 docs/33）→ ME-1（统一批参口径）；D-09/D-18 已于 2026-12-24 收口。
+1. **立即建议处理**（按性价比）：ME-1（统一批参口径）；D-09/D-18/D-16 已于 2026-12-24 收口。
 2. **明确延后**：D-07（T2 多实例）、D-21（云主机）、外部 ACP executor、插件 UI 资产分发，统一归 v1.1；当前文档不得再将其写成“已完成”。
 3. **事实源门禁已加**：`tools/check_doc_claims.py` 现在会在声称已闭环但代码证据缺失时报错，也会在代码证据存在但 `docs/44` 仍写“未落”时报错（D-08..FE-2 台账）。
-4. **未虚标**：`docs/44 §2.1`、`docs/38` 中 D-16/ME-1 保持“⏳ 部分”，D-07/D-21/35 残留保持“延后/按需”；D-09/D-18 已补证据并收口。
+4. **未虚标**：`docs/44 §2.1`、`docs/38` 中 ME-1 保持“⏳ 部分”，D-07/D-21/35 残留保持“延后/按需”；D-09/D-18/D-16 已补证据并收口。

@@ -201,6 +201,50 @@ describe("ChatStreamStore", () => {
     expect(seen).toEqual(["abc", "abcd"]);
   });
 
+  it("retryable stream error keeps text and retry() returns to streaming", () => {
+    store = new ChatStreamStore();
+    store.beginOptimistic("p", "问");
+    store.ack("tu_1");
+    store.ingest(delta(1, "已生成半句"));
+    store.ingest(frame(2, "error", {
+      payload: { code: "STREAM_ERROR", message: "连接中断", retryable: true },
+    }));
+    expect(store.getSnapshot().status).toBe("error");
+    expect(store.getSnapshot().text).toBe("已生成半句");
+    expect(store.getSnapshot().error).toMatchObject({
+      code: "STREAM_ERROR", retryable: true,
+    });
+    expect(store.getSnapshot().lastEventSeq).toBe(2);
+    expect(store.retry()).toBe(true);
+    expect(store.getSnapshot().status).toBe("streaming");
+    expect(store.getSnapshot().error).toBeNull();
+    expect(store.getSnapshot().text).toBe("已生成半句");
+  });
+
+  it("non-retryable error and failed turn.finished become failed without rollback", () => {
+    store = new ChatStreamStore();
+    store.beginTracking("tu_1");
+    store.ingest(delta(1, "部分输出"));
+    store.ingest(frame(2, "error", {
+      payload: { code: "MODEL_NOT_CONFIGURED", message: "模型未配置", retryable: false },
+    }));
+    expect(store.getSnapshot().status).toBe("failed");
+    expect(store.getSnapshot().text).toBe("部分输出");
+    expect(store.getSnapshot().error?.retryable).toBe(false);
+    expect(store.retry()).toBe(false);
+
+    store = new ChatStreamStore();
+    store.beginTracking("tu_2");
+    store.ingest(delta(1, "另一轮", "tu_2"));
+    store.ingest(frame(2, "turn.finished", {
+      turnId: "tu_2",
+      payload: { status: "failed", message: "执行失败" },
+    }));
+    expect(store.getSnapshot().status).toBe("failed");
+    expect(store.getSnapshot().error?.message).toBe("执行失败");
+    expect(store.getSnapshot().text).toBe("另一轮");
+  });
+
   it("idle store ignores frames entirely", () => {
     store = new ChatStreamStore();
     store.ingest(delta(1, "ghost"));

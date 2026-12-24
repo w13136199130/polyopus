@@ -312,6 +312,40 @@ describe("useChatStream stream ownership", () => {
     expect(result.current.store.getSnapshot().reasoning).toBe("先思考");
   });
 
+  it("retry() reopens from the last seq after a retryable error", () => {
+    const { result } = renderStream("t1");
+    act(() => {
+      result.current.trackTurn("tu_err", 20);
+      fake.emitFrame(delta(21, "半句", "tu_err", "t1"));
+      fake.emitFrame({
+        seq: 22, type: "error", ts: 22, turnId: "tu_err", threadId: "t1",
+        payload: { code: "STREAM_ERROR", message: "中断", retryable: true },
+      });
+      result.current.store.flush();
+    });
+    expect(result.current.store.getSnapshot().status).toBe("error");
+    expect(result.current.store.getSnapshot().lastEventSeq).toBe(22);
+    const before = fake.connects.length;
+    act(() => {
+      expect(result.current.retry()).toBe(true);
+    });
+    expect(result.current.store.getSnapshot().status).toBe("streaming");
+    expect(fake.connects.length).toBeGreaterThan(before);
+    expect(fake.connects.at(-1)?.afterSeq).toBe(22);
+  });
+
+  it("transport error enters retryable error state instead of silently stopping", () => {
+    const { result } = renderStream("t1");
+    act(() => {
+      result.current.trackTurn("tu_transport");
+      fake.emitState("error");
+    });
+    expect(result.current.store.getSnapshot().status).toBe("error");
+    expect(result.current.store.getSnapshot().error?.retryable).toBe(true);
+    expect(result.current.retry()).toBe(true);
+    expect(result.current.store.getSnapshot().status).toBe("streaming");
+  });
+
   it("reconnects an active stream on transport closed with a fresh controller", async () => {
     const pending = deferred<PostTurnResult>();
     vi.mocked(threads.postTurn).mockImplementation(() => pending.promise);

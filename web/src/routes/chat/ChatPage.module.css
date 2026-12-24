@@ -148,6 +148,10 @@
 }
 
 .modelAlert b { color: var(--text); font-size: 12px; }
+.streamError {
+  border-color: var(--red-border);
+  background: var(--red-soft);
+}
 .modelAlert > a { margin-left: auto; color: var(--primary); font-weight: 600; white-space: nowrap; }
 
 .mobileRail {

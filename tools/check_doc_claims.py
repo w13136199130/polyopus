@@ -270,13 +270,14 @@ def _probe_stream_state_machine(root: Path) -> bool:
     """D-16 full contract: explicit error/failed turn states, not only connection."""
     store = root / "web/src/features/chat/streamStore.ts"
     stream = root / "web/src/features/chat/useChatStream.ts"
-    if not store.is_file() or not stream.is_file():
+    transport = root / "web/src/lib/stream/transport.ts"
+    if not store.is_file() or not stream.is_file() or not transport.is_file():
         return False
     text = store.read_text(encoding="utf-8")
     return (
         '"idle"' in text and '"optimistic"' in text and '"streaming"' in text
-        and '"reconnecting"' in text and '"error"' in text and '"failed"' in text
-        and "rollback" in text
+        and '"error"' in text and '"failed"' in text and "retry()" in text
+        and "rollback" in text and "reconnecting" in transport.read_text(encoding="utf-8")
     )
 
 

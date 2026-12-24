@@ -128,7 +128,8 @@ function buildBubbles(
   });
   const liveActive = Boolean(
     snapshot.turnId &&
-    (snapshot.status === "streaming" || snapshot.status === "waiting_approval"),
+    (snapshot.status === "streaming" || snapshot.status === "waiting_approval"
+      || snapshot.status === "error" || snapshot.status === "failed"),
   );
   const bubbles: Bubble[] = merged.messages
     .map((message) => {
@@ -193,12 +194,18 @@ function buildBubbles(
       (message) =>
         message.turnId === snapshot.turnId && message.role === "assistant",
     );
-    if (snapshot.status === "streaming" && !hasAssistantRow) {
+    if (
+      (snapshot.status === "streaming" || snapshot.status === "error"
+        || snapshot.status === "failed")
+      && !hasAssistantRow
+      && (merged.liveText || snapshot.reasoning
+        || snapshot.status === "streaming")
+    ) {
       bubbles.push({
         key: `${snapshot.turnId}-live`,
         role: "assistant",
         content: merged.liveText,
-        streaming: true,
+        streaming: snapshot.status === "streaming" ? true : undefined,
         turnId: snapshot.turnId,
         reasoning: snapshot.reasoning,
       });

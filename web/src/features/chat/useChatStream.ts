@@ -40,6 +40,8 @@ export interface UseChatStream {
     mode?: "act" | "ask" | "plan",
     attachmentIds?: string[],
   ) => Promise<boolean>;
+  /** D-16: retry a retryable stream error from the last received seq. */
+  retry: () => boolean;
 }
 
 export function useChatStream(
@@ -121,7 +123,20 @@ export function useChatStream(
     // turn is still in flight (docs/49 §4.5 watchdog, simplified for v0.5)
     const offState = transport.onState((state) => {
       store.setConnection(state);
-      if (state === "unauthorized" || state === "error") return;
+      if (state === "error") {
+        const snapshot = store.getSnapshot();
+        if (
+          snapshot.status === "optimistic"
+          || snapshot.status === "streaming"
+          || snapshot.status === "waiting_approval"
+        ) {
+          store.fail({
+            code: "STREAM_ERROR", message: "流式连接中断，可重试", retryable: true,
+          });
+        }
+        return;
+      }
+      if (state === "unauthorized") return;
       if (state !== "closed") return;
       const snapshot = store.getSnapshot();
       const status = snapshot.status;
@@ -150,7 +165,7 @@ export function useChatStream(
           seq: snapshot.lastEventSeq,
           status: snapshot.status,
         });
-      } else if (snapshot.status === "finished") {
+      } else if (snapshot.status === "finished" || snapshot.status === "failed") {
         // Only a terminal turn invalidates the cache; resetToIdle also fires
         // on thread switches and StrictMode remounts, where it must survive.
         clearInflight(id);
@@ -282,10 +297,25 @@ export function useChatStream(
     }
   };
 
+  const retry = () => {
+    const snapshot = store.getSnapshot();
+    if (!store.retry()) return false;
+    const id = threadIdRef.current;
+    if (!id) {
+      store.fail({
+        code: "STREAM_ERROR", message: "当前没有可用会话", retryable: false,
+      });
+      return false;
+    }
+    openStream(id, snapshot.lastEventSeq, sessionEpoch.current);
+    return true;
+  };
+
   return {
     store,
     transport,
     send,
     trackTurn,
+    retry,
   };
 }
