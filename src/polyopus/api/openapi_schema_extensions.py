@@ -506,6 +506,21 @@ _model("ConnectorToolRow", {
     "enabled": _bool(),
 }, ("toolKey", "wireName", "server", "toolName", "description",
     "inputSchema"))
+_model("OpenApiToolRow", {
+    "toolKey": _str(), "source": _str(), "version": _str(),
+    "description": _str(), "risk": _str(), "sideEffects": _bool(),
+    "idempotent": _bool(), "scopes": _arr(_str()),
+    "enabledGlobal": _bool(), "inputSchema": _json(),
+    "outputSchema": _json(), "renderer": _nstr(),
+    "cacheTtlSeconds": {"type": "number"},
+    "rateLimitPerMinute": _int(), "costMicros": _int(),
+}, ("toolKey", "source", "version", "description", "risk",
+    "sideEffects", "idempotent", "scopes", "enabledGlobal", "inputSchema"))
+_model("OpenApiImportResult", {
+    "instanceId": _str(),
+    "tools": _arr(_ref("OpenApiToolRow")),
+    "warnings": _arr(_str()),
+}, ("tools", "warnings"))
 _model("ConnectorCatalogResponse", {
     "items": _arr(_ref("ConnectorCatalogRow")),
 }, ("items",))
@@ -636,6 +651,7 @@ RESPONSES: dict[tuple[str, str], str] = {
     ("POST", "/api/v1/agents/{agent_id}/rollback"): "AgentRow",
     ("GET", "/api/v1/subagent-catalog"): "SubagentCatalog",
 
+    ("POST", "/api/v1/connectors/openapi/import"): "OpenApiImportResult",
     ("GET", "/api/v1/connectors/catalog"): "ConnectorCatalogResponse",
     ("GET", "/api/v1/connectors/instances"): "ConnectorListResponse",
     ("POST", "/api/v1/connectors/instances"): "ConnectorInstanceRow",

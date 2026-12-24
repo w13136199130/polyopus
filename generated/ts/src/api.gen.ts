@@ -1440,11 +1440,17 @@ export interface OpenApiImportRequest {
   url?: string;
   spec?: Record<string, unknown>;
   auth?: Record<string, unknown>;
+  name?: string;
+  baseUrl?: string;
+  allowPrivateNetwork?: boolean;
+  shared?: boolean;
+  defaultOpen?: boolean;
 }
 
 export interface OpenApiImportResult {
   tools: Tool[];
   warnings: string[];
+  instanceId?: string;
 }
 
 export interface Team {

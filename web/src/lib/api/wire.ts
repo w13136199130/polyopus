@@ -44,6 +44,7 @@ export type {
   Message,
   MessageBlock,
   MessageListResponse,
+  OpenApiImportResult,
   Personality,
   PostTurnResponse,
   SessionUser,

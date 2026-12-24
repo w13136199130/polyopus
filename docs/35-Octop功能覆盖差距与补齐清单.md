@@ -125,7 +125,7 @@
 | G-CHAT-03 | 上下文用量环（01 C13 ✅） | 对话头、ContextAssembler | 补 `GET /threads/{id}/context`（分段 token/预算） |
 | G-CHAT-04 | 对话导出、单步重试、引用跳转 | 对话页、Run 详情 | 补 `/threads/{id}/export`、`/runs/{id}/steps/{step}/retry`、引用定位字段 |
 | G-CAP-02 | ~~工具缓存/限速/成本上限（01 新增）~~ → 已补：`ToolSpec.cache_ttl_seconds/rate_limit_per_minute/cost_micros`；只读幂等同步/异步工具有界 TTL 缓存（租户+线程+工作区+参数键，写工具强制绕过）；SQLite 令牌桶按工具限速；单次 `max_cost_micros` 与当日 `tool_cost_cap_micros` 上限；`Rule.obligations` 持久化并透传；成本写 `usage_ledger(source=tool)`；`TOOL_RATE_LIMITED`/`TOOL_COST_CAP` 事件与指标 | `kernel/models/gateway.py`、`domains/tools/limits.py`、`workers/tool_loop.py`、`workers/async_tools.py`、`domains/usage/service.py`、`domains/policy/service.py` | `03 §6`、`28 CAP-006`、`29`；`tests/integration/test_tool_governance_gcap02.py` |
-| G-CAP-03 | OpenAPI→工具一键导入 | 连接器/扩展 | 补 `/connectors/openapi/import` 与 spec→ToolSpec 映射 |
+| G-CAP-03 | ~~OpenAPI→工具一键导入~~ → 已补：`POST /connectors/openapi/import` 支持 URL/内联 spec（OpenAPI 3.x + Swagger 2.0），解析 operations→ToolSpec/输入 schema；base URL 与 bearer/apiKey/basic/headers 鉴权加密存连接器配置；创建/刷新 `openapi` connector instance + `connector_tools` + 全局 `tools(source=openapi)`；GET/HEAD 低风险只读、写方法高风险需审批；运行时经 pinned egress SSRF 防护执行；warnings 返回跳过的方法/冲突重命名/不支持的媒体；新增 `tests/integration/test_openapi_import_gcap03.py` | `domains/connectors/openapi.py`、`service.py`、`tool_catalog.py`、`api/routers/connectors_api.py` | `03 §6`、`28 CAP-007`、`29`、`32`；`tests/integration/test_openapi_import_gcap03.py` |
 | G-EXT-01 | 技能 CRUD 无独立端点，31 无 `skills` 表 | 扩展页、能力域 | 补 `skills` 表与 `/skills*`；技能包补版本/依赖列 |
 | G-KB-02 | 增量索引/死信/失败重试 | knowledge worker | 补 `content_hash`、`index_status`、DLQ 与重试 |
 | G-ADM-01 | 管理概览/指标端点缺失 | `/admin`、观测页 | 补 `/admin/overview`、`/metrics` 暴露 |
@@ -239,9 +239,9 @@
 - [x] 审批/临时授权/审计
 - [ ] 沙箱（shell/文件/网络/浏览器）
 - [x] 工具缓存/限速/成本上限
-- [ ] 异步工具
+- [x] 异步工具
 - [ ] MCP 客户端（stdio/HTTP/OAuth）
-- [ ] OpenAPI→工具导入
+- [x] OpenAPI→工具导入
 - [ ] 插件 manifest/权限/签名/UI renderer
 - [ ] 技能/SKILL.md
 - [ ] 技能包版本/依赖

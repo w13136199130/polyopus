@@ -125,8 +125,8 @@ def test_repository_manifest_covers_all_planned_endpoints_and_coming_soon_pages(
     assert capabilities.validate_manifest(doc) == []
     assert capabilities.check_outputs(doc) == []
     entries = capabilities.planned_entries(doc)
-    # N-05 moved the tool/skill label endpoints from planned to implemented.
-    assert len(entries) == 49
+    # N-05 / G-CAP-03 moved tool/skill labels and OpenAPI import to implemented.
+    assert len(entries) == 48
     pages = [
         cap for cap in doc["capabilities"]
         if cap["kind"] == "page" and cap["status"] == "planned"

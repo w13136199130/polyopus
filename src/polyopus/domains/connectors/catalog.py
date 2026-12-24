@@ -40,6 +40,11 @@ CATALOG: tuple[dict[str, Any], ...] = (
      "capability": "mcp_tools", "executionSupported": True,
      "probeMode": "local_validation",
      "note": "可发现并调用 MCP 工具（HTTP/Stdio）"},
+    {"catalogId": "openapi", "kind": "openapi", "name": "OpenAPI 导入",
+     "authKind": "token", "category": "automation",
+     "capability": "openapi_tools", "executionSupported": True,
+     "probeMode": "local_validation",
+     "note": "导入 OpenAPI 3.x / Swagger 2.0 文档为可调用工具（base URL 与鉴权可配，SSRF 防护）"},
 )
 _BY_KIND: dict[str, dict[str, Any]] = {
     str(item["kind"]): item for item in CATALOG

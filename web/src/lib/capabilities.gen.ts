@@ -483,11 +483,10 @@ export const CAPABILITIES: readonly Capability[] = [
     "id": "api-connector-openapi-import",
     "title": "OpenAPI 导入连接器",
     "kind": "api",
-    "status": "planned",
-    "implemented": false,
+    "status": "implemented",
+    "implemented": true,
     "milestone": "v1.1",
     "owner": "be",
-    "reason": "OpenAPI-to-tool importer not implemented",
     "api": [
       {
         "method": "POST",

@@ -843,9 +843,15 @@ MODELS: tuple[Model, ...] = (
     Model("OpenApiImportRequest", (
         f("url", "str", required=False), f("spec", "json", required=False),
         f("auth", "json", required=False),
+        f("name", "str", required=False),
+        f("baseUrl", "str", required=False),
+        f("allowPrivateNetwork", "bool", required=False),
+        f("shared", "bool", required=False),
+        f("defaultOpen", "bool", required=False),
     )),
     Model("OpenApiImportResult", (
         f("tools", "arr:obj:Tool"), f("warnings", "arr:str"),
+        f("instanceId", "str", required=False),
     )),
 
     # ---- P0: teams / delegations ----------------------------------------

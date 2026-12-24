@@ -146,6 +146,9 @@ export interface OAuthStartBody { instanceId?: string | null; kind: string; redi
 export interface ObservabilityBody { baseUrl?: string; clearSecret?: boolean; enabled?: boolean; publicKey?: string; secretKey?: string | null }
 export interface ObservabilityTestBody { baseUrl?: string; publicKey?: string; secretKey?: string | null }
 export interface OkResponse { ok: boolean }
+export interface OpenApiImportBody { allowPrivateNetwork?: boolean; auth?: unknown; baseUrl?: string | null; defaultOpen?: boolean | null; name?: string | null; shared?: boolean | null; spec?: unknown; url?: string | null }
+export interface OpenApiImportResult { instanceId?: string; tools: Array<OpenApiToolRow>; warnings: Array<string> }
+export interface OpenApiToolRow { cacheTtlSeconds?: number; costMicros?: number; description: string; enabledGlobal: boolean; idempotent: boolean; inputSchema: Record<string, unknown>; outputSchema?: Record<string, unknown>; rateLimitPerMinute?: number; renderer?: string | null; risk: string; scopes: Array<string>; sideEffects: boolean; source: string; toolKey: string; version: string }
 export interface PackCreateBody { description?: string; name: string; shared?: boolean }
 export interface PackImportBody { contentBase64: string; filename?: string | null; name?: string | null }
 export interface PackPatchBody { description?: string | null; name?: string | null; shared?: boolean | null }
@@ -494,6 +497,7 @@ export const OPENAPI_ROUTES = {
   "POST /api/v1/connectors/instances/{instance_id}/oauth/revoke": "oauth_revoke_api_v1_connectors_instances__instance_id__oauth_revoke_post",
   "POST /api/v1/connectors/instances/{instance_id}/probe": "probe_instance_api_v1_connectors_instances__instance_id__probe_post",
   "POST /api/v1/connectors/oauth/start": "oauth_start_api_v1_connectors_oauth_start_post",
+  "POST /api/v1/connectors/openapi/import": "import_openapi_tools_api_v1_connectors_openapi_import_post",
   "POST /api/v1/cron-jobs": "create_cron_job_api_v1_cron_jobs_post",
   "POST /api/v1/cron-jobs/{job_id}/run": "run_cron_job_api_v1_cron_jobs__job_id__run_post",
   "POST /api/v1/decision/score": "decision_score_api_v1_decision_score_post",
@@ -4219,6 +4223,21 @@ export interface OpenApiOperations {
     response: ConnectorOAuthStartResponse;
     responses: {
     "200": ConnectorOAuthStartResponse;
+    "422": HTTPValidationError;
+    };
+  };
+  "POST /api/v1/connectors/openapi/import": {
+    operationId: "import_openapi_tools_api_v1_connectors_openapi_import_post";
+    method: "POST";
+    path: "/api/v1/connectors/openapi/import";
+  requestBody: OpenApiImportBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: OpenApiImportResult;
+    responses: {
+    "200": OpenApiImportResult;
     "422": HTTPValidationError;
     };
   };

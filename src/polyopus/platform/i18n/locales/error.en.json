@@ -93,6 +93,8 @@
   "error.NOTIFICATION_ALREADY_READ": "Notification already read",
   "error.NOTIFICATION_NOT_FOUND": "Notification not found",
   "error.NOT_FOUND": "Not found",
+  "error.OPENAPI_IMPORT_FAILED": "Openapi import failed",
+  "error.OPENAPI_SPEC_INVALID": "Openapi spec invalid",
   "error.PAYLOAD_TOO_LARGE": "Payload too large",
   "error.PLUGIN_ALREADY_EXISTS": "Plugin already exists",
   "error.PLUGIN_CALL_FAILED": "Plugin call failed",

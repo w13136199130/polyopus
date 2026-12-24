@@ -93,6 +93,8 @@
   "error.NOTIFICATION_ALREADY_READ": "已读重复操作，返回当前状态",
   "error.NOTIFICATION_NOT_FOUND": "通知不存在",
   "error.NOT_FOUND": "资源不存在",
+  "error.OPENAPI_IMPORT_FAILED": "拉取 OpenAPI 文档失败、超限或远端返回错误",
+  "error.OPENAPI_SPEC_INVALID": "OpenAPI/Swagger 文档无法解析、版本不支持、缺少 paths/baseUrl 或无可用操作",
   "error.PAYLOAD_TOO_LARGE": "请求体/上传超限",
   "error.PLUGIN_ALREADY_EXISTS": "已安装",
   "error.PLUGIN_CALL_FAILED": "插件工具调用失败",

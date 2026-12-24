@@ -25,7 +25,6 @@
     {"method": "PATCH", "path": "/admin/policies/{ruleId}", "milestone": "v1.1", "reason": "policy rules are managed via /admin/security/policy", "implemented": false},
     {"method": "DELETE", "path": "/admin/policies/{ruleId}", "milestone": "v1.1", "reason": "policy rules are managed via /admin/security/policy", "implemented": false},
     {"method": "POST", "path": "/admin/policies/evaluate", "milestone": "v1.1", "reason": "policy dry-run evaluation endpoint not implemented", "implemented": false},
-    {"method": "POST", "path": "/connectors/openapi/import", "milestone": "v1.1", "reason": "OpenAPI-to-tool importer not implemented", "implemented": false},
     {"method": "POST", "path": "/delegations", "milestone": "v1.1", "reason": "delegations are created via team runs", "implemented": false},
     {"method": "GET", "path": "/control/sessions", "milestone": "v1.1", "reason": "remote terminal/browser control not implemented", "implemented": false},
     {"method": "POST", "path": "/control/sessions", "milestone": "v1.1", "reason": "remote terminal/browser control not implemented", "implemented": false},

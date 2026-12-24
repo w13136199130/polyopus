@@ -4824,6 +4824,173 @@
         ],
         "type": "object"
       },
+      "OpenApiImportBody": {
+        "properties": {
+          "allowPrivateNetwork": {
+            "default": false,
+            "title": "Allowprivatenetwork",
+            "type": "boolean"
+          },
+          "auth": {
+            "title": "Auth"
+          },
+          "baseUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Baseurl"
+          },
+          "defaultOpen": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Defaultopen"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "shared": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shared"
+          },
+          "spec": {
+            "title": "Spec"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "title": "OpenApiImportBody",
+        "type": "object"
+      },
+      "OpenApiImportResult": {
+        "properties": {
+          "instanceId": {
+            "type": "string"
+          },
+          "tools": {
+            "items": {
+              "$ref": "#/components/schemas/OpenApiToolRow"
+            },
+            "type": "array"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "tools",
+          "warnings"
+        ],
+        "type": "object"
+      },
+      "OpenApiToolRow": {
+        "properties": {
+          "cacheTtlSeconds": {
+            "type": "number"
+          },
+          "costMicros": {
+            "type": "integer"
+          },
+          "description": {
+            "type": "string"
+          },
+          "enabledGlobal": {
+            "type": "boolean"
+          },
+          "idempotent": {
+            "type": "boolean"
+          },
+          "inputSchema": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "outputSchema": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "rateLimitPerMinute": {
+            "type": "integer"
+          },
+          "renderer": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "risk": {
+            "type": "string"
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "sideEffects": {
+            "type": "boolean"
+          },
+          "source": {
+            "type": "string"
+          },
+          "toolKey": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "toolKey",
+          "source",
+          "version",
+          "description",
+          "risk",
+          "sideEffects",
+          "idempotent",
+          "scopes",
+          "enabledGlobal",
+          "inputSchema"
+        ],
+        "type": "object"
+      },
       "PackCreateBody": {
         "properties": {
           "description": {
@@ -15837,6 +16004,47 @@
           }
         },
         "summary": "Oauth Start",
+        "tags": [
+          "connectors"
+        ]
+      }
+    },
+    "/api/v1/connectors/openapi/import": {
+      "post": {
+        "operationId": "import_openapi_tools_api_v1_connectors_openapi_import_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpenApiImportBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenApiImportResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Import Openapi Tools",
         "tags": [
           "connectors"
         ]

@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from polyopus.domains.audit import service as audit
-from polyopus.domains.connectors import adapters, mcp, tokens, webhook
+from polyopus.domains.connectors import adapters, mcp, openapi, tokens, webhook
 from polyopus.platform.errors import AppError
 
 
@@ -26,6 +26,10 @@ class ConnectorToolBinding:
     cache_ttl_seconds: float = 0.0
     rate_limit_per_minute: int = 0
     cost_micros: int = 0
+    connector_kind: str = "mcp"
+    source: str = "mcp"
+    risk: str = "high"
+    side_effects: bool = True
 
 
 def _instance(conn: sqlite3.Connection, tenant_id: str, instance_id: str) -> sqlite3.Row:
@@ -224,6 +228,15 @@ def discover_instance(
                     input_schema=dict(spec.get("input_schema") or {}),
                     now=now, kind=kind,
                 ))
+    elif kind == "openapi":
+        # OpenAPI tools are materialised by import_openapi(); rediscovery
+        # simply returns the current connector tool list.
+        return {
+            "items": list_instance_tools(
+                conn, tenant_id=tenant_id, instance_id=instance_id,
+            ),
+            "errors": [],
+        }
     else:
         raise AppError(
             "VALIDATION_FAILED",
@@ -306,7 +319,7 @@ def bindings(
     out: list[ConnectorToolBinding] = []
     for row in conn.execute(
         "SELECT ct.*, ci.display_name AS instance_name,"
-        " t.spec_json AS tool_spec_json "
+        " ci.kind AS connector_kind, t.spec_json AS tool_spec_json "
         "FROM connector_tools ct "
         "JOIN connector_instances ci "
         "  ON ci.tenant_id = ct.tenant_id AND ci.instance_id = ct.instance_id "
@@ -321,6 +334,16 @@ def bindings(
                 tool_meta = {}
         except (TypeError, ValueError):
             tool_meta = {}
+        connector_kind = str(row["connector_kind"] or "mcp")
+        is_openapi = connector_kind == "openapi"
+        risk = (
+            str(tool_meta.get("risk") or "high").lower()
+            if is_openapi else "high"
+        )
+        side_effects = (
+            bool(tool_meta.get("sideEffects", True))
+            if is_openapi else True
+        )
         out.append(ConnectorToolBinding(
             tool_key=str(row["tool_key"]),
             wire_name=str(row["wire_name"]),
@@ -333,6 +356,10 @@ def bindings(
             cache_ttl_seconds=float(tool_meta.get("cacheTtlSeconds") or 0),
             rate_limit_per_minute=int(tool_meta.get("rateLimitPerMinute") or 0),
             cost_micros=int(tool_meta.get("costMicros") or 0),
+            connector_kind=connector_kind,
+            source="openapi" if is_openapi else "mcp",
+            risk=risk,
+            side_effects=side_effects,
         ))
     return out
 
@@ -460,6 +487,8 @@ def call_tool(
                     "reason": "mcp_server_missing", "server": server,
                 })
             output = mcp.call(target, tool_name, arguments)
+        elif kind == "openapi":
+            output = openapi.call_operation(config, tool_name, arguments)
         else:
             raise AppError(
                 "VALIDATION_FAILED",

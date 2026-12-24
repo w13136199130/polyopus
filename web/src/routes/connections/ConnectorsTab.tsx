@@ -15,6 +15,7 @@ import {
   useConnectorInstances,
   useCreateConnector,
   useDeleteConnector,
+  useImportOpenApi,
   useProbeConnector,
   useUpdateConnector,
 } from "@/features/connectors/api";
@@ -60,6 +61,12 @@ const KIND_META: Record<
     category: "自托管 / 扩展",
     desc: "HTTP / Stdio 自定义服务，可发现并调用工具",
     tone: "violet",
+  },
+  openapi: {
+    label: "OpenAPI",
+    category: "自托管 / 扩展",
+    desc: "导入 OpenAPI 3.x / Swagger 2.0 文档为可调用工具（base URL 与鉴权可配）",
+    tone: "teal",
   },
 };
 
@@ -211,7 +218,9 @@ export function ConnectorsTab({
   const probe = useProbeConnector();
   const update = useUpdateConnector();
   const remove = useDeleteConnector();
+  const importOpenApi = useImportOpenApi();
   const canWrite = useCan("connector:write");
+  const canAdmin = useCan("admin:write");
   const { user } = useSession();
   const userId = user?.userId ?? "";
   const canManage = (row: ConnectorInstanceRow) =>
@@ -233,6 +242,17 @@ export function ConnectorsTab({
   const [jsonText, setJsonText] = useState(MCP_TEMPLATE);
   const [jsonError, setJsonError] = useState<string | null>(null);
   const [pendingDelete, setPendingDelete] = useState<ConnectorInstanceRow | null>(null);
+  const [openApiOpen, setOpenApiOpen] = useState(false);
+  const [openApiUrl, setOpenApiUrl] = useState("");
+  const [openApiSpec, setOpenApiSpec] = useState("");
+  const [openApiName, setOpenApiName] = useState("");
+  const [openApiBaseUrl, setOpenApiBaseUrl] = useState("");
+  const [openApiAuthType, setOpenApiAuthType] = useState("none");
+  const [openApiToken, setOpenApiToken] = useState("");
+  const [openApiKeyName, setOpenApiKeyName] = useState("X-API-Key");
+  const [openApiKeyLocation, setOpenApiKeyLocation] = useState<"header" | "query">("header");
+  const [openApiAllowPrivate, setOpenApiAllowPrivate] = useState(false);
+  const [openApiError, setOpenApiError] = useState<string | null>(null);
   const [drawer, setDrawer] = useState<{
     instance: ConnectorInstanceRow | null;
     kind: string;
@@ -266,6 +286,80 @@ export function ConnectorsTab({
     (item) =>
       category === "全部" || kindMeta(item.kind).category === category,
   );
+
+  function openOpenApiImport() {
+    setNotice(null);
+    setError(null);
+    setOpenApiError(null);
+    setOpenApiOpen(true);
+  }
+
+  async function submitOpenApiImport() {
+    setOpenApiError(null);
+    let parsedSpec: unknown = undefined;
+    if (openApiSpec.trim()) {
+      try {
+        parsedSpec = JSON.parse(openApiSpec);
+      } catch {
+        setOpenApiError("内联 OpenAPI 文档不是合法 JSON");
+        return;
+      }
+    }
+    if (!openApiUrl.trim() && parsedSpec === undefined) {
+      setOpenApiError("请填写 OpenAPI 文档 URL 或粘贴 JSON 文档");
+      return;
+    }
+    let auth: Record<string, unknown> = { type: "none" };
+    try {
+      if (openApiAuthType === "bearer") {
+        if (!openApiToken.trim()) throw new Error("请填写 Bearer Token");
+        auth = { type: "bearer", token: openApiToken.trim() };
+      } else if (openApiAuthType === "apiKey") {
+        if (!openApiToken.trim()) throw new Error("请填写 API Key");
+        auth = {
+          type: "apiKey",
+          apiKey: openApiToken.trim(),
+          in: openApiKeyLocation,
+          ...(openApiKeyLocation === "header"
+            ? { headerName: openApiKeyName.trim() || "X-API-Key" }
+            : { queryName: openApiKeyName.trim() || "api_key" }),
+        };
+      } else if (openApiAuthType === "basic") {
+        const [username, password = ""] = openApiToken.split(":", 2);
+        if (!username.trim()) throw new Error("请按 用户名:密码 填写 Basic 凭据");
+        auth = { type: "basic", username: username.trim(), password };
+      }
+    } catch (err) {
+      setOpenApiError(messageOf(err));
+      return;
+    }
+    try {
+      const result = await importOpenApi.mutateAsync({
+        url: openApiUrl.trim() || undefined,
+        spec: parsedSpec,
+        name: openApiName.trim() || undefined,
+        baseUrl: openApiBaseUrl.trim() || undefined,
+        allowPrivateNetwork: openApiAllowPrivate,
+        auth,
+      });
+      setNotice(
+        `已导入 ${result.tools.length} 个 OpenAPI 工具${
+          result.warnings.length ? `（${result.warnings.length} 条提示）` : ""
+        }`,
+      );
+      setOpenApiOpen(false);
+      setOpenApiUrl("");
+      setOpenApiSpec("");
+      setOpenApiName("");
+      setOpenApiBaseUrl("");
+      setOpenApiAuthType("none");
+      setOpenApiToken("");
+      setOpenApiAllowPrivate(false);
+      setSubTab("enabled");
+    } catch (err) {
+      setOpenApiError(messageOf(err));
+    }
+  }
 
   function openCreate(kind: string, transport?: "http" | "stdio") {
     setNotice(null);
@@ -548,6 +642,13 @@ export function ConnectorsTab({
               disabled={!canWrite}
               onClick={() => openCreate("webhook")}
             />
+            <AddCard
+              title="导入 OpenAPI"
+              hint="从 URL 或 JSON 文档生成可调用工具。"
+              testId="openapi-new"
+              disabled={!canWrite}
+              onClick={openOpenApiImport}
+            />
           </div>
         )
       ) : null}
@@ -621,9 +722,15 @@ export function ConnectorsTab({
                         size="sm"
                         variant="outline"
                         disabled={!canWrite}
-                        onClick={() => openCreate(item.kind)}
+                        onClick={() => (
+                          item.kind === "openapi"
+                            ? openOpenApiImport()
+                            : openCreate(item.kind)
+                        )}
                       >
-                        {configured ? "添加实例" : "连接"}
+                        {item.kind === "openapi"
+                          ? "导入"
+                          : (configured ? "添加实例" : "连接")}
                       </Button>
                       <span className={styles.spacer} />
                       <span className={styles.hint}>
@@ -749,6 +856,149 @@ export function ConnectorsTab({
         onNotice={setNotice}
         onError={setError}
       />
+
+      <Dialog
+        open={openApiOpen}
+        onOpenChange={(open) => {
+          if (!open && !importOpenApi.isPending) setOpenApiOpen(false);
+        }}
+        title="导入 OpenAPI 工具"
+        description="支持 OpenAPI 3.x / Swagger 2.0；GET 工具只读，写方法默认高风险需审批。鉴权凭证只写入加密配置，不会回显。"
+        footer={
+          <>
+            <Button
+              variant="secondary"
+              disabled={importOpenApi.isPending}
+              onClick={() => setOpenApiOpen(false)}
+            >
+              取消
+            </Button>
+            <Button
+              data-testid="openapi-import-submit"
+              loading={importOpenApi.isPending}
+              onClick={() => void submitOpenApiImport()}
+            >
+              导入
+            </Button>
+          </>
+        }
+      >
+        <div style={{ display: "grid", gap: 10 }}>
+          <label>
+            OpenAPI 文档 URL（JSON / YAML）
+            <input
+              data-testid="openapi-import-url"
+              type="url"
+              value={openApiUrl}
+              placeholder="https://example.com/openapi.json"
+              onChange={(event) => setOpenApiUrl(event.target.value)}
+              style={{ width: "100%", marginTop: 4 }}
+            />
+          </label>
+          <label>
+            或粘贴内联文档（JSON）
+            <textarea
+              data-testid="openapi-import-spec"
+              value={openApiSpec}
+              spellCheck={false}
+              placeholder='{"openapi":"3.0.3","info":...,"paths":...}'
+              onChange={(event) => setOpenApiSpec(event.target.value)}
+              style={{ width: "100%", minHeight: 110, marginTop: 4 }}
+            />
+          </label>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+            <label>
+              显示名称（可选）
+              <input
+                data-testid="openapi-import-name"
+                value={openApiName}
+                onChange={(event) => setOpenApiName(event.target.value)}
+                style={{ width: "100%", marginTop: 4 }}
+              />
+            </label>
+            <label>
+              Base URL 覆盖（可选）
+              <input
+                data-testid="openapi-import-base-url"
+                value={openApiBaseUrl}
+                placeholder="https://api.example.com"
+                onChange={(event) => setOpenApiBaseUrl(event.target.value)}
+                style={{ width: "100%", marginTop: 4 }}
+              />
+            </label>
+          </div>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+            <label>
+              鉴权方式
+              <select
+                data-testid="openapi-import-auth-type"
+                value={openApiAuthType}
+                onChange={(event) => setOpenApiAuthType(event.target.value)}
+                style={{ width: "100%", marginTop: 4 }}
+              >
+                <option value="none">无鉴权</option>
+                <option value="bearer">Bearer Token</option>
+                <option value="apiKey">API Key</option>
+                <option value="basic">Basic（用户名:密码）</option>
+              </select>
+            </label>
+            {openApiAuthType !== "none" ? (
+              <label>
+                {openApiAuthType === "basic"
+                  ? "用户名:密码"
+                  : openApiAuthType === "apiKey" ? "API Key" : "Token"}
+                <input
+                  data-testid="openapi-import-token"
+                  type="password"
+                  value={openApiToken}
+                  onChange={(event) => setOpenApiToken(event.target.value)}
+                  style={{ width: "100%", marginTop: 4 }}
+                />
+              </label>
+            ) : null}
+          </div>
+          {openApiAuthType === "apiKey" ? (
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+              <label>
+                参数位置
+                <select
+                  value={openApiKeyLocation}
+                  onChange={(event) => setOpenApiKeyLocation(
+                    event.target.value === "query" ? "query" : "header",
+                  )}
+                  style={{ width: "100%", marginTop: 4 }}
+                >
+                  <option value="header">Header</option>
+                  <option value="query">Query</option>
+                </select>
+              </label>
+              <label>
+                参数名
+                <input
+                  value={openApiKeyName}
+                  onChange={(event) => setOpenApiKeyName(event.target.value)}
+                  style={{ width: "100%", marginTop: 4 }}
+                />
+              </label>
+            </div>
+          ) : null}
+          {canWrite && canAdmin ? (
+            <label style={{ display: "flex", gap: 8, alignItems: "center" }}>
+              <input
+                type="checkbox"
+                checked={openApiAllowPrivate}
+                onChange={(event) => setOpenApiAllowPrivate(event.target.checked)}
+              />
+              允许私网 / 回环目标（仅管理员，慎用）
+            </label>
+          ) : null}
+          {openApiError ? (
+            <p role="alert" style={{ color: "var(--color-danger, #b42318)" }}>
+              {openApiError}
+            </p>
+          ) : null}
+        </div>
+      </Dialog>
 
       <Dialog
         open={pendingDelete !== null}

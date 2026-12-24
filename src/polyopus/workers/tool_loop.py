@@ -304,7 +304,7 @@ def prepare_call(
     connector = runtime_tool.connector if runtime_tool is not None else None
     plugin = runtime_tool.plugin if runtime_tool is not None else None
     source = "plugin" if plugin is not None else (
-        "mcp" if connector is not None else "builtin"
+        connector.source if connector is not None else "builtin"
     )
     if display_name is None:
         if plugin is not None:

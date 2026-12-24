@@ -117,7 +117,8 @@ def _runtime_tools(
             cost_micros=binding.cost_micros,
         )
         policy = ToolPolicySpec(
-            binding.tool_key, "high", True, source="mcp",
+            binding.tool_key, binding.risk, binding.side_effects,
+            source=binding.source,
         )
         out[binding.tool_key] = _RuntimeTool(
             binding.tool_key, spec, policy, binding,

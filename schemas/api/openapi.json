@@ -27405,6 +27405,21 @@
           "auth": {
             "type": "object",
             "additionalProperties": true
+          },
+          "name": {
+            "type": "string"
+          },
+          "baseUrl": {
+            "type": "string"
+          },
+          "allowPrivateNetwork": {
+            "type": "boolean"
+          },
+          "shared": {
+            "type": "boolean"
+          },
+          "defaultOpen": {
+            "type": "boolean"
           }
         }
       },
@@ -27423,6 +27438,9 @@
             "items": {
               "type": "string"
             }
+          },
+          "instanceId": {
+            "type": "string"
           }
         },
         "required": [

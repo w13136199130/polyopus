@@ -20,6 +20,9 @@
   "T-CAP-06": [
     "tests/integration/test_tool_governance_gcap02.py"
   ],
+  "T-CAP-07": [
+    "tests/integration/test_openapi_import_gcap03.py"
+  ],
   "T-CHAT-02": [
     "tests/api/test_api.py"
   ],

@@ -220,6 +220,8 @@
 | `CONNECTOR_NETWORK_BLOCKED` | 400 | Webhook/连接器目标为回环/私网/保留地址且未显式允许 |
 | `CONNECTOR_EXECUTION_FAILED` | 502 | Webhook/连接器远端执行失败或超时；探测失败不能启用时 details.reason=probe_failed |
 | `CONNECTOR_REFERENCED` | 409 | 被专家引用，不能删 |
+| `OPENAPI_SPEC_INVALID` | 400 | OpenAPI/Swagger 文档无法解析、版本不支持、缺少 paths/baseUrl 或无可用操作 |
+| `OPENAPI_IMPORT_FAILED` | 502 | 拉取 OpenAPI 文档失败、超限或远端返回错误 |
 | `PLUGIN_INVALID_ARCHIVE` | 400 | 插件包/manifest 损坏或缺少 runtime |
 | `PLUGIN_ALREADY_EXISTS` | 409 | 已安装 |
 | `PLUGIN_INSTALL_FAILED` | 500 | 安装失败 |

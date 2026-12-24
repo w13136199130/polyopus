@@ -11,9 +11,10 @@ import time
 from typing import Any, cast
 
 from polyopus.domains.audit import service as audit
-from polyopus.domains.connectors import adapters, tokens, webhook
+from polyopus.domains.connectors import adapters, openapi, tokens, webhook
+from polyopus.platform.db.tx import transaction
 from polyopus.platform.errors import AppError
-from polyopus.platform.security import secretbox
+from polyopus.platform.security import egress, secretbox
 
 from .catalog import (
     _BY_KIND,
@@ -226,6 +227,311 @@ def create_instance(
     return _view(_instance(conn, tenant_id, instance_id))
 
 
+def import_openapi(
+    conn: sqlite3.Connection,
+    *,
+    tenant_id: str,
+    owner_id: str,
+    url: str | None = None,
+    spec: dict[str, Any] | None = None,
+    auth: dict[str, Any] | None = None,
+    name: str | None = None,
+    base_url: str | None = None,
+    allow_private_network: bool = False,
+    shared: bool | None = None,
+    default_open: bool | None = None,
+    secret_key: str,
+    actor_id: str | None = None,
+) -> dict[str, Any]:
+    """G-CAP-03: import an OpenAPI/Swagger document as callable tools.
+
+    Creates (or refreshes by display name) one ``openapi`` connector instance,
+    stores each operation in ``connector_tools`` and registers a global
+    ``tools`` row with ``source='openapi'`` so experts can opt into it.
+    Secrets live only inside the connector's encrypted config.
+    """
+    from polyopus.domains.connectors import tool_catalog
+    from polyopus.domains.tools import service as tools_service
+
+    warnings: list[str] = []
+    auth_raw = auth if isinstance(auth, dict) else {}
+    if auth is not None and not isinstance(auth, dict):
+        raise AppError(
+            "VALIDATION_FAILED",
+            details={"field": "auth", "reason": "object_required"},
+        )
+    normalized_auth = openapi.normalize_auth(auth or {})
+    allow_private = bool(
+        allow_private_network
+        or normalized_auth.get("allowPrivateNetwork")
+        or auth_raw.get("allowPrivateNetwork")
+        or auth_raw.get("allow_private_network")
+    )
+    url_text = str(url or "").strip()
+    spec_url = url_text or None
+    override_base = str(
+        base_url or auth_raw.get("baseUrl") or auth_raw.get("base_url") or ""
+    ).strip()
+    if spec is not None and spec_url:
+        warnings.append("同时提供 url 与 spec，已使用内联 spec")
+    if spec is None:
+        if not spec_url:
+            raise AppError(
+                "VALIDATION_FAILED",
+                details={
+                    "field": "url", "reason": "url_or_spec_required",
+                },
+            )
+        spec_doc = openapi.fetch_spec(
+            spec_url, auth=normalized_auth, allow_private=allow_private,
+        )
+    else:
+        if not isinstance(spec, dict):
+            raise AppError(
+                "VALIDATION_FAILED",
+                details={"field": "spec", "reason": "object_required"},
+            )
+        try:
+            inline_size = len(json.dumps(
+                spec, ensure_ascii=False, default=str,
+            ).encode("utf-8"))
+        except (TypeError, ValueError):
+            inline_size = 0
+        if inline_size > openapi.MAX_SPEC_BYTES:
+            raise AppError(
+                "OPENAPI_IMPORT_FAILED",
+                message=f"OpenAPI 文档超过 {openapi.MAX_SPEC_BYTES} 字节上限",
+                details={"reason": "spec_too_large"},
+            )
+        spec_doc = spec
+    plan = openapi.import_plan(
+        spec_doc,
+        spec_url=spec_url,
+        base_url=override_base or None,
+        warnings=warnings,
+    )
+    resolved_base = str(plan["baseUrl"] or "").strip().rstrip("/")
+    if not resolved_base:
+        raise AppError(
+            "OPENAPI_SPEC_INVALID",
+            message="OpenAPI 文档缺少 servers/baseUrl，且请求未提供 baseUrl",
+            details={"reason": "base_url_required"},
+        )
+    try:
+        egress.validate_url(
+            resolved_base,
+            field="baseUrl",
+            resolve=False,
+            require_https=None,
+            allow_private=allow_private,
+        )
+    except AppError as exc:
+        details = dict(exc.details)
+        details.setdefault("field", "baseUrl")
+        if override_base:
+            raise AppError(
+                "VALIDATION_FAILED", message=exc.message, details=details,
+            ) from exc
+        raise AppError(
+            "OPENAPI_SPEC_INVALID",
+            message="OpenAPI servers URL 无效",
+            details={**details, "reason": details.get("reason") or "base_url_invalid"},
+        ) from exc
+    timeout_seconds = openapi.timeout_of({"auth": normalized_auth})
+    spec_hash = openapi.spec_digest(spec_doc)
+    operations_meta: dict[str, dict[str, Any]] = {}
+    for item in plan["operations"]:
+        operations_meta[item["tool_name"]] = {
+            **item["operation"],
+            "risk": item["risk"],
+            "sideEffects": item["side_effects"],
+            "description": item["description"],
+        }
+    config = {
+        "baseUrl": resolved_base,
+        "auth": normalized_auth,
+        "allowPrivateNetwork": allow_private,
+        "timeoutSeconds": timeout_seconds,
+        "title": plan["title"],
+        "specVersion": plan["version"],
+        "specHash": spec_hash,
+        "operations": operations_meta,
+    }
+    problems = openapi.validate_config(config)
+    if problems:
+        raise AppError(
+            "VALIDATION_FAILED",
+            details={"field": "config", "errors": problems},
+        )
+    display_name = str(name or plan["title"] or "OpenAPI").strip()[:120]
+    if not display_name:
+        display_name = "OpenAPI"
+    auth_kind = (
+        "token"
+        if normalized_auth.get("type") not in (None, "none")
+        or normalized_auth.get("headers")
+        else "none"
+    )
+    now = _now()
+    encrypted = tokens.encrypt_config(config, secret_key)
+    existing = conn.execute(
+        "SELECT * FROM connector_instances WHERE tenant_id = ?"
+        " AND owner_id = ? AND display_name = ?",
+        (tenant_id, owner_id, display_name),
+    ).fetchone()
+    old_keys: list[str] = []
+    if existing is not None:
+        if str(existing["kind"]) != "openapi":
+            raise AppError(
+                "CONFLICT", details={"reason": "connector_name_taken"},
+            )
+        instance_id = str(existing["instance_id"])
+        old_keys = [
+            str(row["tool_key"]) for row in conn.execute(
+                "SELECT tool_key FROM connector_tools"
+                " WHERE tenant_id = ? AND instance_id = ?",
+                (tenant_id, instance_id),
+            ).fetchall()
+        ]
+    else:
+        instance_id = openapi.new_instance_id()
+    new_keys = [
+        tool_catalog._tool_key(
+            instance_id, "openapi", item["tool_name"], kind="openapi",
+        )
+        for item in plan["operations"]
+    ]
+    version = f"openapi-{plan['version']}"
+    try:
+        with transaction(conn):
+            if existing is None:
+                conn.execute(
+                    "INSERT INTO connector_instances (tenant_id, instance_id,"
+                    " kind, display_name, config_enc, auth_kind, status,"
+                    " owner_id, shared, default_open, tools_count, created_at,"
+                    " updated_at) VALUES (?, ?, 'openapi', ?, ?, ?, 'active',"
+                    " ?, ?, ?, ?, ?, ?)",
+                    (
+                        tenant_id, instance_id, display_name, encrypted,
+                        auth_kind, owner_id, int(bool(shared)),
+                        int(bool(default_open)), len(new_keys), now, now,
+                    ),
+                )
+            else:
+                updates = [
+                    "config_enc = ?", "auth_kind = ?", "status = 'active'",
+                    "tools_count = ?", "last_error = ''",
+                    "last_discover_at = ?", "updated_at = ?",
+                    "version = version + 1",
+                ]
+                params: list[object] = [
+                    encrypted, auth_kind, len(new_keys), now, now,
+                ]
+                if shared is not None:
+                    updates.append("shared = ?")
+                    params.append(int(bool(shared)))
+                if default_open is not None:
+                    updates.append("default_open = ?")
+                    params.append(int(bool(default_open)))
+                params.extend([tenant_id, instance_id])
+                conn.execute(
+                    f"UPDATE connector_instances SET {', '.join(updates)}"
+                    " WHERE tenant_id = ? AND instance_id = ?",
+                    params,
+                )
+                conn.execute(
+                    "DELETE FROM connector_tools WHERE tenant_id = ?"
+                    " AND instance_id = ?", (tenant_id, instance_id),
+                )
+                stale = sorted(set(old_keys) - set(new_keys))
+                for key in stale:
+                    conn.execute(
+                        "DELETE FROM tools WHERE tool_key = ? AND source = 'openapi'",
+                        (key,),
+                    )
+                    conn.execute(
+                        "DELETE FROM tool_settings WHERE tool_key = ?", (key,),
+                    )
+            for item, key in zip(plan["operations"], new_keys, strict=True):
+                wire = tool_catalog._wire_name(
+                    key, "openapi", item["tool_name"], kind="openapi",
+                )
+                conn.execute(
+                    "INSERT INTO connector_tools (tenant_id, instance_id,"
+                    " server, tool_name, wire_name, tool_key, description,"
+                    " input_schema_json, enabled, discovered_at, updated_at)"
+                    " VALUES (?, ?, 'openapi', ?, ?, ?, ?, ?, 1, ?, ?)",
+                    (
+                        tenant_id, instance_id, item["tool_name"], wire, key,
+                        item["description"],
+                        json.dumps(item["input_schema"], ensure_ascii=False),
+                        now, now,
+                    ),
+                )
+                spec_json = {
+                    "name": item["tool_name"],
+                    "description": item["description"],
+                    "inputSchema": item["input_schema"],
+                    "outputSchema": None,
+                    "renderer": "default",
+                    "risk": item["risk"],
+                    "sideEffects": item["side_effects"],
+                    "idempotent": item["idempotent"],
+                    "scopes": [],
+                    "cacheTtlSeconds": item["cache_ttl_seconds"],
+                    "rateLimitPerMinute": item["rate_limit_per_minute"],
+                    "costMicros": item["cost_micros"],
+                    "connectorInstanceId": instance_id,
+                    "openapi": {
+                        "method": item["operation"]["method"],
+                        "path": item["operation"]["path"],
+                        "operationId": item["operation"]["operationId"],
+                    },
+                }
+                conn.execute(
+                    "INSERT INTO tools (tool_key, source, version, spec_json,"
+                    " enabled_global, created_at, updated_at)"
+                    " VALUES (?, 'openapi', ?, ?, 1, ?, ?)"
+                    " ON CONFLICT(tool_key) DO UPDATE SET"
+                    " source = 'openapi', version = excluded.version,"
+                    " spec_json = excluded.spec_json,"
+                    " updated_at = excluded.updated_at",
+                    (
+                        key, version,
+                        json.dumps(spec_json, ensure_ascii=False), now, now,
+                    ),
+                )
+            _audit(
+                conn, action="connector.openapi_import", result="ok",
+                tenant_id=tenant_id, instance_id=instance_id,
+                actor_id=actor_id or owner_id,
+                detail={
+                    "kind": "openapi",
+                    "displayName": display_name,
+                    "tools": len(new_keys),
+                    "warnings": len(warnings),
+                    "specVersion": plan["version"],
+                    "authType": normalized_auth.get("type", "none"),
+                },
+            )
+    except sqlite3.IntegrityError as exc:
+        raise AppError(
+            "CONFLICT", details={"reason": "connector_name_taken"},
+        ) from exc
+    tool_views: list[dict[str, Any]] = []
+    for key in new_keys:
+        row = conn.execute(
+            "SELECT * FROM tools WHERE tool_key = ?", (key,),
+        ).fetchone()
+        if row is not None:
+            tool_views.append(tools_service._view(row))
+    return {
+        "instanceId": instance_id,
+        "tools": tool_views,
+        "warnings": warnings,
+    }
+
+
 def update_instance(
     conn: sqlite3.Connection, *,
     tenant_id: str,
@@ -254,17 +560,23 @@ def update_instance(
         merged = tokens.merge_config(kind, existing, config)
         updates.append("config_enc = ?")
         params.append(tokens.encrypt_config(merged, secret_key))
-        conn.execute(
-            "DELETE FROM connector_tools WHERE tenant_id = ? AND instance_id = ?",
-            (tenant_id, instance_id),
-        )
-        updates.extend([
-            "tools_count = 0", "last_probe_at = NULL",
-            "last_discover_at = NULL", "last_error = ''",
-        ])
-        if status is None:
-            updates.append("status = ?")
-            params.append("pending" if adapter is not None else "active")
+        if kind == "openapi":
+            updates.extend(["last_error = ''"])
+            if status is None:
+                updates.append("status = ?")
+                params.append("active")
+        else:
+            conn.execute(
+                "DELETE FROM connector_tools WHERE tenant_id = ? AND instance_id = ?",
+                (tenant_id, instance_id),
+            )
+            updates.extend([
+                "tools_count = 0", "last_probe_at = NULL",
+                "last_discover_at = NULL", "last_error = ''",
+            ])
+            if status is None:
+                updates.append("status = ?")
+                params.append("pending" if adapter is not None else "active")
     if shared is not None:
         updates.append("shared = ?")
         params.append(int(shared))
@@ -338,20 +650,36 @@ def update_instance(
 def delete_instance(
     conn: sqlite3.Connection, *, tenant_id: str, instance_id: str,
 ) -> None:
-    _instance(conn, tenant_id, instance_id)
-    conn.execute(
-        "DELETE FROM connector_bindings WHERE tenant_id = ?"
-        " AND connector_instance_id = ?", (tenant_id, instance_id),
-    )
-    conn.execute(
-        "DELETE FROM connector_tools WHERE tenant_id = ? AND instance_id = ?",
-        (tenant_id, instance_id),
-    )
-    conn.execute(
-        "DELETE FROM connector_instances WHERE tenant_id = ? AND instance_id = ?",
-        (tenant_id, instance_id),
-    )
-    conn.commit()
+    row = _instance(conn, tenant_id, instance_id)
+    keys = [
+        str(item[0]) for item in conn.execute(
+            "SELECT tool_key FROM connector_tools"
+            " WHERE tenant_id = ? AND instance_id = ?",
+            (tenant_id, instance_id),
+        ).fetchall()
+    ]
+    with transaction(conn):
+        conn.execute(
+            "DELETE FROM connector_bindings WHERE tenant_id = ?"
+            " AND connector_instance_id = ?", (tenant_id, instance_id),
+        )
+        conn.execute(
+            "DELETE FROM connector_tools WHERE tenant_id = ? AND instance_id = ?",
+            (tenant_id, instance_id),
+        )
+        if str(row["kind"]) == "openapi":
+            for key in keys:
+                conn.execute(
+                    "DELETE FROM tools WHERE tool_key = ? AND source = 'openapi'",
+                    (key,),
+                )
+                conn.execute(
+                    "DELETE FROM tool_settings WHERE tool_key = ?", (key,),
+                )
+        conn.execute(
+            "DELETE FROM connector_instances WHERE tenant_id = ? AND instance_id = ?",
+            (tenant_id, instance_id),
+        )
 
 
 def _required_fields(kind: str) -> tuple[str, ...]:
@@ -468,6 +796,8 @@ def probe(
         missing = _mcp_errors(config)
     elif kind == "webhook":
         missing = webhook.validate_config(config)
+    elif kind == "openapi":
+        missing = openapi.validate_config(config)
     else:
         missing = [key for key in _required_fields(kind)
                    if not config.get(key)]

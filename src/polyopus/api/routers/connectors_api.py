@@ -52,6 +52,28 @@ class ToolToggleBody(BaseModel):
     enabled: bool
 
 
+class OpenApiImportBody(BaseModel):
+    url: str | None = None
+    spec: Any = None
+    auth: Any = None
+    name: str | None = Field(default=None, max_length=120)
+    base_url: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("baseUrl", "base_url"),
+    )
+    allow_private_network: bool = Field(
+        default=False,
+        validation_alias=AliasChoices(
+            "allowPrivateNetwork", "allow_private_network",
+        ),
+    )
+    shared: bool | None = None
+    default_open: bool | None = Field(
+        default=None,
+        validation_alias=AliasChoices("defaultOpen", "default_open"),
+    )
+
+
 class OAuthStartBody(BaseModel):
     kind: str = Field(min_length=1)
     instance_id: str | None = Field(
@@ -102,6 +124,41 @@ def list_catalog(
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     return {"items": service.list_catalog(conn, q=q, category=category)}
+
+
+@router.post("/openapi/import")
+def import_openapi_tools(
+    body: OpenApiImportBody,
+    request: Request,
+    user: User = Depends(require_permission("connector:write")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    auth = body.auth if isinstance(body.auth, dict) else {}
+    allow_private = bool(
+        body.allow_private_network
+        or auth.get("allowPrivateNetwork")
+        or auth.get("allow_private_network")
+    )
+    if allow_private and not _is_admin(user):
+        raise AppError(
+            "FORBIDDEN",
+            details={"reason": "openapi_private_network_requires_admin"},
+        )
+    return service.import_openapi(
+        conn,
+        tenant_id=user.tenant_id,
+        owner_id=user.user_id,
+        url=body.url,
+        spec=body.spec,
+        auth=body.auth,
+        name=body.name,
+        base_url=body.base_url,
+        allow_private_network=allow_private,
+        shared=body.shared,
+        default_open=body.default_open,
+        secret_key=_secret(request),
+        actor_id=user.user_id,
+    )
 
 
 @router.get("/instances")

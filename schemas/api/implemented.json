@@ -1,5 +1,5 @@
 {
-  "count": 358,
+  "count": 359,
   "ops": [
     {
       "method": "DELETE",
@@ -1024,6 +1024,10 @@
     {
       "method": "POST",
       "path": "/api/v1/connectors/oauth/start"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/connectors/openapi/import"
     },
     {
       "method": "POST",

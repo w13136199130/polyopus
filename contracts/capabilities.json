@@ -433,10 +433,9 @@
       "id": "api-connector-openapi-import",
       "title": "OpenAPI 导入连接器",
       "kind": "api",
-      "status": "planned",
+      "status": "implemented",
       "milestone": "v1.1",
       "owner": "be",
-      "reason": "OpenAPI-to-tool importer not implemented",
       "api": [
         {
           "method": "POST",

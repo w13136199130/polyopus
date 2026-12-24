@@ -789,7 +789,7 @@ async def _run_turn(
                 f"{connector.tool_name} · {connector.instance_name}"
                 if connector is not None else internal
             )
-            tool_source = "mcp" if connector is not None else "builtin"
+            tool_source = connector.source if connector is not None else "builtin"
             duplicate_blocked = False
             if internal not in _DUPLICATE_EXEMPT_TOOLS:
                 signature = (

@@ -148,6 +148,7 @@ import type {
   KbPatchBody,
   LoginBody,
   OAuthStartBody,
+  OpenApiImportBody,
   PatchThreadBody,
   PostTurnBody,
   SearchBody,
@@ -987,6 +988,11 @@ export const channels = {
 export const connectors = {
   catalog: opRoute("GET /api/v1/connectors/catalog", () =>
     callOpenApi("GET /api/v1/connectors/catalog")),
+  importOpenApi: opRoute(
+    "POST /api/v1/connectors/openapi/import",
+    (body: OpenApiImportBody) =>
+      callOpenApi("POST /api/v1/connectors/openapi/import", { body }),
+  ),
   instances: opRoute("GET /api/v1/connectors/instances", () =>
     callOpenApi("GET /api/v1/connectors/instances")),
   create: opRoute(

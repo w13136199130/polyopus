@@ -1455,11 +1455,17 @@ class OpenApiImportRequest(BaseModel):
     url: str | None = None
     spec: dict[str, Any] | None = None
     auth: dict[str, Any] | None = None
+    name: str | None = None
+    baseUrl: str | None = None
+    allowPrivateNetwork: bool | None = None
+    shared: bool | None = None
+    defaultOpen: bool | None = None
 
 class OpenApiImportResult(BaseModel):
     model_config = ConfigDict(extra="forbid")
     tools: list[Tool]
     warnings: list[str]
+    instanceId: str | None = None
 
 class Team(BaseModel):
     model_config = ConfigDict(extra="forbid")

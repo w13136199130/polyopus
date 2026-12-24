@@ -92,6 +92,18 @@ export function useDeleteConnector() {
   return useMutation({ mutationFn: connectors.remove, onSuccess: invalidate });
 }
 
+export function useImportOpenApi() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: connectors.importOpenApi,
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: connectorKeys.instances });
+      void client.invalidateQueries({ queryKey: connectorKeys.catalog });
+      void client.invalidateQueries({ queryKey: ["tools"] });
+    },
+  });
+}
+
 export function useStartOAuth() {
   return useMutation({ mutationFn: connectors.oauthStart });
 }
