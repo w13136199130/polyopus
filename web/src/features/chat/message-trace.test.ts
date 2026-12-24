@@ -27,6 +27,38 @@ describe("message-trace", () => {
     expect(turn.files).toEqual([]);
   });
 
+  it("extracts a validated FE-2 tool UI descriptor", () => {
+    const trace = summarizeTrace([
+      event(1, "tool.started", {
+        tool_call_id: "tc_ui", name: "weather", args_preview: '{"city":"北京"}',
+      }),
+      event(2, "tool.completed", {
+        tool_call_id: "tc_ui",
+        output: {
+          text: "22°C",
+          ui: { api_version: 1, renderer: "weather.card", props: { temp: 22 } },
+        },
+      }),
+    ]);
+    const step = traceFor(trace, "tu_1").steps[0];
+    expect(step.ui).toEqual({
+      apiVersion: 1, renderer: "weather.card", props: { temp: 22 },
+    });
+  });
+
+  it("ignores invalid tool UI descriptors", () => {
+    const trace = summarizeTrace([
+      event(1, "tool.started", {
+        tool_call_id: "tc_bad_ui", name: "weather", args_preview: "{}",
+      }),
+      event(2, "tool.completed", {
+        tool_call_id: "tc_bad_ui",
+        output: { ui: { api_version: 9, renderer: "weather.card", props: {} } },
+      }),
+    ]);
+    expect(traceFor(trace, "tu_1").steps[0].ui).toBeUndefined();
+  });
+
   it("turns fs.write into a file change card", () => {
     const trace = summarizeTrace([
       event(1, "tool.started", {

@@ -482,6 +482,9 @@ def _record_success(
         raise ToolError(
             "SENSITIVE_BLOCKED", "工具输出包含疑似 API Key，已阻断",
         )
+    from polyopus.domains.tools import ui as tool_ui
+
+    output = tool_ui.apply_ui_contract(output)
     output_json = json.dumps(output, ensure_ascii=False)
     from polyopus.domains.security import ai_guard
 

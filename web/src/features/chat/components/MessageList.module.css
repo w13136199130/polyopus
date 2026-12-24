@@ -313,6 +313,14 @@
   font-size: 10px;
   color: var(--text-4);
 }
+.toolRenderer {
+  padding: 10px 11px;
+  border-top: 1px solid var(--line);
+  background: var(--surface-2);
+  font-size: 12px;
+  color: var(--text-2);
+}
+
 .toolBody {
   margin: 0;
   padding: 8px 11px;

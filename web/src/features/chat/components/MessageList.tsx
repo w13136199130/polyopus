@@ -14,6 +14,7 @@ import icons, { type IconName } from "@/layouts/icons";
 import { formatAnswers, parseAskContent, type AskQuestion } from "../ask-format";
 import { followUpPrompts } from "./nextPrompts";
 import { skillUsageReasonLabel } from "@/features/skills/display";
+import { ToolResultRenderer } from "@/features/tools/ToolResultRenderer";
 import styles from "./MessageList.module.css";
 
 interface Props {
@@ -345,12 +346,28 @@ function ToolCard({ trace }: { trace: TurnTrace }) {
                       {child.status === "failed" ? "失败" : child.status === "running" ? "运行中" : "完成"}
                     </span>
                   </summary>
-                  <pre className={styles.toolBody}>{child.output || "（无输出）"}</pre>
+                  <ToolResultRenderer
+                    spec={child.ui}
+                    callId={child.id}
+                    toolName={child.name}
+                    className={styles.toolRenderer}
+                    fallback={
+                      <pre className={styles.toolBody}>{child.output || "（无输出）"}</pre>
+                    }
+                  />
                 </details>
               ))}
             </div>
           ) : null}
-          <pre className={styles.toolBody}>{step.output || "（无输出）"}</pre>
+          <ToolResultRenderer
+            spec={step.ui}
+            callId={step.id}
+            toolName={step.name}
+            className={styles.toolRenderer}
+            fallback={
+              <pre className={styles.toolBody}>{step.output || "（无输出）"}</pre>
+            }
+          />
         </details>
       ))}
     </div>

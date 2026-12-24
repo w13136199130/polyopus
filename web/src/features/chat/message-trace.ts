@@ -4,6 +4,7 @@
 
 import type { TraceEvent } from "@/lib/api/wire";
 import { TOOL_LABELS, TOOL_LABELS_EN } from "@/features/tools/meta";
+import { parseToolUi, type ToolUiSpec } from "@/features/tools/renderer";
 
 export interface SubagentMeta {
   name: string;
@@ -20,6 +21,8 @@ export interface ToolStep {
   status: "running" | "ok" | "failed";
   durationMs?: number;
   output?: string;
+  /** FE-2 custom renderer descriptor (validated host contract). */
+  ui?: ToolUiSpec;
   /** Child tool calls made by a delegated subagent. */
   children?: ToolStep[];
   /** v1.1 delegation metadata from subagent.* events. */
@@ -465,6 +468,9 @@ export function summarizeTrace(
       step.output = event.type === "tool.completed"
         ? formatOutput(step.name, payload.output)
         : formatToolError(payload.message ?? payload.code ?? "工具执行失败");
+      if (event.type === "tool.completed") {
+        step.ui = parseToolUi(payload.output) ?? undefined;
+      }
       const seconds = event.ts - entry.startedAt;
       if (seconds > 0) step.durationMs = seconds * 1000;
 
