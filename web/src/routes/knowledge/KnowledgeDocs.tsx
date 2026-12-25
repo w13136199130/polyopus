@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Button, Empty, ErrorState, FilterBar, Loading, ViewToggle } from "@/components/ui";
 import type { KnowledgeDocRow } from "@/lib/api/wire";
+import { knowledgeText, useKnowledgeT } from "@/lib/knowledgeI18n";
 import { DocViews, type DocView } from "./DocViews";
 import styles from "./KnowledgePage.module.css";
 
@@ -39,9 +40,10 @@ export function KnowledgeDocs(props: KnowledgeDocsProps) {
     onUploadFiles, onUploadText, onPreview, onReindex, onDelete,
     onBatchReindex, onBatchDelete, onClearSelection,
   } = props;
+  const ct = useKnowledgeT();
   const [dragOver, setDragOver] = useState(false);
   const [filename, setFilename] = useState("notes.md");
-  const [content, setContent] = useState("# 标题\n## 小节\n内容。\n");
+  const [content, setContent] = useState(() => knowledgeText("# 标题\n## 小节\n内容。\n"));
 
   async function submitPaste(event: React.FormEvent) {
     event.preventDefault();
@@ -62,7 +64,7 @@ export function KnowledgeDocs(props: KnowledgeDocsProps) {
     >
       {pasteOpen ? (
         <form className={styles.paste} onSubmit={(event) => void submitPaste(event)}>
-          <label>文件名
+          <label>{ct("文件名")}
             <input
               data-testid="doc-filename"
               required
@@ -79,7 +81,7 @@ export function KnowledgeDocs(props: KnowledgeDocsProps) {
             />
           </label>
           <Button type="submit" size="sm" data-testid="doc-upload" disabled={!canWrite || uploading} loading={uploading}>
-            上传文档
+            {ct("上传文档")}
           </Button>
         </form>
       ) : null}
@@ -90,8 +92,8 @@ export function KnowledgeDocs(props: KnowledgeDocsProps) {
             <input
               className={styles.search}
               data-testid="doc-search"
-              placeholder="搜索文件名…"
-              aria-label="搜索文档"
+              placeholder={ct("搜索文件名…")}
+              aria-label={ct("搜索文档")}
               value={docSearch}
               onChange={(event) => onDocSearch(event.target.value)}
             />
@@ -99,37 +101,37 @@ export function KnowledgeDocs(props: KnowledgeDocsProps) {
           </>
         }
       >
-        <span className={styles.dragHint}>拖拽 Markdown / PDF / DOCX 到面板即可上传</span>
+        <span className={styles.dragHint}>{ct("拖拽 Markdown / PDF / DOCX 到面板即可上传")}</span>
       </FilterBar>
 
       {selected.size > 0 ? (
         <div className={styles.batchBar}>
-          已选 {selected.size} 项
+          {ct("已选 {n} 项", { n: selected.size })}
           <Button size="sm" variant="secondary" data-testid="doc-batch-reindex"
             disabled={!canWrite} onClick={onBatchReindex}>
-            批量重建
+            {ct("批量重建")}
           </Button>
           <Button size="sm" variant="danger" data-testid="doc-batch-delete"
             disabled={!canWrite} onClick={onBatchDelete}>
-            批量删除
+            {ct("批量删除")}
           </Button>
           <Button size="sm" variant="ghost" onClick={onClearSelection}>
-            取消选择
+            {ct("取消选择")}
           </Button>
         </div>
       ) : null}
 
-      {loading ? <Loading label="载入文档…" /> : error ? (
-        <ErrorState message="文档加载失败" onRetry={onRetry} />
+      {loading ? <Loading label={ct("载入文档…")} /> : error ? (
+        <ErrorState message={ct("文档加载失败")} onRetry={onRetry} />
       ) : docs.length === 0 ? (
         <Empty
-          title={docSearch ? "没有匹配的文档" : "暂无文档"}
+          title={docSearch ? ct("没有匹配的文档") : ct("暂无文档")}
           hint={docSearch
-            ? "换个关键词，或清除搜索查看全部。"
-            : "上传 Markdown、PDF 或 DOCX 文件开始。"}
+            ? ct("换个关键词，或清除搜索查看全部。")
+            : ct("上传 Markdown、PDF 或 DOCX 文件开始。")}
           action={docSearch
-            ? { label: "清除搜索", onClick: () => onDocSearch("") }
-            : canWrite ? { label: "新建文件", onClick: onTogglePaste } : undefined}
+            ? { label: ct("清除搜索"), onClick: () => onDocSearch("") }
+            : canWrite ? { label: ct("新建文件"), onClick: onTogglePaste } : undefined}
         />
       ) : (
         <DocViews

@@ -132,6 +132,21 @@ test("experts page body renders English copy", async ({ page }) => {
   await expect(page.getByTestId("agents-filter")).toContainText("All");
 });
 
+test("knowledge page body renders English copy", async ({ page }) => {
+  await login(page);
+  await page.goto("/knowledge");
+  await switchToEnglish(page);
+  await expect(page.getByRole("heading", { name: "Knowledge", level: 1 })).toBeVisible();
+  await expect(page.getByRole("complementary", { name: "Knowledge base list" })).toBeVisible();
+  await expect(page.getByTestId("kb-new")).toContainText("New knowledge base");
+  await expect(page.getByText("Select or create a knowledge base")).toBeVisible();
+  await page.getByTestId("kb-new").click();
+  await expect(page.getByTestId("kb-name")).toHaveAttribute(
+    "placeholder", "For example: Operations handbook",
+  );
+  await expect(page.getByTestId("kb-create")).toContainText("Create knowledge base");
+});
+
 test("account menu language toggle switches locale without reload", async ({ page }) => {
   await login(page);
   await expect(page.locator("html")).toHaveAttribute("lang", "zh-CN");

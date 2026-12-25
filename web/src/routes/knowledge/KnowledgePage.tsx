@@ -8,6 +8,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Button, Empty, Tabs, useToastFeedback } from "@/components/ui";
 import { PageShell } from "@/layouts/PageShell";
 import { useT } from "@/lib/i18n";
+import { knowledgeText, useKnowledgeT } from "@/lib/knowledgeI18n";
 import { useCan } from "@/lib/auth/permissions";
 import { useSession } from "@/lib/auth/session";
 import { knowledge } from "@/lib/api/endpoints";
@@ -48,7 +49,7 @@ function bytesToBase64(bytes: Uint8Array): string {
 }
 
 function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : "操作失败";
+  return error instanceof Error ? error.message : knowledgeText("操作失败");
 }
 
 function downloadJson(name: string, value: unknown) {
@@ -65,6 +66,7 @@ function downloadJson(name: string, value: unknown) {
 
 export function KnowledgePage() {
   const tr = useT();
+  const ct = useKnowledgeT();
   const canWrite = useCan("knowledge:write");
   const { user } = useSession();
   const userId = user?.userId ?? "";
@@ -137,7 +139,7 @@ export function KnowledgePage() {
     let done = 0;
     for (const file of Array.from(files)) {
       if (!SUPPORTED_EXT.test(file.name)) {
-        setError(`暂不支持 ${file.name}（仅 .md/.markdown/.txt/.pdf/.docx）`);
+        setError(ct("暂不支持 {name}（仅 .md/.markdown/.txt/.pdf/.docx）", { name: file.name }));
         continue;
       }
       try {
@@ -158,7 +160,7 @@ export function KnowledgePage() {
         setError(messageOf(err));
       }
     }
-    if (done) setNotice(`已上传 ${done} 个文档`);
+    if (done) setNotice(ct("已上传 {n} 个文档", { n: done }));
   }
 
   async function batchDelete() {
@@ -173,7 +175,7 @@ export function KnowledgePage() {
       }
     }
     setSelected(new Set());
-    if (done) setNotice(`已删除 ${done} 个文档`);
+    if (done) setNotice(ct("已删除 {n} 个文档", { n: done }));
   }
 
   async function batchReindex() {
@@ -188,7 +190,7 @@ export function KnowledgePage() {
       }
     }
     setSelected(new Set());
-    if (done) setNotice(`已重建 ${done} 个文档的索引`);
+    if (done) setNotice(ct("已重建 {n} 个文档的索引", { n: done }));
   }
 
   async function runSearch(event: React.FormEvent) {
@@ -229,7 +231,7 @@ export function KnowledgePage() {
       setActiveKb(null);
       setTab("docs");
       setSettingsOpen(false);
-      setNotice(`已删除 ${pendingKbDelete.name}`);
+      setNotice(ct("已删除 {name}", { name: pendingKbDelete.name }));
     } catch (err) {
       setError(messageOf(err));
     } finally {
@@ -286,12 +288,12 @@ export function KnowledgePage() {
               />
 
               <Tabs
-                ariaLabel="知识库视图"
+                ariaLabel={ct("知识库视图")}
                 value={tab}
                 onChange={setTab}
                 items={[
-                  { key: "docs", label: "文档", testId: "kb-tab-docs" },
-                  { key: "retrieval", label: "检索测试", testId: "kb-tab-retrieval" },
+                  { key: "docs", label: ct("文档"), testId: "kb-tab-docs" },
+                  { key: "retrieval", label: ct("检索测试"), testId: "kb-tab-retrieval" },
                 ]}
               />
 
@@ -321,15 +323,17 @@ export function KnowledgePage() {
                   onUploadFiles={(files) => void uploadFiles(files)}
                   onUploadText={async (name, text) => {
                     const doc = await upload.mutateAsync({ filename: name, content: text });
-                    setNotice(`已上传 ${doc.filename}（${doc.chunkCount} 个切片）`);
+                    setNotice(ct("已上传 {name}（{n} 个切片）", {
+                      name: doc.filename, n: doc.chunkCount,
+                    }));
                   }}
                   onPreview={setPreviewId}
                   onReindex={(doc) => reindexDoc.mutate(doc.docId, {
-                    onSuccess: () => setNotice(`已重建 ${doc.filename} 的索引`),
+                    onSuccess: () => setNotice(ct("已重建 {name} 的索引", { name: doc.filename })),
                     onError: (err) => setError(messageOf(err)),
                   })}
                   onDelete={(doc) => deleteDoc.mutate(doc.docId, {
-                    onSuccess: () => setNotice(`已删除 ${doc.filename}`),
+                    onSuccess: () => setNotice(ct("已删除 {name}", { name: doc.filename })),
                     onError: (err) => setError(messageOf(err)),
                   })}
                   onBatchReindex={() => void batchReindex()}
@@ -375,14 +379,14 @@ export function KnowledgePage() {
         onCreate={async (body) => {
           const kb = await createKb.mutateAsync(body);
           selectKb(kb.kbId);
-          setNotice(`已创建知识库 ${kb.name}`);
+          setNotice(ct("已创建知识库 {name}", { name: kb.name }));
         }}
         editTarget={editTarget}
         onEditClose={() => setEditTarget(null)}
         updatePending={updateKb.isPending}
         onEditSave={async (input) => {
           const kb = await updateKb.mutateAsync(input);
-          setNotice(`已保存 ${kb.name}`);
+          setNotice(ct("已保存 {name}", { name: kb.name }));
         }}
         settingsOpen={settingsOpen}
         active={active}
@@ -392,7 +396,7 @@ export function KnowledgePage() {
         onReindex={() => {
           if (!active) return;
           reindex.mutate(active.kbId, {
-            onSuccess: () => setNotice("索引已重建"),
+            onSuccess: () => setNotice(ct("索引已重建")),
             onError: (err) => setError(messageOf(err)),
           });
         }}

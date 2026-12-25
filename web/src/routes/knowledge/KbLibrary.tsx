@@ -1,5 +1,6 @@
 import { Button, Empty, Loading } from "@/components/ui";
 import type { KnowledgeBaseRow } from "@/lib/api/wire";
+import { useKnowledgeT } from "@/lib/knowledgeI18n";
 import styles from "./KbLibrary.module.css";
 
 export interface KbLibraryProps {
@@ -29,17 +30,18 @@ export function KbLibrary({
   onDelete,
   onExport,
 }: KbLibraryProps) {
+  const ct = useKnowledgeT();
   return (
-    <aside className={styles.side} aria-label="知识库列表">
+    <aside className={styles.side} aria-label={ct("知识库列表")}>
       <div className={styles.head}>
-        <b>知识库</b>
-        <span>{kbs.length} 个</span>
+        <b>{ct("知识库")}</b>
+        <span>{ct("{n} 个", { n: kbs.length })}</span>
       </div>
 
       <div className={styles.list}>
-        {loading ? <Loading label="载入知识库…" /> : null}
+        {loading ? <Loading label={ct("载入知识库…")} /> : null}
         {!loading && kbs.length === 0 ? (
-          <Empty title="还没有知识库" hint="创建一个后上传 Markdown。" />
+          <Empty title={ct("还没有知识库")} hint={ct("创建一个后上传 Markdown。")} />
         ) : null}
         {kbs.map((kb) => (
           <article
@@ -55,34 +57,36 @@ export function KbLibrary({
               <span className={styles.icon} aria-hidden="true">▤</span>
               <span className={styles.body}>
                 <b className={styles.name}>{kb.name}</b>
-                <span className={styles.desc}>{kb.description || "无描述"}</span>
+                <span className={styles.desc}>{kb.description || ct("无描述")}</span>
                 <span className={styles.meta}>
-                  {kb.docCount} 个文档 · {kb.chunkCount} 切片
+                  {ct("{docs} 个文档 · {chunks} 切片", {
+                    docs: kb.docCount, chunks: kb.chunkCount,
+                  })}
                   {kb.visibility === "tenant" || kb.visibility === "public"
-                    ? ` · ${kb.ownerId === userId ? "已共享" : "共享只读"}`
+                    ? ` · ${kb.ownerId === userId ? ct("已共享") : ct("共享只读")}`
                     : ""}
                 </span>
               </span>
             </button>
             <details className={styles.menu}>
-              <summary aria-label={`${kb.name} 更多操作`} data-testid="kb-menu">⋯</summary>
+              <summary aria-label={ct("{name} 更多操作", { name: kb.name })} data-testid="kb-menu">⋯</summary>
               <div className={styles.menuPop}>
-                <button type="button" disabled title="添加到会话随 v1.1 接入">添加到会话</button>
+                <button type="button" disabled title={ct("添加到会话随 v1.1 接入")}>{ct("添加到会话")}</button>
                 <button
                   type="button"
                   disabled={!canWrite || kb.ownerId !== userId}
                   onClick={() => onEdit(kb)}
                 >
-                  编辑知识库
+                  {ct("编辑知识库")}
                 </button>
-                <button type="button" onClick={() => onExport(kb)}>导出清单</button>
+                <button type="button" onClick={() => onExport(kb)}>{ct("导出清单")}</button>
                 <button
                   type="button"
                   className={styles.danger}
                   disabled={!canWrite || kb.ownerId !== userId}
                   onClick={() => onDelete(kb)}
                 >
-                  删除
+                  {ct("删除")}
                 </button>
               </div>
             </details>
@@ -98,7 +102,7 @@ export function KbLibrary({
         disabled={!canWrite}
         onClick={onCreate}
       >
-        ＋ 新建知识库
+        ＋ {ct("新建知识库")}
       </Button>
     </aside>
   );

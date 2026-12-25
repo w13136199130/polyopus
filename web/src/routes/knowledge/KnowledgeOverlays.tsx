@@ -1,5 +1,6 @@
 import { Button, Dialog, Drawer, Loading } from "@/components/ui";
 import type { KnowledgeBaseRow } from "@/lib/api/wire";
+import { useKnowledgeT } from "@/lib/knowledgeI18n";
 import { CreateKbDrawer, EditKbDrawer, KbSettingsDrawer } from "./KbDrawers";
 import styles from "./KnowledgePage.module.css";
 
@@ -41,6 +42,7 @@ export interface KnowledgeOverlaysProps {
 
 /** All knowledge drawers/dialogs in one place (page keeps the state). */
 export function KnowledgeOverlays(props: KnowledgeOverlaysProps) {
+  const ct = useKnowledgeT();
   return (
     <>
       <CreateKbDrawer
@@ -72,14 +74,14 @@ export function KnowledgeOverlays(props: KnowledgeOverlaysProps) {
       <Drawer
         open={props.previewId !== null}
         onOpenChange={(open) => { if (!open) props.onPreviewClose(); }}
-        title="文档预览"
+        title={ct("文档预览")}
         description={props.previewFile ?? undefined}
         width={640}
       >
-        {props.previewLoading ? <Loading label="载入切片…" /> : (
+        {props.previewLoading ? <Loading label={ct("载入切片…")} /> : (
           props.previewChunks.map((chunk) => (
             <div key={chunk.idx} className={styles.chunk}>
-              <h4>#{chunk.idx} {chunk.heading || "正文"}</h4>
+              <h4>#{chunk.idx} {chunk.heading || ct("正文")}</h4>
               <pre>{chunk.content}</pre>
             </div>
           ))
@@ -89,25 +91,25 @@ export function KnowledgeOverlays(props: KnowledgeOverlaysProps) {
       <Dialog
         open={props.deleteTarget !== null}
         onOpenChange={(open) => { if (!open) props.onDeleteTarget(null); }}
-        title="确认删除知识库"
+        title={ct("确认删除知识库")}
         description={props.deleteTarget
-          ? `将删除「${props.deleteTarget.name}」及其全部文档与切片。`
+          ? ct("将删除「{name}」及其全部文档与切片。", { name: props.deleteTarget.name })
           : undefined}
         footer={
           <>
-            <Button variant="ghost" onClick={() => props.onDeleteTarget(null)}>取消</Button>
+            <Button variant="ghost" onClick={() => props.onDeleteTarget(null)}>{ct("取消")}</Button>
             <Button
               variant="danger"
               data-testid="confirm-kb-delete"
               loading={props.deletePending}
               onClick={props.onConfirmDelete}
             >
-              确认删除
+              {ct("确认删除")}
             </Button>
           </>
         }
       >
-        <p className={styles.deleteNote}>此操作不可撤销；检索将立即失效。</p>
+        <p className={styles.deleteNote}>{ct("此操作不可撤销；检索将立即失效。")}</p>
       </Dialog>
     </>
   );
