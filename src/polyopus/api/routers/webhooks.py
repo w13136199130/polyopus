@@ -451,15 +451,27 @@ async def receive_webhook(
     elif not is_dev_env(request.app.state.settings.env):
         raise AppError("UNAUTHORIZED", details={"reason": "source_secret_required"})
 
+    synchronous = cfg.assessment == "off"
     trigger_id, dedupe, duplicate = service.receive(
-        conn, store, source, payload, actor_hint
+        conn, store, source, payload, actor_hint,
+        initial_disposition="processing" if synchronous else "pending",
     )
     ticket_id: str | None = None
-    if not duplicate and cfg.assessment == "off":
-        # Rule-only intake is a short local transaction; keep the synchronous
-        # response that existing senders rely on. Model assessment can take
-        # seconds, so those triggers stay `pending` for the intake worker.
-        ticket_id = service.process(conn, store, source, trigger_id)
+    if not duplicate and synchronous:
+        # Claim the trigger as `processing` in the same INSERT so the async
+        # intake loop cannot pick the same trigger while this request runs
+        # the rule-only pipeline (double processing would fan out a second
+        # turn onto the new ticket). Release back to pending on failure.
+        try:
+            ticket_id = service.process(conn, store, source, trigger_id)
+        except Exception:
+            conn.execute(
+                "UPDATE triggers SET disposition = 'pending'"
+                " WHERE trigger_id = ? AND disposition = 'processing'",
+                (trigger_id,),
+            )
+            conn.commit()
+            raise
 
     disposition = None
     row = conn.execute(

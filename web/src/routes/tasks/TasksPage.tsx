@@ -184,7 +184,7 @@ export function TasksPage() {
           onChange={(next) => setParam("bucket", next === "all" ? null : next)}
           items={BUCKET_KEYS.map(([key, label]) => ({
             key,
-            label,
+            label: tr(label as "page.tasks.tabAll"),
             badge: key === "all" ? baseFiltered.length : counts[key as Bucket],
             testId: key === "all" ? undefined : `bucket-${key}`,
           }))}

@@ -94,7 +94,7 @@ export interface CreateKeyBody { expires_in_seconds?: number | null; name: strin
 export interface CreateQuotaBody { limit: number; metric: string; scope: string; scopeId: string; subjectId?: string; window: string }
 export interface CreateSourceBody { allow_actors?: Array<string>; assessment?: "off" | "dry_run" | "auto"; auto_approve_max_risk?: "low" | "medium" | "high"; auto_approve_tools?: Array<string>; callback_url?: string | null; default_scope?: Array<string>; explicit_patterns?: Array<string>; generate_secret?: boolean; max_cost_micros?: number | null; max_cost_micros_per_day?: number | null; max_total_tokens?: number | null; name: string; reply_style?: "structured" | "full" }
 export interface CreateThreadBody { agentId?: string | null; title?: string }
-export interface CreateTicketBody { content?: string | null; priority?: number; title: string }
+export interface CreateTicketBody { content?: string | null; executor?: "builtin" | "codex" | "claude_code" | "dsh" | null; priority?: number; title: string }
 export interface CreateUserBody { avatar?: string | null; defaultAgentId?: string | null; displayName?: string | null; email?: string | null; maxAgents?: number | null; password: string; permissions?: Array<string> | null; roles?: Array<string>; username: string }
 export interface DecisionItem { description?: string; id: string; name?: string }
 export interface DecisionScoreBody { items?: Array<DecisionItem>; query?: string; serviceId?: string | null }
@@ -182,6 +182,7 @@ export interface ProviderFetchModelsBody { apiKey?: string | null; baseUrl?: str
 export interface ProviderPatchBody { apiKey?: string | null; baseUrl?: string | null; clearApiKey?: boolean; defaultModel?: string | null; disabledModels?: Array<string> | null; enabled?: boolean | null; fallbackChain?: Array<string> | null; models?: Array<string> | null; name?: string | null; note?: string | null; status?: string | null }
 export interface ProviderProbeBody { apiKey?: string | null; baseUrl?: string | null; model?: string | null; providerId?: string | null }
 export interface QuotaCsvBody { csv: string }
+export interface ReassignBody { executor?: "builtin" | "codex" | "claude_code" | "dsh" | null; note?: string | null }
 export interface ReauthBody { mfa_code?: string | null; password: string }
 export interface RefreshBody { refresh_token?: string | null }
 export interface RoleCreateBody { allowedBackendTypes?: Array<string> | null; description?: string | null; maxAgents?: number | null; monthlyTokenLimit?: number | null; name: string; permissions: Array<string>; storageRoots?: Array<string> | null }
@@ -5504,6 +5505,7 @@ export interface OpenApiOperations {
     operationId: "reassign_ticket_api_v1_tickets__ticket_id__reassign_post";
     method: "POST";
     path: "/api/v1/tickets/{ticket_id}/reassign";
+  requestBody?: ReassignBody | null;
     parameters: {
       path: { ticket_id: string };
       query: Record<string, never>;

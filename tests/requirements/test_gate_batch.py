@@ -91,6 +91,9 @@ def test_business_tables_carry_tenant_id(env: tuple[Path, TestClient]) -> None:
         "group_members",
         # global tool registry: tool_settings carries the tenant scope
         "tools",
+        # global expert template library (builtin + exchangeable imports);
+        # tenancy is applied when a tenant creates an agent from a template
+        "expert_templates",
         # global connector catalog: instances carry the tenant scope
         "connector_catalog",
         # plugin signature ledger: plugins carry the tenant scope

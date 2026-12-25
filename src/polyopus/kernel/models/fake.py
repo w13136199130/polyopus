@@ -53,6 +53,17 @@ class FakeModel:
     _DELEGATE_INTENT = re.compile(r"委派|子智能体|delegate", re.IGNORECASE)
     _SECONDS = re.compile(r"(\d+(?:\.\d+)?)\s*(?:秒|s\b|sec(?:onds?)?)", re.I)
 
+    @staticmethod
+    def _intent_prompt(prompt: str) -> str:
+        """Strip injected recalled-memory context from intent detection.
+
+        Recalled memory is appended to the current user message by context
+        assembly; old memory facts that happen to contain "write" must not
+        make every later turn look like a write request.
+        """
+        marker = chr(10) * 2 + "已知记忆（供参考）："
+        return prompt.split(marker, 1)[0] if marker in prompt else prompt
+
     def _delegate_call(self, req: ModelRequest) -> ToolCallDelta | None:
         """Simulate a parent that delegates once when the session selected a
         subagent (v1.1 demo/e2e path). The model picks the first enum value."""
@@ -61,7 +72,7 @@ class FakeModel:
         spec = next((tool for tool in req.tools if tool.name == "subagent.delegate"), None)
         if spec is None:
             return None
-        prompt = self._prompt_of(req)
+        prompt = self._intent_prompt(self._prompt_of(req))
         if not self._DELEGATE_INTENT.search(prompt):
             return None
         schema = spec.parameters_json_schema or {}
@@ -85,7 +96,7 @@ class FakeModel:
             return None
         if not any(t.name == "demo.sleep" for t in req.tools):
             return None
-        prompt = self._prompt_of(req)
+        prompt = self._intent_prompt(self._prompt_of(req))
         if not self._ASYNC_INTENT.search(prompt):
             return None
         match = self._SECONDS.search(prompt)
@@ -105,7 +116,7 @@ class FakeModel:
             return None
         if any(message.role == "tool" for message in req.messages):
             return None  # a tool already ran: summarize instead of writing again
-        prompt = self._prompt_of(req)
+        prompt = self._intent_prompt(self._prompt_of(req))
         if not self._WRITE_INTENT.search(prompt):
             return None
         match = self._FILENAME.search(prompt)

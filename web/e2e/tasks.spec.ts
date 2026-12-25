@@ -127,8 +127,9 @@ test("tasks: auto-execution fills the done bucket, detail shows the report", asy
   await expect(detail).toBeVisible();
   await expect(detail).toContainText("workspace:default");
   await expect(detail).toContainText("执行完成");
-  await expect(detail).toContainText("Gate");
-  await expect(detail).toContainText("Eval");
+  // Timeline is persisted truth: no synthetic Gate/Eval stages are fabricated.
+  await expect(detail).toContainText("Trigger");
+  await expect(detail).toContainText("Report");
   expect(page.url()).toMatch(/ticketId=/);
 });
 

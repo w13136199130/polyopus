@@ -361,7 +361,10 @@ export function ChatPage() {
     const messages = messagesQuery.data?.items ?? [];
     const sentSomething = messages.length > 0
       || Boolean(active?.lastMessageAt)
-      || Boolean(active?.preview);
+      || Boolean(active?.preview)
+      || snapshot.status !== "idle"
+      || Boolean(snapshot.text)
+      || Boolean(snapshot.pendingUser);
     const draft = draftThreadRef.current;
     const alreadyDraft = Boolean(threadId)
       && !sentSomething

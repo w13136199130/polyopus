@@ -277,9 +277,10 @@ async def run_turn(
         registry = agents_registry.Registry(conn, tenant_id=tenant_id)
     try:
         from polyopus.domains.tickets import external as external_exec
+        from polyopus.workers import external_runner
 
         if external_exec.is_external_turn(conn, turn_id):
-            return await external_exec.run_external_turn(
+            return await external_runner.run_external_turn(
                 conn, store, turn_id, owner=owner, workspace=cfg.workspace,
             )
         return await _run_turn(

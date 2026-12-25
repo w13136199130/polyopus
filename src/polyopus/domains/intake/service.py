@@ -230,8 +230,16 @@ def receive(
     source: sqlite3.Row,
     body: dict[str, Any],
     headers_actor: str | None,
+    *,
+    initial_disposition: str = "pending",
 ) -> tuple[str, str, bool]:
     """Insert the trigger idempotently. Returns (trigger_id, dedupe_key, duplicate)."""
+    disposition = str(initial_disposition or "pending").strip().lower()
+    if disposition not in ("pending", "processing"):
+        raise AppError(
+            "VALIDATION_FAILED",
+            details={"field": "initial_disposition", "reason": "invalid"},
+        )
     cfg = config_of(source)
     tenant = str(source["tenant_id"] or TENANT)
     event = normalize(body, headers_actor)
@@ -260,11 +268,12 @@ def receive(
         INSERT INTO triggers
           (tenant_id, trigger_id, source_id, dedupe_key, thread_key, actor_id,
            actor_kind, payload_json, disposition, received_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(source_id, dedupe_key) DO NOTHING
         """,
         (tenant, trigger_id, cfg.source_id, key, event["thread_key"],
-         event["actor_id"], event["actor_kind"], stored_payload, now),
+         event["actor_id"], event["actor_kind"], stored_payload,
+         disposition, now),
     )
     if cur.rowcount == 0:
         existing = conn.execute(

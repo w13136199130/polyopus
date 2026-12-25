@@ -61,6 +61,13 @@ def intake_once(
     ) as acquired:
         if not acquired:
             return 0
+        # Recover claims left behind by a crashed synchronous webhook request.
+        conn.execute(
+            "UPDATE triggers SET disposition = 'pending'"
+            " WHERE disposition = 'processing' AND received_at < ?",
+            (ts - 300,),
+        )
+        conn.commit()
         rows = conn.execute(
             "SELECT trigger_id, tenant_id, source_id FROM triggers"
             " WHERE disposition = 'pending'"

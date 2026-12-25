@@ -3103,6 +3103,23 @@
             ],
             "title": "Content"
           },
+          "executor": {
+            "anyOf": [
+              {
+                "enum": [
+                  "builtin",
+                  "codex",
+                  "claude_code",
+                  "dsh"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Executor"
+          },
           "priority": {
             "default": 0,
             "maximum": 10.0,
@@ -6304,6 +6321,41 @@
           "csv"
         ],
         "title": "QuotaCsvBody",
+        "type": "object"
+      },
+      "ReassignBody": {
+        "properties": {
+          "executor": {
+            "anyOf": [
+              {
+                "enum": [
+                  "builtin",
+                  "codex",
+                  "claude_code",
+                  "dsh"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Executor"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "title": "ReassignBody",
         "type": "object"
       },
       "ReauthBody": {
@@ -25604,6 +25656,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ReassignBody"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {
