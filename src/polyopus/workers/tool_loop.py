@@ -524,7 +524,7 @@ def _record_success(
         from polyopus.domains.tools import limits as tool_limits
         from polyopus.platform.observability import metrics
 
-        evicted = tool_limits.store_cached(prepared, output)
+        evicted = tool_limits.store_cached(prepared, output, conn)
         for _ in range(evicted):
             metrics.tool_cache_event(display_name, "eviction")
     if internal in {
@@ -535,7 +535,7 @@ def _record_success(
         # read in the same thread sees the new state.
         from polyopus.domains.tools import limits as tool_limits
 
-        tool_limits.reset_tool_cache()
+        tool_limits.reset_tool_cache(conn)
     output_json = json.dumps(output, ensure_ascii=False)
     from polyopus.domains.security import ai_guard
 
@@ -762,7 +762,7 @@ def _preflight_call(
 
     display_name = str(prepared["display_name"])
     if prepared.get("cacheable"):
-        cached = tool_limits.lookup_cached(prepared)
+        cached = tool_limits.lookup_cached(prepared, conn)
         if cached is not None:
             prepared["cache_hit"] = True
             metrics.tool_cache_event(display_name, "hit")

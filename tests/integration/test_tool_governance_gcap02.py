@@ -503,3 +503,30 @@ def test_async_tool_result_is_cached_and_cost_is_recorded(
     finally:
         async_tools.configure_limits(None)
 
+
+def test_sqlite_tool_cache_is_shared_across_connections(tmp_path: Path) -> None:
+    db = tmp_path / "shared-cache.db"
+    conn1 = m.connect(db)
+    conn2 = m.connect(db)
+    try:
+        m.apply(conn1, m.discover(MIGRATIONS))
+        writer = tool_limits.SqliteToolCache(conn1, clock=lambda: 1000.0)
+        reader = tool_limits.SqliteToolCache(conn2, clock=lambda: 1005.0)
+        assert writer.set("k", {"hello": "world"}, 30, tenant_id="t1") == 0
+        assert reader.get("k", tenant_id="t1") == {"hello": "world"}
+        assert reader.get("k", tenant_id="t2") is None
+        expired = tool_limits.SqliteToolCache(conn2, clock=lambda: 1031.0)
+        assert expired.get("k", tenant_id="t1") is None
+
+        prepared = {
+            "cacheable": True, "cache_key": "k2", "cache_ttl_seconds": 30,
+            "tenant_id": "t1",
+        }
+        assert tool_limits.store_cached(prepared, {"v": 2}, conn1) == 0
+        assert tool_limits.lookup_cached(prepared, conn2) == {"v": 2}
+        tool_limits.reset_tool_cache(conn1)
+        assert tool_limits.lookup_cached(prepared, conn2) is None
+    finally:
+        conn1.close()
+        conn2.close()
+

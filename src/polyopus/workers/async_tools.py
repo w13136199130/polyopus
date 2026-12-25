@@ -393,7 +393,7 @@ def _record_async_governance(
             arguments_json=str(row["args_json"] or "{}"),
             workspace=workspace,
         )
-        evicted = tool_limits.store_cached(prepared, output)
+        evicted = tool_limits.store_cached(prepared, output, conn)
         for _ in range(evicted):
             metrics.tool_cache_event(internal, "eviction")
     charged = tool_limits.charge_tool_cost(conn, prepared)
@@ -851,7 +851,7 @@ def start_async_call(
             arguments_json=arguments_json,
             workspace=workspace,
         )
-        cached = tool_limits.lookup_cached(governance_prepared)
+        cached = tool_limits.lookup_cached(governance_prepared, conn)
         if cached is not None:
             metrics.tool_cache_event(internal, "hit")
             metrics.tool_call(internal, "ok")

@@ -1,10 +1,13 @@
-"""G-CAP-02 tool governance: bounded TTL cache, rate limits, cost caps.
+"""G-CAP-02 tool governance: shared TTL cache, rate limits, cost caps.
 
-Read-only, idempotent tools can opt into a small in-process TTL cache via
-``ToolSpec.cache_ttl_seconds``. Cache keys are scoped by tenant, thread,
-workspace, tool key and canonicalised arguments so user-specific reads never
-leak across conversations or workspaces. Policy obligations can override the
-ToolSpec defaults and add cost ceilings without changing the policy engine.
+Read-only, idempotent tools can opt into a TTL cache via
+``ToolSpec.cache_ttl_seconds``. Production tool loops pass their DB connection
+so cached results live in ``tool_cache`` and are shared across worker
+instances; an in-process LRU cache remains the fallback for callers without a
+connection. Cache keys are scoped by tenant, thread, workspace, tool key and
+canonicalised arguments so user-specific reads never leak across conversations
+or workspaces. Policy obligations can override the ToolSpec defaults and add
+cost ceilings without changing the policy engine.
 """
 
 from __future__ import annotations
@@ -22,6 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from polyopus.kernel.models.gateway import ToolSpec
+from polyopus.platform.db.tx import transaction
 from polyopus.platform.security.rate_limit import SqliteRateLimitStore
 
 DEFAULT_MAX_ENTRIES = 512
@@ -214,6 +218,120 @@ class ToolCache:
             return len(self._entries)
 
 
+class SqliteToolCache:
+    """Shared TTL cache in the application DB (multi-instance consistent).
+
+    The in-process ``ToolCache`` remains the fallback for callers without a DB
+    connection; production tool loops pass the request connection so workers
+    sharing the database see each other's cached read-only results.
+    """
+
+    def __init__(
+        self,
+        conn: sqlite3.Connection,
+        *,
+        max_entries: int = DEFAULT_MAX_ENTRIES,
+        max_bytes: int = DEFAULT_MAX_BYTES,
+        max_item_bytes: int = DEFAULT_MAX_ITEM_BYTES,
+        clock: Any | None = None,
+    ) -> None:
+        self._conn = conn
+        self._max_entries = max(1, int(max_entries))
+        self._max_bytes = max(1, int(max_bytes))
+        self._max_item_bytes = max(1, int(max_item_bytes))
+        self._clock = clock or time.time
+
+    def get(
+        self, key: str, *, tenant_id: str = "default",
+    ) -> dict[str, object] | None:
+        now = float(self._clock())
+        row = self._conn.execute(
+            "SELECT value_json, expires_at FROM tool_cache"
+            " WHERE tenant_id = ? AND cache_key = ?",
+            (tenant_id, key),
+        ).fetchone()
+        if row is None:
+            return None
+        if float(row["expires_at"]) <= now:
+            with transaction(self._conn):
+                self._conn.execute(
+                    "DELETE FROM tool_cache WHERE tenant_id = ? AND cache_key = ?",
+                    (tenant_id, key),
+                )
+            return None
+        try:
+            parsed = json.loads(str(row["value_json"]))
+        except ValueError:
+            return None
+        return parsed if isinstance(parsed, dict) else None
+
+    def set(
+        self,
+        key: str,
+        value: dict[str, object],
+        ttl_seconds: float,
+        *,
+        tenant_id: str = "default",
+    ) -> int:
+        if ttl_seconds <= 0:
+            return 0
+        try:
+            payload = json.dumps(value, ensure_ascii=False)
+        except (TypeError, ValueError):
+            return 0
+        size = len(payload.encode("utf-8"))
+        if size > self._max_item_bytes:
+            return 0
+        now = float(self._clock())
+        expires_at = int(now + float(ttl_seconds))
+        evicted = 0
+        with transaction(self._conn):
+            cursor = self._conn.execute(
+                "DELETE FROM tool_cache WHERE tenant_id = ? AND expires_at <= ?",
+                (tenant_id, now),
+            )
+            evicted += max(0, int(cursor.rowcount or 0))
+            self._conn.execute(
+                "INSERT INTO tool_cache"
+                " (tenant_id, cache_key, value_json, size_bytes, expires_at,"
+                "  updated_at) VALUES (?, ?, ?, ?, ?, ?)"
+                " ON CONFLICT(tenant_id, cache_key) DO UPDATE SET"
+                " value_json = excluded.value_json,"
+                " size_bytes = excluded.size_bytes,"
+                " expires_at = excluded.expires_at,"
+                " updated_at = excluded.updated_at",
+                (tenant_id, key, payload, size, expires_at, int(now)),
+            )
+            rows = self._conn.execute(
+                "SELECT cache_key, size_bytes FROM tool_cache"
+                " WHERE tenant_id = ? ORDER BY updated_at DESC, cache_key",
+                (tenant_id,),
+            ).fetchall()
+            total_bytes = sum(int(row["size_bytes"]) for row in rows)
+            excess = list(rows[self._max_entries:])
+            remaining = list(rows[: self._max_entries])
+            while remaining and total_bytes > self._max_bytes:
+                dropped = remaining.pop()
+                excess.append(dropped)
+                total_bytes -= int(dropped["size_bytes"])
+            for drop in excess:
+                self._conn.execute(
+                    "DELETE FROM tool_cache WHERE tenant_id = ? AND cache_key = ?",
+                    (tenant_id, str(drop["cache_key"])),
+                )
+                evicted += 1
+        return evicted
+
+    def clear(self, *, tenant_id: str | None = None) -> None:
+        with transaction(self._conn):
+            if tenant_id is None:
+                self._conn.execute("DELETE FROM tool_cache")
+            else:
+                self._conn.execute(
+                    "DELETE FROM tool_cache WHERE tenant_id = ?", (tenant_id,),
+                )
+
+
 _CACHE = ToolCache()
 
 
@@ -221,8 +339,14 @@ def tool_cache() -> ToolCache:
     return _CACHE
 
 
-def reset_tool_cache() -> None:
+def reset_tool_cache(conn: sqlite3.Connection | None = None) -> None:
     _CACHE.clear()
+    if conn is not None:
+        try:
+            SqliteToolCache(conn).clear()
+            conn.commit()
+        except sqlite3.Error:
+            pass
 
 
 def cache_key(
@@ -256,22 +380,44 @@ def cache_key(
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
-def lookup_cached(prepared: dict[str, Any]) -> dict[str, object] | None:
+def lookup_cached(
+    prepared: dict[str, Any],
+    conn: sqlite3.Connection | None = None,
+) -> dict[str, object] | None:
     if not prepared.get("cacheable"):
         return None
     key = str(prepared.get("cache_key") or "")
     if not key:
         return None
+    if conn is not None:
+        try:
+            return SqliteToolCache(conn).get(
+                key, tenant_id=str(prepared.get("tenant_id") or "default"),
+            )
+        except sqlite3.Error:
+            pass
     return _CACHE.get(key)
 
 
-def store_cached(prepared: dict[str, Any], output: dict[str, object]) -> int:
+def store_cached(
+    prepared: dict[str, Any],
+    output: dict[str, object],
+    conn: sqlite3.Connection | None = None,
+) -> int:
     if not prepared.get("cacheable") or prepared.get("cache_hit"):
         return 0
     key = str(prepared.get("cache_key") or "")
     ttl = float(prepared.get("cache_ttl_seconds") or 0)
     if not key or ttl <= 0:
         return 0
+    if conn is not None:
+        try:
+            return SqliteToolCache(conn).set(
+                key, output, ttl,
+                tenant_id=str(prepared.get("tenant_id") or "default"),
+            )
+        except sqlite3.Error:
+            pass
     return _CACHE.set(key, output, ttl)
 
 
@@ -347,6 +493,7 @@ def charge_tool_cost(
 
 
 __all__ = [
+    "SqliteToolCache",
     "ToolCache",
     "ToolLimits",
     "cache_key",
