@@ -171,6 +171,29 @@ test("admin users page body renders English copy", async ({ page }) => {
   await expect(page.getByTestId("admin-subtab-roles")).toContainText("Role management");
 });
 
+test("personalization shared panels render English copy", async ({ page }) => {
+  await login(page);
+  await page.goto("/personalization");
+  await switchToEnglish(page);
+  await expect(page.getByRole("heading", { name: "Personalization / Skills", level: 1 }))
+    .toBeVisible();
+  await expect(page.getByTestId("personalization-tab-skills")).toContainText("Skills");
+  await expect(page.getByTestId("personalization-tab-memory")).toContainText("Memory");
+  await expect(page.getByTestId("personal-skills-tab-installed"))
+    .toContainText("Installed skills");
+  await expect(page.getByTestId("personal-skills-tab-builtin"))
+    .toContainText("Built-in skills");
+
+  await page.getByTestId("personalization-tab-memory").click();
+  await expect(page.getByTestId("memory-tab-overview")).toContainText("Overview");
+  await expect(page.getByTestId("memory-tab-longterm")).toContainText("Long-term memory");
+  await expect(page.getByTestId("memory-tab-settings")).toContainText("Settings");
+
+  await page.getByTestId("personalization-tab-mbti").click();
+  await expect(page.getByTestId("mbti-fixed-style-note")).toContainText("16");
+  await expect(page.getByTestId("mbti-card-INTJ")).toContainText("Architect");
+});
+
 test("account menu language toggle switches locale without reload", async ({ page }) => {
   await login(page);
   await expect(page.locator("html")).toHaveAttribute("lang", "zh-CN");

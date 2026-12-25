@@ -12,6 +12,7 @@ import { usePlugins } from "@/features/plugins/api";
 import { useAgentChannels } from "@/features/channels/api";
 import { useMemorySettings } from "@/features/memory/api";
 import { useCan } from "@/lib/auth/permissions";
+import { usePersonalizationShellT } from "@/lib/personalizationShellI18n";
 import styles from "./AgentConfigDrawer.module.css";
 
 type Section = "copy" | "reset" | "effective";
@@ -42,6 +43,7 @@ export function AgentConfigDrawer({
   agents: AgentRow[];
   onClose: () => void;
 }) {
+  const ct = usePersonalizationShellT();
   const client = useQueryClient();
   const canChannels = useCan("channel:read");
   const availableModules = useMemo(
@@ -92,16 +94,24 @@ export function AgentConfigDrawer({
     onSuccess: (data) => {
       const parts = Object.entries(data.copied)
         .filter(([, count]) => count > 0)
-        .map(([key, count]) => `${MODULE_LABELS[key] ?? key} ${count} 项`);
+        .map(([key, count]) => ct("{label} {count} 项", {
+          label: ct(MODULE_LABELS[key] ?? key),
+          count,
+        }));
       const warnings = data.warnings.length
-        ? `。${data.warnings.join(" ")}` : "";
+        ? ct("。{warnings}", { warnings: data.warnings.join(" ") }) : "";
       toast.success(
-        `已复制${parts.length ? `：${parts.join("、")}` : "（没有新增项）"}${warnings}`,
+        ct("已复制{detail}{warnings}", {
+          detail: parts.length
+            ? ct("：{parts}", { parts: parts.join(ct("、")) })
+            : ct("（没有新增项）"),
+          warnings,
+        }),
       );
       void client.invalidateQueries();
     },
     onError: (cause) => {
-      toast.error(cause instanceof Error ? cause.message : "复制失败");
+      toast.error(cause instanceof Error ? cause.message : ct("复制失败"));
     },
   });
 
@@ -111,12 +121,15 @@ export function AgentConfigDrawer({
     ),
     onSuccess: (data) => {
       setResetTarget(null);
-      toast.success(`已重置 ${MODULE_LABELS[data.module] ?? data.module}（清理 ${data.cleared} 项）`);
+      toast.success(ct("已重置 {module}（清理 {n} 项）", {
+        module: ct(MODULE_LABELS[data.module] ?? data.module),
+        n: data.cleared,
+      }));
       void client.invalidateQueries();
     },
     onError: (cause) => {
       setResetTarget(null);
-      toast.error(cause instanceof Error ? cause.message : "重置失败");
+      toast.error(cause instanceof Error ? cause.message : ct("重置失败"));
     },
   });
 
@@ -173,28 +186,28 @@ export function AgentConfigDrawer({
     <Drawer
       open={open}
       onOpenChange={(next) => { if (!next) onClose(); }}
-      title="配置操作"
-      description={`当前专家：${agent.name}`}
+      title={ct("配置操作")}
+      description={ct("当前专家：{name}", { name: agent.name })}
       width={660}
       footer={(
         <>
           <span className={styles.footerHint}>
-            复制和重置都会立即写入当前专家的配置。
+            {ct("复制和重置都会立即写入当前专家的配置。")}
           </span>
           <span className={styles.spacer} />
-          <Button variant="secondary" onClick={onClose}>关闭</Button>
+          <Button variant="secondary" onClick={onClose}>{ct("关闭")}</Button>
         </>
       )}
     >
       <div className={styles.body}>
         <Tabs
-          ariaLabel="配置操作"
+          ariaLabel={ct("配置操作")}
           value={section}
           onChange={(next) => { setSection(next as Section); }}
           items={[
-            { key: "copy", label: "复制配置" },
-            { key: "reset", label: "重置模块" },
-            { key: "effective", label: "生效预览" },
+            { key: "copy", label: ct("复制配置") },
+            { key: "reset", label: ct("重置模块") },
+            { key: "effective", label: ct("生效预览") },
           ]}
         />
 
@@ -202,13 +215,13 @@ export function AgentConfigDrawer({
           <>
             {others.length === 0 ? (
               <Empty
-                title="没有可复制的来源专家"
-                hint="至少创建另一个专家后，才能复制配置。"
+                title={ct("没有可复制的来源专家")}
+                hint={ct("至少创建另一个专家后，才能复制配置。")}
               />
             ) : (
               <>
                 <label className={styles.field}>
-                  <span>从哪个专家复制</span>
+                  <span>{ct("从哪个专家复制")}</span>
                   <select
                     className={styles.select}
                     data-testid="config-source"
@@ -217,7 +230,7 @@ export function AgentConfigDrawer({
                   >
                     {others.map((item) => (
                       <option key={item.agentId} value={item.agentId}>
-                        {item.name}{item.status !== "published" ? " · 草稿" : ""}
+                        {item.name}{item.status !== "published" ? ct(" · 草稿") : ""}
                       </option>
                     ))}
                   </select>
@@ -236,12 +249,14 @@ export function AgentConfigDrawer({
                         />
                         <span>
                           <b>
-                            {label}
+                            {ct(label)}
                             {count !== null ? (
-                              <em className={styles.count}>{count} 项</em>
+                              <em className={styles.count}>
+                                {ct("{n} 项", { n: count })}
+                              </em>
                             ) : null}
                           </b>
-                          <small>{hint}</small>
+                          <small>{ct(hint)}</small>
                         </span>
                       </label>
                     );
@@ -250,9 +265,12 @@ export function AgentConfigDrawer({
 
                 {modules.includes("channels") ? (
                   <div className={styles.warning}>
-                    通道只能属于一个专家。复制通道会把它们从「
-                    {others.find((item) => item.agentId === effectiveSourceId)?.name}
-                    」转移到「{agent.name}」，源专家会解绑。
+                    {ct("通道只能属于一个专家。复制通道会把它们从「{source}」转移到「{target}」，源专家会解绑。", {
+                      source: others.find((item) => (
+                        item.agentId === effectiveSourceId
+                      ))?.name ?? "",
+                      target: agent.name,
+                    })}
                   </div>
                 ) : null}
 
@@ -263,7 +281,7 @@ export function AgentConfigDrawer({
                     disabled={!effectiveSourceId || modules.length === 0}
                     onClick={() => copy.mutate()}
                   >
-                    复制到「{agent.name}」
+                    {ct("复制到「{name}」", { name: agent.name })}
                   </Button>
                 </div>
               </>
@@ -276,8 +294,8 @@ export function AgentConfigDrawer({
             {MODULES.map(([key, label, hint]) => (
               <div key={key} className={styles.resetRow}>
                 <div>
-                  <b>{label}</b>
-                  <small>{hint}</small>
+                  <b>{ct(label)}</b>
+                  <small>{ct(hint)}</small>
                 </div>
                 <Button
                   size="sm"
@@ -285,13 +303,13 @@ export function AgentConfigDrawer({
                   data-testid={`config-reset-${key}`}
                   onClick={() => setResetTarget(key)}
                 >
-                  重置
+                  {ct("重置")}
                 </Button>
               </div>
             ))}
             <div className={styles.warning}>
-              重置不可撤销。子智能体会恢复到只含内置「通用子智能体」；
-              工具会恢复为跟随实例默认；通道会全部解绑。
+              {ct("重置不可撤销。子智能体会恢复到只含内置「通用子智能体」；")}{" "}
+              {ct("工具会恢复为跟随实例默认；通道会全部解绑。")}
             </div>
           </div>
         ) : null}
@@ -299,39 +317,43 @@ export function AgentConfigDrawer({
         {section === "effective" ? (
           <div className={styles.summary}>
             <section className={styles.summaryCard}>
-              <h4>技能 <span>{targetSkillNames.length}</span></h4>
+              <h4>{ct("技能")} <span>{targetSkillNames.length}</span></h4>
               <Chips values={targetSkillNames} />
             </section>
             <section className={styles.summaryCard}>
-              <h4>子智能体 <span>{targetSubagentNames.length}</span></h4>
+              <h4>{ct("子智能体")} <span>{targetSubagentNames.length}</span></h4>
               <Chips values={targetSubagentNames} />
             </section>
             <section className={styles.summaryCard}>
-              <h4>工具 <span>{enabledTools} / {totalTools}</span></h4>
-              <p>已启用 {enabledTools} 个，跟随实例全局开关。</p>
+              <h4>{ct("工具")} <span>{enabledTools} / {totalTools}</span></h4>
+              <p>{ct("已启用 {n} 个，跟随实例全局开关。", { n: enabledTools })}</p>
             </section>
             <section className={styles.summaryCard}>
-              <h4>插件 <span>{pluginEnabled} / {plugins.length}</span></h4>
-              <p>实例已安装插件中，对本专家完全启用的数量。</p>
+              <h4>{ct("插件")} <span>{pluginEnabled} / {plugins.length}</span></h4>
+              <p>{ct("实例已安装插件中，对本专家完全启用的数量。")}</p>
             </section>
             <section className={styles.summaryCard}>
               <h4>MBTI</h4>
-              <p>{agent.mbti || "未设置"}</p>
+              <p>{agent.mbti || ct("未设置")}</p>
             </section>
             <section className={styles.summaryCard}>
-              <h4>通道 <span>{enabledChannels.length}</span></h4>
+              <h4>{ct("通道")} <span>{enabledChannels.length}</span></h4>
               <Chips values={enabledChannels.map((item) => item.displayName)} />
             </section>
             <section className={styles.summaryCard}>
-              <h4>记忆设置</h4>
+              <h4>{ct("记忆设置")}</h4>
               <p>
                 {targetMemory.data
-                  ? `${targetMemory.data.enabled ? "已启用" : "已关闭"} · ${
-                    targetMemory.data.captureMode === "turn_end" ? "回合结束"
-                      : targetMemory.data.captureMode === "idle" ? "空闲后"
-                        : "固定间隔"
-                  } · ${targetMemory.data.extractorModel || "规则提取"}`
-                  : "默认设置"}
+                  ? ct("{state} · {mode} · {model}", {
+                      state: ct(targetMemory.data.enabled ? "已启用" : "已关闭"),
+                      mode: ct(targetMemory.data.captureMode === "turn_end"
+                        ? "回合结束"
+                        : targetMemory.data.captureMode === "idle"
+                          ? "空闲后"
+                          : "固定间隔"),
+                      model: targetMemory.data.extractorModel || ct("规则提取"),
+                    })
+                  : ct("默认设置")}
               </p>
             </section>
           </div>
@@ -341,14 +363,17 @@ export function AgentConfigDrawer({
       <Dialog
         open={resetTarget !== null}
         onOpenChange={(next) => { if (!next) setResetTarget(null); }}
-        title={`重置${resetLabel}？`}
-        description={`这会清除「${agent.name}」的${resetLabel}配置。`}
+        title={ct("重置{module}？", { module: ct(resetLabel) })}
+        description={ct("这会清除「{name}」的{module}配置。", {
+          name: agent.name,
+          module: ct(resetLabel),
+        })}
         width={420}
         align="top"
         footer={(
           <>
             <Button variant="secondary" onClick={() => setResetTarget(null)}>
-              取消
+              {ct("取消")}
             </Button>
             <Button
               variant="danger"
@@ -358,13 +383,13 @@ export function AgentConfigDrawer({
                 if (resetTarget) reset.mutate(resetTarget);
               }}
             >
-              确认重置
+              {ct("确认重置")}
             </Button>
           </>
         )}
       >
         <p className={styles.resetNote}>
-          重置后无法撤销；不会删除记忆内容或专家本身。
+          {ct("重置后无法撤销；不会删除记忆内容或专家本身。")}
         </p>
       </Dialog>
     </Drawer>
@@ -372,7 +397,8 @@ export function AgentConfigDrawer({
 }
 
 function Chips({ values }: { values: string[] }) {
-  if (values.length === 0) return <p>无</p>;
+  const ct = usePersonalizationShellT();
+  if (values.length === 0) return <p>{ct("无")}</p>;
   return (
     <div className={styles.chips}>
       {values.slice(0, 8).map((value) => (

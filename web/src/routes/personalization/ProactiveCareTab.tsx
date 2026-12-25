@@ -10,6 +10,7 @@ import {
   useSetProactiveSettings,
 } from "@/features/proactive/api";
 import type { ProactiveEvent, ProactiveSettings } from "@/lib/api/wire";
+import { usePersonalizationCareT } from "@/lib/personalizationCareI18n";
 import styles from "./ProactiveCareTab.module.css";
 
 type Draft = Omit<ProactiveSettings, "lastRunAt">;
@@ -55,6 +56,7 @@ export function ProactiveCareTab({
   onNotice: (message: string) => void;
   onError: (message: string) => void;
 }) {
+  const ct = usePersonalizationCareT();
   const settingsQuery = useProactiveSettings(agentId);
   const eventsQuery = useProactiveEvents(agentId);
   const save = useSetProactiveSettings(agentId);
@@ -77,13 +79,13 @@ export function ProactiveCareTab({
   }, [settingsQuery.data]);
 
   if (!agentId) {
-    return <Empty title="先选择一个专家" hint="主动关怀按专家配置。" />;
+    return <Empty title={ct("先选择一个专家")} hint={ct("主动关怀按专家配置。")} />;
   }
-  if (settingsQuery.isLoading) return <Loading label="读取主动关怀设置…" />;
+  if (settingsQuery.isLoading) return <Loading label={ct("读取主动关怀设置…")} />;
   if (settingsQuery.isError) {
     return (
       <ErrorState
-        message="主动关怀设置加载失败"
+        message={ct("主动关怀设置加载失败")}
         onRetry={() => void settingsQuery.refetch()}
       />
     );
@@ -96,9 +98,9 @@ export function ProactiveCareTab({
   function saveSettings() {
     save.mutate(draft, {
       onSuccess: () => onNotice(draft.enabled
-        ? "已保存主动关怀设置" : "已关闭主动关怀"),
+        ? ct("已保存主动关怀设置") : ct("已关闭主动关怀")),
       onError: (cause) => onError(
-        cause instanceof Error ? cause.message : "保存失败",
+        cause instanceof Error ? cause.message : ct("保存失败"),
       ),
     });
   }
@@ -106,11 +108,15 @@ export function ProactiveCareTab({
   function runNow() {
     run.mutate(undefined, {
       onSuccess: (event) => {
-        if (event.status === "sent") onNotice("已发送一条主动关怀");
-        else onError(`发送失败：${event.reason ?? "未知原因"}`);
+        if (event.status === "sent") onNotice(ct("已发送一条主动关怀"));
+        else {
+          onError(ct("发送失败：{reason}", {
+            reason: event.reason ?? ct("未知原因"),
+          }));
+        }
       },
       onError: (cause) => onError(
-        cause instanceof Error ? cause.message : "发送失败",
+        cause instanceof Error ? cause.message : ct("发送失败"),
       ),
     });
   }
@@ -128,15 +134,14 @@ export function ProactiveCareTab({
       <section className={styles.card}>
         <div className={styles.head}>
           <div>
-            <h3>主动关怀</h3>
+            <h3>{ct("主动关怀")}</h3>
             <p>
-              按定时、空闲、情绪和对话信号，在当前专家的会话里主动发一条消息。
-              只有已开启并命中的触发才会真正发送。
+              {ct("按定时、空闲、情绪和对话信号，在当前专家的会话里主动发一条消息。 只有已开启并命中的触发才会真正发送。")}
             </p>
           </div>
           <Switch
             testId="proactive-enabled"
-            label="开启主动关怀"
+            label={ct("开启主动关怀")}
             checked={draft.enabled}
             onChange={(enabled) => patch({ enabled })}
           />
@@ -144,28 +149,34 @@ export function ProactiveCareTab({
 
         <div className={styles.statusLine}>
           <StatusTag tone={draft.enabled ? "green" : "neutral"}>
-            {draft.enabled ? "已开启" : "已关闭"}
+            {draft.enabled ? ct("已开启") : ct("已关闭")}
           </StatusTag>
           <span>
             {activeTriggers.length
-              ? `已选：${activeTriggers.join(" / ")}`
-              : "尚未选择触发方式"}
+              ? ct("已选：{list}", {
+                list: activeTriggers.map((trigger) => ct(trigger)).join(" / "),
+              })
+              : ct("尚未选择触发方式")}
           </span>
           {settingsQuery.data?.lastRunAt ? (
-            <span>上次发送：{formatTime(settingsQuery.data.lastRunAt)}</span>
+            <span>
+              {ct("上次发送：{time}", {
+                time: formatTime(settingsQuery.data.lastRunAt),
+              })}
+            </span>
           ) : null}
         </div>
 
         <div className={styles.grid}>
           <div className={styles.option}>
             <span>
-              <b>每日问候</b>
-              <small>在指定时间附近发送一次，超过 3 小时窗口不再补发。</small>
+              <b>{ct("每日问候")}</b>
+              <small>{ct("在指定时间附近发送一次，超过 3 小时窗口不再补发。")}</small>
             </span>
             <span className={styles.optionControls}>
               <input
                 type="time"
-                aria-label="每日问候时间"
+                aria-label={ct("每日问候时间")}
                 data-testid="proactive-daily-time"
                 value={draft.dailyTime}
                 disabled={!draft.scheduleEnabled}
@@ -173,7 +184,7 @@ export function ProactiveCareTab({
               />
               <Switch
                 testId="proactive-schedule"
-                label="开启每日问候"
+                label={ct("开启每日问候")}
                 checked={draft.scheduleEnabled}
                 onChange={(scheduleEnabled) => patch({ scheduleEnabled })}
               />
@@ -182,13 +193,13 @@ export function ProactiveCareTab({
 
           <div className={styles.option}>
             <span>
-              <b>空闲提醒</b>
-              <small>连续 N 小时没有新消息时提醒一次；0 表示关闭。</small>
+              <b>{ct("空闲提醒")}</b>
+              <small>{ct("连续 N 小时没有新消息时提醒一次；0 表示关闭。")}</small>
             </span>
             <span className={styles.optionControls}>
               <input
                 type="number"
-                aria-label="空闲小时数"
+                aria-label={ct("空闲小时数")}
                 min={0}
                 max={168}
                 data-testid="proactive-idle-hours"
@@ -197,18 +208,18 @@ export function ProactiveCareTab({
                   idleHours: Number(event.target.value) || 0,
                 })}
               />
-              <span className={styles.unit}>小时</span>
+              <span className={styles.unit}>{ct("小时")}</span>
             </span>
           </div>
 
           <div className={styles.option}>
             <span>
-              <b>情绪关怀</b>
-              <small>最近 48 小时的情绪日记为焦虑/低落/疲惫时触发一次。</small>
+              <b>{ct("情绪关怀")}</b>
+              <small>{ct("最近 48 小时的情绪日记为焦虑/低落/疲惫时触发一次。")}</small>
             </span>
             <Switch
               testId="proactive-emotion"
-              label="开启情绪关怀"
+              label={ct("开启情绪关怀")}
               checked={draft.emotionTrigger}
               onChange={(emotionTrigger) => patch({ emotionTrigger })}
             />
@@ -216,12 +227,12 @@ export function ProactiveCareTab({
 
           <div className={styles.option}>
             <span>
-              <b>对话关怀</b>
-              <small>最近 24 小时的消息出现压力信号时触发一次。</small>
+              <b>{ct("对话关怀")}</b>
+              <small>{ct("最近 24 小时的消息出现压力信号时触发一次。")}</small>
             </span>
             <Switch
               testId="proactive-conversation"
-              label="开启对话关怀"
+              label={ct("开启对话关怀")}
               checked={draft.conversationTrigger}
               onChange={(conversationTrigger) => patch({
                 conversationTrigger,
@@ -231,13 +242,13 @@ export function ProactiveCareTab({
 
           <div className={styles.option}>
             <span>
-              <b>发送间隔</b>
-              <small>两次主动消息之间至少间隔这么久，避免打扰。</small>
+              <b>{ct("发送间隔")}</b>
+              <small>{ct("两次主动消息之间至少间隔这么久，避免打扰。")}</small>
             </span>
             <span className={styles.optionControls}>
               <input
                 type="number"
-                aria-label="发送间隔小时数"
+                aria-label={ct("发送间隔小时数")}
                 min={1}
                 max={168}
                 data-testid="proactive-cooldown"
@@ -246,20 +257,20 @@ export function ProactiveCareTab({
                   cooldownHours: Number(event.target.value) || 1,
                 })}
               />
-              <span className={styles.unit}>小时</span>
+              <span className={styles.unit}>{ct("小时")}</span>
             </span>
           </div>
 
           <div className={styles.option}>
             <span>
-              <b>模型生成文案</b>
+              <b>{ct("模型生成文案")}</b>
               <small>
-                已配置模型时尝试生成；未配置、失败或输出未通过安全过滤时回退模板。
+                {ct("已配置模型时尝试生成；未配置、失败或输出未通过安全过滤时回退模板。")}
               </small>
             </span>
             <Switch
               testId="proactive-model"
-              label="开启模型生成文案"
+              label={ct("开启模型生成文案")}
               checked={draft.modelEnabled}
               onChange={(modelEnabled) => patch({ modelEnabled })}
             />
@@ -273,14 +284,14 @@ export function ProactiveCareTab({
             loading={run.isPending}
             onClick={runNow}
           >
-            立即关怀一次
+            {ct("立即关怀一次")}
           </Button>
           <Button
             data-testid="proactive-save"
             loading={save.isPending}
             onClick={saveSettings}
           >
-            保存设置
+            {ct("保存设置")}
           </Button>
         </div>
       </section>
@@ -288,22 +299,22 @@ export function ProactiveCareTab({
       <section className={styles.card}>
         <div className={styles.head}>
           <div>
-            <h3>发送记录</h3>
-            <p>每次真正写入会话的消息都会留在这里，失败也会记录。</p>
+            <h3>{ct("发送记录")}</h3>
+            <p>{ct("每次真正写入会话的消息都会留在这里，失败也会记录。")}</p>
           </div>
-          <span className={styles.count}>{events.length} 条</span>
+          <span className={styles.count}>{ct("{n} 条", { n: events.length })}</span>
         </div>
         {eventsQuery.isLoading ? (
-          <Loading label="载入发送记录…" />
+          <Loading label={ct("载入发送记录…")} />
         ) : eventsQuery.isError ? (
           <ErrorState
-            message="发送记录加载失败"
+            message={ct("发送记录加载失败")}
             onRetry={() => void eventsQuery.refetch()}
           />
         ) : events.length === 0 ? (
           <Empty
-            title="还没有发送过主动关怀"
-            hint="开启设置后，命中触发条件时会自动出现在这里。"
+            title={ct("还没有发送过主动关怀")}
+            hint={ct("开启设置后，命中触发条件时会自动出现在这里。")}
           />
         ) : (
           <div className={styles.events}>
@@ -314,15 +325,15 @@ export function ProactiveCareTab({
                 data-testid="proactive-event"
               >
                 <div className={styles.eventHead}>
-                  <b>{TRIGGER_LABELS[event.trigger] ?? event.trigger}</b>
+                  <b>{ct(TRIGGER_LABELS[event.trigger] ?? event.trigger)}</b>
                   <StatusTag tone={event.status === "sent" ? "green" : "red"}>
-                    {event.status === "sent" ? "已发送" : "发送失败"}
+                    {event.status === "sent" ? ct("已发送") : ct("发送失败")}
                   </StatusTag>
                   <span data-testid="proactive-event-source">
                     <StatusTag
                       tone={event.generationSource === "model" ? "blue" : "neutral"}
                     >
-                      {SOURCE_LABELS[event.generationSource] ?? event.generationSource}
+                      {ct(SOURCE_LABELS[event.generationSource] ?? event.generationSource)}
                     </StatusTag>
                   </span>
                   <span className={styles.spacer} />
@@ -331,12 +342,14 @@ export function ProactiveCareTab({
                 <p>{event.message}</p>
                 <div className={styles.eventFoot}>
                   <span>
-                    {event.generationModel ? `模型：${event.generationModel} · ` : ""}
+                    {event.generationModel
+                      ? ct("模型：{model} · ", { model: event.generationModel })
+                      : ""}
                     {event.reason || "—"}
                   </span>
                   <span className={styles.spacer} />
                   {event.threadId ? (
-                    <Link to={`/chat?threadId=${event.threadId}`}>打开会话</Link>
+                    <Link to={`/chat?threadId=${event.threadId}`}>{ct("打开会话")}</Link>
                   ) : null}
                 </div>
               </article>

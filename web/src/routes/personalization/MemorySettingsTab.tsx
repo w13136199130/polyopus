@@ -3,6 +3,8 @@
 import { useEffect, useState } from "react";
 import { Button, ErrorState, Loading, Switch } from "@/components/ui";
 import type { MemorySettings } from "@/lib/api/wire";
+import { getLocale } from "@/lib/i18n";
+import { usePersonalizationMemoryT } from "@/lib/personalizationMemoryI18n";
 import {
   useExtractionJobs,
   useMemoryExport,
@@ -33,6 +35,7 @@ export function MemorySettingsTab({
   onNotice: (message: string) => void;
   onError: (message: string) => void;
 }) {
+  const ct = usePersonalizationMemoryT();
   const settingsQuery = useMemorySettings(agentId);
   const saveSettings = useSetMemorySettings(agentId);
   const pauseQuery = useMemoryPause();
@@ -48,11 +51,11 @@ export function MemorySettingsTab({
     if (settingsQuery.data) setDraft(settingsQuery.data);
   }, [settingsQuery.data]);
 
-  if (settingsQuery.isLoading) return <Loading label="读取记忆设置…" />;
+  if (settingsQuery.isLoading) return <Loading label={ct("读取记忆设置…")} />;
   if (settingsQuery.isError) {
     return (
       <ErrorState
-        message="记忆设置加载失败"
+        message={ct("记忆设置加载失败")}
         onRetry={() => void settingsQuery.refetch()}
       />
     );
@@ -78,9 +81,9 @@ export function MemorySettingsTab({
         extractorModel: draft.extractorModel,
       },
       {
-        onSuccess: () => onNotice("已保存记忆提取设置"),
+        onSuccess: () => onNotice(ct("已保存记忆提取设置")),
         onError: (err) => onError(
-          err instanceof Error ? err.message : "保存失败",
+          err instanceof Error ? err.message : ct("保存失败"),
         ),
       },
     );
@@ -95,30 +98,40 @@ export function MemorySettingsTab({
           </svg>
         </span>
         <div>
-          <h2>记忆设置</h2>
-          <p>控制当前专家是否使用记忆，以及对话内容何时被整理成长记忆。</p>
+          <h2>{ct("记忆设置")}</h2>
+          <p>{ct("控制当前专家是否使用记忆，以及对话内容何时被整理成长记忆。")}</p>
         </div>
       </header>
 
       <div className={styles.infoBanner} data-testid="memory-retrieval-note">
         <b>
-          召回方式：{retrieval?.label ?? "关键词召回"}
+          {ct("召回方式：{label}", {
+            label: retrieval?.label ? ct(retrieval.label) : ct("关键词召回"),
+          })}
         </b>
         <span>
           {retrieval
-            ? `${retrieval.description}；${retrieval.scoring}`
-            : "字符/二元组重合 + 类型提示 + 置信度加权；配置语义 embedding 后自动升级为混合召回。"}
+            ? ct("{description}；{scoring}", {
+              description: retrieval.description,
+              scoring: retrieval.scoring,
+            })
+            : ct("字符/二元组重合 + 类型提示 + 置信度加权；配置语义 embedding 后自动升级为混合召回。")}
         </span>
         {retrieval?.embedding?.model ? (
           <span data-testid="memory-retrieval-embedding">
-            语义 embedding：{retrieval.embedding.provider ?? retrieval.embedding.serviceId}
-            {" / "}{retrieval.embedding.model}
-            {" ("}{retrieval.embedding.strategy ?? "remote"}{")"}
+            {ct("语义 embedding：{provider} / {model} ({strategy})", {
+              provider: retrieval.embedding.provider
+                ?? retrieval.embedding.serviceId ?? "",
+              model: retrieval.embedding.model,
+              strategy: retrieval.embedding.strategy ?? "remote",
+            })}
           </span>
         ) : null}
         {retrieval?.fallbackReason ? (
           <span data-testid="memory-retrieval-fallback">
-            当前降级原因：{retrieval.fallbackReason}
+            {ct("当前降级原因：{reason}", {
+              reason: retrieval.fallbackReason,
+            })}
           </span>
         ) : null}
       </div>
@@ -131,16 +144,16 @@ export function MemorySettingsTab({
             </svg>
           </span>
           <div className={styles.rowBody}>
-            <h3>存储记忆</h3>
-            <p>允许专家读取已有记忆，并从新对话中持续积累记忆。</p>
+            <h3>{ct("存储记忆")}</h3>
+            <p>{ct("允许专家读取已有记忆，并从新对话中持续积累记忆。")}</p>
           </div>
           <div className={styles.rowControl}>
             <span className={draft.enabled ? styles.stateOn : styles.stateOff}>
-              {draft.enabled ? "已开启" : "已关闭"}
+              {draft.enabled ? ct("已开启") : ct("已关闭")}
             </span>
             <Switch
               checked={draft.enabled}
-              label="启用记忆"
+              label={ct("启用记忆")}
               testId="memory-extract-enabled"
               onChange={(next) => setDraft((current) => ({
                 ...current, enabled: next,
@@ -158,8 +171,8 @@ export function MemorySettingsTab({
             </svg>
           </span>
           <div className={styles.rowBody}>
-            <h3>记忆提取时机</h3>
-            <p>选择何时把对话记忆整理为可召回的长期记忆。</p>
+            <h3>{ct("记忆提取时机")}</h3>
+            <p>{ct("选择何时把对话记忆整理为可召回的长期记忆。")}</p>
             <div className={styles.radioGroup}>
               {[
                 ["turn_end", "回合结束立即提炼", "每次回复完成后立即整理，最及时。"],
@@ -185,15 +198,15 @@ export function MemorySettingsTab({
                   />
                   <span className={styles.radioText}>
                     <b>
-                      {title}
+                      {ct(title)}
                       {value === "idle" ? (
-                        <em className={styles.recommendTag}>推荐</em>
+                        <em className={styles.recommendTag}>{ct("推荐")}</em>
                       ) : null}
                     </b>
-                    <small>{hint}</small>
+                    <small>{ct(hint)}</small>
                     {value === "idle" && draft.captureMode === "idle" ? (
                       <span className={styles.inlineNumber}>
-                        对话空闲
+                        {ct("对话空闲")}
                         <input
                           type="number"
                           min={0}
@@ -205,12 +218,12 @@ export function MemorySettingsTab({
                             idleMinutes: Number(event.target.value) || 0,
                           }))}
                         />
-                        分钟后提炼
+                        {ct("分钟后提炼")}
                       </span>
                     ) : null}
                     {value === "interval" && draft.captureMode === "interval" ? (
                       <span className={styles.inlineNumber}>
-                        每
+                        {ct("每")}
                         <input
                           type="number"
                           min={1}
@@ -222,7 +235,7 @@ export function MemorySettingsTab({
                             intervalMinutes: Number(event.target.value) || 1,
                           }))}
                         />
-                        分钟提炼一次
+                        {ct("分钟提炼一次")}
                       </span>
                     ) : null}
                   </span>
@@ -230,8 +243,7 @@ export function MemorySettingsTab({
               ))}
             </div>
             <div className={styles.infoBanner}>
-              空闲时间只决定何时开始提炼；请求超时或临时服务错误会按设置重试，
-              模型不可用时自动回退规则提取，不会阻塞对话；失败原因会记录到审计日志（memory.extract_fallback）。
+              {ct("空闲时间只决定何时开始提炼；请求超时或临时服务错误会按设置重试， 模型不可用时自动回退规则提取，不会阻塞对话；失败原因会记录到审计日志（memory.extract_fallback）。")}
             </div>
           </div>
         </div>
@@ -245,8 +257,8 @@ export function MemorySettingsTab({
             </svg>
           </span>
           <div className={styles.rowBody}>
-            <h3>记忆提取模型</h3>
-            <p>选择规则提取或一个已配置模型；模型失败会自动回退规则。</p>
+            <h3>{ct("记忆提取模型")}</h3>
+            <p>{ct("选择规则提取或一个已配置模型；模型失败会自动回退规则。")}</p>
             <select
               className={styles.settingsSelect}
               data-testid="memory-extractor-model"
@@ -255,7 +267,7 @@ export function MemorySettingsTab({
                 ...current, extractorModel: event.target.value,
               }))}
             >
-              <option value="">规则提取（不使用模型）</option>
+              <option value="">{ct("规则提取（不使用模型）")}</option>
               {extractorModels.map((model) => (
                 <option key={model.modelId} value={model.name}>
                   {model.name}
@@ -274,25 +286,27 @@ export function MemorySettingsTab({
             </svg>
           </span>
           <div className={styles.rowBody} data-testid="memory-extraction-jobs">
-            <h3>提取失败队列</h3>
+            <h3>{ct("提取失败队列")}</h3>
             <p>
-              模型抽取失败时保留原始素材与错误原因，可修正模型配置后幂等重试；
-              同一批素材重复失败只更新同一条任务。
+              {ct("模型抽取失败时保留原始素材与错误原因，可修正模型配置后幂等重试； 同一批素材重复失败只更新同一条任务。")}
             </p>
             <span className={styles.cardHint} data-testid="memory-extraction-stats">
-              失败 {extractionStats?.failed ?? 0} · 运行中 {extractionStats?.running ?? 0}
-              {" "}· 已完成 {extractionStats?.done ?? 0}
+              {ct("失败 {failed} · 运行中 {running} · 已完成 {done}", {
+                failed: extractionStats?.failed ?? 0,
+                running: extractionStats?.running ?? 0,
+                done: extractionStats?.done ?? 0,
+              })}
             </span>
             {extractionJobsQuery.isLoading ? (
-              <Loading label="读取提取失败队列…" />
+              <Loading label={ct("读取提取失败队列…")} />
             ) : extractionJobsQuery.isError ? (
               <ErrorState
-                message="提取失败队列加载失败"
+                message={ct("提取失败队列加载失败")}
                 onRetry={() => void extractionJobsQuery.refetch()}
               />
             ) : failedJobs.length === 0 ? (
               <span className={styles.cardHint} data-testid="memory-extraction-empty">
-                暂无失败任务
+                {ct("暂无失败任务")}
               </span>
             ) : (
               <div className={styles.extractionList}>
@@ -303,13 +317,19 @@ export function MemorySettingsTab({
                     data-testid="memory-extraction-job"
                   >
                     <div className={styles.extractionBody}>
-                      <b>{job.error || job.errorCode || "未知错误"}</b>
+                      <b>{job.error || job.errorCode || ct("未知错误")}</b>
                       <span>
-                        模型 {job.model || "规则提取"} · 线程 {job.threadId || "—"}
-                        {" "}· 原始事件 {job.rawEventIds.length} · 已尝试 {job.attempts} 次
+                        {ct("模型 {model} · 线程 {thread} · 原始事件 {events} · 已尝试 {attempts} 次", {
+                          model: job.model || ct("规则提取"),
+                          thread: job.threadId || "—",
+                          events: job.rawEventIds.length,
+                          attempts: job.attempts,
+                        })}
                       </span>
                       {job.errorCode ? (
-                        <small>错误码：{job.errorCode}</small>
+                        <small>
+                          {ct("错误码：{code}", { code: job.errorCode })}
+                        </small>
                       ) : null}
                     </div>
                     <Button
@@ -320,15 +340,15 @@ export function MemorySettingsTab({
                       onClick={() => retryExtraction.mutate(job.jobId, {
                         onSuccess: (result) => onNotice(
                           result.status === "done"
-                            ? "已重试记忆提取"
-                            : "重试后仍未提取成功",
+                            ? ct("已重试记忆提取")
+                            : ct("重试后仍未提取成功"),
                         ),
                         onError: (err) => onError(
-                          err instanceof Error ? err.message : "重试失败",
+                          err instanceof Error ? err.message : ct("重试失败"),
                         ),
                       })}
                     >
-                      重试
+                      {ct("重试")}
                     </Button>
                   </div>
                 ))}
@@ -346,28 +366,28 @@ export function MemorySettingsTab({
             </svg>
           </span>
           <div className={styles.rowBody}>
-            <h3>记忆高级设置</h3>
-            <p>账号级暂停、导出与作用范围。</p>
+            <h3>{ct("记忆高级设置")}</h3>
+            <p>{ct("账号级暂停、导出与作用范围。")}</p>
             <div className={styles.advanced}>
               <div className={styles.settingRow}>
-                <span className={styles.pauseLabel}>暂停写入（账号级）</span>
+                <span className={styles.pauseLabel}>{ct("暂停写入（账号级）")}</span>
                 <Switch
                   checked={paused}
                   disabled={pauseQuery.isLoading || setPause.isPending}
-                  label="暂停记忆写入"
+                  label={ct("暂停记忆写入")}
                   testId="memory-pause"
                   onChange={(next) =>
                     setPause.mutate({ paused: next }, {
                       onSuccess: () => onNotice(
-                        next ? "已暂停记忆写入" : "已恢复记忆写入",
+                        next ? ct("已暂停记忆写入") : ct("已恢复记忆写入"),
                       ),
                       onError: (err) => onError(
-                        err instanceof Error ? err.message : "状态更新失败",
+                        err instanceof Error ? err.message : ct("状态更新失败"),
                       ),
                     })}
                 />
                 <span className={styles.cardHint}>
-                  {paused ? "当前已暂停写入。" : "当前会按规则写入记忆。"}
+                  {paused ? ct("当前已暂停写入。") : ct("当前会按规则写入记忆。")}
                 </span>
               </div>
               <div className={styles.settingRow}>
@@ -389,24 +409,28 @@ export function MemorySettingsTab({
                       URL.revokeObjectURL(url);
                     },
                     onError: (err) => onError(
-                      err instanceof Error ? err.message : "导出失败",
+                      err instanceof Error ? err.message : ct("导出失败"),
                     ),
                   })}
                 >
-                  导出 JSON
+                  {ct("导出 JSON")}
                 </Button>
               </div>
               <p className={styles.scopeNote}>
-                {agentId
-                  ? "当前查看的是所选专家的记忆；专家记忆包含该专家自己的条目和账号级（*）条目。"
-                  : "当前查看的是账号级记忆，未按专家过滤。"}
-                暂停写入仍是账号级设置；MEMORY.md / USER.md 为只读投影。
+                {`${agentId
+                  ? ct("当前查看的是所选专家的记忆；专家记忆包含该专家自己的条目和账号级（*）条目。")
+                  : ct("当前查看的是账号级记忆，未按专家过滤。")}${
+                  ct("暂停写入仍是账号级设置；MEMORY.md / USER.md 为只读投影。")
+                }`}
               </p>
               <span className={styles.cardHint}>
-                最近一次后台提取：
-                {settingsQuery.data?.lastRunAt
-                  ? new Date(settingsQuery.data.lastRunAt).toLocaleString("zh-CN")
-                  : "尚未运行"}
+                {ct("最近一次后台提取：{time}", {
+                  time: settingsQuery.data?.lastRunAt
+                    ? new Date(settingsQuery.data.lastRunAt).toLocaleString(
+                      getLocale() === "en-US" ? "en-US" : "zh-CN",
+                    )
+                    : ct("尚未运行"),
+                })}
               </span>
             </div>
           </div>
@@ -415,14 +439,14 @@ export function MemorySettingsTab({
 
       <footer className={styles.settingsFooter}>
         <span className={styles.cardHint}>
-          保存后新会话生效；当前对话不会被删除。
+          {ct("保存后新会话生效；当前对话不会被删除。")}
         </span>
         <Button
           data-testid="memory-settings-save"
           loading={saveSettings.isPending}
           onClick={save}
         >
-          保存
+          {ct("保存")}
         </Button>
       </footer>
     </div>

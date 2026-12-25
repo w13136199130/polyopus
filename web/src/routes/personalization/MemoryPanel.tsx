@@ -5,6 +5,7 @@ import {
 import type {
   MemoryAtom, MemoryKind, MemoryStatus, MemoryTopic,
 } from "@/lib/api/wire";
+import { usePersonalizationMemoryT } from "@/lib/personalizationMemoryI18n";
 import {
   useCreateEmotion,
   useCreateMemory,
@@ -45,6 +46,7 @@ import {
 
 /** 个性化 · 记忆：Octop 风格的概览 / 沉淀 / 长期 / 画像 / 文件视图。 */
 export function MemoryPanel({ agentId }: { agentId?: string } = {}) {
+  const ct = usePersonalizationMemoryT();
   const memoriesQuery = useMemories({ agentId });
   const summaryQuery = useMemorySummary(agentId);
   const pauseQuery = useMemoryPause();
@@ -162,13 +164,13 @@ export function MemoryPanel({ agentId }: { agentId?: string } = {}) {
     const groups = new Map<string, typeof events>();
     for (const event of events) {
       if (eventKind !== "all" && event.kind !== eventKind) continue;
-      const day = (event.createdAt ?? "").slice(0, 10) || "未知日期";
+      const day = (event.createdAt ?? "").slice(0, 10) || ct("未知日期");
       const list = groups.get(day) ?? [];
       list.push(event);
       groups.set(day, list);
     }
     return [...groups.entries()];
-  }, [events, eventKind]);
+  }, [events, eventKind, ct]);
 
   const emotions = emotionsQuery.data?.items ?? [];
 
@@ -199,7 +201,7 @@ export function MemoryPanel({ agentId }: { agentId?: string } = {}) {
       {
         onSuccess: () => setNotice(message),
         onError: (cause) => setError(
-          cause instanceof Error ? cause.message : "操作失败",
+          cause instanceof Error ? cause.message : ct("操作失败"),
         ),
       },
     );
@@ -224,11 +226,11 @@ export function MemoryPanel({ agentId }: { agentId?: string } = {}) {
       onSuccess: (data) => {
         setRebuildOpen(false);
         setOpenTopics(data.items[0] ? [data.items[0].topicId] : []);
-        setNotice(`已重建 ${data.items.length} 个主题`);
+        setNotice(ct("已重建 {n} 个主题", { n: data.items.length }));
       },
       onError: (cause) => {
         setRebuildOpen(false);
-        setError(cause instanceof Error ? cause.message : "重建失败");
+        setError(cause instanceof Error ? cause.message : ct("重建失败"));
       },
     });
   }
@@ -243,10 +245,10 @@ export function MemoryPanel({ agentId }: { agentId?: string } = {}) {
       {
         onSuccess: () => {
           setEditingTopic(null);
-          setNotice("已更新主题");
+          setNotice(ct("已更新主题"));
         },
         onError: (cause) => setError(
-          cause instanceof Error ? cause.message : "更新失败",
+          cause instanceof Error ? cause.message : ct("更新失败"),
         ),
       },
     );
@@ -257,11 +259,11 @@ export function MemoryPanel({ agentId }: { agentId?: string } = {}) {
     deleteTopic.mutate(deletingTopic.topicId, {
       onSuccess: () => {
         setDeletingTopic(null);
-        setNotice("已删除主题，原子记忆仍保留");
+        setNotice(ct("已删除主题，原子记忆仍保留"));
       },
       onError: (cause) => {
         setDeletingTopic(null);
-        setError(cause instanceof Error ? cause.message : "删除失败");
+        setError(cause instanceof Error ? cause.message : ct("删除失败"));
       },
     });
   }
@@ -284,7 +286,7 @@ export function MemoryPanel({ agentId }: { agentId?: string } = {}) {
 
   return (
     <div className={styles.panel}>
-      <nav className={styles.tabs} aria-label="记忆功能">
+      <nav className={styles.tabs} aria-label={ct("记忆功能")}>
         {TABS.map(([key, label, icon]) => (
           <button
             key={key}
@@ -297,7 +299,7 @@ export function MemoryPanel({ agentId }: { agentId?: string } = {}) {
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path d={icons[icon]} />
             </svg>
-            {label}
+            {ct(label)}
             {key === "sediment" && pendingCount > 0 ? (
               <span className={styles.tabBadge}>{pendingCount}</span>
             ) : null}
@@ -425,9 +427,11 @@ export function MemoryPanel({ agentId }: { agentId?: string } = {}) {
             {
               onSuccess: () => {
                 setCreating(false);
-                setNotice("已新增记忆");
+                setNotice(ct("已新增记忆"));
               },
-              onError: (err) => setError(err instanceof Error ? err.message : "新增失败"),
+              onError: (err) => setError(
+                err instanceof Error ? err.message : ct("新增失败"),
+              ),
             },
           );
         }}
@@ -449,9 +453,11 @@ export function MemoryPanel({ agentId }: { agentId?: string } = {}) {
             {
               onSuccess: () => {
                 setEditing(null);
-                setNotice("已保存记忆");
+                setNotice(ct("已保存记忆"));
               },
-              onError: (err) => setError(err instanceof Error ? err.message : "保存失败"),
+              onError: (err) => setError(
+                err instanceof Error ? err.message : ct("保存失败"),
+              ),
             },
           );
         }}
@@ -460,11 +466,11 @@ export function MemoryPanel({ agentId }: { agentId?: string } = {}) {
       <Dialog
         open={deleting !== null}
         onOpenChange={(open) => { if (!open) setDeleting(null); }}
-        title="删除记忆"
+        title={ct("删除记忆")}
         description={deleting ? deleting.text.slice(0, 120) : undefined}
         footer={
           <>
-            <Button variant="ghost" onClick={() => setDeleting(null)}>取消</Button>
+            <Button variant="ghost" onClick={() => setDeleting(null)}>{ct("取消")}</Button>
             <Button
               variant="danger"
               data-testid="memory-delete-confirm"
@@ -474,29 +480,33 @@ export function MemoryPanel({ agentId }: { agentId?: string } = {}) {
                 deleteMemory.mutate(deleting.id, {
                   onSuccess: () => {
                     setDeleting(null);
-                    setNotice("已删除记忆");
+                    setNotice(ct("已删除记忆"));
                   },
-                  onError: (err) => setError(err instanceof Error ? err.message : "删除失败"),
+                  onError: (err) => setError(
+                    err instanceof Error ? err.message : ct("删除失败"),
+                  ),
                 });
               }}
             >
-              确认删除
+              {ct("确认删除")}
             </Button>
           </>
         }
       >
-        <p className={pageStyles.dialogNote}>删除后不再参与检索；该操作会留审计记录。</p>
+        <p className={pageStyles.dialogNote}>
+          {ct("删除后不再参与检索；该操作会留审计记录。")}
+        </p>
       </Dialog>
 
       <Dialog
         open={deletingEmotion !== null}
         onOpenChange={(open) => { if (!open) setDeletingEmotion(null); }}
-        title="删除情绪记录"
+        title={ct("删除情绪记录")}
         description={deletingEmotion?.note.slice(0, 120)}
         footer={
           <>
             <Button variant="ghost" onClick={() => setDeletingEmotion(null)}>
-              取消
+              {ct("取消")}
             </Button>
             <Button
               variant="danger"
@@ -508,31 +518,33 @@ export function MemoryPanel({ agentId }: { agentId?: string } = {}) {
                 deleteEmotion.mutate(entry.entryId, {
                   onSuccess: () => {
                     setDeletingEmotion(null);
-                    setNotice("已删除情绪记录");
+                    setNotice(ct("已删除情绪记录"));
                   },
                   onError: (err) => setError(
-                    err instanceof Error ? err.message : "删除失败",
+                    err instanceof Error ? err.message : ct("删除失败"),
                   ),
                 });
               }}
             >
-              删除
+              {ct("删除")}
             </Button>
           </>
         }
       >
-        <p className={pageStyles.dialogNote}>只删除这条情绪记录，不影响记忆。</p>
+        <p className={pageStyles.dialogNote}>
+          {ct("只删除这条情绪记录，不影响记忆。")}
+        </p>
       </Dialog>
 
       <Dialog
         open={deletingThread !== null}
         onOpenChange={(open) => { if (!open) setDeletingThread(null); }}
-        title="删除会话"
+        title={ct("删除会话")}
         description={deletingThread?.title}
         footer={
           <>
             <Button variant="ghost" onClick={() => setDeletingThread(null)}>
-              取消
+              {ct("取消")}
             </Button>
             <Button
               variant="danger"
@@ -544,58 +556,58 @@ export function MemoryPanel({ agentId }: { agentId?: string } = {}) {
                 deleteThread.mutate({ threadId: target.threadId }, {
                   onSuccess: () => {
                     setDeletingThread(null);
-                    setNotice("已删除会话");
+                    setNotice(ct("已删除会话"));
                   },
                   onError: (err) => setError(
-                    err instanceof Error ? err.message : "删除失败",
+                    err instanceof Error ? err.message : ct("删除失败"),
                   ),
                 });
               }}
             >
-              删除
+              {ct("删除")}
             </Button>
           </>
         }
       >
         <p className={pageStyles.dialogNote}>
-          删除后会话从列表隐藏并保留审计；不影响已生成的记忆。
+          {ct("删除后会话从列表隐藏并保留审计；不影响已生成的记忆。")}
         </p>
       </Dialog>
 
       <Dialog
         open={rebuildOpen}
         onOpenChange={setRebuildOpen}
-        title="重建记忆树？"
-        description="按最新生效记忆重新聚类"
+        title={ct("重建记忆树？")}
+        description={ct("按最新生效记忆重新聚类")}
         footer={
           <>
             <Button variant="ghost" onClick={() => setRebuildOpen(false)}>
-              取消
+              {ct("取消")}
             </Button>
             <Button
               data-testid="memory-tree-rebuild-confirm"
               loading={rebuildTopics.isPending}
               onClick={runRebuild}
             >
-              确认重建
+              {ct("确认重建")}
             </Button>
           </>
         }
       >
         <p className={pageStyles.dialogNote}>
-          已有主题会被重新聚类，手动改过的标题和摘要会重置；原子记忆本身不受影响。
+          {ct("已有主题会被重新聚类，手动改过的标题和摘要会重置；原子记忆本身不受影响。")}
         </p>
       </Dialog>
 
       <Dialog
         open={editingTopic !== null}
         onOpenChange={(open) => { if (!open) setEditingTopic(null); }}
-        title="编辑主题"
+        title={ct("编辑主题")}
         description={editingTopic?.topicId}
         footer={
           <>
             <Button variant="ghost" onClick={() => setEditingTopic(null)}>
-              取消
+              {ct("取消")}
             </Button>
             <Button
               data-testid="memory-topic-save"
@@ -603,14 +615,14 @@ export function MemoryPanel({ agentId }: { agentId?: string } = {}) {
               disabled={!topicTitle.trim()}
               onClick={saveTopic}
             >
-              保存
+              {ct("保存")}
             </Button>
           </>
         }
       >
         <div className={pageStyles.form}>
           <label className={pageStyles.field}>
-            标题 *
+            {ct("标题 *")}
             <input
               data-testid="memory-topic-title"
               value={topicTitle}
@@ -619,7 +631,7 @@ export function MemoryPanel({ agentId }: { agentId?: string } = {}) {
             />
           </label>
           <label className={pageStyles.field}>
-            摘要
+            {ct("摘要")}
             <textarea
               data-testid="memory-topic-summary"
               rows={4}
@@ -634,12 +646,12 @@ export function MemoryPanel({ agentId }: { agentId?: string } = {}) {
       <Dialog
         open={deletingTopic !== null}
         onOpenChange={(open) => { if (!open) setDeletingTopic(null); }}
-        title="删除主题"
+        title={ct("删除主题")}
         description={deletingTopic?.title}
         footer={
           <>
             <Button variant="ghost" onClick={() => setDeletingTopic(null)}>
-              取消
+              {ct("取消")}
             </Button>
             <Button
               variant="danger"
@@ -647,13 +659,13 @@ export function MemoryPanel({ agentId }: { agentId?: string } = {}) {
               loading={deleteTopic.isPending}
               onClick={removeTopic}
             >
-              删除主题
+              {ct("删除主题")}
             </Button>
           </>
         }
       >
         <p className={pageStyles.dialogNote}>
-          只删除主题分组和摘要，不会删除里面的原子记忆。
+          {ct("只删除主题分组和摘要，不会删除里面的原子记忆。")}
         </p>
       </Dialog>
     </div>

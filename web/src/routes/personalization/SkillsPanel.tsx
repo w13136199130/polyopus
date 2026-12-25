@@ -21,6 +21,7 @@ import {
 import { useAgents } from "@/features/agents/api";
 import { MarkdownView } from "@/components/markdown/MarkdownView";
 import { useDebouncedValue } from "@/lib/useDebouncedValue";
+import { usePersonalizationSkillsT } from "@/lib/personalizationSkillsI18n";
 import icons from "@/layouts/icons";
 import { MarketSkillCard } from "@/features/skills/MarketSkillCard";
 import { SkillDetailMeta } from "@/features/skills/SkillDetailMeta";
@@ -44,6 +45,7 @@ export function SkillsPanel({
   /** Show the whole library with checkboxes; off = only this expert's bindings. */
   catalogBindings?: boolean;
 } = {}) {
+  const ct = usePersonalizationSkillsT();
   const manageBindings = Boolean(expertId);
   const draftBindingsMode = manageBindings && catalogBindings;
   const catalogQuery = useSkillCatalog();
@@ -127,20 +129,31 @@ export function SkillsPanel({
     }));
   }
 
+  function toggleResultMessage(enabled: boolean, builtin: boolean, name?: string) {
+    if (builtin) {
+      return name
+        ? ct(enabled ? "已启用内置技能「{name}」" : "已停用内置技能「{name}」", { name })
+        : ct(enabled ? "已启用内置技能" : "已停用内置技能");
+    }
+    return name
+      ? ct(enabled ? "已启用技能「{name}」" : "已停用技能「{name}」", { name })
+      : ct(enabled ? "已启用技能" : "已停用技能");
+  }
+
   function toggleSkill(skillId: string, enabled: boolean, builtin: boolean, name?: string) {
     setNotice(null);
     if (manageBindings) {
       if (draftBindingsMode) {
         if (!draftBindings.includes(skillId)) {
           setNotice({
-            message: "先在卡片上勾选装配，再调整启用状态",
+            message: ct("先在卡片上勾选装配，再调整启用状态"),
             tone: "warning",
           });
           return;
         }
         setDraftEnabled((current) => ({ ...current, [skillId]: enabled }));
         setNotice({
-          message: "已更新草稿，保存装配后生效",
+          message: ct("已更新草稿，保存装配后生效"),
           tone: enabled ? "success" : "warning",
         });
         return;
@@ -148,7 +161,7 @@ export function SkillsPanel({
       const items = expertItems();
       if (!items.some((item) => item.skillId === skillId)) {
         setNotice({
-          message: "先装配该技能，再调整启用状态",
+          message: ct("先装配该技能，再调整启用状态"),
           tone: "warning",
         });
         return;
@@ -159,7 +172,7 @@ export function SkillsPanel({
         )),
         {
           onSuccess: () => setNotice({
-            message: `${enabled ? "已启用" : "已停用"}${builtin ? "内置技能" : "技能"}${name ? `「${name}」` : ""}`,
+            message: toggleResultMessage(enabled, builtin, name),
             tone: enabled ? "success" : "warning",
           }),
           onError: (cause) => setNotice({
@@ -172,7 +185,7 @@ export function SkillsPanel({
     }
     setEnabled.mutate({ skillId, enabled }, {
       onSuccess: () => setNotice({
-        message: `${enabled ? "已启用" : "已停用"}${builtin ? "内置技能" : "技能"}${name ? `「${name}」` : ""}`,
+        message: toggleResultMessage(enabled, builtin, name),
         tone: enabled ? "success" : "warning",
       }),
       onError: (cause) => setNotice({
@@ -205,7 +218,9 @@ export function SkillsPanel({
       : items.filter((item) => item.skillId !== skillId);
     setAgentSkills.mutate(next, {
       onError: (cause) => setNotice({
-        message: cause instanceof Error ? `操作失败：${cause.message}` : "操作失败",
+        message: cause instanceof Error
+          ? ct("操作失败：{message}", { message: cause.message })
+          : ct("操作失败"),
         tone: "error",
       }),
     });
@@ -221,14 +236,19 @@ export function SkillsPanel({
         })),
       );
       setNotice({
-        message: `已保存技能装配（${draftBindings.length} 个）`,
+        message: ct("已保存技能装配（{n} 个）", { n: draftBindings.length }),
         tone: "success",
       });
     } catch (cause) {
+      if (!(cause instanceof Error)) {
+        setNotice({ message: ct("保存失败"), tone: "error" });
+        return;
+      }
+      const error = skillActionError(cause);
+      const prefix = ct("操作失败：");
+      const detail = error.startsWith(prefix) ? error.slice(prefix.length) : error;
       setNotice({
-        message: cause instanceof Error
-          ? `保存失败：${skillActionError(cause).replace(/^操作失败：/, "")}`
-          : "保存失败",
+        message: ct("保存失败：{message}", { message: detail }),
         tone: "error",
       });
     }
@@ -246,10 +266,15 @@ export function SkillsPanel({
       setAgentSkills.mutate(next, {
         onSuccess: () => {
           setUninstallTarget(null);
-          setNotice({ message: `已卸载「${skill.name}」`, tone: "success" });
+          setNotice({
+            message: ct("已卸载「{name}」", { name: skill.name }),
+            tone: "success",
+          });
         },
         onError: (cause) => setNotice({
-          message: cause instanceof Error ? `卸载失败：${cause.message}` : "卸载失败",
+          message: cause instanceof Error
+            ? ct("卸载失败：{message}", { message: cause.message })
+            : ct("卸载失败"),
           tone: "error",
         }),
       });
@@ -260,10 +285,15 @@ export function SkillsPanel({
       {
         onSuccess: () => {
           setUninstallTarget(null);
-          setNotice({ message: `已卸载「${skill.name}」`, tone: "success" });
+          setNotice({
+            message: ct("已卸载「{name}」", { name: skill.name }),
+            tone: "success",
+          });
         },
         onError: (cause) => setNotice({
-          message: cause instanceof Error ? `卸载失败：${cause.message}` : "卸载失败",
+          message: cause instanceof Error
+            ? ct("卸载失败：{message}", { message: cause.message })
+            : ct("卸载失败"),
           tone: "error",
         }),
       },
@@ -369,12 +399,12 @@ export function SkillsPanel({
     );
   }
   if (catalogQuery.isLoading || packsQuery.isLoading) {
-    return <Loading label="载入技能库…" />;
+    return <Loading label={ct("载入技能库…")} />;
   }
   if (catalogQuery.isError || packsQuery.isError) {
     return (
       <ErrorState
-        message="技能库加载失败"
+        message={ct("技能库加载失败")}
         onRetry={() => {
           void catalogQuery.refetch();
           void packsQuery.refetch();
@@ -385,7 +415,7 @@ export function SkillsPanel({
 
   async function install(entry: SkillMarketEntry, closeDrawer = false) {
     if (!selectedExpertId) {
-      setNotice({ message: "请先选择要安装到的专家", tone: "error" });
+      setNotice({ message: ct("请先选择要安装到的专家"), tone: "error" });
       return;
     }
     setInstalling(entry.entryId);
@@ -397,14 +427,19 @@ export function SkillsPanel({
         agentId: selectedExpertId ?? undefined,
       });
       setNotice({
-        message: `已安装「${pack.name}」（${pack.skillCount} 个技能）`,
+        message: ct("已安装「{name}」（{n} 个技能）", {
+          name: pack.name,
+          n: pack.skillCount,
+        }),
         tone: "success",
       });
       setSub("installed");
       if (closeDrawer) setMarketOpen(false);
     } catch (cause) {
       setNotice({
-        message: cause instanceof Error ? `安装失败：${cause.message}` : "安装失败",
+        message: cause instanceof Error
+          ? ct("安装失败：{message}", { message: cause.message })
+          : ct("安装失败"),
         tone: "error",
       });
     } finally {
@@ -421,7 +456,7 @@ export function SkillsPanel({
         installTestId="personal-market-install"
         installing={installing === entry.entryId}
         disabled={!selectedExpertId}
-        disabledTitle="请先选择专家"
+        disabledTitle={ct("请先选择专家")}
         compact={compact}
         onInstall={() => void install(entry, compact)}
       />
@@ -432,11 +467,13 @@ export function SkillsPanel({
     <div className={styles.panel}>
       {!manageBindings && !hideExpertBar ? (
         <div className={styles.skillsExpertBar} data-testid="skills-expert-bar">
-          <span className={styles.skillsExpertLabel}>专家</span>
+          <span className={styles.skillsExpertLabel}>{ct("专家")}</span>
           {agentsQuery.isLoading ? (
-            <span className={styles.miniMeta}>载入专家…</span>
+            <span className={styles.miniMeta}>{ct("载入专家…")}</span>
           ) : agents.length === 0 ? (
-            <span className={styles.miniMeta}>暂无专家，请先在专家页创建</span>
+            <span className={styles.miniMeta}>
+              {ct("暂无专家，请先在专家页创建")}
+            </span>
           ) : (
             agents.map((agent) => (
               <button
@@ -455,7 +492,7 @@ export function SkillsPanel({
         </div>
       ) : null}
       <Tabs
-        ariaLabel="技能分区"
+        ariaLabel={ct("技能分区")}
         size="lg"
         value={sub}
         onChange={(next) => {
@@ -463,7 +500,7 @@ export function SkillsPanel({
           setQuery("");
         }}
         items={SUB_TABS.map(([key, label]) => ({
-          key, label, testId: `personal-skills-tab-${key}`,
+          key, label: ct(label), testId: `personal-skills-tab-${key}`,
         }))}
       />
       <Toast
@@ -478,17 +515,25 @@ export function SkillsPanel({
             <input
               className={styles.skillsSearch}
               type="search"
-              placeholder="搜索技能"
-              aria-label="搜索已安装技能"
+              placeholder={ct("搜索技能")}
+              aria-label={ct("搜索已安装技能")}
               value={query}
               onChange={(event) => setQuery(event.target.value)}
             />
             <span>
               {manageBindings
-                ? `共 ${installedSkills.length} 个技能 · 已装配 ${draftBindings.length} 个`
-                : `共 ${installedSkills.length} 个技能 · 已装配到${
-                  selectedExpert ? ` ${selectedExpert.name}` : "未选择专家"
-                }`}
+                ? ct("共 {total} 个技能 · 已装配 {bound} 个", {
+                  total: installedSkills.length,
+                  bound: draftBindings.length,
+                })
+                : selectedExpert
+                  ? ct("共 {total} 个技能 · 已装配到 {name}", {
+                    total: installedSkills.length,
+                    name: selectedExpert.name,
+                  })
+                  : ct("共 {total} 个技能 · 已装配到未选择专家", {
+                    total: installedSkills.length,
+                  })}
             </span>
             <span className={styles.spacer} />
             <ViewToggle
@@ -499,8 +544,8 @@ export function SkillsPanel({
             <button
               type="button"
               className={styles.refreshButton}
-              aria-label="刷新已安装技能"
-              title="刷新"
+              aria-label={ct("刷新已安装技能")}
+              title={ct("刷新")}
               data-testid="installed-refresh"
               disabled={catalogQuery.isFetching}
               onClick={() => void catalogQuery.refetch()}
@@ -516,18 +561,18 @@ export function SkillsPanel({
                 loading={setAgentSkills.isPending}
                 onClick={() => void saveBindings()}
               >
-                保存装配
+                {ct("保存装配")}
               </Button>
             ) : !embedded ? (
               <Link to="/skills">
-                <Button size="sm" variant="outline">管理技能包</Button>
+                <Button size="sm" variant="outline">{ct("管理技能包")}</Button>
               </Link>
             ) : null}
           </div>
           {visibleSkills.length === 0 ? (
             <Empty
-              title={query ? "没有匹配的技能" : "还没有已安装技能"}
-              hint="到「技能市场」安装，或到「技能包」创建技能。"
+              title={query ? ct("没有匹配的技能") : ct("还没有已安装技能")}
+              hint={ct("到「技能市场」安装，或到「技能包」创建技能。")}
             />
           ) : skillView === "card" ? (
             <div className={styles.skillGrid}>
@@ -537,7 +582,7 @@ export function SkillsPanel({
                   skill={skill}
                   builtin={false}
                   selectable={manageBindings}
-                  deleteLabel={draftBindingsMode ? "移除" : "卸载"}
+                  deleteLabel={ct(draftBindingsMode ? "移除" : "卸载")}
                   selected={draftBindingsMode
                     ? draftBindingSet.has(skill.skillId)
                     : boundSkillIds.has(skill.skillId)}
@@ -561,12 +606,14 @@ export function SkillsPanel({
             <input
               className={styles.skillsSearch}
               type="search"
-              placeholder="搜索内置技能"
-              aria-label="搜索内置技能"
+              placeholder={ct("搜索内置技能")}
+              aria-label={ct("搜索内置技能")}
               value={query}
               onChange={(event) => setQuery(event.target.value)}
             />
-            <span>共 {builtinSkills.length} 个内置技能 · 内容只读</span>
+            <span>
+              {ct("共 {n} 个内置技能 · 内容只读", { n: builtinSkills.length })}
+            </span>
             <span className={styles.spacer} />
             <ViewToggle
               value={skillView}
@@ -576,8 +623,8 @@ export function SkillsPanel({
             <button
               type="button"
               className={styles.refreshButton}
-              aria-label="刷新内置技能"
-              title="刷新"
+              aria-label={ct("刷新内置技能")}
+              title={ct("刷新")}
               data-testid="builtin-refresh"
               disabled={catalogQuery.isFetching}
               onClick={() => void catalogQuery.refetch()}
@@ -589,8 +636,8 @@ export function SkillsPanel({
           </div>
           {visibleBuiltin.length === 0 ? (
             <Empty
-              title={query ? "没有匹配的内置技能" : "没有可用内置技能"}
-              hint="内置技能随运行时发行，不需要安装。"
+              title={query ? ct("没有匹配的内置技能") : ct("没有可用内置技能")}
+              hint={ct("内置技能随运行时发行，不需要安装。")}
             />
           ) : skillView === "card" ? (
             <div className={styles.skillGrid}>
@@ -617,8 +664,8 @@ export function SkillsPanel({
             <input
               className={`${styles.skillsSearch} ${styles.skillsSearchMain}`}
               type="search"
-              placeholder="搜索技能名称、描述或分类…"
-              aria-label="搜索技能市场"
+              placeholder={ct("搜索技能名称、描述或分类…")}
+              aria-label={ct("搜索技能市场")}
               value={query}
               onChange={(event) => setQuery(event.target.value)}
             />
@@ -627,7 +674,7 @@ export function SkillsPanel({
               loading={marketQuery.isFetching}
               onClick={() => void marketQuery.refetch()}
             >
-              刷新
+              {ct("刷新")}
             </Button>
           </div>
           <div
@@ -653,7 +700,7 @@ export function SkillsPanel({
                 data-testid={`personal-market-category-${key}`}
                 onClick={() => setMarketCategory(key)}
               >
-                {label}
+                {ct(label)}
               </button>
             ))}
           </div>
@@ -662,20 +709,22 @@ export function SkillsPanel({
               className={styles.marketStatsNote}
               data-testid="personal-market-stats-note"
             >
-              本地技能目录仅展示清单，不包含下载量与热度统计。
+              {ct("本地技能目录仅展示清单，不包含下载量与热度统计。")}
             </p>
           ) : null}
           {marketQuery.isLoading ? (
-            <Loading label="正在连接 SkillHub…" />
+            <Loading label={ct("正在连接 SkillHub…")} />
           ) : marketQuery.isError ? (
             <ErrorState
-              message="SkillHub 技能市场加载失败"
+              message={ct("SkillHub 技能市场加载失败")}
               onRetry={() => void marketQuery.refetch()}
             />
           ) : visibleMarket.length === 0 ? (
             <Empty
-              title={query ? "没有匹配的技能" : "SkillHub 暂无可展示条目"}
-              hint={query ? "换个关键词试试。" : "稍后重试或检查 SkillHub 连接。"}
+              title={query ? ct("没有匹配的技能") : ct("SkillHub 暂无可展示条目")}
+              hint={query
+                ? ct("换个关键词试试。")
+                : ct("稍后重试或检查 SkillHub 连接。")}
             />
           ) : (
             <div className={styles.marketEntryGrid}>
@@ -688,7 +737,7 @@ export function SkillsPanel({
       {sub === "packs" ? (
         <>
           <div className={styles.skillsBar}>
-            <span>共 {packs.length} 个技能包</span>
+            <span>{ct("共 {n} 个技能包", { n: packs.length })}</span>
             <span className={styles.spacer} />
             {!embedded ? (
               <>
@@ -698,18 +747,18 @@ export function SkillsPanel({
                   data-testid="personal-skills-market-open"
                   onClick={() => setMarketOpen(true)}
                 >
-                  技能市场
+                  {ct("技能市场")}
                 </Button>
                 <Link to="/skills">
-                  <Button size="sm" variant="outline">打开技能库</Button>
+                  <Button size="sm" variant="outline">{ct("打开技能库")}</Button>
                 </Link>
               </>
             ) : null}
           </div>
           {packs.length === 0 ? (
             <Empty
-              title="还没有技能包"
-              hint="从技能市场安装，或到技能库创建。"
+              title={ct("还没有技能包")}
+              hint={ct("从技能市场安装，或到技能库创建。")}
             />
           ) : (
             <div className={styles.cards}>
@@ -722,12 +771,16 @@ export function SkillsPanel({
                 >
                   <div className={styles.miniHead}>
                     <b>{pack.name}</b>
-                    <StatusTag tone="neutral">{pack.skillCount} 个技能</StatusTag>
+                    <StatusTag tone="neutral">
+                      {ct("{n} 个技能", { n: pack.skillCount })}
+                    </StatusTag>
                   </div>
                   <span className={styles.miniMeta}>
-                    {pack.shared ? "已共享" : "私有"} · {pack.ownerName || "—"}
+                    {ct(pack.shared ? "已共享" : "私有")} · {pack.ownerName || "—"}
                   </span>
-                  <p className={styles.miniDesc}>{pack.description || "暂无描述"}</p>
+                  <p className={styles.miniDesc}>
+                    {pack.description || ct("暂无描述")}
+                  </p>
                 </Link>
               ))}
             </div>
@@ -740,13 +793,13 @@ export function SkillsPanel({
         onOpenChange={(open) => {
           if (!open) closeDetail();
         }}
-        title="查看技能"
+        title={ct("查看技能")}
         width={720}
         footer={(
           <>
             {detailQuery.data && !detailQuery.data.builtin && !embedded ? (
               <Link to="/skills">
-                <Button size="sm" variant="outline">打开技能库</Button>
+                <Button size="sm" variant="outline">{ct("打开技能库")}</Button>
               </Link>
             ) : null}
             <span className={styles.spacer} />
@@ -756,23 +809,23 @@ export function SkillsPanel({
               data-testid="skill-detail-close"
               onClick={closeDetail}
             >
-              关闭
+              {ct("关闭")}
             </Button>
           </>
         )}
       >
         {detailQuery.isLoading ? (
-          <Loading label="读取技能…" />
+          <Loading label={ct("读取技能…")} />
         ) : detailQuery.isError ? (
           <ErrorState
-            message="技能详情加载失败"
+            message={ct("技能详情加载失败")}
             onRetry={() => void detailQuery.refetch()}
           />
         ) : detailQuery.data ? (
           <div className={styles.skillDetail}>
             <div className={styles.skillFieldGrid}>
               <ReadonlyField
-                label="名称"
+                label={ct("名称")}
                 value={detailQuery.data.name}
                 testId="skill-detail-name"
               />
@@ -782,18 +835,18 @@ export function SkillsPanel({
                 testId="skill-detail-emoji"
               />
               <ReadonlyField
-                label="来源"
+                label={ct("来源")}
                 value={detailQuery.data.builtin
-                  ? "内置"
-                  : `技能包 · ${detailQuery.data.packName}`}
+                  ? ct("内置")
+                  : ct("技能包 · {name}", { name: detailQuery.data.packName })}
                 action={(
                   <span className={styles.skillSourceToggle}>
                     <span>
-                      {detailEnabled ? "已启用" : "已停用"}
+                      {ct(detailEnabled ? "已启用" : "已停用")}
                     </span>
                     <Switch
                       checked={detailEnabled}
-                      label="启用技能"
+                      label={ct("启用技能")}
                       testId="skill-detail-toggle"
                       onChange={(next) =>
                         toggleSkill(
@@ -806,15 +859,15 @@ export function SkillsPanel({
                 )}
               />
               <ReadonlyField
-                label="路径"
+                label={ct("路径")}
                 value={detailQuery.data.path}
                 testId="skill-detail-path"
                 mono
               />
             </div>
             <ReadonlyField
-              label="描述"
-              value={detailQuery.data.description || "暂无描述"}
+              label={ct("描述")}
+              value={detailQuery.data.description || ct("暂无描述")}
               testId="skill-detail-description"
               multiline
             />
@@ -822,23 +875,25 @@ export function SkillsPanel({
             <section className={styles.skillDisplayBox}>
               <div className={styles.skillDisplayHead}>
                 <div>
-                  <b>界面展示</b>
-                  <span>按界面语言分别填写；未填时回退到技能名称与描述。</span>
+                  <b>{ct("界面展示")}</b>
+                  <span>
+                    {ct("按界面语言分别填写；未填时回退到技能名称与描述。")}
+                  </span>
                 </div>
                 <Tabs
-                  ariaLabel="界面展示语言"
+                  ariaLabel={ct("界面展示语言")}
                   variant="segmented"
                   value={displayLocale}
                   onChange={(next) => setDisplayLocale(next as "zh" | "en")}
                   items={[
-                    { key: "zh", label: "中文", testId: "skill-display-zh" },
+                    { key: "zh", label: ct("中文"), testId: "skill-display-zh" },
                     { key: "en", label: "English", testId: "skill-display-en" },
                   ]}
                 />
               </div>
               <div className={styles.skillDisplayFields}>
                 <ReadonlyField
-                  label="展示名称"
+                  label={ct("展示名称")}
                   value={
                     detailQuery.data.display?.[displayLocale]?.name?.trim()
                     || detailQuery.data.name
@@ -846,11 +901,11 @@ export function SkillsPanel({
                   testId="skill-detail-display-name"
                 />
                 <ReadonlyField
-                  label="简短描述"
+                  label={ct("简短描述")}
                   value={
                     detailQuery.data.display?.[displayLocale]?.description?.trim()
                     || detailQuery.data.description
-                    || "暂无描述"
+                    || ct("暂无描述")
                   }
                   testId="skill-detail-display-description"
                   multiline
@@ -858,16 +913,16 @@ export function SkillsPanel({
               </div>
             </section>
             <div className={styles.skillContentBar}>
-              <b>技能实现内容</b>
+              <b>{ct("技能实现内容")}</b>
               <span className={styles.spacer} />
               <Tabs
-                ariaLabel="技能详情视图"
+                ariaLabel={ct("技能详情视图")}
                 variant="segmented"
                 value={viewTab}
                 onChange={(next) => setViewTab(next as "preview" | "source")}
                 items={[
-                  { key: "preview", label: "预览" },
-                  { key: "source", label: "源码" },
+                  { key: "preview", label: ct("预览") },
+                  { key: "source", label: ct("源码") },
                 ]}
               />
             </div>
@@ -887,19 +942,19 @@ export function SkillsPanel({
       <Drawer
         open={marketOpen}
         onOpenChange={setMarketOpen}
-        title="从技能市场导入"
-        description="将本地技能目录中的条目添加为新技能包。"
+        title={ct("从技能市场导入")}
+        description={ct("将本地技能目录中的条目添加为新技能包。")}
         width={520}
       >
         {marketQuery.isLoading ? (
-          <Loading label="读取技能市场…" />
+          <Loading label={ct("读取技能市场…")} />
         ) : marketQuery.isError ? (
           <ErrorState
-            message="技能市场加载失败"
+            message={ct("技能市场加载失败")}
             onRetry={() => void marketQuery.refetch()}
           />
         ) : market.length === 0 ? (
-          <Empty title="还没有配置本地技能目录" />
+          <Empty title={ct("还没有配置本地技能目录")} />
         ) : (
           <div className={styles.marketImportList}>
             {market.map((entry) => marketCard(entry, true))}
@@ -912,13 +967,22 @@ export function SkillsPanel({
         onOpenChange={(open) => {
           if (!open) setUninstallTarget(null);
         }}
-        title={draftBindingsMode ? "从装配中移除" : "卸载技能"}
+        title={ct(draftBindingsMode ? "从装配中移除" : "卸载技能")}
         description={uninstallTarget
           ? draftBindingsMode
-            ? `从专家「${selectedExpert?.name ?? ""}」的装配中移除「${uninstallTarget.name}」，保存后生效。`
+            ? ct("从专家「{expert}」的装配中移除「{skill}」，保存后生效。", {
+              expert: selectedExpert?.name ?? "",
+              skill: uninstallTarget.name,
+            })
             : selectedExpert
-              ? `从专家「${selectedExpert.name}」卸载「${uninstallTarget.name}」。`
-              : `从「${uninstallTarget.packName}」中移除「${uninstallTarget.name}」。`
+              ? ct("从专家「{expert}」卸载「{skill}」。", {
+                expert: selectedExpert.name,
+                skill: uninstallTarget.name,
+              })
+              : ct("从「{pack}」中移除「{skill}」。", {
+                pack: uninstallTarget.packName,
+                skill: uninstallTarget.name,
+              })
           : undefined}
         width={420}
         align="top"
@@ -928,7 +992,7 @@ export function SkillsPanel({
               variant="secondary"
               onClick={() => setUninstallTarget(null)}
             >
-              取消
+              {ct("取消")}
             </Button>
             <Button
               variant="danger"
@@ -938,17 +1002,17 @@ export function SkillsPanel({
                 if (uninstallTarget) uninstallSkill(uninstallTarget);
               }}
             >
-              {draftBindingsMode ? "移除" : "卸载"}
+              {ct(draftBindingsMode ? "移除" : "卸载")}
             </Button>
           </>
         )}
       >
         <p>
           {draftBindingsMode
-            ? "只从当前专家的装配中移除，保存装配后生效。"
+            ? ct("只从当前专家的装配中移除，保存装配后生效。")
             : selectedExpert
-              ? "只会从当前专家移除该技能，其他专家的装配不受影响。"
-              : "卸载后该技能会从技能包中删除；已装配它的专家需要重新发布后才会生效。"}
+              ? ct("只会从当前专家移除该技能，其他专家的装配不受影响。")
+              : ct("卸载后该技能会从技能包中删除；已装配它的专家需要重新发布后才会生效。")}
         </p>
       </Dialog>
     </div>

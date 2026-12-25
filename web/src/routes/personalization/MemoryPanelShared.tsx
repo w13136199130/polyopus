@@ -3,6 +3,10 @@ import { Button, Drawer } from "@/components/ui";
 import type {
   MemoryAtom, MemoryHit, MemoryKind, MemoryStatus,
 } from "@/lib/api/wire";
+import { getLocale, type Locale } from "@/lib/i18n";
+import {
+  personalizationMemoryText, usePersonalizationMemoryT,
+} from "@/lib/personalizationMemoryI18n";
 import { memoryKindLabel } from "@/features/memory/api";
 import icons from "@/layouts/icons";
 import pageStyles from "./PersonalizationPage.module.css";
@@ -74,41 +78,62 @@ export function statusTone(status: string): "green" | "amber" | "neutral" {
   return "neutral";
 }
 
-export function formatTime(value?: string | null): string {
+export function formatTime(
+  value?: string | null,
+  locale: Locale = getLocale(),
+): string {
   if (!value) return "—";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "—";
-  return date.toLocaleString("zh-CN", {
+  return date.toLocaleString(locale === "en-US" ? "en-US" : "zh-CN", {
     month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit",
   });
 }
 
-export function memorySourceLabel(source?: string | null): string {
-  if (source === "explicit_user") return "用户显式写入";
-  if (source === "explicit_user_request") return "用户显式要求";
-  if (source === "assistant_inferred") return "助手推断";
-  if (source === "import") return "导入";
-  if (source === "migration") return "迁移";
-  return source || "未知来源";
+export function memorySourceLabel(
+  source?: string | null,
+  locale: Locale = getLocale(),
+): string {
+  if (source === "explicit_user") {
+    return personalizationMemoryText("用户显式写入", undefined, locale);
+  }
+  if (source === "explicit_user_request") {
+    return personalizationMemoryText("用户显式要求", undefined, locale);
+  }
+  if (source === "assistant_inferred") {
+    return personalizationMemoryText("助手推断", undefined, locale);
+  }
+  if (source === "import") return personalizationMemoryText("导入", undefined, locale);
+  if (source === "migration") return personalizationMemoryText("迁移", undefined, locale);
+  return source || personalizationMemoryText("未知来源", undefined, locale);
 }
 
-export function evidenceSummary(evidence?: Record<string, unknown> | null): string {
-  if (!evidence) return "无额外证据";
+export function evidenceSummary(
+  evidence?: Record<string, unknown> | null,
+  locale: Locale = getLocale(),
+): string {
+  if (!evidence) return personalizationMemoryText("无额外证据", undefined, locale);
   const parts: string[] = [];
   const thread = evidence.thread_id ?? evidence.threadId;
   const turn = evidence.turn_id ?? evidence.turnId;
-  if (typeof thread === "string" && thread) parts.push(`会话 ${thread}`);
-  if (typeof turn === "string" && turn) parts.push(`回合 ${turn}`);
+  if (typeof thread === "string" && thread) {
+    parts.push(personalizationMemoryText("会话 {thread}", { thread }, locale));
+  }
+  if (typeof turn === "string" && turn) {
+    parts.push(personalizationMemoryText("回合 {turn}", { turn }, locale));
+  }
   if (typeof evidence.by === "string" && evidence.by) {
-    parts.push(`记录人 ${evidence.by}`);
+    parts.push(personalizationMemoryText("记录人 {by}", { by: evidence.by }, locale));
   }
   if (typeof evidence.model === "string" && evidence.model) {
-    parts.push(`模型 ${evidence.model}`);
+    parts.push(personalizationMemoryText("模型 {model}", { model: evidence.model }, locale));
   }
   if (typeof evidence.rule === "string" && evidence.rule) {
-    parts.push(`规则 ${evidence.rule}`);
+    parts.push(personalizationMemoryText("规则 {rule}", { rule: evidence.rule }, locale));
   }
-  return parts.length ? parts.join(" · ") : "无额外证据";
+  return parts.length
+    ? parts.join(" · ")
+    : personalizationMemoryText("无额外证据", undefined, locale);
 }
 
 function percent(value?: number): string {
@@ -116,46 +141,55 @@ function percent(value?: number): string {
 }
 
 export function MemoryWhyBox({ hit }: { hit: MemoryHit }) {
+  const ct = usePersonalizationMemoryT();
   const source = hit.source ?? hit.atom.source;
   const evidence = hit.evidence ?? hit.atom.evidence;
   const explanation = hit.explanation;
   const vector = explanation?.components.vector;
   const vectorText = vector?.available
     ? `${percent(vector.score)} × ${percent(vector.weight)}`
-    : `不可用${vector?.error ? `（${vector.error}）` : ""} × ${percent(vector?.weight)}`;
+    : `${ct("不可用")}${
+      vector?.error ? ct("（{error}）", { error: vector.error }) : ""
+    } × ${percent(vector?.weight)}`;
   return (
     <div className={styles.whyBox} data-testid="memory-why">
       <div className={styles.whyTitle}>
-        <b>为什么记这条</b>
+        <b>{ct("为什么记这条")}</b>
         <span data-testid="memory-why-source">
-          来源：{memorySourceLabel(source)}
+          {ct("来源：{source}", { source: memorySourceLabel(source) })}
         </span>
       </div>
       <p data-testid="memory-why-evidence">
-        证据：{evidenceSummary(evidence)}
+        {ct("证据：{evidence}", { evidence: evidenceSummary(evidence) })}
       </p>
       {explanation ? (
         <>
           <div className={styles.explainGrid}>
             <span className={styles.explainChip} data-testid="explain-lexical">
-              词面 {percent(explanation.components.lexical.score)}
-              {" "}× {percent(explanation.weights.lexical)}
+              {ct("词面 {score} × {weight}", {
+                score: percent(explanation.components.lexical.score),
+                weight: percent(explanation.weights.lexical),
+              })}
             </span>
             <span className={styles.explainChip} data-testid="explain-vector">
-              向量 {vectorText}
+              {ct("向量 {text}", { text: vectorText })}
             </span>
             <span className={styles.explainChip} data-testid="explain-recency">
-              新鲜度 {percent(explanation.components.recency.score)}
-              {" "}× {percent(explanation.weights.recency)}
+              {ct("新鲜度 {score} × {weight}", {
+                score: percent(explanation.components.recency.score),
+                weight: percent(explanation.weights.recency),
+              })}
             </span>
             <span className={styles.explainChip} data-testid="explain-confidence">
-              置信度 {percent(explanation.components.confidence.score)}
-              {" "}× {percent(explanation.weights.confidence)}
+              {ct("置信度 {score} × {weight}", {
+                score: percent(explanation.components.confidence.score),
+                weight: percent(explanation.weights.confidence),
+              })}
             </span>
           </div>
           <span className={styles.whyTotal} data-testid="memory-why-total">
-            {explanation.mode === "hybrid" ? "混合召回" : "关键词召回"}
-            {" · "}综合得分 {hit.score.toFixed(4)}
+            {explanation.mode === "hybrid" ? ct("混合召回") : ct("关键词召回")}
+            {" · "}{ct("综合得分 {score}", { score: hit.score.toFixed(4) })}
           </span>
         </>
       ) : null}
@@ -193,6 +227,7 @@ export function MemoryDrawer({
   onClose: () => void;
   onSubmit: (values: MemoryValues) => void;
 }) {
+  const ct = usePersonalizationMemoryT();
   const [kind, setKind] = useState<MemoryKind>(atom?.kind ?? "preference");
   const [text, setText] = useState(atom?.text ?? "");
   const [status, setStatus] = useState<MemoryStatus>(atom?.status ?? "active");
@@ -206,25 +241,25 @@ export function MemoryDrawer({
     <Drawer
       open={open}
       onOpenChange={(next) => { if (!next) onClose(); }}
-      title={atom ? "纠错记忆" : "新增记忆"}
-      description={atom ? atom.id : "显式写入一条记忆，立即生效"}
+      title={atom ? ct("纠错记忆") : ct("新增记忆")}
+      description={atom ? atom.id : ct("显式写入一条记忆，立即生效")}
       footer={
         <>
-          <Button variant="ghost" onClick={onClose}>取消</Button>
+          <Button variant="ghost" onClick={onClose}>{ct("取消")}</Button>
           <Button
             data-testid="memory-save"
             loading={pending}
             disabled={!text.trim()}
             onClick={() => onSubmit({ kind, text, status })}
           >
-            保存
+            {ct("保存")}
           </Button>
         </>
       }
     >
       <div className={pageStyles.form}>
         <label className={pageStyles.field}>
-          类型
+          {ct("类型")}
           <select value={kind} onChange={(event) => setKind(event.target.value as MemoryKind)}>
             {KINDS.map((value) => (
               <option key={value} value={value}>{memoryKindLabel(value)}</option>
@@ -232,7 +267,7 @@ export function MemoryDrawer({
           </select>
         </label>
         <label className={pageStyles.field}>
-          内容 *
+          {ct("内容 *")}
           <textarea
             data-testid="memory-text"
             rows={5}
@@ -242,11 +277,11 @@ export function MemoryDrawer({
         </label>
         {atom ? (
           <label className={pageStyles.field}>
-            状态
+            {ct("状态")}
             <select value={status} onChange={(event) => setStatus(event.target.value as MemoryStatus)}>
-              <option value="active">生效中</option>
-              <option value="pending_review">待复核</option>
-              <option value="retired">已退休</option>
+              <option value="active">{ct("生效中")}</option>
+              <option value="pending_review">{ct("待复核")}</option>
+              <option value="retired">{ct("已退休")}</option>
             </select>
           </label>
         ) : null}

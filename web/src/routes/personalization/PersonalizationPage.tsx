@@ -7,6 +7,7 @@ import { useAgents } from "@/features/agents/api";
 import { CapabilitySummary } from "@/features/capabilities/CapabilitySummary";
 import { PageShell } from "@/layouts/PageShell";
 import { useT } from "@/lib/i18n";
+import { usePersonalizationShellT } from "@/lib/personalizationShellI18n";
 import { useCan } from "@/lib/auth/permissions";
 import { useSession } from "@/lib/auth/session";
 import icons, { type IconName } from "@/layouts/icons";
@@ -41,6 +42,7 @@ const MODULES: Array<[Tab, string, IconName]> = [
 
 export function PersonalizationPage() {
   const tr = useT();
+  const ct = usePersonalizationShellT();
   const [params, setParams] = useSearchParams();
   const [configOpen, setConfigOpen] = useState(false);
   const expertRailRef = useRef<HTMLDivElement | null>(null);
@@ -126,7 +128,7 @@ export function PersonalizationPage() {
       })}
       subtitle={tr("page.personalization.subtitle")}
       actions={(
-        <nav className={styles.moduleSwitch} aria-label="个性化功能">
+        <nav className={styles.moduleSwitch} aria-label={ct("个性化功能")}>
           {modules.map(([key, label, icon]) => (
             <button
               key={key}
@@ -141,7 +143,7 @@ export function PersonalizationPage() {
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path d={icons[icon]} />
               </svg>
-              <span className={styles.moduleLabel}>{label}</span>
+              <span className={styles.moduleLabel}>{ct(label)}</span>
             </button>
           ))}
         </nav>
@@ -153,18 +155,18 @@ export function PersonalizationPage() {
             className={`${styles.skillsExpertBar} ${styles.personalizationExpertBar}`}
             data-testid="personalization-expert-bar"
           >
-            <span className={styles.skillsExpertLabel}>专家</span>
+            <span className={styles.skillsExpertLabel}>{ct("专家")}</span>
             {agentsQuery.isLoading ? (
-              <span className={styles.miniMeta}>载入专家…</span>
+              <span className={styles.miniMeta}>{ct("载入专家…")}</span>
             ) : agents.length === 0 ? (
-              <span className={styles.miniMeta}>暂无专家，先创建并发布一个专家</span>
+              <span className={styles.miniMeta}>{ct("暂无专家，先创建并发布一个专家")}</span>
             ) : (
               <div className={styles.expertRail}>
                 {railOverflow.left ? (
                   <button
                     type="button"
                     className={styles.expertRailArrow}
-                    aria-label="向左滚动专家"
+                    aria-label={ct("向左滚动专家")}
                     data-testid="expert-scroll-left"
                     onClick={() => scrollRail(-1)}
                   >
@@ -194,7 +196,7 @@ export function PersonalizationPage() {
                       onClick={() => selectExpert(agent.agentId)}
                     >
                       {agent.name}
-                      {agent.status !== "published" ? " · 草稿" : ""}
+                      {agent.status !== "published" ? ct(" · 草稿") : ""}
                     </button>
                   ))}
                 </div>
@@ -202,7 +204,7 @@ export function PersonalizationPage() {
                   <button
                     type="button"
                     className={styles.expertRailArrow}
-                    aria-label="向右滚动专家"
+                    aria-label={ct("向右滚动专家")}
                     data-testid="expert-scroll-right"
                     onClick={() => scrollRail(1)}
                   >
@@ -216,8 +218,8 @@ export function PersonalizationPage() {
             <Link
               to="/agents?new=1"
               className={`${styles.skillsExpertChip} ${styles.expertAddChip}`}
-              title="新建专家"
-              aria-label="新建专家"
+              title={ct("新建专家")}
+              aria-label={ct("新建专家")}
             >
               ＋
             </Link>
@@ -229,7 +231,7 @@ export function PersonalizationPage() {
               disabled={!selectedAgent}
               onClick={() => setConfigOpen(true)}
             >
-              配置操作
+              {ct("配置操作")}
             </Button>
           </div>
         ) : null}
@@ -260,14 +262,14 @@ export function PersonalizationPage() {
         {tab === "files" ? (
           <>
             <div className={styles.filesLink}>
-              <span>只读文件视图；修改请到账号设置或记忆页。</span>
+              <span>{ct("只读文件视图；修改请到账号设置或记忆页。")}</span>
               <Button
                 size="sm"
                 variant="outline"
                 data-testid="personalization-files-back"
                 onClick={() => go("memory")}
               >
-                返回记忆
+                {ct("返回记忆")}
               </Button>
             </div>
             <ProfileFilesPanel />

@@ -15,6 +15,9 @@ import {
   usePlugins, useTogglePlugin,
 } from "@/features/plugins/api";
 import { useCan } from "@/lib/auth/permissions";
+import {
+  personalizationShellText, usePersonalizationShellT,
+} from "@/lib/personalizationShellI18n";
 import { categoryRank, toolMeta as metaOfTool } from "@/features/tools/meta";
 import {
   useAgentTools, useSetAgentTools, useTools,
@@ -30,10 +33,11 @@ interface PanelProps {
 }
 
 function NoExpert() {
+  const ct = usePersonalizationShellT();
   return (
     <Empty
-      title="先选择一个专家"
-      hint="在页面顶部的专家选择器中选择要配置的专家。"
+      title={ct("先选择一个专家")}
+      hint={ct("在页面顶部的专家选择器中选择要配置的专家。")}
     />
   );
 }
@@ -47,8 +51,9 @@ function PanelState({
   error: boolean;
   onRetry: () => void;
 }) {
-  if (loading) return <Loading label="载入…" />;
-  if (error) return <ErrorState message="加载失败" onRetry={onRetry} />;
+  const ct = usePersonalizationShellT();
+  if (loading) return <Loading label={ct("载入…")} />;
+  if (error) return <ErrorState message={ct("加载失败")} onRetry={onRetry} />;
   return null;
 }
 
@@ -66,10 +71,11 @@ const SOURCE_LABELS: Record<string, string> = {
 };
 
 function sourceLabel(source: string): string {
-  return SOURCE_LABELS[source] ?? source;
+  return personalizationShellText(SOURCE_LABELS[source] ?? source);
 }
 
 export function ToolsPanel({ agent }: PanelProps) {
+  const ct = usePersonalizationShellT();
   const query = useAgentTools(agent?.agentId ?? null);
   const catalogQuery = useTools();
   const pluginsQuery = usePlugins();
@@ -133,7 +139,7 @@ export function ToolsPanel({ agent }: PanelProps) {
     if (filter === "enabled" && !row.enabled) return false;
     if (filter === "disabled" && row.enabled) return false;
     if (!needle) return true;
-    return `${row.label} ${row.toolKey} ${row.description} ${row.category}`
+    return `${ct(row.label)} ${row.toolKey} ${row.description} ${ct(row.category)} ${row.label} ${row.category}`
       .toLowerCase().includes(needle);
   });
   const groups = new Map<string, typeof visible>();
@@ -160,7 +166,9 @@ export function ToolsPanel({ agent }: PanelProps) {
     } catch (cause) {
       setDraft(previous);
       setNotice({
-        message: cause instanceof Error ? `保存失败：${cause.message}` : "保存失败",
+        message: cause instanceof Error
+          ? ct("保存失败：{error}", { error: cause.message })
+          : ct("保存失败"),
         tone: "error",
       });
     } finally {
@@ -172,7 +180,13 @@ export function ToolsPanel({ agent }: PanelProps) {
     const next = draft.map((row) => (
       row.toolKey === toolKey ? { ...row, enabled } : row
     ));
-    void persistTools(next, `${label}已${enabled ? "启用" : "停用"}`);
+    const name = ct(label);
+    void persistTools(
+      next,
+      enabled
+        ? ct("{label}已启用", { label: name })
+        : ct("{label}已停用", { label: name }),
+    );
   }
 
   function setAll(enabled: boolean) {
@@ -180,7 +194,7 @@ export function ToolsPanel({ agent }: PanelProps) {
     const next = draft.map((row) => (
       keys.has(row.toolKey) ? { ...row, enabled } : row
     ));
-    void persistTools(next, enabled ? "已全部启用" : "已全部停用");
+    void persistTools(next, ct(enabled ? "已全部启用" : "已全部停用"));
   }
 
   return (
@@ -189,8 +203,8 @@ export function ToolsPanel({ agent }: PanelProps) {
         <input
           className={toolStyles.search}
           type="search"
-          aria-label="搜索工具"
-          placeholder="搜索工具名称、key 或说明"
+          aria-label={ct("搜索工具")}
+          placeholder={ct("搜索工具名称、key 或说明")}
           data-testid="tools-search"
           value={search}
           onChange={(event) => setSearch(event.target.value)}
@@ -198,13 +212,13 @@ export function ToolsPanel({ agent }: PanelProps) {
         <div className={toolStyles.chips}>
           {(["all", "enabled", "disabled"] as const).map((key) => (
             <Chip key={key} active={filter === key} onClick={() => setFilter(key)}>
-              {key === "all" ? "全部" : key === "enabled" ? "已启用" : "未启用"}
+              {ct(key === "all" ? "全部" : key === "enabled" ? "已启用" : "未启用")}
             </Chip>
           ))}
         </div>
         <span className={toolStyles.spacer} />
         <span className={toolStyles.meta}>
-          已启用 {enabledCount} / {rows.length}
+          {ct("已启用 {count} / {total}", { count: enabledCount, total: rows.length })}
         </span>
         <Button
           size="sm"
@@ -212,7 +226,7 @@ export function ToolsPanel({ agent }: PanelProps) {
           disabled={busy}
           onClick={() => setAll(true)}
         >
-          全部启用
+          {ct("全部启用")}
         </Button>
         <Button
           size="sm"
@@ -220,16 +234,18 @@ export function ToolsPanel({ agent }: PanelProps) {
           disabled={busy}
           onClick={() => setAll(false)}
         >
-          全部停用
+          {ct("全部停用")}
         </Button>
       </div>
 
       <div className={toolStyles.meta}>
-        这些开关只影响「{agent.name}」，切换后立即保存；实例管理员未启用的工具不可编辑。
+        {ct("这些开关只影响「{name}」，切换后立即保存；实例管理员未启用的工具不可编辑。", {
+          name: agent.name,
+        })}
       </div>
       {!pluginRuntimeReady ? (
         <div className={toolStyles.meta} data-testid="tools-plugin-notice">
-          插件工具运行时未开放，已从可配置列表隐藏。
+          {ct("插件工具运行时未开放，已从可配置列表隐藏。")}
         </div>
       ) : null}
       <PanelState
@@ -241,15 +257,15 @@ export function ToolsPanel({ agent }: PanelProps) {
         <>
           {visible.length === 0 ? (
             <Empty
-              title="没有匹配的工具"
-              hint="换个关键词、状态或分类试试。"
+              title={ct("没有匹配的工具")}
+              hint={ct("换个关键词、状态或分类试试。")}
             />
           ) : (
             <div className={toolStyles.panel}>
               {groupEntries.map(([category, items]) => (
                 <section key={category} className={toolStyles.group}>
                   <div className={toolStyles.groupHead}>
-                    <b>{category}</b>
+                    <b>{ct(category)}</b>
                     <span className={toolStyles.groupCount}>{items.length}</span>
                   </div>
                   <div className={toolStyles.grid}>
@@ -262,13 +278,13 @@ export function ToolsPanel({ agent }: PanelProps) {
                         <div className={toolStyles.cardHead}>
                           <span className={toolStyles.icon}>{tool.icon}</span>
                           <span className={toolStyles.identity}>
-                            <b>{tool.label}</b>
+                            <b>{ct(tool.label)}</b>
                             <code>{tool.toolKey}</code>
                           </span>
                           <span className={toolStyles.spacer} />
                           <Switch
                             testId="personalization-agent-tool"
-                            label={`启用 ${tool.toolKey}`}
+                            label={ct("启用 {name}", { name: tool.toolKey })}
                             checked={tool.enabled}
                             disabled={!tool.enabledGlobal || busy}
                             onChange={(next) => toggleTool(
@@ -277,7 +293,7 @@ export function ToolsPanel({ agent }: PanelProps) {
                           />
                         </div>
                         <p className={toolStyles.cardDesc}>
-                          {tool.description || "暂无说明"}
+                          {tool.description || ct("暂无说明")}
                         </p>
                         <div className={toolStyles.tags}>
                           <span className={`${toolStyles.tag} ${
@@ -285,14 +301,14 @@ export function ToolsPanel({ agent }: PanelProps) {
                               : tool.risk === "medium" ? toolStyles.riskMedium
                                 : toolStyles.riskHigh
                           }`}>
-                            {RISK_LABELS[tool.risk] ?? tool.risk}
+                            {ct(RISK_LABELS[tool.risk] ?? tool.risk)}
                           </span>
                           {tool.sideEffects ? (
-                            <span className={toolStyles.tag}>有副作用</span>
+                            <span className={toolStyles.tag}>{ct("有副作用")}</span>
                           ) : null}
                           {!tool.enabledGlobal ? (
                             <span className={`${toolStyles.tag} ${toolStyles.blocked}`}>
-                              实例未启用
+                              {ct("实例未启用")}
                             </span>
                           ) : null}
                         </div>
@@ -312,7 +328,7 @@ export function ToolsPanel({ agent }: PanelProps) {
                               schema: tool.schema,
                             })}
                           >
-                            查看
+                            {ct("查看")}
                           </Button>
                         </div>
                       </article>
@@ -328,22 +344,22 @@ export function ToolsPanel({ agent }: PanelProps) {
       <Dialog
         open={viewing !== null}
         onOpenChange={(open) => { if (!open) setViewing(null); }}
-        title={viewing ? viewing.label : "工具详情"}
+        title={viewing ? ct(viewing.label) : ct("工具详情")}
         width={560}
         align="top"
         footer={(
-          <Button variant="secondary" data-testid="tool-detail-close" onClick={() => setViewing(null)}>关闭</Button>
+          <Button variant="secondary" data-testid="tool-detail-close" onClick={() => setViewing(null)}>{ct("关闭")}</Button>
         )}
       >
         {viewing ? (
           <div className={toolStyles.detail}>
             <div className={toolStyles.detailRow}>
               <b>{viewing.toolKey}</b>
-              <span>{RISK_LABELS[viewing.risk] ?? viewing.risk}</span>
-              <span>来源 {sourceLabel(viewing.source)}</span>
+              <span>{ct(RISK_LABELS[viewing.risk] ?? viewing.risk)}</span>
+              <span>{ct("来源 {source}", { source: sourceLabel(viewing.source) })}</span>
             </div>
             <p className={styles.miniDesc}>
-              {viewing.description || "暂无说明"}
+              {viewing.description || ct("暂无说明")}
             </p>
             <div className={toolStyles.detailRow}>
               <b>Scopes</b>
@@ -351,10 +367,10 @@ export function ToolsPanel({ agent }: PanelProps) {
                 ? viewing.scopes.map((scope) => (
                   <span key={scope} className={toolStyles.tag}>{scope}</span>
                 ))
-                : <span>无</span>}
+                : <span>{ct("无")}</span>}
             </div>
             <div>
-              <div className={toolStyles.detailRow}><b>输入参数</b></div>
+              <div className={toolStyles.detailRow}><b>{ct("输入参数")}</b></div>
               <pre className={toolStyles.schema}>
                 {JSON.stringify(viewing.schema ?? {}, null, 2)}
               </pre>
@@ -372,6 +388,7 @@ export function ToolsPanel({ agent }: PanelProps) {
 }
 
 export function PluginsPanel({ agent }: PanelProps) {
+  const ct = usePersonalizationShellT();
   const pluginsQuery = usePlugins();
   const togglePlugin = useTogglePlugin();
   const toolsQuery = useAgentTools(agent?.agentId ?? null);
@@ -424,12 +441,15 @@ export function PluginsPanel({ agent }: PanelProps) {
     }
     saveAgentTools.mutate(items, {
       onSuccess: () => setNotice({
-        message: `${next ? "已为专家启用" : "已停用专家插件"}「${plugin.name}」`,
+        message: next
+          ? ct("已为专家启用「{name}」", { name: plugin.name })
+          : ct("已停用专家插件「{name}」", { name: plugin.name }),
         tone: "success",
       }),
       onError: (cause) => setNotice({
         message: cause instanceof Error
-          ? `插件开关失败：${cause.message}` : "插件开关失败",
+          ? ct("插件开关失败：{error}", { error: cause.message })
+          : ct("插件开关失败"),
         tone: "error",
       }),
     });
@@ -440,12 +460,13 @@ export function PluginsPanel({ agent }: PanelProps) {
       { pluginId: plugin.pluginId, enabled: true },
       {
         onSuccess: () => setNotice({
-          message: `已启用实例插件「${plugin.name}」`,
+          message: ct("已启用实例插件「{name}」", { name: plugin.name }),
           tone: "success",
         }),
         onError: (cause) => setNotice({
           message: cause instanceof Error
-            ? `启用实例失败：${cause.message}` : "启用实例失败",
+            ? ct("启用实例失败：{error}", { error: cause.message })
+            : ct("启用实例失败"),
           tone: "error",
         }),
       },
@@ -458,28 +479,30 @@ export function PluginsPanel({ agent }: PanelProps) {
         <input
           className={toolStyles.search}
           type="search"
-          aria-label="搜索插件"
-          placeholder="搜索插件名称、ID 或工具"
+          aria-label={ct("搜索插件")}
+          placeholder={ct("搜索插件名称、ID 或工具")}
           data-testid="plugins-search"
           value={search}
           onChange={(event) => setSearch(event.target.value)}
         />
         <span className={toolStyles.spacer} />
         <span className={toolStyles.meta}>
-          {pluginsQuery.data?.items.length ?? 0} 个实例插件
+          {ct("{n} 个实例插件", {
+            n: pluginsQuery.data?.items.length ?? 0,
+          })}
         </span>
         {canManagePlugins ? (
           <Link to="/admin?tab=plugins">
-            <Button size="sm" variant="outline">打开插件管理</Button>
+            <Button size="sm" variant="outline">{ct("打开插件管理")}</Button>
           </Link>
         ) : null}
       </div>
       <div className={toolStyles.meta}>
-        插件由实例统一安装；这里的开关只控制当前专家是否可使用该插件的工具。
+        {ct("插件由实例统一安装；这里的开关只控制当前专家是否可使用该插件的工具。")}
       </div>
       {!runtimeReady ? (
         <div className={toolStyles.meta} data-testid="plugin-runtime-notice">
-          插件运行时尚未就绪：当前没有可执行插件，工具不会被执行。
+          {ct("插件运行时尚未就绪：当前没有可执行插件，工具不会被执行。")}
         </div>
       ) : null}
       <PanelState
@@ -491,10 +514,12 @@ export function PluginsPanel({ agent }: PanelProps) {
         <>
           {plugins.length === 0 ? (
             <Empty
-              title={needle ? "没有匹配的插件" : "还没有安装插件"}
-              hint={needle ? "换个关键词试试。" : "到管理台「插件管理」安装后即可配置。"}
+              title={needle ? ct("没有匹配的插件") : ct("还没有安装插件")}
+              hint={needle
+                ? ct("换个关键词试试。")
+                : ct("到管理台「插件管理」安装后即可配置。")}
               action={needle || !canManagePlugins ? undefined : {
-                label: "打开插件管理",
+                label: ct("打开插件管理"),
                 onClick: () => { window.location.href = "/admin?tab=plugins"; },
               }}
             />
@@ -515,15 +540,17 @@ export function PluginsPanel({ agent }: PanelProps) {
                         <StatusTag tone={instanceEnabled(plugin)
                           ? "green" : "neutral"}>
                           {plugin.runtimeReady
-                            ? (instanceEnabled(plugin) ? "已启用" : "已停用")
-                            : instanceEnabled(plugin) ? "已登记" : "未启用"}
+                            ? ct(instanceEnabled(plugin) ? "已启用" : "已停用")
+                            : ct(instanceEnabled(plugin) ? "已登记" : "未启用")}
                         </StatusTag>
-                        {plugin.signed ? <span>已签名</span> : null}
+                        {plugin.signed ? <span>{ct("已签名")}</span> : null}
                       </span>
                     </span>
                     {plugin.runtimeReady ? (
                       <Switch
-                        label={`${enabledForAgent(plugin) ? "停用" : "启用"} ${plugin.name}`}
+                        label={enabledForAgent(plugin)
+                          ? ct("停用 {name}", { name: plugin.name })
+                          : ct("启用 {name}", { name: plugin.name })}
                         testId="personalization-plugin-toggle"
                         checked={enabledForAgent(plugin)}
                         disabled={
@@ -534,13 +561,13 @@ export function PluginsPanel({ agent }: PanelProps) {
                         onChange={(next) => toggleForAgent(plugin, next)}
                       />
                     ) : (
-                      <StatusTag tone="neutral">运行时未开放</StatusTag>
+                      <StatusTag tone="neutral">{ct("运行时未开放")}</StatusTag>
                     )}
                   </div>
                     <p className={toolStyles.meta}>
                       {plugin.tools.length
-                        ? `${plugin.tools.length} 个工具`
-                        : "未注册工具"}
+                        ? ct("{n} 个工具", { n: plugin.tools.length })
+                        : ct("未注册工具")}
                     </p>
                     <div className={toolStyles.toolChips}>
                       {plugin.tools.map((tool) => (
@@ -558,11 +585,13 @@ export function PluginsPanel({ agent }: PanelProps) {
                           loading={togglePlugin.isPending}
                           onClick={() => enableInstance(plugin)}
                         >
-                          启用实例
+                          {ct("启用实例")}
                         </Button>
                       ) : null}
                       {plugin.permissions.length ? (
-                        <span>权限 {plugin.permissions.length} 项</span>
+                        <span>{ct("权限 {n} 项", {
+                          n: plugin.permissions.length,
+                        })}</span>
                       ) : null}
                     </div>
                   </article>
@@ -581,6 +610,7 @@ export function PluginsPanel({ agent }: PanelProps) {
 }
 
 export function ChannelsPanel({ agent }: PanelProps) {
+  const ct = usePersonalizationShellT();
   const query = useAgentChannels(agent?.agentId ?? null);
   const save = useSetAgentChannels(agent?.agentId ?? "");
 
@@ -599,8 +629,10 @@ export function ChannelsPanel({ agent }: PanelProps) {
   return (
     <div className={styles.panel}>
       <div className={styles.panelNote}>
-        一个通道只能路由到一个专家；打开表示「{agent.name}」接收该通道消息。
-        <Link to="/channels"> 打开通道管理</Link>
+        {ct("一个通道只能路由到一个专家；打开表示「{name}」接收该通道消息。", {
+          name: agent.name,
+        })}
+        <Link to="/channels"> {ct("打开通道管理")}</Link>
       </div>
       <PanelState
         loading={query.isLoading}
@@ -608,19 +640,21 @@ export function ChannelsPanel({ agent }: PanelProps) {
         onRetry={() => void query.refetch()}
       />
       {!query.isLoading && !query.isError ? (
-        items.length === 0 ? <Empty title="还没有配置通道" /> : (
+        items.length === 0 ? <Empty title={ct("还没有配置通道")} /> : (
           <div className={styles.cards}>
             {items.map((channel) => (
               <article key={channel.channelId} className={styles.miniCard}>
                 <div className={styles.miniHead}>
                   <b>{channel.displayName}</b>
                   <StatusTag tone={channel.status === "active" ? "green" : "neutral"}>
-                    {channel.status === "active" ? "已启用" : "已停用"}
+                    {ct(channel.status === "active" ? "已启用" : "已停用")}
                   </StatusTag>
                   <span className={styles.spacer} />
                   <Switch
                     testId="personalization-channel-toggle"
-                    label={`${channel.enabled ? "解绑" : "绑定"} ${channel.displayName}`}
+                    label={channel.enabled
+                      ? ct("解绑 {name}", { name: channel.displayName })
+                      : ct("绑定 {name}", { name: channel.displayName })}
                     checked={channel.enabled}
                     disabled={save.isPending}
                     onChange={(next) => toggle(channel.channelId, next)}
@@ -631,7 +665,7 @@ export function ChannelsPanel({ agent }: PanelProps) {
                 </span>
                 {!channel.enabled && channel.boundAgentName ? (
                   <p className={styles.miniDesc}>
-                    当前绑定：{channel.boundAgentName}
+                    {ct("当前绑定：{name}", { name: channel.boundAgentName })}
                   </p>
                 ) : null}
               </article>
@@ -644,6 +678,7 @@ export function ChannelsPanel({ agent }: PanelProps) {
 }
 
 export function KnowledgePanel({ agent }: PanelProps) {
+  const ct = usePersonalizationShellT();
   const query = useKnowledgeBases();
   const update = useUpdateAgent();
   const canWrite = useCan("agent:write");
@@ -674,17 +709,21 @@ export function KnowledgePanel({ agent }: PanelProps) {
         agentId,
         body: { knowledge: selected },
       });
-      setNotice("已保存专家默认知识库");
+      setNotice(ct("已保存专家默认知识库"));
     } catch (cause) {
-      setNotice(cause instanceof Error ? `保存失败：${cause.message}` : "保存失败");
+      setNotice(cause instanceof Error
+        ? ct("保存失败：{error}", { error: cause.message })
+        : ct("保存失败"));
     }
   }
 
   return (
     <div className={styles.panel}>
       <div className={styles.panelNote}>
-        这里是「{agent.name}」的默认知识库；会话内可以临时增删，但不能超出这个范围。
-        <Link to="/knowledge"> 打开知识库</Link>
+        {ct("这里是「{name}」的默认知识库；会话内可以临时增删，但不能超出这个范围。", {
+          name: agent.name,
+        })}
+        <Link to="/knowledge"> {ct("打开知识库")}</Link>
       </div>
       <PanelState
         loading={query.isLoading}
@@ -692,7 +731,7 @@ export function KnowledgePanel({ agent }: PanelProps) {
         onRetry={() => void query.refetch()}
       />
       {!query.isLoading && !query.isError ? (
-        items.length === 0 ? <Empty title="还没有知识库" /> : (
+        items.length === 0 ? <Empty title={ct("还没有知识库")} /> : (
           <div className={styles.cards}>
             {items.map((kb) => (
               <article key={kb.kbId} className={styles.miniCard}>
@@ -701,14 +740,19 @@ export function KnowledgePanel({ agent }: PanelProps) {
                   <span className={styles.spacer} />
                   <Switch
                     testId={`personalization-kb-${kb.kbId}`}
-                    label={`${selected.includes(kb.kbId) ? "移除" : "加入"} ${kb.name}`}
+                    label={selected.includes(kb.kbId)
+                      ? ct("移除 {name}", { name: kb.name })
+                      : ct("加入 {name}", { name: kb.name })}
                     checked={selected.includes(kb.kbId)}
                     disabled={!canWrite || update.isPending}
                     onChange={(next) => toggle(kb.kbId, next)}
                   />
                 </div>
                 <span className={styles.miniMeta}>
-                  {kb.docCount} 文档 · {kb.chunkCount} 片段
+                  {ct("{docs} 文档 · {chunks} 片段", {
+                    docs: kb.docCount,
+                    chunks: kb.chunkCount,
+                  })}
                 </span>
               </article>
             ))}
@@ -723,7 +767,7 @@ export function KnowledgePanel({ agent }: PanelProps) {
           disabled={!canWrite}
           onClick={() => void save()}
         >
-          保存默认知识库
+          {ct("保存默认知识库")}
         </Button>
         {notice ? <span className={styles.miniMeta}> {notice}</span> : null}
       </div>

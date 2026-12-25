@@ -1,5 +1,6 @@
 import { Button, StatusTag, Table, type Column } from "@/components/ui";
 import type { Skill } from "@/lib/api/wire";
+import { usePersonalizationSkillsT } from "@/lib/personalizationSkillsI18n";
 import { SkillIcon } from "@/features/skills/SkillIcon";
 import {
   skillDisplayDescription, skillDisplayName,
@@ -19,10 +20,11 @@ export function SkillsTable({
   onToggle: (skillId: string, enabled: boolean, builtin: boolean, name?: string) => void;
   onUninstall: (skill: Skill) => void;
 }) {
+  const ct = usePersonalizationSkillsT();
   const columns: Array<Column<Skill>> = [
     {
       key: "name",
-      header: "名称",
+      header: ct("名称"),
       render: (skill) => (
         <div className={styles.tableSkill}>
           <SkillIcon name={skillDisplayName(skill)} emoji={skill.emoji} size={24} />
@@ -32,14 +34,16 @@ export function SkillsTable({
     },
     {
       key: "source",
-      header: "来源",
+      header: ct("来源"),
       width: "150px",
-      render: (skill) => (builtin ? "内置" : skill.packName || "技能包"),
+      render: (skill) => (
+        builtin ? ct("内置") : skill.packName || ct("技能包")
+      ),
     },
     {
       key: "description",
-      header: "描述",
-      render: (skill) => skillDisplayDescription(skill) || "暂无描述",
+      header: ct("描述"),
+      render: (skill) => skillDisplayDescription(skill) || ct("暂无描述"),
     },
   ];
   if (draftBindingsMode && !builtin) {
@@ -60,11 +64,11 @@ export function SkillsTable({
   }
   columns.push({
     key: "status",
-    header: "状态",
+    header: ct("状态"),
     width: "90px",
     render: (skill) => (
       <StatusTag tone={skill.enabled === false ? "neutral" : "green"}>
-        {skill.enabled === false ? "已停用" : "已启用"}
+        {ct(skill.enabled === false ? "已停用" : "已启用")}
       </StatusTag>
     ),
   });
@@ -81,7 +85,7 @@ export function SkillsTable({
             onView(skill);
           }}
         >
-          查看详情
+          {ct("查看详情")}
         </Button>
         <Button
           size="sm"
@@ -89,7 +93,7 @@ export function SkillsTable({
           data-testid={`${builtin ? "builtin" : "installed"}-table-toggle-${skill.skillId}`}
           onClick={() => onToggle(skill.skillId, skill.enabled === false, builtin, skill.name)}
         >
-          {skill.enabled === false ? "启用" : "停用"}
+          {ct(skill.enabled === false ? "启用" : "停用")}
         </Button>
         {builtin ? null : (
           <Button
@@ -98,7 +102,7 @@ export function SkillsTable({
             data-testid={`installed-table-delete-${skill.skillId}`}
             onClick={() => onUninstall(skill)}
           >
-            卸载
+            {ct("卸载")}
           </Button>
         )}
       </div>
@@ -110,7 +114,7 @@ export function SkillsTable({
       data-testid={builtin ? "builtin-skill-table" : "installed-skill-table"}
     >
       <Table
-        caption={builtin ? "内置技能" : "已安装技能"}
+        caption={ct(builtin ? "内置技能" : "已安装技能")}
         columns={columns}
         rows={items}
         rowKey={(skill) => skill.skillId}

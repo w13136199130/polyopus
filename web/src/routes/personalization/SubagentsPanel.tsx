@@ -13,6 +13,7 @@ import {
   useCreateSubagent, useDeleteSubagent, useInstallSubagent,
   useSubagentCatalog, useSubagents, useUpdateSubagent, useUpgradeSubagent,
 } from "@/features/subagents/api";
+import { usePersonalizationSkillsT } from "@/lib/personalizationSkillsI18n";
 import icons from "@/layouts/icons";
 import { AgentModuleDialog } from "@/routes/agents/manage/AgentModuleDialog";
 import styles from "./SubagentsPanel.module.css";
@@ -96,6 +97,7 @@ function SubagentEditor({
   onClose: () => void;
   onSaved: (message: string) => void;
 }) {
+  const ct = usePersonalizationSkillsT();
   const create = useCreateSubagent(agentId);
   const update = useUpdateSubagent(agentId);
   const [form, setForm] = useState(() => initialForm(row));
@@ -114,7 +116,7 @@ function SubagentEditor({
   async function save() {
     setError(null);
     if (!complete) {
-      setError("标识、名称、描述和指令内容都是必填项。");
+      setError(ct("标识、名称、描述和指令内容都是必填项。"));
       return;
     }
     try {
@@ -129,7 +131,7 @@ function SubagentEditor({
             instructions: form.instructions,
           },
         });
-        onSaved(`已保存「${form.name.trim()}」`);
+        onSaved(ct("已保存「{name}」", { name: form.name.trim() }));
       } else {
         await create.mutateAsync({
           slug: form.slug.trim().toLowerCase(),
@@ -139,15 +141,15 @@ function SubagentEditor({
           color: form.color,
           instructions: form.instructions,
         });
-        onSaved(`已创建「${form.name.trim()}」`);
+        onSaved(ct("已创建「{name}」", { name: form.name.trim() }));
       }
       onClose();
     } catch (cause) {
       if (cause instanceof ApiError && cause.code === "CONFLICT") {
-        setError("标识已被占用，换一个 slug 再试。");
+        setError(ct("标识已被占用，换一个 slug 再试。"));
         return;
       }
-      setError(cause instanceof Error ? cause.message : "保存失败");
+      setError(cause instanceof Error ? cause.message : ct("保存失败"));
     }
   }
 
@@ -167,15 +169,15 @@ function SubagentEditor({
     <AgentModuleDialog
       open
       onOpenChange={(next) => { if (!next) onClose(); }}
-      title={editing ? "编辑子智能体" : "新增子智能体"}
+      title={ct(editing ? "编辑子智能体" : "新增子智能体")}
       footer={(
         <>
           <span className={styles.editorHint}>
-            保存后立即用于该专家的新委派
+            {ct("保存后立即用于该专家的新委派")}
           </span>
           <span className={styles.spacer} />
           <Button variant="secondary" onClick={onClose} disabled={pending}>
-            取消
+            {ct("取消")}
           </Button>
           <Button
             data-testid="subagent-save"
@@ -183,12 +185,16 @@ function SubagentEditor({
             disabled={!complete}
             onClick={() => void save()}
           >
-            {editing ? "保存" : "创建"}
+            {ct(editing ? "保存" : "创建")}
           </Button>
         </>
       )}
     >
-      <div className={styles.editorTabs} role="tablist" aria-label="编辑方式">
+      <div
+        className={styles.editorTabs}
+        role="tablist"
+        aria-label={ct("编辑方式")}
+      >
         <button
           type="button"
           role="tab"
@@ -196,7 +202,7 @@ function SubagentEditor({
           className={`${styles.editorTab} ${tab === "form" ? styles.editorTabOn : ""}`}
           onClick={() => setTab("form")}
         >
-          表单
+          {ct("表单")}
         </button>
         <button
           type="button"
@@ -205,7 +211,7 @@ function SubagentEditor({
           className={`${styles.editorTab} ${tab === "source" ? styles.editorTabOn : ""}`}
           onClick={() => setTab("source")}
         >
-          源码
+          {ct("源码")}
         </button>
       </div>
       {error ? (
@@ -217,7 +223,7 @@ function SubagentEditor({
       {tab === "source" ? (
         <div className={styles.sourcePane}>
           <p className={styles.fieldHint}>
-            这是保存后的 Markdown 投影，只读；修改请切回「表单」。
+            {ct("这是保存后的 Markdown 投影，只读；修改请切回「表单」。")}
           </p>
           <pre className={styles.source} data-testid="subagent-source">
             {source}
@@ -226,37 +232,37 @@ function SubagentEditor({
       ) : (
         <div className={styles.form}>
           <label className={styles.field}>
-            <span className={styles.fieldLabel}>标识（Slug）<i>*</i></span>
+            <span className={styles.fieldLabel}>{ct("标识（Slug）")}<i>*</i></span>
             <input
               data-testid="subagent-slug"
               value={form.slug}
               disabled={editing}
-              placeholder="例如：research-assistant"
+              placeholder={ct("例如：research-assistant")}
               onChange={(event) => patch(
                 "slug",
                 event.target.value.toLowerCase().replace(/[^a-z0-9_-]/g, ""),
               )}
             />
             <span className={styles.fieldHint}>
-              仅小写字母、数字、连字符和下划线；创建后不可修改。
+              {ct("仅小写字母、数字、连字符和下划线；创建后不可修改。")}
             </span>
           </label>
           <label className={styles.field}>
-            <span className={styles.fieldLabel}>名称<i>*</i></span>
+            <span className={styles.fieldLabel}>{ct("名称")}<i>*</i></span>
             <input
               data-testid="subagent-name"
               value={form.name}
-              placeholder="显示名称"
+              placeholder={ct("显示名称")}
               onChange={(event) => patch("name", event.target.value)}
             />
           </label>
           <label className={styles.field}>
-            <span className={styles.fieldLabel}>描述<i>*</i></span>
+            <span className={styles.fieldLabel}>{ct("描述")}<i>*</i></span>
             <textarea
               data-testid="subagent-description"
               value={form.description}
               rows={3}
-              placeholder="简要说明这个子智能体的用途"
+              placeholder={ct("简要说明这个子智能体的用途")}
               onChange={(event) => patch("description", event.target.value)}
             />
           </label>
@@ -271,7 +277,7 @@ function SubagentEditor({
                 onClick={() => setEmojiOpen((open) => !open)}
               >
                 <span className={styles.emojiPreview}>{form.emoji || "＋"}</span>
-                选择 Emoji
+                {ct("选择 Emoji")}
               </button>
               {emojiOpen ? (
                 <div className={styles.emojiPop}>
@@ -291,11 +297,11 @@ function SubagentEditor({
                 </div>
               ) : null}
             </div>
-            <span className={styles.fieldHint}>用于卡片和委派事件展示。</span>
+            <span className={styles.fieldHint}>{ct("用于卡片和委派事件展示。")}</span>
           </div>
 
           <div className={styles.field}>
-            <span className={styles.fieldLabel}>配色</span>
+            <span className={styles.fieldLabel}>{ct("配色")}</span>
             <div className={styles.colorRow}>
               {COLORS.map((color) => (
                 <button
@@ -306,7 +312,7 @@ function SubagentEditor({
                       ? styles.swatchOn : ""
                   }`}
                   style={{ background: color }}
-                  aria-label={`选择颜色 ${color}`}
+                  aria-label={ct("选择颜色 {color}", { color })}
                   onClick={() => patch("color", color)}
                 />
               ))}
@@ -322,17 +328,17 @@ function SubagentEditor({
           </div>
 
           <label className={styles.field}>
-            <span className={styles.fieldLabel}>指令内容<i>*</i></span>
+            <span className={styles.fieldLabel}>{ct("指令内容")}<i>*</i></span>
             <textarea
               data-testid="subagent-instructions"
               className={styles.instructions}
               value={form.instructions}
               rows={12}
-              placeholder={"# 我的子智能体\n\n说明角色、边界和输出格式。"}
+              placeholder={ct("# 我的子智能体\n\n说明角色、边界和输出格式。")}
               onChange={(event) => patch("instructions", event.target.value)}
             />
             <span className={styles.fieldHint}>
-              父专家委派时会把这部分作为子智能体的系统指令。
+              {ct("父专家委派时会把这部分作为子智能体的系统指令。")}
             </span>
           </label>
         </div>
@@ -352,15 +358,18 @@ function SubagentDetail({
   onClose: () => void;
   onInstall: (entry: SubagentCatalogEntry) => void;
 }) {
+  const ct = usePersonalizationSkillsT();
   return (
     <AgentModuleDialog
       open
       onOpenChange={(next) => { if (!next) onClose(); }}
-      title="查看子智能体"
+      title={ct("查看子智能体")}
       footer={(
         <>
           <span className={styles.editorHint}>
-            {installed ? "已安装到当前专家" : `目录：${categoryLabel}`}
+            {installed
+              ? ct("已安装到当前专家")
+              : ct("目录：{label}", { label: categoryLabel })}
           </span>
           <span className={styles.spacer} />
           <Button
@@ -368,7 +377,7 @@ function SubagentDetail({
             data-testid="subagent-view-close"
             onClick={onClose}
           >
-            关闭
+            {ct("关闭")}
           </Button>
           {installed ? null : (
             <Button
@@ -385,7 +394,7 @@ function SubagentDetail({
               >
                 <path d={DOWNLOAD_ICON} />
               </svg>
-              安装
+              {ct("安装")}
             </Button>
           )}
         </>
@@ -407,15 +416,15 @@ function SubagentDetail({
       </div>
       <div className={styles.detailMeta}>
         <div>
-          <span className={styles.detailLabel}>标识（Slug）</span>
+          <span className={styles.detailLabel}>{ct("标识（Slug）")}</span>
           <code>{entry.slug}</code>
         </div>
         <div>
-          <span className={styles.detailLabel}>来源</span>
-          <span>内置目录</span>
+          <span className={styles.detailLabel}>{ct("来源")}</span>
+          <span>{ct("内置目录")}</span>
         </div>
         <div>
-          <span className={styles.detailLabel}>配色</span>
+          <span className={styles.detailLabel}>{ct("配色")}</span>
           <span className={styles.detailColor}>
             <i style={{ background: entry.color }} />
             {entry.color}
@@ -423,11 +432,11 @@ function SubagentDetail({
         </div>
       </div>
       <section className={styles.detailSection}>
-        <h4>描述</h4>
+        <h4>{ct("描述")}</h4>
         <p>{entry.description}</p>
       </section>
       <section className={styles.detailSection}>
-        <h4>指令内容</h4>
+        <h4>{ct("指令内容")}</h4>
         <pre
           className={styles.detailInstructions}
           data-testid="subagent-view-instructions"
@@ -440,6 +449,7 @@ function SubagentDetail({
 }
 
 export function SubagentsPanel({ agent }: { agent: AgentRow | null }) {
+  const ct = usePersonalizationSkillsT();
   const canWrite = useCan("agent:write");
   const query = useSubagents(agent?.agentId ?? null);
   const catalogQuery = useSubagentCatalog();
@@ -475,7 +485,7 @@ export function SubagentsPanel({ agent }: { agent: AgentRow | null }) {
   if (!agent) {
     return (
       <div className={styles.panel}>
-        <ErrorState message="先选择一个专家，再配置它的子智能体。" />
+        <ErrorState message={ct("先选择一个专家，再配置它的子智能体。")} />
       </div>
     );
   }
@@ -483,11 +493,12 @@ export function SubagentsPanel({ agent }: { agent: AgentRow | null }) {
   function installEntry(entry: SubagentCatalogEntry) {
     install.mutate(entry.catalogId, {
       onSuccess: () => setNotice({
-        message: `已安装「${entry.name}」`, tone: "success",
+        message: ct("已安装「{name}」", { name: entry.name }), tone: "success",
       }),
       onError: (cause) => setNotice({
         message: cause instanceof Error
-          ? `安装失败：${cause.message}` : "安装失败",
+          ? ct("安装失败：{message}", { message: cause.message })
+          : ct("安装失败"),
         tone: "error",
       }),
     });
@@ -504,7 +515,7 @@ export function SubagentsPanel({ agent }: { agent: AgentRow | null }) {
           <input
             data-testid="subagent-search"
             value={search}
-            placeholder="搜索子智能体…"
+            placeholder={ct("搜索子智能体…")}
             onChange={(event) => setSearch(event.target.value)}
           />
         </div>
@@ -518,13 +529,17 @@ export function SubagentsPanel({ agent }: { agent: AgentRow | null }) {
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d={icons.plus} />
           </svg>
-          新增子智能体
+          {ct("新增子智能体")}
         </button>
       </div>
 
       <PanelNotice notice={notice} />
 
-      <div className={styles.tabs} role="tablist" aria-label="子智能体视图">
+      <div
+        className={styles.tabs}
+        role="tablist"
+        aria-label={ct("子智能体视图")}
+      >
         <button
           type="button"
           role="tab"
@@ -536,7 +551,7 @@ export function SubagentsPanel({ agent }: { agent: AgentRow | null }) {
           <svg className={styles.tabIcon} viewBox="0 0 24 24" aria-hidden="true">
             <path d={icons.checks} />
           </svg>
-          已安装
+          {ct("已安装")}
         </button>
         <button
           type="button"
@@ -549,7 +564,7 @@ export function SubagentsPanel({ agent }: { agent: AgentRow | null }) {
           <svg className={styles.tabIcon} viewBox="0 0 24 24" aria-hidden="true">
             <path d={icons.grid} />
           </svg>
-          全部分类
+          {ct("全部分类")}
         </button>
         {categories.map((category) => (
           <button
@@ -566,7 +581,7 @@ export function SubagentsPanel({ agent }: { agent: AgentRow | null }) {
             <svg className={styles.tabIcon} viewBox="0 0 24 24" aria-hidden="true">
               <path d={icons[CATEGORY_ICONS[category.key] ?? "grid"]} />
             </svg>
-            {category.label}
+            {ct(category.label)}
             <span className={styles.tabCount}>({category.count})</span>
           </button>
         ))}
@@ -574,19 +589,19 @@ export function SubagentsPanel({ agent }: { agent: AgentRow | null }) {
 
       {view === "installed" ? (
         query.isLoading ? (
-          <Loading label="载入子智能体…" />
+          <Loading label={ct("载入子智能体…")} />
         ) : query.isError ? (
           <ErrorState
-            message="子智能体加载失败"
+            message={ct("子智能体加载失败")}
             onRetry={() => void query.refetch()}
           />
         ) : visibleInstalled.length === 0 ? (
           <div className={styles.empty}>
-            <b>{needle ? "没有匹配的子智能体" : "还没有子智能体"}</b>
+            <b>{needle ? ct("没有匹配的子智能体") : ct("还没有子智能体")}</b>
             <span>
               {needle
-                ? "换个关键词试试。"
-                : "从「全部分类」安装一个，或用右上角新建。"}
+                ? ct("换个关键词试试。")
+                : ct("从「全部分类」安装一个，或用右上角新建。")}
             </span>
           </div>
         ) : (
@@ -612,7 +627,7 @@ export function SubagentsPanel({ agent }: { agent: AgentRow | null }) {
                 <div className={styles.cardMain}>
                   <div className={styles.cardHead}>
                     <b>{item.name}</b>
-                    <span className={styles.installedMark} title="已安装">
+                    <span className={styles.installedMark} title={ct("已安装")}>
                       <svg viewBox="0 0 24 24" aria-hidden="true">
                         <path d={icons.checks} />
                       </svg>
@@ -626,18 +641,23 @@ export function SubagentsPanel({ agent }: { agent: AgentRow | null }) {
                         type="button"
                         className={styles.iconButton}
                         data-testid={`subagent-upgrade-${item.subagentId}`}
-                        title="目录已更新，点击升级"
-                        aria-label={`升级 ${item.name}`}
+                        title={ct("目录已更新，点击升级")}
+                        aria-label={ct("升级 {name}", { name: item.name })}
                         disabled={!canWrite}
                         onClick={() => {
                           upgrade.mutate(item.subagentId, {
                             onSuccess: () => setNotice({
-                              message: `已升级「${item.name}」到当前目录版本`,
+                              message: ct("已升级「{name}」到当前目录版本", {
+                                name: item.name,
+                              }),
                               tone: "success",
                             }),
                             onError: (cause) => setNotice({
                               message: cause instanceof ApiError
-                                ? `升级失败：${cause.message}` : "升级失败",
+                                ? ct("升级失败：{message}", {
+                                  message: cause.message,
+                                })
+                                : ct("升级失败"),
                               tone: "error",
                             }),
                           });
@@ -652,8 +672,8 @@ export function SubagentsPanel({ agent }: { agent: AgentRow | null }) {
                       type="button"
                       className={styles.iconButton}
                       data-testid={`subagent-edit-${item.subagentId}`}
-                      title="编辑"
-                      aria-label={`编辑 ${item.name}`}
+                      title={ct("编辑")}
+                      aria-label={ct("编辑 {name}", { name: item.name })}
                       disabled={!canWrite}
                       onClick={() => setEditor({ row: item })}
                     >
@@ -665,8 +685,8 @@ export function SubagentsPanel({ agent }: { agent: AgentRow | null }) {
                       type="button"
                       className={`${styles.iconButton} ${styles.iconDanger}`}
                       data-testid={`subagent-delete-${item.subagentId}`}
-                      title="删除"
-                      aria-label={`删除 ${item.name}`}
+                      title={ct("删除")}
+                      aria-label={ct("删除 {name}", { name: item.name })}
                       disabled={!canWrite}
                       onClick={() => setDeleting(item)}
                     >
@@ -681,16 +701,16 @@ export function SubagentsPanel({ agent }: { agent: AgentRow | null }) {
           </div>
         )
       ) : catalogQuery.isLoading ? (
-        <Loading label="载入子智能体目录…" />
+        <Loading label={ct("载入子智能体目录…")} />
       ) : catalogQuery.isError ? (
         <ErrorState
-          message="子智能体目录加载失败"
+          message={ct("子智能体目录加载失败")}
           onRetry={() => void catalogQuery.refetch()}
         />
       ) : catalogItems.length === 0 ? (
         <div className={styles.empty}>
-          <b>没有匹配的目录条目</b>
-          <span>换个分类或关键词试试。</span>
+          <b>{ct("没有匹配的目录条目")}</b>
+          <span>{ct("换个分类或关键词试试。")}</span>
         </div>
       ) : (
         <div className={styles.grid}>
@@ -733,7 +753,7 @@ export function SubagentsPanel({ agent }: { agent: AgentRow | null }) {
                       >
                         <path d={EYE_ICON} />
                       </svg>
-                      查看
+                      {ct("查看")}
                     </Button>
                     {already ? (
                       <span className={styles.installedAction}>
@@ -744,7 +764,7 @@ export function SubagentsPanel({ agent }: { agent: AgentRow | null }) {
                         >
                           <path d={icons.checks} />
                         </svg>
-                        已安装
+                        {ct("已安装")}
                       </span>
                     ) : (
                       <Button
@@ -763,7 +783,7 @@ export function SubagentsPanel({ agent }: { agent: AgentRow | null }) {
                         >
                           <path d={DOWNLOAD_ICON} />
                         </svg>
-                        安装
+                        {ct("安装")}
                       </Button>
                     )}
                   </div>
@@ -786,9 +806,9 @@ export function SubagentsPanel({ agent }: { agent: AgentRow | null }) {
       {viewing ? (
         <SubagentDetail
           entry={viewing}
-          categoryLabel={categories.find(
+          categoryLabel={ct(categories.find(
             (item) => item.key === viewing.category,
-          )?.label ?? viewing.category}
+          )?.label ?? viewing.category)}
           installed={installedCatalogIds.has(viewing.catalogId)}
           canWrite={canWrite}
           installing={install.isPending
@@ -799,12 +819,14 @@ export function SubagentsPanel({ agent }: { agent: AgentRow | null }) {
               onSuccess: () => {
                 setViewing(null);
                 setNotice({
-                  message: `已安装「${entry.name}」`, tone: "success",
+                  message: ct("已安装「{name}」", { name: entry.name }),
+                  tone: "success",
                 });
               },
               onError: (cause) => setNotice({
                 message: cause instanceof Error
-                  ? `安装失败：${cause.message}` : "安装失败",
+                  ? ct("安装失败：{message}", { message: cause.message })
+                  : ct("安装失败"),
                 tone: "error",
               }),
             });
@@ -815,16 +837,18 @@ export function SubagentsPanel({ agent }: { agent: AgentRow | null }) {
       <Dialog
         open={deleting !== null}
         onOpenChange={(open) => { if (!open) setDeleting(null); }}
-        title="删除子智能体"
+        title={ct("删除子智能体")}
         description={deleting
-          ? `删除「${deleting.name}」后，所有会话都不能再委派它。`
+          ? ct("删除「{name}」后，所有会话都不能再委派它。", {
+            name: deleting.name,
+          })
           : undefined}
         width={420}
         align="top"
         footer={(
           <>
             <Button variant="secondary" onClick={() => setDeleting(null)}>
-              取消
+              {ct("取消")}
             </Button>
             <Button
               variant="danger"
@@ -837,26 +861,28 @@ export function SubagentsPanel({ agent }: { agent: AgentRow | null }) {
                   onSuccess: () => {
                     setDeleting(null);
                     setNotice({
-                      message: `已删除「${target.name}」`, tone: "success",
+                      message: ct("已删除「{name}」", { name: target.name }),
+                      tone: "success",
                     });
                   },
                   onError: (cause) => {
                     setDeleting(null);
                     setNotice({
                       message: cause instanceof Error
-                        ? `删除失败：${cause.message}` : "删除失败",
+                        ? ct("删除失败：{message}", { message: cause.message })
+                        : ct("删除失败"),
                       tone: "error",
                     });
                   },
                 });
               }}
             >
-              删除
+              {ct("删除")}
             </Button>
           </>
         )}
       >
-        <p>该操作只影响当前专家；其他专家的子智能体不受影响。</p>
+        <p>{ct("该操作只影响当前专家；其他专家的子智能体不受影响。")}</p>
       </Dialog>
     </div>
   );

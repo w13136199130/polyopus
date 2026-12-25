@@ -3,6 +3,7 @@ import type { Dispatch, SetStateAction } from "react";
 import type {
   useCreateEmotion, useEmotionDiary,
 } from "@/features/memory/api";
+import { usePersonalizationMemoryT } from "@/lib/personalizationMemoryI18n";
 import styles from "./MemoryPanel.module.css";
 import { EMOTION_MOODS, formatTime } from "./MemoryPanelShared";
 
@@ -25,13 +26,14 @@ export function MemoryEmotionTab({
   setNotice: Dispatch<SetStateAction<string | null>>;
   setError: Dispatch<SetStateAction<string | null>>;
 }) {
+  const ct = usePersonalizationMemoryT();
   return (
     <>
       <section className={styles.card}>
         <div className={styles.emotionBanner}>
-          <b>这里记录你与 PolyOpus 相处中的情绪和小故事。</b>
+          <b>{ct("这里记录你与 PolyOpus 相处中的情绪和小故事。")}</b>
           <span>
-            目前为手动记录，不会用于常规对话引用；后续可用于周/月小结。
+            {ct("目前为手动记录，不会用于常规对话引用；后续可用于周/月小结。")}
           </span>
         </div>
         <div className={styles.emotionComposer}>
@@ -46,7 +48,7 @@ export function MemoryEmotionTab({
                 data-testid={`memory-emotion-mood-${key}`}
                 onClick={() => setEmotionMood(key)}
               >
-                <span>{emoji}</span>{label}
+                <span>{emoji}</span>{ct(label)}
               </button>
             ))}
           </div>
@@ -55,12 +57,12 @@ export function MemoryEmotionTab({
             data-testid="memory-emotion-note"
             rows={3}
             value={emotionNote}
-            placeholder="今天有什么想记下来的？一件小事、一个念头都可以。"
+            placeholder={ct("今天有什么想记下来的？一件小事、一个念头都可以。")}
             onChange={(event) => setEmotionNote(event.target.value)}
           />
           <div className={styles.rowFoot}>
             <span className={styles.cardHint}>
-              {agentId ? "记录到当前专家" : "记录到账号"}
+              {agentId ? ct("记录到当前专家") : ct("记录到账号")}
             </span>
             <span className={styles.spacer} />
             <Button
@@ -74,24 +76,24 @@ export function MemoryEmotionTab({
                   {
                     onSuccess: () => {
                       setEmotionNote("");
-                      setNotice("已记录今天的心情");
+                      setNotice(ct("已记录今天的心情"));
                     },
                     onError: (err) => setError(
-                      err instanceof Error ? err.message : "记录失败",
+                      err instanceof Error ? err.message : ct("记录失败"),
                     ),
                   },
                 );
               }}
             >
-              记录今天
+              {ct("记录今天")}
             </Button>
           </div>
         </div>
-        {emotionsQuery.isLoading ? <Loading label="载入情绪日记…" /> : (
+        {emotionsQuery.isLoading ? <Loading label={ct("载入情绪日记…")} /> : (
           emotions.length === 0 ? (
             <Empty
-              title="暂无数据"
-              hint="还没有情绪记录；写下今天的心情试试。"
+              title={ct("暂无数据")}
+              hint={ct("还没有情绪记录；写下今天的心情试试。")}
             />
           ) : (
             <div className={styles.stack}>
@@ -107,7 +109,7 @@ export function MemoryEmotionTab({
                   >
                     <div className={styles.rowHead}>
                       <span className={styles.emotionMood}>
-                        {mood?.[2] ?? "🙂"} {mood?.[1] ?? entry.mood}
+                        {mood?.[2] ?? "🙂"} {ct(mood?.[1] ?? entry.mood)}
                       </span>
                       <span className={styles.meta}>
                         {formatTime(entry.createdAt)}
@@ -119,7 +121,7 @@ export function MemoryEmotionTab({
                         data-testid="memory-emotion-delete"
                         onClick={() => setDeletingEmotion(entry)}
                       >
-                        删除
+                        {ct("删除")}
                       </Button>
                     </div>
                     <p className={styles.rowText}>{entry.note}</p>

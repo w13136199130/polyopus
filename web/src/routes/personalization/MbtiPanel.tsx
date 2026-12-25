@@ -7,6 +7,7 @@ import {
 import { usePersonality, useSetPersonality } from "@/features/personality/api";
 import { useUpdateAgent } from "@/features/agents/api";
 import type { AgentRow } from "@/lib/api/wire";
+import { usePersonalizationCareT } from "@/lib/personalizationCareI18n";
 import icons from "@/layouts/icons";
 import styles from "./MbtiPanel.module.css";
 
@@ -75,11 +76,15 @@ const GROUPS: Array<{
 const ALL_TYPES = GROUPS.flatMap((group) => group.types);
 
 export function MbtiPanel({ agent }: { agent?: AgentRow } = {}) {
+  const ct = usePersonalizationCareT();
   const query = usePersonality();
   const saveUser = useSetPersonality();
   const updateAgent = useUpdateAgent();
   const [draft, setDraft] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{
+    message: string;
+    tone: "success" | "error";
+  } | null>(null);
 
   useEffect(() => {
     if (agent) {
@@ -89,11 +94,11 @@ export function MbtiPanel({ agent }: { agent?: AgentRow } = {}) {
     }
   }, [agent, agent?.mbti, query.data]);
 
-  if (!agent && query.isLoading) return <Loading label="读取 MBTI 偏好…" />;
+  if (!agent && query.isLoading) return <Loading label={ct("读取 MBTI 偏好…")} />;
   if (!agent && query.isError) {
     return (
       <ErrorState
-        message="MBTI 偏好加载失败"
+        message={ct("MBTI 偏好加载失败")}
         onRetry={() => void query.refetch()}
       />
     );
@@ -115,9 +120,19 @@ export function MbtiPanel({ agent }: { agent?: AgentRow } = {}) {
         await saveUser.mutateAsync(value);
       }
       setDraft(value);
-      setNotice(value ? `已保存 ${value}` : "已清除风格偏好");
+      setNotice({
+        message: value
+          ? ct("已保存 {code}", { code: value })
+          : ct("已清除风格偏好"),
+        tone: "success",
+      });
     } catch (cause) {
-      setNotice(cause instanceof Error ? `保存失败：${cause.message}` : "保存失败");
+      setNotice({
+        message: cause instanceof Error
+          ? ct("保存失败：{message}", { message: cause.message })
+          : ct("保存失败"),
+        tone: "error",
+      });
     }
   }
 
@@ -125,11 +140,18 @@ export function MbtiPanel({ agent }: { agent?: AgentRow } = {}) {
     <div className={styles.panel}>
       <div className={styles.top}>
         <div className={styles.summary}>
-          <b>{current ? `当前：${current.code} · ${current.name}` : "当前有 16 种固定风格画像"}</b>
+          <b>
+            {current
+              ? ct("当前：{code} · {name}", {
+                code: current.code,
+                name: ct(current.name),
+              })
+              : ct("当前有 16 种固定风格画像")}
+          </b>
           <span data-testid="mbti-current">
             {current
-              ? `${current.code} · ${current.nickname}`
-              : "尚未选择风格偏好"}
+              ? `${current.code} · ${ct(current.nickname)}`
+              : ct("尚未选择风格偏好")}
           </span>
         </div>
         <div className={styles.actions}>
@@ -141,7 +163,7 @@ export function MbtiPanel({ agent }: { agent?: AgentRow } = {}) {
               loading={pending}
               onClick={() => void apply(null)}
             >
-              清除
+              {ct("清除")}
             </Button>
           ) : null}
           {draft !== saved ? (
@@ -151,22 +173,22 @@ export function MbtiPanel({ agent }: { agent?: AgentRow } = {}) {
               loading={pending}
               onClick={() => void apply(draft)}
             >
-              保存
+              {ct("保存")}
             </Button>
           ) : null}
         </div>
       </div>
 
       <Toast
-        message={notice}
-        tone={notice?.includes("失败") ? "error" : "success"}
+        message={notice?.message ?? null}
+        tone={notice?.tone ?? "success"}
         onClose={() => setNotice(null)}
       />
 
       <p className={styles.lead} data-testid="mbti-fixed-style-note">
-        以下为固定的 16 型沟通风格画像，不是心理测评，也不展示百分比分数；
-        MBTI 只影响表达风格，不影响权限、工具、事实或任务执行。
-        {agent ? " 当前保存到该专家。" : " 当前保存到账号。"}
+        {ct("以下为固定的 16 型沟通风格画像，不是心理测评，也不展示百分比分数； MBTI 只影响表达风格，不影响权限、工具、事实或任务执行。")}
+        {" "}
+        {ct(agent ? "当前保存到该专家。" : "当前保存到账号。")}
       </p>
 
       {GROUPS.map((group) => (
@@ -175,7 +197,7 @@ export function MbtiPanel({ agent }: { agent?: AgentRow } = {}) {
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path d={icons[group.icon]} />
             </svg>
-            <b>{group.label}</b>
+            <b>{ct(group.label)}</b>
           </div>
           <div className={styles.grid}>
             {group.types.map((type) => {
@@ -213,18 +235,18 @@ export function MbtiPanel({ agent }: { agent?: AgentRow } = {}) {
                     <span className={styles.identity}>
                       <b>
                         <span style={{ color: type.color }}>{type.code}</span>
-                        {" "}{type.name}
+                        {" "}{ct(type.name)}
                       </b>
-                      <small>{type.nickname}</small>
+                      <small>{ct(type.nickname)}</small>
                     </span>
                     {isSaved ? (
-                      <span className={styles.savedMark} title="已启用">✓</span>
+                      <span className={styles.savedMark} title={ct("已启用")}>✓</span>
                     ) : null}
                   </div>
-                  <p className={styles.desc}>{type.description}</p>
+                  <p className={styles.desc}>{ct(type.description)}</p>
                   <div className={styles.traits} data-testid={`mbti-traits-${type.code}`}>
                     {type.traits.map((trait) => (
-                      <span key={trait} className={styles.trait}>{trait}</span>
+                      <span key={trait} className={styles.trait}>{ct(trait)}</span>
                     ))}
                   </div>
                 </article>

@@ -4,6 +4,10 @@ import type { ReactNode } from "react";
 import { Button, StatusTag } from "@/components/ui";
 import type { Skill } from "@/lib/api/wire";
 import { ApiError } from "@/lib/api/client";
+import { getLocale, type Locale } from "@/lib/i18n";
+import {
+  personalizationSkillsText, usePersonalizationSkillsT,
+} from "@/lib/personalizationSkillsI18n";
 import { SkillIcon } from "@/features/skills/SkillIcon";
 import {
   skillDisplayDescription, skillDisplayName,
@@ -65,15 +69,28 @@ export function ReadonlyField({
   );
 }
 
-export function skillActionError(cause: unknown): string {
+export function skillActionError(
+  cause: unknown,
+  locale: Locale = getLocale(),
+): string {
   if (cause instanceof ApiError && cause.code === "SKILL_DEPENDENCY_MISSING") {
     const raw = cause.details.missingDependencies;
     const missing = Array.isArray(raw)
       ? raw.map((item) => String(item)).filter(Boolean)
       : [];
-    if (missing.length) return `依赖缺失：${missing.join("、")}`;
+    if (missing.length) {
+      return personalizationSkillsText(
+        "依赖缺失：{list}",
+        { list: missing.join(locale === "en-US" ? ", " : "、") },
+        locale,
+      );
+    }
   }
-  return cause instanceof Error ? `操作失败：${cause.message}` : "操作失败";
+  return cause instanceof Error
+    ? personalizationSkillsText(
+      "操作失败：{message}", { message: cause.message }, locale,
+    )
+    : personalizationSkillsText("操作失败", undefined, locale);
 }
 
 export function SkillCard({
@@ -91,6 +108,7 @@ export function SkillCard({
   selected?: boolean;
   onSelect?: (selected: boolean) => void;
 }) {
+  const ct = usePersonalizationSkillsT();
   const enabled = skill.enabled !== false;
   return (
     <article
@@ -122,18 +140,18 @@ export function SkillCard({
         <div className={styles.skillCardTitle}>
           <b>{skillDisplayName(skill)}</b>
           <div className={styles.skillCardTags}>
-            <StatusTag tone="neutral">{builtin ? "内置" : "技能包"}</StatusTag>
+            <StatusTag tone="neutral">{ct(builtin ? "内置" : "技能包")}</StatusTag>
             <StatusTag tone={enabled ? "green" : "neutral"}>
-              {enabled ? "已启用" : "已停用"}
+              {ct(enabled ? "已启用" : "已停用")}
             </StatusTag>
             {selectable && selected ? (
-              <StatusTag tone="blue">已装配</StatusTag>
+              <StatusTag tone="blue">{ct("已装配")}</StatusTag>
             ) : null}
           </div>
         </div>
       </div>
       <p className={styles.skillCardDesc}>
-        {skillDisplayDescription(skill) || "暂无描述"}
+        {skillDisplayDescription(skill) || ct("暂无描述")}
       </p>
       <div className={styles.skillCardFoot}>
         <Button
@@ -145,7 +163,7 @@ export function SkillCard({
             onOpen();
           }}
         >
-          查看详情
+          {ct("查看详情")}
         </Button>
         <span className={styles.spacer} />
         <Button
@@ -157,7 +175,7 @@ export function SkillCard({
             onToggle(!enabled);
           }}
         >
-          {enabled ? "停用" : "启用"}
+          {ct(enabled ? "停用" : "启用")}
         </Button>
         {onDelete ? (
           <Button
@@ -169,7 +187,7 @@ export function SkillCard({
               onDelete();
             }}
           >
-            {deleteLabel ?? (selectable ? "移除" : "卸载")}
+            {deleteLabel ?? ct(selectable ? "移除" : "卸载")}
           </Button>
         ) : null}
       </div>

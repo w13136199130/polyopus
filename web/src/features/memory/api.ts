@@ -3,6 +3,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { memories } from "@/lib/api/endpoints";
 import type { MemoryAtom } from "@/lib/api/wire";
+import { getLocale, type Locale } from "@/lib/i18n";
+import { personalizationMemoryText } from "@/lib/personalizationMemoryI18n";
 import { workspaceKeys } from "@/features/workspace/api";
 
 export const memoryKeys = {
@@ -233,20 +235,26 @@ export function useMemoryExport() {
   return useMutation({ mutationFn: (format: "jsonl" | "json") => memories.export(format) });
 }
 
-export function memoryKindLabel(kind: string): string {
-  if (kind === "preference") return "偏好";
-  if (kind === "fact") return "事实";
-  if (kind === "episode") return "情节";
-  if (kind === "profile") return "画像";
-  if (kind === "skill") return "技能";
+export function memoryKindLabel(
+  kind: string,
+  locale: Locale = getLocale(),
+): string {
+  if (kind === "preference") return personalizationMemoryText("偏好", undefined, locale);
+  if (kind === "fact") return personalizationMemoryText("事实", undefined, locale);
+  if (kind === "episode") return personalizationMemoryText("情节", undefined, locale);
+  if (kind === "profile") return personalizationMemoryText("画像", undefined, locale);
+  if (kind === "skill") return personalizationMemoryText("技能", undefined, locale);
   return kind;
 }
 
-export function memoryStatusLabel(status: string): string {
-  if (status === "active") return "生效中";
-  if (status === "pending_review") return "待复核";
-  if (status === "retired") return "已退休";
-  if (status === "candidate") return "候选";
+export function memoryStatusLabel(
+  status: string,
+  locale: Locale = getLocale(),
+): string {
+  if (status === "active") return personalizationMemoryText("生效中", undefined, locale);
+  if (status === "pending_review") return personalizationMemoryText("待复核", undefined, locale);
+  if (status === "retired") return personalizationMemoryText("已退休", undefined, locale);
+  if (status === "candidate") return personalizationMemoryText("候选", undefined, locale);
   return status;
 }
 

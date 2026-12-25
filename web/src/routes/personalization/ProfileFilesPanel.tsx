@@ -3,9 +3,11 @@
 import { useState } from "react";
 import { Button, ErrorState, Loading } from "@/components/ui";
 import { useWorkspaceDocs, workspaceDoc } from "@/features/workspace/api";
+import { usePersonalizationShellT } from "@/lib/personalizationShellI18n";
 import styles from "./PersonalizationPage.module.css";
 
 function FileCard({ name, content }: { name: string; content: string }) {
+  const ct = usePersonalizationShellT();
   const [copied, setCopied] = useState(false);
   function copy() {
     if (!navigator.clipboard) return;
@@ -18,10 +20,10 @@ function FileCard({ name, content }: { name: string; content: string }) {
     <article className={styles.fileCard} data-testid={`profile-file-${name}`}>
       <div className={styles.fileCardHead}>
         <b>{name}</b>
-        <span className={styles.fileNote}>只读视图</span>
+        <span className={styles.fileNote}>{ct("只读视图")}</span>
         <span className={styles.spacer} />
         <Button size="sm" variant="ghost" onClick={copy}>
-          {copied ? "已复制" : "复制"}
+          {copied ? ct("已复制") : ct("复制")}
         </Button>
       </div>
       <pre className={styles.filePre}>{content}</pre>
@@ -30,6 +32,7 @@ function FileCard({ name, content }: { name: string; content: string }) {
 }
 
 export function ProfileFilesPanel() {
+  const ct = usePersonalizationShellT();
   const query = useWorkspaceDocs("user");
   const userDoc = workspaceDoc(query.data, "USER.md");
   const memoryDoc = workspaceDoc(query.data, "MEMORY.md");
@@ -37,14 +40,16 @@ export function ProfileFilesPanel() {
   return (
     <div className={styles.panel}>
       <div className={styles.panelNote}>
-        USER.md / MEMORY.md 是<b>用户级只读视图</b>：由后端文档服务从账号资料与记忆生成，
-        不按专家共享；修改分别走「账号设置」与「记忆」页。
+        {ct("USER.md / MEMORY.md 是")}
+        <b>{ct("用户级只读视图")}</b>
+        {ct("：由后端文档服务从账号资料与记忆生成，")}{" "}
+        {ct("不按专家共享；修改分别走「账号设置」与「记忆」页。")}
       </div>
       {query.isLoading ? (
-        <Loading label="生成文件视图…" />
+        <Loading label={ct("生成文件视图…")} />
       ) : query.isError ? (
         <ErrorState
-          message="文件视图加载失败"
+          message={ct("文件视图加载失败")}
           onRetry={() => void query.refetch()}
         />
       ) : (
