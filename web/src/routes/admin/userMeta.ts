@@ -1,6 +1,8 @@
 /** Labels, permission summaries and date helpers for the admin user page. */
 
 import type { AdminUserRow, RoleRow } from "@/lib/api/wire";
+import { getLocale, type Locale } from "@/lib/i18n";
+import { adminUsersText } from "@/lib/adminUsersI18n";
 
 export const ROLE_LABELS: Record<string, string> = {
   admin: "管理员",
@@ -19,8 +21,8 @@ export const AVATAR_PRESETS = [
   "🧑‍🍳", "👩‍⚕️", "🕵️", "🧑‍🚀", "🐱", "🐼",
 ] as const;
 
-export function roleLabel(name: string): string {
-  return ROLE_LABELS[name] ?? name;
+export function roleLabel(name: string, locale: Locale = getLocale()): string {
+  return adminUsersText(ROLE_LABELS[name] ?? name, undefined, locale);
 }
 
 export function roleIsAdmin(role: string, roles: RoleRow[]): boolean {
@@ -30,7 +32,7 @@ export function roleIsAdmin(role: string, roles: RoleRow[]): boolean {
 
 export function roleDescription(name: string, roles: RoleRow[]): string {
   const row = roles.find((role) => role.name === name);
-  return ROLE_DESCRIPTIONS[name] ?? row?.description ?? "自定义角色。";
+  return adminUsersText(ROLE_DESCRIPTIONS[name] ?? row?.description ?? "自定义角色。");
 }
 
 export type PermissionKind = "menu" | "action";
@@ -169,7 +171,7 @@ export const PERMISSION_DEPENDENT_WRITES: Record<string, string[]> =
   );
 
 export function permissionLabel(key: string): string {
-  return PERMISSION_LABELS[key] ?? key;
+  return adminUsersText(PERMISSION_LABELS[key] ?? key);
 }
 
 export interface PermissionSummary {
@@ -206,7 +208,7 @@ export function permissionSummary(
 
 export function formatDateTime(ts: number | null | undefined): string {
   if (!ts) return "—";
-  return new Date(ts * 1000).toLocaleString("zh-CN", {
+  return new Date(ts * 1000).toLocaleString(getLocale() === "en-US" ? "en-US" : "zh-CN", {
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
@@ -221,11 +223,11 @@ export function formatRelative(ts: number | null | undefined): string {
   if (!ts) return "—";
   const diff = Math.max(0, Date.now() - ts * 1000);
   const minutes = Math.floor(diff / 60_000);
-  if (minutes < 1) return "刚刚";
-  if (minutes < 60) return `${minutes} 分钟前`;
+  if (minutes < 1) return adminUsersText("刚刚");
+  if (minutes < 60) return adminUsersText("{n} 分钟前", { n: minutes });
   const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours} 小时前`;
+  if (hours < 24) return adminUsersText("{n} 小时前", { n: hours });
   const days = Math.floor(hours / 24);
-  if (days < 30) return `${days} 天前`;
+  if (days < 30) return adminUsersText("{n} 天前", { n: days });
   return formatDateTime(ts);
 }

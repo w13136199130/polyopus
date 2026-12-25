@@ -159,6 +159,18 @@ test("skills page body renders English copy", async ({ page }) => {
   await expect(page.getByTestId("pack-import")).toContainText("Import skills");
 });
 
+test("admin users page body renders English copy", async ({ page }) => {
+  await login(page);
+  await page.goto("/admin?tab=users");
+  await switchToEnglish(page);
+  await expect(page.getByRole("heading", { name: "User management", level: 1 })).toBeVisible();
+  await expect(page.getByTestId("admin-new-user")).toContainText("New user");
+  await expect(page.getByPlaceholder(
+    "Search username, display name, email or role name",
+  )).toBeVisible();
+  await expect(page.getByTestId("admin-subtab-roles")).toContainText("Role management");
+});
+
 test("account menu language toggle switches locale without reload", async ({ page }) => {
   await login(page);
   await expect(page.locator("html")).toHaveAttribute("lang", "zh-CN");

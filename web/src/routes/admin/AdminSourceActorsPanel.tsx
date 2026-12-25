@@ -18,6 +18,7 @@ import {
   useUpdateSourceActor,
 } from "@/features/admin/api";
 import type { SourceActorRow } from "@/lib/api/wire";
+import { adminUsersText, useAdminUsersT } from "@/lib/adminUsersI18n";
 import styles from "./AdminUsers.module.css";
 
 interface ActorForm {
@@ -39,13 +40,13 @@ const EMPTY_FORM: ActorForm = {
 };
 
 function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : "操作失败";
+  return error instanceof Error ? error.message : adminUsersText("操作失败");
 }
 
 function statusLabel(status: string): string {
-  if (status === "active") return "生效中";
-  if (status === "merged") return "已合并";
-  if (status === "deleted") return "已删除";
+  if (status === "active") return adminUsersText("生效中");
+  if (status === "merged") return adminUsersText("已合并");
+  if (status === "deleted") return adminUsersText("已删除");
   return status;
 }
 
@@ -79,6 +80,7 @@ export function AdminSourceActorsPanel({
   onNotice: (message: string) => void;
   onError: (message: string) => void;
 }) {
+  const ct = useAdminUsersT();
   const actorsQuery = useSourceActors();
   const usersQuery = useAdminUsers();
   const createActor = useCreateSourceActor();
@@ -141,11 +143,11 @@ export function AdminSourceActorsPanel({
     const sourceKind = form.sourceKind.trim().toLowerCase();
     const externalId = form.externalId.trim();
     if (!sourceKind) {
-      onError("来源类型不能为空");
+      onError(ct("来源类型不能为空"));
       return;
     }
     if (!editing && !externalId) {
-      onError("外部 ID 不能为空");
+      onError(ct("外部 ID 不能为空"));
       return;
     }
     const linkedUserId = form.linkedUserId || null;
@@ -159,7 +161,7 @@ export function AdminSourceActorsPanel({
           kind: form.kind,
           status: form.status,
         });
-        onNotice(`已保存外部身份「${displayName || editing.externalId}」`);
+        onNotice(ct("已保存外部身份「{name}」", { name: displayName || editing.externalId }));
       } else {
         const created = await createActor.mutateAsync({
           sourceKind,
@@ -169,7 +171,7 @@ export function AdminSourceActorsPanel({
           linkedUserId,
           status: form.status,
         });
-        onNotice(`已创建外部身份「${created.displayName || created.externalId}」`);
+        onNotice(ct("已创建外部身份「{name}」", { name: created.displayName || created.externalId }));
       }
       setDrawerOpen(false);
     } catch (err) {
@@ -183,7 +185,7 @@ export function AdminSourceActorsPanel({
     deleteActor.mutate(actor.actorId, {
       onSuccess: () => {
         setPendingDelete(null);
-        onNotice(`已停用外部身份「${actor.displayName || actor.externalId}」`);
+        onNotice(ct("已停用外部身份「{name}」", { name: actor.displayName || actor.externalId }));
       },
       onError: (err) => onError(messageOf(err)),
     });
@@ -194,11 +196,11 @@ export function AdminSourceActorsPanel({
   return (
     <div className={styles.panel} data-testid="source-actors-panel">
       <div className={styles.roleLegend}>
-        <b>外部身份映射</b>
+        <b>{ct("外部身份映射")}</b>
         <span>
-          通道与 Webhook 入站消息会按「来源类型 + 外部 ID」落库到
-          <code> source_actors</code>；关联本地用户后，用户配额与归属按该用户计算，
-          未关联时只走租户配额，不伪造用户。
+          {ct("通道与 Webhook 入站消息会按「来源类型 + 外部 ID」落库到")}
+          <code> source_actors</code>
+          {ct("；关联本地用户后，用户配额与归属按该用户计算，未关联时只走租户配额，不伪造用户。")}
         </span>
       </div>
 
@@ -206,36 +208,36 @@ export function AdminSourceActorsPanel({
         <div className={styles.search}>
           <input
             data-testid="source-actor-search"
-            placeholder="搜索外部 ID、显示名或关联用户"
+            placeholder={ct("搜索外部 ID、显示名或关联用户")}
             value={search}
             onChange={(event) => setSearch(event.target.value)}
           />
         </div>
-        <span className={styles.count}>共 {visible.length} 条</span>
+        <span className={styles.count}>{ct("共 {n} 条", { n: visible.length })}</span>
         <span className={styles.spacer} />
         <select
           className={styles.filterSelect}
-          aria-label="按来源类型筛选"
+          aria-label={ct("按来源类型筛选")}
           data-testid="source-actor-source-filter"
           value={sourceFilter}
           onChange={(event) => setSourceFilter(event.target.value)}
         >
-          <option value="">全部来源</option>
+          <option value="">{ct("全部来源")}</option>
           {sourceKinds.map((kind) => (
             <option key={kind} value={kind}>{kind}</option>
           ))}
         </select>
         <select
           className={styles.filterSelect}
-          aria-label="按状态筛选"
+          aria-label={ct("按状态筛选")}
           data-testid="source-actor-status-filter"
           value={statusFilter}
           onChange={(event) => setStatusFilter(event.target.value)}
         >
-          <option value="">全部状态</option>
-          <option value="active">生效中</option>
-          <option value="merged">已合并</option>
-          <option value="deleted">已删除</option>
+          <option value="">{ct("全部状态")}</option>
+          <option value="active">{ct("生效中")}</option>
+          <option value="merged">{ct("已合并")}</option>
+          <option value="deleted">{ct("已删除")}</option>
         </select>
         <Button
           size="sm"
@@ -243,7 +245,7 @@ export function AdminSourceActorsPanel({
           data-testid="source-actor-refresh"
           onClick={() => void actorsQuery.refetch()}
         >
-          刷新
+          {ct("刷新")}
         </Button>
         <Button
           size="sm"
@@ -251,25 +253,25 @@ export function AdminSourceActorsPanel({
           disabled={!canWrite}
           onClick={openCreate}
         >
-          ＋ 新建映射
+          ＋ {ct("新建映射")}
         </Button>
       </div>
 
       {actorsQuery.isLoading ? (
-        <Loading label="载入外部身份…" />
+        <Loading label={ct("载入外部身份…")} />
       ) : actorsQuery.isError ? (
         <ErrorState
-          message="外部身份加载失败"
+          message={ct("外部身份加载失败")}
           onRetry={() => void actorsQuery.refetch()}
         />
       ) : visible.length === 0 ? (
         <Empty
-          title={actors.length === 0 ? "还没有外部身份映射" : "没有匹配的外部身份"}
+          title={actors.length === 0 ? ct("还没有外部身份映射") : ct("没有匹配的外部身份")}
           hint={actors.length === 0
-            ? "创建映射，或在通道/Webhook 收到消息后自动出现。"
-            : "换个关键词或筛选条件试试。"}
+            ? ct("创建映射，或在通道/Webhook 收到消息后自动出现。")
+            : ct("换个关键词或筛选条件试试。")}
           action={canWrite && actors.length === 0
-            ? { label: "新建映射", onClick: openCreate }
+            ? { label: ct("新建映射"), onClick: openCreate }
             : undefined}
         />
       ) : (
@@ -277,13 +279,13 @@ export function AdminSourceActorsPanel({
           <table className={`${styles.table} ${styles.actorTable}`}>
             <thead>
               <tr>
-                <th style={{ width: 260 }}>外部身份</th>
-                <th style={{ width: 120 }}>来源</th>
-                <th style={{ width: 150 }}>显示名</th>
-                <th style={{ width: 180 }}>关联用户</th>
-                <th style={{ width: 90 }}>类型</th>
-                <th style={{ width: 100 }}>状态</th>
-                <th style={{ width: 130, textAlign: "right" }}>操作</th>
+                <th style={{ width: 260 }}>{ct("外部身份")}</th>
+                <th style={{ width: 120 }}>{ct("来源")}</th>
+                <th style={{ width: 150 }}>{ct("显示名")}</th>
+                <th style={{ width: 180 }}>{ct("关联用户")}</th>
+                <th style={{ width: 90 }}>{ct("类型")}</th>
+                <th style={{ width: 100 }}>{ct("状态")}</th>
+                <th style={{ width: 130, textAlign: "right" }}>{ct("操作")}</th>
               </tr>
             </thead>
             <tbody>
@@ -307,7 +309,7 @@ export function AdminSourceActorsPanel({
                             : null}
                         </>
                       )
-                      : <span className={styles.muted}>未关联</span>}
+                      : <span className={styles.muted}>{ct("未关联")}</span>}
                   </td>
                   <td>{actor.kind}</td>
                   <td data-testid="source-actor-status">
@@ -324,7 +326,7 @@ export function AdminSourceActorsPanel({
                         disabled={!canWrite}
                         onClick={() => openEdit(actor)}
                       >
-                        编辑
+                        {ct("编辑")}
                       </Button>
                       <Button
                         size="sm"
@@ -333,7 +335,7 @@ export function AdminSourceActorsPanel({
                         disabled={!canWrite || actor.status === "deleted"}
                         onClick={() => setPendingDelete(actor)}
                       >
-                        停用
+                        {ct("停用")}
                       </Button>
                     </div>
                   </td>
@@ -347,26 +349,28 @@ export function AdminSourceActorsPanel({
       <Drawer
         open={drawerOpen}
         onOpenChange={setDrawerOpen}
-        title={editing ? `编辑外部身份 ${editing.externalId}` : "新建外部身份映射"}
-        description="外部 ID 与来源类型唯一确定一个身份；关联用户后配额归属该用户。"
+        title={editing
+          ? ct("编辑外部身份 {id}", { id: editing.externalId })
+          : ct("新建外部身份映射")}
+        description={ct("外部 ID 与来源类型唯一确定一个身份；关联用户后配额归属该用户。")}
         width={500}
         footer={(
           <>
-            <Button variant="ghost" onClick={() => setDrawerOpen(false)}>取消</Button>
+            <Button variant="ghost" onClick={() => setDrawerOpen(false)}>{ct("取消")}</Button>
             <Button
               data-testid="source-actor-save"
               loading={busy}
               disabled={!canWrite}
               onClick={() => void save()}
             >
-              {editing ? "保存" : "创建"}
+              {editing ? ct("保存") : ct("创建")}
             </Button>
           </>
         )}
       >
         <div className={styles.drawerForm}>
           <label className={styles.field}>
-            <span>来源类型</span>
+            <span>{ct("来源类型")}</span>
             <input
               data-testid="source-actor-source-kind"
               list="source-actor-kinds"
@@ -378,20 +382,20 @@ export function AdminSourceActorsPanel({
             <datalist id="source-actor-kinds">
               {sourceKinds.map((kind) => <option key={kind} value={kind} />)}
             </datalist>
-            <span className={styles.hint}>通道渠道填 feishu 等小写名称，Webhook 填 webhook。</span>
+            <span className={styles.hint}>{ct("通道渠道填 feishu 等小写名称，Webhook 填 webhook。")}</span>
           </label>
           <label className={styles.field}>
-            <span>外部 ID</span>
+            <span>{ct("外部 ID")}</span>
             <input
               data-testid="source-actor-external-id"
               disabled={Boolean(editing)}
               value={form.externalId}
-              placeholder="例如 ou_xxx 或 alice"
+              placeholder={ct("例如 ou_xxx 或 alice")}
               onChange={(event) => setForm({ ...form, externalId: event.target.value })}
             />
           </label>
           <label className={styles.field}>
-            <span>显示名（可选）</span>
+            <span>{ct("显示名（可选）")}</span>
             <input
               data-testid="source-actor-display-name"
               maxLength={128}
@@ -400,7 +404,7 @@ export function AdminSourceActorsPanel({
             />
           </label>
           <label className={styles.field}>
-            <span>身份类型</span>
+            <span>{ct("身份类型")}</span>
             <select
               data-testid="source-actor-kind"
               value={form.kind}
@@ -409,19 +413,19 @@ export function AdminSourceActorsPanel({
                 kind: event.target.value as ActorForm["kind"],
               })}
             >
-              <option value="human">human（人类）</option>
-              <option value="bot">bot（机器人）</option>
-              <option value="system">system（系统）</option>
+              <option value="human">{ct("human（人类）")}</option>
+              <option value="bot">{ct("bot（机器人）")}</option>
+              <option value="system">{ct("system（系统）")}</option>
             </select>
           </label>
           <label className={styles.field}>
-            <span>关联本地用户（可选）</span>
+            <span>{ct("关联本地用户（可选）")}</span>
             <select
               data-testid="source-actor-linked-select"
               value={form.linkedUserId}
               onChange={(event) => setForm({ ...form, linkedUserId: event.target.value })}
             >
-              <option value="">不关联（仅租户配额）</option>
+              <option value="">{ct("不关联（仅租户配额）")}</option>
               {users.map((user) => (
                 <option key={user.userId} value={user.userId}>
                   {user.displayName} (@{user.username})
@@ -430,7 +434,7 @@ export function AdminSourceActorsPanel({
             </select>
           </label>
           <label className={styles.field}>
-            <span>状态</span>
+            <span>{ct("状态")}</span>
             <select
               data-testid="source-actor-status-select"
               value={form.status}
@@ -439,9 +443,9 @@ export function AdminSourceActorsPanel({
                 status: event.target.value as ActorForm["status"],
               })}
             >
-              <option value="active">生效中</option>
-              <option value="merged">已合并</option>
-              <option value="deleted">已删除</option>
+              <option value="active">{ct("生效中")}</option>
+              <option value="merged">{ct("已合并")}</option>
+              <option value="deleted">{ct("已删除")}</option>
             </select>
           </label>
         </div>
@@ -450,26 +454,28 @@ export function AdminSourceActorsPanel({
       <Dialog
         open={pendingDelete !== null}
         onOpenChange={(open) => { if (!open) setPendingDelete(null); }}
-        title="停用外部身份"
-        description="软删除后历史消息与工单引用保留，但不再解析为关联用户或参与配额归属。"
+        title={ct("停用外部身份")}
+        description={ct("软删除后历史消息与工单引用保留，但不再解析为关联用户或参与配额归属。")}
         width={420}
         align="top"
         footer={(
           <>
-            <Button variant="secondary" onClick={() => setPendingDelete(null)}>取消</Button>
+            <Button variant="secondary" onClick={() => setPendingDelete(null)}>{ct("取消")}</Button>
             <Button
               variant="danger"
               data-testid="source-actor-delete-confirm"
               loading={deleteActor.isPending}
               onClick={confirmDelete}
             >
-              停用
+              {ct("停用")}
             </Button>
           </>
         )}
       >
         <p>
-          确定停用「{pendingDelete?.displayName || pendingDelete?.externalId}」？
+          {ct("确定停用「{name}」？", {
+            name: pendingDelete?.displayName || pendingDelete?.externalId || "",
+          })}
         </p>
       </Dialog>
     </div>

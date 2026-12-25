@@ -5,6 +5,7 @@
  * from the users toolbar.
  */
 
+import { useAdminUsersT } from "@/lib/adminUsersI18n";
 import { AdminNotIntegratedPanel } from "./AdminNotIntegratedPanel";
 import { AdminGroupsPanel } from "./AdminGroupsPanel";
 import { AdminQuotasTab } from "./AdminQuotasTab";
@@ -80,6 +81,7 @@ export function AdminUsersPage({
   onNotice: (message: string) => void;
   onError: (message: string) => void;
 }) {
+  const ct = useAdminUsersT();
   if (sub === "roles") {
     return <AdminRolesPanel onNotice={onNotice} onError={onError} />;
   }
@@ -124,7 +126,7 @@ export function AdminUsersPage({
           data-testid="admin-quotas-back"
           onClick={() => onSubChange("users")}
         >
-          ← 返回用户管理
+          ← {ct("返回用户管理")}
         </button>
         <AdminQuotasTab onNotice={onNotice} onError={onError} />
       </div>

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Switch } from "@/components/ui";
 import icons, { type IconName } from "@/layouts/icons";
 import type { QuotaRow, RoleRow } from "@/lib/api/wire";
+import { adminUsersText, useAdminUsersT } from "@/lib/adminUsersI18n";
 import { AVATAR_PRESETS } from "./userMeta";
 import styles from "./AdminUsers.module.css";
 
@@ -53,7 +54,7 @@ export const EMPTY_NEW_USER: NewUserForm = {
 };
 
 export function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : "操作失败";
+  return error instanceof Error ? error.message : adminUsersText("操作失败");
 }
 
 export function rolePermissions(role: string, roles: RoleRow[]): string[] {
@@ -62,14 +63,14 @@ export function rolePermissions(role: string, roles: RoleRow[]): string[] {
 }
 
 async function fileToAvatar(file: File): Promise<string> {
-  if (!file.type.startsWith("image/")) throw new Error("请选择图片文件");
-  if (file.size > 5 * 1024 * 1024) throw new Error("图片不能超过 5 MB");
+  if (!file.type.startsWith("image/")) throw new Error(adminUsersText("请选择图片文件"));
+  if (file.size > 5 * 1024 * 1024) throw new Error(adminUsersText("图片不能超过 5 MB"));
   const url = URL.createObjectURL(file);
   try {
     const image = await new Promise<HTMLImageElement>((resolve, reject) => {
       const img = new Image();
       img.onload = () => resolve(img);
-      img.onerror = () => reject(new Error("图片读取失败"));
+      img.onerror = () => reject(new Error(adminUsersText("图片读取失败")));
       img.src = url;
     });
     const max = 256;
@@ -80,7 +81,7 @@ async function fileToAvatar(file: File): Promise<string> {
     canvas.width = width;
     canvas.height = height;
     const context = canvas.getContext("2d");
-    if (!context) throw new Error("图片处理失败");
+    if (!context) throw new Error(adminUsersText("图片处理失败"));
     context.drawImage(image, 0, 0, width, height);
     return canvas.toDataURL("image/jpeg", 0.82);
   } finally {
@@ -101,6 +102,7 @@ export function PasswordField({
   testId: string;
   autoComplete?: string;
 }) {
+  const ct = useAdminUsersT();
   const [visible, setVisible] = useState(false);
   return (
     <label className={styles.field}>
@@ -118,7 +120,7 @@ export function PasswordField({
         <button
           type="button"
           className={styles.passwordEye}
-          aria-label={visible ? "隐藏密码" : "显示密码"}
+          aria-label={visible ? ct("隐藏密码") : ct("显示密码")}
           onClick={() => setVisible((current) => !current)}
         >
           <Glyph name={visible ? "eyeOff" : "eye"} />
@@ -180,6 +182,7 @@ export function AvatarPicker({
   testIdPrefix: string;
   onError: (message: string) => void;
 }) {
+  const ct = useAdminUsersT();
   const uploaded = value.startsWith("data:image/");
   return (
     <div className={styles.avatarPicker} data-testid={`${testIdPrefix}-avatar`}>
@@ -200,7 +203,7 @@ export function AvatarPicker({
             className={`${styles.avatarOption} ${
               value === preset ? styles.avatarSelected : ""
             }`}
-            aria-label={`头像 ${emoji}`}
+            aria-label={ct("头像 {emoji}", { emoji })}
             aria-pressed={value === preset}
             onClick={() => onChange(preset)}
           >
@@ -210,7 +213,7 @@ export function AvatarPicker({
       })}
       <label className={styles.avatarUpload}>
         <Glyph name="upload" />
-        上传
+        {ct("上传")}
         <input
           type="file"
           accept="image/png,image/jpeg,image/webp,image/gif"
@@ -234,10 +237,10 @@ export function AvatarPicker({
         data-testid={`${testIdPrefix}-avatar-clear`}
         onClick={() => onChange("")}
       >
-        使用默认头像
+        {ct("使用默认头像")}
       </button>
       <p className={styles.hint}>
-        可选 PNG、JPG、WebP 或 GIF，不超过 5 MB；上传后自动压缩到 256px。
+        {ct("可选 PNG、JPG、WebP 或 GIF，不超过 5 MB；上传后自动压缩到 256px。")}
       </p>
     </div>
   );
@@ -258,12 +261,13 @@ export function TokenLimitField({
   testIdPrefix: string;
   hint?: string;
 }) {
+  const ct = useAdminUsersT();
   return (
     <div className={styles.field}>
-      <span>Token 使用上限</span>
+      <span>{ct("Token 使用上限")}</span>
       <div className={styles.tokenField}>
         <Switch
-          label="启用 Token 使用上限"
+          label={ct("启用 Token 使用上限")}
           testId={`${testIdPrefix}-token-enabled`}
           checked={enabled}
           onChange={onEnabledChange}
@@ -277,12 +281,12 @@ export function TokenLimitField({
           value={millions}
           disabled={!enabled}
           onChange={(event) => onMillionsChange(event.target.value)}
-          aria-label="每月 Token 上限（百万）"
+          aria-label={ct("每月 Token 上限（百万）")}
         />
-        <span className={styles.muted}>百万 tokens / 月</span>
+        <span className={styles.muted}>{ct("百万 tokens / 月")}</span>
       </div>
       <p className={styles.hint}>
-        {hint ?? "该用户所有专家累计的输入 + 输出 token；关闭表示跟随角色策略，角色也未设置则不限制。"}
+        {hint ?? ct("该用户所有专家累计的输入 + 输出 token；关闭表示跟随角色策略，角色也未设置则不限制。")}
       </p>
     </div>
   );

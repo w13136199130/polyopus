@@ -1,5 +1,7 @@
 import { useMemo, useState, type FormEvent } from "react";
 import { useCan } from "@/lib/auth/permissions";
+import { useLocale } from "@/lib/i18n";
+import { useAdminUsersT } from "@/lib/adminUsersI18n";
 import {
   useAdminUsers,
   useBatchUsers,
@@ -38,6 +40,8 @@ export function useAdminUsersController({
   onError,
   onOpenQuotas,
 }: AdminUsersControllerArgs) {
+  const ct = useAdminUsersT();
+  const locale = useLocale();
   const usersQuery = useAdminUsers();
   const canInvite = useCan("invite:write");
   const canInviteRead = useCan("invite:read");
@@ -102,11 +106,11 @@ export function useAdminUsersController({
         row.username,
         row.displayName,
         row.email ?? "",
-        roleLabel(row.role),
-        ...row.roles.map(roleLabel),
+        roleLabel(row.role, locale),
+        ...row.roles.map((role) => roleLabel(role, locale)),
       ].some((value) => value.toLowerCase().includes(needle));
     });
-  }, [search, users]);
+  }, [search, users, locale]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const currentPage = Math.min(page, totalPages);
@@ -136,7 +140,7 @@ export function useAdminUsersController({
     if (!canQuota) return;
     const value = Number(millions);
     if (enabled && (!Number.isFinite(value) || value <= 0)) {
-      throw new Error("Token 上限需大于 0");
+      throw new Error(ct("Token 上限需大于 0"));
     }
     await createQuota.mutateAsync({
       scope: "user",
@@ -160,21 +164,21 @@ export function useAdminUsersController({
     event.preventDefault();
     onError("");
     if (!newUser.username.trim()) {
-      onError("用户名不能为空");
+      onError(ct("用户名不能为空"));
       return;
     }
     if (newUser.password.length < 8) {
-      onError("密码至少 8 位");
+      onError(ct("密码至少 8 位"));
       return;
     }
     if (newUser.password !== newUser.confirm) {
-      onError("两次输入的密码不一致");
+      onError(ct("两次输入的密码不一致"));
       return;
     }
     if (newUser.maxAgentsEnabled) {
       const value = Number(newUser.maxAgents);
       if (!Number.isFinite(value) || value < 1) {
-        onError("专家数量上限需大于 0");
+        onError(ct("专家数量上限需大于 0"));
         return;
       }
     }
@@ -191,9 +195,9 @@ export function useAdminUsersController({
       try {
         await syncTokenQuota(created.userId, newUser.tokenEnabled, newUser.tokenMillions);
       } catch (err) {
-        onError(`用户已创建，但 Token 上限设置失败：${messageOf(err)}`);
+        onError(ct("用户已创建，但 Token 上限设置失败：{error}", { error: messageOf(err) }));
       }
-      onNotice(`已创建用户 ${created.username}`);
+      onNotice(ct("已创建用户 {name}", { name: created.username }));
       setNewUser(EMPTY_NEW_USER);
       setCreateOpen(false);
     } catch (err) {
@@ -224,7 +228,7 @@ export function useAdminUsersController({
     if (editForm.maxAgentsEnabled) {
       const value = Number(editForm.maxAgents);
       if (!Number.isFinite(value) || value < 1) {
-        onError("专家数量上限需大于 0");
+        onError(ct("专家数量上限需大于 0"));
         return;
       }
     }
@@ -243,10 +247,10 @@ export function useAdminUsersController({
         try {
           await syncTokenQuota(editUser.userId, editForm.tokenEnabled, editForm.tokenMillions);
         } catch (err) {
-          onError(`资料已保存，但 Token 上限设置失败：${messageOf(err)}`);
+          onError(ct("资料已保存，但 Token 上限设置失败：{error}", { error: messageOf(err) }));
         }
       }
-      onNotice(`已保存用户 ${editUser.username}`);
+      onNotice(ct("已保存用户 {name}", { name: editUser.username }));
       setEditUser(null);
     } catch (err) {
       onError(messageOf(err));
@@ -265,7 +269,7 @@ export function useAdminUsersController({
     setUnlockBusy(row.userId);
     try {
       await unlockLogin.mutateAsync(row.userId);
-      onNotice(`已解除 ${row.username} 的登录锁定`);
+      onNotice(ct("已解除 {name} 的登录锁定", { name: row.username }));
     } catch (err) {
       onError(messageOf(err));
     } finally {
@@ -279,7 +283,7 @@ export function useAdminUsersController({
     try {
       const result = await resetPassword.mutateAsync(resetUser.userId);
       setResetResult(result.temporaryPassword);
-      onNotice(`已重置 ${resetUser.username} 的密码`);
+      onNotice(ct("已重置 {name} 的密码", { name: resetUser.username }));
     } catch (err) {
       onError(messageOf(err));
     }
@@ -288,7 +292,7 @@ export function useAdminUsersController({
   function confirmDelete() {
     if (!pendingDelete) return;
     deleteUser.mutate(pendingDelete.id, {
-      onSuccess: () => onNotice(`已删除用户 ${pendingDelete.name}`),
+      onSuccess: () => onNotice(ct("已删除用户 {name}", { name: pendingDelete.name })),
       onError: (err) => onError(messageOf(err)),
     });
     setPendingDelete(null);
@@ -303,11 +307,10 @@ export function useAdminUsersController({
         userIds: Array.from(selected),
         action: status === "active" ? "enable" : "disable",
       });
-      onNotice(
-        `批量${status === "active" ? "启用" : "禁用"}：成功 ${
-          result.ok
-        } · 失败 ${result.failed.length}`,
-      );
+      onNotice(ct("批量{action}：成功 {ok} · 失败 {failed}", {
+        action: status === "active" ? ct("启用") : ct("禁用"),
+        ok: result.ok, failed: result.failed.length,
+      }));
     } catch (err) {
       onError(messageOf(err));
     } finally {
@@ -324,7 +327,9 @@ export function useAdminUsersController({
         userIds: Array.from(selected),
         action: "delete",
       });
-      onNotice(`批量删除：成功 ${result.ok} · 失败 ${result.failed.length}`);
+      onNotice(ct("批量删除：成功 {ok} · 失败 {failed}", {
+        ok: result.ok, failed: result.failed.length,
+      }));
       setSelected(new Set());
     } catch (err) {
       onError(messageOf(err));
@@ -341,7 +346,7 @@ export function useAdminUsersController({
         email: invite.email.trim(), role: invite.role,
       });
       setInviteToken(created.token ?? null);
-      onNotice(`已创建邀请 ${invite.email}`);
+      onNotice(ct("已创建邀请 {email}", { email: invite.email }));
       setInvite({ email: "", role: "member" });
     } catch (err) {
       onError(messageOf(err));
@@ -392,7 +397,9 @@ export function useAdminUsersController({
       });
       setCsvResult(result);
       setCsvRows(result.rows);
-      onNotice(`CSV 导入：成功 ${result.created} · 失败 ${result.failed.length}`);
+      onNotice(ct("CSV 导入：成功 {ok} · 失败 {failed}", {
+        ok: result.created, failed: result.failed.length,
+      }));
     } catch (err) {
       onError(messageOf(err));
     } finally {

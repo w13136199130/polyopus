@@ -1,6 +1,7 @@
 /** 用户管理 page tabs (Octop layout): 9 tabs, users as the queryless default. */
 
 import { Tabs } from "@/components/ui";
+import { useAdminUsersT } from "@/lib/adminUsersI18n";
 
 export type UserSubTab =
   | "users"
@@ -44,17 +45,18 @@ export function AdminUserTabs({
   canRoles: boolean;
 }) {
   // Quotas are a sub-view of 用户管理, so keep that tab highlighted.
+  const ct = useAdminUsersT();
   const active: UserSubTab = value === "quotas" ? "users" : value;
   const items = SUB_TABS
     .filter((item) => item.key !== "roles" || canRoles)
     .map((item) => ({
       key: item.key,
-      label: item.label,
+      label: ct(item.label),
       testId: `admin-subtab-${item.key}`,
     }));
   return (
     <Tabs
-      ariaLabel="用户管理视图"
+      ariaLabel={ct("用户管理视图")}
       value={active}
       onChange={(key) => onChange(key as UserView)}
       items={items}

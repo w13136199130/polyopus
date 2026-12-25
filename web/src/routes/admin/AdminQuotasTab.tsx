@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import { Button, Empty, ErrorState, Loading } from "@/components/ui";
 import { useCan } from "@/lib/auth/permissions";
 import { adminOps } from "@/lib/api/endpoints";
+import { adminUsersText, useAdminUsersT } from "@/lib/adminUsersI18n";
 import {
   useBatchQuotas,
   useCreateQuota,
@@ -15,7 +16,7 @@ import {
 import styles from "./AdminConfig.module.css";
 
 function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : "操作失败";
+  return error instanceof Error ? error.message : adminUsersText("操作失败");
 }
 
 function keyOf(userId: string, agentId: string): string {
@@ -26,7 +27,7 @@ function usageLabel(
   entry: { limit: number; used: number; window: string } | undefined,
 ): string {
   if (!entry) return "—";
-  if (entry.limit === 0) return "禁止";
+  if (entry.limit === 0) return adminUsersText("禁止");
   return `${entry.used}/${entry.limit} · ${entry.window}`;
 }
 
@@ -36,6 +37,7 @@ export function AdminQuotasTab({
   onNotice: (message: string) => void;
   onError: (message: string) => void;
 }) {
+  const ct = useAdminUsersT();
   const canWrite = useCan("admin:write");
   const query = useQuotas();
   const create = useCreateQuota();
@@ -69,7 +71,10 @@ export function AdminQuotasTab({
         window: form.window,
         limit: Number(form.limit) || 0,
       });
-      onNotice(`已设置配额 ${made.scope}/${made.scopeId} ${made.metric}=${made.limit}`);
+      onNotice(ct("已设置配额 {scope}/{scopeId} {metric}={limit}", {
+        scope: made.scope, scopeId: made.scopeId,
+        metric: made.metric, limit: made.limit,
+      }));
       setForm({ ...form, scopeId: "", subjectId: "" });
     } catch (err) {
       onError(messageOf(err));
@@ -82,7 +87,7 @@ export function AdminQuotasTab({
       await update.mutateAsync({
         quotaId: editing.quotaId, limit: Number(editing.value) || 0,
       });
-      onNotice("已更新限额");
+      onNotice(ct("已更新限额"));
       setEditing(null);
     } catch (err) {
       onError(messageOf(err));
@@ -104,12 +109,12 @@ export function AdminQuotasTab({
       }];
     });
     if (items.length === 0) {
-      onNotice("没有可保存的修改。");
+      onNotice(ct("没有可保存的修改。"));
       return;
     }
     try {
       const result = await batch.mutateAsync({ items });
-      onNotice(`已保存 ${result.updated} 条用户×专家配额`);
+      onNotice(ct("已保存 {n} 条用户×专家配额", { n: result.updated }));
       setEdits({});
     } catch (err) {
       onError(messageOf(err));
@@ -120,7 +125,7 @@ export function AdminQuotasTab({
     try {
       const result = await adminOps.explainQuota(userId, agentId);
       if (result.allowed) {
-        onNotice("当前允许调用该专家：未命中任何限额。");
+        onNotice(ct("当前允许调用该专家：未命中任何限额。"));
         return;
       }
       const hit = result.layers.find((layer) => layer.violated);
@@ -155,7 +160,9 @@ export function AdminQuotasTab({
     if (!file) return;
     try {
       const result = await importCsv.mutateAsync(await file.text());
-      onNotice(`CSV 导入：更新 ${result.updated} 条，跳过 ${result.skipped} 条`);
+      onNotice(ct("CSV 导入：更新 {updated} 条，跳过 {skipped} 条", {
+        updated: result.updated, skipped: result.skipped,
+      }));
     } catch (err) {
       onError(messageOf(err));
     }
@@ -164,11 +171,11 @@ export function AdminQuotasTab({
   return (
     <section className={styles.panel}>
       <div className={styles.head}>
-        <h2>三层配额</h2>
-        <span>租户 / 用户 / 模型 × tokens / cost / requests；0 = 不限</span>
+        <h2>{ct("三层配额")}</h2>
+        <span>{ct("租户 / 用户 / 模型 × tokens / cost / requests；0 = 不限")}</span>
       </div>
       <form className={styles.filterForm} onSubmit={(event) => void submitCreate(event)}>
-        <label>范围
+        <label>{ct("范围")}
           <select value={form.scope}
             onChange={(event) => setForm({ ...form, scope: event.target.value })}>
             <option value="tenant">tenant</option>
@@ -177,7 +184,7 @@ export function AdminQuotasTab({
             <option value="user_agent">user_agent</option>
           </select>
         </label>
-        <label>范围 ID
+        <label>{ct("范围 ID")}
           <input
             data-testid="quota-scope-id"
             required
@@ -187,7 +194,7 @@ export function AdminQuotasTab({
           />
         </label>
         {form.scope === "user_agent" && (
-          <label>用户 ID
+          <label>{ct("用户 ID")}
             <input
               data-testid="quota-subject-id"
               required
@@ -197,7 +204,7 @@ export function AdminQuotasTab({
             />
           </label>
         )}
-        <label>指标
+        <label>{ct("指标")}
           <select value={form.metric}
             onChange={(event) => setForm({ ...form, metric: event.target.value })}>
             <option value="requests">requests</option>
@@ -205,7 +212,7 @@ export function AdminQuotasTab({
             <option value="cost">cost</option>
           </select>
         </label>
-        <label>窗口
+        <label>{ct("窗口")}
           <select value={form.window}
             onChange={(event) => setForm({ ...form, window: event.target.value })}>
             <option value="day">day</option>
@@ -213,7 +220,7 @@ export function AdminQuotasTab({
             <option value="absolute">absolute</option>
           </select>
         </label>
-        <label>限额
+        <label>{ct("限额")}
           <input
             data-testid="quota-limit"
             required
@@ -226,20 +233,20 @@ export function AdminQuotasTab({
         <Button type="submit" size="sm" data-testid="quota-create"
           disabled={!canWrite || !form.scopeId.trim()}
           loading={create.isPending}>
-          设置配额
+          {ct("设置配额")}
         </Button>
       </form>
 
-      {query.isLoading ? <Loading label="载入配额…" /> : query.isError ? (
-        <ErrorState message="配额加载失败" onRetry={() => void query.refetch()} />
+      {query.isLoading ? <Loading label={ct("载入配额…")} /> : query.isError ? (
+        <ErrorState message={ct("配额加载失败")} onRetry={() => void query.refetch()} />
       ) : rows.length === 0 ? (
-        <Empty title="暂无配额" hint="上方设置第一条；未配置即不限制。" />
+        <Empty title={ct("暂无配额")} hint={ct("上方设置第一条；未配置即不限制。")} />
       ) : (
         <div className={styles.tableWrap}>
           <table className={styles.table}>
             <thead>
               <tr>
-                <th>范围</th><th>指标</th><th>窗口</th><th>限额</th><th style={{ width: 120 }} />
+                <th>{ct("范围")}</th><th>{ct("指标")}</th><th>{ct("窗口")}</th><th>{ct("限额")}</th><th style={{ width: 120 }} />
               </tr>
             </thead>
             <tbody>
@@ -265,7 +272,7 @@ export function AdminQuotasTab({
                     ) : (
                       <span className={styles.mono}>
                         {row.limit === 0
-                          ? (row.scope === "user_agent" ? "禁止" : "不限")
+                          ? (row.scope === "user_agent" ? ct("禁止") : ct("不限"))
                           : row.limit}
                       </span>
                     )}
@@ -277,10 +284,10 @@ export function AdminQuotasTab({
                           <Button size="sm" data-testid="quota-save"
                             disabled={!canWrite} loading={update.isPending}
                             onClick={() => void saveLimit()}>
-                            保存
+                            {ct("保存")}
                           </Button>
                           <Button size="sm" variant="ghost" onClick={() => setEditing(null)}>
-                            取消
+                            {ct("取消")}
                           </Button>
                         </>
                       ) : (
@@ -288,7 +295,7 @@ export function AdminQuotasTab({
                           data-testid="quota-edit"
                           onClick={() =>
                             setEditing({ quotaId: row.quotaId, value: String(row.limit) })}>
-                          改限额
+                          {ct("改限额")}
                         </Button>
                       )}
                     </div>
@@ -301,15 +308,15 @@ export function AdminQuotasTab({
       )}
 
       <div className={styles.head}>
-        <h2>用户 × 专家配额</h2>
-        <span>只列有 user_agent 限制或近 30 天有用量的组合；0 = 禁止调用</span>
+        <h2>{ct("用户 × 专家配额")}</h2>
+        <span>{ct("只列有 user_agent 限制或近 30 天有用量的组合；0 = 禁止调用")}</span>
         <span className={styles.spacer} />
         <Button size="sm" variant="ghost" onClick={() => void exportMatrix()}>
-          导出 CSV
+          {ct("导出 CSV")}
         </Button>
         <Button size="sm" variant="ghost" disabled={!canWrite}
           onClick={() => fileRef.current?.click()}>
-          导入 CSV
+          {ct("导入 CSV")}
         </Button>
         <input ref={fileRef} type="file" accept=".csv,text/csv" hidden
           data-testid="quota-import" onChange={(event) => void importMatrix(event)} />
@@ -320,34 +327,34 @@ export function AdminQuotasTab({
           setEdits({});
           setMatrixQuery(matrixInput.trim());
         }}>
-        <label>搜索
+        <label>{ct("搜索")}
           <input
             data-testid="quota-matrix-search"
-            placeholder="用户名 / 用户 ID / 专家名 / 专家 ID"
+            placeholder={ct("用户名 / 用户 ID / 专家名 / 专家 ID")}
             value={matrixInput}
             onChange={(event) => setMatrixInput(event.target.value)}
           />
         </label>
-        <Button type="submit" size="sm" variant="ghost">筛选</Button>
+        <Button type="submit" size="sm" variant="ghost">{ct("筛选")}</Button>
         <span className={styles.spacer} />
         <Button type="button" size="sm" data-testid="quota-matrix-save"
           disabled={!canWrite || Object.keys(edits).length === 0}
           loading={batch.isPending} onClick={() => void saveMatrix()}>
-          批量保存
+          {ct("批量保存")}
         </Button>
       </form>
 
-      {matrix.isLoading ? <Loading label="载入配额矩阵…" /> : matrix.isError ? (
-        <ErrorState message="配额矩阵加载失败" onRetry={() => void matrix.refetch()} />
+      {matrix.isLoading ? <Loading label={ct("载入配额矩阵…")} /> : matrix.isError ? (
+        <ErrorState message={ct("配额矩阵加载失败")} onRetry={() => void matrix.refetch()} />
       ) : matrixRows.length === 0 ? (
-        <Empty title="暂无用户×专家记录" hint="有调用或配置额度后会出现在这里。" />
+        <Empty title={ct("暂无用户×专家记录")} hint={ct("有调用或配置额度后会出现在这里。")} />
       ) : (
         <div className={styles.tableWrap}>
           <table className={styles.table}>
             <thead>
               <tr>
-                <th>用户</th><th>专家</th><th>请求数</th><th>Token</th>
-                <th>费用</th><th>最近使用</th><th style={{ width: 200 }}>请求上限</th>
+                <th>{ct("用户")}</th><th>{ct("专家")}</th><th>{ct("请求数")}</th><th>Token</th>
+                <th>{ct("费用")}</th><th>{ct("最近使用")}</th><th style={{ width: 200 }}>{ct("请求上限")}</th>
               </tr>
             </thead>
             <tbody>
@@ -366,7 +373,7 @@ export function AdminQuotasTab({
                     </td>
                     <td>
                       <div className={styles.mono}>{row.agentId}</div>
-                      <div className={styles.muted}>{row.agentName || "已删除"}</div>
+                      <div className={styles.muted}>{row.agentName || ct("已删除")}</div>
                     </td>
                     <td className={styles.mono}>{usageLabel(row.limits.requests)}</td>
                     <td className={styles.mono}>{usageLabel(row.limits.tokens)}</td>
@@ -383,7 +390,7 @@ export function AdminQuotasTab({
                           data-testid="quota-matrix-limit"
                           type="number"
                           min={0}
-                          placeholder="不限"
+                          placeholder={ct("不限")}
                           disabled={!canWrite}
                           value={value}
                           onChange={(event) =>
@@ -392,7 +399,7 @@ export function AdminQuotasTab({
                         <Button size="sm" variant="ghost"
                           data-testid="quota-matrix-explain"
                           onClick={() => void explain(row.userId, row.agentId)}>
-                          解释
+                          {ct("解释")}
                         </Button>
                       </div>
                     </td>
