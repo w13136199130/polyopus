@@ -203,6 +203,10 @@
             "additionalProperties": true,
             "type": "object"
           },
+          "signature": {
+            "additionalProperties": true,
+            "type": "object"
+          },
           "source": {
             "additionalProperties": true,
             "type": "object"
@@ -3415,6 +3419,69 @@
           }
         },
         "title": "EnvVarPatchBody",
+        "type": "object"
+      },
+      "ExpertTemplateBundle": {
+        "properties": {
+          "format": {
+            "type": "string"
+          },
+          "template": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "version": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "format",
+          "version",
+          "template"
+        ],
+        "type": "object"
+      },
+      "ExpertTemplateImportRequest": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "overwrite": {
+            "default": false,
+            "title": "Overwrite",
+            "type": "boolean"
+          },
+          "template": {
+            "additionalProperties": true,
+            "title": "Template",
+            "type": "object"
+          },
+          "templateId": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Templateid"
+          }
+        },
+        "required": [
+          "template"
+        ],
+        "title": "ExpertTemplateImportRequest",
         "type": "object"
       },
       "ExportBody": {
@@ -17699,6 +17766,91 @@
           }
         },
         "summary": "List Expert Templates",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
+    "/api/v1/experts/templates/import": {
+      "post": {
+        "description": "Import a template envelope/JSON; built-in templates stay immutable.",
+        "operationId": "import_expert_template_api_v1_experts_templates_import_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExpertTemplateImportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentTemplate"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Import Expert Template",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
+    "/api/v1/experts/templates/{template_id}/export": {
+      "get": {
+        "description": "Download one template as a JSON exchange envelope.",
+        "operationId": "export_expert_template_api_v1_experts_templates__template_id__export_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "template_id",
+            "required": true,
+            "schema": {
+              "title": "Template Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExpertTemplateBundle"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Export Expert Template",
         "tags": [
           "agents"
         ]

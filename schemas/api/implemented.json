@@ -1,5 +1,5 @@
 {
-  "count": 372,
+  "count": 374,
   "ops": [
     {
       "method": "DELETE",
@@ -380,6 +380,10 @@
     {
       "method": "GET",
       "path": "/api/v1/experts/templates"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/experts/templates/{template_id}/export"
     },
     {
       "method": "GET",
@@ -1088,6 +1092,10 @@
     {
       "method": "POST",
       "path": "/api/v1/expert-market/{slug}/install"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/experts/templates/import"
     },
     {
       "method": "POST",

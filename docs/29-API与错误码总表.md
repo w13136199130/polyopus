@@ -451,12 +451,14 @@
 | GET | `/agents` | 列表（含模板与能力档） |
 | POST | `/agents` | 创建 |
 | POST | `/agents/import-bundle` | 从单专家 bundle 导入并发布 |
-| POST | `/agents/import` | 导入 `.poly` 专家包（同 bundle 信封，`{bundle,name?}`），缺失依赖返回 400 `VALIDATION_FAILED` + `details.missing`，写 `agent.import` 审计 |
-| GET | `/agents/{id}/export` | 下载 `.poly` 专家包（`application/vnd.polyopus.expert+json` 附件，含 `dependencies` 清单，`Cache-Control: no-store`，写 `agent.export` 审计；`versionId` 可选） |
+| POST | `/agents/import` | 导入 `.poly` 专家包（同 bundle 信封，`{bundle,name?}`；要求 HMAC-SHA256 签名有效，篡改/缺签名 400 `VALIDATION_FAILED`），缺失依赖返回 `details.missing`，写 `agent.import` 审计 |
+| GET | `/agents/{id}/export` | 下载 `.poly` 专家包（`application/vnd.polyopus.expert+json` 附件，含 `dependencies` 清单与 `signature{alg,keyId,keyVersion,value}`，`Cache-Control: no-store`，写 `agent.export` 审计；`versionId` 可选） |
 | GET | `/agents/{id}/budget` | 专家级预算与实时用量（复用 `quota_limits` `scope=agent`）：`{agentId, limits:[{metric,window,limit,used,remaining,violated}]}`，`limit=0` 表示不限 |
 | PUT | `/agents/{id}/budget` | 替换专家级预算（`{limits:[{metric:tokens\|cost\|requests, window:day\|month\|absolute, limit}]}`；空列表清除；写 `agent.budget.update` 审计；需专家 owner + `agent:write`） |
 | POST | `/agents/from-template` | 从模板创建草稿专家：`{templateId,name?,description?,model?,storageBackendId?}`；复制模板提示词/描述/模型；模板不存在 404 `EXPERT_TEMPLATE_NOT_FOUND` |
 | GET | `/experts/templates` | 专家模板库（持久化 `expert_templates`，支持 `q`/`tag` 过滤；含 `quickPrompts/requiredTools/version/source`） |
+| GET | `/experts/templates/{id}/export` | 导出单个模板 JSON 信封（`format=polyopus.expert-template`，`version/template`） |
+| POST | `/experts/templates/import` | 导入模板信封/JSON（`{template,templateId?,name?,overwrite?}`，写 `source=import`；内置模板 id 不可覆盖 409 `CONFLICT`） |
 | GET | `/agents/{id}/bundle` | 导出单专家 bundle（不含密钥/通道/记忆） |
 | GET | `/agents/{id}` | 详情 |
 | PATCH | `/agents/{id}` | 更新草稿 |

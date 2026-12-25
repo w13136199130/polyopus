@@ -8,7 +8,7 @@ export interface AgentBudget { agentId: string; limits: Array<AgentBudgetLimitVi
 export interface AgentBudgetLimit { limit: number; metric: "tokens" | "cost" | "requests"; window: "day" | "month" | "absolute" }
 export interface AgentBudgetLimitView { limit: number; metric: "tokens" | "cost" | "requests"; remaining?: number | null; used: number; violated: boolean; window: "day" | "month" | "absolute" }
 export interface AgentBudgetUpdate { limits?: Array<AgentBudgetLimit> }
-export interface AgentBundle { agent: AgentBundleAgent; dependencies?: Record<string, unknown>; external?: Array<string>; format: string; manifest: Record<string, unknown>; source?: Record<string, unknown>; version: number }
+export interface AgentBundle { agent: AgentBundleAgent; dependencies?: Record<string, unknown>; external?: Array<string>; format: string; manifest: Record<string, unknown>; signature?: Record<string, unknown>; source?: Record<string, unknown>; version: number }
 export interface AgentBundleAgent { description?: string; mbti?: string; model?: string; name: string; systemPrompt?: string }
 export interface AgentBundleImportBody { bundle: Record<string, unknown>; name?: string | null }
 export interface AgentBundleImportResult { agentId: string; capabilitiesHash: string; hashMatched: boolean; name: string; sourceHash: string; versionId?: string | null; warnings: Array<string> }
@@ -103,6 +103,8 @@ export interface EditTurnBody { content: string }
 export interface EmotionCreateBody { agentId?: string | null; mood: string; note: string }
 export interface EnvVarCreateBody { name: string; secret?: boolean; value?: string }
 export interface EnvVarPatchBody { secret?: boolean | null; value?: string | null }
+export interface ExpertTemplateBundle { format: string; template: Record<string, unknown>; version: number }
+export interface ExpertTemplateImportRequest { name?: string | null; overwrite?: boolean; template: Record<string, unknown>; templateId?: string | null }
 export interface ExportBody { format?: "jsonl" | "json"; includeArtifacts?: boolean }
 export interface FetchModelsBody { apiKey?: string | null; baseUrl?: string | null; serviceId?: string | null }
 export interface GrantRevokeBody { grantIds: Array<string> }
@@ -355,6 +357,7 @@ export const OPENAPI_ROUTES = {
   "GET /api/v1/delegations": "list_delegations_api_v1_delegations_get",
   "GET /api/v1/expert-market": "list_expert_market_api_v1_expert_market_get",
   "GET /api/v1/experts/templates": "list_expert_templates_api_v1_experts_templates_get",
+  "GET /api/v1/experts/templates/{template_id}/export": "export_expert_template_api_v1_experts_templates__template_id__export_get",
   "GET /api/v1/groups": "list_groups_api_v1_groups_get",
   "GET /api/v1/groups/access-summary": "group_access_summary_api_v1_groups_access_summary_get",
   "GET /api/v1/groups/options": "group_options_api_v1_groups_options_get",
@@ -532,6 +535,7 @@ export const OPENAPI_ROUTES = {
   "POST /api/v1/delegations/{delegation_id}/retry": "retry_delegation_api_v1_delegations__delegation_id__retry_post",
   "POST /api/v1/expert-market/{slug}/import": "import_expert_package_api_v1_expert_market__slug__import_post",
   "POST /api/v1/expert-market/{slug}/install": "install_expert_agent_api_v1_expert_market__slug__install_post",
+  "POST /api/v1/experts/templates/import": "import_expert_template_api_v1_experts_templates_import_post",
   "POST /api/v1/generation/image": "generation_image_api_v1_generation_image_post",
   "POST /api/v1/generation/video": "generation_video_api_v1_generation_video_post",
   "POST /api/v1/groups": "create_group_api_v1_groups_post",
@@ -1959,6 +1963,20 @@ export interface OpenApiOperations {
     response: AgentTemplateList;
     responses: {
     "200": AgentTemplateList;
+    "422": HTTPValidationError;
+    };
+  };
+  "GET /api/v1/experts/templates/{template_id}/export": {
+    operationId: "export_expert_template_api_v1_experts_templates__template_id__export_get";
+    method: "GET";
+    path: "/api/v1/experts/templates/{template_id}/export";
+    parameters: {
+      path: { template_id: string };
+      query: Record<string, never>;
+    };
+    response: ExpertTemplateBundle;
+    responses: {
+    "200": ExpertTemplateBundle;
     "422": HTTPValidationError;
     };
   };
@@ -4484,6 +4502,21 @@ export interface OpenApiOperations {
     response: Record<string, unknown>;
     responses: {
     "201": Record<string, unknown>;
+    "422": HTTPValidationError;
+    };
+  };
+  "POST /api/v1/experts/templates/import": {
+    operationId: "import_expert_template_api_v1_experts_templates_import_post";
+    method: "POST";
+    path: "/api/v1/experts/templates/import";
+  requestBody: ExpertTemplateImportRequest;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: AgentTemplate;
+    responses: {
+    "201": AgentTemplate;
     "422": HTTPValidationError;
     };
   };

@@ -205,6 +205,13 @@ MODELS: tuple[Model, ...] = (
         f("requiredTools", "arr:str", required=False),
     )),
     Model("AgentTemplateList", (f("items", "arr:obj:AgentTemplate"),)),
+    Model("ExpertTemplateBundle", (
+        f("format", "str"), f("version", "int"), f("template", "json"),
+    )),
+    Model("ExpertTemplateImportRequest", (
+        f("template", "json"), f("templateId", "str", required=False),
+        f("name", "str", required=False), f("overwrite", "bool", required=False),
+    )),
     Model("AgentFromTemplateRequest", (
         f("templateId", "str"), f("name", "str", required=False),
         f("description", "str", required=False),
@@ -244,6 +251,7 @@ MODELS: tuple[Model, ...] = (
         f("manifest", "json"), f("source", "json", required=False),
         f("external", "arr:str", required=False),
         f("dependencies", "json", required=False),
+        f("signature", "json", required=False),
     )),
     Model("AgentBundleImportRequest", (
         f("bundle", "json"), f("name", "str", required=False),
@@ -1491,6 +1499,13 @@ OPS: tuple[Op, ...] = (
        "List the persisted expert template library", "agents",
        "AgentTemplateList",
        params=(Param("q", "query", "str"), Param("tag", "query", "str"))),
+    Op("GET", "/experts/templates/{templateId}/export", "exportExpertTemplate",
+       "Download one expert template as a JSON envelope", "agents",
+       "ExpertTemplateBundle",
+       params=(Param("templateId", "path", "str", required=True),)),
+    Op("POST", "/experts/templates/import", "importExpertTemplate",
+       "Import an expert template envelope/JSON", "agents", "AgentTemplate",
+       body="ExpertTemplateImportRequest"),
     Op("GET", "/agents/{agentId}/subagents/upgrades", "listSubagentUpgrades",
        "List catalog subagents with a newer upstream definition", "agents",
        "SubagentList", params=(Param("agentId", "path", "str", required=True),)),
@@ -2780,7 +2795,7 @@ def assert_valid_name(name: str, where: str) -> None:
 
 
 def validate_spec() -> None:
-    assert len(MODELS) == 347, len(MODELS)
+    assert len(MODELS) == 349, len(MODELS)
     names = {m.name for m in MODELS}
     for m in MODELS:
         assert_valid_name(m.name, "model name")

@@ -328,6 +328,19 @@ class AgentTemplateList(BaseModel):
     model_config = ConfigDict(extra="forbid")
     items: list[AgentTemplate]
 
+class ExpertTemplateBundle(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    format: str
+    version: int
+    template: dict[str, Any]
+
+class ExpertTemplateImportRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    template: dict[str, Any]
+    templateId: str | None = None
+    name: str | None = None
+    overwrite: bool | None = None
+
 class AgentFromTemplateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     templateId: str
@@ -386,6 +399,7 @@ class AgentBundle(BaseModel):
     source: dict[str, Any] | None = None
     external: list[str] | None = None
     dependencies: dict[str, Any] | None = None
+    signature: dict[str, Any] | None = None
 
 class AgentBundleImportRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")

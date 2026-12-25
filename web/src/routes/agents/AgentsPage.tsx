@@ -23,8 +23,16 @@ import { PageShell } from "@/layouts/PageShell";
 import { TeamPanel } from "@/features/teams/components/TeamPanel";
 import { useCan } from "@/lib/auth/permissions";
 import { useSession } from "@/lib/auth/session";
-import type { AgentBundle, AgentRow } from "@/lib/api/wire";
-import { useAgents, useDeleteAgent, useImportAgentBundle, usePublishAgent, useUpdateAgent } from "@/features/agents/api";
+import type { AgentBundle, AgentRow, AgentTemplate } from "@/lib/api/wire";
+import { agents as agentsApi } from "@/lib/api/endpoints";
+import {
+  useAgents,
+  useDeleteAgent,
+  useImportAgentBundle,
+  useImportAgentTemplate,
+  usePublishAgent,
+  useUpdateAgent,
+} from "@/features/agents/api";
 import {
   useExpertMarket,
   useInstallExpertMarket,
@@ -121,6 +129,8 @@ export function AgentsPage() {
   const [pendingPublish, setPendingPublish] = useState<AgentRow | null>(null);
   const [pendingDelete, setPendingDelete] = useState<AgentRow | null>(null);
   const importFileRef = useRef<HTMLInputElement | null>(null);
+  const templateFileRef = useRef<HTMLInputElement | null>(null);
+  const importTemplate = useImportAgentTemplate();
   const importBundle = useImportAgentBundle();
 
   // Deep links from the chat rail: ?new=1 opens the create drawer, ?agent=<id>
@@ -198,6 +208,39 @@ export function AgentsPage() {
           : `已导入 ${result.name}，外部引用未迁移`,
       );
       openAgent(result.agentId);
+    } catch (err) {
+      showNotice(messageOf(err), "error");
+    }
+  }
+
+  async function importTemplateFile(
+    event: React.ChangeEvent<HTMLInputElement>,
+  ) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    try {
+      const parsed = JSON.parse(await file.text()) as Record<string, unknown>;
+      const imported = await importTemplate.mutateAsync({ template: parsed });
+      showNotice(`已导入模板「${imported.name}」`);
+    } catch (err) {
+      showNotice(messageOf(err), "error");
+    }
+  }
+
+  async function exportTemplate(template: AgentTemplate) {
+    try {
+      const envelope = await agentsApi.exportTemplate(template.id);
+      const blob = new Blob([JSON.stringify(envelope, null, 2)], {
+        type: "application/json;charset=utf-8",
+      });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `${template.name || template.id}.template.json`;
+      anchor.click();
+      URL.revokeObjectURL(url);
+      showNotice(`已导出模板「${template.name}」`);
     } catch (err) {
       showNotice(messageOf(err), "error");
     }
@@ -466,6 +509,23 @@ export function AgentsPage() {
                   >
                     刷新
                   </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    data-testid="agent-template-import"
+                    disabled={!canWrite}
+                    loading={importTemplate.isPending}
+                    onClick={() => templateFileRef.current?.click()}
+                  >
+                    导入模板
+                  </Button>
+                  <input
+                    ref={templateFileRef}
+                    type="file"
+                    accept="application/json,.json"
+                    hidden
+                    onChange={(event) => void importTemplateFile(event)}
+                  />
                 </>
               }
             >
@@ -518,17 +578,27 @@ export function AgentsPage() {
                     ) : null}
                     <div className={styles.templateFoot}>
                       <span>{template.tags.join(" · ")}</span>
-                      <Button
-                        size="sm"
-                        data-testid="agent-template-use"
-                        disabled={!canWrite}
-                        onClick={() => {
-                          setCreateTemplate(template.id);
-                          setCreateOpen(true);
-                        }}
-                      >
-                        使用模板
-                      </Button>
+                      <div className={styles.templateActions}>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          data-testid="agent-template-export"
+                          onClick={() => void exportTemplate(template)}
+                        >
+                          导出
+                        </Button>
+                        <Button
+                          size="sm"
+                          data-testid="agent-template-use"
+                          disabled={!canWrite}
+                          onClick={() => {
+                            setCreateTemplate(template.id);
+                            setCreateOpen(true);
+                          }}
+                        >
+                          使用模板
+                        </Button>
+                      </div>
                     </div>
                   </article>
                 ))}

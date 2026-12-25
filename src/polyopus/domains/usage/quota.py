@@ -386,6 +386,24 @@ def used(
         where += " AND model = ?"
         params.append(scope_id)
     column = "SUM(cost_micros)" if metric == "cost" else "SUM(input_tokens + output_tokens)"
+    if scope == "agent":
+        # Prefer the ledger's explicit agent_id, and fall back to the turn's
+        # thread agent for legacy/service rows recorded without agent_id.
+        agent_column = (
+            "SUM(l.cost_micros)" if metric == "cost"
+            else "SUM(l.input_tokens + l.output_tokens)"
+        )
+        row = conn.execute(
+            f"SELECT COALESCE({agent_column}, 0) FROM usage_ledger l"
+            " LEFT JOIN turns t ON t.turn_id = l.turn_id"
+            "   AND l.turn_id IS NOT NULL"
+            " LEFT JOIN threads th ON th.thread_id = t.thread_id"
+            " WHERE l.tenant_id = ? AND l.created_at >= ? AND l.created_at < ?"
+            " AND (l.agent_id = ? OR ("
+            "   COALESCE(l.agent_id, '') = '' AND th.agent_id = ?))",
+            (tenant_id, start, end, scope_id, scope_id),
+        ).fetchone()
+        return int(row[0] if row else 0)
     row = conn.execute(
         f"SELECT COALESCE({column}, 0) FROM usage_ledger WHERE {where}", params
     ).fetchone()

@@ -88,6 +88,9 @@ def test_poly_export_downloads_attachment_with_dependencies_and_audit(
         "tools", "skills", "knowledge", "connectors", "channels",
     }
     assert payload["dependencies"]["tools"] == payload["manifest"]["tools"]
+    assert payload["signature"]["alg"] == agent_bundle.SIGNATURE_ALG
+    assert payload["signature"]["keyId"]
+    assert len(payload["signature"]["value"]) == 64
 
     audit = conn.execute(
         "SELECT action, resource_type, resource_id FROM audit_log"
@@ -123,13 +126,57 @@ def test_poly_import_round_trip_matches_hash_and_writes_audit(
     ).fetchone()[0] == 1
 
 
+def test_poly_signature_rejects_tampered_or_unsigned_packages(
+    world: tuple[TestClient, sqlite3.Connection, str],
+) -> None:
+    from polyopus.platform.security import secretbox
+
+    client, conn, agent_id = world
+    exported = client.get(f"/api/v1/agents/{agent_id}/export").json()
+
+    tampered = json.loads(json.dumps(exported))
+    tampered["agent"]["name"] = "被篡改专家"
+    rejected = client.post("/api/v1/agents/import", json={"bundle": tampered})
+    assert rejected.status_code == 400, rejected.text
+    error = rejected.json()["error"]
+    assert error["details"]["reason"] == "bundle_signature_invalid"
+
+    unsigned = json.loads(json.dumps(exported))
+    unsigned.pop("signature", None)
+    missing = client.post("/api/v1/agents/import", json={"bundle": unsigned})
+    assert missing.status_code == 400
+    assert missing.json()["error"]["details"]["reason"] == (
+        "bundle_signature_required"
+    )
+    before = conn.execute("SELECT COUNT(*) FROM agents").fetchone()[0]
+    assert before >= 1
+
+    # Legacy /import-bundle accepts unsigned legacy files but warns.
+    legacy = client.post("/api/v1/agents/import-bundle", json={
+        "bundle": unsigned, "name": "旧版导入",
+    })
+    assert legacy.status_code == 201, legacy.text
+    assert any("未签名" in item for item in legacy.json()["warnings"])
+    # Re-signing with the instance key passes full validation.
+    resigned = agent_bundle.sign_bundle(
+        tampered, secretbox.Keyring.single("s"),
+    )
+    ok = client.post("/api/v1/agents/import", json={"bundle": resigned})
+    assert ok.status_code == 201, ok.text
+
+
 def test_poly_import_missing_dependencies_returns_checklist(
     world: tuple[TestClient, sqlite3.Connection, str],
 ) -> None:
+    from polyopus.platform.security import secretbox
+
     client, conn, agent_id = world
     exported = client.get(f"/api/v1/agents/{agent_id}/export").json()
     exported["manifest"]["tools"] = ["ghost.tool"]
     exported["manifest"]["knowledge"] = ["kb_ghost"]
+    exported = agent_bundle.sign_bundle(
+        exported, secretbox.Keyring.single("s"),
+    )
     before = conn.execute("SELECT COUNT(*) FROM agents").fetchone()[0]
     imported = client.post("/api/v1/agents/import", json={"bundle": exported})
     assert imported.status_code == 400, imported.text

@@ -192,3 +192,44 @@ def test_agent_budget_enforced_on_post_turn_and_visible_in_explain(
     assert budget["used"] >= 1
     assert budget["violated"] is True
     assert budget["remaining"] == 0
+
+
+def test_agent_budget_attributes_legacy_rows_via_thread_agent(
+    world: tuple[TestClient, sqlite3.Connection, str, str],
+) -> None:
+    client, conn, admin_id, agent_id = world
+    now = int(time.time())
+    conn.execute(
+        "INSERT INTO threads (tenant_id, thread_id, owner_id, agent_id, title,"
+        " status, created_at, updated_at)"
+        " VALUES ('default', 'th_legacy', ?, ?, 'legacy', 'active', ?, ?)",
+        (admin_id, agent_id, now, now),
+    )
+    conn.execute(
+        "INSERT INTO turns (tenant_id, turn_id, thread_id, status, mode, seq,"
+        " created_at, updated_at)"
+        " VALUES ('default', 'tu_legacy', 'th_legacy', 'completed', 'act', 1,"
+        " ?, ?)",
+        (now, now),
+    )
+    conn.execute(
+        "INSERT INTO usage_ledger"
+        " (tenant_id, entry_id, user_id, agent_id, turn_id, model, source,"
+        "  input_tokens, output_tokens, cost_micros, created_at)"
+        " VALUES ('default', 'ul_legacy', ?, NULL, 'tu_legacy', 'm', 'chat',"
+        " 3, 2, 70, ?)",
+        (admin_id, now),
+    )
+    conn.commit()
+    saved = client.put(f"/api/v1/agents/{agent_id}/budget", json={
+        "limits": [
+            {"metric": "tokens", "window": "day", "limit": 10},
+            {"metric": "cost", "window": "day", "limit": 100},
+        ],
+    })
+    assert saved.status_code == 200, saved.text
+    limits = {item["metric"]: item for item in saved.json()["limits"]}
+    assert limits["tokens"]["used"] == 5
+    assert limits["tokens"]["remaining"] == 5
+    assert limits["cost"]["used"] == 70
+    assert limits["cost"]["remaining"] == 30

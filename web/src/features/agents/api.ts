@@ -26,6 +26,19 @@ export function useCreateAgent() {
   return useMutation({ mutationFn: agents.create, onSuccess: invalidate });
 }
 
+export function useImportAgentTemplate() {
+  const invalidate = useInvalidate();
+  return useMutation({
+    mutationFn: (input: {
+      template: Record<string, unknown>;
+      templateId?: string;
+      name?: string;
+      overwrite?: boolean;
+    }) => agents.importTemplate(input),
+    onSuccess: invalidate,
+  });
+}
+
 export function useCreateAgentFromTemplate() {
   const invalidate = useInvalidate();
   return useMutation({

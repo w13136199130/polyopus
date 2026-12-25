@@ -314,6 +314,19 @@ export interface AgentTemplateList {
   items: AgentTemplate[];
 }
 
+export interface ExpertTemplateBundle {
+  format: string;
+  version: number;
+  template: Record<string, unknown>;
+}
+
+export interface ExpertTemplateImportRequest {
+  template: Record<string, unknown>;
+  templateId?: string;
+  name?: string;
+  overwrite?: boolean;
+}
+
 export interface AgentFromTemplateRequest {
   templateId: string;
   name?: string;
@@ -371,6 +384,7 @@ export interface AgentBundle {
   source?: Record<string, unknown>;
   external?: string[];
   dependencies?: Record<string, unknown>;
+  signature?: Record<string, unknown>;
 }
 
 export interface AgentBundleImportRequest {

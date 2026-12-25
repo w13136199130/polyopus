@@ -916,6 +916,104 @@
         ]
       }
     },
+    "/experts/templates/{templateId}/export": {
+      "get": {
+        "operationId": "exportExpertTemplate",
+        "summary": "Download one expert template as a JSON envelope",
+        "tags": [
+          "agents"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExpertTemplateBundle"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "templateId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/experts/templates/import": {
+      "post": {
+        "operationId": "importExpertTemplate",
+        "summary": "Import an expert template envelope/JSON",
+        "tags": [
+          "agents"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentTemplate"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExpertTemplateImportRequest"
+              }
+            }
+          }
+        }
+      }
+    },
     "/agents/{agentId}/subagents/upgrades": {
       "get": {
         "operationId": "listSubagentUpgrades",
@@ -23577,6 +23675,49 @@
           "items"
         ]
       },
+      "ExpertTemplateBundle": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "format": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer"
+          },
+          "template": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "format",
+          "version",
+          "template"
+        ]
+      },
+      "ExpertTemplateImportRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "template": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "templateId": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "overwrite": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "template"
+        ]
+      },
       "AgentFromTemplateRequest": {
         "type": "object",
         "additionalProperties": false,
@@ -23800,6 +23941,10 @@
             }
           },
           "dependencies": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "signature": {
             "type": "object",
             "additionalProperties": true
           }

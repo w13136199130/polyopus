@@ -9,6 +9,8 @@ listed in `external` instead.
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import sqlite3
 from collections.abc import Mapping
@@ -19,10 +21,60 @@ from polyopus.domains.agents import service as agents_service
 from polyopus.domains.capabilities import manifest as capability_manifest
 from polyopus.domains.capabilities.resolver import resolve_capabilities
 from polyopus.platform.errors import AppError
+from polyopus.platform.security import secretbox
 
 BUNDLE_FORMAT = "polyopus.agent-bundle"
 BUNDLE_VERSION = 1
 EXTERNAL_KEYS = ("connectors", "channels", "memory")
+SIGNATURE_ALG = "hmac-sha256"
+
+
+def _signing_payload(bundle: Mapping[str, Any]) -> bytes:
+    unsigned = {
+        str(key): value for key, value in bundle.items() if key != "signature"
+    }
+    canonical = json.dumps(
+        unsigned, sort_keys=True, separators=(",", ":"),
+        ensure_ascii=False, default=str,
+    )
+    return canonical.encode("utf-8")
+
+
+def sign_bundle(
+    bundle: Mapping[str, Any], keyring: secretbox.Keyring,
+) -> dict[str, Any]:
+    """Attach an HMAC-SHA256 signature bound to the active keyring key."""
+    signed = dict(bundle)
+    signed.pop("signature", None)
+    entry = keyring.active
+    value = hmac.new(
+        entry.secret.encode("utf-8"), _signing_payload(signed), hashlib.sha256,
+    ).hexdigest()
+    signed["signature"] = {
+        "alg": SIGNATURE_ALG,
+        "keyId": entry.kid,
+        "keyVersion": entry.version,
+        "value": value,
+    }
+    return signed
+
+
+def verify_bundle_signature(
+    bundle: Mapping[str, Any], keyring: secretbox.Keyring,
+) -> bool:
+    """Verify a bundle signature, including rotated previous keys."""
+    raw = bundle.get("signature")
+    if not isinstance(raw, Mapping):
+        return False
+    if str(raw.get("alg") or "") != SIGNATURE_ALG:
+        return False
+    entry = keyring.by_kid(str(raw.get("keyId") or ""))
+    if entry is None:
+        return False
+    expected = hmac.new(
+        entry.secret.encode("utf-8"), _signing_payload(bundle), hashlib.sha256,
+    ).hexdigest()
+    return hmac.compare_digest(expected, str(raw.get("value") or ""))
 
 CAPABILITY_TIERS: tuple[dict[str, Any], ...] = (
     {
@@ -356,14 +408,41 @@ def import_bundle(
     workspace_root: Path | None,
     name: str | None = None,
     by: str | None = None,
+    keyring: secretbox.Keyring | None = None,
+    require_signature: bool = False,
 ) -> dict[str, Any]:
     """Create a new expert from a bundle and publish it.
 
     External references (connectors/channels/memory) are validated to exist
-    but are not re-bound: they belong to the target deployment.
+    but are not re-bound: they belong to the target deployment. When a keyring
+    is supplied, a present signature must verify; ``require_signature`` also
+    rejects unsigned legacy packages (the ``.poly`` import endpoint does).
     """
     from polyopus.domains.skills import service as skills_service
 
+    signature = bundle.get("signature")
+    if keyring is not None:
+        if signature is not None and not verify_bundle_signature(bundle, keyring):
+            raise AppError(
+                "VALIDATION_FAILED",
+                details={
+                    "field": "signature",
+                    "reason": "bundle_signature_invalid",
+                },
+            )
+        if require_signature and signature is None:
+            raise AppError(
+                "VALIDATION_FAILED",
+                details={
+                    "field": "signature",
+                    "reason": "bundle_signature_required",
+                },
+            )
+    elif require_signature and signature is None:
+        raise AppError(
+            "VALIDATION_FAILED",
+            details={"field": "signature", "reason": "bundle_signature_required"},
+        )
     parsed = _envelope(bundle)
     meta = parsed["agent"]
     manifest = parsed["manifest"]
@@ -431,6 +510,8 @@ def import_bundle(
     warnings = []
     if _ids(manifest, "connectors") or _ids(manifest, "channels"):
         warnings.append("连接器/通道属于外部引用，已校验但未重新绑定。")
+    if signature is None:
+        warnings.append("包未签名（旧版或手工构造），仅按内容校验导入。")
     return {
         "agentId": agent_id,
         "name": str(created["name"]),
@@ -444,5 +525,6 @@ def import_bundle(
 
 __all__ = [
     "BUNDLE_FORMAT", "BUNDLE_VERSION", "CAPABILITY_TIERS", "EXTERNAL_KEYS",
-    "dependencies_of", "export_bundle", "import_bundle",
+    "SIGNATURE_ALG", "dependencies_of", "export_bundle", "import_bundle",
+    "sign_bundle", "verify_bundle_signature",
 ]

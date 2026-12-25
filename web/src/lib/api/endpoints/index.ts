@@ -144,6 +144,7 @@ import type {
   CreateThreadBody,
   DocCreateBody,
   EditTurnBody,
+  ExpertTemplateImportRequest,
   InstanceCreateBody,
   InstancePatchBody,
   KbCreateBody,
@@ -1515,6 +1516,18 @@ export const agents = {
     "POST /api/v1/agents/from-template",
     (body: AgentFromTemplateRequest) =>
       callOpenApi("POST /api/v1/agents/from-template", { body }),
+  ),
+  exportTemplate: opRoute(
+    "GET /api/v1/experts/templates/{template_id}/export",
+    (templateId: string) =>
+      callOpenApi("GET /api/v1/experts/templates/{template_id}/export", {
+        path: { template_id: templateId },
+      }),
+  ),
+  importTemplate: opRoute(
+    "POST /api/v1/experts/templates/import",
+    (body: ExpertTemplateImportRequest) =>
+      callOpenApi("POST /api/v1/experts/templates/import", { body }),
   ),
   exportBundle: opRoute(
     "GET /api/v1/agents/{agent_id}/bundle",

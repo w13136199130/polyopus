@@ -28,6 +28,7 @@ from polyopus.domains.storage import service as storage_service
 from polyopus.domains.usage import quota as quota_service
 from polyopus.platform.errors import AppError
 from polyopus.platform.events.store import EventStore
+from polyopus.platform.security import secretbox
 
 router = APIRouter(prefix="/agents", tags=["agents"])
 experts_router = APIRouter(prefix="/experts", tags=["agents"])
@@ -101,6 +102,16 @@ class AgentFromTemplateRequest(BaseModel):
         default=None,
         validation_alias=AliasChoices("storageBackendId", "storage_backend_id"),
     )
+
+
+class ExpertTemplateImportRequest(BaseModel):
+    template: dict[str, Any]
+    template_id: str | None = Field(
+        default=None, max_length=120,
+        validation_alias=AliasChoices("templateId", "template_id"),
+    )
+    name: str | None = Field(default=None, max_length=120)
+    overwrite: bool = False
 
 
 class AgentPatchBody(BaseModel):
@@ -254,6 +265,29 @@ def list_expert_templates(
     return {"items": templates_service.list_templates(conn, q=q, tag=tag)}
 
 
+@experts_router.get("/templates/{template_id}/export")
+def export_expert_template(
+    template_id: str,
+    _user: User = Depends(require_permission("agent:read")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    """Download one template as a JSON exchange envelope."""
+    return templates_service.export_template(conn, template_id)
+
+
+@experts_router.post("/templates/import", status_code=201)
+def import_expert_template(
+    body: ExpertTemplateImportRequest,
+    _user: User = Depends(require_permission("agent:write")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    """Import a template envelope/JSON; built-in templates stay immutable."""
+    return templates_service.import_template(
+        conn, payload=body.template, template_id=body.template_id,
+        name=body.name, overwrite=body.overwrite,
+    )
+
+
 @router.post("", status_code=201)
 def create_agent(
     body: AgentCreateBody,
@@ -331,10 +365,13 @@ def export_agent_bundle(
     user: User = Depends(readable_agent),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
-    return agent_bundle.export_bundle(
+    bundle = agent_bundle.export_bundle(
         conn, tenant_id=user.tenant_id, agent_id=agent_id,
         version_id=version_id,
         workspace_root=request.app.state.settings.workspace_dir,
+    )
+    return agent_bundle.sign_bundle(
+        bundle, secretbox.Keyring.from_settings(request.app.state.settings),
     )
 
 
@@ -349,6 +386,7 @@ def import_agent_bundle(
         conn, tenant_id=user.tenant_id, bundle=body.bundle,
         created_by=user.user_id, name=body.name, by=user.user_id,
         workspace_root=request.app.state.settings.workspace_dir,
+        keyring=secretbox.Keyring.from_settings(request.app.state.settings),
     )
 
 
@@ -365,6 +403,9 @@ def export_agent_poly(
         conn, tenant_id=user.tenant_id, agent_id=agent_id,
         version_id=version_id,
         workspace_root=request.app.state.settings.workspace_dir,
+    )
+    bundle = agent_bundle.sign_bundle(
+        bundle, secretbox.Keyring.from_settings(request.app.state.settings),
     )
     body = json.dumps(bundle, ensure_ascii=False, indent=2)
     audit.record(
@@ -400,6 +441,8 @@ def import_agent_poly(
         conn, tenant_id=user.tenant_id, bundle=body.bundle,
         created_by=user.user_id, name=body.name, by=user.user_id,
         workspace_root=request.app.state.settings.workspace_dir,
+        keyring=secretbox.Keyring.from_settings(request.app.state.settings),
+        require_signature=True,
     )
     audit.record(
         conn, tenant_id=user.tenant_id, action="agent.import", result="ok",
