@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Button } from "@/components/ui";
 import type { AttentionItem } from "@/lib/api/wire";
+import { getLocale, t, useT, type MessageKey } from "@/lib/i18n";
 import styles from "./ApprovalCard.module.css";
 
 interface Props {
@@ -37,7 +38,8 @@ function summarize(attention: AttentionItem): {
   const toolKey = first?.tool ?? "";
   // older rows may only carry a summary; never render "unknown tool" noise
   return {
-    tool: first?.tool_label || toolKey || payload.summary || "审批请求",
+    tool: first?.tool_label || toolKey || payload.summary
+      || t("approval.request", getLocale()),
     toolKey,
     source: first?.source ?? "builtin",
     preview: first?.args_preview ?? "",
@@ -72,9 +74,9 @@ function countdown(expiresAt: number): string {
   return `${minutes}:${String(rest).padStart(2, "0")}`;
 }
 
-const IMPACT: Record<string, string> = {
-  fs_read: "批准后读取工作区文件；拒绝则跳过该工具",
-  "fs.write": "批准后写入工作区，不会回滚；拒绝则跳过该工具",
+const IMPACT: Record<string, MessageKey> = {
+  fs_read: "approval.impact.fsRead",
+  "fs.write": "approval.impact.fsWrite",
 };
 
 /**
@@ -82,6 +84,7 @@ const IMPACT: Record<string, string> = {
  * and its argument on one line, the consequence, then the three decisions.
  */
 export function ApprovalCard({ attention, busy, onAnswer, readOnly = false }: Props) {
+  const tr = useT();
   const [expanded, setExpanded] = useState(false);
   const { tool, toolKey, source, preview, risk } = summarize(attention);
   const mcp = source === "mcp";
@@ -95,15 +98,17 @@ export function ApprovalCard({ attention, busy, onAnswer, readOnly = false }: Pr
         <div className={styles.top}>
           <span className={styles.icon} aria-hidden="true">⚠</span>
           <span className={styles.title}>
-            {readOnly ? "审批等待创建者处理" : "需要你确认"}
+            {readOnly ? tr("approval.waitingCreator") : tr("approval.question")}
           </span>
           <span className={styles.timer}>
-            {expiring ? "即将自动拒绝" : `剩 ${countdown(attention.expiresAt)}`}
+            {expiring
+              ? tr("approval.expiring")
+              : tr("approval.remaining", { time: countdown(attention.expiresAt) })}
           </span>
         </div>
 
         <div className={styles.line}>
-          <span className={styles.label}>工具</span>
+          <span className={styles.label}>{tr("approval.tool")}</span>
           <b data-testid="approval-tool-label">{tool}</b>
           {argument ? (
             <>
@@ -112,26 +117,27 @@ export function ApprovalCard({ attention, busy, onAnswer, readOnly = false }: Pr
             </>
           ) : null}
           {subagent ? (
-            <span className={styles.chip}>子智能体</span>
+            <span className={styles.chip}>{tr("approval.subagent")}</span>
           ) : null}
           {mcp ? (
             <span className={`${styles.chip} ${risk === "low" ? "" : styles.chipAmber}`}>
-              MCP 外部工具
+              {tr("approval.mcp")}
             </span>
           ) : null}
         </div>
         <div className={styles.line}>
-          <span className={styles.label}>影响</span>
+          <span className={styles.label}>{tr("approval.impact")}</span>
           <span>
             {IMPACT[toolKey]
-              ?? (mcp
-                ? "批准后将调用外部 MCP 工具，结果回填到对话"
-                : "批准后继续执行，不会回滚；拒绝则跳过该工具")}
+              ? tr(IMPACT[toolKey])
+              : (mcp
+                ? tr("approval.impact.mcp")
+                : tr("approval.impact.generic"))}
           </span>
         </div>
         {tool !== toolKey && toolKey ? (
           <div className={styles.line}>
-            <span className={styles.label}>标识</span>
+            <span className={styles.label}>{tr("approval.identity")}</span>
             <code>{toolKey}</code>
           </div>
         ) : null}
@@ -146,7 +152,7 @@ export function ApprovalCard({ attention, busy, onAnswer, readOnly = false }: Pr
             disabled={busy || readOnly}
             onClick={() => onAnswer(attention.attentionId, "deny")}
           >
-            拒绝
+            {tr("approval.deny")}
           </Button>
           <Button
             size="sm"
@@ -155,7 +161,7 @@ export function ApprovalCard({ attention, busy, onAnswer, readOnly = false }: Pr
             disabled={busy || readOnly}
             onClick={() => onAnswer(attention.attentionId, "approve")}
           >
-            仅本次允许
+            {tr("approval.approveOnce")}
           </Button>
           <Button
             size="sm"
@@ -163,7 +169,7 @@ export function ApprovalCard({ attention, busy, onAnswer, readOnly = false }: Pr
             disabled={busy || readOnly}
             onClick={() => onAnswer(attention.attentionId, "approve_session")}
           >
-            本会话允许
+            {tr("approval.approveSession")}
           </Button>
           {preview ? (
             <button
@@ -172,7 +178,7 @@ export function ApprovalCard({ attention, busy, onAnswer, readOnly = false }: Pr
               onClick={() => setExpanded((value) => !value)}
               aria-expanded={expanded}
             >
-              {expanded ? "收起参数" : "查看参数"}
+              {expanded ? tr("approval.hideArgs") : tr("approval.showArgs")}
             </button>
           ) : null}
         </div>

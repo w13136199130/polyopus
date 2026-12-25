@@ -80,6 +80,9 @@ describe("i18n locale store (D-17)", () => {
     expect(t("page.automation.subtitle", "en-US", { jobs: 3, enabled: 1 }))
       .toBe("3 scheduled jobs · 1 enabled · scheduled in the server timezone");
     expect(t("page.error.title404", "en-US")).toBe("Page not found");
+    expect(t("tasks.bucket.queued", "en-US")).toBe("Queued");
+    expect(t("detail.ticketIdTitle", "en-US")).toBe("Task ID");
+    expect(t("inbox.kind.resolved", "en-US")).toBe("Processed");
 
     const { result } = renderHook(() => useT());
     expect(result.current("page.tasks.title")).toBe("任务");

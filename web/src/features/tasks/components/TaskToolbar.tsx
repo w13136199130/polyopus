@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import { Button, Chip } from "@/components/ui";
 import type { SourceView, TicketRow } from "@/lib/api/wire";
+import { useT, type MessageKey } from "@/lib/i18n";
 import styles from "./TaskToolbar.module.css";
 
 export type TaskSort = "newest" | "oldest" | "cost";
 
-const SORT_LABEL: Record<TaskSort, string> = {
-  newest: "最新优先",
-  oldest: "最早优先",
-  cost: "成本从高到低",
+const SORT_LABEL: Record<TaskSort, MessageKey> = {
+  newest: "tasks.sort.newest",
+  oldest: "tasks.sort.oldest",
+  cost: "tasks.sort.cost",
 };
 
 export interface TaskToolbarProps {
@@ -77,6 +78,7 @@ export function TaskToolbar({
   onParam,
   onClear,
 }: TaskToolbarProps) {
+  const tr = useT();
   const [filtersOpen, setFiltersOpen] = useState(hasFilters);
   const [searchValue, setSearchValue] = useState(query);
   const composingRef = useRef(false);
@@ -95,9 +97,9 @@ export function TaskToolbar({
 
   const sourceLabel =
     sourceId === "__manual"
-      ? "手动"
+      ? tr("tasks.manual")
       : (sources.find((source) => source.sourceId === sourceId)?.name ?? sourceId);
-  const executorLabel = executor === "builtin" ? "内置" : executor;
+  const executorLabel = executor === "builtin" ? tr("tasks.builtinShort") : executor;
   const activeFilterCount = (sourceId ? 1 : 0) + (executor ? 1 : 0) + (scheduleOnly ? 1 : 0);
 
   function clearAll() {
@@ -109,18 +111,18 @@ export function TaskToolbar({
     <div className={styles.toolbar} data-testid="task-filters">
       <div className={styles.topRow}>
         <div className={styles.summary}>
-          <span className={styles.count}>共 {filteredCount} 条</span>
+          <span className={styles.count}>{tr("tasks.count", { count: filteredCount })}</span>
           {activeFilterCount > 0 ? (
-            <div className={styles.activeFilters} aria-label="当前筛选">
+            <div className={styles.activeFilters} aria-label={tr("tasks.activeFiltersAria")}>
               {sourceId ? (
                 <button
                   type="button"
                   className={styles.token}
                   data-testid="task-filter-source-token"
-                  title={`移除来源筛选：${sourceLabel}`}
+                  title={tr("tasks.removeSourceFilter", { label: sourceLabel })}
                   onClick={() => onParam("source", null)}
                 >
-                  <span className={styles.tokenLabel}>来源</span>
+                  <span className={styles.tokenLabel}>{tr("tasks.source")}</span>
                   <span className={styles.tokenValue}>{sourceLabel}</span>
                   <CloseIcon />
                 </button>
@@ -130,10 +132,10 @@ export function TaskToolbar({
                   type="button"
                   className={styles.token}
                   data-testid="task-filter-executor-token"
-                  title={`移除执行器筛选：${executorLabel}`}
+                  title={tr("tasks.removeExecutorFilter", { label: executorLabel })}
                   onClick={() => onParam("executor", null)}
                 >
-                  <span className={styles.tokenLabel}>执行器</span>
+                  <span className={styles.tokenLabel}>{tr("page.tasks.executor")}</span>
                   <span className={styles.tokenValue}>{executorLabel}</span>
                   <CloseIcon />
                 </button>
@@ -143,10 +145,10 @@ export function TaskToolbar({
                   type="button"
                   className={styles.token}
                   data-testid="task-filter-schedule-token"
-                  title="移除定时任务筛选"
+                  title={tr("tasks.removeScheduleFilter")}
                   onClick={() => onParam("kind", null)}
                 >
-                  <span className={styles.tokenValue}>仅定时任务</span>
+                  <span className={styles.tokenValue}>{tr("tasks.scheduleOnly")}</span>
                   <CloseIcon />
                 </button>
               ) : null}
@@ -161,9 +163,9 @@ export function TaskToolbar({
               className={styles.search}
               type="text"
               inputMode="search"
-              aria-label="搜索任务"
+              aria-label={tr("tasks.searchAria")}
               data-testid="task-search"
-              placeholder="搜索任务、发起人或来源"
+              placeholder={tr("tasks.searchPlaceholder")}
               value={searchValue}
               onChange={(event) => {
                 const value = event.target.value;
@@ -184,7 +186,7 @@ export function TaskToolbar({
               <button
                 type="button"
                 className={styles.clearSearch}
-                aria-label="清除搜索"
+                aria-label={tr("tasks.clearSearchAria")}
                 onClick={() => {
                   setSearchValue("");
                   onParam("q", null);
@@ -196,14 +198,14 @@ export function TaskToolbar({
           </label>
           <select
             className={styles.sort}
-            aria-label="排序"
+            aria-label={tr("tasks.sortAria")}
             data-testid="task-sort"
             value={sort}
             onChange={(event) =>
               onParam("sort", event.target.value === "newest" ? null : event.target.value)}
           >
             {(Object.keys(SORT_LABEL) as TaskSort[]).map((key) => (
-              <option key={key} value={key}>{SORT_LABEL[key]}</option>
+              <option key={key} value={key}>{tr(SORT_LABEL[key])}</option>
             ))}
           </select>
           <Button
@@ -215,7 +217,7 @@ export function TaskToolbar({
             onClick={() => setFiltersOpen((open) => !open)}
           >
             <FilterIcon />
-            筛选
+            {tr("tasks.filter")}
             {activeFilterCount > 0 ? (
               <span className={styles.filterBadge}>{activeFilterCount}</span>
             ) : null}
@@ -227,7 +229,7 @@ export function TaskToolbar({
               data-testid="task-clear-filters"
               onClick={clearAll}
             >
-              清除筛选
+              {tr("tasks.clearFilters")}
             </Button>
           ) : null}
         </div>
@@ -237,12 +239,12 @@ export function TaskToolbar({
         <div id="task-filter-panel" className={styles.filterPanel}>
           <section className={styles.filterGroup}>
             <div className={styles.groupHeader}>
-              <span className={styles.groupTitle}>来源</span>
-              <span className={styles.groupHint}>按触发来源筛选任务</span>
+              <span className={styles.groupTitle}>{tr("tasks.source")}</span>
+              <span className={styles.groupHint}>{tr("tasks.filterSourceHint")}</span>
             </div>
             <div className={styles.chipRow}>
               <Chip active={!sourceId} onClick={() => onParam("source", null)} count={rows.length}>
-                全部
+                {tr("tasks.all")}
               </Chip>
               {manualCount > 0 ? (
                 <Chip
@@ -250,7 +252,7 @@ export function TaskToolbar({
                   onClick={() => onParam("source", "__manual")}
                   count={manualCount}
                 >
-                  手动
+                  {tr("tasks.manual")}
                 </Chip>
               ) : null}
               {sources.map((source) => (
@@ -271,7 +273,7 @@ export function TaskToolbar({
 
           <section className={styles.filterGroup}>
             <div className={styles.groupHeader}>
-              <span className={styles.groupTitle}>执行器</span>
+              <span className={styles.groupTitle}>{tr("page.tasks.executor")}</span>
               <label className={styles.scheduleOnly}>
                 <input
                   type="checkbox"
@@ -279,12 +281,12 @@ export function TaskToolbar({
                   onChange={(event) =>
                     onParam("kind", event.target.checked ? "schedule" : null)}
                 />
-                仅定时任务
+                {tr("tasks.scheduleOnly")}
               </label>
             </div>
             <div className={styles.chipRow}>
               <Chip active={!executor} onClick={() => onParam("executor", null)} count={rows.length}>
-                全部
+                {tr("tasks.all")}
               </Chip>
               {executors.map((value) => (
                 <Chip
@@ -293,7 +295,7 @@ export function TaskToolbar({
                   onClick={() => onParam("executor", value)}
                   count={executorCount(value)}
                 >
-                  {value === "builtin" ? "内置" : value}
+                  {value === "builtin" ? tr("tasks.builtinShort") : value}
                 </Chip>
               ))}
             </div>

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button, Dialog, Empty, ErrorState, Loading, useToast } from "@/components/ui";
 import { workspace } from "@/lib/api/endpoints";
+import { getLocale, t, useT, type MessageKey } from "@/lib/i18n";
 import { pendingInbox, useAnswerAttention, useAttentions } from "@/lib/api/hooks";
 import { ApprovalCard } from "@/components/attention/ApprovalCard";
 import { MarkdownView } from "@/components/markdown/MarkdownView";
@@ -35,12 +36,38 @@ interface Props {
   onDeleted?: () => void;
 }
 
-const BUCKET_META: Record<string, [string, string]> = {
-  attention: ["待我决定", styles.tagRed],
-  running: ["运行中", styles.tagGreen],
-  queued: ["排队中", styles.tagNeutral],
-  done: ["已完成", styles.tagGreen],
+const BUCKET_META: Record<string, [MessageKey, string]> = {
+  attention: ["tasks.bucket.attention", styles.tagRed],
+  running: ["tasks.bucket.running", styles.tagGreen],
+  queued: ["tasks.bucket.queued", styles.tagNeutral],
+  done: ["tasks.bucket.done", styles.tagGreen],
 };
+
+const TIMELINE_TITLE: Record<string, MessageKey> = {
+  "工单已创建": "detail.tl.ticketCreated",
+  "工单结束": "detail.tl.ticketEnded",
+  "执行开始": "detail.tl.assignmentStarted",
+  "执行结束": "detail.tl.assignmentEnded",
+  "报告已生成": "detail.tl.reportGenerated",
+  "等待人工处理": "detail.tl.waitingManual",
+  "人工已处理": "detail.tl.manualResolved",
+  "回复已送达": "detail.tl.replySent",
+  "回复发送失败": "detail.tl.replyFailed",
+  "触发接单": "detail.tl.triggerReceived",
+  "手动创建": "detail.tl.manualCreated",
+  "执行线程已关联": "detail.tl.threadLinked",
+  "人工消息": "detail.tl.humanMessage",
+  "后续触发已并入": "detail.tl.fannedOut",
+  "重新派工": "detail.tl.reassigned",
+  "预算已调整": "detail.tl.budgetAdjusted",
+  "任务说明已更新": "detail.tl.briefUpdated",
+  "重新运行": "detail.tl.rerun",
+};
+
+function timelineTitle(title: string): string {
+  const key = TIMELINE_TITLE[title];
+  return key ? t(key, getLocale()) : title;
+}
 
 const KIND_LABEL: Record<string, string> = {
   trigger: "Trigger",
@@ -65,17 +92,17 @@ function toneClass(item: TicketTimelineItem): string {
   return styles.dotBlue;
 }
 
-const REPORT_META: Record<string, [string, string]> = {
-  ready: ["已完成", styles.tagGreen],
-  failed: ["失败", styles.tagRed],
-  blocked: ["受阻", styles.tagRed],
-  waiting: ["等待中", styles.tagNeutral],
+const REPORT_META: Record<string, [MessageKey, string]> = {
+  ready: ["detail.report.ready", styles.tagGreen],
+  failed: ["detail.report.failed", styles.tagRed],
+  blocked: ["detail.report.blocked", styles.tagRed],
+  waiting: ["detail.report.waiting", styles.tagNeutral],
 };
 
 function timeOf(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "";
-  return date.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
+  return date.toLocaleTimeString(getLocale(), { hour: "2-digit", minute: "2-digit" });
 }
 
 function sizeLabel(bytes: number): string {
@@ -86,7 +113,9 @@ function sizeLabel(bytes: number): string {
 }
 
 function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : "操作失败，请重试";
+  return error instanceof Error
+    ? error.message
+    : t("detail.errorFallback", getLocale());
 }
 
 /**
@@ -97,6 +126,7 @@ function errorText(error: unknown): string {
  * 停止 ends the ticket (confirm required).
  */
 export function TicketDetailPanel({ ticketId, onBack, onDeleted }: Props) {
+  const tr = useT();
   const detail = useTicketDetail(ticketId);
   const timeline = useTicketTimeline(ticketId);
   const stop = useStopTicket();
@@ -134,15 +164,15 @@ export function TicketDetailPanel({ ticketId, onBack, onDeleted }: Props) {
   if (!ticketId) {
     return (
       <div className={styles.empty}>
-        <Empty title="选择一个任务" hint="左侧任务卡会在这里展开授权范围、任务线与产物。" />
+        <Empty title={tr("detail.selectTitle")} hint={tr("detail.selectHint")} />
       </div>
     );
   }
-  if (detail.isLoading) return <Loading label="载入任务详情…" />;
+  if (detail.isLoading) return <Loading label={tr("detail.loading")} />;
   if (detail.isError) {
     return (
       <ErrorState
-        message="任务详情加载失败"
+        message={tr("detail.loadError")}
         onRetry={() => void detail.refetch()}
       />
     );
@@ -154,16 +184,18 @@ export function TicketDetailPanel({ ticketId, onBack, onDeleted }: Props) {
   const isOwner = data.ownerId === userId || (!data.ownerId && isAdmin);
   const sharedReadOnly = isSharedReadOnlyTicket(data, userId);
 
-  const [statusLabel, statusTone] = BUCKET_META[data.bucket] ?? BUCKET_META.queued;
+  const bucketMeta = BUCKET_META[data.bucket] ?? BUCKET_META.queued;
+  const statusLabel = tr(bucketMeta[0]);
+  const statusTone = bucketMeta[1];
   const ended = data.state === "ended";
   const attentionPending = data.bucket === "attention";
   const sourceLabel = data.sourceName
-    ?? (data.sourceId ? data.sourceId.slice(0, 14) : "手动创建");
+    ?? (data.sourceId ? data.sourceId.slice(0, 14) : tr("detail.manualCreated"));
   const sourceIdSet = Boolean(data.sourceId);
-  const actor = data.actor?.name ?? "系统";
+  const actor = data.actor?.name ?? tr("detail.system");
   const executor = data.executor === "builtin" || !data.executor
-    ? "内置执行器"
-    : `${data.executor} 执行器`;
+    ? tr("detail.builtinExecutor")
+    : tr("detail.executorLabel", { executor: data.executor });
   const pendingAttention = pendingInbox(attentions.data?.items).find(
     (item) => item.ticketId === ticketId,
   );
@@ -174,10 +206,15 @@ export function TicketDetailPanel({ ticketId, onBack, onDeleted }: Props) {
   const facts = data.report?.facts ?? {};
   const reportWaitingAfterEnd =
     ended && data.report?.state === "waiting";
-  const [reportLabel, reportTone] = reportWaitingAfterEnd
-    ? ["已结束", styles.tagNeutral]
-    : REPORT_META[data.report?.state ?? "ready"]
-      ?? [data.report?.state ?? "—", styles.tagNeutral];
+  const reportMeta = REPORT_META[data.report?.state ?? "ready"];
+  const reportLabel = reportWaitingAfterEnd
+    ? tr("detail.report.endAfterWait")
+    : reportMeta
+      ? tr(reportMeta[0])
+      : (data.report?.state ?? "—");
+  const reportTone = reportWaitingAfterEnd
+    ? styles.tagNeutral
+    : (reportMeta?.[1] ?? styles.tagNeutral);
 
   function exportReport() {
     const payload = {
@@ -193,13 +230,13 @@ export function TicketDetailPanel({ ticketId, onBack, onDeleted }: Props) {
     anchor.download = `${ticket.ticketId}.json`;
     anchor.click();
     URL.revokeObjectURL(url);
-    toast.success("已导出任务报告（JSON）。");
+    toast.success(tr("detail.exportSuccess"));
   }
 
   function submitBudget() {
     const amount = Number(yuan);
     if (!Number.isFinite(amount) || amount <= 0) {
-      toast.warning("请输入大于 0 的金额。");
+      toast.warning(tr("detail.budgetPositive"));
       return;
     }
     addBudget.mutate(
@@ -207,9 +244,11 @@ export function TicketDetailPanel({ ticketId, onBack, onDeleted }: Props) {
       {
         onSuccess: () => {
           setBudgetOpen(false);
-          toast.success(`已追加预算 ¥${amount.toFixed(2)}。`);
+          toast.success(tr("detail.budgetAdded", { amount: amount.toFixed(2) }));
         },
-        onError: (error) => toast.error(`追加预算失败：${errorText(error)}`),
+        onError: (error) => toast.error(
+          tr("detail.budgetAddFailed", { error: errorText(error) }),
+        ),
       },
     );
   }
@@ -223,9 +262,11 @@ export function TicketDetailPanel({ ticketId, onBack, onDeleted }: Props) {
       {
         onSuccess: () => {
           setReassignExecutor("");
-          toast.success("已重新排队，执行器会重新领取该任务。");
+          toast.success(tr("detail.reassigned"));
         },
-        onError: (error) => toast.error(`重新派工失败：${errorText(error)}`),
+        onError: (error) => toast.error(
+          tr("detail.reassignFailed", { error: errorText(error) }),
+        ),
       },
     );
   }
@@ -241,7 +282,7 @@ export function TicketDetailPanel({ ticketId, onBack, onDeleted }: Props) {
             data-testid="detail-back"
             onClick={onBack}
           >
-            ← 返回列表
+            {tr("detail.back")}
           </Button>
         ) : null}
         <div className={styles.headMain}>
@@ -250,16 +291,20 @@ export function TicketDetailPanel({ ticketId, onBack, onDeleted }: Props) {
             <span className={`${styles.tag} ${statusTone}`}>{statusLabel}</span>
             {sharedReadOnly ? (
               <span className={styles.tag} data-testid="ticket-readonly-tag">
-                共享只读
+                {tr("detail.sharedReadOnly")}
               </span>
             ) : null}
             <span className={styles.tag}>{data.strength}</span>
-            <span className={styles.tag}>策略 v{data.policyVersion ?? 1}</span>
+            <span className={styles.tag}>
+              {tr("detail.policyVersion", { n: data.policyVersion ?? 1 })}
+            </span>
             <span className={styles.tag}>{executor}</span>
             <span className={styles.metaText}>
               {sourceLabel} · @{actor} · {timeAgo(data.createdAt)}
             </span>
-            <code className={styles.idChip} title="任务 ID">{data.ticketId}</code>
+            <code className={styles.idChip} title={tr("detail.ticketIdTitle")}>
+              {data.ticketId}
+            </code>
           </div>
         </div>
         {/* Actions follow the task state: an open task can be re-queued,
@@ -275,53 +320,55 @@ export function TicketDetailPanel({ ticketId, onBack, onDeleted }: Props) {
                 data-testid="detail-rerun"
                 loading={rerun.isPending}
                 disabled={!canOperate}
-                title="重新排队并执行此任务"
+                title={tr("detail.rerunTitle")}
                 onClick={() => rerun.mutate(data.ticketId, {
-                  onSuccess: () => toast.success("已重新排队，执行器会再次领取该任务。"),
-                  onError: (error) => toast.error(`再次运行失败：${errorText(error)}`),
+                  onSuccess: () => toast.success(tr("detail.rerunSuccess")),
+                  onError: (error) => toast.error(
+                    tr("detail.rerunFailed", { error: errorText(error) }),
+                  ),
                 })}
               >
-                再次运行
+                {tr("detail.rerun")}
               </Button>
               <Button
                 size="sm"
                 variant="outline"
                 data-testid="detail-edit"
                 disabled={!canOperate}
-                title="编辑标题与任务说明；再次运行会使用新说明"
+                title={tr("detail.editTitle")}
                 onClick={() => {
                   setEditTitle(data.title);
                   setEditInstruction(data.instruction ?? "");
                   setEditOpen(true);
                 }}
               >
-                编辑
+                {tr("detail.edit")}
               </Button>
               <Button
                 size="sm"
                 variant="outlineDanger"
                 data-testid="detail-delete"
                 disabled={!canOperate}
-                title="删除此任务记录"
+                title={tr("detail.deleteTitle")}
                 onClick={() => setConfirmDelete(true)}
               >
-                删除
+                {tr("detail.delete")}
               </Button>
             </>
           ) : (
             <>
               <select
-                aria-label="重新派工执行器"
+                aria-label={tr("detail.reassignExecutorAria")}
                 data-testid="detail-executor-select"
                 value={reassignExecutor || data.executor || "builtin"}
                 disabled={!canOperate || attentionPending}
                 onChange={(event) => setReassignExecutor(event.target.value)}
                 style={{ fontSize: 12, padding: "4px 6px" }}
               >
-                <option value="builtin">内置执行器</option>
-                <option value="codex">Codex（ACP）</option>
-                <option value="claude_code">Claude Code（ACP）</option>
-                <option value="dsh">DSH（ACP）</option>
+                <option value="builtin">{tr("page.tasks.executorBuiltin")}</option>
+                <option value="codex">{tr("page.tasks.executorCodex")}</option>
+                <option value="claude_code">{tr("page.tasks.executorClaude")}</option>
+                <option value="dsh">{tr("page.tasks.executorDsh")}</option>
               </select>
               <Button
                 size="sm"
@@ -331,12 +378,12 @@ export function TicketDetailPanel({ ticketId, onBack, onDeleted }: Props) {
                 disabled={!canOperate || attentionPending}
                 title={
                   attentionPending
-                    ? "先处理待决审批，再重新派工"
-                    : "结束当前执行并重新排队"
+                    ? tr("detail.reassignAttentionBlocked")
+                    : tr("detail.reassignHint")
                 }
                 onClick={doReassign}
               >
-                重新派工
+                {tr("detail.reassign")}
               </Button>
               <Button
                 size="sm"
@@ -345,7 +392,7 @@ export function TicketDetailPanel({ ticketId, onBack, onDeleted }: Props) {
                 disabled={!canOperate}
                 onClick={() => setBudgetOpen(true)}
               >
-                追加预算
+                {tr("detail.addBudget")}
               </Button>
               <Button
                 size="sm"
@@ -354,7 +401,7 @@ export function TicketDetailPanel({ ticketId, onBack, onDeleted }: Props) {
                 disabled={!canOperate}
                 onClick={() => setConfirmStop(true)}
               >
-                取消任务
+                {tr("detail.cancelTask")}
               </Button>
             </>
           )}
@@ -364,10 +411,8 @@ export function TicketDetailPanel({ ticketId, onBack, onDeleted }: Props) {
       {isOwner ? (
         <section className={styles.panelCard} data-testid="ticket-sharing">
           <div className={styles.panelHead}>
-            <b>共享</b>
-            <span className={styles.panelSub}>
-              指定用户或分组可只读查看；写操作仍归创建者或被指派者
-            </span>
+            <b>{tr("detail.sharing")}</b>
+            <span className={styles.panelSub}>{tr("detail.sharingHint")}</span>
           </div>
           <div className={styles.shareBox}>
             <GroupGrantPicker
@@ -399,7 +444,7 @@ export function TicketDetailPanel({ ticketId, onBack, onDeleted }: Props) {
         />
       ) : pendingAttention ? (
         <div className={styles.attentionBlock} data-testid="ticket-attention">
-          <b>需要处理</b>
+          <b>{tr("detail.needsAttention")}</b>
           <span>
             {String((pendingAttention.payload as { summary?: string }).summary
               ?? pendingAttention.kind)}
@@ -409,18 +454,18 @@ export function TicketDetailPanel({ ticketId, onBack, onDeleted }: Props) {
 
       <section className={styles.panelCard} data-testid="task-instruction">
         <div className={styles.panelHead}>
-          <b>任务内容</b>
-          <span className={styles.panelSub}>执行器收到的指令</span>
+          <b>{tr("detail.taskContent")}</b>
+          <span className={styles.panelSub}>{tr("detail.taskContentSub")}</span>
         </div>
         <p className={styles.instruction}>
-          {data.instruction || "无任务说明"}
+          {data.instruction || tr("detail.noInstruction")}
         </p>
       </section>
 
       <section className={styles.panelCard}>
         <div className={styles.panelHead}>
-          <b>授权范围</b>
-          <span className={styles.panelSub}>Mandate · 不可变</span>
+          <b>{tr("detail.mandate")}</b>
+          <span className={styles.panelSub}>{tr("detail.mandateSub")}</span>
           <span className={styles.spacer} />
           <span className={styles.tag}>policy v{data.policyVersion ?? 1}</span>
         </div>
@@ -434,16 +479,18 @@ export function TicketDetailPanel({ ticketId, onBack, onDeleted }: Props) {
           <dt>strength</dt>
           <dd>
             {data.strength}
-            {data.strength === "explicit" ? "（用户明确请求）" : "（系统推断）"}
+            {data.strength === "explicit"
+              ? tr("detail.strengthExplicit")
+              : tr("detail.strengthInferred")}
           </dd>
-          <dt>发起人</dt>
+          <dt>{tr("detail.requester")}</dt>
           <dd>
             {sourceIdSet ? (
               <span className={styles.mutedInline}>{sourceLabel} · </span>
             ) : null}
             <span className={styles.actorChip}>{actor}</span>
           </dd>
-          <dt>预算</dt>
+          <dt>{tr("detail.budget")}</dt>
           <dd>
             {budgetCap ? (
               <>
@@ -451,7 +498,7 @@ export function TicketDetailPanel({ ticketId, onBack, onDeleted }: Props) {
                 <span className={styles.mutedInline}>/ {fmtCost(budgetCap)}</span>
               </>
             ) : (
-              <span className={styles.mutedInline}>未设置上限</span>
+              <span className={styles.mutedInline}>{tr("detail.noLimit")}</span>
             )}
           </dd>
         </dl>
@@ -464,9 +511,9 @@ export function TicketDetailPanel({ ticketId, onBack, onDeleted }: Props) {
               />
             </div>
             <div className={styles.budgetMeta}>
-              <span>已用 {budgetPct}%</span>
+              <span>{tr("detail.usedPct", { pct: budgetPct })}</span>
               {budgetPct >= 80 && data.state !== "ended" ? (
-                <span className={styles.budgetAlert}>接近或已超预算</span>
+                <span className={styles.budgetAlert}>{tr("detail.budgetAlert")}</span>
               ) : null}
             </div>
           </div>
@@ -475,17 +522,17 @@ export function TicketDetailPanel({ ticketId, onBack, onDeleted }: Props) {
 
       <section className={styles.panelCard}>
         <div className={styles.panelHead}>
-          <b>任务线</b>
+          <b>{tr("detail.timeline")}</b>
           <span className={styles.panelSub}>
             Trigger → Ticket → Assign → Report → Attention
           </span>
         </div>
         {timeline.isLoading ? (
-          <p className={styles.muted}>载入时间线…</p>
+          <p className={styles.muted}>{tr("detail.timelineLoading")}</p>
         ) : timeline.isError ? (
-          <p className={styles.error}>时间线加载失败</p>
+          <p className={styles.error}>{tr("detail.timelineError")}</p>
         ) : (timeline.data?.items.length ?? 0) === 0 ? (
-          <p className={styles.muted}>还没有时间线记录。</p>
+          <p className={styles.muted}>{tr("detail.timelineEmpty")}</p>
         ) : (
           <ul className={styles.timeline}>
             {(timeline.data?.items ?? []).slice(-30).map((item) => (
@@ -497,9 +544,10 @@ export function TicketDetailPanel({ ticketId, onBack, onDeleted }: Props) {
                 </span>
                 <span
                   className={styles.tlText}
-                  title={[item.title, item.description].filter(Boolean).join(" · ")}
+                  title={[timelineTitle(item.title), item.description]
+                    .filter(Boolean).join(" · ")}
                 >
-                  {item.title}
+                  {timelineTitle(item.title)}
                   {item.description ? (
                     <span className={styles.tlDesc}> · {item.description}</span>
                   ) : null}
@@ -513,7 +561,7 @@ export function TicketDetailPanel({ ticketId, onBack, onDeleted }: Props) {
       {data.report ? (
         <section className={styles.panelCard} data-testid="ticket-report">
           <div className={styles.panelHead}>
-            <b>报告</b>
+            <b>{tr("detail.report")}</b>
             <span className={`${styles.tag} ${reportTone}`}>{reportLabel}</span>
           </div>
           <p className={styles.report}>
@@ -537,11 +585,11 @@ export function TicketDetailPanel({ ticketId, onBack, onDeleted }: Props) {
 
       <section className={styles.panelCard}>
         <div className={styles.panelHead}>
-          <b>产物</b>
+          <b>{tr("detail.artifacts")}</b>
           <span className={styles.panelSub}>Artifacts</span>
           <span className={styles.spacer} />
           <Button size="sm" variant="ghost" onClick={exportReport}>
-            导出
+            {tr("detail.export")}
           </Button>
         </div>
         {data.artifacts?.length ? (
@@ -562,7 +610,7 @@ export function TicketDetailPanel({ ticketId, onBack, onDeleted }: Props) {
                     data-testid="artifact-preview"
                     onClick={() => setPreviewArtifact(item)}
                   >
-                    预览
+                    {tr("detail.preview")}
                   </button>
                 ) : null}
               </li>
@@ -570,10 +618,8 @@ export function TicketDetailPanel({ ticketId, onBack, onDeleted }: Props) {
           </ul>
         ) : (
           <div className={styles.artifactsEmpty}>
-            <p>还没有产物</p>
-            <span>
-              只返回文本的任务不产生文件；需要文件时，在任务说明里写明要写入的文件名。
-            </span>
+            <p>{tr("detail.noArtifacts")}</p>
+            <span>{tr("detail.noArtifactsHint")}</span>
           </div>
         )}
       </section>
@@ -581,11 +627,13 @@ export function TicketDetailPanel({ ticketId, onBack, onDeleted }: Props) {
       <Dialog
         open={editOpen}
         onOpenChange={setEditOpen}
-        title="编辑任务"
-        description="仅已结束/失败的任务可编辑；保存后再次运行会使用新说明。"
+        title={tr("detail.editDialogTitle")}
+        description={tr("detail.editDialogDesc")}
         footer={
           <>
-            <Button variant="secondary" onClick={() => setEditOpen(false)}>取消</Button>
+            <Button variant="secondary" onClick={() => setEditOpen(false)}>
+              {tr("detail.cancel")}
+            </Button>
             <Button
               data-testid="ticket-edit-save"
               loading={editTicket.isPending}
@@ -597,18 +645,20 @@ export function TicketDetailPanel({ ticketId, onBack, onDeleted }: Props) {
               }, {
                 onSuccess: () => {
                   setEditOpen(false);
-                  toast.success("任务已更新；再次运行会使用新说明。");
+                  toast.success(tr("detail.updated"));
                 },
-                onError: (error) => toast.error(`保存失败：${errorText(error)}`),
+                onError: (error) => toast.error(
+                  tr("detail.saveFailed", { error: errorText(error) }),
+                ),
               })}
             >
-              保存
+              {tr("detail.save")}
             </Button>
           </>
         }
       >
         <label className={styles.budgetLabel}>
-          标题
+          {tr("detail.title")}
           <input
             data-testid="ticket-edit-title"
             value={editTitle}
@@ -617,7 +667,7 @@ export function TicketDetailPanel({ ticketId, onBack, onDeleted }: Props) {
           />
         </label>
         <label className={styles.budgetLabel}>
-          任务说明
+          {tr("detail.taskBrief")}
           <textarea
             data-testid="ticket-edit-instruction"
             rows={7}
@@ -631,11 +681,13 @@ export function TicketDetailPanel({ ticketId, onBack, onDeleted }: Props) {
       <Dialog
         open={confirmDelete}
         onOpenChange={setConfirmDelete}
-        title="删除任务"
-        description="删除任务记录、报告与时间线；审计、用量与执行事件保留。"
+        title={tr("detail.deleteDialogTitle")}
+        description={tr("detail.deleteDialogDesc")}
         footer={
           <>
-            <Button variant="secondary" onClick={() => setConfirmDelete(false)}>取消</Button>
+            <Button variant="secondary" onClick={() => setConfirmDelete(false)}>
+              {tr("detail.cancel")}
+            </Button>
             <Button
               variant="danger"
               data-testid="confirm-delete"
@@ -643,29 +695,36 @@ export function TicketDetailPanel({ ticketId, onBack, onDeleted }: Props) {
               onClick={() => remove.mutate(data.ticketId, {
                 onSuccess: () => {
                   setConfirmDelete(false);
-                  toast.success("任务已删除");
+                  toast.success(tr("detail.deleted"));
                   onDeleted?.();
                 },
-                onError: (error) => toast.error(`删除失败：${errorText(error)}`),
+                onError: (error) => toast.error(
+                  tr("detail.deleteFailed", { error: errorText(error) }),
+                ),
               })}
             >
-              确认删除
+              {tr("detail.confirmDelete")}
             </Button>
           </>
         }
       >
-        <p>确定删除「{data.title}」？此操作不可撤销。</p>
+        <p>{tr("detail.confirmDeleteText", { title: data.title })}</p>
       </Dialog>
 
       <Dialog
         open={previewArtifact !== null}
         onOpenChange={(open) => { if (!open) setPreviewArtifact(null); }}
-        title={previewArtifact ? `产物 · ${previewArtifact.ref}` : "产物预览"}
-        description="只读预览工作区文件；大小与 sha256 已登记。"
+        title={previewArtifact
+          ? tr("detail.artifactPreviewTitle", { ref: previewArtifact.ref })
+          : tr("detail.artifactPreviewFallback")}
+        description={tr("detail.artifactPreviewDesc")}
         width={760}
       >
-        {previewQuery.isLoading ? <Loading label="读取文件…" /> : previewQuery.isError ? (
-          <ErrorState message="文件读取失败" onRetry={() => void previewQuery.refetch()} />
+        {previewQuery.isLoading ? <Loading label={tr("detail.readingFile")} /> : previewQuery.isError ? (
+          <ErrorState
+            message={tr("detail.readFileFailed")}
+            onRetry={() => void previewQuery.refetch()}
+          />
         ) : previewQuery.data ? (
           <div className={styles.artifactPreview}>
             <MarkdownView content={previewQuery.data.content} />
@@ -676,11 +735,13 @@ export function TicketDetailPanel({ ticketId, onBack, onDeleted }: Props) {
       <Dialog
         open={confirmStop}
         onOpenChange={setConfirmStop}
-        title="取消任务"
-        description="取消会结束当前执行并收尾工单；已产生的消耗与产物保留。"
+        title={tr("detail.stopDialogTitle")}
+        description={tr("detail.stopDialogDesc")}
         footer={
           <>
-            <Button variant="ghost" onClick={() => setConfirmStop(false)}>取消</Button>
+            <Button variant="ghost" onClick={() => setConfirmStop(false)}>
+              {tr("detail.cancel")}
+            </Button>
             <Button
               variant="danger"
               data-testid="confirm-stop"
@@ -689,40 +750,44 @@ export function TicketDetailPanel({ ticketId, onBack, onDeleted }: Props) {
                 stop.mutate(data.ticketId, {
                   onSuccess: () => {
                     setConfirmStop(false);
-                    toast.success("任务已取消并进入已完成。");
+                    toast.success(tr("detail.stopSuccess"));
                   },
-                  onError: (error) => toast.error(`取消失败：${errorText(error)}`),
+                  onError: (error) => toast.error(
+                    tr("detail.stopFailed", { error: errorText(error) }),
+                  ),
                 })
               }
             >
-              确认取消
+              {tr("detail.confirmStop")}
             </Button>
           </>
         }
       >
-        <p>已生成的内容会保留，任务进入「已完成」。</p>
+        <p>{tr("detail.stopNote")}</p>
       </Dialog>
 
       <Dialog
         open={budgetOpen}
         onOpenChange={setBudgetOpen}
-        title="追加预算"
-        description="预算上限只增不减；mandate 保持不变。"
+        title={tr("detail.addBudgetDialogTitle")}
+        description={tr("detail.addBudgetDialogDesc")}
         footer={
           <>
-            <Button variant="ghost" onClick={() => setBudgetOpen(false)}>取消</Button>
+            <Button variant="ghost" onClick={() => setBudgetOpen(false)}>
+              {tr("detail.cancel")}
+            </Button>
             <Button
               data-testid="budget-submit"
               loading={addBudget.isPending}
               onClick={submitBudget}
             >
-              追加
+              {tr("detail.add")}
             </Button>
           </>
         }
       >
         <label className={styles.budgetLabel}>
-          追加金额（元）
+          {tr("detail.addAmount")}
           <input
             data-testid="budget-amount"
             type="number"
@@ -733,7 +798,10 @@ export function TicketDetailPanel({ ticketId, onBack, onDeleted }: Props) {
           />
         </label>
         <p className={styles.muted}>
-          当前上限 {budgetCap ? fmtCost(budgetCap) : "未设置"}，已用 {fmtCost(data.costMicros)}。
+          {tr("detail.budgetCurrent", {
+            cap: budgetCap ? fmtCost(budgetCap) : tr("detail.noLimit"),
+            used: fmtCost(data.costMicros),
+          })}
         </p>
       </Dialog>
     </div>

@@ -1,20 +1,22 @@
 /** Human-readable task text. Reports reach the UI as engine strings such as
- * `执行 completed（1047 tokens / 5457 micros）`; show the state in Chinese
- * and money as money instead of leaking "micros" into cards. */
+ * `执行 completed（1047 tokens / 5457 micros）`; show the state in the active
+ * locale and money as money instead of leaking "micros" into cards. */
 
-const STATE_LABEL: Record<string, string> = {
-  completed: "执行完成",
-  failed: "执行失败",
-  blocked: "执行受阻",
-  waiting: "等待处理",
-  waiting_approval: "等待审批",
+import { getLocale, t, type MessageKey } from "@/lib/i18n";
+
+const STATE_LABEL: Record<string, MessageKey> = {
+  completed: "format.state.completed",
+  failed: "format.state.failed",
+  blocked: "format.state.blocked",
+  waiting: "format.state.waiting",
+  waiting_approval: "format.state.waiting_approval",
 };
 
 const REPORT = /^执行 (\w+)（(\d+) tokens \/ (\d+) micros）$/;
 
-const FACT_LABEL: Record<string, string> = {
-  total_tokens: "Tokens",
-  cost_micros: "成本",
+const FACT_LABEL: Record<string, MessageKey> = {
+  total_tokens: "format.fact.totalTokens",
+  cost_micros: "format.fact.cost",
 };
 
 export function fmtCost(micros?: number | null): string {
@@ -22,7 +24,7 @@ export function fmtCost(micros?: number | null): string {
 }
 
 export function fmtTokens(tokens: number): string {
-  return `${tokens.toLocaleString("zh-CN")} tokens`;
+  return `${tokens.toLocaleString(getLocale())} tokens`;
 }
 
 /** "执行 completed（1047 tokens / 5457 micros）" -> "执行完成 · 1,047 tokens · ¥0.01".
@@ -34,15 +36,21 @@ export function formatSummary(
   summary: string | null | undefined,
   ended = false,
 ): string {
+  const locale = getLocale();
   const text = (summary ?? "").trim();
   const match = REPORT.exec(text);
   if (!match) return text;
   if (ended && match[1] === "waiting_approval") {
-    return "审批超时未处理，任务已结束";
+    return t("format.reportFinished", locale);
   }
   const tokens = Number(match[2]);
   const micros = Number(match[3]);
-  const parts = [STATE_LABEL[match[1]] ?? `执行 ${match[1]}`];
+  const stateKey = STATE_LABEL[match[1]];
+  const parts = [
+    stateKey
+      ? t(stateKey, locale)
+      : t("format.stateUnknown", locale, { state: match[1] }),
+  ];
   if (tokens > 0) parts.push(fmtTokens(tokens));
   if (micros > 0) parts.push(fmtCost(micros));
   return parts.join(" · ");
@@ -53,14 +61,16 @@ export function formatFact(
   key: string,
   value: unknown,
 ): { label: string; value: string } {
+  const locale = getLocale();
   if (key === "total_tokens" && typeof value === "number") {
-    return { label: FACT_LABEL.total_tokens, value: fmtTokens(value) };
+    return { label: t(FACT_LABEL.total_tokens, locale), value: fmtTokens(value) };
   }
   if (key === "cost_micros" && typeof value === "number") {
-    return { label: FACT_LABEL.cost_micros, value: fmtCost(value) };
+    return { label: t(FACT_LABEL.cost_micros, locale), value: fmtCost(value) };
   }
+  const known = FACT_LABEL[key];
   return {
-    label: FACT_LABEL[key] ?? key,
+    label: known ? t(known, locale) : key,
     value: typeof value === "object" ? JSON.stringify(value) : String(value),
   };
 }
@@ -89,13 +99,19 @@ export function approvalQuestion(attention: {
     } catch {
       /* truncated preview: fall back to the tool label */
     }
-    const label = action.tool_label || action.tool || "该工具";
+    const locale = getLocale();
+    const label = action.tool_label || action.tool || t("format.approvalTool", locale);
     const path = typeof args.path === "string" ? args.path : "";
-    if (label === "fs.write" && path) return `是否允许写入 ${path}？`;
-    if (label === "fs.read" && path) return `是否允许读取 ${path}？`;
-    return `是否允许执行 ${label}？`;
+    if (label === "fs.write" && path) {
+      return t("format.approvalWrite", locale, { path });
+    }
+    if (label === "fs.read" && path) {
+      return t("format.approvalRead", locale, { path });
+    }
+    return t("format.approvalExec", locale, { label });
   }
-  return payload.question ?? payload.summary ?? "需要你的决定";
+  return payload.question ?? payload.summary
+    ?? t("format.approvalDecision", getLocale());
 }
 
 /** Task writes belong to creator/assignee; unowned system tasks to admins. */

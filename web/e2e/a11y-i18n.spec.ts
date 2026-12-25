@@ -94,6 +94,22 @@ for (const item of PAGE_CASES) {
   });
 }
 
+test("tasks and inbox page bodies render English copy", async ({ page }) => {
+  await login(page);
+  await page.goto("/tasks");
+  await switchToEnglish(page);
+  await expect(page.getByRole("heading", { name: "Tasks", level: 1 })).toBeVisible();
+  await expect(page.getByTestId("new-ticket")).toHaveText("＋ New task");
+  await expect(page.getByTestId("bucket-done")).toContainText("Done");
+
+  await page.goto("/inbox");
+  await expect(page.getByRole("heading", { name: "Inbox", level: 1 })).toBeVisible();
+  await expect(page.getByTestId("inbox-read-all")).toHaveText("Mark all read");
+  await expect(page.getByTestId("inbox-search")).toHaveAttribute(
+    "placeholder", "Search title, content, requester or source",
+  );
+});
+
 test("account menu language toggle switches locale without reload", async ({ page }) => {
   await login(page);
   await expect(page.locator("html")).toHaveAttribute("lang", "zh-CN");

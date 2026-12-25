@@ -29,8 +29,9 @@ import {
 import styles from "./InboxPage.module.css";
 
 import {
-  InboxCard, InboxItemDetail, KINDS, KIND_LABEL, NOTIFICATION_KIND_LABEL,
+  InboxCard, InboxItemDetail, KINDS,
   SearchIcon, attentionSummary, attentionTitle, isAttentionMirror,
+  kindLabel, notificationKindLabel,
   type InboxItem, type ItemKind, type Kind,
 } from "./InboxParts";
 
@@ -177,8 +178,8 @@ export function InboxPage() {
         item.ticket?.sourceName ?? "",
         item.ticket?.actor?.name ?? "",
         item.kind === "message" && item.notification
-          ? NOTIFICATION_KIND_LABEL[item.notification.kind] ?? ""
-          : KIND_LABEL[item.kind] ?? "",
+          ? notificationKindLabel(item.notification.kind)
+          : kindLabel(item.kind),
       ].join(" ").toLowerCase().includes(needle);
     });
     return [...matches].sort((left, right) => {
@@ -261,12 +262,14 @@ export function InboxPage() {
         onSuccess: () => {
           toast.success(
             decision === "approve"
-              ? "已批准，记录已保留在「已处理」"
-              : "已拒绝，记录已保留在「已处理」",
+              ? tr("inbox.toastApproved")
+              : tr("inbox.toastDenied"),
           );
           setSelectedKey(itemKey);
         },
-        onError: (err) => toast.error(err instanceof Error ? err.message : "操作失败"),
+        onError: (err) => toast.error(
+          err instanceof Error ? err.message : tr("inbox.toastOperationFailed"),
+        ),
       },
     );
   }
@@ -275,15 +278,19 @@ export function InboxPage() {
     answer.mutate(
       { attentionId, decision: "answer", answer: text },
       {
-        onSuccess: () => toast.success("已回答，记录已保留在「已处理」"),
-        onError: (err) => toast.error(err instanceof Error ? err.message : "回答失败"),
+        onSuccess: () => toast.success(tr("inbox.toastAnswered")),
+        onError: (err) => toast.error(
+          err instanceof Error ? err.message : tr("inbox.toastAnswerFailed"),
+        ),
       },
     );
   }
 
   function onMarkNotificationRead(row: NotificationRow) {
     markNotificationRead.mutate(row.notificationId, {
-      onError: (err) => toast.error(err instanceof Error ? err.message : "操作失败"),
+      onError: (err) => toast.error(
+        err instanceof Error ? err.message : tr("inbox.toastOperationFailed"),
+      ),
     });
   }
 
@@ -298,9 +305,9 @@ export function InboxPage() {
         const result = await markAllNotificationsRead.mutateAsync();
         count += result.updated;
       }
-      toast.success(`已标记 ${count} 条为已读`);
+      toast.success(tr("inbox.toastMarkedRead", { n: count }));
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "操作失败");
+      toast.error(err instanceof Error ? err.message : tr("inbox.toastOperationFailed"));
     }
   }
 
@@ -326,7 +333,7 @@ export function InboxPage() {
               loading={markingAll}
               onClick={() => void markEverythingRead()}
             >
-              全部已读
+              {tr("inbox.readAll")}
             </Button>
             <label className={styles.searchBox}>
               <SearchIcon />
@@ -334,9 +341,9 @@ export function InboxPage() {
                 className={styles.search}
                 type="text"
                 inputMode="search"
-                aria-label="搜索收件箱"
+                aria-label={tr("inbox.searchAria")}
                 data-testid="inbox-search"
-                placeholder="搜索标题、内容、发起人或来源"
+                placeholder={tr("inbox.searchPlaceholder")}
                 value={searchValue}
                 onChange={(event) => {
                   const value = event.target.value;
@@ -357,7 +364,7 @@ export function InboxPage() {
                 <button
                   type="button"
                   className={styles.clearSearch}
-                  aria-label="清除搜索"
+                  aria-label={tr("tasks.clearSearchAria")}
                   onClick={() => {
                     setSearchValue("");
                     setParam("q", null);
@@ -369,14 +376,14 @@ export function InboxPage() {
             </label>
             <select
               className={styles.sort}
-              aria-label="排序"
+              aria-label={tr("tasks.sortAria")}
               data-testid="inbox-sort"
               value={sort}
               onChange={(event) =>
                 setParam("sort", event.target.value === "newest" ? null : event.target.value)}
             >
-              <option value="newest">最新优先</option>
-              <option value="oldest">最早优先</option>
+              <option value="newest">{tr("inbox.sortNewest")}</option>
+              <option value="oldest">{tr("inbox.sortOldest")}</option>
             </select>
             {canSnooze ? (
               <Button
@@ -385,22 +392,24 @@ export function InboxPage() {
                 data-testid="inbox-snooze"
                 onClick={() => setSnoozeOpen(true)}
               >
-                稍后提醒
+                {tr("inbox.snooze")}
               </Button>
             ) : null}
           </div>
           <div className={styles.kindRow}>
-            {KINDS.map(([key, label]) => (
+            {KINDS.map(([key, labelKey]) => (
               <Chip
                 key={key}
                 active={kind === key}
                 count={unreadCounts[key] > 0 ? unreadCounts[key] : undefined}
                 countTone="alert"
                 testId={`inbox-kind-${key}`}
-                title={unreadCounts[key] > 0 ? `${unreadCounts[key]} 条未读` : undefined}
+                title={unreadCounts[key] > 0
+                  ? tr("inbox.unreadCount", { n: unreadCounts[key] })
+                  : undefined}
                 onClick={() => setParam("kind", key === "all" ? null : key)}
               >
-                {label}
+                {tr(labelKey)}
               </Chip>
             ))}
           </div>
@@ -408,7 +417,7 @@ export function InboxPage() {
 
         {selectedIds.size > 0 ? (
           <div className={styles.batchBar}>
-            <span>已选 {selectedIds.size} 项审批</span>
+            <span>{tr("inbox.selectedCount", { n: selectedIds.size })}</span>
             <Button
               size="sm"
               variant="secondary"
@@ -416,7 +425,7 @@ export function InboxPage() {
               disabled={batchAnswer.isPending}
               onClick={() => setPendingDecision("approve")}
             >
-              批量批准
+              {tr("inbox.batchApprove")}
             </Button>
             <Button
               size="sm"
@@ -425,10 +434,10 @@ export function InboxPage() {
               disabled={batchAnswer.isPending}
               onClick={() => setPendingDecision("deny")}
             >
-              批量拒绝
+              {tr("inbox.batchDeny")}
             </Button>
             <Button size="sm" variant="ghost" onClick={() => setSelectedIds(new Set())}>
-              取消选择
+              {tr("inbox.clearSelection")}
             </Button>
           </div>
         ) : null}
@@ -445,8 +454,13 @@ export function InboxPage() {
         ) : filtered.length === 0 ? (
           <Empty
             title={tr("page.inbox.noMatchTitle")}
-            hint={kind === "all" ? "换个关键词试试。" : `当前分类「${KINDS.find(([k]) => k === kind)?.[1] ?? ""}」下暂无记录。`}
-            action={{ label: "查看全部", onClick: () => setParam("kind", null) }}
+            hint={kind === "all"
+              ? tr("inbox.noMatchHintAll")
+              : tr("inbox.noMatchHintKind", { kind: kindLabel(kind) })}
+            action={{
+              label: tr("inbox.viewAll"),
+              onClick: () => setParam("kind", null),
+            }}
           />
         ) : (
           <div className={`${styles.split} ${ticketParam || selectedKey ? styles.mobileDetail : ""}`}>
@@ -534,13 +548,20 @@ export function InboxPage() {
       <Dialog
         open={pendingDecision !== null}
         onOpenChange={(open) => { if (!open) setPendingDecision(null); }}
-        title={pendingDecision === "deny" ? "批量拒绝审批" : "批量批准审批"}
-        description={`将对已选的 ${selectedIds.size} 项审批执行${
-          pendingDecision === "deny" ? "拒绝" : "批准"
-        }；处理后的记录会保留在收件箱历史中。`}
+        title={pendingDecision === "deny"
+          ? tr("inbox.batchTitleDeny")
+          : tr("inbox.batchTitleApprove")}
+        description={tr("inbox.batchDesc", {
+          n: selectedIds.size,
+          action: pendingDecision === "deny"
+            ? tr("inbox.batchActionDeny")
+            : tr("inbox.batchActionApprove"),
+        })}
         footer={
           <>
-            <Button variant="ghost" onClick={() => setPendingDecision(null)}>取消</Button>
+            <Button variant="ghost" onClick={() => setPendingDecision(null)}>
+              {tr("common.cancel")}
+            </Button>
             <Button
               variant={pendingDecision === "deny" ? "danger" : "primary"}
               data-testid="inbox-batch-confirm"
@@ -548,73 +569,96 @@ export function InboxPage() {
               disabled={selectedIds.size === 0}
               onClick={() => {
                 if (!pendingDecision) return;
+                const decision = pendingDecision;
                 const ids = [...selectedIds];
                 batchAnswer.mutate(
-                  { attentionIds: ids, decision: pendingDecision },
+                  { attentionIds: ids, decision },
                   {
                     onSuccess: (result) => {
-                      toast.success(`已${pendingDecision === "deny" ? "拒绝" : "批准"} ${result.count} 项审批`);
+                      toast.success(tr("inbox.toastBatchDone", {
+                        action: decision === "deny"
+                          ? tr("inbox.batchActionDeny")
+                          : tr("inbox.batchActionApprove"),
+                        n: result.count,
+                      }));
                       setSelectedIds(new Set());
                     },
                     onError: (err) => {
-                      toast.error(err instanceof Error ? err.message : "批量处理失败");
+                      toast.error(
+                        err instanceof Error
+                          ? err.message
+                          : tr("inbox.toastBatchFailed"),
+                      );
                     },
                     onSettled: () => setPendingDecision(null),
                   },
                 );
               }}
             >
-              确认{pendingDecision === "deny" ? "拒绝" : "批准"}
+              {pendingDecision === "deny"
+                ? tr("inbox.confirmDeny")
+                : tr("inbox.confirmApprove")}
             </Button>
           </>
         }
       >
         <p className={styles.formError}>
-          未选中的审批不会被处理；已过期的审批会按拒绝处理。后端要求所选审批属于同一工具与风险等级。
+          {tr("inbox.batchNote")}
         </p>
       </Dialog>
 
       <Dialog
         open={snoozeOpen}
         onOpenChange={setSnoozeOpen}
-        title="稍后提醒"
+        title={tr("inbox.snooze")}
         description={selectedAttention?.payload?.summary
           ? String(selectedAttention.payload.summary)
-          : "把这条待办暂时移出收件箱，到期后会重新出现。"}
-        footer={<Button variant="ghost" onClick={() => setSnoozeOpen(false)}>取消</Button>}
+          : tr("inbox.snoozeDesc")}
+        footer={
+          <Button variant="ghost" onClick={() => setSnoozeOpen(false)}>
+            {tr("common.cancel")}
+          </Button>
+        }
       >
         <div className={styles.snoozeOptions}>
           {([
-            ["1 小时后", 3600],
-            ["明天", 86400],
-            ["一周后", 7 * 86400],
-          ] as const).map(([label, seconds]) => (
-            <Button
-              key={label}
-              size="sm"
-              variant="outline"
-              data-testid={`inbox-snooze-${seconds}`}
-              loading={snooze.isPending}
-              onClick={() => {
-                if (!selectedAttention) return;
-                snooze.mutate(
-                  {
-                    attentionId: selectedAttention.attentionId,
-                    until: Math.floor(Date.now() / 1000) + seconds,
-                  },
-                  {
-                    onSuccess: () => {
-                      setSnoozeOpen(false);
-                      toast.success(`已稍后提醒（${label}）`);
+            ["inbox.snooze1h", 3600],
+            ["inbox.snoozeTomorrow", 86400],
+            ["inbox.snoozeWeek", 7 * 86400],
+          ] as const).map(([labelKey, seconds]) => {
+            const label = tr(labelKey);
+            return (
+              <Button
+                key={labelKey}
+                size="sm"
+                variant="outline"
+                data-testid={`inbox-snooze-${seconds}`}
+                loading={snooze.isPending}
+                onClick={() => {
+                  if (!selectedAttention) return;
+                  snooze.mutate(
+                    {
+                      attentionId: selectedAttention.attentionId,
+                      until: Math.floor(Date.now() / 1000) + seconds,
                     },
-                    onError: (err) => toast.error(err instanceof Error ? err.message : "操作失败"),
-                  },
-                );
-              }}
-            >
-              {label}
-            </Button>
-          ))}
+                    {
+                      onSuccess: () => {
+                        setSnoozeOpen(false);
+                        toast.success(tr("inbox.toastSnoozed", { label }));
+                      },
+                      onError: (err) => toast.error(
+                        err instanceof Error
+                          ? err.message
+                          : tr("inbox.toastOperationFailed"),
+                      ),
+                    },
+                  );
+                }}
+              >
+                {label}
+              </Button>
+            );
+          })}
         </div>
       </Dialog>
     </PageShell>

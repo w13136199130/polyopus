@@ -7,6 +7,8 @@
  */
 import { useCallback, useSyncExternalStore } from "react";
 import { PAGE_EN, PAGE_ZH } from "./pageI18n";
+import { TASK_EN, TASK_ZH } from "./taskI18n";
+import { SHARED_EN, SHARED_ZH } from "./sharedI18n";
 
 export type Locale = "zh-CN" | "en-US";
 export type ShortLocale = "zh" | "en";
@@ -17,6 +19,8 @@ export const DEFAULT_LOCALE: Locale = "zh-CN";
 
 const ZH = {
   ...PAGE_ZH,
+  ...TASK_ZH,
+  ...SHARED_ZH,
   "nav.group.setup": "设置",
   "nav.group.control": "控制",
   "nav.group.admin": "管理",
@@ -102,6 +106,8 @@ export type MessageKey = keyof typeof ZH;
 
 const EN: Record<MessageKey, string> = {
   ...PAGE_EN,
+  ...TASK_EN,
+  ...SHARED_EN,
   "nav.group.setup": "Setup",
   "nav.group.control": "Control",
   "nav.group.admin": "Admin",

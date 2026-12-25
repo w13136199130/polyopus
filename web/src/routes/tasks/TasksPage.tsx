@@ -179,7 +179,7 @@ export function TasksPage() {
       }
       tabs={
         <Tabs
-          ariaLabel="任务桶"
+          ariaLabel={tr("tasks.bucketAria")}
           value={filter}
           onChange={(next) => setParam("bucket", next === "all" ? null : next)}
           items={BUCKET_KEYS.map(([key, label]) => ({
@@ -254,25 +254,25 @@ export function TasksPage() {
             <div role="alert" className={styles.formError}>{createError}</div>
           ) : null}
           <label className={styles.field}>
-            标题
+            {tr("tasks.create.title")}
             <input
               data-testid="new-ticket-title"
               required
               maxLength={200}
               value={title}
               onChange={(event) => setTitle(event.target.value)}
-              placeholder="例如：整理本周工作日志"
+              placeholder={tr("tasks.create.titlePlaceholder")}
             />
           </label>
           <label className={styles.field}>
-            任务说明（可选，作为首条人工消息）
+            {tr("tasks.create.brief")}
             <textarea
               data-testid="new-ticket-brief"
               maxLength={4000}
               rows={4}
               value={brief}
               onChange={(event) => setBrief(event.target.value)}
-              placeholder="要做什么、产出是什么、有什么约束"
+              placeholder={tr("tasks.create.briefPlaceholder")}
             />
           </label>
           <label className={styles.field}>

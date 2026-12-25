@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { Button, Loading } from "@/components/ui";
+import { getLocale, t, useT, type MessageKey } from "@/lib/i18n";
 import {
   useGrantAccessDiagnostics,
   usePrincipals,
@@ -39,25 +40,33 @@ function fromLocalInput(value: string): number | null {
 }
 
 function accessLabel(level: string): string {
-  return level === "owner" ? "所有者" : level === "write" ? "可写" : "只读";
+  const locale = getLocale();
+  return level === "owner"
+    ? t("grant.access.owner", locale)
+    : level === "write"
+      ? t("grant.access.write", locale)
+      : t("grant.access.read", locale);
 }
 
 function reasonLabel(reason: {
   kind: string;
   groupName?: string;
 }): string {
-  if (reason.kind === "owner") return "资源所有者";
-  if (reason.kind === "all") return "共享给所有人";
-  if (reason.kind === "user_grant") return "直接授权";
-  if (reason.kind === "group_grant") return `分组「${reason.groupName ?? ""}」`;
-  if (reason.kind === "assignee") return "被指派者";
+  const locale = getLocale();
+  if (reason.kind === "owner") return t("grant.reason.owner", locale);
+  if (reason.kind === "all") return t("grant.reason.all", locale);
+  if (reason.kind === "user_grant") return t("grant.reason.user", locale);
+  if (reason.kind === "group_grant") {
+    return t("grant.reason.group", locale, { name: reason.groupName ?? "" });
+  }
+  if (reason.kind === "assignee") return t("grant.reason.assignee", locale);
   return reason.kind;
 }
 
-const MODES: Array<[Visibility, string]> = [
-  ["owner", "仅自己"],
-  ["groups", "指定用户 / 分组"],
-  ["all", "所有人"],
+const MODES: Array<[Visibility, MessageKey]> = [
+  ["owner", "grant.mode.owner"],
+  ["groups", "grant.mode.groups"],
+  ["all", "grant.mode.all"],
 ];
 
 export function GroupGrantPicker({
@@ -73,6 +82,7 @@ export function GroupGrantPicker({
   onNotice?: (message: string) => void;
   onError?: (message: string) => void;
 }) {
+  const tr = useT();
   const principalsQuery = usePrincipals(Boolean(resourceKey));
   const grantsQuery = useResourceGrants(resourceType, resourceKey);
   const save = useSetResourceGrants();
@@ -145,7 +155,7 @@ export function GroupGrantPicker({
   function submit() {
     if (!resourceKey || !canEdit) return;
     if (visibility === "groups" && userIds.length === 0 && groupIds.length === 0) {
-      const message = "选择至少一个用户或分组";
+      const message = tr("grant.selectRequired");
       setError(message);
       onError?.(message);
       return;
@@ -162,12 +172,14 @@ export function GroupGrantPicker({
       },
       {
         onSuccess: () => {
-          if (visibility === "owner") onNotice?.("已设为仅自己可见");
-          else if (visibility === "all") onNotice?.("已共享给所有人（只读）");
-          else onNotice?.("已保存分组共享（只读）");
+          if (visibility === "owner") onNotice?.(tr("grant.savedOwner"));
+          else if (visibility === "all") onNotice?.(tr("grant.savedAll"));
+          else onNotice?.(tr("grant.savedGroups"));
         },
         onError: (cause) => {
-          const message = cause instanceof Error ? cause.message : "共享设置失败";
+          const message = cause instanceof Error
+            ? cause.message
+            : tr("grant.saveFailed");
           setError(message);
           onError?.(message);
         },
@@ -183,20 +195,23 @@ export function GroupGrantPicker({
   return (
     <section className={styles.panel} data-testid="group-grant-picker">
       <div className={styles.head}>
-        <b>访问范围</b>
+        <b>{tr("grant.accessScope")}</b>
         <span>
           {!resourceKey
-            ? "保存后可设置"
+            ? tr("grant.afterSave")
             : visibility === "owner"
-              ? "仅自己"
+              ? tr("grant.mode.owner")
               : visibility === "all"
-                ? "所有人只读"
-                : `已选 ${userIds.length} 个用户 · ${groupIds.length} 个分组`}
+                ? tr("grant.access.read")
+                : tr("grant.selected", {
+                  users: userIds.length,
+                  groups: groupIds.length,
+                })}
         </span>
       </div>
 
-      <div className={styles.modes} role="group" aria-label="访问范围">
-        {MODES.map(([mode, label]) => (
+      <div className={styles.modes} role="group" aria-label={tr("grant.accessScope")}>
+        {MODES.map(([mode, labelKey]) => (
           <button
             key={mode}
             type="button"
@@ -213,31 +228,27 @@ export function GroupGrantPicker({
               }
             }}
           >
-            {label}
+            {tr(labelKey)}
           </button>
         ))}
       </div>
 
       {!resourceKey ? (
-        <p className={styles.empty}>先保存资源，再设置访问范围。</p>
+        <p className={styles.empty}>{tr("grant.saveFirst")}</p>
       ) : loading ? (
-        <Loading label="载入共享对象…" />
+        <Loading label={tr("grant.loading")} />
       ) : principalsQuery.isError || grantsQuery.isError ? (
-        <p className={styles.error}>共享信息加载失败。</p>
+        <p className={styles.error}>{tr("grant.loadError")}</p>
       ) : visibility === "owner" ? (
-        <p className={styles.hint}>仅创建者可查看和使用；别人无法通过列表或直链访问。</p>
+        <p className={styles.hint}>{tr("grant.ownerHint")}</p>
       ) : visibility === "all" ? (
-        <p className={styles.hint}>
-          所有已启用用户可只读使用该资源；编辑、删除、再共享仍仅创建者。
-        </p>
+        <p className={styles.hint}>{tr("grant.allHint")}</p>
       ) : (
         <>
-          <p className={styles.hint}>
-            只有勾选的用户和分组可以只读使用；未勾选的人即使在同一分组也看不到。
-          </p>
+          <p className={styles.hint}>{tr("grant.groupsHint")}</p>
           <div className={styles.expiryRow}>
             <label htmlFor={`expires-${resourceType}-${resourceKey}`}>
-              共享到期时间（可选）
+              {tr("grant.expiry")}
               <input
                 id={`expires-${resourceType}-${resourceKey}`}
                 type="datetime-local"
@@ -254,22 +265,22 @@ export function GroupGrantPicker({
                 disabled={!canEdit || save.isPending}
                 onClick={() => setExpiresInput("")}
               >
-                清除
+                {tr("grant.clear")}
               </button>
             ) : null}
           </div>
-          <p className={styles.hint}>留空表示永不过期；到期后授权自动失效，可重新设置延期。</p>
+          <p className={styles.hint}>{tr("grant.expiryHint")}</p>
           {expiredCount > 0 ? (
             <p className={styles.warn} data-testid="group-grant-expired-note">
-              有 {expiredCount} 条授权已过期，不再生效。
+              {tr("grant.expiredNote", { n: expiredCount })}
             </p>
           ) : null}
           {(users.length > 0 || groups.length > 0) ? (
             <input
               className={styles.search}
               type="search"
-              placeholder="搜索用户或分组"
-              aria-label="搜索共享对象"
+              placeholder={tr("grant.searchPlaceholder")}
+              aria-label={tr("grant.searchAria")}
               data-testid="group-grant-search"
               value={search}
               onChange={(event) => setSearch(event.target.value)}
@@ -277,7 +288,7 @@ export function GroupGrantPicker({
           ) : null}
           {visibleUsers.length > 0 ? (
             <div className={styles.section}>
-              <span className={styles.sectionLabel}>用户</span>
+              <span className={styles.sectionLabel}>{tr("grant.users")}</span>
               <div className={styles.options}>
                 {visibleUsers.map((user) => (
                   <label key={user.userId} className={styles.option}>
@@ -297,7 +308,7 @@ export function GroupGrantPicker({
           ) : null}
           {visibleGroups.length > 0 ? (
             <div className={styles.section}>
-              <span className={styles.sectionLabel}>分组</span>
+              <span className={styles.sectionLabel}>{tr("grant.groups")}</span>
               <div className={styles.options}>
                 {visibleGroups.map((group) => (
                   <label key={group.groupId} className={styles.option}>
@@ -316,7 +327,7 @@ export function GroupGrantPicker({
           ) : null}
           {visibleUsers.length === 0 && visibleGroups.length === 0 ? (
             <p className={styles.empty}>
-              {needle ? "没有匹配的用户或分组。" : "还没有可分享的用户或分组。"}
+              {needle ? tr("grant.noMatch") : tr("grant.noOptions")}
             </p>
           ) : null}
         </>
@@ -330,13 +341,15 @@ export function GroupGrantPicker({
             data-testid="group-grant-diagnostics"
             onClick={() => setShowDiagnostics((value) => !value)}
           >
-            {showDiagnostics ? "收起访问诊断" : "查看访问诊断"}
+            {showDiagnostics
+              ? tr("grant.hideDiagnostics")
+              : tr("grant.showDiagnostics")}
           </button>
           {showDiagnostics ? (
             diagnosticsQuery.isLoading ? (
-              <Loading label="分析访问来源…" />
+              <Loading label={tr("grant.diagnosticsLoading")} />
             ) : diagnosticsQuery.isError ? (
-              <p className={styles.error}>访问诊断加载失败。</p>
+              <p className={styles.error}>{tr("grant.diagnosticsError")}</p>
             ) : (
               <ul className={styles.accessList} data-testid="grant-diagnostics-list">
                 {(diagnosticsQuery.data?.users ?? []).map((item) => (
@@ -356,7 +369,7 @@ export function GroupGrantPicker({
                   </li>
                 ))}
                 {(diagnosticsQuery.data?.users ?? []).length === 0 ? (
-                  <li className={styles.empty}>当前没有可访问用户。</li>
+                  <li className={styles.empty}>{tr("grant.noAccessUsers")}</li>
                 ) : null}
               </ul>
             )
@@ -366,7 +379,7 @@ export function GroupGrantPicker({
 
       {resourceKey ? (
         <div className={styles.footer}>
-          <span className={styles.hint}>共享为只读；不能编辑、删除或再共享。</span>
+          <span className={styles.hint}>{tr("grant.readOnlyHint")}</span>
           <Button
             size="sm"
             data-testid="group-grant-save"
@@ -374,7 +387,7 @@ export function GroupGrantPicker({
             disabled={!canEdit || loading}
             onClick={submit}
           >
-            保存共享设置
+            {tr("grant.save")}
           </Button>
         </div>
       ) : null}

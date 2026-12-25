@@ -3,6 +3,7 @@ import { Button, Empty, ErrorState, Loading } from "@/components/ui";
 import { useCan } from "@/lib/auth/permissions";
 import { useSession } from "@/lib/auth/session";
 import { pendingInbox, useAnswerAttention, useAttentions } from "@/lib/api/hooks";
+import { getLocale, t, useT } from "@/lib/i18n";
 import type { AttentionItem, TicketRow } from "@/lib/api/wire";
 import {
   approvalQuestion,
@@ -36,16 +37,21 @@ const SOURCE_TAG: Record<string, string> = {
 };
 
 function sourceTag(kind: string | null | undefined): string {
-  if (!kind) return "手动";
+  if (!kind) return t("tasks.manual", getLocale());
   return SOURCE_TAG[kind] ?? kind.slice(0, 2).toUpperCase();
 }
 
 export function timeAgo(ts: number): string {
+  const locale = getLocale();
   const seconds = Math.max(0, Math.floor(Date.now() / 1000 - ts));
-  if (seconds < 60) return "刚刚";
-  if (seconds < 3600) return `${Math.floor(seconds / 60)} 分钟前`;
-  if (seconds < 86400) return `${Math.floor(seconds / 3600)} 小时前`;
-  return `${Math.floor(seconds / 86400)} 天前`;
+  if (seconds < 60) return t("tasks.time.justNow", locale);
+  if (seconds < 3600) {
+    return t("tasks.time.minutes", locale, { n: Math.floor(seconds / 60) });
+  }
+  if (seconds < 86400) {
+    return t("tasks.time.hours", locale, { n: Math.floor(seconds / 3600) });
+  }
+  return t("tasks.time.days", locale, { n: Math.floor(seconds / 86400) });
 }
 
 function shortRef(ticketId: string): string {
@@ -53,10 +59,11 @@ function shortRef(ticketId: string): string {
 }
 
 function stateTag(bucket: string): [string, string] {
-  if (bucket === "attention") return ["待决", styles.tagRed];
-  if (bucket === "running") return ["运行中", styles.tagGreen];
-  if (bucket === "done") return ["已完成", styles.tagGreen];
-  return ["排队中", styles.tagNeutral];
+  const locale = getLocale();
+  if (bucket === "attention") return [t("tasks.bucket.attention", locale), styles.tagRed];
+  if (bucket === "running") return [t("tasks.bucket.running", locale), styles.tagGreen];
+  if (bucket === "done") return [t("tasks.bucket.done", locale), styles.tagGreen];
+  return [t("tasks.bucket.queued", locale), styles.tagNeutral];
 }
 
 function TicketCard({
@@ -78,9 +85,10 @@ function TicketCard({
   onAnswerQuestion?: (attentionId: string, answer: string) => void;
   questionBusy?: boolean;
 }) {
+  const tr = useT();
   const [label, tone] = stateTag(row.bucket);
   const [answerDraft, setAnswerDraft] = useState("");
-  const actor = row.actor?.name ?? "系统";
+  const actor = row.actor?.name ?? tr("tasks.system");
   return (
     <div
       className={[
@@ -111,7 +119,7 @@ function TicketCard({
         >
           <input
             type="checkbox"
-            aria-label={`选择 ${row.title}`}
+            aria-label={tr("tasks.selectTicket", { title: row.title })}
             data-testid="inbox-select"
             checked={selectedAttentionIds?.has(attention.attentionId) ?? false}
             onChange={(event) => onToggleSelect?.(attention.attentionId, event.target.checked)}
@@ -121,7 +129,7 @@ function TicketCard({
       <div className={styles.top}>
         <span className={styles.source}>
           {attention && !attention.readAt ? (
-            <span className={styles.unreadDot} data-testid="attention-unread" aria-label="未读" />
+            <span className={styles.unreadDot} data-testid="attention-unread" aria-label={tr("tasks.unread")} />
           ) : null}
           <span className={styles.sourceTag}>{sourceTag(row.sourceKind)}</span>
           <span className={styles.ref} title={row.ticketId}>
@@ -142,11 +150,11 @@ function TicketCard({
       <div className={styles.meta}>
         <span className={styles.avatar}>{(actor[0] ?? "?").toUpperCase()}</span>
         <span className={styles.actor}>{actor}</span>
-        <span className={styles.executor}>{row.executor === "builtin" ? "内置" : (row.executor ?? "内置")}</span>
+        <span className={styles.executor}>{row.executor === "builtin" ? tr("tasks.builtinShort") : (row.executor ?? tr("tasks.builtinShort"))}</span>
         <span className={`${styles.tag} ${tone}`}>{label}</span>
         {readOnly ? (
           <span className={styles.tag} data-testid="ticket-readonly-tag">
-            共享只读
+            {tr("tasks.sharedReadOnly")}
           </span>
         ) : null}
       </div>
@@ -170,7 +178,7 @@ function TicketCard({
                   disabled={!canWrite || busy || Boolean(attention.readOnly)}
                   onClick={() => onAnswer(attention.attentionId, "deny")}
                 >
-                  拒绝
+                  {tr("tasks.deny")}
                 </Button>
                 <Button
                   size="sm"
@@ -178,15 +186,15 @@ function TicketCard({
                   disabled={!canWrite || busy || Boolean(attention.readOnly)}
                   onClick={() => onAnswer(attention.attentionId, "approve")}
                 >
-                  允许
+                  {tr("tasks.approve")}
                 </Button>
               </>
             ) : attention.kind === "question" ? (
               <>
                 <input
                   className={styles.answerInput}
-                  aria-label="回答提问"
-                  placeholder="输入回答…"
+                  aria-label={tr("tasks.answerAria")}
+                  placeholder={tr("tasks.answerPlaceholder")}
                   value={answerDraft}
                   disabled={!canWrite || busy || Boolean(attention.readOnly)}
                   onClick={(event) => event.stopPropagation()}
@@ -198,12 +206,12 @@ function TicketCard({
                   disabled={!canWrite || !answerDraft.trim() || questionBusy || Boolean(attention.readOnly)}
                   onClick={() => onAnswerQuestion?.(attention.attentionId, answerDraft.trim())}
                 >
-                  提交
+                  {tr("tasks.submit")}
                 </Button>
               </>
             ) : (
               <Button size="sm" variant="outline" onClick={() => onOpen(row.ticketId)}>
-                查看详情
+                {tr("tasks.viewDetails")}
               </Button>
             )}
           </span>
@@ -213,10 +221,10 @@ function TicketCard({
       {!attention && row.bucket === "attention" ? (
         <div className={styles.question} onClick={(event) => event.stopPropagation()}>
           <span className={styles.warn} aria-hidden="true">⚠</span>
-          <span className={styles.questionText}>等待你处理决定</span>
+          <span className={styles.questionText}>{tr("tasks.waitingDecision")}</span>
           <span className={styles.acts}>
             <Button size="sm" variant="outline" onClick={() => onOpen(row.ticketId)}>
-              处理
+              {tr("tasks.review")}
             </Button>
           </span>
         </div>
@@ -228,7 +236,7 @@ function TicketCard({
             <i style={{ width: `${row.progress ?? 0}%` }} />
           </div>
           <div className={styles.foot}>
-            <span>{formatSummary(row.summary) || "执行中"}</span>
+            <span>{formatSummary(row.summary) || tr("tasks.running")}</span>
             <span className={styles.spacer} />
             <span>{fmtCost(row.costMicros)}</span>
           </div>
@@ -239,7 +247,11 @@ function TicketCard({
         <div className={styles.foot}>
           <span>
             {formatSummary(row.summary, row.bucket === "done")
-              || (row.bucket === "done" ? "已结束" : row.bucket === "queued" ? "等待执行" : "等待你的决定")}
+              || (row.bucket === "done"
+                ? tr("tasks.ended")
+                : row.bucket === "queued"
+                  ? tr("tasks.waitingToRun")
+                  : tr("tasks.waitingYourDecision"))}
           </span>
           <span className={styles.spacer} />
           {row.costMicros ? <span>{fmtCost(row.costMicros)}</span> : null}
@@ -258,6 +270,7 @@ export function TicketList({
   selectable = false, selectedAttentionIds, onToggleSelect,
   onAnswerQuestion, questionBusy,
 }: Props) {
+  const tr = useT();
   const { user } = useSession();
   const canTicket = useCan("ticket:write");
   const canAttention = useCan("attention:write");
@@ -270,14 +283,17 @@ export function TicketList({
   const attentionOf = (row: TicketRow) =>
     pending.find((item) => item.ticketId === row.ticketId);
 
-  if (loading && rows.length === 0) return <Loading label="载入任务…" />;
-  if (error) return <ErrorState message="任务列表加载失败" onRetry={onRetry} />;
+  if (loading && rows.length === 0) return <Loading label={tr("tasks.loading")} />;
+  if (error) return <ErrorState message={tr("tasks.loadError")} onRetry={onRetry} />;
   if (rows.length === 0) {
     return (
       <Empty
-        title="没有匹配的任务"
-        hint="试试清除筛选，或新建一个任务。"
-        action={{ label: creating ? "创建中…" : "新建任务", onClick: onCreate }}
+        title={tr("tasks.noMatchTitle")}
+        hint={tr("tasks.noMatchHint")}
+        action={{
+          label: creating ? tr("tasks.creating") : tr("tasks.new"),
+          onClick: onCreate,
+        }}
       />
     );
   }

@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Button } from "@/components/ui";
 import type { AttentionItem, NotificationRow, TicketRow } from "@/lib/api/wire";
 import { approvalQuestion, formatSummary } from "@/features/tasks/format";
+import { getLocale, t, useT, type MessageKey } from "@/lib/i18n";
 import styles from "./InboxPage.module.css";
 
 export type Kind =
@@ -18,47 +19,61 @@ export type Kind =
 
 export type ItemKind = "approval" | "question" | "blocked" | "failed" | "message";
 
-export const KINDS: Array<[Kind, string]> = [
-  ["all", "全部"],
-  ["todo", "待办"],
-  ["approval", "审批"],
-  ["question", "提问"],
-  ["blocked", "受阻"],
-  ["failed", "失败"],
-  ["message", "消息"],
-  ["resolved", "已处理"],
+export const KINDS: Array<[Kind, MessageKey]> = [
+  ["all", "inbox.kind.all"],
+  ["todo", "inbox.kind.todo"],
+  ["approval", "inbox.kind.approval"],
+  ["question", "inbox.kind.question"],
+  ["blocked", "inbox.kind.blocked"],
+  ["failed", "inbox.kind.failed"],
+  ["message", "inbox.kind.message"],
+  ["resolved", "inbox.kind.resolved"],
 ];
 
-export const KIND_LABEL: Record<string, string> = {
-  approval: "审批",
-  question: "提问",
-  blocked: "受阻",
-  failed: "失败",
-  message: "消息",
+export const KIND_LABEL: Record<string, MessageKey> = {
+  approval: "inbox.kind.approval",
+  question: "inbox.kind.question",
+  blocked: "inbox.kind.blocked",
+  failed: "inbox.kind.failed",
+  message: "inbox.kind.message",
 };
 
-export const KIND_GLYPH: Record<ItemKind, string> = {
-  approval: "审",
-  question: "问",
-  blocked: "阻",
-  failed: "败",
-  message: "信",
+export const KIND_GLYPH: Record<ItemKind, MessageKey> = {
+  approval: "inbox.glyph.approval",
+  question: "inbox.glyph.question",
+  blocked: "inbox.glyph.blocked",
+  failed: "inbox.glyph.failed",
+  message: "inbox.glyph.message",
 };
 
-export const NOTIFICATION_KIND_LABEL: Record<string, string> = {
-  task: "任务消息",
-  cloud: "云操作",
-  export: "导出结果",
-  system: "系统消息",
+export const NOTIFICATION_KIND_LABEL: Record<string, MessageKey> = {
+  task: "inbox.notif.task",
+  cloud: "inbox.notif.cloud",
+  export: "inbox.notif.export",
+  system: "inbox.notif.system",
 };
 
-export const DECISION_LABEL: Record<string, string> = {
-  approved: "已批准",
-  approved_session: "已批准（本会话）",
-  denied: "已拒绝",
-  expired: "已过期",
-  answered: "已回答",
+export const DECISION_LABEL: Record<string, MessageKey> = {
+  approved: "inbox.decision.approved",
+  approved_session: "inbox.decision.approved_session",
+  denied: "inbox.decision.denied",
+  expired: "inbox.decision.expired",
+  answered: "inbox.decision.answered",
 };
+
+export function kindLabel(kind: string): string {
+  const key = KIND_LABEL[kind];
+  return key ? t(key, getLocale()) : kind;
+}
+
+export function notificationKindLabel(kind: string): string {
+  const key = NOTIFICATION_KIND_LABEL[kind];
+  return key ? t(key, getLocale()) : t("inbox.kind.message", getLocale());
+}
+
+export function kindGlyph(kind: ItemKind): string {
+  return t(KIND_GLYPH[kind], getLocale());
+}
 
 export interface InboxItem {
   key: string;
@@ -88,20 +103,27 @@ export function attentionSummary(
   attention: AttentionItem,
   ticket: TicketRow | undefined,
 ): string {
+  const locale = getLocale();
   const raw = payloadString(attention, "summary");
   if (attention.status === "pending") {
     if (attention.kind === "approval") return approvalQuestion(attention);
-    if (attention.kind === "question") return raw || "需要你回答一个问题";
-    return raw || "需要你处理";
+    if (attention.kind === "question") {
+      return raw || t("inbox.summary.questionDefault", locale);
+    }
+    return raw || t("inbox.summary.needAction", locale);
   }
   if (attention.kind === "question") {
     const answer = payloadString(attention, "answer");
-    return answer ? `你的回答：${answer}` : raw;
+    return answer ? t("inbox.summary.answerPrefix", locale, { answer }) : raw;
   }
-  if (attention.status === "expired") return raw || "审批已过期";
-  if (attention.status === "dismissed") return raw || "已随任务结束而取消";
+  if (attention.status === "expired") {
+    return raw || t("inbox.summary.approvalExpired", locale);
+  }
+  if (attention.status === "dismissed") {
+    return raw || t("inbox.summary.dismissed", locale);
+  }
   if (ticket?.summary) return formatSummary(ticket.summary, true);
-  return raw || "已处理";
+  return raw || t("inbox.summary.processed", locale);
 }
 
 export function attentionTitle(
@@ -111,28 +133,38 @@ export function attentionTitle(
   if (ticket) return ticket.title;
   const raw = payloadString(attention, "summary");
   if (raw) return raw;
-  if (attention.kind === "question") return "对话提问";
-  if (attention.kind === "approval") return "需要审批";
-  return "任务异常提醒";
+  const locale = getLocale();
+  if (attention.kind === "question") return t("inbox.title.question", locale);
+  if (attention.kind === "approval") return t("inbox.title.approval", locale);
+  return t("inbox.title.failed", locale);
 }
 
 export function itemStatus(item: InboxItem): [string, string] {
+  const locale = getLocale();
   if (item.source === "notification") {
-    return item.unread ? ["未读", styles.statusUnread] : ["已读", styles.statusNeutral];
+    return item.unread
+      ? [t("inbox.state.unread", locale), styles.statusUnread]
+      : [t("inbox.state.read", locale), styles.statusNeutral];
   }
-  if (item.pending) return ["待处理", styles.statusPending];
+  if (item.pending) return [t("inbox.state.pending", locale), styles.statusPending];
   const attention = item.attention;
-  if (attention?.status === "expired") return ["已过期", styles.statusNeutral];
-  if (attention?.status === "dismissed") return ["已取消", styles.statusNeutral];
-  if (attention?.kind === "question") return ["已回答", styles.statusDone];
-  const label = attention?.decision ? DECISION_LABEL[attention.decision] : "";
-  if (label) {
+  if (attention?.status === "expired") {
+    return [t("inbox.state.expired", locale), styles.statusNeutral];
+  }
+  if (attention?.status === "dismissed") {
+    return [t("inbox.state.cancelled", locale), styles.statusNeutral];
+  }
+  if (attention?.kind === "question") {
+    return [t("inbox.state.answered", locale), styles.statusDone];
+  }
+  const decisionKey = attention?.decision ? DECISION_LABEL[attention.decision] : undefined;
+  if (decisionKey) {
     return [
-      label,
+      t(decisionKey, locale),
       attention?.decision === "denied" ? styles.statusDanger : styles.statusDone,
     ];
   }
-  return ["已处理", styles.statusDone];
+  return [t("inbox.state.processed", locale), styles.statusDone];
 }
 
 export function isAttentionMirror(row: NotificationRow): boolean {
@@ -141,12 +173,19 @@ export function isAttentionMirror(row: NotificationRow): boolean {
 }
 
 export function relativeTime(ts: number): string {
+  const locale = getLocale();
   const seconds = Math.max(0, Math.floor(Date.now() / 1000 - ts));
-  if (seconds < 60) return "刚刚";
-  if (seconds < 3600) return `${Math.floor(seconds / 60)} 分钟前`;
-  if (seconds < 86400) return `${Math.floor(seconds / 3600)} 小时前`;
-  if (seconds < 86400 * 7) return `${Math.floor(seconds / 86400)} 天前`;
-  return new Date(ts * 1000).toLocaleDateString("zh-CN", {
+  if (seconds < 60) return t("tasks.time.justNow", locale);
+  if (seconds < 3600) {
+    return t("tasks.time.minutes", locale, { n: Math.floor(seconds / 60) });
+  }
+  if (seconds < 86400) {
+    return t("tasks.time.hours", locale, { n: Math.floor(seconds / 3600) });
+  }
+  if (seconds < 86400 * 7) {
+    return t("tasks.time.days", locale, { n: Math.floor(seconds / 86400) });
+  }
+  return new Date(ts * 1000).toLocaleDateString(locale, {
     month: "numeric",
     day: "numeric",
   });
@@ -154,7 +193,7 @@ export function relativeTime(ts: number): string {
 
 export function fullTime(ts: number | null | undefined): string {
   if (!ts) return "";
-  return new Date(ts * 1000).toLocaleString("zh-CN", {
+  return new Date(ts * 1000).toLocaleString(getLocale(), {
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
@@ -203,6 +242,7 @@ export function InboxCard({
   onAnswerQuestion,
   onMarkNotificationRead,
 }: CardProps) {
+  const tr = useT();
   const [answerDraft, setAnswerDraft] = useState("");
   const [statusLabel, statusClass] = itemStatus(item);
   const canAct = canWrite && item.pending && !item.readOnly;
@@ -246,7 +286,7 @@ export function InboxCard({
         >
           <input
             type="checkbox"
-            aria-label={`选择 ${item.title}`}
+            aria-label={tr("inbox.selectItem", { title: item.title })}
             data-testid="inbox-select"
             checked={checked}
             onChange={(event) => onToggleSelect(event.target.checked)}
@@ -256,17 +296,17 @@ export function InboxCard({
 
       <div className={styles.cardTop}>
         <span className={`${styles.kindTag} ${styles[`kind_${item.kind}`]}`}>
-          <i aria-hidden="true">{KIND_GLYPH[item.kind]}</i>
+          <i aria-hidden="true">{kindGlyph(item.kind)}</i>
           {item.kind === "message" && item.notification
-            ? (NOTIFICATION_KIND_LABEL[item.notification.kind] ?? "消息")
-            : KIND_LABEL[item.kind]}
+            ? notificationKindLabel(item.notification.kind)
+            : kindLabel(item.kind)}
         </span>
         <span className={`${styles.statusTag} ${statusClass}`}>{statusLabel}</span>
         {item.unread ? (
           <span
             className={styles.unreadDot}
             data-testid="attention-unread"
-            aria-label="未读"
+            aria-label={tr("tasks.unread")}
           />
         ) : null}
         <span className={styles.spacer} />
@@ -279,7 +319,7 @@ export function InboxCard({
       {sourceName || actor || item.ticketId ? (
         <div className={styles.meta}>
           {sourceName ? <span className={styles.metaChip}>{sourceName}</span> : null}
-          {actor ? <span>发起人 {actor}</span> : null}
+          {actor ? <span>{tr("inbox.requester", { actor })}</span> : null}
           {item.ticketId ? (
             <span className={styles.metaRef}>{shortTicket(item.ticketId)}</span>
           ) : null}
@@ -299,7 +339,7 @@ export function InboxCard({
             disabled={busy}
             onClick={() => onAnswer(item.attention!.attentionId, "deny")}
           >
-            拒绝
+            {tr("tasks.deny")}
           </Button>
           <Button
             size="sm"
@@ -307,7 +347,7 @@ export function InboxCard({
             disabled={busy}
             onClick={() => onAnswer(item.attention!.attentionId, "approve")}
           >
-            允许
+            {tr("tasks.approve")}
           </Button>
         </div>
       ) : null}
@@ -327,8 +367,8 @@ export function InboxCard({
         >
           <input
             className={styles.answerInput}
-            aria-label="回答提问"
-            placeholder="输入回答…"
+            aria-label={tr("tasks.answerAria")}
+            placeholder={tr("tasks.answerPlaceholder")}
             value={answerDraft}
             disabled={busy}
             onChange={(event) => setAnswerDraft(event.target.value)}
@@ -340,7 +380,7 @@ export function InboxCard({
             disabled={!answerDraft.trim() || busy}
             loading={busy}
           >
-            提交
+            {tr("tasks.submit")}
           </Button>
         </form>
       ) : null}
@@ -358,10 +398,10 @@ export function InboxCard({
               data-testid="inbox-notification-read"
               onClick={() => onMarkNotificationRead(item.notification!)}
             >
-              标为已读
+              {tr("inbox.markRead")}
             </Button>
           ) : null}
-          <span className={styles.openHint}>查看详情 →</span>
+          <span className={styles.openHint}>{tr("inbox.openHint")}</span>
         </div>
       ) : null}
     </article>
@@ -389,6 +429,7 @@ export function InboxItemDetail({
   onOpenLink,
   onBack,
 }: DetailProps) {
+  const tr = useT();
   const [answerDraft, setAnswerDraft] = useState("");
   const [statusLabel, statusClass] = itemStatus(item);
   const canAct = canWrite && item.pending && !item.readOnly;
@@ -407,33 +448,37 @@ export function InboxItemDetail({
           className={styles.backButton}
           onClick={onBack}
         >
-          ← 返回
+          {tr("inbox.back")}
         </Button>
         <div className={styles.detailTopRow}>
           <span className={`${styles.kindTag} ${styles[`kind_${item.kind}`]}`}>
-            <i aria-hidden="true">{KIND_GLYPH[item.kind]}</i>
+            <i aria-hidden="true">{kindGlyph(item.kind)}</i>
             {item.kind === "message" && notification
-              ? (NOTIFICATION_KIND_LABEL[notification.kind] ?? "消息")
-              : KIND_LABEL[item.kind]}
+              ? notificationKindLabel(notification.kind)
+              : kindLabel(item.kind)}
           </span>
           <span className={`${styles.statusTag} ${statusClass}`}>{statusLabel}</span>
         </div>
         <h2>{item.title}</h2>
         <div className={styles.detailMeta}>
-          <span>创建于 {fullTime(item.createdAt)}</span>
-          {item.resolvedAt ? <span>处理于 {fullTime(item.resolvedAt)}</span> : null}
+          <span>{tr("inbox.createdAt", { time: fullTime(item.createdAt) })}</span>
+          {item.resolvedAt ? (
+            <span>{tr("inbox.resolvedAt", { time: fullTime(item.resolvedAt) })}</span>
+          ) : null}
           {item.ticketId ? <span>{shortTicket(item.ticketId)}</span> : null}
         </div>
       </div>
 
       <div className={styles.detailCard}>
         <div className={styles.detailLabel}>
-          {item.source === "notification" ? "消息内容" : "详情"}
+          {item.source === "notification"
+            ? tr("inbox.messageContent")
+            : tr("inbox.detail")}
         </div>
-        <p className={styles.detailBody}>{item.summary || "（无附加说明）"}</p>
+        <p className={styles.detailBody}>{item.summary || tr("inbox.noSummary")}</p>
         {answer ? (
           <div className={styles.answerHistory}>
-            <div className={styles.detailLabel}>你的回答</div>
+            <div className={styles.detailLabel}>{tr("inbox.yourAnswer")}</div>
             <p>{answer}</p>
           </div>
         ) : null}
@@ -446,7 +491,7 @@ export function InboxItemDetail({
                 data-testid="inbox-detail-mark-read"
                 onClick={() => onMarkNotificationRead(notification)}
               >
-                标为已读
+                {tr("inbox.markRead")}
               </Button>
             ) : null}
             {link ? (
@@ -455,7 +500,7 @@ export function InboxItemDetail({
                 variant="secondary"
                 onClick={() => onOpenLink(link)}
               >
-                {notification ? "打开关联" : "打开对话"}
+                {notification ? tr("inbox.openRelated") : tr("inbox.openChat")}
               </Button>
             ) : null}
           </div>
@@ -469,13 +514,13 @@ export function InboxItemDetail({
             disabled={busy}
             onClick={() => onAnswer(attention.attentionId, "deny")}
           >
-            拒绝
+            {tr("tasks.deny")}
           </Button>
           <Button
             disabled={busy}
             onClick={() => onAnswer(attention.attentionId, "approve")}
           >
-            允许
+            {tr("tasks.approve")}
           </Button>
         </div>
       ) : null}
@@ -493,8 +538,8 @@ export function InboxItemDetail({
         >
           <textarea
             rows={3}
-            aria-label="回答提问"
-            placeholder="输入你的回答，提交后会继续对话…"
+            aria-label={tr("tasks.answerAria")}
+            placeholder={tr("inbox.answerDetailPlaceholder")}
             value={answerDraft}
             disabled={busy}
             onChange={(event) => setAnswerDraft(event.target.value)}
@@ -505,7 +550,7 @@ export function InboxItemDetail({
               disabled={!answerDraft.trim() || busy}
               loading={busy}
             >
-              提交回答
+              {tr("inbox.submitAnswer")}
             </Button>
           </div>
         </form>
@@ -514,7 +559,7 @@ export function InboxItemDetail({
       {!notification && link ? (
         <div className={styles.detailActions}>
           <Button size="sm" variant="secondary" onClick={() => onOpenLink(link)}>
-            打开对话
+            {tr("inbox.openChat")}
           </Button>
         </div>
       ) : null}
