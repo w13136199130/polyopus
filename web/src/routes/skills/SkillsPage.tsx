@@ -12,6 +12,7 @@ import {
 } from "@/components/ui";
 import { PageShell } from "@/layouts/PageShell";
 import { useT } from "@/lib/i18n";
+import { useSkillsT } from "@/lib/skillsI18n";
 import { useCan } from "@/lib/auth/permissions";
 import { useSession } from "@/lib/auth/session";
 import { useDebouncedValue } from "@/lib/useDebouncedValue";
@@ -61,6 +62,7 @@ import styles from "./SkillsPage.module.css";
 
 export function SkillsPage() {
   const tr = useT();
+  const ct = useSkillsT();
   const canWrite = useCan("agent:write");
   const { user } = useSession();
   const userId = user?.userId ?? "";
@@ -134,12 +136,16 @@ export function SkillsPage() {
       setPackId(pack.packId);
       setExpertOpen(false);
       setNotice({
-        message: `已导入专家包「${name}」（${pack.skillCount} 个技能）`,
+        message: ct("已导入专家包「{name}」（{n} 个技能）", {
+          name, n: pack.skillCount,
+        }),
         tone: "success",
       });
     } catch (cause) {
       setNotice({
-        message: cause instanceof Error ? `导入失败：${cause.message}` : "导入失败",
+        message: cause instanceof Error
+          ? ct("导入失败：{error}", { error: cause.message })
+          : ct("导入失败"),
         tone: "error",
       });
     } finally {
@@ -157,12 +163,16 @@ export function SkillsPage() {
       });
       setMarketOpen(false);
       setNotice({
-        message: `已安装「${pack.name}」（${pack.skillCount} 个技能），可在「个性化 / 技能 / 已安装技能」查看`,
+        message: ct("已安装「{name}」（{n} 个技能），可在「个性化 / 技能 / 已安装技能」查看", {
+          name: pack.name, n: pack.skillCount,
+        }),
         tone: "success",
       });
     } catch (cause) {
       setMarketError(
-        cause instanceof Error ? `安装失败：${cause.message}` : "安装失败",
+        cause instanceof Error
+          ? ct("安装失败：{error}", { error: cause.message })
+          : ct("安装失败"),
       );
     } finally {
       setInstallingId(null);
@@ -178,7 +188,7 @@ export function SkillsPage() {
           const raw = String(reader.result ?? "");
           resolve(raw.includes(",") ? raw.slice(raw.indexOf(",") + 1) : raw);
         };
-        reader.onerror = () => reject(new Error("读取文件失败"));
+        reader.onerror = () => reject(new Error(ct("读取文件失败")));
         reader.readAsDataURL(file);
       });
       const imported = await importMutation.mutateAsync({
@@ -186,11 +196,15 @@ export function SkillsPage() {
       });
       setPackId(imported.packId);
       setImportNote(
-        `已导入「${imported.name}」（${imported.skillCount} 个技能）`,
+        ct("已导入「{name}」（{n} 个技能）", {
+          name: imported.name, n: imported.skillCount,
+        }),
       );
     } catch (cause) {
       setImportNote(
-        cause instanceof Error ? `导入失败：${cause.message}` : "导入失败",
+        cause instanceof Error
+          ? ct("导入失败：{error}", { error: cause.message })
+          : ct("导入失败"),
       );
     } finally {
       if (importInput.current) importInput.current.value = "";
@@ -291,7 +305,9 @@ export function SkillsPage() {
       apply(result.text);
     } catch (cause) {
       setPolishError(
-        cause instanceof Error ? `AI 润色失败：${cause.message}` : "AI 润色失败",
+        cause instanceof Error
+          ? ct("AI 润色失败：{error}", { error: cause.message })
+          : ct("AI 润色失败"),
       );
     } finally {
       setPolishBusy(null);
@@ -315,7 +331,7 @@ export function SkillsPage() {
         loading={polishBusy === key}
         onClick={() => void polish(field, locale, text, apply)}
       >
-        ✨ AI 润色
+        ✨ {ct("AI 润色")}
       </Button>
     );
   }
@@ -375,7 +391,7 @@ export function SkillsPage() {
                   data-testid="market-open"
                   onClick={() => setMarketOpen(true)}
                 >
-                  技能市场
+                  {ct("技能市场")}
                 </Button>
                 <Button
                   size="sm"
@@ -383,7 +399,7 @@ export function SkillsPage() {
                   data-testid="expert-market-open"
                   onClick={() => setExpertOpen(true)}
                 >
-                  专家市场
+                  {ct("专家市场")}
                 </Button>
                 <Button
                   size="sm"
@@ -393,7 +409,7 @@ export function SkillsPage() {
                   disabled={!canWrite}
                   onClick={() => importInput.current?.click()}
                 >
-                  导入技能
+                  {ct("导入技能")}
                 </Button>
                 <input
                   ref={importInput}
@@ -413,7 +429,7 @@ export function SkillsPage() {
               <div className={styles.toolbar}>
                 <div className={styles.packTitle}>
                   <b data-testid="pack-title">{selected.name}</b>
-                  <span>共 {items.length} 个技能</span>
+                  <span>{ct("共 {n} 个技能", { n: items.length })}</span>
                 </div>
                 <span className={styles.spacer} />
                 <ViewToggle value={view} onChange={setView} testIdPrefix="skill-view" />
@@ -425,7 +441,7 @@ export function SkillsPage() {
                     void skillsQuery.refetch();
                   }}
                 >
-                  刷新
+                  {ct("刷新")}
                 </Button>
                 <Button
                   size="sm"
@@ -435,7 +451,7 @@ export function SkillsPage() {
                     window.location.href = skillPackExportUrl(selected.packId);
                   }}
                 >
-                  导出 ZIP
+                  {ct("导出 ZIP")}
                 </Button>
                 <Button
                   size="sm"
@@ -443,7 +459,7 @@ export function SkillsPage() {
                   data-testid="market-open"
                   onClick={() => setMarketOpen(true)}
                 >
-                  技能市场
+                  {ct("技能市场")}
                 </Button>
                 <Button
                   size="sm"
@@ -451,7 +467,7 @@ export function SkillsPage() {
                   data-testid="expert-market-open"
                   onClick={() => setExpertOpen(true)}
                 >
-                  专家市场
+                  {ct("专家市场")}
                 </Button>
                 <input
                   ref={importInput}
@@ -472,7 +488,7 @@ export function SkillsPage() {
                   disabled={!canWrite}
                   onClick={() => importInput.current?.click()}
                 >
-                  导入技能
+                  {ct("导入技能")}
                 </Button>
                 <Button
                   size="sm"
@@ -480,7 +496,7 @@ export function SkillsPage() {
                   disabled={!canManageSelected}
                   onClick={openCreateSkill}
                 >
-                  ＋ 添加技能
+                  ＋ {ct("添加技能")}
                 </Button>
               </div>
               {importNote ? (
@@ -488,14 +504,14 @@ export function SkillsPage() {
                   {importNote}
                 </p>
               ) : null}
-              {skillsQuery.isLoading ? <Loading label="载入技能…" /> : skillsQuery.isError ? (
-                <ErrorState message="技能加载失败" onRetry={() => void skillsQuery.refetch()} />
+              {skillsQuery.isLoading ? <Loading label={ct("载入技能…")} /> : skillsQuery.isError ? (
+                <ErrorState message={ct("技能加载失败")} onRetry={() => void skillsQuery.refetch()} />
               ) : items.length === 0 ? (
                 <Empty
-                  title="这个技能包还没有技能"
-                  hint="添加一个 SKILL.md 描述的技能，再在专家页装配。"
+                  title={ct("这个技能包还没有技能")}
+                  hint={ct("添加一个 SKILL.md 描述的技能，再在专家页装配。")}
                   action={canManageSelected
-                    ? { label: "添加技能", onClick: openCreateSkill }
+                    ? { label: ct("添加技能"), onClick: openCreateSkill }
                     : undefined}
                 />
               ) : view === "card" ? (
@@ -512,7 +528,7 @@ export function SkillsPage() {
                       />
                       <div className={styles.cardBody}>
                         <b>{skillDisplayName(skill)}</b>
-                        <small>{skillDisplayDescription(skill) || "暂无描述"}</small>
+                        <small>{skillDisplayDescription(skill) || ct("暂无描述")}</small>
                         <code>{skill.path}</code>
                       </div>
                       <div className={styles.cardActions}>
@@ -525,7 +541,7 @@ export function SkillsPage() {
                             setViewTab("preview");
                           }}
                         >
-                          查看
+                          {ct("查看")}
                         </Button>
                         <Button
                           size="sm"
@@ -534,7 +550,7 @@ export function SkillsPage() {
                           disabled={!canManageSelected}
                           onClick={() => setDeleting(skill)}
                         >
-                          删除
+                          {ct("删除")}
                         </Button>
                       </div>
                     </article>
@@ -544,10 +560,10 @@ export function SkillsPage() {
                 <table className={styles.table}>
                   <thead>
                     <tr>
-                      <th>技能</th>
-                      <th>描述</th>
-                      <th>路径</th>
-                      <th>操作</th>
+                      <th>{ct("技能")}</th>
+                      <th>{ct("描述")}</th>
+                      <th>{ct("路径")}</th>
+                      <th>{ct("操作")}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -565,7 +581,7 @@ export function SkillsPage() {
                               setViewTab("preview");
                             }}
                           >
-                            查看
+                            {ct("查看")}
                           </Button>
                           <Button
                             size="sm"
@@ -573,7 +589,7 @@ export function SkillsPage() {
                             disabled={!canManageSelected}
                             onClick={() => setDeleting(skill)}
                           >
-                            删除
+                            {ct("删除")}
                           </Button>
                         </td>
                       </tr>

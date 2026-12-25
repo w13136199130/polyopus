@@ -147,6 +147,18 @@ test("knowledge page body renders English copy", async ({ page }) => {
   await expect(page.getByTestId("kb-create")).toContainText("Create knowledge base");
 });
 
+test("skills page body renders English copy", async ({ page }) => {
+  await login(page);
+  await page.goto("/skills");
+  await switchToEnglish(page);
+  await expect(page.getByRole("heading", { name: "Skill packs", level: 1 })).toBeVisible();
+  await expect(page.getByRole("complementary", { name: "Skill pack list" })).toBeVisible();
+  await expect(page.getByTestId("pack-new")).toContainText("Create skill pack");
+  await expect(page.getByTestId("market-open")).toContainText("Skill marketplace");
+  await expect(page.getByTestId("expert-market-open")).toContainText("Expert marketplace");
+  await expect(page.getByTestId("pack-import")).toContainText("Import skills");
+});
+
 test("account menu language toggle switches locale without reload", async ({ page }) => {
   await login(page);
   await expect(page.locator("html")).toHaveAttribute("lang", "zh-CN");

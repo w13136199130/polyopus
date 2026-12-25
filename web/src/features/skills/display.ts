@@ -1,4 +1,5 @@
 import type { Skill } from "@/lib/api/wire";
+import { skillsText } from "@/lib/skillsI18n";
 
 /** Display fields prefer the requested locale, then zh, then canonical text. */
 export function skillDisplayName(
@@ -21,5 +22,5 @@ const REASON_LABELS: Record<string, string> = {
 };
 
 export function skillUsageReasonLabel(reason: string): string {
-  return REASON_LABELS[reason] ?? reason;
+  return skillsText(REASON_LABELS[reason] ?? reason);
 }
