@@ -7,6 +7,7 @@ import { Button, Drawer, Dialog, useToast } from "@/components/ui";
 import { ThreadRail } from "@/features/chat/components/ThreadRail";
 import { GroupGrantPicker } from "@/features/grants/GroupGrantPicker";
 import type { AgentRow, TeamRow, Thread } from "@/lib/api/wire";
+import { useChatT } from "@/lib/chatI18n";
 import styles from "./ChatPage.module.css";
 
 interface SessionsDrawerProps {
@@ -56,12 +57,13 @@ export function SessionsDrawer({
   onDelete,
   onUpgrade,
 }: SessionsDrawerProps) {
+  const ct = useChatT();
   return (
     <Drawer
       open={open}
       onOpenChange={onOpenChange}
-      title="会话"
-      description="选择或新建一个对话"
+      title={ct("会话")}
+      description={ct("选择或新建一个对话")}
       width={340}
     >
       <ThreadRail
@@ -105,6 +107,7 @@ interface ShareThreadDrawerProps {
 }
 
 export function ShareThreadDrawer({ target, onClose }: ShareThreadDrawerProps) {
+  const ct = useChatT();
   const toast = useToast();
 
   function copyShareLink(thread: Thread) {
@@ -115,7 +118,7 @@ export function ShareThreadDrawer({ target, onClose }: ShareThreadDrawerProps) {
     }
     void navigator.clipboard
       .writeText(url)
-      .then(() => toast.success("会话链接已复制（需登录且已授权后访问）。"))
+      .then(() => toast.success(ct("会话链接已复制（需登录且已授权后访问）。")))
       .catch(() => toast.error(url));
   }
 
@@ -123,8 +126,8 @@ export function ShareThreadDrawer({ target, onClose }: ShareThreadDrawerProps) {
     <Drawer
       open={target !== null}
       onOpenChange={(open) => { if (!open) onClose(); }}
-      title="共享会话"
-      description="仅创建者可设置访问范围；共享后其他成员只读查看。"
+      title={ct("共享会话")}
+      description={ct("仅创建者可设置访问范围；共享后其他成员只读查看。")}
       width={420}
     >
       {target ? (
@@ -143,7 +146,7 @@ export function ShareThreadDrawer({ target, onClose }: ShareThreadDrawerProps) {
             data-testid="thread-copy-link"
             onClick={() => copyShareLink(target)}
           >
-            复制会话链接
+            {ct("复制会话链接")}
           </Button>
         </>
       ) : null}
@@ -168,30 +171,31 @@ export function RenameThreadDialog({
   onSave,
   pending,
 }: RenameThreadDialogProps) {
+  const ct = useChatT();
   return (
     <Dialog
       open={open}
       onOpenChange={(nextOpen) => {
         if (!nextOpen) onClose();
       }}
-      title="重命名会话"
+      title={ct("重命名会话")}
       footer={
         <>
           <Button variant="secondary" onClick={onClose}>
-            取消
+            {ct("取消")}
           </Button>
           <Button
             loading={pending}
             onClick={onSave}
             disabled={!value.trim()}
           >
-            保存
+            {ct("保存")}
           </Button>
         </>
       }
     >
       <label className={styles.dialogLabel}>
-        会话名称
+        {ct("会话名称")}
         <input
           autoFocus
           value={value}
@@ -219,19 +223,20 @@ export function DeleteThreadDialog({
   onConfirm,
   pending,
 }: DeleteThreadDialogProps) {
+  const ct = useChatT();
   return (
     <Dialog
       open={open}
       onOpenChange={(nextOpen) => {
         if (!nextOpen) onClose();
       }}
-      title="删除这段会话？"
+      title={ct("删除这段会话？")}
       width={400}
       align="top"
       footer={
         <>
           <Button variant="secondary" onClick={onClose}>
-            取消
+            {ct("取消")}
           </Button>
           <span className={styles.dialogSpacer} />
           <Button
@@ -239,7 +244,7 @@ export function DeleteThreadDialog({
             loading={pending}
             onClick={() => onConfirm(false)}
           >
-            只删除
+            {ct("只删除")}
           </Button>
           <Button
             variant="danger"
@@ -247,19 +252,21 @@ export function DeleteThreadDialog({
             loading={pending}
             onClick={() => onConfirm(true)}
           >
-            删除并整理
+            {ct("删除并整理")}
           </Button>
         </>
       }
     >
       <p className={styles.dialogParagraph}>
-        删除后无法恢复。会话会马上从列表里消失。
+        {ct("删除后无法恢复。会话会马上从列表里消失。")}
       </p>
       <p className={styles.dialogParagraph}>
-        <b>删除并整理：</b>立即清理该会话的消息与事件并压缩数据库，期间实例会有短暂写入停顿。
+        <b>{ct("删除并整理：")}</b>
+        {ct("立即清理该会话的消息与事件并压缩数据库，期间实例会有短暂写入停顿。")}
       </p>
       <p className={styles.dialogParagraph}>
-        <b>只删除：</b>先把会话从列表隐藏，审计记录保留；后续维护再回收空间。
+        <b>{ct("只删除：")}</b>
+        {ct("先把会话从列表隐藏，审计记录保留；后续维护再回收空间。")}
       </p>
     </Dialog>
   );

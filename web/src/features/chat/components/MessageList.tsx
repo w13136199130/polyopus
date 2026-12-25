@@ -18,6 +18,8 @@ import { formatAnswers, parseAskContent, type AskQuestion } from "../ask-format"
 import { followUpPrompts } from "./nextPrompts";
 import { skillUsageReasonLabel } from "@/features/skills/display";
 import { ToolResultRenderer } from "@/features/tools/ToolResultRenderer";
+import { getLocale, useLocale } from "@/lib/i18n";
+import { chatText, useChatT } from "@/lib/chatI18n";
 import styles from "./MessageList.module.css";
 
 interface Props {
@@ -112,7 +114,7 @@ function attachmentsOf(blocks?: Message["blocks"]): BubbleAttachment[] {
       const url = String(block.url ?? `/api/v1/attachments/${block.attachmentId}`);
       return {
         attachmentId: String(block.attachmentId),
-        name: String(block.name ?? block.filename ?? "附件"),
+        name: String(block.name ?? block.filename ?? chatText("附件")),
         mime: String(block.mime ?? "application/octet-stream"),
         size: Number(block.size ?? 0),
         url,
@@ -224,7 +226,7 @@ function buildBubbles(
       bubbles.push({
         key: `${snapshot.turnId ?? "waiting"}-placeholder`,
         role: "assistant",
-        content: "已暂停，等待审批…",
+        content: chatText("已暂停，等待审批…"),
         turnId: snapshot.turnId,
       });
     }
@@ -235,10 +237,13 @@ function buildBubbles(
 
 function clock(ts?: number): string {
   if (!ts) return "";
-  return new Date(ts * 1000).toLocaleTimeString("zh-CN", {
+  return new Date(ts * 1000).toLocaleTimeString(
+    getLocale() === "en-US" ? "en-US" : "zh-CN",
+    {
     hour: "2-digit",
     minute: "2-digit",
-  });
+    },
+  );
 }
 
 function duration(ms?: number): string {
@@ -249,13 +254,15 @@ function duration(ms?: number): string {
 async function copyText(text: string, onNotice?: (message: string) => void) {
   try {
     await navigator.clipboard.writeText(text);
-    onNotice?.("已复制到剪贴板。");
+    onNotice?.(chatText("已复制到剪贴板。"));
   } catch {
-    onNotice?.("复制失败，请手动选择文本。");
+    onNotice?.(chatText("复制失败，请手动选择文本。"));
   }
 }
 
 function Steps({ trace }: { trace: TurnTrace }) {
+  const ct = useChatT();
+  const locale = getLocale() === "en-US" ? "en" : "zh";
   if (!trace.model && !trace.steps.length) return null;
   return (
     <div className={styles.process}>
@@ -269,7 +276,7 @@ function Steps({ trace }: { trace: TurnTrace }) {
           >
             {trace.finished ? "✓" : "◌"}
           </span>
-          <b>模型</b>
+          <b>{ct("模型")}</b>
           <span className={styles.stepArg}>{trace.model}</span>
           {trace.durationMs ? (
             <span className={styles.stepTime}>{duration(trace.durationMs)}</span>
@@ -290,7 +297,7 @@ function Steps({ trace }: { trace: TurnTrace }) {
           >
             {step.status === "failed" ? "×" : step.status === "running" ? "◌" : "✓"}
           </span>
-          <b>{toolLabel(step.name)}</b>
+          <b>{toolLabel(step.name, locale)}</b>
           <span className={styles.stepArg}>{step.args}</span>
           {step.durationMs ? (
             <span className={styles.stepTime}>{duration(step.durationMs)}</span>
@@ -309,15 +316,17 @@ function ToolCard({
   /** Offered for a failed call when the turn can still be re-run. */
   onRetry?: (step: ToolStep) => void;
 }) {
+  const ct = useChatT();
   if (!trace.steps.length) return null;
+  const locale = getLocale() === "en-US" ? "en" : "zh";
   return (
     <div className={styles.toolList} data-testid="tool-card">
       {trace.steps.map((step) => (
         <details key={step.id} className={styles.toolCard}>
           <summary className={styles.toolHead}>
             <span className={styles.toolIcon} aria-hidden="true">▸</span>
-            <b title={step.name === toolLabel(step.name) ? undefined : `工具：${step.name}`}>
-              {toolLabel(step.name)}
+            <b title={step.name === toolLabel(step.name, locale) ? undefined : ct("工具：{name}", { name: step.name })}>
+              {toolLabel(step.name, locale)}
             </b>
             <span className={styles.toolArg}>{step.args}</span>
             <span className={styles.spacer} />
@@ -326,7 +335,7 @@ function ToolCard({
                 type="button"
                 className={styles.toolRetry}
                 data-testid="step-retry"
-                title="只重跑这一步，并从它的结果继续回答"
+                title={ct("只重跑这一步，并从它的结果继续回答")}
                 // Inside <summary>: keep the click from toggling the details.
                 onClick={(event) => {
                   event.preventDefault();
@@ -334,7 +343,7 @@ function ToolCard({
                   onRetry(step);
                 }}
               >
-                重试此步
+                {ct("重试此步")}
               </button>
             ) : null}
             {step.durationMs ? (
@@ -347,14 +356,14 @@ function ToolCard({
                   : step.status === "running" ? styles.toolRun : styles.toolOk
               }`}
             >
-              {step.status === "failed" ? "失败" : step.status === "running" ? "运行中" : "完成"}
+              {step.status === "failed" ? ct("失败") : step.status === "running" ? ct("运行中") : ct("完成")}
             </span>
           </summary>
           {step.subagent ? (
             <div className={styles.toolSubMeta}>
               <span>{step.subagent.name}</span>
               {step.subagent.model ? <span>· {step.subagent.model}</span> : null}
-              {step.subagent.rounds ? <span>· {step.subagent.rounds} 轮</span> : null}
+              {step.subagent.rounds ? <span>· {ct("{n} 轮", { n: step.subagent.rounds })}</span> : null}
               {(step.subagent.inputTokens || step.subagent.outputTokens) ? (
                 <span>
                   · {(step.subagent.inputTokens ?? 0) + (step.subagent.outputTokens ?? 0)} tokens
@@ -367,8 +376,8 @@ function ToolCard({
               {step.children.map((child) => (
                 <details key={child.id} className={styles.toolChild}>
                   <summary className={styles.toolChildHead}>
-                    <b title={child.name === toolLabel(child.name) ? undefined : `工具：${child.name}`}>
-                      {toolLabel(child.name)}
+                    <b title={child.name === toolLabel(child.name, locale) ? undefined : ct("工具：{name}", { name: child.name })}>
+                      {toolLabel(child.name, locale)}
                     </b>
                     <span>{child.args}</span>
                     <span className={styles.spacer} />
@@ -380,7 +389,7 @@ function ToolCard({
                           : child.status === "running" ? styles.toolRun : styles.toolOk
                       }`}
                     >
-                      {child.status === "failed" ? "失败" : child.status === "running" ? "运行中" : "完成"}
+                      {child.status === "failed" ? ct("失败") : child.status === "running" ? ct("运行中") : ct("完成")}
                     </span>
                   </summary>
                   <ToolResultRenderer
@@ -389,7 +398,7 @@ function ToolCard({
                     toolName={child.name}
                     className={styles.toolRenderer}
                     fallback={
-                      <pre className={styles.toolBody}>{child.output || "（无输出）"}</pre>
+                      <pre className={styles.toolBody}>{child.output || ct("（无输出）")}</pre>
                     }
                   />
                 </details>
@@ -402,7 +411,7 @@ function ToolCard({
             toolName={step.name}
             className={styles.toolRenderer}
             fallback={
-              <pre className={styles.toolBody}>{step.output || "（无输出）"}</pre>
+              <pre className={styles.toolBody}>{step.output || ct("（无输出）")}</pre>
             }
           />
         </details>
@@ -418,13 +427,14 @@ function FileCard({
   scope?: string;
   onPreview?: (path: string) => void;
 }) {
+  const ct = useChatT();
   if (!trace.files.length) return null;
   return (
     <div className={styles.fileCard} data-testid="file-card">
       <div className={styles.fileHead}>
-        <b>文件改动 · {trace.files.length} 个文件</b>
+        <b>{ct("文件改动 · {n} 个文件", { n: trace.files.length })}</b>
         <span className={styles.spacer} />
-        <span className={styles.hint}>已写入工作区</span>
+        <span className={styles.hint}>{ct("已写入工作区")}</span>
       </div>
       {trace.files.map((file) => (
         <div key={file.path} className={styles.fileRow}>
@@ -435,8 +445,8 @@ function FileCard({
           <button
             type="button"
             className={styles.fileAction}
-            title="预览"
-            aria-label={`预览 ${file.path}`}
+            title={ct("预览")}
+            aria-label={ct("预览 {path}", { path: file.path })}
             onClick={() => onPreview?.(file.path)}
           >
             <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -449,8 +459,8 @@ function FileCard({
               className={styles.fileAction}
               href={workspaceDownloadUrl(scope, file.path)}
               download
-              title="下载"
-              aria-label={`下载 ${file.path}`}
+              title={ct("下载")}
+              aria-label={ct("下载 {path}", { path: file.path })}
             >
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path d="M12 3v12M7 10l5 5 5-5M5 21h14" />
@@ -464,10 +474,11 @@ function FileCard({
 }
 
 function SkillUsage({ skills }: { skills?: SkillUsageEntry[] }) {
+  const ct = useChatT();
   if (!skills?.length) return null;
   return (
     <div className={styles.skillUsage} data-testid="message-skills">
-      <span className={styles.hint}>本轮技能</span>
+      <span className={styles.hint}>{ct("本轮技能")}</span>
       {skills.map((skill) => (
         <Link
           key={skill.skillId}
@@ -490,10 +501,11 @@ function Citations({
   /** Chips that know their chunk jump to it; older ones stay plain text. */
   onOpen?: (citation: Citation) => void;
 }) {
+  const ct = useChatT();
   if (!trace.citations.length) return null;
   return (
     <div className={styles.citations} data-testid="citations">
-      <span className={styles.hint}>引用</span>
+      <span className={styles.hint}>{ct("引用")}</span>
       {trace.citations.map((item) => {
         const label = (
           <>
@@ -511,7 +523,7 @@ function Citations({
               type="button"
               className={styles.citeButton}
               data-testid="citation-chip"
-              title={score ? `查看原文 · ${score}` : "查看原文"}
+              title={score ? ct("查看原文 · {score}", { score }) : ct("查看原文")}
               onClick={() => onOpen(item)}
             >
               {label}
@@ -535,13 +547,14 @@ function AskQuestions({
   onSubmit: (text: string) => void;
   onSkip: () => void;
 }) {
+  const ct = useChatT();
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const any = Object.values(answers).some((value) => value.trim());
   return (
     <div className={styles.askCard} data-testid="ask-questions">
       <div className={styles.askHead}>
-        <b>请确认</b>
-        <span>回答后继续；也可以跳过直接执行</span>
+        <b>{ct("请确认")}</b>
+        <span>{ct("回答后继续；也可以跳过直接执行")}</span>
       </div>
       {questions.map((question) => (
         <div key={question.id} className={styles.askQuestion}>
@@ -565,8 +578,8 @@ function AskQuestions({
           ) : null}
           <input
             className={styles.askInput}
-            aria-label={`回答：${question.question}`}
-            placeholder="其他补充…"
+            aria-label={ct("回答：{question}", { question: question.question })}
+            placeholder={ct("其他补充…")}
             value={answers[question.id] ?? ""}
             onChange={(event) =>
               setAnswers((current) => ({
@@ -577,7 +590,7 @@ function AskQuestions({
       ))}
       <div className={styles.askActions}>
         <button type="button" className={styles.modeActionSecondary} onClick={onSkip}>
-          跳过并执行
+          {ct("跳过并执行")}
         </button>
         <button
           type="button"
@@ -586,7 +599,7 @@ function AskQuestions({
           data-testid="ask-submit"
           onClick={() => onSubmit(formatAnswers(questions, answers))}
         >
-          提交回答
+          {ct("提交回答")}
         </button>
       </div>
     </div>
@@ -603,17 +616,18 @@ function ModeCard({
     payload?: string,
   ) => void;
 }) {
+  const ct = useChatT();
   return (
     <div className={styles.modeCard} data-testid={`mode-card-${mode}`}>
       <span className={styles.modeIcon} aria-hidden="true">
         {mode === "plan" ? "◇" : "?"}
       </span>
       <div className={styles.modeText}>
-        <b>{mode === "plan" ? "计划已生成" : "需要先澄清"}</b>
+        <b>{mode === "plan" ? ct("计划已生成") : ct("需要先澄清")}</b>
         <span>
           {mode === "plan"
-            ? "Plan 模式只输出计划，未执行工具或修改工作区。"
-            : "Ask 模式先向你确认需求，未执行工具；可直接在输入框补充。"}
+            ? ct("Plan 模式只输出计划，未执行工具或修改工作区。")
+            : ct("Ask 模式先向你确认需求，未执行工具；可直接在输入框补充。")}
         </span>
       </div>
       {mode === "plan" ? (
@@ -623,7 +637,7 @@ function ModeCard({
           data-testid="mode-ticket"
           onClick={() => onAction?.("create_ticket", content)}
         >
-          转为任务
+          {ct("转为任务")}
         </button>
       ) : null}
       <button
@@ -635,19 +649,20 @@ function ModeCard({
           content,
         )}
       >
-        {mode === "plan" ? "执行计划" : "跳过并执行"}
+        {mode === "plan" ? ct("执行计划") : ct("跳过并执行")}
       </button>
     </div>
   );
 }
 
 function Thinking({ text, streaming }: { text?: string; streaming?: boolean }) {
+  const ct = useChatT();
   if (!text?.trim()) return null;
   return (
     <details className={styles.thinking} open={streaming || undefined}>
       <summary>
         <span className={styles.thinkingDot} aria-hidden="true" />
-        {streaming ? "思考中…" : "思考过程"}
+        {streaming ? ct("思考中…") : ct("思考过程")}
       </summary>
       <pre className={styles.thinkingBody}>{text}</pre>
     </details>
@@ -656,6 +671,7 @@ function Thinking({ text, streaming }: { text?: string; streaming?: boolean }) {
 
 /** Immediate "working" feedback while waiting for the first token. */
 function Generating() {
+  const ct = useChatT();
   const [seconds, setSeconds] = useState(0);
   useEffect(() => {
     const timer = window.setInterval(
@@ -674,7 +690,7 @@ function Generating() {
       <span className={styles.generatingDots} aria-hidden="true">
         <i /><i /><i />
       </span>
-      <span>生成中 · {seconds}s</span>
+      <span>{ct("生成中 · {seconds}s", { seconds })}</span>
     </span>
   );
 }
@@ -690,6 +706,7 @@ const UserRow = memo(function UserRow({
   /** Editing/regenerating only makes sense for the newest turn. */
   latestTurnId?: string | null;
 }) {
+  const ct = useChatT();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(bubble.content);
   const message: Message = {
@@ -704,21 +721,21 @@ const UserRow = memo(function UserRow({
   };
   return (
     <div className={`${styles.row} ${styles.userRow}`} data-testid="bubble-user">
-      <span className={`${styles.avatar} ${styles.avatarUser}`} aria-hidden="true">我</span>
+      <span className={`${styles.avatar} ${styles.avatarUser}`} aria-hidden="true">{ct("我")}</span>
       <div className={styles.body}>
         <div className={styles.meta}>
-          <span className={styles.time}>你 · {clock(bubble.createdAt)}</span>
+          <span className={styles.time}>{ct("你")} · {clock(bubble.createdAt)}</span>
         </div>
         {editing ? (
           <div className={styles.editBox}>
             <textarea
-              aria-label="编辑消息"
+              aria-label={ct("编辑消息")}
               value={draft}
               rows={3}
               onChange={(event) => setDraft(event.target.value)}
             />
             <div className={styles.editActions}>
-              <button type="button" onClick={() => setEditing(false)}>取消</button>
+              <button type="button" onClick={() => setEditing(false)}>{ct("取消")}</button>
               <button
                 type="button"
                 className={styles.editSave}
@@ -728,7 +745,7 @@ const UserRow = memo(function UserRow({
                   setEditing(false);
                 }}
               >
-                保存并重新发送
+                {ct("保存并重新发送")}
               </button>
             </div>
           </div>
@@ -753,7 +770,7 @@ const UserRow = memo(function UserRow({
                   (file.width && file.height
                     ? ` · ${file.width}×${file.height}`
                     : "") +
-                  (file.resized ? " · 缩略图" : "")
+                  (file.resized ? ` · ${ct("缩略图")}` : "")
                 }
               >
                 {file.mime.startsWith("image/") ? (
@@ -775,7 +792,7 @@ const UserRow = memo(function UserRow({
           <div className={styles.msgTools}>
             <button
               type="button"
-              title="复制"
+              title={ct("复制")}
               onClick={() => void copyText(bubble.content, onNotice)}
             >
               ⧉
@@ -783,8 +800,8 @@ const UserRow = memo(function UserRow({
             {onEditMessage && !turnActive && bubble.turnId === latestTurnId ? (
               <button
                 type="button"
-                title="编辑并重新发送"
-                aria-label="编辑消息"
+                title={ct("编辑并重新发送")}
+                aria-label={ct("编辑消息")}
                 onClick={() => {
                   setDraft(bubble.content);
                   setEditing(true);
@@ -833,6 +850,7 @@ const AssistantRow = memo(function AssistantRow({
   workspaceScope?: string;
   onPreviewFile?: (path: string) => void;
 }) {
+  const ct = useChatT();
   const ask = !bubble.streaming && trace.mode === "ask"
     ? parseAskContent(bubble.content)
     : null;
@@ -850,13 +868,13 @@ const AssistantRow = memo(function AssistantRow({
   return (
     <div className={styles.row} data-testid="bubble-assistant">
       <span className={styles.avatar} aria-hidden="true">
-        {agentName && agentName !== "默认助手"
+        {agentName && agentName !== ct("默认助手")
           ? agentName.slice(0, 1).toUpperCase()
           : "P"}
       </span>
       <div className={styles.body}>
         <div className={styles.meta}>
-          <span className={styles.name}>{agentName || "助手"}</span>
+          <span className={styles.name}>{agentName || ct("助手")}</span>
           <span className={styles.time}>{clock(bubble.createdAt)}</span>
         </div>
         <Thinking text={bubble.reasoning} streaming={bubble.streaming} />
@@ -916,8 +934,8 @@ const AssistantRow = memo(function AssistantRow({
           <div className={styles.msgTools}>
             <button
               type="button"
-              title="复制"
-              aria-label="复制回答"
+              title={ct("复制")}
+              aria-label={ct("复制回答")}
               onClick={() => void copyText(bubble.content, onNotice)}
             >
               ⧉
@@ -925,8 +943,8 @@ const AssistantRow = memo(function AssistantRow({
             {onRegenerate && bubble.turnId === latestTurnId && !turnActive ? (
               <button
                 type="button"
-                title="重新生成"
-                aria-label="重新生成"
+                title={ct("重新生成")}
+                aria-label={ct("重新生成")}
                 onClick={() => onRegenerate(bubble.turnId as string)}
               >
                 ↻
@@ -935,8 +953,8 @@ const AssistantRow = memo(function AssistantRow({
             {onBranch && !turnActive ? (
               <button
                 type="button"
-                title="从这条回答创建分支"
-                aria-label="创建分支"
+                title={ct("从这条回答创建分支")}
+                aria-label={ct("创建分支")}
                 onClick={() => onBranch(message)}
               >
                 ⑂
@@ -959,12 +977,14 @@ export function MessageList({
   onModeAction, taskCards = {}, dismissedTaskTurns = [], onDismissTaskCard,
   onCreateTask, onOpenTicket, workspaceScope, onPreviewFile,
 }: Props) {
+  const ct = useChatT();
+  const locale = useLocale();
   const rawBubbles = buildBubbles(messages, snapshot);
   const dismissedTurns = useMemo(
     () => new Set(dismissedTaskTurns),
     [dismissedTaskTurns],
   );
-  const byTurn = useMemo(() => summarizeTrace(trace), [trace]);
+  const byTurn = useMemo(() => summarizeTrace(trace, locale), [trace, locale]);
   const userByTurn = useMemo(() => {
     const map = new Map<string, string>();
     for (const bubble of rawBubbles) {
@@ -1011,9 +1031,9 @@ export function MessageList({
     if (!last?.content) return;
     try {
       await navigator.clipboard.writeText(last.content);
-      onNotice?.("已复制回答");
+      onNotice?.(ct("已复制回答"));
     } catch {
-      onNotice?.("复制失败，请手动选择文本");
+      onNotice?.(ct("复制失败，请手动选择文本"));
     }
   }
 
@@ -1023,8 +1043,8 @@ export function MessageList({
         {bubbles.length === 0 ? (
           <div className={styles.welcome}>
             <div className={styles.welcomeLogo}>P</div>
-            <h2>今天想先处理哪件事？</h2>
-            <p>从一句话、一个任务或一份文档开始；不确定就直接问。</p>
+            <h2>{ct("今天想先处理哪件事？")}</h2>
+            <p>{ct("从一句话、一个任务或一份文档开始；不确定就直接问。")}</p>
             <div className={styles.quickGrid}>
               {QUICK_PROMPTS.map(([title, hint, icon]) => (
                 <button
@@ -1032,13 +1052,13 @@ export function MessageList({
                   type="button"
                   className={styles.quickCard}
                   data-testid="quick-prompt"
-                  onClick={() => onQuickPrompt?.(title)}
+                  onClick={() => onQuickPrompt?.(ct(title))}
                 >
                   <span className={styles.quickIc} aria-hidden="true">
                     <svg viewBox="0 0 24 24"><path d={icons[icon]} /></svg>
                   </span>
-                  <b>{title}</b>
-                  <span>{hint}</span>
+                  <b>{ct(title)}</b>
+                  <span>{ct(hint)}</span>
                 </button>
               ))}
             </div>
@@ -1074,7 +1094,7 @@ export function MessageList({
                       ? traceFor(byTurn, bubble.turnId)
                       : { steps: [], files: [], citations: [] }
                   }
-                  agentName={agentName ?? "默认助手"}
+                  agentName={agentName ?? ct("默认助手")}
                   onNotice={onNotice}
                   onRegenerate={onRegenerate}
                   onRetryStep={readOnly ? undefined : onRetryStep}
@@ -1093,7 +1113,7 @@ export function MessageList({
                           dismissed: dismissedTurns.has(bubble.turnId),
                           title: (userByTurn.get(bubble.turnId) ?? bubble.content)
                             .split("\n").map((line) => line.trim()).find(Boolean)
-                            ?.slice(0, 80) ?? "对话任务",
+                            ?.slice(0, 80) ?? ct("对话任务"),
                           content: [
                             userByTurn.get(bubble.turnId) ?? "",
                             bubble.content,
@@ -1116,7 +1136,7 @@ export function MessageList({
             {showFollowUps && last?.role === "assistant" && hasAssistant
               && contextualFollowUps.length > 0 ? (
               <div className={styles.nextCard} data-testid="next-card">
-                <b>接下来</b>
+                <b>{ct("接下来")}</b>
                 {contextualFollowUps.map((prompt) => (
                   <button
                     key={prompt}
@@ -1132,7 +1152,7 @@ export function MessageList({
                   className={styles.nextChip}
                   onClick={() => void copyLastAnswer()}
                 >
-                  复制回答
+                  {ct("复制回答")}
                 </button>
                 {lastTrace?.steps.length || lastTrace?.files.length ? (
                   <button
@@ -1140,7 +1160,7 @@ export function MessageList({
                     className={styles.nextChip}
                     onClick={() => onFollowUp?.("trace")}
                   >
-                    查看运行轨迹
+                    {ct("查看运行轨迹")}
                   </button>
                 ) : null}
                 <button
@@ -1148,7 +1168,7 @@ export function MessageList({
                   className={styles.nextChip}
                   onClick={() => onFollowUp?.("share")}
                 >
-                  分享结论
+                  {ct("分享结论")}
                 </button>
               </div>
             ) : null}

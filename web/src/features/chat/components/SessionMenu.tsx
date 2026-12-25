@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Thread } from "@/lib/api/wire";
+import { useChatT } from "@/lib/chatI18n";
 import styles from "./SessionMenu.module.css";
 
 export interface SessionMenuProps {
@@ -29,6 +30,7 @@ export function SessionMenu({
   thread, onRename, onPin, onBranch, onDelete, onUpgrade, variant = "rail",
   onShare, onExport,
 }: SessionMenuProps) {
+  const ct = useChatT();
   const trigger = useRef<HTMLButtonElement | null>(null);
   const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
   const showShare = variant === "header" && Boolean(onShare);
@@ -82,7 +84,7 @@ export function SessionMenu({
         ref={trigger}
         type="button"
         className={styles.trigger}
-        aria-label="会话操作"
+        aria-label={ct("会话操作")}
         aria-haspopup="menu"
         aria-expanded={pos !== null}
         data-testid="thread-menu"
@@ -103,13 +105,13 @@ export function SessionMenu({
               style={{ left: pos.x, top: pos.y }}
             >
               <button type="button" role="menuitem" onClick={() => run(onRename)}>
-                重命名
+                {ct("重命名")}
               </button>
               <button type="button" role="menuitem" onClick={() => run(onPin)}>
-                {thread.pinned ? "取消置顶" : "置顶"}
+                {thread.pinned ? ct("取消置顶") : ct("置顶")}
               </button>
               <button type="button" role="menuitem" onClick={() => run(onBranch)}>
-                创建分支
+                {ct("创建分支")}
               </button>
               {showUpgrade ? (
                 <button
@@ -118,12 +120,12 @@ export function SessionMenu({
                   data-testid="thread-menu-upgrade"
                   onClick={() => run(onUpgrade!)}
                 >
-                  升级到最新版本
+                  {ct("升级到最新版本")}
                 </button>
               ) : null}
               {showShare && onShare ? (
                 <button type="button" role="menuitem" onClick={() => run(onShare)}>
-                  分享链接
+                  {ct("分享链接")}
                 </button>
               ) : null}
               {showExport && onExport ? (
@@ -134,7 +136,7 @@ export function SessionMenu({
                     data-testid="thread-menu-export-md"
                     onClick={() => run((target) => onExport(target, "markdown"))}
                   >
-                    导出对话 (Markdown)
+                    {ct("导出对话 (Markdown)")}
                   </button>
                   <button
                     type="button"
@@ -142,7 +144,7 @@ export function SessionMenu({
                     data-testid="thread-menu-export-json"
                     onClick={() => run((target) => onExport(target, "json"))}
                   >
-                    导出对话 (JSON)
+                    {ct("导出对话 (JSON)")}
                   </button>
                 </>
               ) : null}
@@ -153,7 +155,7 @@ export function SessionMenu({
                 className={styles.danger}
                 onClick={() => run(onDelete)}
               >
-                删除会话
+                {ct("删除会话")}
               </button>
             </div>,
             document.body,

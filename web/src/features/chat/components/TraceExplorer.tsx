@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { Button, Dialog, Empty, Loading } from "@/components/ui";
 import type { TraceEvent } from "@/lib/api/wire";
+import { chatText, useChatT } from "@/lib/chatI18n";
+import { getLocale, useLocale } from "@/lib/i18n";
 import { buildTrace, type TraceItem, type TraceKind } from "../trace-model";
 import styles from "./TraceExplorer.module.css";
 
@@ -33,20 +35,22 @@ const STATUS_LABEL: Record<TraceItem["status"], string> = {
 type DetailTab = "overview" | "input" | "output" | "raw";
 
 function format(value: unknown): string {
-  if (value === undefined || value === null || value === "") return "（无）";
+  if (value === undefined || value === null || value === "") return chatText("（无）");
   if (typeof value === "string") return value;
   return JSON.stringify(value, null, 2);
 }
 
 function clock(ts: number): string {
-  return new Date(ts * 1000).toLocaleTimeString("zh-CN", {
+  return new Date(ts * 1000).toLocaleTimeString(getLocale(), {
     hour: "2-digit", minute: "2-digit", second: "2-digit",
   });
 }
 
 function duration(ms?: number): string {
   if (!ms) return "—";
-  return ms < 1000 ? "<1 秒" : `${(ms / 1000).toFixed(1)} 秒`;
+  return ms < 1000
+    ? chatText("<1 秒")
+    : chatText("{n} 秒", { n: (ms / 1000).toFixed(1) });
 }
 
 /**
@@ -56,7 +60,9 @@ function duration(ms?: number): string {
 export function TraceExplorer({
   open, onOpenChange, threadTitle, trace, loading,
 }: Props) {
-  const { groups, items } = useMemo(() => buildTrace(trace), [trace]);
+  const ct = useChatT();
+  const locale = useLocale();
+  const { groups, items } = useMemo(() => buildTrace(trace, locale), [trace, locale]);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<TraceKind | "all">("all");
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -105,15 +111,24 @@ export function TraceExplorer({
     <Dialog
       open={open}
       onOpenChange={onOpenChange}
-      title="运行轨迹"
-      description={`${threadTitle ?? "当前会话"} · 全部回合、模型、工具、审批与上下文记录`}
+      title={ct("运行轨迹")}
+      description={ct("{title} · 全部回合、模型、工具、审批与上下文记录", {
+        title: threadTitle ?? ct("当前会话"),
+      })}
       width={1180}
-      footer={<Button variant="secondary" onClick={() => onOpenChange(false)}>关闭</Button>}
+      footer={
+        <Button variant="secondary" onClick={() => onOpenChange(false)}>
+          {ct("关闭")}
+        </Button>
+      }
     >
       {loading && !trace ? (
-        <Loading label="读取轨迹…" />
+        <Loading label={ct("读取轨迹…")} />
       ) : items.length === 0 ? (
-        <Empty title="还没有轨迹" hint="发送消息后，这里会记录用户输入、模型回合、工具调用与审批。" />
+        <Empty
+          title={ct("还没有轨迹")}
+          hint={ct("发送消息后，这里会记录用户输入、模型回合、工具调用与审批。")}
+        />
       ) : (
         <div className={styles.explorer} data-testid="trace-explorer">
           <section className={styles.left}>
@@ -121,14 +136,19 @@ export function TraceExplorer({
               <input
                 className={styles.search}
                 type="search"
-                placeholder="搜索事件、工具或内容"
-                aria-label="搜索轨迹"
+                placeholder={ct("搜索事件、工具或内容")}
+                aria-label={ct("搜索轨迹")}
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
               />
-              <span className={styles.count}>{visibleCount} / {items.length} 条</span>
+              <span className={styles.count}>
+                {ct("{visible} / {total} 条", {
+                  visible: visibleCount,
+                  total: items.length,
+                })}
+              </span>
             </div>
-            <div className={styles.filters} role="tablist" aria-label="轨迹类型">
+            <div className={styles.filters} role="tablist" aria-label={ct("轨迹类型")}>
               {FILTERS.map(([value, label]) => (
                 <button
                   key={value}
@@ -138,14 +158,14 @@ export function TraceExplorer({
                   className={`${styles.chip} ${filter === value ? styles.chipOn : ""}`}
                   onClick={() => setFilter(value)}
                 >
-                  {label}
+                  {ct(label)}
                 </button>
               ))}
             </div>
             <div className={styles.list}>
               {visibleGroups.length === 0 ? (
                 <div className={styles.emptyFilter}>
-                  <p className={styles.muted}>该分类没有匹配的记录。</p>
+                  <p className={styles.muted}>{ct("该分类没有匹配的记录。")}</p>
                   <Button
                     size="sm"
                     variant="secondary"
@@ -154,16 +174,18 @@ export function TraceExplorer({
                       setQuery("");
                     }}
                   >
-                    查看全部轨迹
+                    {ct("查看全部轨迹")}
                   </Button>
                 </div>
               ) : visibleGroups.map((group) => (
                 <section key={group.key} className={styles.group}>
                   <div className={styles.groupHead}>
-                    <span>第 {group.index} 轮</span>
+                    <span>{ct("第 {n} 轮", { n: group.index })}</span>
                     <span className={styles.groupTime}>{clock(group.startedAt)}</span>
                     <span className={styles.spacer} />
-                    <span className={styles.muted}>{group.items.length} 步</span>
+                    <span className={styles.muted}>
+                      {ct("{n} 步", { n: group.items.length })}
+                    </span>
                   </div>
                   {group.items.map((item) => (
                     <button
@@ -185,7 +207,7 @@ export function TraceExplorer({
                       <span className={styles.rowSide}>
                         <span className={styles.rowTime}>{clock(item.ts)}</span>
                         <span className={`${styles.status} ${styles[`status_${item.status}`]}`}>
-                          {STATUS_LABEL[item.status]}
+                          {ct(STATUS_LABEL[item.status])}
                         </span>
                       </span>
                     </button>
@@ -197,21 +219,25 @@ export function TraceExplorer({
 
           <section className={styles.right} data-testid="trace-detail">
             {!selected ? (
-              <p className={styles.muted}>选择左侧一条记录查看详情。</p>
+              <p className={styles.muted}>{ct("选择左侧一条记录查看详情。")}</p>
             ) : (
               <>
                 <header className={styles.detailHead}>
                   <div>
                     <div className={styles.detailTitle}>{selected.title}</div>
                     <div className={styles.detailSub}>
-                      第 {selectedGroup?.index ?? "—"} 轮 · 第 {step} 步 · {selected.label}
+                      {ct("第 {turn} 轮 · 第 {step} 步 · {label}", {
+                        turn: selectedGroup?.index ?? "—",
+                        step,
+                        label: selected.label,
+                      })}
                     </div>
                   </div>
                   <span className={`${styles.status} ${styles[`status_${selected.status}`]}`}>
-                    {STATUS_LABEL[selected.status]}
+                    {ct(STATUS_LABEL[selected.status])}
                   </span>
                 </header>
-                <div className={styles.tabs} role="tablist" aria-label="轨迹详情">
+                <div className={styles.tabs} role="tablist" aria-label={ct("轨迹详情")}>
                   {([
                     ["overview", "概览"], ["input", "输入"],
                     ["output", "输出"], ["raw", "原始内容"],
@@ -224,20 +250,21 @@ export function TraceExplorer({
                       className={`${styles.tab} ${tab === value ? styles.tabOn : ""}`}
                       onClick={() => setTab(value)}
                     >
-                      {label}
+                      {ct(label)}
                     </button>
                   ))}
                 </div>
                 <div className={styles.detailBody}>
                   {tab === "overview" ? (
                     <dl className={styles.meta}>
-                      <dt>类型</dt><dd>{selected.label} · {selected.raw.type}</dd>
-                      <dt>状态</dt><dd>{STATUS_LABEL[selected.status]}</dd>
-                      <dt>时间</dt><dd>{clock(selected.ts)}</dd>
-                      <dt>耗时</dt><dd>{duration(selected.durationMs)}</dd>
+                      <dt>{ct("类型")}</dt>
+                      <dd>{selected.label} · {selected.raw.type}</dd>
+                      <dt>{ct("状态")}</dt><dd>{ct(STATUS_LABEL[selected.status])}</dd>
+                      <dt>{ct("时间")}</dt><dd>{clock(selected.ts)}</dd>
+                      <dt>{ct("耗时")}</dt><dd>{duration(selected.durationMs)}</dd>
                       <dt>turn</dt><dd>{selected.turnId ?? "—"}</dd>
                       <dt>run</dt><dd>{selected.runId ?? "—"}</dd>
-                      <dt>预览</dt><dd>{selected.detail || selected.title}</dd>
+                      <dt>{ct("预览")}</dt><dd>{selected.detail || selected.title}</dd>
                     </dl>
                   ) : null}
                   {tab === "input" ? (

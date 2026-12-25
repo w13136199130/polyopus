@@ -2,6 +2,8 @@ import { useState } from "react";
 import { Button, Dialog, ErrorState, Loading } from "@/components/ui";
 import { useCompactThread, useThreadContext } from "@/features/chat/api";
 import { contextHot, contextPercent } from "@/features/chat/context-usage";
+import { chatText, useChatT } from "@/lib/chatI18n";
+import { getLocale } from "@/lib/i18n";
 import styles from "./ContextBudgetDialog.module.css";
 
 const SEGMENT_LABELS: Record<string, string> = {
@@ -36,6 +38,7 @@ export function ContextBudgetDialog({
   onNotice: (message: string) => void;
   onError: (message: string) => void;
 }) {
+  const ct = useChatT();
   const query = useThreadContext(threadId, open);
   const compact = useCompactThread();
   const [resultText, setResultText] = useState("");
@@ -51,16 +54,19 @@ export function ContextBudgetDialog({
       {
         onSuccess: (result) => {
           const text = result.strategy === "none"
-            ? "当前上下文未超过阈值，无需压缩。"
-            : `${strategy === "clear" ? "已清理旧上下文" : "已压缩上下文"}：` +
-              `${result.beforeTokens} → ${result.afterTokens} tokens` +
-              (result.probesPassed ? "" : "（摘要探针失败，已使用占位摘要）");
+            ? ct("当前上下文未超过阈值，无需压缩。")
+            : ct(strategy === "clear"
+              ? "已清理旧上下文：{before} → {after} tokens"
+              : "已压缩上下文：{before} → {after} tokens", {
+              before: result.beforeTokens,
+              after: result.afterTokens,
+            }) + (result.probesPassed ? "" : ct("（摘要探针失败，已使用占位摘要）"));
           setResultText(text);
           if (result.strategy === "none") onError(text);
           else onNotice(text);
         },
         onError: (error) => onError(
-          error instanceof Error ? error.message : "上下文压缩失败",
+          error instanceof Error ? error.message : ct("上下文压缩失败"),
         ),
       },
     );
@@ -70,8 +76,8 @@ export function ContextBudgetDialog({
     <Dialog
       open={open}
       onOpenChange={onOpenChange}
-      title="上下文预算"
-      description="当前会话发往模型的上下文构成与历史压缩"
+      title={ct("上下文预算")}
+      description={ct("当前会话发往模型的上下文构成与历史压缩")}
       width={520}
       footer={
         <>
@@ -83,7 +89,7 @@ export function ContextBudgetDialog({
             loading={compact.isPending}
             onClick={() => runCompact("clear")}
           >
-            清理旧上下文
+            {ct("清理旧上下文")}
           </Button>
           <Button
             size="sm"
@@ -92,19 +98,19 @@ export function ContextBudgetDialog({
             loading={compact.isPending}
             onClick={() => runCompact("compress")}
           >
-            压缩上下文
+            {ct("压缩上下文")}
           </Button>
         </>
       }
     >
       <div className={styles.root} data-testid="chat-context-dialog">
         {!threadId ? (
-          <p className={styles.muted}>先进入一个会话再查看上下文预算。</p>
+          <p className={styles.muted}>{ct("先进入一个会话再查看上下文预算。")}</p>
         ) : query.isLoading ? (
-          <Loading label="计算上下文预算…" />
+          <Loading label={ct("计算上下文预算…")} />
         ) : query.isError || !usage ? (
           <ErrorState
-            message="上下文预算加载失败"
+            message={ct("上下文预算加载失败")}
             onRetry={() => void query.refetch()}
           />
         ) : (
@@ -124,10 +130,12 @@ export function ContextBudgetDialog({
             </div>
             {usage.compactedAt ? (
               <p className={styles.meta}>
-                上次压缩：{new Date(usage.compactedAt * 1000).toLocaleString("zh-CN")}
+                {ct("上次压缩：{time}", {
+                  time: new Date(usage.compactedAt * 1000).toLocaleString(getLocale()),
+                })}
               </p>
             ) : (
-              <p className={styles.meta}>尚未压缩过历史上下文</p>
+              <p className={styles.meta}>{ct("尚未压缩过历史上下文")}</p>
             )}
             <div className={styles.segments}>
               {usage.segments
@@ -143,7 +151,7 @@ export function ContextBudgetDialog({
                       data-testid={`chat-context-segment-${segment.name}`}
                     >
                       <span className={styles.segmentName}>
-                        {SEGMENT_LABELS[segment.name] ?? segment.name}
+                        {chatText(SEGMENT_LABELS[segment.name] ?? segment.name)}
                       </span>
                       <div className={styles.segmentBar}>
                         <div

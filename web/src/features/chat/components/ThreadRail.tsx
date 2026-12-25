@@ -5,6 +5,8 @@ import icons from "@/layouts/icons";
 import type { AgentRow, TeamRow, Thread } from "@/lib/api/wire";
 import { SessionMenu } from "./SessionMenu";
 import { RailSortMenu, type SortMode } from "./RailSortMenu";
+import { getLocale } from "@/lib/i18n";
+import { useChatT } from "@/lib/chatI18n";
 import styles from "./ThreadRail.module.css";
 
 type RailTab = "expert" | "team" | "cloud";
@@ -52,10 +54,11 @@ function timeLabel(ts: number | null): string {
   if (!ts) return "";
   const date = new Date(ts * 1000);
   const now = new Date();
+  const locale = getLocale() === "en-US" ? "en-US" : "zh-CN";
   if (date.toDateString() === now.toDateString()) {
-    return date.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
+    return date.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" });
   }
-  return date.toLocaleDateString("zh-CN", { month: "numeric", day: "numeric" });
+  return date.toLocaleDateString(locale, { month: "numeric", day: "numeric" });
 }
 
 function initials(name: string): string {
@@ -91,6 +94,7 @@ export function ThreadRail({
   onSelect, onCreate, onRetry, onRename, onPin, onBranch, onDelete, onUpgrade,
   selectedAgentId, onSelectAgent, onOpenTeam, onManage, className, embedded, width,
 }: Props) {
+  const ct = useChatT();
   const [query, setQuery] = useState("");
   const [tab, setTab] = useState<RailTab>("expert");
   const [selectedTeam, setSelectedTeam] = useState<string | null>(null);
@@ -147,7 +151,7 @@ export function ThreadRail({
         continue;
       }
       const agentHit = key === ""
-        ? "默认助手".includes(needle)
+        ? ct("默认助手").toLowerCase().includes(needle)
         : `${agent?.name ?? ""} ${agent?.description ?? ""}`.toLowerCase().includes(needle);
       const matching = items.filter((thread) =>
         `${thread.title ?? ""} ${thread.preview ?? ""}`.toLowerCase().includes(needle),
@@ -166,9 +170,12 @@ export function ThreadRail({
       const delta = rank(left) - rank(right);
       if (delta !== 0) return delta;
       if (!left.agent || !right.agent) return 0;
-      return left.agent.name.localeCompare(right.agent.name, "zh-Hans-CN");
+      return left.agent.name.localeCompare(
+        right.agent.name,
+        getLocale() === "en-US" ? "en" : "zh-Hans-CN",
+      );
     });
-  }, [threads, published, agentById, query, sort]);
+  }, [threads, published, agentById, query, sort, ct]);
 
   const selectedAgent = published.find((agent) => agent.agentId === selectedAgentId);
   const selectedTeamRow = teams.find((team) => team.teamId === selectedTeam);
@@ -182,7 +189,9 @@ export function ThreadRail({
           data-testid="rail-team-open"
           onClick={() => onOpenTeam?.()}
         >
-          {selectedTeamRow ? `打开「${selectedTeamRow.name}」并行派发` : "打开团队页"}
+          {selectedTeamRow
+            ? ct("打开「{name}」并行派发", { name: selectedTeamRow.name })
+            : ct("打开团队页")}
         </Button>
       );
     }
@@ -192,9 +201,9 @@ export function ThreadRail({
           className={styles.footerBtn}
           variant="outline"
           disabled
-          title="云端协同随 v1.1 提供"
+          title={ct("云端协同随 v1.1 提供")}
         >
-          云端协同 · v1.1
+          {ct("云端协同 · v1.1")}
         </Button>
       );
     }
@@ -205,7 +214,9 @@ export function ThreadRail({
         data-testid="new-chat"
         onClick={() => onCreate(selectedAgentId || null)}
       >
-        ＋ {selectedAgent ? `用「${selectedAgent.name}」新建` : "新建对话"}
+        ＋ {selectedAgent
+          ? ct("用「{name}」新建", { name: selectedAgent.name })
+          : ct("新建对话")}
       </Button>
     );
   }
@@ -213,15 +224,15 @@ export function ThreadRail({
   return (
     <aside
       className={`${styles.rail} ${embedded ? styles.mobileRail : ""} ${className ?? ""}`}
-      aria-label="会话列表"
+      aria-label={ct("会话列表")}
       style={!embedded && width ? { width, flexBasis: width } : undefined}
     >
       <div className={styles.searchRow}>
         <input
           className={styles.search}
           type="search"
-          placeholder="搜索专家或会话"
-          aria-label="搜索专家或会话"
+          placeholder={ct("搜索专家或会话")}
+          aria-label={ct("搜索专家或会话")}
           value={query}
           onChange={(event) => setQuery(event.target.value)}
         />
@@ -229,14 +240,14 @@ export function ThreadRail({
 
       <div className={styles.railTabs}>
         <Tabs
-          ariaLabel="会话范围"
+          ariaLabel={ct("会话范围")}
           variant="segmented"
           value={tab}
           onChange={(next) => setTab(next)}
           items={[
-            { key: "expert", label: "专家", testId: "rail-tab-expert" },
-            { key: "team", label: "团队", testId: "rail-tab-team" },
-            { key: "cloud", label: "云端", testId: "rail-tab-cloud" },
+            { key: "expert", label: ct("专家"), testId: "rail-tab-expert" },
+            { key: "team", label: ct("团队"), testId: "rail-tab-team" },
+            { key: "cloud", label: ct("云端"), testId: "rail-tab-cloud" },
           ]}
         />
       </div>
@@ -248,15 +259,15 @@ export function ThreadRail({
             className={styles.createExpert}
             data-testid="rail-create-expert"
           >
-            ＋ 创建专家
+            ＋ {ct("创建专家")}
           </Link>
           <RailSortMenu value={sort} onChange={setSort} />
           {onManage ? (
             <button
               type="button"
               className={styles.sortTrigger}
-              title="管理会话（多选归档/删除）"
-              aria-label="管理会话"
+              title={ct("管理会话（多选归档/删除）")}
+              aria-label={ct("管理会话")}
               data-testid="rail-manage-threads"
               onClick={onManage}
             >
@@ -274,16 +285,16 @@ export function ThreadRail({
         {tab === "expert" ? (
           <>
             {loading && !threads ? (
-              <Loading label="载入会话…" />
+              <Loading label={ct("载入会话…")} />
             ) : error ? (
               <div className={styles.error}>
-                会话列表加载失败
-                <Button size="sm" variant="ghost" onClick={onRetry}>重试</Button>
+                {ct("会话列表加载失败")}
+                <Button size="sm" variant="ghost" onClick={onRetry}>{ct("重试")}</Button>
               </div>
             ) : groups.length === 0 ? (
               <Empty
-                title={query ? "没有匹配的专家或会话" : "还没有会话"}
-                hint="从上方创建专家，或直接开始默认对话。"
+                title={query ? ct("没有匹配的专家或会话") : ct("还没有会话")}
+                hint={ct("从上方创建专家，或直接开始默认对话。")}
               />
             ) : (
               groups.map((group) => {
@@ -293,7 +304,7 @@ export function ThreadRail({
                 const activeGroup = isDefault
                   ? selectedAgentId === ""
                   : agentId === selectedAgentId;
-                const name = agent?.name ?? (isDefault ? "默认助手" : "已删除专家");
+                const name = agent?.name ?? (isDefault ? ct("默认助手") : ct("已删除专家"));
                 const isExpanded = expanded.has(group.key);
                 const searching = Boolean(query.trim());
                 const groupOpen = searching || openGroup === null
@@ -326,10 +337,10 @@ export function ThreadRail({
                 const canToggle = !searching
                   && group.threads.length > MAX_VISIBLE_THREADS;
                 const description = agent
-                  ? agent.description || "已发布专家"
+                  ? agent.description || ct("已发布专家")
                   : isDefault
-                    ? "未选择专家，使用实例默认模型"
-                    : "专家不可用";
+                    ? ct("未选择专家，使用实例默认模型")
+                    : ct("专家不可用");
                 return (
                   <section
                     key={group.key}
@@ -343,7 +354,9 @@ export function ThreadRail({
                         data-testid="expert-pick"
                         aria-pressed={activeGroup}
                         aria-expanded={groupOpen}
-                        title={agent || isDefault ? `选择「${name}」作为新对话的专家` : "专家不可用"}
+                        title={agent || isDefault
+                          ? ct("选择「{name}」作为新对话的专家", { name })
+                          : ct("专家不可用")}
                         disabled={!agent && !isDefault}
                         onClick={() => {
                           onSelectAgent(agentId);
@@ -363,15 +376,15 @@ export function ThreadRail({
                           </span>
                         ) : null}
                         {agent && agent.status === "published" ? (
-                          <span className={styles.onlineDot} aria-label="已发布" />
+                          <span className={styles.onlineDot} aria-label={ct("已发布")} />
                         ) : null}
                       </button>
                       <span className={styles.expertActions}>
                         <button
                           type="button"
                           className={styles.expertAction}
-                          title={`用「${name}」新建对话`}
-                          aria-label={`用「${name}」新建对话`}
+                          title={ct("用「{name}」新建对话", { name })}
+                          aria-label={ct("用「{name}」新建对话", { name })}
                           data-testid="expert-new-chat"
                           onClick={() => onCreate(agent ? agent.agentId : null)}
                         >
@@ -385,8 +398,8 @@ export function ThreadRail({
                           <Link
                             to={`/agents?agent=${encodeURIComponent(agent.agentId)}`}
                             className={styles.expertAction}
-                            title="编辑专家"
-                            aria-label={`编辑专家 ${name}`}
+                            title={ct("编辑专家")}
+                            aria-label={ct("编辑专家 {name}", { name })}
                           >
                             <svg width="14" height="14" viewBox="0 0 24 24"
                               fill="none" stroke="currentColor" strokeWidth="2"
@@ -416,15 +429,15 @@ export function ThreadRail({
                                 aria-current={active ? "true" : undefined}
                               >
                                 <span className={styles.titleRow}>
-                                  {thread.pinned ? <span className={styles.pin}>置顶</span> : null}
+                                  {thread.pinned ? <span className={styles.pin}>{ct("置顶")}</span> : null}
                                   <span className={styles.title}>
-                                    {thread.title || "未命名会话"}
+                                    {thread.title || ct("未命名会话")}
                                   </span>
                                   {unread > 0 ? (
                                     <span
                                       className={styles.unreadBadge}
                                       data-testid="thread-unread"
-                                      aria-label={`${unread} 条未读`}
+                                      aria-label={ct("{n} 条未读", { n: unread })}
                                     >
                                       {unread > 99 ? "99+" : unread}
                                     </span>
@@ -445,7 +458,7 @@ export function ThreadRail({
                                     className={styles.sharedTag}
                                     data-testid="thread-readonly-tag"
                                   >
-                                    共享只读
+                                    {ct("共享只读")}
                                   </span>
                                 ) : (
                                   <SessionMenu
@@ -472,7 +485,7 @@ export function ThreadRail({
                               return next;
                             })}
                           >
-                            展开更多（还有 {hiddenCount} 条）
+                            {ct("展开更多（还有 {n} 条）", { n: hiddenCount })}
                           </button>
                         ) : null}
                         {canToggle && isExpanded ? (
@@ -486,12 +499,12 @@ export function ThreadRail({
                               return next;
                             })}
                           >
-                            收起
+                            {ct("收起")}
                           </button>
                         ) : null}
                       </div>
                     ) : group.threads.length === 0 ? (
-                      <p className={styles.emptyHint}>还没有对话</p>
+                      <p className={styles.emptyHint}>{ct("还没有对话")}</p>
                     ) : null}
                   </section>
                 );
@@ -501,10 +514,10 @@ export function ThreadRail({
         ) : null}
 
         {tab === "team" ? (
-          teamsLoading ? <Loading label="载入团队…" /> : teams.length === 0 ? (
+          teamsLoading ? <Loading label={ct("载入团队…")} /> : teams.length === 0 ? (
             <Empty
-              title="还没有团队"
-              hint="在专家页创建团队；团队任务从专家页并行派发，会话栏展示团队入口。"
+              title={ct("还没有团队")}
+              hint={ct("在专家页创建团队；团队任务从专家页并行派发，会话栏展示团队入口。")}
             />
           ) : (
             teams.map((team) => {
@@ -524,8 +537,8 @@ export function ThreadRail({
                   <span className={styles.teamMeta}>
                     <b>{team.name}</b>
                     <small>
-                      {team.memberCount} 位成员
-                      {lead ? ` · 负责人 ${lead.name}` : ""}
+                      {ct("{n} 位成员", { n: team.memberCount })}
+                      {lead ? ` · ${ct("负责人 {name}", { name: lead.name })}` : ""}
                     </small>
                   </span>
                 </button>
@@ -536,8 +549,8 @@ export function ThreadRail({
 
         {tab === "cloud" ? (
           <Empty
-            title="云端协同随 v1.1 提供"
-            hint="跨实例连接需要控制器与端到端鉴权；接入后这里可选择云端专家并发起对话。"
+            title={ct("云端协同随 v1.1 提供")}
+            hint={ct("跨实例连接需要控制器与端到端鉴权；接入后这里可选择云端专家并发起对话。")}
           />
         ) : null}
       </div>

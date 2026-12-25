@@ -110,6 +110,18 @@ test("tasks and inbox page bodies render English copy", async ({ page }) => {
   );
 });
 
+test("chat page body renders English copy", async ({ page }) => {
+  await login(page);
+  await page.goto("/chat");
+  await switchToEnglish(page);
+  await expect(page.getByRole("complementary", { name: "Chat list" })).toBeVisible();
+  await expect(page.getByPlaceholder("Search experts or chats")).toBeVisible();
+  await expect(page.getByRole("heading", { level: 2 })).toContainText(
+    "What would you like to work on first?",
+  );
+  await expect(page.getByTestId("new-chat").first()).toContainText("New chat");
+});
+
 test("account menu language toggle switches locale without reload", async ({ page }) => {
   await login(page);
   await expect(page.locator("html")).toHaveAttribute("lang", "zh-CN");

@@ -1,5 +1,7 @@
 /** Parse the optional structured question block emitted in Ask mode. */
 
+import { chatText } from "@/lib/chatI18n";
+
 export interface AskQuestion {
   id: string;
   question: string;
@@ -61,7 +63,7 @@ export function formatAnswers(
 ): string {
   const lines = questions.flatMap((question) => {
     const answer = answers[question.id]?.trim();
-    return answer ? [`${question.id}. ${question.question}\n答：${answer}`] : [];
+    return answer ? [`${question.id}. ${question.question}\n${chatText("答：{answer}", { answer })}`] : [];
   });
-  return `对澄清问题的回答：\n${lines.join("\n")}`;
+  return `${chatText("对澄清问题的回答：")}\n${lines.join("\n")}`;
 }

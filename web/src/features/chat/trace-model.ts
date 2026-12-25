@@ -7,6 +7,9 @@
  */
 
 import type { TraceEvent } from "@/lib/api/wire";
+import { chatText } from "@/lib/chatI18n";
+import { getLocale, type Locale } from "@/lib/i18n";
+import { toolLabel } from "./message-trace";
 
 export type TraceKind =
   | "user" | "model" | "assistant" | "tool" | "approval" | "context" | "turn";
@@ -75,7 +78,10 @@ function toolInput(payload: Record<string, unknown>): unknown {
 
 export function buildTrace(
   events: TraceEvent[] | undefined,
+  locale: Locale = getLocale(),
 ): { groups: TraceGroup[]; items: TraceItem[] } {
+  const tr = (source: string, params?: Record<string, string | number>) =>
+    chatText(source, params, locale);
   const groups = new Map<string, TraceGroup>();
   const tools = new Map<string, TraceItem>();
   const seqToItem = new Map<string, TraceItem>();
@@ -112,7 +118,7 @@ export function buildTrace(
       case "message.user": {
         const content = String(payload.content ?? "");
         push(event, {
-          id: `u-${event.seq}`, kind: "user", label: LABEL.user,
+          id: `u-${event.seq}`, kind: "user", label: tr(LABEL.user),
           title: preview(content, 90), detail: content, ts: event.ts,
           status: "ok", input: content,
         });
@@ -121,7 +127,7 @@ export function buildTrace(
       case "message.assistant": {
         const content = String(payload.content ?? "");
         push(event, {
-          id: `a-${event.seq}`, kind: "assistant", label: LABEL.assistant,
+          id: `a-${event.seq}`, kind: "assistant", label: tr(LABEL.assistant),
           title: preview(content, 90), detail: content, ts: event.ts,
           status: "ok", output: content,
         });
@@ -130,8 +136,8 @@ export function buildTrace(
       case "turn.started": {
         const model = String(payload.model ?? "");
         push(event, {
-          id: `m-${event.seq}`, kind: "model", label: LABEL.model,
-          title: `模型 ${model} 开始`, detail: "", ts: event.ts,
+          id: `m-${event.seq}`, kind: "model", label: tr(LABEL.model),
+          title: tr("模型 {model} 开始", { model }), detail: "", ts: event.ts,
           status: "running", input: { model }, output: undefined,
         });
         break;
@@ -139,7 +145,7 @@ export function buildTrace(
       case "message.completed": {
         const content = textOfBlocks(payload.blocks);
         push(event, {
-          id: `a-${event.seq}`, kind: "assistant", label: LABEL.assistant,
+          id: `a-${event.seq}`, kind: "assistant", label: tr(LABEL.assistant),
           title: preview(content, 90), detail: content, ts: event.ts,
           status: "ok", output: content,
         });
@@ -150,8 +156,9 @@ export function buildTrace(
         const name = String(payload.name ?? "tool");
         const input = toolInput(payload);
         const item = push(event, {
-          id: `t-${callId}`, kind: "tool", label: LABEL.tool,
-          title: `${name} ${preview(input, 70)}`, detail: "", ts: event.ts,
+          id: `t-${callId}`, kind: "tool", label: tr(LABEL.tool),
+          title: `${toolLabel(name, locale === "en-US" ? "en" : "zh")} ${preview(input, 70)}`,
+          detail: "", ts: event.ts,
           status: "running", input,
         });
         tools.set(callId, item);
@@ -171,16 +178,16 @@ export function buildTrace(
       }
       case "approval.requested":
         push(event, {
-          id: `ap-${event.seq}`, kind: "approval", label: LABEL.approval,
-          title: `等待确认 · ${String(payload.tool ?? "")}`,
+          id: `ap-${event.seq}`, kind: "approval", label: tr(LABEL.approval),
+          title: tr("等待确认 · {tool}", { tool: String(payload.tool ?? "") }),
           detail: preview(payload.args_preview ?? payload.question, 300),
           ts: event.ts, status: "waiting", input: payload,
         });
         break;
       case "approval.resolved":
         push(event, {
-          id: `ap-${event.seq}`, kind: "approval", label: LABEL.approval,
-          title: `审批结果 · ${String(payload.decision ?? "")}`,
+          id: `ap-${event.seq}`, kind: "approval", label: tr(LABEL.approval),
+          title: tr("审批结果 · {decision}", { decision: String(payload.decision ?? "") }),
           detail: "", ts: event.ts, status: "ok",
           output: payload.decision,
         });
@@ -188,8 +195,8 @@ export function buildTrace(
       case "context.knowledge": {
         const citations = Array.isArray(payload.citations) ? payload.citations : [];
         push(event, {
-          id: `c-${event.seq}`, kind: "context", label: LABEL.context,
-          title: `知识库命中 ${citations.length} 条`,
+          id: `c-${event.seq}`, kind: "context", label: tr(LABEL.context),
+          title: tr("知识库命中 {n} 条", { n: citations.length }),
           detail: citations
             .map((row) => {
               const item = row as Record<string, unknown>;
@@ -210,8 +217,8 @@ export function buildTrace(
           if (event.ts > model.ts) model.durationMs = (event.ts - model.ts) * 1000;
         }
         push(event, {
-          id: `f-${event.seq}`, kind: "turn", label: LABEL.turn,
-          title: `回合结束 · ${String(payload.status ?? "")}`,
+          id: `f-${event.seq}`, kind: "turn", label: tr(LABEL.turn),
+          title: tr("回合结束 · {status}", { status: String(payload.status ?? "") }),
           detail: "", ts: event.ts,
           status: payload.status === "completed" ? "ok" : "neutral",
           output: payload.status,
@@ -221,9 +228,9 @@ export function buildTrace(
       case "turn.cancel_requested":
       case "turn.requeued":
         push(event, {
-          id: `r-${event.seq}`, kind: "turn", label: LABEL.turn,
+          id: `r-${event.seq}`, kind: "turn", label: tr(LABEL.turn),
           title: event.type === "turn.cancel_requested"
-            ? "收到停止请求" : "回合重新排队",
+            ? tr("收到停止请求") : tr("回合重新排队"),
           detail: "", ts: event.ts, status: "waiting", input: payload,
         });
         break;

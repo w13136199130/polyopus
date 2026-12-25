@@ -7,6 +7,8 @@ import { workspace, workspaceDownloadUrl } from "@/lib/api/endpoints";
 import { MarkdownView } from "@/components/markdown/MarkdownView";
 import { summarizeTrace } from "../message-trace";
 import type { TraceEvent, WorkspaceEntry, WorkspaceTree } from "@/lib/api/wire";
+import { getLocale } from "@/lib/i18n";
+import { chatText, useChatT } from "@/lib/chatI18n";
 import styles from "./Dock.module.css";
 
 export type DockTab = "files" | "workspace" | "browser" | "trace" | "terminal";
@@ -68,7 +70,10 @@ function flatFiles(
 function sortedItems(items: WorkspaceEntry[]): WorkspaceEntry[] {
   return [...items].sort((left, right) => {
     if (left.type !== right.type) return left.type === "dir" ? -1 : 1;
-    return left.name.localeCompare(right.name, "zh-Hans-CN");
+    return left.name.localeCompare(
+      right.name,
+      getLocale() === "en-US" ? "en" : "zh-Hans-CN",
+    );
   });
 }
 
@@ -76,7 +81,7 @@ function modifiedLabel(ts: number): string {
   if (!ts) return "—";
   const date = new Date(ts * 1000);
   const now = new Date();
-  const time = date.toLocaleTimeString("zh-CN", {
+  const time = date.toLocaleTimeString(getLocale() === "en-US" ? "en-US" : "zh-CN", {
     hour: "2-digit", minute: "2-digit",
   });
   if (date.getFullYear() === now.getFullYear()) {
@@ -103,7 +108,7 @@ function fileTree(
                 type="button"
                 className={styles.dirToggle}
                 aria-expanded={isOpen}
-                title={DIR_HINTS[item.name] ?? item.path}
+                title={DIR_HINTS[item.name] ? chatText(DIR_HINTS[item.name]) : item.path}
                 onClick={() => onToggle(item.path)}
               >
                 <svg
@@ -134,8 +139,8 @@ function fileTree(
                 <button
                   type="button"
                   className={styles.rowAction}
-                  title="预览"
-                  aria-label={`预览 ${labelOf(item)}`}
+                  title={chatText("预览")}
+                  aria-label={chatText("预览 {path}", { path: labelOf(item) })}
                   onClick={() => onOpen(item.path)}
                 >
                   <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -179,6 +184,7 @@ export function FilePreview({
   onClose: () => void;
   onSaved?: () => void;
 }) {
+  const ct = useChatT();
   const kind = previewKind(path);
   const media = kind === "image" || kind === "pdf"
     || kind === "audio" || kind === "video";
@@ -214,7 +220,7 @@ export function FilePreview({
       await file.refetch();
       onSaved?.();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "保存失败");
+      setError(cause instanceof Error ? cause.message : ct("保存失败"));
     } finally {
       setSaving(false);
     }
@@ -270,7 +276,7 @@ export function FilePreview({
               data-testid="workspace-file-preview"
               onClick={() => setSource(false)}
             >
-              预览
+              {ct("预览")}
             </button>
             <button
               type="button"
@@ -278,7 +284,7 @@ export function FilePreview({
               data-testid="workspace-file-source"
               onClick={() => setSource(true)}
             >
-              源码
+              {ct("源码")}
             </button>
           </span>
         ) : null}
@@ -292,19 +298,19 @@ export function FilePreview({
               setEditing(true);
             }}
           >
-            编辑
+            {ct("编辑")}
           </Button>
         ) : null}
         {editing ? (
           <>
-            <Button size="sm" variant="ghost" onClick={() => setEditing(false)}>取消</Button>
+            <Button size="sm" variant="ghost" onClick={() => setEditing(false)}>{ct("取消")}</Button>
             <Button
               size="sm"
               data-testid="workspace-file-save"
               loading={saving}
               onClick={() => void submit()}
             >
-              保存
+              {ct("保存")}
             </Button>
           </>
         ) : null}
@@ -313,13 +319,13 @@ export function FilePreview({
           href={workspaceDownloadUrl(scope, path)}
           download
         >
-          下载
+          {ct("下载")}
         </a>
         <button
           type="button"
           className={styles.previewClose}
           onClick={onClose}
-          aria-label="关闭预览"
+          aria-label={ct("关闭预览")}
         >
           ×
         </button>
@@ -344,10 +350,12 @@ export function FilePreview({
           <video className={styles.mediaVideo} src={mediaUrl} controls />
         </div>
       ) : file.isLoading ? (
-        <Loading label="读取文件…" />
+        <Loading label={ct("读取文件…")} />
       ) : file.isError ? (
         <p className={styles.errorText}>
-          {isUpload ? "无法预览（二进制或过大），可点击下载查看。" : "无法预览（二进制或过大）。"}
+          {isUpload
+            ? ct("无法预览（二进制或过大），可点击下载查看。")
+            : ct("无法预览（二进制或过大）。")}
         </p>
       ) : editing ? (
         <>
@@ -357,16 +365,16 @@ export function FilePreview({
               {([
                 ["H1", () => linePrefix("# ")],
                 ["H2", () => linePrefix("## ")],
-                ["B", () => surround("**", "**", "加粗文本")],
-                ["I", () => surround("*", "*", "斜体文本")],
+                ["B", () => surround("**", "**", ct("加粗文本"))],
+                ["I", () => surround("*", "*", ct("斜体文本"))],
                 ["•", () => linePrefix("- ")],
                 ["1.", () => linePrefix("1. ")],
                 [">", () => linePrefix("> ")],
-                ["`", () => surround("`", "`", "代码")],
-                ["表格", () => insertBlock(
-                  "| 列 1 | 列 2 |\n| --- | --- |\n| 内容 | 内容 |\n",
+                ["`", () => surround("`", "`", ct("代码"))],
+                [ct("表格"), () => insertBlock(
+                  `| ${ct("列 1")} | ${ct("列 2")} |\n| --- | --- |\n| ${ct("内容")} | ${ct("内容")} |\n`,
                 )],
-                ["链接", () => surround("[", "](https://)", "链接文本")],
+                [ct("链接"), () => surround("[", "](https://)", ct("链接文本"))],
               ] as Array<[string, () => void]>).map(([label, action]) => (
                 <button
                   key={label}
@@ -389,7 +397,7 @@ export function FilePreview({
           />
           {isMarkdown ? (
             <>
-              <div className={styles.mdHint}>Markdown 实时预览</div>
+              <div className={styles.mdHint}>{ct("Markdown 实时预览")}</div>
               <div className={styles.mdPreview} data-testid="markdown-live-preview">
                 <MarkdownView content={text || " "} compact />
               </div>
@@ -436,36 +444,36 @@ function traceRow(event: TraceEvent): TraceRowView | null {
   const payload = event.payload as Record<string, unknown>;
   switch (event.type) {
     case "turn.queued":
-      return { category: "turn", label: "回合", tone: "neutral", summary: "消息入队" };
+      return { category: "turn", label: chatText("回合"), tone: "neutral", summary: chatText("消息入队") };
     case "message.user":
       return {
-        category: "user", label: "用户", tone: "info",
+        category: "user", label: chatText("用户"), tone: "info",
         summary: preview(payload.content, 110),
       };
     case "message.assistant":
       return {
-        category: "message", label: "回复", tone: "ok",
+        category: "message", label: chatText("回复"), tone: "ok",
         summary: preview(payload.content, 110),
       };
     case "turn.started":
       return {
-        category: "turn", label: "回合", tone: "info",
-        summary: `模型 ${String(payload.model ?? "")} 开始`,
+        category: "turn", label: chatText("回合"), tone: "info",
+        summary: chatText("模型 {model} 开始", { model: String(payload.model ?? "") }),
       };
     case "turn.finished":
       return {
-        category: "turn", label: "回合", tone: "ok",
-        summary: `结束 · ${String(payload.status ?? "")}`,
+        category: "turn", label: chatText("回合"), tone: "ok",
+        summary: chatText("结束 · {status}", { status: String(payload.status ?? "") }),
       };
     case "turn.cancel_requested":
-      return { category: "turn", label: "回合", tone: "warn", summary: "收到停止请求" };
+      return { category: "turn", label: chatText("回合"), tone: "warn", summary: chatText("收到停止请求") };
     case "turn.requeued":
       return {
-        category: "turn", label: "回合", tone: "warn",
-        summary: payload.reason === "edit" ? "编辑后重跑" : "重新生成",
+        category: "turn", label: chatText("回合"), tone: "warn",
+        summary: payload.reason === "edit" ? chatText("编辑后重跑") : chatText("重新生成"),
       };
     case "message.started":
-      return { category: "message", label: "回复", tone: "info", summary: "开始生成" };
+      return { category: "message", label: chatText("回复"), tone: "info", summary: chatText("开始生成") };
     case "message.completed": {
       const blocks = Array.isArray(payload.blocks) ? payload.blocks : [];
       const text = blocks
@@ -473,40 +481,40 @@ function traceRow(event: TraceEvent): TraceRowView | null {
         .map((block) => String((block as { text?: string }).text ?? ""))
         .join("");
       return {
-        category: "message", label: "回复", tone: "ok",
-        summary: preview(text) || "回复完成",
+        category: "message", label: chatText("回复"), tone: "ok",
+        summary: preview(text) || chatText("回复完成"),
       };
     }
     case "tool.started":
       return {
-        category: "tool", label: "工具", tone: "info",
+        category: "tool", label: chatText("工具"), tone: "info",
         summary: `${String(payload.name ?? "tool")} ${preview(payload.args_preview, 70)}`,
       };
     case "tool.completed":
       return {
-        category: "tool", label: "工具", tone: "ok",
-        summary: preview(payload.output, 90) || "工具输出已返回",
+        category: "tool", label: chatText("工具"), tone: "ok",
+        summary: preview(payload.output, 90) || chatText("工具输出已返回"),
       };
     case "tool.failed":
       return {
-        category: "tool", label: "工具", tone: "bad",
-        summary: `${String(payload.code ?? "失败")} ${preview(payload.message, 70)}`,
+        category: "tool", label: chatText("工具"), tone: "bad",
+        summary: `${String(payload.code ?? chatText("失败"))} ${preview(payload.message, 70)}`,
       };
     case "approval.requested":
       return {
-        category: "approval", label: "审批", tone: "warn",
-        summary: `等待确认 · ${String(payload.tool ?? "")}`,
+        category: "approval", label: chatText("审批"), tone: "warn",
+        summary: chatText("等待确认 · {tool}", { tool: String(payload.tool ?? "") }),
       };
     case "approval.resolved":
       return {
-        category: "approval", label: "审批", tone: "ok",
-        summary: `已处理 · ${String(payload.decision ?? "")}`,
+        category: "approval", label: chatText("审批"), tone: "ok",
+        summary: chatText("已处理 · {decision}", { decision: String(payload.decision ?? "") }),
       };
     case "context.knowledge": {
       const citations = Array.isArray(payload.citations) ? payload.citations : [];
       return {
-        category: "context", label: "上下文", tone: "neutral",
-        summary: `知识库命中 ${citations.length} 条`,
+        category: "context", label: chatText("上下文"), tone: "neutral",
+        summary: chatText("知识库命中 {n} 条", { n: citations.length }),
       };
     }
     default:
@@ -531,6 +539,7 @@ export function Dock({
   treeLoading, onOpenTrace, onRefreshTree, width, requestedPreview,
   onConsumedPreview, onExpandWorkspace,
 }: Props) {
+  const ct = useChatT();
   const navigate = useNavigate();
   const [preview, setPreview] = useState<string | null>(null);
   const openFullWorkspace = () => {
@@ -580,7 +589,7 @@ export function Dock({
   return (
     <aside
       className={styles.dock}
-      aria-label="会话 Dock"
+      aria-label={ct("会话 Dock")}
       style={width ? { width, flexBasis: width } : undefined}
     >
       <div className={styles.head}>
@@ -594,21 +603,21 @@ export function Dock({
             onClick={() => onTab(id)}
             data-testid={`dock-${id}`}
           >
-            {label}
+            {ct(label)}
           </button>
         ))}
         <span className={styles.spacer} />
         <button
           type="button"
           className={styles.expand}
-          title="在全屏工作区打开"
-          aria-label="在全屏工作区打开"
+          title={ct("在全屏工作区打开")}
+          aria-label={ct("在全屏工作区打开")}
           data-testid="dock-expand-workspace"
           onClick={openFullWorkspace}
         >
           ⤢
         </button>
-        <button type="button" className={styles.close} onClick={onClose} aria-label="关闭 Dock">
+        <button type="button" className={styles.close} onClick={onClose} aria-label={ct("关闭 Dock")}>
           ×
         </button>
       </div>
@@ -625,15 +634,15 @@ export function Dock({
 
         {!preview && tab === "files" ? (
           !threadId ? (
-            <p className={styles.hint}>先打开一个会话。</p>
+            <p className={styles.hint}>{ct("先打开一个会话。")}</p>
           ) : sessionFiles.length === 0 ? (
             <Empty
-              title="本会话还没有文件改动"
-              hint="模型写入文件后会出现在这里；完整目录见「工作区」。"
+              title={ct("本会话还没有文件改动")}
+              hint={ct("模型写入文件后会出现在这里；完整目录见「工作区」。")}
             />
           ) : (
             <>
-              <p className={styles.crumb}>本会话文件 · {sessionFiles.length}</p>
+              <p className={styles.crumb}>{ct("本会话文件 · {n}", { n: sessionFiles.length })}</p>
               <div className={styles.fileList} data-testid="dock-session-files">
                 {sessionFiles.map(([path, bytes]) => (
                   <div key={path} className={styles.fileRow} data-testid="dock-session-file">
@@ -651,8 +660,8 @@ export function Dock({
                     <button
                       type="button"
                       className={styles.rowAction}
-                      title="预览"
-                      aria-label={`预览 ${path}`}
+                      title={ct("预览")}
+                      aria-label={ct("预览 {path}", { path })}
                       onClick={() => setPreview(path)}
                     >
                       <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -669,18 +678,18 @@ export function Dock({
 
         {!preview && tab === "workspace" ? (
           treeLoading ? (
-            <Loading label="读取工作区…" />
+            <Loading label={ct("读取工作区…")} />
           ) : !tree?.items.length ? (
-            <Empty title="工作区是空的" hint="模型用工具写文件后会出现在这里。" />
+            <Empty title={ct("工作区是空的")} hint={ct("模型用工具写文件后会出现在这里。")} />
           ) : (
             <>
-              <p className={styles.crumb}>工作区 / {scopeLabel}</p>
+              <p className={styles.crumb}>{ct("工作区 / {scope}", { scope: scopeLabel })}</p>
               <div className={styles.treeSearch}>
                 <input
                   className={styles.searchInput}
                   type="search"
-                  placeholder="搜索工作区文件"
-                  aria-label="搜索工作区文件"
+                  placeholder={ct("搜索工作区文件")}
+                  aria-label={ct("搜索工作区文件")}
                   data-testid="workspace-search"
                   value={treeQuery}
                   onChange={(event) => setTreeQuery(event.target.value)}
@@ -688,8 +697,8 @@ export function Dock({
                 <button
                   type="button"
                   className={styles.refreshBtn}
-                  title="刷新工作区"
-                  aria-label="刷新工作区"
+                  title={ct("刷新工作区")}
+                  aria-label={ct("刷新工作区")}
                   onClick={() => onRefreshTree?.()}
                 >
                   ↻
@@ -699,20 +708,20 @@ export function Dock({
                     type="button"
                     className={styles.tidyBtn}
                     data-testid="workspace-tidy"
-                    title="把根目录文件整理到 产出/"
+                    title={ct("把根目录文件整理到 产出/")}
                     onClick={() => setTidyOpen(true)}
                   >
-                    整理
+                    {ct("整理")}
                   </button>
                 ) : null}
                 <button
                   type="button"
                   className={styles.tidyBtn}
                   data-testid="workspace-expand"
-                  title="在全屏工作区打开"
+                  title={ct("在全屏工作区打开")}
                   onClick={openFullWorkspace}
                 >
-                  展开
+                  {ct("展开")}
                 </button>
               </div>
               {tidyNote ? <p className={styles.tidyNote}>{tidyNote}</p> : null}
@@ -740,8 +749,8 @@ export function Dock({
                         <button
                           type="button"
                           className={styles.rowAction}
-                          title="预览"
-                          aria-label={`预览 ${labelOf(item)}`}
+                          title={ct("预览")}
+                          aria-label={ct("预览 {path}", { path: labelOf(item) })}
                           onClick={() => setPreview(item.path)}
                         >
                           <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -755,9 +764,9 @@ export function Dock({
               ) : (
                 <>
                   <div className={styles.treeHead}>
-                    <span>名称</span>
-                    <span>大小</span>
-                    <span>修改时间</span>
+                    <span>{ct("名称")}</span>
+                    <span>{ct("大小")}</span>
+                    <span>{ct("修改时间")}</span>
                   </div>
                   {fileTree(
                     visibleItems,
@@ -772,26 +781,26 @@ export function Dock({
                   )}
                 </>
               )}
-              {tree?.truncated ? <p className={styles.hint}>仅显示前 500 项。</p> : null}
+              {tree?.truncated ? <p className={styles.hint}>{ct("仅显示前 500 项。")}</p> : null}
             </>
           )
         ) : null}
 
         {tab === "browser" ? (
-          <Empty title="还没有浏览器会话" hint="工具打开网页后会出现在这里（v1.1）。" />
+          <Empty title={ct("还没有浏览器会话")} hint={ct("工具打开网页后会出现在这里（v1.1）。")} />
         ) : null}
 
         {tab === "trace" ? (
           !threadId ? (
-            <p className={styles.hint}>先打开一个会话。</p>
+            <p className={styles.hint}>{ct("先打开一个会话。")}</p>
           ) : traceLoading && !trace ? (
-            <Loading label="读取轨迹…" />
+            <Loading label={ct("读取轨迹…")} />
           ) : rows.length === 0 ? (
-            <Empty title="还没有运行记录" hint="发送消息后，模型、工具与审批步骤会出现在这里。" />
+            <Empty title={ct("还没有运行记录")} hint={ct("发送消息后，模型、工具与审批步骤会出现在这里。")} />
           ) : (
             <>
               <div className={styles.traceTools}>
-                <span className={styles.traceTitle}>本会话全部轨迹</span>
+                <span className={styles.traceTitle}>{ct("本会话全部轨迹")}</span>
                 <span className={styles.spacer} />
                 <button
                   type="button"
@@ -799,9 +808,9 @@ export function Dock({
                   onClick={onOpenTrace}
                   data-testid="trace-open-full"
                 >
-                  展开完整轨迹
+                  {ct("展开完整轨迹")}
                 </button>
-                <span className={styles.hint}>{rows.length} 条</span>
+                <span className={styles.hint}>{ct("{n} 条", { n: rows.length })}</span>
               </div>
               <div className={styles.traceList}>
                 {rows.map(({ event, row }) => (
@@ -812,7 +821,7 @@ export function Dock({
                   >
                     <summary className={styles.traceHead}>
                       <span className={styles.time}>
-                        {new Date(event.ts * 1000).toLocaleTimeString("zh-CN", {
+                        {new Date(event.ts * 1000).toLocaleTimeString(getLocale() === "en-US" ? "en-US" : "zh-CN", {
                           hour: "2-digit", minute: "2-digit", second: "2-digit",
                         })}
                       </span>
@@ -827,9 +836,9 @@ export function Dock({
                         <dt>seq</dt><dd>{event.seq > 0 ? event.seq : "message"}</dd>
                         <dt>turn</dt><dd>{event.turnId ?? "—"}</dd>
                         <dt>run</dt><dd>{event.runId ?? "—"}</dd>
-                        <dt>时间</dt><dd>{new Date(event.ts * 1000).toLocaleString("zh-CN")}</dd>
+                        <dt>{ct("时间")}</dt><dd>{new Date(event.ts * 1000).toLocaleString(getLocale() === "en-US" ? "en-US" : "zh-CN")}</dd>
                       </dl>
-                      <div className={styles.tracePayloadHead}>输入 / 输出 / 原始载荷</div>
+                      <div className={styles.tracePayloadHead}>{ct("输入 / 输出 / 原始载荷")}</div>
                       <pre className={styles.tracePayload}>{payloadText(event)}</pre>
                     </div>
                   </details>
@@ -841,9 +850,9 @@ export function Dock({
 
         {tab === "terminal" ? (
           !threadId ? (
-            <p className={styles.hint}>先打开一个会话。</p>
+            <p className={styles.hint}>{ct("先打开一个会话。")}</p>
           ) : toolEvents.length === 0 ? (
-            <Empty title="还没有工具调用" hint="模型执行工具时，命令与输出会显示在这里。" />
+            <Empty title={ct("还没有工具调用")} hint={ct("模型执行工具时，命令与输出会显示在这里。")} />
           ) : (
             <div className={styles.terminal}>
               {toolEvents.map((event) => {
@@ -876,12 +885,12 @@ export function Dock({
       <Dialog
         open={tidyOpen}
         onOpenChange={setTidyOpen}
-        title="整理根目录？"
+        title={ct("整理根目录？")}
         width={400}
         align="top"
         footer={
           <>
-            <Button variant="secondary" onClick={() => setTidyOpen(false)}>取消</Button>
+            <Button variant="secondary" onClick={() => setTidyOpen(false)}>{ct("取消")}</Button>
             <Button
               data-testid="workspace-tidy-confirm"
               loading={tidyBusy}
@@ -895,27 +904,28 @@ export function Dock({
                     setExpanded(new Set());
                     setTidyNote(
                       result.moved.length
-                        ? `已整理 ${result.moved.length} 个文件到 产出/`
-                        : "根目录没有需要整理的文件",
+                        ? ct("已整理 {n} 个文件到 产出/", { n: result.moved.length })
+                        : ct("根目录没有需要整理的文件"),
                     );
                     onRefreshTree?.();
                   })
                   .catch((cause: unknown) => {
                     setTidyNote(
-                      cause instanceof Error ? `整理失败：${cause.message}` : "整理失败",
+                      cause instanceof Error
+                        ? ct("整理失败：{error}", { error: cause.message })
+                        : ct("整理失败"),
                     );
                   })
                   .finally(() => setTidyBusy(false));
               }}
             >
-              整理
+              {ct("整理")}
             </Button>
           </>
         }
       >
         <p className={styles.dialogText}>
-          根目录的普通文件会移动到「产出」（outputs/）；重名自动加序号，
-          历史产物引用会同步更新。目录与隐藏文件保持不变。
+          {ct("根目录的普通文件会移动到「产出」（outputs/）；重名自动加序号，历史产物引用会同步更新。目录与隐藏文件保持不变。")}
         </p>
       </Dialog>
 

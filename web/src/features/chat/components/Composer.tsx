@@ -17,6 +17,7 @@ import type {
   WorkspaceEntry,
 } from "@/lib/api/wire";
 import { attachments as attachmentsApi } from "@/lib/api/endpoints";
+import { useChatT } from "@/lib/chatI18n";
 import styles from "./Composer.module.css";
 
 type MenuKey =
@@ -152,6 +153,7 @@ export function Composer({
   queued = [], onQueue, onRemoveQueued, usage, threadId = null,
   slashCommands, slashCommandsLoading = false, onTextAssist,
 }: ComposerProps) {
+  const ct = useChatT();
   const [value, setValue] = useState("");
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [menu, setMenu] = useState<MenuKey>(null);
@@ -255,7 +257,7 @@ export function Composer({
     const room = Math.max(0, MAX_FILES - attachments.length);
     const picked = Array.from(files).slice(0, room);
     if (!picked.length) {
-      setFileError(`最多添加 ${MAX_FILES} 个附件`);
+      setFileError(ct("最多添加 {n} 个附件", { n: MAX_FILES }));
       return;
     }
     const problems: string[] = [];
@@ -263,7 +265,7 @@ export function Composer({
     const loaded = await Promise.all(
       picked.map(async (file): Promise<Attachment | null> => {
         if (file.size > MAX_FILE_BYTES) {
-          problems.push(`${file.name} 超过 10MB，未加入`);
+          problems.push(ct("{name} 超过 10MB，未加入", { name: file.name }));
           return null;
         }
         try {
@@ -277,7 +279,8 @@ export function Composer({
           } satisfies Attachment;
         } catch (error) {
           problems.push(
-            `${file.name} 上传失败${error instanceof Error ? `：${error.message}` : ""}`,
+            ct("{name} 上传失败", { name: file.name })
+            + (error instanceof Error ? `: ${error.message}` : ""),
           );
           return null;
         } finally {
@@ -313,7 +316,9 @@ export function Composer({
       const label = command.mode === "plan"
         ? "Plan"
         : command.mode === "ask" ? "Ask" : "Act";
-      onNotice?.(`已切换到 ${label} 模式：${command.description}。`);
+      onNotice?.(ct("已切换到 {label} 模式：{description}。", {
+        label, description: command.description,
+      }));
       return;
     }
     if (command.action === "help") {
@@ -322,7 +327,7 @@ export function Composer({
         .join("、");
       onNotice?.(
         list
-          ? `可用命令：${list}。输入 @ 可引用专家、知识库或文件。`
+          ? ct("可用命令：{list}。输入 @ 可引用专家、知识库或文件。", { list })
           : command.description,
       );
       return;
@@ -341,28 +346,32 @@ export function Composer({
       const next = await onTextAssist(trimmed, action);
       if (next) setValue((current) => (current === source ? next : current));
     } catch (error) {
-      setAssistError(
-        `文本处理失败：${error instanceof Error ? error.message : "请稍后重试"}`,
-      );
+      setAssistError(ct("文本处理失败：{error}", {
+        error: error instanceof Error ? error.message : ct("请稍后重试"),
+      }));
     } finally {
       setAssisting(null);
     }
   }
 
   const files = flattenFiles(mentionFiles);
-  const modelText = modelValue || modelLabel || "默认模型";
+  const modelText = modelValue || modelLabel || ct("默认模型");
   const modeText = mode === "ask" ? "Ask" : mode === "plan" ? "Plan" : "Act";
   const busy = disabled;
 
   const toolRows: Array<[MenuKey, string, string, string]> = [
-    ["mode", "✦", "对话模式", modeText],
-    ["model", "⚙", "模型", modelText],
-    ["connector", "⇄", "连接器", connectorIds.length ? `${connectorIds.length} 个` : "关"],
-    ["kb", "◇", "知识库", kbIds.length ? `${kbIds.length} 个` : "关"],
-    ["skills", "✧", "技能", "按专家"],
-    ["expert", "◉", "专家", `${experts.length} 位`],
-    ["subagent", "◈", "子智能体", subagentIds.length ? `${subagentIds.length} 个` : "关"],
-    ["approval", "✓", "审批策略", approvalPolicy === "auto" ? "全允许" : "每次"],
+    ["mode", "✦", ct("对话模式"), modeText],
+    ["model", "⚙", ct("模型"), modelText],
+    ["connector", "⇄", ct("连接器"), connectorIds.length
+      ? ct("{n} 个", { n: connectorIds.length }) : ct("关")],
+    ["kb", "◇", ct("知识库"), kbIds.length
+      ? ct("{n} 个", { n: kbIds.length }) : ct("关")],
+    ["skills", "✧", ct("技能"), ct("按专家")],
+    ["expert", "◉", ct("专家"), ct("{n} 位", { n: experts.length })],
+    ["subagent", "◈", ct("子智能体"), subagentIds.length
+      ? ct("{n} 个", { n: subagentIds.length }) : ct("关")],
+    ["approval", "✓", ct("审批策略"), approvalPolicy === "auto"
+      ? ct("全允许") : ct("每次")],
   ];
   const showToolMenu = menu === "plus" || TOOL_MENUS.has(menu);
 
@@ -373,9 +382,11 @@ export function Composer({
       {hasUsage && usage ? (
         <div className={styles.usageBar} data-testid="chat-usage">
           <span className={styles.usageMain}>
-            本次对话 <b>{usage.input.toLocaleString()}</b> 输入 /{" "}
-            <b>{usage.output.toLocaleString()}</b> 输出
-            {usage.cached > 0 ? <i>缓存 {usage.cached.toLocaleString()}</i> : null}
+            {ct("本次对话")} <b>{usage.input.toLocaleString()}</b> {ct("输入")} /{" "}
+            <b>{usage.output.toLocaleString()}</b> {ct("输出")}
+            {usage.cached > 0 ? (
+              <i>{ct("缓存 {n}", { n: usage.cached.toLocaleString() })}</i>
+            ) : null}
           </span>
           <span className={styles.spacer} />
           {usage.costMicros > 0 ? (
@@ -387,7 +398,9 @@ export function Composer({
       ) : null}
       {queued.length ? (
         <div className={styles.queueRow} data-testid="composer-queue">
-          <span className={styles.queueLabel}>队列 {queued.length}</span>
+          <span className={styles.queueLabel}>
+            {ct("队列 {n}", { n: queued.length })}
+          </span>
           {queued.map((entry, index) => {
             const item = typeof entry === "string"
               ? { key: `${entry}-${index}`, text: entry, status: undefined }
@@ -396,12 +409,12 @@ export function Composer({
               <span
                 key={item.key ?? `${item.text}-${index}`}
                 className={styles.queueChip}
-                title={item.status === "queued" ? "已发送到插话队列" : undefined}
+                title={item.status === "queued" ? ct("已发送到插话队列") : undefined}
               >
                 {item.text.length > 32 ? `${item.text.slice(0, 32)}…` : item.text}
                 <button
                   type="button"
-                  aria-label={`撤回队列消息 ${index + 1}`}
+                  aria-label={ct("撤回队列消息 {n}", { n: index + 1 })}
                   onClick={() => onRemoveQueued?.(index)}
                 >
                   ×
@@ -422,7 +435,7 @@ export function Composer({
               <span aria-hidden="true">▤</span> {file.name}
               <button
                 type="button"
-                aria-label={`移除附件 ${file.name}`}
+                aria-label={ct("移除附件 {name}", { name: file.name })}
                 onClick={() => setAttachments((current) =>
                   current.filter((_, i) => i !== index))}
               >
@@ -433,23 +446,25 @@ export function Composer({
         </div>
       ) : null}
       {uploading > 0 ? (
-        <p className={styles.fileError}>正在上传 {uploading} 个附件…</p>
+        <p className={styles.fileError}>
+          {ct("正在上传 {n} 个附件…", { n: uploading })}
+        </p>
       ) : null}
       {fileError ? <p className={styles.fileError}>{fileError}</p> : null}
       {onTextAssist && value.trim() ? (
         <div className={styles.enhanceRow} data-testid="composer-enhance">
-          <span className={styles.enhanceLabel}>输入增强</span>
+          <span className={styles.enhanceLabel}>{ct("输入增强")}</span>
           {ASSIST_ACTIONS.map(([action, label, title]) => (
             <button
               key={action}
               type="button"
               className={styles.enhanceBtn}
               data-testid={`composer-assist-${action}`}
-              title={title}
+              title={ct(title)}
               disabled={assisting !== null || busy}
               onClick={() => void applyAssist(action)}
             >
-              {assisting === action ? "处理中…" : label}
+              {assisting === action ? ct("处理中…") : ct(label)}
             </button>
           ))}
           {assistError ? (
@@ -465,12 +480,12 @@ export function Composer({
               showToolMenu ? styles.toolPopover : ""
             }`}
             role="dialog"
-            aria-label="输入选项"
+            aria-label={ct("输入选项")}
           >
             {showToolMenu ? (
               <div className={styles.toolShell}>
                 <div className={styles.toolNav}>
-                  <div className={styles.menuTitle}>更多工具</div>
+                  <div className={styles.menuTitle}>{ct("更多工具")}</div>
                   {toolRows.map(([key, icon, label, value]) => {
                     const testId = key === "connector"
                       ? "composer-connectors"
@@ -500,13 +515,13 @@ export function Composer({
                 <div className={styles.toolDetail}>
                   {menu === "plus" ? (
                     <p className={styles.toolHint}>
-                      选择左侧工具，配置本会话的模式、模型或上下文。
+                      {ct("选择左侧工具，配置本会话的模式、模型或上下文。")}
                     </p>
                   ) : null}
 
             {menu === "mode" ? (
               <div className={styles.menuList}>
-                <div className={styles.menuTitle}>运行模式（本会话）</div>
+                <div className={styles.menuTitle}>{ct("运行模式（本会话）")}</div>
                 {([
                   ["act", "Act", "直接执行；写操作仍按策略审批"],
                   ["ask", "Ask", "先澄清问题，不执行工具"],
@@ -523,7 +538,7 @@ export function Composer({
                     }}
                   >
                     <span>{label}</span>
-                    <span className={styles.menuMeta}>{hint}</span>
+                    <span className={styles.menuMeta}>{ct(hint)}</span>
                   </button>
                 ))}
               </div>
@@ -531,10 +546,10 @@ export function Composer({
 
             {menu === "model" ? (
               <div className={styles.menuList}>
-                <div className={styles.menuTitle}>选择模型（本会话）</div>
+                <div className={styles.menuTitle}>{ct("选择模型（本会话）")}</div>
                 {models.length === 0 ? (
                   <p className={styles.menuEmpty}>
-                    还没有可用模型，当前使用 FakeModel 模拟输出（仅开发/测试）；请在「管理 → 模型配置」接入提供商。
+                    {ct("还没有可用模型，当前使用 FakeModel 模拟输出（仅开发/测试）；请在「管理 → 模型配置」接入提供商。")}
                   </p>
                 ) : (
                   models.map((model) => (
@@ -561,21 +576,21 @@ export function Composer({
                       setMenu(null);
                     }}
                   >
-                    恢复默认模型
+                    {ct("恢复默认模型")}
                   </button>
                 ) : null}
                 <Link className={styles.menuClear} to="/admin?tab=models">
-                  管理模型
+                  {ct("管理模型")}
                 </Link>
               </div>
             ) : null}
 
             {menu === "kb" ? (
               <div className={styles.menuList}>
-                <div className={styles.menuTitle}>知识库（可多选）</div>
+                <div className={styles.menuTitle}>{ct("知识库（可多选）")}</div>
                 {kbs.length === 0 ? (
                   <p className={styles.menuEmpty}>
-                    还没有知识库。到「知识」页创建并上传文档后即可在这里启用。
+                    {ct("还没有知识库。到「知识」页创建并上传文档后即可在这里启用。")}
                   </p>
                 ) : (
                   kbs.map((kb) => (
@@ -586,7 +601,9 @@ export function Composer({
                         onChange={() => onToggleKb(kb.kbId)}
                       />
                       <span className={styles.checkName}>{kb.name}</span>
-                      <span className={styles.menuMeta}>{kb.docCount} 文档</span>
+                      <span className={styles.menuMeta}>
+                        {ct("{n} 文档", { n: kb.docCount })}
+                      </span>
                     </label>
                   ))
                 )}
@@ -596,22 +613,22 @@ export function Composer({
                     className={styles.menuClear}
                     onClick={() => kbIds.forEach((id) => onToggleKb(id))}
                   >
-                    全部关闭
+                    {ct("全部关闭")}
                   </button>
                 ) : null}
                 <p className={styles.menuHint}>
-                  启用的库会在每轮对话前检索，并把命中的片段作为依据交给模型。
+                  {ct("启用的库会在每轮对话前检索，并把命中的片段作为依据交给模型。")}
                 </p>
-                <Link className={styles.menuClear} to="/knowledge">管理知识库</Link>
+                <Link className={styles.menuClear} to="/knowledge">{ct("管理知识库")}</Link>
               </div>
             ) : null}
 
             {menu === "connector" ? (
               <div className={styles.menuList}>
-                <div className={styles.menuTitle}>连接器（可多选）</div>
+                <div className={styles.menuTitle}>{ct("连接器（可多选）")}</div>
                 {connectors.length === 0 ? (
                   <p className={styles.menuEmpty}>
-                    还没有连接器实例。到「连接」页添加 MCP 或内置连接器。
+                    {ct("还没有连接器实例。到「连接」页添加 MCP 或内置连接器。")}
                   </p>
                 ) : (
                   connectors.map((connector) => (
@@ -624,25 +641,27 @@ export function Composer({
                       <span className={styles.checkName}>{connector.displayName}</span>
                       <span className={styles.menuMeta}>
                         {connector.status === "authorized" || connector.configured
-                          ? "已连接"
-                          : "待配置"}
+                          ? ct("已连接")
+                          : ct("待配置")}
                       </span>
                     </label>
                   ))
                 )}
                 <p className={styles.menuHint}>
-                  选择会记录在本会话；连接器工具的执行委派在 v1.1 接入。
+                  {ct("选择会记录在本会话；连接器工具的执行委派在 v1.1 接入。")}
                 </p>
-                <Link className={styles.menuClear} to="/connections">管理连接器</Link>
+                <Link className={styles.menuClear} to="/connections">
+                  {ct("管理连接器")}
+                </Link>
               </div>
             ) : null}
 
             {menu === "subagent" ? (
               <div className={styles.menuList}>
-                <div className={styles.menuTitle}>子智能体（可多选）</div>
+                <div className={styles.menuTitle}>{ct("子智能体（可多选）")}</div>
                 {subagents.length === 0 ? (
                   <p className={styles.menuEmpty}>
-                    当前专家还没有子智能体。到「个性化 → 子智能体」新建或从分类安装。
+                    {ct("当前专家还没有子智能体。到「个性化 → 子智能体」新建或从分类安装。")}
                   </p>
                 ) : (
                   subagents.map((subagent) => (
@@ -661,29 +680,29 @@ export function Composer({
                         {subagent.name}
                       </span>
                       <span className={styles.menuMeta}>
-                        {subagent.model || "默认模型"}
+                        {subagent.model || ct("默认模型")}
                       </span>
                     </label>
                   ))
                 )}
                 <p className={styles.menuHint}>
-                  选中的子智能体可读取工作区文件；写文件需要审批，不能再次委派。
+                  {ct("选中的子智能体可读取工作区文件；写文件需要审批，不能再次委派。")}
                 </p>
                 <Link
                   className={styles.menuClear}
                   to="/personalization?tab=subagents"
                 >
-                  管理子智能体
+                  {ct("管理子智能体")}
                 </Link>
               </div>
             ) : null}
 
             {menu === "expert" ? (
               <div className={styles.menuList}>
-                <div className={styles.menuTitle}>专家</div>
+                <div className={styles.menuTitle}>{ct("专家")}</div>
                 {experts.length === 0 ? (
                   <p className={styles.menuEmpty}>
-                    暂无可用专家；先在「专家」页创建或发布。
+                    {ct("暂无可用专家；先在「专家」页创建或发布。")}
                   </p>
                 ) : (
                   experts.map((agent) => (
@@ -698,30 +717,29 @@ export function Composer({
                       }}
                     >
                       <span>◉ {agent.name}</span>
-                      <span className={styles.menuMeta}>插入提及</span>
+                      <span className={styles.menuMeta}>{ct("插入提及")}</span>
                     </button>
                   ))
                 )}
-                <Link className={styles.menuClear} to="/agents">管理专家</Link>
+                <Link className={styles.menuClear} to="/agents">{ct("管理专家")}</Link>
               </div>
             ) : null}
 
             {menu === "skills" ? (
               <div className={styles.menuList}>
-                <div className={styles.menuTitle}>技能</div>
+                <div className={styles.menuTitle}>{ct("技能")}</div>
                 <p className={styles.menuHint}>
-                  技能由专家装配，不能在单个会话里单独启停。
-                  到「个性化 → 技能」调整后，新消息立即使用新装配。
+                  {ct("技能由专家装配，不能在单个会话里单独启停。到「个性化 → 技能」调整后，新消息立即使用新装配。")}
                 </p>
                 <Link className={styles.menuClear} to="/personalization?tab=skills">
-                  打开技能设置
+                  {ct("打开技能设置")}
                 </Link>
               </div>
             ) : null}
 
             {menu === "approval" ? (
               <div className={styles.menuList}>
-                <div className={styles.menuTitle}>工具审批策略（本会话）</div>
+                <div className={styles.menuTitle}>{ct("工具审批策略（本会话）")}</div>
                 <button
                   type="button"
                   className={`${styles.menuItem} ${approvalPolicy === "ask" ? styles.menuItemOn : ""}`}
@@ -730,8 +748,8 @@ export function Composer({
                     setMenu(null);
                   }}
                 >
-                  <span>每次询问</span>
-                  <span className={styles.menuMeta}>写操作弹审批卡</span>
+                  <span>{ct("每次询问")}</span>
+                  <span className={styles.menuMeta}>{ct("写操作弹审批卡")}</span>
                 </button>
                 <button
                   type="button"
@@ -741,11 +759,11 @@ export function Composer({
                     setMenu(null);
                   }}
                 >
-                  <span>本会话全允许</span>
-                  <span className={styles.menuMeta}>仅升级 ask，deny 仍生效</span>
+                  <span>{ct("本会话全允许")}</span>
+                  <span className={styles.menuMeta}>{ct("仅升级 ask，deny 仍生效")}</span>
                 </button>
                 <p className={styles.menuHint}>
-                  全允许不会绕过策略拒绝（critical、未授权插件、禁用工具）。
+                  {ct("全允许不会绕过策略拒绝（critical、未授权插件、禁用工具）。")}
                 </p>
               </div>
             ) : null}
@@ -755,7 +773,7 @@ export function Composer({
 
             {menu === "slash" ? (
               <div className={styles.menuList}>
-                <div className={styles.menuTitle}>命令</div>
+                <div className={styles.menuTitle}>{ct("命令")}</div>
                 {commands.length ? commands.map((command) => (
                   <button
                     key={command.name}
@@ -768,7 +786,7 @@ export function Composer({
                   </button>
                 )) : (
                   <p className={styles.menuEmpty}>
-                    {slashCommandsLoading ? "正在加载命令…" : "暂无可用命令"}
+                    {slashCommandsLoading ? ct("正在加载命令…") : ct("暂无可用命令")}
                   </p>
                 )}
               </div>
@@ -776,9 +794,9 @@ export function Composer({
 
             {menu === "mention" ? (
               <div className={styles.menuList}>
-                <div className={styles.menuTitle}>引用</div>
+                <div className={styles.menuTitle}>{ct("引用")}</div>
                 {experts.length ? (
-                  <div className={styles.menuSection}>专家</div>
+                  <div className={styles.menuSection}>{ct("专家")}</div>
                 ) : null}
                 {experts.map((agent) => (
                   <button
@@ -791,10 +809,12 @@ export function Composer({
                     }}
                   >
                     <span>◈ {agent.name}</span>
-                    <span className={styles.menuMeta}>专家</span>
+                    <span className={styles.menuMeta}>{ct("专家")}</span>
                   </button>
                 ))}
-                {kbs.length ? <div className={styles.menuSection}>知识库</div> : null}
+                {kbs.length ? (
+                  <div className={styles.menuSection}>{ct("知识库")}</div>
+                ) : null}
                 {kbs.map((kb) => (
                   <button
                     key={kb.kbId}
@@ -806,11 +826,13 @@ export function Composer({
                     }}
                   >
                     <span>◇ {kb.name}</span>
-                    <span className={styles.menuMeta}>{kb.docCount} 文档</span>
+                    <span className={styles.menuMeta}>
+                      {ct("{n} 文档", { n: kb.docCount })}
+                    </span>
                   </button>
                 ))}
                 {files.length ? (
-                  <div className={styles.menuSection}>工作区文件</div>
+                  <div className={styles.menuSection}>{ct("工作区文件")}</div>
                 ) : null}
                 {files.map((file) => (
                   <button
@@ -828,7 +850,7 @@ export function Composer({
                 ))}
                 {!experts.length && !kbs.length && !files.length ? (
                   <p className={styles.menuEmpty}>
-                    暂无可引用项：发布专家、创建知识库或往工作区放文件后再试。
+                    {ct("暂无可引用项：发布专家、创建知识库或往工作区放文件后再试。")}
                   </p>
                 ) : null}
               </div>
@@ -840,11 +862,13 @@ export function Composer({
           ref={ref}
           className={styles.input}
           rows={1}
-          placeholder={streaming ? "回复生成中；Enter 加入队列…" : "回复，或输入 / 命令、@ 文件…"}
+          placeholder={streaming
+            ? ct("回复生成中；Enter 加入队列…")
+            : ct("回复，或输入 / 命令、@ 文件…")}
           value={value}
           onChange={onChange}
           onKeyDown={onKeyDown}
-          aria-label="消息输入框"
+          aria-label={ct("消息输入框")}
           disabled={disabled && status !== "waiting_approval"}
         />
 
@@ -852,8 +876,8 @@ export function Composer({
           <button
             type="button"
             className={styles.iconBtn}
-            title="更多工具：对话模式、模型、连接器、知识库、技能、专家、子智能体、审批"
-            aria-label="更多工具"
+            title={ct("更多工具：对话模式、模型、连接器、知识库、技能、专家、子智能体、审批")}
+            aria-label={ct("更多工具")}
             data-testid="composer-plus"
             onClick={() => setMenu(
               menu && (menu === "plus" || TOOL_MENUS.has(menu)) ? null : "plus",
@@ -866,8 +890,8 @@ export function Composer({
           <button
             type="button"
             className={styles.iconBtn}
-            title="添加附件（≤10MB；上传到附件 CAS）"
-            aria-label="添加附件"
+            title={ct("添加附件（≤10MB；上传到附件 CAS）")}
+            aria-label={ct("添加附件")}
             data-testid="composer-attach"
             onClick={() => fileInput.current?.click()}
           >
@@ -878,8 +902,8 @@ export function Composer({
           <button
             type="button"
             className={styles.iconBtn}
-            title="提及专家、知识库或文件"
-            aria-label="提及"
+            title={ct("提及专家、知识库或文件")}
+            aria-label={ct("提及")}
             onClick={() => {
               setMenu(menu === "mention" ? null : "mention");
               if (value.endsWith("@")) setValue(value.slice(0, -1));
@@ -890,8 +914,8 @@ export function Composer({
           <button
             type="button"
             className={styles.iconBtn}
-            title="命令"
-            aria-label="命令"
+            title={ct("命令")}
+            aria-label={ct("命令")}
             onClick={() => setMenu(menu === "slash" ? null : "slash")}
           >
             <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -905,9 +929,9 @@ export function Composer({
                 type="button"
                 className={`${styles.send} ${styles.stop}`}
                 onClick={onStop}
-                aria-label="停止生成"
+                aria-label={ct("停止生成")}
                 data-testid="composer-stop"
-                title="停止生成"
+                title={ct("停止生成")}
               >
                 ■
               </button>
@@ -917,7 +941,7 @@ export function Composer({
                 className={styles.send}
                 onClick={submit}
                 disabled={busy || uploading > 0 || (!value.trim() && attachments.length === 0)}
-                aria-label="发送"
+                aria-label={ct("发送")}
               >
                 <svg viewBox="0 0 24 24" aria-hidden="true">
                   <path d="M22 2 11 13M22 2l-7 20-4-9-9-4 20-7z" />

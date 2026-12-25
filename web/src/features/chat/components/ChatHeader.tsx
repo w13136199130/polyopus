@@ -3,6 +3,7 @@ import { CapabilitySummary } from "@/features/capabilities/CapabilitySummary";
 import { NotificationBell } from "@/features/notifications/NotificationBell";
 import type { AgentRow, Thread } from "@/lib/api/wire";
 import { contextHot, contextPercent } from "@/features/chat/context-usage";
+import { useChatT } from "@/lib/chatI18n";
 import { SessionMenu } from "./SessionMenu";
 import styles from "./ChatHeader.module.css";
 
@@ -47,13 +48,18 @@ export function ChatHeader({
   onRename, onPin, onBranch, onDelete, onUpgrade, onOpenSessions, onOpenContext,
   contextUsage = null,
 }: Props) {
-  const agentName = agent?.name ?? "默认助手";
-  const title = thread?.title || fallbackTitle || "新对话";
+  const ct = useChatT();
+  const agentName = agent?.name ?? ct("默认助手");
+  const title = thread?.title || fallbackTitle || ct("新对话");
   const contextPct = contextPercent(contextUsage);
   const hot = contextHot(contextPct);
   const contextTitle = contextUsage
-    ? `上下文用量 ${contextPct}%：${contextUsage.used.toLocaleString()} / ${contextUsage.window.toLocaleString()} tokens`
-    : "查看上下文预算与压缩";
+    ? ct("上下文用量 {pct}%：{used} / {window} tokens", {
+      pct: contextPct,
+      used: contextUsage.used.toLocaleString(),
+      window: contextUsage.window.toLocaleString(),
+    })
+    : ct("查看上下文预算与压缩");
   return (
     <header
       className={`${styles.bar} ${compact ? styles.compact : ""}`}
@@ -66,15 +72,15 @@ export function ChatHeader({
         data-testid="mobile-sessions"
         onClick={onOpenSessions}
       >
-        会话
+        {ct("会话")}
       </Button>
       <button
         type="button"
         className={styles.railToggle}
         data-testid="rail-toggle"
         aria-pressed={railOpen}
-        aria-label={railOpen ? "收起会话列表" : "展开会话列表"}
-        title={railOpen ? "收起会话列表" : "展开会话列表"}
+        aria-label={railOpen ? ct("收起会话列表") : ct("展开会话列表")}
+        title={railOpen ? ct("收起会话列表") : ct("展开会话列表")}
         onClick={onToggleRail}
       >
         <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -91,7 +97,10 @@ export function ChatHeader({
             {agentName}
           </span>
           <span className={styles.whoSub}>
-            {modelLabel || "默认模型"} · {mode} 模式
+            {ct("{model} · {mode} 模式", {
+              model: modelLabel || ct("默认模型"),
+              mode,
+            })}
           </span>
         </div>
       </div>
@@ -103,11 +112,11 @@ export function ChatHeader({
       <div className={styles.titleBlock}>
         <h1 className={styles.title} title={title}>{title}</h1>
         <span className={styles.stateTag}>
-          {thread ? "当前会话" : "新会话"}
+          {thread ? ct("当前会话") : ct("新会话")}
         </span>
         {thread?.readOnly ? (
           <span className={styles.stateTag} data-testid="thread-readonly-tag">
-            共享只读
+            {ct("共享只读")}
           </span>
         ) : thread ? (
           <SessionMenu
@@ -140,8 +149,8 @@ export function ChatHeader({
           onClick={onOpenContext}
           title={contextTitle}
           aria-label={contextUsage
-            ? `上下文用量 ${contextPct}%`
-            : "查看上下文预算与压缩"}
+            ? ct("上下文用量 {pct}%", { pct: contextPct })
+            : ct("查看上下文预算与压缩")}
         >
           <span className={styles.contextRing} aria-hidden="true">
             <svg viewBox="0 0 24 24">
@@ -156,7 +165,7 @@ export function ChatHeader({
               />
             </svg>
           </span>
-          <span>上下文 {contextUsage ? `${contextPct}%` : ""}</span>
+          <span>{ct("上下文 {pct}", { pct: contextUsage ? `${contextPct}%` : "" })}</span>
         </Button>
       ) : null}
 
@@ -170,9 +179,9 @@ export function ChatHeader({
           className={styles.shareBtn}
           data-testid="thread-share-open"
           onClick={() => onShare(thread)}
-          title="设置会话共享范围"
+          title={ct("设置会话共享范围")}
         >
-          ↗ 共享
+          {ct("↗ 共享")}
         </Button>
       ) : null}
       <button
@@ -181,14 +190,16 @@ export function ChatHeader({
         data-testid="dock-toggle"
         onClick={onToggleDock}
         aria-pressed={dockOpen}
-        title={dockOpen ? "收起右侧 Dock" : "打开右侧 Dock（文件/轨迹/终端）"}
+        title={dockOpen
+          ? ct("收起右侧 Dock")
+          : ct("打开右侧 Dock（文件/轨迹/终端）")}
       >
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <rect x="3" y="4" width="18" height="16" rx="2" />
           <path d="M15 4v16" />
         </svg>
         <span className={styles.dockLabel}>
-          {dockOpen ? "收起 Dock" : "打开 Dock"}
+          {dockOpen ? ct("收起 Dock") : ct("打开 Dock")}
         </span>
       </button>
     </header>

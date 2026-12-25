@@ -5,6 +5,12 @@
 import type { TraceEvent } from "@/lib/api/wire";
 import { TOOL_LABELS, TOOL_LABELS_EN } from "@/features/tools/meta";
 import { parseToolUi, type ToolUiSpec } from "@/features/tools/renderer";
+import { chatText } from "@/lib/chatI18n";
+import { getLocale, type Locale } from "@/lib/i18n";
+
+function tr(locale: Locale, source: string, params?: Record<string, string | number>): string {
+  return chatText(source, params, locale);
+}
 
 export interface SubagentMeta {
   name: string;
@@ -153,24 +159,24 @@ function pathOf(raw: unknown): string | null {
   return match ? match[1] : null;
 }
 
-function pathLabel(path: string | null | undefined): string {
+function pathLabel(path: string | null | undefined, locale: Locale = getLocale()): string {
   const value = (path ?? "").trim();
-  return !value || value === "." || value === "./" ? "根目录" : value;
+  return !value || value === "." || value === "./" ? tr(locale, "根目录") : value;
 }
 
 /** Human-readable argument label: folder/file tools show paths, search tools
  * show the query, subagent calls show the task, others trim. */
-export function formatArgs(_name: string, raw: unknown): string {
+export function formatArgs(_name: string, raw: unknown, locale: Locale = getLocale()): string {
   const args = parseObject(raw);
   const text = typeof raw === "string" ? raw : compact(raw, 80);
   const path = pathOf(raw);
-  if (_name === "fs.list") return pathLabel(path);
+  if (_name === "fs.list") return pathLabel(path, locale);
   if (["fs.read", "fs.write", "fs.edit", "fs.delete"].includes(_name) && path) {
     return path;
   }
   if (_name === "fs.glob") {
     const pattern = firstString(args, ["pattern"]);
-    if (pattern) return `匹配 ${compact(pattern, 70)}`;
+    if (pattern) return tr(locale, "匹配 {pattern}", { pattern: compact(pattern, 70) });
   }
   if (_name === "fs.grep") {
     const pattern = firstString(args, ["pattern"]);
@@ -181,15 +187,15 @@ export function formatArgs(_name: string, raw: unknown): string {
   }
   if (_name === "skill.read") {
     const slug = firstString(args, ["slug"]);
-    return slug && !slug.startsWith("sk_") ? compact(slug, 80) : "技能详情";
+    return slug && !slug.startsWith("sk_") ? compact(slug, 80) : tr(locale, "技能详情");
   }
   if (_name === "time.now") {
     const timezone = firstString(args, ["timezone"]);
-    return timezone ? `时区 ${timezone}` : "本地时间";
+    return timezone ? tr(locale, "时区 {timezone}", { timezone }) : tr(locale, "本地时间");
   }
   if (_name === "demo.sleep") {
     const seconds = firstString(args, ["seconds"]);
-    return seconds ? `等待 ${seconds} 秒` : "等待";
+    return seconds ? tr(locale, "等待 {seconds} 秒", { seconds }) : tr(locale, "等待");
   }
   if (_name === "web.search") {
     const query = firstString(args, ["query"]);
@@ -224,78 +230,85 @@ function bytesLabel(value: unknown): string {
   return `${(value / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-function formatListOutput(obj: Record<string, unknown>): string {
+function formatListOutput(obj: Record<string, unknown>, locale: Locale = getLocale()): string {
   const items = Array.isArray(obj.items) ? obj.items : [];
-  const lines = [`位置：${pathLabel(String(obj.path ?? ""))}`];
+  const lines = [tr(locale, "位置：{path}", { path: pathLabel(String(obj.path ?? ""), locale) })];
   if (!items.length) {
-    lines.push("内容：空文件夹");
+    lines.push(tr(locale, "内容：空文件夹"));
   } else {
-    lines.push(`内容（${items.length} 项）：`);
+    lines.push(tr(locale, "内容（{n} 项）：", { n: items.length }));
     for (const item of items.slice(0, 50)) {
       if (!item || typeof item !== "object") continue;
       const row = item as Record<string, unknown>;
       const isDir = row.type === "dir";
-      const name = String(row.name ?? row.path ?? "未命名");
+      const name = String(row.name ?? row.path ?? tr(locale, "未命名"));
       lines.push(
-        `- ${name}${isDir ? "/（文件夹）" : `（${bytesLabel(row.size) || "文件"}）`}`,
+        `- ${name}${isDir
+          ? tr(locale, "/（文件夹）")
+          : tr(locale, "（{size}）", { size: bytesLabel(row.size) || tr(locale, "文件") })}`,
       );
     }
-    if (items.length > 50) lines.push(`…另有 ${items.length - 50} 项`);
+    if (items.length > 50) lines.push(tr(locale, "…另有 {n} 项", { n: items.length - 50 }));
   }
-  if (obj.truncated) lines.push("（结果已截断）");
+  if (obj.truncated) lines.push(tr(locale, "（结果已截断）"));
   return lines.join("\n");
 }
 
 /** Turn a tool result into readable text instead of raw JSON. */
-export function formatOutput(name: string, value: unknown): string {
+export function formatOutput(name: string, value: unknown, locale: Locale = getLocale()): string {
   if (value == null) return "";
   if (typeof value === "string") return value;
   if (typeof value !== "object" || Array.isArray(value)) return compact(value);
   const obj = value as Record<string, unknown>;
   if (typeof obj.summary === "string") return obj.summary;
-  if (name === "fs.list") return formatListOutput(obj);
+  if (name === "fs.list") return formatListOutput(obj, locale);
   if (name === "fs.read" || name === "artifact.read") {
     if (typeof obj.content === "string") return obj.content;
   }
   if (name === "fs.write") {
     const path = String(obj.path ?? "");
     const bytes = bytesLabel(obj.bytes);
-    return `已写入 ${path || "文件"}${bytes ? `（${bytes}）` : ""}`;
+    return tr(locale, "已写入 {path}{bytes}", {
+      path: path || tr(locale, "文件"),
+      bytes: bytes ? tr(locale, "（{size}）", { size: bytes }) : "",
+    });
   }
   if (name === "fs.edit") {
     const path = String(obj.path ?? "");
     const count = Number(obj.replacements ?? 1);
     const bytes = bytesLabel(obj.bytes);
     const suffix = bytes ? `，${bytes}` : "";
-    return `已修改 ${path || "文件"}（${count} 处${suffix}）`;
+    return tr(locale, "已修改 {path}（{count} 处{bytes}）", {
+      path: path || tr(locale, "文件"), count, bytes: suffix,
+    });
   }
   if (name === "fs.glob") {
     const items = Array.isArray(obj.items) ? obj.items : [];
     const pattern = String(obj.pattern ?? "");
-    const lines = [pattern ? `匹配模式：${pattern}` : "查找文件"];
-    if (!items.length) return `${lines[0]}\n没有找到匹配文件`;
-    lines.push(`找到 ${items.length} 项：`);
+    const lines = [pattern ? tr(locale, "匹配模式：{pattern}", { pattern }) : tr(locale, "查找文件")];
+    if (!items.length) return `${lines[0]}\n${tr(locale, "没有找到匹配文件")}`;
+    lines.push(tr(locale, "找到 {n} 项：", { n: items.length }));
     for (const item of items.slice(0, 30)) {
       if (!item || typeof item !== "object") continue;
       const row = item as Record<string, unknown>;
       const path = String(row.path ?? row.name ?? "");
       lines.push(`- ${path}${row.type === "dir" ? "/" : ""}`);
     }
-    if (items.length > 30) lines.push(`…另有 ${items.length - 30} 项`);
+    if (items.length > 30) lines.push(tr(locale, "…另有 {n} 项", { n: items.length - 30 }));
     return lines.join("\n");
   }
   if (name === "fs.grep") {
     const items = Array.isArray(obj.items) ? obj.items : [];
     const pattern = String(obj.pattern ?? "");
-    const lines = [pattern ? `搜索内容：${pattern}` : "搜索文件内容"];
-    if (!items.length) return `${lines[0]}\n没有找到匹配内容`;
-    lines.push(`找到 ${items.length} 处匹配：`);
+    const lines = [pattern ? tr(locale, "搜索内容：{pattern}", { pattern }) : tr(locale, "搜索文件内容")];
+    if (!items.length) return `${lines[0]}\n${tr(locale, "没有找到匹配内容")}`;
+    lines.push(tr(locale, "找到 {n} 处匹配：", { n: items.length }));
     for (const item of items.slice(0, 30)) {
       if (!item || typeof item !== "object") continue;
       const row = item as Record<string, unknown>;
       lines.push(`- ${row.path ?? ""}:${row.line ?? ""}  ${row.text ?? ""}`);
     }
-    if (items.length > 30) lines.push(`…另有 ${items.length - 30} 处`);
+    if (items.length > 30) lines.push(tr(locale, "…另有 {n} 处", { n: items.length - 30 }));
     return lines.join("\n");
   }
   if (name === "time.now") {
@@ -304,25 +317,25 @@ export function formatOutput(name: string, value: unknown): string {
     return timezone ? `${iso}（${timezone}）` : iso;
   }
   if (name === "demo.sleep") {
-    return `已等待 ${String(obj.slept_seconds ?? 0)} 秒`;
+    return tr(locale, "已等待 {seconds} 秒", { seconds: String(obj.slept_seconds ?? 0) });
   }
   if (name === "web.search") {
     const query = String(obj.query ?? "");
     const results = Array.isArray(obj.results) ? obj.results : [];
-    const lines = [query ? `搜索：${query}` : "网页搜索"];
+    const lines = [query ? tr(locale, "搜索：{query}", { query }) : tr(locale, "网页搜索")];
     if (typeof obj.message === "string" && obj.message) lines.push(obj.message);
     if (results.length) {
-      lines.push(`找到 ${results.length} 条结果：`);
+      lines.push(tr(locale, "找到 {n} 条结果：", { n: results.length }));
       for (const item of results.slice(0, 8)) {
         if (!item || typeof item !== "object") continue;
         const row = item as Record<string, unknown>;
-        const title = String(row.title ?? row.url ?? "未命名结果");
+        const title = String(row.title ?? row.url ?? tr(locale, "未命名结果"));
         lines.push(`- ${title}`);
         if (row.url) lines.push(`  ${String(row.url)}`);
         if (row.snippet) lines.push(`  ${compact(row.snippet, 160)}`);
       }
     } else if (!obj.message) {
-      lines.push("没有找到结果");
+      lines.push(tr(locale, "没有找到结果"));
     }
     return lines.join("\n");
   }
@@ -330,24 +343,24 @@ export function formatOutput(name: string, value: unknown): string {
 }
 
 /** Map stable error codes to readable failure reasons for the tool card. */
-export function formatToolError(value: unknown): string {
+export function formatToolError(value: unknown, locale: Locale = getLocale()): string {
   const raw = String(value ?? "").trim();
   const labels: Record<string, string> = {
-    tool_disabled: "该工具当前未启用",
-    TOOL_PATH_DENIED: "路径不允许访问",
-    TOOL_NOT_FOUND: "未找到目标",
-    TOOL_ARGS_INVALID: "工具参数不正确",
-    TOOL_TIMEOUT: "工具执行超时",
-    TOOL_FAILED: "工具执行失败",
-    TOOL_OUTPUT_TOO_LARGE: "输出内容过大",
-    TOOL_CONTEXT: "缺少执行上下文",
-    VALIDATION_FAILED: "请求参数或地址未通过安全校验",
-    FORBIDDEN: "没有权限执行该操作",
-    NOT_FOUND: "未找到目标",
+    tool_disabled: tr(locale, "该工具当前未启用"),
+    TOOL_PATH_DENIED: tr(locale, "路径不允许访问"),
+    TOOL_NOT_FOUND: tr(locale, "未找到目标"),
+    TOOL_ARGS_INVALID: tr(locale, "工具参数不正确"),
+    TOOL_TIMEOUT: tr(locale, "工具执行超时"),
+    TOOL_FAILED: tr(locale, "工具执行失败"),
+    TOOL_OUTPUT_TOO_LARGE: tr(locale, "输出内容过大"),
+    TOOL_CONTEXT: tr(locale, "缺少执行上下文"),
+    VALIDATION_FAILED: tr(locale, "请求参数或地址未通过安全校验"),
+    FORBIDDEN: tr(locale, "没有权限执行该操作"),
+    NOT_FOUND: tr(locale, "未找到目标"),
   };
   if (labels[raw]) return labels[raw];
-  if (raw.startsWith("TOOL_")) return `工具执行失败（${raw}）`;
-  return raw || "工具执行失败";
+  if (raw.startsWith("TOOL_")) return tr(locale, "工具执行失败（{code}）", { code: raw });
+  return raw || tr(locale, "工具执行失败");
 }
 
 /**
@@ -356,6 +369,7 @@ export function formatToolError(value: unknown): string {
  */
 export function summarizeTrace(
   items: TraceEvent[] | undefined,
+  locale: Locale = getLocale(),
 ): Map<string, TurnTrace> {
   const byTurn = new Map<string, TurnTrace>();
   const started = new Map<string, number>();
@@ -449,7 +463,7 @@ export function summarizeTrace(
       const entry = open.get(callId);
       if (entry) {
         entry.step.subagent = {
-          name: String(payload.agent_name ?? "子智能体"),
+          name: String(payload.agent_name ?? tr(locale, "子智能体")),
           model: payload.model ? String(payload.model) : undefined,
         };
         childParents.set(`${callId}_sub`, { turnId, step: entry.step });
@@ -463,7 +477,7 @@ export function summarizeTrace(
       const step = entry?.step ?? ensure(turnId).steps.find((item) => item.id === callId);
       if (step) {
         const usage = payload.usage;
-        const meta = step.subagent ?? { name: String(payload.agent_name ?? "子智能体") };
+        const meta = step.subagent ?? { name: String(payload.agent_name ?? tr(locale, "子智能体")) };
         step.subagent = {
           ...meta,
           rounds: typeof payload.rounds === "number" ? payload.rounds : meta.rounds,
@@ -483,7 +497,7 @@ export function summarizeTrace(
       const name = String(payload.name ?? "tool");
       const args = String(payload.args_preview ?? "");
       const step: ToolStep = {
-        id: callId, name, args: formatArgs(name, args), status: "running",
+        id: callId, name, args: formatArgs(name, args, locale), status: "running",
         runId: event.runId ?? undefined,
       };
       let parent: ToolStep | undefined;
@@ -510,8 +524,8 @@ export function summarizeTrace(
       const step = entry.step;
       step.status = event.type === "tool.completed" ? "ok" : "failed";
       step.output = event.type === "tool.completed"
-        ? formatOutput(step.name, payload.output)
-        : formatToolError(payload.message ?? payload.code ?? "工具执行失败");
+        ? formatOutput(step.name, payload.output, locale)
+        : formatToolError(payload.message ?? payload.code ?? tr(locale, "工具执行失败"), locale);
       if (event.type === "tool.completed") {
         step.ui = parseToolUi(payload.output) ?? undefined;
       }

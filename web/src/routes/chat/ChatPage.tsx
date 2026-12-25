@@ -46,6 +46,7 @@ import {
   type BulkThreadAction,
 } from "@/features/chat/api";
 import { useLocale, useT } from "@/lib/i18n";
+import { useChatT } from "@/lib/chatI18n";
 import {
   pendingApprovalsForTurn,
   useAnswerAttention,
@@ -94,6 +95,7 @@ import styles from "./ChatPage.module.css";
 
 export function ChatPage() {
   const tr = useT();
+  const ct = useChatT();
   const { user } = useSession();
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
@@ -143,7 +145,7 @@ export function ChatPage() {
   const [pendingMode, setPendingMode] = useState<"act" | "ask" | "plan">("act");
   const toast = useToast();
   function notify(message: string) {
-    if (/失败|不支持|未配置|不能|无法|请先/.test(message)) toast.warning(message);
+    if (/失败|不支持|未配置|不能|无法|请先|fail|error|unable|cannot|not configured|please/i.test(message)) toast.warning(message);
     else toast.success(message);
   }
   const [showScroll, setShowScroll] = useState(false);
@@ -166,9 +168,9 @@ export function ChatPage() {
   const onSendError = useCallback((error: unknown) => {
     const text = quotaMessage(error)
       ?? (error instanceof Error ? error.message : null)
-      ?? "发送失败，请稍后重试";
+      ?? ct("发送失败，请稍后重试");
     toast.error(text);
-  }, [toast]);
+  }, [toast, ct]);
   const { store, send, trackTurn, retry, transport } = useChatStream(threadId, onRollback, onSendError);
   const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const {
@@ -206,7 +208,7 @@ export function ChatPage() {
   const modelSource = modelsQuery.data?.source;
   const simulated = modelSource === "fake";
   const modelLabel = modelSource === "fake"
-    ? "FakeModel（模拟输出）"
+    ? ct("FakeModel（模拟输出）")
     : modelSource !== "none"
       ? (modelsQuery.data?.defaultModel || (canReadSettings
         && settingsQuery.data?.modelName) || "")
@@ -313,7 +315,7 @@ export function ChatPage() {
   const workspaceAgentId = activeThread?.agentId ?? draftAgent ?? null;
   const workspaceScope = workspaceAgentId ? `agent:${workspaceAgentId}` : "user";
   const workspaceLabel = activeAgent?.name
-    ?? (workspaceAgentId ? "专家工作区" : "我的文件");
+    ?? (workspaceAgentId ? ct("专家工作区") : ct("我的文件"));
   const workspaceQuery = useWorkspaceTree(workspaceScope, Boolean(threadId));
 
   // Files written during this turn may land after the initial tree fetch;
@@ -347,7 +349,7 @@ export function ChatPage() {
     patchSession({
       ticketCards: { ...(session.ticketCards ?? {}), [turnId]: ticket.ticketId },
     });
-    toast.success(`已创建任务 ${ticket.ticketId}`);
+    toast.success(ct("已创建任务 {id}", { id: ticket.ticketId }));
   }
 
   function handleCreate(agentId: string | null) {
@@ -392,11 +394,11 @@ export function ChatPage() {
     attachmentIds?: string[],
   ) {
     if (threadReadOnly) {
-      toast.warning("共享会话为只读，不能发送消息。");
+      toast.warning(ct("共享会话为只读，不能发送消息。"));
       return;
     }
     if (modelUnavailable) {
-      toast.warning("尚未配置可用模型，请先在管理端配置 provider 或环境变量。");
+      toast.warning(ct("尚未配置可用模型，请先在管理端配置 provider 或环境变量。"));
       return;
     }
     if (threadId && composerBusy) {
@@ -415,7 +417,7 @@ export function ChatPage() {
           onError: () => {
             setPendingSend(null);
             setRestored(content);
-            toast.error("会话创建失败，草稿已保留。");
+            toast.error(ct("会话创建失败，草稿已保留。"));
           },
         },
       );
@@ -428,11 +430,11 @@ export function ChatPage() {
   /** Patch the session object; requires an open thread. */
   function patchSession(patch: Partial<ThreadSettings>) {
     if (!threadId) {
-      toast.warning("先新建会话，再选择模型、知识库或连接器。");
+      toast.warning(ct("先新建会话，再选择模型、知识库或连接器。"));
       return;
     }
     if (threadReadOnly) {
-      toast.warning("共享会话为只读，不能修改会话设置。");
+      toast.warning(ct("共享会话为只读，不能修改会话设置。"));
       return;
     }
     updateThread.mutate({ threadId, settings: { ...session, ...patch } });
@@ -462,9 +464,9 @@ export function ChatPage() {
       {
         onSuccess: () => {
           setRenameTarget(null);
-          toast.success("会话已重命名。");
+          toast.success(ct("会话已重命名。"));
         },
-        onError: () => toast.error("重命名失败，请重试。"),
+        onError: () => toast.error(ct("重命名失败，请重试。")),
       },
     );
   }
@@ -474,8 +476,8 @@ export function ChatPage() {
       { threadId: thread.threadId, pinned: !thread.pinned },
       {
         onSuccess: () =>
-          toast.success(thread.pinned ? "已取消置顶。" : "已置顶该会话。"),
-        onError: () => toast.error("操作失败，请重试。"),
+          toast.success(thread.pinned ? ct("已取消置顶。") : ct("已置顶该会话。")),
+        onError: () => toast.error(ct("操作失败，请重试。")),
       },
     );
   }
@@ -484,9 +486,9 @@ export function ChatPage() {
     branchThread.mutate(thread.threadId, {
       onSuccess: (clone) => {
         setParams({ threadId: clone.threadId });
-        toast.success("已从当前会话创建分支。");
+        toast.success(ct("已从当前会话创建分支。"));
       },
-      onError: () => toast.error("创建分支失败，请重试。"),
+      onError: () => toast.error(ct("创建分支失败，请重试。")),
     });
   }
 
@@ -494,15 +496,15 @@ export function ChatPage() {
     upgradeThreadAgentVersion.mutate(thread.threadId, {
       onSuccess: (updated) => {
         if (updated.agentVersionId === thread.agentVersionId) {
-          toast.info("会话已是最新版本。旧消息继续使用原版本。");
+          toast.info(ct("会话已是最新版本。旧消息继续使用原版本。"));
         } else {
-          toast.success("会话已升级到最新版本，后续消息将使用新版本。");
+          toast.success(ct("会话已升级到最新版本，后续消息将使用新版本。"));
         }
       },
       onError: (error) => toast.error(
         error instanceof Error && error.message
           ? error.message
-          : "升级失败，请稍后重试。",
+          : ct("升级失败，请稍后重试。"),
       ),
     });
   }
@@ -514,9 +516,9 @@ export function ChatPage() {
       onSuccess: () => {
         setDeleteTarget(null);
         if (threadId === target.threadId) setParams({});
-        toast.success(compact ? "会话已删除并整理。" : "会话已删除。");
+        toast.success(compact ? ct("会话已删除并整理。") : ct("会话已删除。"));
       },
-      onError: () => toast.error("删除失败，请重试。"),
+      onError: () => toast.error(ct("删除失败，请重试。")),
     });
   }
 
@@ -542,16 +544,16 @@ export function ChatPage() {
       }
       const failed = result.failed?.length ?? 0;
       if (failed > 0) {
-        toast.warning(`已处理 ${result.affected.length} 个会话，${failed} 个失败或不存在。`);
+        toast.warning(ct("已处理 {n} 个会话，{failed} 个失败或不存在。", { n: result.affected.length, failed }));
       } else if (action === "archive") {
-        toast.success(`已归档 ${result.affected.length} 个会话。`);
+        toast.success(ct("已归档 {n} 个会话。", { n: result.affected.length }));
       } else if (action === "unarchive") {
-        toast.success(`已恢复 ${result.affected.length} 个会话。`);
+        toast.success(ct("已恢复 {n} 个会话。", { n: result.affected.length }));
       } else {
-        toast.success(`已删除 ${result.affected.length} 个会话。`);
+        toast.success(ct("已删除 {n} 个会话。", { n: result.affected.length }));
       }
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "批量操作失败，请稍后重试。");
+      toast.error(error instanceof Error ? error.message : ct("批量操作失败，请稍后重试。"));
       throw error;
     }
   }
@@ -563,7 +565,7 @@ export function ChatPage() {
    */
   async function exportTranscript(format: "markdown" | "json" = "markdown") {
     if (!threadId) {
-      toast.info("当前会话还没有消息可导出。");
+      toast.info(ct("当前会话还没有消息可导出。"));
       return;
     }
     try {
@@ -579,10 +581,10 @@ export function ChatPage() {
       anchor.download = file.filename;
       anchor.click();
       URL.revokeObjectURL(url);
-      toast.success(`已导出 ${file.filename}`);
+      toast.success(ct("已导出 {filename}", { filename: file.filename }));
     } catch (error) {
       toast.error(
-        error instanceof Error ? error.message : "导出失败，请稍后重试",
+        error instanceof Error ? error.message : ct("导出失败，请稍后重试"),
       );
     }
   }
@@ -594,22 +596,25 @@ export function ChatPage() {
 
   function compactFromComposer() {
     if (!threadId) {
-      notify("先进入一个会话再压缩上下文。");
+      notify(ct("先进入一个会话再压缩上下文。"));
       return;
     }
     compactThread.mutate({ threadId, strategy: "compress" }, {
       onSuccess: (result) => {
         if (result.strategy === "none") {
-          notify("当前上下文未超过阈值，无需压缩。");
+          notify(ct("当前上下文未超过阈值，无需压缩。"));
           return;
         }
         notify(
-          `已压缩上下文：${result.beforeTokens} → ${result.afterTokens} tokens` +
-          (result.probesPassed ? "" : "（摘要探针失败，已使用占位摘要）"),
+          ct("已压缩上下文：{before} → {after} tokens", {
+            before: result.beforeTokens, after: result.afterTokens,
+          }) + (result.probesPassed ? "" : ct("（摘要探针失败，已使用占位摘要）")),
         );
       },
       onError: (error) => notify(
-        `上下文压缩失败：${error instanceof Error ? error.message : "请稍后重试"}`,
+        ct("上下文压缩失败：{error}", {
+          error: error instanceof Error ? error.message : ct("请稍后重试"),
+        }),
       ),
     });
   }
@@ -669,7 +674,7 @@ export function ChatPage() {
       {railOpen ? (
         <div
           role="separator"
-          aria-label="调整会话列表宽度"
+          aria-label={ct("调整会话列表宽度")}
           aria-orientation="vertical"
           aria-valuemin={RAIL_MIN}
           aria-valuemax={railMaxWidth}
@@ -728,11 +733,11 @@ export function ChatPage() {
             />
 
             {threadId && messagesQuery.isLoading ? (
-              <PageLoading label="载入消息…" />
+              <PageLoading label={ct("载入消息…")} />
             ) : threadId && messagesQuery.isError ? (
               <div className={styles.chatError}>
                 <ErrorState
-                  message="消息加载失败；重试不会丢失当前草稿"
+                  message={ct("消息加载失败；重试不会丢失当前草稿")}
                   onRetry={() => void messagesQuery.refetch()}
                 />
                 <Button size="sm" variant="secondary" onClick={() => handleCreate(null)}>
@@ -774,23 +779,23 @@ export function ChatPage() {
                 onModeAction={threadReadOnly ? undefined : (action, payload) => {
                   if (action === "execute_plan") {
                     patchSession({ mode: "act" });
-                    void handleSend("请执行上面的计划。", "act");
+                    void handleSend(ct("请执行上面的计划。"), "act");
                   } else if (action === "skip_ask") {
                     patchSession({ mode: "act" });
-                    void handleSend("跳过澄清，按你的理解直接执行。", "act");
+                    void handleSend(ct("跳过澄清，按你的理解直接执行。"), "act");
                   } else if (action === "answer_ask") {
                     if (payload?.trim()) void handleSend(payload, "ask");
                   } else if (action === "create_ticket") {
                     const plan = payload?.trim() ?? "";
                     const title = plan.split("\n").map((line) => line.trim())
                       .find(Boolean)?.replace(/^#+\s*/, "").slice(0, 80)
-                      || "执行计划";
+                      || ct("执行计划");
                     createTicket.mutate({ title, content: plan }, {
                       onSuccess: (ticket) => {
-                        toast.success(`已创建任务 ${ticket.ticketId}`);
+                        toast.success(ct("已创建任务 {id}", { id: ticket.ticketId }));
                         navigate(`/tasks?ticketId=${encodeURIComponent(ticket.ticketId)}`);
                       },
-                      onError: () => toast.error("创建任务失败，请重试。"),
+                      onError: () => toast.error(ct("创建任务失败，请重试。")),
                     });
                   }
                 }}
@@ -872,7 +877,7 @@ export function ChatPage() {
             <div
               role="separator"
               aria-orientation="vertical"
-              aria-label="调整 Dock 宽度"
+              aria-label={ct("调整 Dock 宽度")}
               aria-valuemin={DOCK_MIN}
               aria-valuemax={dockMaxWidth}
               aria-valuenow={Math.round(dockWidth)}
@@ -1005,7 +1010,7 @@ export function ChatPage() {
         <>
           <div
             role="separator"
-            aria-label="调整工作区宽度"
+            aria-label={ct("调整工作区宽度")}
             aria-orientation="vertical"
             aria-valuemin={WORKSPACE_MIN}
             aria-valuemax={workspaceMaxWidth}

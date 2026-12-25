@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import { Button, Dialog } from "@/components/ui";
 import type { AgentRow, Thread } from "@/lib/api/wire";
 import type { BulkThreadAction } from "../api";
+import { chatText, useChatT } from "@/lib/chatI18n";
+import { getLocale, useLocale } from "@/lib/i18n";
 import styles from "./ThreadManageDialog.module.css";
 
 interface Props {
@@ -23,10 +25,11 @@ function timeLabel(ts: number | null): string {
   if (!ts) return "";
   const date = new Date(ts * 1000);
   const now = new Date();
+  const locale = getLocale();
   if (date.toDateString() === now.toDateString()) {
-    return date.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
+    return date.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" });
   }
-  return date.toLocaleDateString("zh-CN", { month: "numeric", day: "numeric" });
+  return date.toLocaleDateString(locale, { month: "numeric", day: "numeric" });
 }
 
 function lastAt(thread: Thread): number {
@@ -46,6 +49,8 @@ export function ThreadManageDialog({
   pending = false,
   onAction,
 }: Props) {
+  const ct = useChatT();
+  const locale = useLocale();
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [query, setQuery] = useState("");
   const [scope, setScope] = useState<Scope>("all");
@@ -74,12 +79,12 @@ export function ThreadManageDialog({
         if (!needle) return true;
         const owner = thread.agentId
           ? agentNames.get(thread.agentId) ?? ""
-          : "默认助手";
+          : chatText("默认助手", undefined, locale);
         return `${thread.title ?? ""} ${thread.preview ?? ""} ${owner}`
           .toLowerCase().includes(needle);
       })
       .sort((left, right) => lastAt(right) - lastAt(left));
-  }, [threads, scope, query, agentNames]);
+  }, [threads, scope, query, agentNames, locale]);
 
   const rowIds = useMemo(() => rows.map((row) => row.threadId), [rows]);
   const selectedRows = useMemo(
@@ -131,12 +136,12 @@ export function ThreadManageDialog({
     <Dialog
       open={open}
       onOpenChange={onOpenChange}
-      title="管理会话"
-      description="支持滚动多选：勾选后可批量归档、恢复或删除。"
+      title={ct("管理会话")}
+      description={ct("支持滚动多选：勾选后可批量归档、恢复或删除。")}
       width={680}
       footer={
         <Button variant="secondary" onClick={() => onOpenChange(false)}>
-          完成
+          {ct("完成")}
         </Button>
       }
     >
@@ -144,12 +149,12 @@ export function ThreadManageDialog({
         <input
           className={styles.search}
           type="search"
-          placeholder="搜索会话标题、内容或专家"
-          aria-label="搜索会话"
+          placeholder={ct("搜索会话标题、内容或专家")}
+          aria-label={ct("搜索会话")}
           value={query}
           onChange={(event) => setQuery(event.target.value)}
         />
-        <div className={styles.scopeTabs} role="tablist" aria-label="会话状态筛选">
+        <div className={styles.scopeTabs} role="tablist" aria-label={ct("会话状态筛选")}>
           {([
             ["all", "全部"],
             ["active", "进行中"],
@@ -163,7 +168,7 @@ export function ThreadManageDialog({
               className={`${styles.scopeTab} ${scope === key ? styles.scopeActive : ""}`}
               onClick={() => setScope(key)}
             >
-              {label}
+              {ct(label)}
             </button>
           ))}
         </div>
@@ -171,7 +176,10 @@ export function ThreadManageDialog({
 
       <div className={styles.bulkBar}>
         <span className={styles.count} data-testid="thread-bulk-count">
-          已选 {selectedRows.length} / 共 {rows.length} 条
+          {ct("已选 {selected} / 共 {total} 条", {
+            selected: selectedRows.length,
+            total: rows.length,
+          })}
         </span>
         <Button
           size="sm"
@@ -180,7 +188,7 @@ export function ThreadManageDialog({
           data-testid="thread-bulk-select-all"
           onClick={toggleAllVisible}
         >
-          {allVisibleSelected ? "取消全选" : "全选当前列表"}
+          {allVisibleSelected ? ct("取消全选") : ct("全选当前列表")}
         </Button>
         <Button
           size="sm"
@@ -188,7 +196,7 @@ export function ThreadManageDialog({
           disabled={!selectedRows.length}
           onClick={() => setSelected(new Set())}
         >
-          清空
+          {ct("清空")}
         </Button>
         <span className={styles.spacer} />
         <Button
@@ -199,7 +207,7 @@ export function ThreadManageDialog({
           data-testid="thread-bulk-archive"
           onClick={() => void runAction("archive", selectedActive)}
         >
-          归档
+          {ct("归档")}
         </Button>
         <Button
           size="sm"
@@ -209,7 +217,7 @@ export function ThreadManageDialog({
           data-testid="thread-bulk-unarchive"
           onClick={() => void runAction("unarchive", selectedArchived)}
         >
-          恢复
+          {ct("恢复")}
         </Button>
         <Button
           size="sm"
@@ -218,16 +226,16 @@ export function ThreadManageDialog({
           data-testid="thread-bulk-delete"
           onClick={() => setConfirmDelete(true)}
         >
-          删除
+          {ct("删除")}
         </Button>
       </div>
 
       {confirmDelete ? (
         <div className={styles.confirm} data-testid="thread-bulk-confirm">
           <div className={styles.confirmText}>
-            <b>确认删除选中的 {selectedRows.length} 个会话？</b>
+            <b>{ct("确认删除选中的 {n} 个会话？", { n: selectedRows.length })}</b>
             <span>
-              只删除：从列表隐藏并保留审计/消息；删除并整理：立即清理消息与事件并压缩数据库。
+              {ct("只删除：从列表隐藏并保留审计/消息；删除并整理：立即清理消息与事件并压缩数据库。")}
             </span>
           </div>
           <span className={styles.spacer} />
@@ -236,7 +244,7 @@ export function ThreadManageDialog({
             variant="secondary"
             onClick={() => setConfirmDelete(false)}
           >
-            取消
+            {ct("取消")}
           </Button>
           <Button
             size="sm"
@@ -245,7 +253,7 @@ export function ThreadManageDialog({
             data-testid="thread-bulk-confirm-delete"
             onClick={() => void runAction("delete", selectedRows, { compact: false })}
           >
-            只删除
+            {ct("只删除")}
           </Button>
           <Button
             size="sm"
@@ -254,19 +262,19 @@ export function ThreadManageDialog({
             data-testid="thread-bulk-confirm-compact"
             onClick={() => void runAction("delete", selectedRows, { compact: true })}
           >
-            删除并整理
+            {ct("删除并整理")}
           </Button>
         </div>
       ) : null}
 
       <div className={styles.list} data-testid="thread-manage-list">
         {rows.length === 0 ? (
-          <p className={styles.empty}>没有匹配的会话。</p>
+          <p className={styles.empty}>{ct("没有匹配的会话。")}</p>
         ) : rows.map((thread) => {
           const checked = selected.has(thread.threadId);
           const expertName = thread.agentId
-            ? agentNames.get(thread.agentId) ?? "已删除专家"
-            : "默认助手";
+            ? agentNames.get(thread.agentId) ?? ct("已删除专家")
+            : ct("默认助手");
           return (
             <label
               key={thread.threadId}
@@ -276,18 +284,20 @@ export function ThreadManageDialog({
               <input
                 type="checkbox"
                 checked={checked}
-                aria-label={`选择会话 ${thread.title || "未命名会话"}`}
+                aria-label={ct("选择会话 {title}", {
+                  title: thread.title || ct("未命名会话"),
+                })}
                 onChange={() => toggle(thread.threadId)}
               />
               <span className={styles.rowMain}>
                 <span className={styles.rowTitle}>
-                  <b>{thread.title || "未命名会话"}</b>
+                  <b>{thread.title || ct("未命名会话")}</b>
                   {thread.status === "archived" ? (
-                    <span className={styles.archivedTag}>已归档</span>
+                    <span className={styles.archivedTag}>{ct("已归档")}</span>
                   ) : null}
                 </span>
                 <small className={styles.preview}>
-                  {thread.preview || "还没有消息"}
+                  {thread.preview || ct("还没有消息")}
                 </small>
               </span>
               <span className={styles.rowSide}>

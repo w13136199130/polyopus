@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import icons from "@/layouts/icons";
+import { useChatT } from "@/lib/chatI18n";
 import styles from "./ThreadRail.module.css";
 
 export type SortMode = "recent" | "created" | "oldest";
@@ -22,6 +23,7 @@ export function RailSortMenu({
   value: SortMode;
   onChange: (mode: SortMode) => void;
 }) {
+  const ct = useChatT();
   const trigger = useRef<HTMLButtonElement | null>(null);
   const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
 
@@ -66,7 +68,7 @@ export function RailSortMenu({
         ref={trigger}
         type="button"
         className={styles.sortTrigger}
-        aria-label="排序会话"
+        aria-label={ct("排序会话")}
         aria-haspopup="menu"
         aria-expanded={pos !== null}
         data-testid="rail-sort"
@@ -97,7 +99,7 @@ export function RailSortMenu({
                     setPos(null);
                   }}
                 >
-                  <span>{label}</span>
+                  <span>{ct(label)}</span>
                   {value === key ? <span aria-hidden="true">✓</span> : null}
                 </button>
               ))}
