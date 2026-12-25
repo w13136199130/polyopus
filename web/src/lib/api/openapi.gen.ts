@@ -304,6 +304,7 @@ export const OPENAPI_ROUTES = {
   "GET /api/v1/admin/audit/export": "export_audit_api_v1_admin_audit_export_get",
   "GET /api/v1/admin/backup": "list_backups_api_v1_admin_backup_get",
   "GET /api/v1/admin/backup/auto": "get_auto_api_v1_admin_backup_auto_get",
+  "GET /api/v1/admin/backup/drills": "list_backup_drills_api_v1_admin_backup_drills_get",
   "GET /api/v1/admin/backup/status": "backup_status_api_v1_admin_backup_status_get",
   "GET /api/v1/admin/data-jobs": "list_data_jobs_api_v1_admin_data_jobs_get",
   "GET /api/v1/admin/data-jobs/{job_id}": "get_data_job_api_v1_admin_data_jobs__job_id__get",
@@ -475,6 +476,7 @@ export const OPENAPI_ROUTES = {
   "POST /api/v1/admin/app/observability/test": "test_observability_api_v1_admin_app_observability_test_post",
   "POST /api/v1/admin/backup": "create_backup_api_v1_admin_backup_post",
   "POST /api/v1/admin/backup/auto/run": "run_auto_api_v1_admin_backup_auto_run_post",
+  "POST /api/v1/admin/backup/drills/run": "run_backup_drill_api_v1_admin_backup_drills_run_post",
   "POST /api/v1/admin/backup/import": "import_backup_api_v1_admin_backup_import_post",
   "POST /api/v1/admin/backup/{backup_id}/restore": "restore_backup_api_v1_admin_backup__backup_id__restore_post",
   "POST /api/v1/admin/model-services/fetch-models": "fetch_models_api_v1_admin_model_services_fetch_models_post",
@@ -1237,6 +1239,20 @@ export interface OpenApiOperations {
     response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
+    };
+  };
+  "GET /api/v1/admin/backup/drills": {
+    operationId: "list_backup_drills_api_v1_admin_backup_drills_get";
+    method: "GET";
+    path: "/api/v1/admin/backup/drills";
+    parameters: {
+      path: Record<string, never>;
+      query: { limit?: number };
+    };
+    response: Record<string, unknown>;
+    responses: {
+    "200": Record<string, unknown>;
+    "422": HTTPValidationError;
     };
   };
   "GET /api/v1/admin/backup/status": {
@@ -3622,6 +3638,19 @@ export interface OpenApiOperations {
     operationId: "run_auto_api_v1_admin_backup_auto_run_post";
     method: "POST";
     path: "/api/v1/admin/backup/auto/run";
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
+    responses: {
+    "200": Record<string, unknown>;
+    };
+  };
+  "POST /api/v1/admin/backup/drills/run": {
+    operationId: "run_backup_drill_api_v1_admin_backup_drills_run_post";
+    method: "POST";
+    path: "/api/v1/admin/backup/drills/run";
     parameters: {
       path: Record<string, never>;
       query: Record<string, never>;

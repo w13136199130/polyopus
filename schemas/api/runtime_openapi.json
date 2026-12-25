@@ -10510,6 +10510,78 @@
         ]
       }
     },
+    "/api/v1/admin/backup/drills": {
+      "get": {
+        "description": "Recent in-app restore drill records (D-19).",
+        "operationId": "list_backup_drills_api_v1_admin_backup_drills_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Backup Drills Api V1 Admin Backup Drills Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Backup Drills",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/backup/drills/run": {
+      "post": {
+        "description": "Run an isolated restore drill now (never touches the live DB).",
+        "operationId": "run_backup_drill_api_v1_admin_backup_drills_run_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Run Backup Drill Api V1 Admin Backup Drills Run Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Run Backup Drill",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/api/v1/admin/backup/import": {
       "post": {
         "operationId": "import_backup_api_v1_admin_backup_import_post",

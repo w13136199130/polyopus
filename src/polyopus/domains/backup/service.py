@@ -814,6 +814,250 @@ def _prune_auto(conn: sqlite3.Connection, data_dir: Path, keep: int) -> None:
             continue
 
 
+DRILL_ACTION = "backup.drill"
+
+
+def list_drills(
+    conn: sqlite3.Connection, *, limit: int = 20,
+) -> dict[str, Any]:
+    """Recent restore drill records from the audit trail (D-19)."""
+    rows = conn.execute(
+        "SELECT audit_id, action, result, detail_json, created_at"
+        " FROM audit_log WHERE tenant_id = ? AND action LIKE ?"
+        " ORDER BY created_at DESC, id DESC LIMIT ?",
+        (SYSTEM, f"{DRILL_ACTION}%", max(1, min(limit, 100))),
+    ).fetchall()
+    items: list[dict[str, Any]] = []
+    for row in rows:
+        try:
+            detail = json.loads(str(row["detail_json"] or "{}"))
+        except ValueError:
+            detail = {}
+        detail = detail if isinstance(detail, dict) else {}
+        items.append({
+            "id": str(row["audit_id"]),
+            "status": "ok" if str(row["result"]) == "ok" else "failed",
+            "backupId": detail.get("backupId"),
+            "durationMs": detail.get("durationMs"),
+            "integrity": detail.get("integrity"),
+            "schemaVersion": detail.get("schemaVersion"),
+            "workspaceFiles": detail.get("workspaceFiles"),
+            "artifactsChecked": detail.get("artifactsChecked"),
+            "error": detail.get("error"),
+            "createdAt": int(row["created_at"]),
+        })
+    return {"items": items}
+
+
+def _drill_record(
+    conn: sqlite3.Connection, *, backup_id: str | None, started_at: float,
+    status: str, detail: dict[str, Any],
+) -> dict[str, Any]:
+    from polyopus.domains.audit import service as audit
+
+    duration_ms = max(1, round((time.perf_counter() - started_at) * 1000))
+    payload = {"backupId": backup_id, "durationMs": duration_ms, **detail}
+    audit.record(
+        conn, tenant_id=SYSTEM, action=DRILL_ACTION,
+        result="ok" if status == "ok" else "error",
+        actor_id="system", resource_type="backup",
+        resource_id=backup_id or "", detail=payload,
+    )
+    conn.commit()
+    return {
+        "status": status, "backupId": backup_id,
+        "durationMs": duration_ms, **detail,
+    }
+
+
+def run_restore_drill(
+    conn: sqlite3.Connection, *,
+    data_dir: Path,
+    backup_id: str | None = None,
+    secret_key: secretbox.SecretKey | None = None,
+) -> dict[str, Any]:
+    """Verify a backup end-to-end in an isolated temp dir (never touches live DB).
+
+    Checks cipher/plaintext checksums, SQLite integrity, schema version,
+    workspace archive extraction and artifact stream integrity, then writes
+    an audit record (D-19 quarterly drill).
+    """
+    started = time.perf_counter()
+    if backup_id is None:
+        row = conn.execute(
+            "SELECT backup_id FROM backups WHERE tenant_id = ?"
+            " AND status IN ('ready', 'restored')"
+            " ORDER BY created_at DESC, id DESC LIMIT 1",
+            (SYSTEM,),
+        ).fetchone()
+        if row is None:
+            return {
+                "status": "skipped", "backupId": None,
+                "reason": "no_ready_backup",
+            }
+        backup_id = str(row[0])
+    try:
+        row = _get(conn, backup_id)
+        root = _root_from_row(row, Path(data_dir) / "backups")
+        manifest = json.loads(row["manifest_json"] or "{}")
+        expected_checksum = str(row["checksum"])
+        key = _secret(secret_key)
+        encryption = manifest.get("encryption")
+        encryption = encryption if isinstance(encryption, dict) else {}
+        enc_files = encryption.get("files")
+        enc_files = enc_files if isinstance(enc_files, dict) else {}
+        cipher_hashes = encryption.get("cipherSha256")
+        cipher_hashes = cipher_hashes if isinstance(cipher_hashes, dict) else {}
+        with tempfile.TemporaryDirectory(prefix="polyopus-drill-") as tmp:
+            tmp_root = Path(tmp)
+            if encryption:
+                db_name = str(enc_files.get("db") or "db.sqlite.enc")
+                enc_path = root / db_name
+                if not enc_path.is_file():
+                    raise AppError("NOT_FOUND", details={"file": "db"})
+                expected_cipher = str(cipher_hashes.get("db") or "")
+                if expected_cipher and _sha256(enc_path) != expected_cipher:
+                    raise AppError(
+                        "VALIDATION_FAILED", details={"reason": "checksum_mismatch"},
+                    )
+                snapshot = tmp_root / "db.sqlite"
+                snapshot.write_bytes(_read_encrypted(enc_path, key))
+            else:
+                snapshot = root / "db.sqlite"
+                if not snapshot.is_file():
+                    raise AppError("NOT_FOUND", details={"file": "db"})
+            checksum = _sha256(snapshot)
+            if not expected_checksum or checksum != expected_checksum:
+                raise AppError(
+                    "VALIDATION_FAILED",
+                    details={"reason": "checksum_mismatch"},
+                )
+            source = sqlite3.connect(str(snapshot))
+            try:
+                try:
+                    version = int(
+                        source.execute("PRAGMA user_version").fetchone()[0]
+                    )
+                    integrity = str(
+                        source.execute("PRAGMA integrity_check").fetchone()[0]
+                    ).lower()
+                except sqlite3.DatabaseError as exc:
+                    raise AppError(
+                        "VALIDATION_FAILED",
+                        details={
+                            "reason": "restore_integrity_failed",
+                            "integrity": str(exc)[:200],
+                        },
+                    ) from exc
+            finally:
+                source.close()
+            if integrity != "ok":
+                raise AppError(
+                    "VALIDATION_FAILED",
+                    details={"reason": "restore_integrity_failed",
+                             "integrity": integrity[:200]},
+                )
+            expected_version = _expected_schema_version()
+            if version != expected_version:
+                raise AppError(
+                    "VALIDATION_FAILED",
+                    details={
+                        "reason": "schema_version_mismatch",
+                        "expected": expected_version, "actual": version,
+                    },
+                )
+            workspace_files = 0
+            includes = manifest.get("includes")
+            includes = includes if isinstance(includes, dict) else {}
+            if includes.get("workspace") and encryption:
+                ws_name = str(
+                    enc_files.get("workspace") or "workspace.tar.gz.enc"
+                )
+                enc_ws = root / ws_name
+                if enc_ws.is_file():
+                    expected_ws = str(cipher_hashes.get("workspace") or "")
+                    if expected_ws and _sha256(enc_ws) != expected_ws:
+                        raise AppError(
+                            "VALIDATION_FAILED",
+                            details={"reason": "checksum_mismatch",
+                                     "file": "workspace"},
+                        )
+                    archive = tmp_root / "workspace.tar.gz"
+                    archive.write_bytes(_read_encrypted(enc_ws, key))
+                    ws_dir = tmp_root / "workspace-check"
+                    ws_dir.mkdir()
+                    with tarfile.open(archive, "r:gz") as tar:
+                        tar.extractall(ws_dir, filter="data")
+                    workspace_files = sum(
+                        1 for path in ws_dir.rglob("*") if path.is_file()
+                    )
+            artifacts_checked = 0
+            if includes.get("artifacts") and encryption:
+                art_name = str(
+                    enc_files.get("artifacts") or "artifacts.jsonl.enc"
+                )
+                enc_art = root / art_name
+                if enc_art.is_file():
+                    expected_art = str(cipher_hashes.get("artifacts") or "")
+                    if expected_art and _sha256(enc_art) != expected_art:
+                        raise AppError(
+                            "VALIDATION_FAILED",
+                            details={"reason": "checksum_mismatch",
+                                     "file": "artifacts"},
+                        )
+                    art_text = _read_encrypted(enc_art, key).decode(
+                        "utf-8", errors="replace",
+                    )
+                    artifacts_checked = sum(
+                        1 for line in art_text.splitlines() if line.strip()
+                    )
+            detail = {
+                "integrity": integrity,
+                "schemaVersion": version,
+                "workspaceFiles": workspace_files,
+                "artifactsChecked": artifacts_checked,
+            }
+            return _drill_record(
+                conn, backup_id=backup_id, started_at=started,
+                status="ok", detail=detail,
+            )
+    except AppError as exc:
+        return _drill_record(
+            conn, backup_id=backup_id, started_at=started,
+            status="failed", detail={
+                "error": str(exc.details.get("reason") or exc.code),
+            },
+        )
+    except Exception as exc:  # noqa: BLE001 - drill failure is recorded
+        return _drill_record(
+            conn, backup_id=backup_id, started_at=started,
+            status="failed", detail={"error": str(exc)[:200]},
+        )
+
+
+def maybe_run_drill(
+    conn: sqlite3.Connection, *,
+    data_dir: Path,
+    interval_days: int = 90,
+    secret_key: secretbox.SecretKey | None = None,
+    now: int | None = None,
+) -> dict[str, Any] | None:
+    """Run a drill when no recent drill exists and a ready backup is present."""
+    current = int(now if now is not None else time.time())
+    row = conn.execute(
+        "SELECT MAX(created_at) FROM audit_log WHERE tenant_id = ?"
+        " AND action LIKE ?",
+        (SYSTEM, f"{DRILL_ACTION}%"),
+    ).fetchone()
+    last = int(row[0]) if row is not None and row[0] is not None else 0
+    if last and current - last < max(1, int(interval_days)) * 86400:
+        return None
+    result = run_restore_drill(
+        conn, data_dir=data_dir, secret_key=secret_key,
+    )
+    return result if result.get("status") != "skipped" else None
+
+
 def import_backup(
     conn: sqlite3.Connection, *, content_base64: str, data_dir: Path,
     secret_key: secretbox.SecretKey | None = None,

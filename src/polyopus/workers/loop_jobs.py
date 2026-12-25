@@ -126,9 +126,15 @@ def _backup_tick(ctx: Any, _payload: dict[str, Any]) -> dict[str, Any]:
         data_dir=Path(settings.data_dir),
         workspace_dir=Path(settings.workspace_dir),
     )
+    drill = backup_loop.maybe_drill(
+        ctx.conn, data_dir=Path(settings.data_dir),
+        interval_days=int(getattr(settings, "backup_drill_interval_days", 90) or 90),
+        secret_key=settings.secret_key,
+    )
     return {
-        "work": 1 if created is not None else 0,
+        "work": 1 if created is not None or drill is not None else 0,
         "backupId": created.get("backupId") if created is not None else None,
+        "drill": drill.get("status") if drill is not None else None,
     }
 
 

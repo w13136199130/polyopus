@@ -111,6 +111,8 @@ class Settings(BaseSettings):
     backup_s3_region: str = ""
     backup_s3_access_key: str = ""
     backup_s3_secret_access_key: str = ""
+    # D-19: in-app restore drill cadence (records audit `backup.drill`).
+    backup_drill_interval_days: int = 90
     # Skill market: SkillHub remote by default. `local` is an explicit offline
     # mode for development/tests; remote failures never fall back silently.
     skill_market_mode: Literal["hub", "local"] = "hub"

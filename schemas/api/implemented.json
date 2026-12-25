@@ -1,5 +1,5 @@
 {
-  "count": 376,
+  "count": 378,
   "ops": [
     {
       "method": "DELETE",
@@ -168,6 +168,10 @@
     {
       "method": "GET",
       "path": "/api/v1/admin/backup/auto"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/admin/backup/drills"
     },
     {
       "method": "GET",
@@ -852,6 +856,10 @@
     {
       "method": "POST",
       "path": "/api/v1/admin/backup/auto/run"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/admin/backup/drills/run"
     },
     {
       "method": "POST",

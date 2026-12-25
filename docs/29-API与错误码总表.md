@@ -625,6 +625,8 @@
 | GET | `/admin/app/update` | 应用版本信息（`supported=false`、`mode=not_integrated`、`reason=update_not_integrated`、`checked=false`、`latestVersion` 为空；前端隐藏在线检查入口） |
 | GET | `/admin/backup` | 备份列表 |
 | GET | `/admin/backup/status` | 是否有备份/恢复进行中 |
+| GET | `/admin/backup/drills` | 恢复演练历史（读取 `audit_log` 的 `backup.drill`，含状态/耗时/完整性/schema/工作区文件数） |
+| POST | `/admin/backup/drills/run` | 立即执行隔离恢复演练（校验密文/明文校验和、SQLite integrity、schema 版本、workspace/artifacts 解密校验；不改动线上库） |
 | GET | `/admin/backup/auto` | 自动备份设置 |
 | PUT | `/admin/backup/auto` | 修改自动备份（间隔/保留数/包含项） |
 | POST | `/admin/backup/auto/run` | 立即运行一次自动备份 |

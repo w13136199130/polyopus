@@ -67,6 +67,29 @@ def backup_status(
     return service.get_status(conn)
 
 
+@router.get("/drills")
+def list_backup_drills(
+    limit: int = Query(default=20, ge=1, le=100),
+    _user: User = Depends(require_permission("admin:write")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    """Recent in-app restore drill records (D-19)."""
+    return service.list_drills(conn, limit=limit)
+
+
+@router.post("/drills/run")
+def run_backup_drill(
+    request: Request,
+    _user: User = Depends(require_permission("admin:write")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    """Run an isolated restore drill now (never touches the live DB)."""
+    settings = request.app.state.settings
+    return service.run_restore_drill(
+        conn, data_dir=Path(settings.data_dir), secret_key=settings.secret_key,
+    )
+
+
 @router.get("/auto")
 def get_auto(
     _user: User = Depends(require_permission("admin:write")),

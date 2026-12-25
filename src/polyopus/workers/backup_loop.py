@@ -43,6 +43,20 @@ def maybe_run(
     )
 
 
+def maybe_drill(
+    conn: sqlite3.Connection, *,
+    data_dir: Path,
+    interval_days: int = 90,
+    secret_key: Any | None = None,
+    now: int | None = None,
+) -> dict[str, Any] | None:
+    """Run the in-app restore drill when due (D-19)."""
+    return backup.maybe_run_drill(
+        conn, data_dir=data_dir, interval_days=interval_days,
+        secret_key=secret_key, now=now,
+    )
+
+
 def run_backup_loop(
     db_path_factory: Callable[[], Path],
     *,
