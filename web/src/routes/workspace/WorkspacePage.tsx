@@ -9,6 +9,7 @@ import { Link, useSearchParams } from "react-router";
 import { Button, Dialog, Empty, ErrorState, Loading, useToast } from "@/components/ui";
 import { PageShell } from "@/layouts/PageShell";
 import { useT } from "@/lib/i18n";
+import { useWorkspaceSettingsT } from "@/lib/workspaceSettingsI18n";
 import { useCan } from "@/lib/auth/permissions";
 import { workspace } from "@/lib/api/endpoints";
 import type { WorkspaceDoc, WorkspaceEntry } from "@/lib/api/wire";
@@ -28,9 +29,10 @@ export function WorkspacePage({
   scope: scopeProp, label: labelProp, onClose, width, modal = false,
 }: Props = {}) {
   const tr = useT();
+  const ct = useWorkspaceSettingsT();
   const [params] = useSearchParams();
   const scope = scopeProp ?? params.get("scope") ?? "user";
-  const label = labelProp ?? params.get("label") ?? "我的文件";
+  const label = labelProp ?? params.get("label") ?? ct("我的文件");
   const canWrite = useCan("chat:write");
   const treeQuery = useQuery({
     queryKey: ["workspace-page-tree", scope],
@@ -172,9 +174,16 @@ export function WorkspacePage({
     await treeQuery.refetch();
     setSelected(new Set());
     if (failed.length) {
-      toast.warning(`已移动 ${clean.length - failed.length} 项，${failed.length} 项失败：${failed.join("、")}`);
+      toast.warning(ct("已移动 {moved} 项，{failed} 项失败：{names}", {
+        moved: clean.length - failed.length,
+        failed: failed.length,
+        names: failed.join(ct("、")),
+      }));
     } else {
-      toast.success(`已移动 ${clean.length} 项到 ${dest || "工作区根目录"}`);
+      toast.success(ct("已移动 {n} 项到 {dest}", {
+        n: clean.length,
+        dest: dest || ct("工作区根目录"),
+      }));
     }
   }
 
@@ -198,9 +207,12 @@ export function WorkspacePage({
     setBatchDeleteOpen(false);
     setBatchBusy(false);
     if (failed) {
-      toast.warning(`已删除 ${paths.length - failed} 项，${failed} 项失败`);
+      toast.warning(ct("已删除 {ok} 项，{failed} 项失败", {
+        ok: paths.length - failed,
+        failed,
+      }));
     } else {
-      toast.success(`已删除 ${paths.length} 项`);
+      toast.success(ct("已删除 {n} 项", { n: paths.length }));
     }
   }
 
@@ -213,9 +225,14 @@ export function WorkspacePage({
       );
       await treeQuery.refetch();
       setExpanded((prev) => new Set(prev).add(dirPath));
-      toast.success(`已上传 ${file.name} 到 ${dirPath || "工作区根目录"}`);
+      toast.success(ct("已上传 {name} 到 {dir}", {
+        name: file.name,
+        dir: dirPath || ct("工作区根目录"),
+      }));
     } catch (cause) {
-      toast.error(cause instanceof Error ? `上传失败：${cause.message}` : "上传失败");
+      toast.error(cause instanceof Error
+        ? ct("上传失败：{error}", { error: cause.message })
+        : ct("上传失败"));
     } finally {
       setUploading(false);
       if (fileInput.current) fileInput.current.value = "";
@@ -234,9 +251,11 @@ export function WorkspacePage({
       setFolderOpen(false);
       setFolderName("");
       selectDir(path);
-      toast.success(`已创建文件夹 ${name}`);
+      toast.success(ct("已创建文件夹 {name}", { name }));
     } catch (cause) {
-      toast.error(cause instanceof Error ? `新建失败：${cause.message}` : "新建失败");
+      toast.error(cause instanceof Error
+        ? ct("新建失败：{error}", { error: cause.message })
+        : ct("新建失败"));
     } finally {
       setFolderBusy(false);
     }
@@ -256,9 +275,11 @@ export function WorkspacePage({
       await workspace.rename(scope, renameTarget.path, next);
       await treeQuery.refetch();
       setRenameTarget(null);
-      toast.success(`已重命名为 ${name}`);
+      toast.success(ct("已重命名为 {name}", { name }));
     } catch (cause) {
-      toast.error(cause instanceof Error ? `重命名失败：${cause.message}` : "重命名失败");
+      toast.error(cause instanceof Error
+        ? ct("重命名失败：{error}", { error: cause.message })
+        : ct("重命名失败"));
     } finally {
       setRenameBusy(false);
     }
@@ -277,9 +298,11 @@ export function WorkspacePage({
       }
       if (dirPath === deleteTarget.path) setDirPath(parentPath(deleteTarget.path));
       setDeleteTarget(null);
-      toast.success(`已删除 ${deleteTarget.name}`);
+      toast.success(ct("已删除 {name}", { name: deleteTarget.name }));
     } catch (cause) {
-      toast.error(cause instanceof Error ? `删除失败：${cause.message}` : "删除失败");
+      toast.error(cause instanceof Error
+        ? ct("删除失败：{error}", { error: cause.message })
+        : ct("删除失败"));
     } finally {
       setDeleteBusy(false);
     }
@@ -293,13 +316,15 @@ export function WorkspacePage({
       setDirPath("");
       setPreview(null);
       if (result.moved.length) {
-        toast.success(`已整理 ${result.moved.length} 个文件到 outputs/`);
+        toast.success(ct("已整理 {n} 个文件到 outputs/", { n: result.moved.length }));
       } else {
-        toast.info("根目录没有需要整理的文件");
+        toast.info(ct("根目录没有需要整理的文件"));
       }
       setTidyOpen(false);
     } catch (cause) {
-      toast.error(cause instanceof Error ? `整理失败：${cause.message}` : "整理失败");
+      toast.error(cause instanceof Error
+        ? ct("整理失败：{error}", { error: cause.message })
+        : ct("整理失败"));
     } finally {
       setTidyBusy(false);
     }
@@ -334,7 +359,7 @@ export function WorkspacePage({
                   <button
                     type="button"
                     className={styles.chevronBtn}
-                    aria-label={open ? "收起" : "展开"}
+                    aria-label={open ? ct("收起") : ct("展开")}
                     aria-expanded={open}
                     onClick={() => toggleDir(item.path)}
                   >
@@ -392,7 +417,7 @@ export function WorkspacePage({
   const content = (
     <>
       <div className={styles.layout}>
-        <aside className={styles.rail} aria-label="工作区目录树">
+        <aside className={styles.rail} aria-label={ct("工作区目录树")}>
           <button
             type="button"
             className={`${styles.treeRow} ${styles.treeRoot} ${
@@ -406,12 +431,12 @@ export function WorkspacePage({
             <svg className={styles.folderIcon} viewBox="0 0 24 24">
               <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
             </svg>
-            <span>工作区</span>
+            <span>{ct("工作区")}</span>
           </button>
           <div className={styles.treeScroll} data-testid="workspace-tree">
             {docs.length ? (
               <div className={styles.docGroup} data-testid="workspace-doc-group">
-                <div className={styles.docGroupHead}>文档</div>
+                <div className={styles.docGroupHead}>{ct("文档")}</div>
                 {docs.map((item) => (
                   <button
                     key={item.name}
@@ -420,7 +445,7 @@ export function WorkspacePage({
                       doc?.name === item.name ? styles.treeRowOn : ""
                     }`}
                     data-testid="workspace-doc"
-                    title={`${item.title} · ${SOURCE_LABELS[item.source]}`}
+                    title={`${item.title} · ${ct(SOURCE_LABELS[item.source])}`}
                     onClick={() => openDoc(item)}
                   >
                     <svg className={`${styles.fileIcon} ${styles.fileMd}`} viewBox="0 0 24 24">
@@ -432,7 +457,7 @@ export function WorkspacePage({
               </div>
             ) : null}
             {treeQuery.isLoading
-              ? <Loading label="读取目录…" />
+              ? <Loading label={ct("读取目录…")} />
               : treeRows}
           </div>
         </aside>
@@ -440,7 +465,7 @@ export function WorkspacePage({
         <section className={styles.main}>
           <div className={styles.crumb}>
             <button type="button" className={styles.crumbBtn} onClick={() => selectDir("")}>
-              工作区
+              {ct("工作区")}
             </button>
             {segments.map((segment, index) => {
               const path = segments.slice(0, index + 1).join("/");
@@ -466,7 +491,7 @@ export function WorkspacePage({
           </div>
 
           {treeQuery.isError ? (
-            <ErrorState message="工作区加载失败" onRetry={refresh} />
+            <ErrorState message={ct("工作区加载失败")} onRetry={refresh} />
           ) : doc ? (
             <div className={styles.docPane} data-testid="workspace-doc-view">
               <div className={styles.crumb}>
@@ -475,10 +500,10 @@ export function WorkspacePage({
                   className={styles.crumbBtn}
                   onClick={() => selectDir("")}
                 >
-                  工作区
+                  {ct("工作区")}
                 </button>
                 <span className={styles.crumbSep}>/</span>
-                <span className={styles.crumbBtn}>文档</span>
+                <span className={styles.crumbBtn}>{ct("文档")}</span>
                 <span className={styles.crumbSep}>/</span>
                 <span className={styles.crumbFile}>{doc.name}</span>
               </div>
@@ -489,7 +514,7 @@ export function WorkspacePage({
                   <span className={`${styles.docBadge} ${
                     doc.source === "unavailable" ? styles.docBadgeMuted : ""
                   }`}>
-                    {SOURCE_LABELS[doc.source]}
+                    {ct(SOURCE_LABELS[doc.source])}
                   </span>
                 </div>
                 <span className={styles.spacer} />
@@ -500,7 +525,7 @@ export function WorkspacePage({
                     data-testid="workspace-doc-preview-tab"
                     onClick={() => setDocSource(false)}
                   >
-                    预览
+                    {ct("预览")}
                   </button>
                   <button
                     type="button"
@@ -508,19 +533,21 @@ export function WorkspacePage({
                     data-testid="workspace-doc-source-tab"
                     onClick={() => setDocSource(true)}
                   >
-                    源码
+                    {ct("源码")}
                   </button>
                 </div>
                 {doc.editable && doc.editPath ? (
                   <Link to={doc.editPath}>
-                    <Button size="sm" variant="outline">去编辑</Button>
+                    <Button size="sm" variant="outline">{ct("去编辑")}</Button>
                   </Link>
                 ) : (
-                  <span className={styles.docReadOnly}>只读</span>
+                  <span className={styles.docReadOnly}>{ct("只读")}</span>
                 )}
               </div>
               <p className={styles.docNote}>
-                只读投影：内容来自{SOURCE_LABELS[doc.source]}，修改请在来源页面完成。
+                {ct("只读投影：内容来自{source}，修改请在来源页面完成。", {
+                  source: ct(SOURCE_LABELS[doc.source]),
+                })}
               </p>
               {docSource ? (
                 <pre className={styles.source} data-testid="workspace-doc-source">
@@ -533,7 +560,7 @@ export function WorkspacePage({
               )}
             </div>
           ) : treeQuery.isLoading ? (
-            <Loading label="读取工作区…" />
+            <Loading label={ct("读取工作区…")} />
           ) : preview ? (
             <div className={styles.previewPane}>
               <FilePreview
@@ -549,14 +576,14 @@ export function WorkspacePage({
                 <input
                   className={styles.search}
                   type="search"
-                  placeholder="搜索工作区文件"
-                  aria-label="搜索工作区文件"
+                  placeholder={ct("搜索工作区文件")}
+                  aria-label={ct("搜索工作区文件")}
                   value={search}
                   onChange={(event) => setSearch(event.target.value)}
                 />
                 <span className={styles.spacer} />
                 <Button size="sm" variant="outline" onClick={refresh}>
-                  刷新
+                  {ct("刷新")}
                 </Button>
                 {canWrite ? (
                   <>
@@ -569,7 +596,7 @@ export function WorkspacePage({
                         setFolderOpen(true);
                       }}
                     >
-                      新建文件夹
+                      {ct("新建文件夹")}
                     </Button>
                     <input
                       ref={fileInput}
@@ -588,7 +615,7 @@ export function WorkspacePage({
                       data-testid="workspace-upload"
                       onClick={() => fileInput.current?.click()}
                     >
-                      上传
+                      {ct("上传")}
                     </Button>
                     <Button
                       size="sm"
@@ -596,21 +623,21 @@ export function WorkspacePage({
                       data-testid="workspace-tidy"
                       onClick={() => setTidyOpen(true)}
                     >
-                      整理
+                      {ct("整理")}
                     </Button>
                   </>
                 ) : null}
               </div>
               {selected.size ? (
                 <div className={styles.selectionBar} data-testid="workspace-selection">
-                  <span>已选 {selected.size} 项 · 可拖到文件夹批量移动</span>
+                  <span>{ct("已选 {n} 项 · 可拖到文件夹批量移动", { n: selected.size })}</span>
                   <span className={styles.spacer} />
                   <Button
                     size="sm"
                     variant="ghost"
                     onClick={() => setSelected(new Set())}
                   >
-                    取消选择
+                    {ct("取消选择")}
                   </Button>
                   <Button
                     size="sm"
@@ -618,15 +645,17 @@ export function WorkspacePage({
                     data-testid="workspace-batch-delete"
                     onClick={() => setBatchDeleteOpen(true)}
                   >
-                    删除所选
+                    {ct("删除所选")}
                   </Button>
                 </div>
               ) : null}
               {needle ? (
                 <div className={styles.results} data-testid="workspace-search-results">
-                  <p className={styles.resultHead}>搜索“{search}” · {results.length} 个文件</p>
+                  <p className={styles.resultHead}>
+                    {ct("搜索“{query}” · {n} 个文件", { query: search, n: results.length })}
+                  </p>
                   {results.length === 0 ? (
-                    <Empty title="没有匹配的文件" hint="换个关键词试试。" />
+                    <Empty title={ct("没有匹配的文件")} hint={ct("换个关键词试试。")} />
                   ) : results.map((item) => (
                     <button
                       key={item.path}
@@ -644,8 +673,8 @@ export function WorkspacePage({
                 </div>
               ) : rows.length === 0 ? (
                 <Empty
-                  title={dirPath ? "这个目录是空的" : "工作区是空的"}
-                  hint="模型产出或上传的文件会出现在这里。"
+                  title={dirPath ? ct("这个目录是空的") : ct("工作区是空的")}
+                  hint={ct("模型产出或上传的文件会出现在这里。")}
                 />
               ) : (
                 <table className={styles.table} data-testid="workspace-table">
@@ -654,17 +683,17 @@ export function WorkspacePage({
                       <th className={styles.selectCol}>
                         <input
                           type="checkbox"
-                          aria-label="全选"
+                          aria-label={ct("全选")}
                           checked={allSelected}
                           disabled={!selectablePaths.length}
                           onChange={toggleAll}
                         />
                       </th>
-                      <th>名称</th>
-                      <th>类型</th>
-                      <th>大小</th>
-                      <th>修改时间</th>
-                      <th aria-label="操作" />
+                      <th>{ct("名称")}</th>
+                      <th>{ct("类型")}</th>
+                      <th>{ct("大小")}</th>
+                      <th>{ct("修改时间")}</th>
+                      <th aria-label={ct("操作")} />
                     </tr>
                   </thead>
                   <tbody>
@@ -696,7 +725,7 @@ export function WorkspacePage({
                           {!isManagedRoot(item) ? (
                             <input
                               type="checkbox"
-                              aria-label={`选择 ${labelOf(item)}`}
+                              aria-label={ct("选择 {name}", { name: labelOf(item) })}
                               checked={selected.has(item.path)}
                               onClick={(event) => event.stopPropagation()}
                               onChange={() => toggleSelected(item.path)}
@@ -729,7 +758,7 @@ export function WorkspacePage({
                           </button>
                         </td>
                         <td className={styles.muted}>
-                          {item.type === "dir" ? "文件夹" : "文件"}
+                          {item.type === "dir" ? ct("文件夹") : ct("文件")}
                         </td>
                         <td className={styles.muted}>
                           {item.type === "dir" ? "—" : formatSize(item.size ?? 0)}
@@ -740,8 +769,8 @@ export function WorkspacePage({
                             <button
                               type="button"
                               className={styles.rowAction}
-                              title="预览"
-                              aria-label={`预览 ${labelOf(item)}`}
+                              title={ct("预览")}
+                              aria-label={ct("预览 {name}", { name: labelOf(item) })}
                               onClick={() => openFile(item.path)}
                             >
                               <svg viewBox="0 0 24 24">
@@ -755,8 +784,8 @@ export function WorkspacePage({
                               <button
                                 type="button"
                                 className={styles.rowAction}
-                                title="重命名"
-                                aria-label={`重命名 ${labelOf(item)}`}
+                                title={ct("重命名")}
+                                aria-label={ct("重命名 {name}", { name: labelOf(item) })}
                                 data-testid="workspace-row-rename"
                                 onClick={() => {
                                   setRenameValue(leafName(item.path));
@@ -770,8 +799,8 @@ export function WorkspacePage({
                               <button
                                 type="button"
                                 className={`${styles.rowAction} ${styles.rowDanger}`}
-                                title="删除"
-                                aria-label={`删除 ${labelOf(item)}`}
+                                title={ct("删除")}
+                                aria-label={ct("删除 {name}", { name: labelOf(item) })}
                                 data-testid="workspace-row-delete"
                                 onClick={() => setDeleteTarget(item)}
                               >
@@ -787,7 +816,7 @@ export function WorkspacePage({
                   </tbody>
                 </table>
               )}
-              {tree?.truncated ? <p className={styles.muted}>仅显示前 500 项。</p> : null}
+              {tree?.truncated ? <p className={styles.muted}>{ct("仅显示前 500 项。")}</p> : null}
             </>
           )}
         </section>
@@ -796,55 +825,54 @@ export function WorkspacePage({
       <Dialog
         open={tidyOpen}
         onOpenChange={setTidyOpen}
-        title="整理根目录？"
+        title={ct("整理根目录？")}
         width={420}
         align="top"
         footer={(
           <>
-            <Button variant="secondary" onClick={() => setTidyOpen(false)}>取消</Button>
+            <Button variant="secondary" onClick={() => setTidyOpen(false)}>{ct("取消")}</Button>
             <Button
               data-testid="workspace-tidy-confirm"
               loading={tidyBusy}
               onClick={() => void tidy()}
             >
-              整理
+              {ct("整理")}
             </Button>
           </>
         )}
       >
         <p className={styles.dialogText}>
-          根目录的普通文件会移动到「outputs/」；重名自动加序号，
-          历史产物引用会同步更新。目录与隐藏文件保持不变。
+          {ct("根目录的普通文件会移动到「outputs/」；重名自动加序号， 历史产物引用会同步更新。目录与隐藏文件保持不变。")}
         </p>
       </Dialog>
 
       <Dialog
         open={folderOpen}
         onOpenChange={setFolderOpen}
-        title="新建文件夹"
+        title={ct("新建文件夹")}
         width={400}
         align="top"
         footer={(
           <>
-            <Button variant="secondary" onClick={() => setFolderOpen(false)}>取消</Button>
+            <Button variant="secondary" onClick={() => setFolderOpen(false)}>{ct("取消")}</Button>
             <Button
               data-testid="workspace-folder-save"
               loading={folderBusy}
               disabled={!folderName.trim()}
               onClick={() => void createFolder()}
             >
-              创建
+              {ct("创建")}
             </Button>
           </>
         )}
       >
         <label className={styles.field}>
-          文件夹名称
+          {ct("文件夹名称")}
           <input
             autoFocus
             data-testid="workspace-folder-name"
             value={folderName}
-            placeholder="项目资料"
+            placeholder={ct("项目资料")}
             onChange={(event) => setFolderName(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === "Enter") void createFolder();
@@ -852,7 +880,7 @@ export function WorkspacePage({
           />
         </label>
         <p className={styles.dialogText}>
-          将创建在 {dirPath || "工作区根目录"} 下。
+          {ct("将创建在 {dir} 下。", { dir: dirPath || ct("工作区根目录") })}
         </p>
       </Dialog>
 
@@ -861,25 +889,25 @@ export function WorkspacePage({
         onOpenChange={(open) => {
           if (!open) setRenameTarget(null);
         }}
-        title="重命名"
+        title={ct("重命名")}
         width={400}
         align="top"
         footer={(
           <>
-            <Button variant="secondary" onClick={() => setRenameTarget(null)}>取消</Button>
+            <Button variant="secondary" onClick={() => setRenameTarget(null)}>{ct("取消")}</Button>
             <Button
               data-testid="workspace-rename-save"
               loading={renameBusy}
               disabled={!renameValue.trim()}
               onClick={() => void renameEntry()}
             >
-              保存
+              {ct("保存")}
             </Button>
           </>
         )}
       >
         <label className={styles.field}>
-          名称
+          {ct("名称")}
           <input
             autoFocus
             data-testid="workspace-rename-name"
@@ -895,13 +923,13 @@ export function WorkspacePage({
       <Dialog
         open={batchDeleteOpen}
         onOpenChange={setBatchDeleteOpen}
-        title={`删除 ${selected.size} 项？`}
+        title={ct("删除 {n} 项？", { n: selected.size })}
         width={420}
         align="top"
         footer={(
           <>
             <Button variant="secondary" onClick={() => setBatchDeleteOpen(false)}>
-              取消
+              {ct("取消")}
             </Button>
             <Button
               variant="danger"
@@ -909,13 +937,13 @@ export function WorkspacePage({
               loading={batchBusy}
               onClick={() => void batchDelete()}
             >
-              删除
+              {ct("删除")}
             </Button>
           </>
         )}
       >
         <p className={styles.dialogText}>
-          选中的文件与文件夹会一并删除；文件夹内的内容不可恢复。
+          {ct("选中的文件与文件夹会一并删除；文件夹内的内容不可恢复。")}
         </p>
       </Dialog>
 
@@ -924,26 +952,31 @@ export function WorkspacePage({
         onOpenChange={(open) => {
           if (!open) setDeleteTarget(null);
         }}
-        title={`删除${deleteTarget?.type === "dir" ? "文件夹" : "文件"}？`}
+        title={deleteTarget?.type === "dir" ? ct("删除文件夹？") : ct("删除文件？")}
         width={400}
         align="top"
         footer={(
           <>
-            <Button variant="secondary" onClick={() => setDeleteTarget(null)}>取消</Button>
+            <Button variant="secondary" onClick={() => setDeleteTarget(null)}>{ct("取消")}</Button>
             <Button
               variant="danger"
               data-testid="workspace-delete-confirm"
               loading={deleteBusy}
               onClick={() => void deleteEntry()}
             >
-              删除
+              {ct("删除")}
             </Button>
           </>
         )}
       >
         <p className={styles.dialogText}>
-          删除「{deleteTarget?.name}」
-          {deleteTarget?.type === "dir" ? "及其中的全部内容" : ""}；此操作不可撤销。
+          {deleteTarget?.type === "dir"
+            ? ct("删除「{name}」及其中的全部内容；此操作不可撤销。", {
+              name: deleteTarget.name,
+            })
+            : ct("删除「{name}」；此操作不可撤销。", {
+              name: deleteTarget?.name ?? "",
+            })}
         </p>
       </Dialog>
     </>
@@ -958,14 +991,14 @@ export function WorkspacePage({
       <aside
         className={styles.sidePane}
         style={width ? { width, flexBasis: width } : undefined}
-        aria-label="工作区"
+        aria-label={ct("工作区")}
         data-testid="workspace-side-pane"
       >
         <header className={styles.overlayHead}>
           <div>
-            <h1 className={styles.panelTitle}>工作区</h1>
+            <h1 className={styles.panelTitle}>{ct("工作区")}</h1>
             <p className={styles.overlaySub}>
-              {label} · {scope === "user" ? "个人文件" : "专家文件"}
+              {label} · {scope === "user" ? ct("个人文件") : ct("专家文件")}
             </p>
           </div>
           <span className={styles.spacer} />
@@ -975,7 +1008,7 @@ export function WorkspacePage({
             data-testid="workspace-overlay-close"
             onClick={onClose}
           >
-            收起
+            {ct("收起")}
           </Button>
         </header>
         <div className={styles.sideBody}>{content}</div>

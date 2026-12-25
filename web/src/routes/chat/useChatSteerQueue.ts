@@ -12,6 +12,7 @@ import { threads as threadsApi } from "@/lib/api/endpoints";
 import type { UseChatStream } from "@/features/chat/useChatStream";
 import type { ChatStreamSnapshot } from "@/features/chat/streamStore";
 import type { ComposerQueuedItem } from "@/features/chat/components/Composer";
+import { chatText } from "@/lib/chatI18n";
 
 interface QueuedItem {
   text: string;
@@ -96,7 +97,7 @@ export function useChatSteerQueue({
           clientPendingId: item.clientPendingId ?? undefined,
           steerId: item.id,
           text: item.text
-            ?? (typeof item.content === "string" ? item.content : "插话"),
+            ?? (typeof item.content === "string" ? item.content : chatText("插话")),
           status: item.status,
         })));
     }).catch(() => undefined);
@@ -162,7 +163,9 @@ export function useChatSteerQueue({
         current.filter((item) => item.clientPendingId !== clientPendingId));
       setRestored(content);
       toast.error(
-        error instanceof Error ? `插话失败：${error.message}` : "插话失败，已恢复输入。",
+        error instanceof Error
+          ? chatText("插话失败：{error}", { error: error.message })
+          : chatText("插话失败，已恢复输入。"),
       );
     }
   }
@@ -175,7 +178,9 @@ export function useChatSteerQueue({
         void threadsApi.removeSteer(activeSteerTurnId, target.steerId).catch((error) => {
           setSteers((current) => [target, ...current]);
           toast.error(
-            error instanceof Error ? `撤回失败：${error.message}` : "撤回失败",
+            error instanceof Error
+              ? chatText("撤回失败：{error}", { error: error.message })
+              : chatText("撤回失败"),
           );
         });
       }

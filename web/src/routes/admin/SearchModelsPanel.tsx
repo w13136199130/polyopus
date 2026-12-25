@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Empty } from "@/components/ui";
 import icons from "@/layouts/icons";
 import type { ModelServiceRow } from "@/lib/api/wire";
+import { useAdminModelsT } from "@/lib/adminModelsI18n";
 import {
   useModelServices,
   useSaveModelFamilySettings,
@@ -24,6 +25,7 @@ export function SearchModelsPanel({
   onNotice: (message: string) => void;
   onError: (message: string) => void;
 }) {
+  const ct = useAdminModelsT();
   const query = useModelServices("search");
   const save = useSaveModelFamilySettings();
   const [drawer, setDrawer] = useState<DrawerState>({
@@ -37,7 +39,7 @@ export function SearchModelsPanel({
       && item.configured
       && item.enabled,
   );
-  const currentLabel = current?.name ?? "内置搜索";
+  const currentLabel = current?.name ?? ct("内置搜索");
 
   const loading = familyLoadingError(query, "搜索服务");
   if (loading) return loading;
@@ -46,7 +48,7 @@ export function SearchModelsPanel({
     save.mutate(
       { family: "search", defaultServiceId: service.serviceId },
       {
-        onSuccess: () => onNotice(`当前搜索源已切换为「${service.name}」`),
+        onSuccess: () => onNotice(ct("当前搜索源已切换为「{name}」", { name: service.name })),
         onError: (error) => onError(messageOf(error)),
       },
     );
@@ -57,19 +59,19 @@ export function SearchModelsPanel({
       <section className={styles.searchCurrent} data-testid="search-current">
         <span className={styles.searchCurrentIcon}><TitleIcon path={icons.search} /></span>
         <div>
-          <b>当前搜索源：{currentLabel}</b>
+          <b>{ct("当前搜索源：{name}", { name: currentLabel })}</b>
           <p>
             {current
-              ? "聊天中会优先使用当前第三方搜索服务。"
-              : "未配置第三方搜索服务时，仍可使用内置搜索；配置后可设为当前。"}
+              ? ct("聊天中会优先使用当前第三方搜索服务。")
+              : ct("未配置第三方搜索服务时，仍可使用内置搜索；配置后可设为当前。")}
           </p>
         </div>
       </section>
       <section className={styles.serviceSection}>
         <div className={styles.sectionHeader}>
           <div>
-            <h2>搜索服务</h2>
-            <p>管理网络搜索提供商的凭证与模型；已配置 0 个时使用内置搜索。</p>
+            <h2>{ct("搜索服务")}</h2>
+            <p>{ct("管理网络搜索提供商的凭证与模型；已配置 0 个时使用内置搜索。")}</p>
           </div>
         </div>
         <div className={styles.providerGrid}>
@@ -89,7 +91,7 @@ export function SearchModelsPanel({
           ))}
         </div>
         {items.length === 0 ? (
-          <Empty title="暂无搜索服务" hint="稍后再试或检查模型服务配置。" />
+          <Empty title={ct("暂无搜索服务")} hint={ct("稍后再试或检查模型服务配置。")} />
         ) : null}
       </section>
       <ModelServiceDrawer

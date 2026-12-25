@@ -3,6 +3,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { Button, ErrorState, Loading } from "@/components/ui";
 import { useAudit } from "@/features/admin/api";
+import { adminOpsText, useAdminOpsT } from "@/lib/adminOpsI18n";
+import { useLocale } from "@/lib/i18n";
 import styles from "./AdminSecurity.module.css";
 
 const ACTION_LABELS: Record<string, string> = {
@@ -35,11 +37,11 @@ const ACTION_LABELS: Record<string, string> = {
 };
 
 function actionLabel(action: string): string {
-  return ACTION_LABELS[action] ?? action;
+  return adminOpsText(ACTION_LABELS[action] ?? action);
 }
 
 function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : "操作失败";
+  return error instanceof Error ? error.message : adminOpsText("操作失败");
 }
 
 function formatTime(seconds: number): string {
@@ -62,6 +64,8 @@ export function AdminAuditTab({
   onNotice: (message: string) => void;
   onError: (message: string) => void;
 }) {
+  const ct = useAdminOpsT();
+  const locale = useLocale();
   const [actorId, setActorId] = useState("");
   const [action, setAction] = useState("");
   const [startDate, setStartDate] = useState("");
@@ -109,8 +113,8 @@ export function AdminAuditTab({
     ]);
     if (action) merged.add(action);
     return [...merged].sort((left, right) =>
-      actionLabel(left).localeCompare(actionLabel(right), "zh-CN"));
-  }, [actionCatalog, action]);
+      actionLabel(left).localeCompare(actionLabel(right), locale));
+  }, [actionCatalog, action, locale]);
 
   function applyFilter() {
     let since: number | undefined;
@@ -131,7 +135,9 @@ export function AdminAuditTab({
       const response = await fetch(`/api/v1/admin/audit/export?${params}`, {
         credentials: "include",
       });
-      if (!response.ok) throw new Error(`导出失败：HTTP ${response.status}`);
+      if (!response.ok) throw new Error(ct("导出失败：HTTP {status}", {
+        status: response.status,
+      }));
       const text = await response.text();
       const url = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
       const anchor = document.createElement("a");
@@ -139,7 +145,7 @@ export function AdminAuditTab({
       anchor.download = `audit.${format}`;
       anchor.click();
       URL.revokeObjectURL(url);
-      onNotice(`已导出 audit.${format}`);
+      onNotice(ct("已导出 audit.{format}", { format }));
     } catch (err) {
       onError(messageOf(err));
     }
@@ -156,21 +162,21 @@ export function AdminAuditTab({
           </svg>
         </span>
         <div>
-          <h2>审计日志</h2>
-          <p>查看系统操作与安全相关事件。</p>
+          <h2>{ct("审计日志")}</h2>
+          <p>{ct("查看系统操作与安全相关事件。")}</p>
         </div>
       </div>
 
       <div className={styles.auditFilters}>
         <label className={styles.filterField}>
-          <span>操作者:</span>
+          <span>{ct("操作者:")}</span>
           <select
             data-testid="audit-actor"
             value={actorId}
             onChange={(event) => setActorId(event.target.value)}
           >
-            <option value="">选择操作者</option>
-            <option value="system">系统</option>
+            <option value="">{ct("选择操作者")}</option>
+            <option value="system">{ct("系统")}</option>
             {actorOptions.map(([id, label]) => (
               <option key={id} value={id}>{label}</option>
             ))}
@@ -180,20 +186,20 @@ export function AdminAuditTab({
           </select>
         </label>
         <label className={styles.filterField}>
-          <span>操作:</span>
+          <span>{ct("操作:")}</span>
           <select
             data-testid="audit-action"
             value={action}
             onChange={(event) => setAction(event.target.value)}
           >
-            <option value="">选择操作类型</option>
+            <option value="">{ct("选择操作类型")}</option>
             {actionOptions.map((key) => (
               <option key={key} value={key}>{actionLabel(key)}</option>
             ))}
           </select>
         </label>
         <label className={styles.filterField}>
-          <span>起始时间:</span>
+          <span>{ct("起始时间:")}</span>
           <input
             type="date"
             data-testid="audit-since"
@@ -202,7 +208,7 @@ export function AdminAuditTab({
           />
         </label>
         <label className={styles.filterField}>
-          <span>条数:</span>
+          <span>{ct("条数:")}</span>
           <select
             data-testid="audit-limit"
             value={limit}
@@ -218,7 +224,7 @@ export function AdminAuditTab({
           data-testid="audit-filter"
           onClick={applyFilter}
         >
-          筛选
+          {ct("筛选")}
         </Button>
         <Button
           size="sm"
@@ -226,7 +232,7 @@ export function AdminAuditTab({
           data-testid="audit-refresh"
           onClick={() => void query.refetch()}
         >
-          刷新
+          {ct("刷新")}
         </Button>
         <span className={styles.muted} />
         <Button
@@ -234,36 +240,36 @@ export function AdminAuditTab({
           variant="ghost"
           onClick={() => void exportAs("csv")}
         >
-          导出 CSV
+          {ct("导出 CSV")}
         </Button>
         <Button
           size="sm"
           variant="ghost"
           onClick={() => void exportAs("jsonl")}
         >
-          导出 JSONL
+          {ct("导出 JSONL")}
         </Button>
       </div>
 
       {query.isLoading ? (
-        <Loading label="载入审计日志…" />
+        <Loading label={ct("载入审计日志…")} />
       ) : query.isError ? (
         <ErrorState
-          message="审计加载失败"
+          message={ct("审计加载失败")}
           onRetry={() => void query.refetch()}
         />
       ) : rows.length === 0 ? (
-        <div className={styles.emptyAudit}>没有匹配的审计记录</div>
+        <div className={styles.emptyAudit}>{ct("没有匹配的审计记录")}</div>
       ) : (
         <div className={styles.auditTableWrap}>
           <table className={styles.auditTable}>
             <thead>
               <tr>
-                <th style={{ width: 165 }}>时间</th>
-                <th style={{ width: 120 }}>操作者</th>
-                <th style={{ width: 190 }}>操作</th>
-                <th style={{ width: 220 }}>目标</th>
-                <th>详情</th>
+                <th style={{ width: 165 }}>{ct("时间")}</th>
+                <th style={{ width: 120 }}>{ct("操作者")}</th>
+                <th style={{ width: 190 }}>{ct("操作")}</th>
+                <th style={{ width: 220 }}>{ct("目标")}</th>
+                <th>{ct("详情")}</th>
               </tr>
             </thead>
             <tbody>
@@ -279,7 +285,7 @@ export function AdminAuditTab({
                   <tr key={row.auditId} data-testid="audit-row">
                     <td className={styles.auditTime}>{formatTime(row.createdAt)}</td>
                     <td className={styles.auditActor}>
-                      {row.actorName || row.actorId || "系统"}
+                      {row.actorName || row.actorId || ct("系统")}
                     </td>
                     <td>
                       <span className={styles.auditAction} title={row.action}>
@@ -296,7 +302,7 @@ export function AdminAuditTab({
                               type="button"
                               onClick={() => setExpandedId(row.auditId)}
                             >
-                              展开
+                              {ct("展开")}
                             </button>
                           </>
                         ) : (
@@ -307,7 +313,7 @@ export function AdminAuditTab({
                                 type="button"
                                 onClick={() => setExpandedId(null)}
                               >
-                                收起
+                                {ct("收起")}
                               </button>
                             ) : null}
                           </>

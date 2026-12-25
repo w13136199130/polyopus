@@ -1,4 +1,5 @@
 import icons from "@/layouts/icons";
+import { useSharedUiT } from "@/lib/sharedUiI18n";
 import styles from "./ViewToggle.module.css";
 
 export type ViewMode = "card" | "table";
@@ -14,12 +15,13 @@ export interface ViewToggleProps {
 
 /** Card/table switch used by 专家、知识库、插件 etc. (docs/52 §4/§9). */
 export function ViewToggle({ value, onChange, labels, testIdPrefix = "view" }: ViewToggleProps) {
+  const t = useSharedUiT();
   const options: Array<[ViewMode, string, string]> = [
-    ["card", labels?.card ?? "卡片", icons.grid],
-    ["table", labels?.table ?? "表格", icons.table],
+    ["card", labels?.card ?? t("卡片"), icons.grid],
+    ["table", labels?.table ?? t("表格"), icons.table],
   ];
   return (
-    <div className={styles.group} role="group" aria-label="视图">
+    <div className={styles.group} role="group" aria-label={t("视图")}>
       {options.map(([mode, label, path]) => (
         <button
           key={mode}

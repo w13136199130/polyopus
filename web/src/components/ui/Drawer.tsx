@@ -1,5 +1,6 @@
 import * as RadixDialog from "@radix-ui/react-dialog";
 import type { ReactNode } from "react";
+import { useSharedUiT } from "@/lib/sharedUiI18n";
 import styles from "./interactive.module.css";
 
 export interface DrawerProps {
@@ -24,6 +25,7 @@ export function Drawer({
   footer,
   width = 480,
 }: DrawerProps) {
+  const t = useSharedUiT();
   return (
     <RadixDialog.Root open={open} onOpenChange={onOpenChange}>
       <RadixDialog.Portal>
@@ -35,7 +37,7 @@ export function Drawer({
         >
           <div className={styles.dialogHeader}>
             <RadixDialog.Title className={styles.dialogTitle}>{title}</RadixDialog.Title>
-            <RadixDialog.Close className={styles.dialogClose} aria-label="关闭">
+            <RadixDialog.Close className={styles.dialogClose} aria-label={t("关闭")}>
               ×
             </RadixDialog.Close>
           </div>

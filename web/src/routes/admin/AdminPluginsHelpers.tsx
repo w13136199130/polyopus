@@ -1,10 +1,12 @@
 /** Shared helpers and small view pieces for the admin plugins tab. */
 
 import type { PluginRow } from "@/lib/api/wire";
+import { adminOpsText } from "@/lib/adminOpsI18n";
+import { getLocale } from "@/lib/i18n";
 import styles from "./AdminPlugins.module.css";
 
 export function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : "操作失败";
+  return error instanceof Error ? error.message : adminOpsText("操作失败");
 }
 
 export function Icon({ path, size = 16 }: { path: string; size?: number }) {
@@ -30,10 +32,10 @@ export function isEnabled(plugin: PluginRow): boolean {
 }
 
 export function statusText(plugin: PluginRow): string {
-  if (plugin.revoked) return "已撤销";
-  if (plugin.status === "failed") return "加载失败";
-  if (!isEnabled(plugin)) return "已停用";
-  return plugin.runtimeReady ? "已加载" : "已登记";
+  if (plugin.revoked) return adminOpsText("已撤销");
+  if (plugin.status === "failed") return adminOpsText("加载失败");
+  if (!isEnabled(plugin)) return adminOpsText("已停用");
+  return plugin.runtimeReady ? adminOpsText("已加载") : adminOpsText("已登记");
 }
 
 export const PERMISSION_LABELS: Record<string, string> = {
@@ -42,15 +44,18 @@ export const PERMISSION_LABELS: Record<string, string> = {
 };
 
 export function permissionLabel(code: string): string {
-  return PERMISSION_LABELS[code] ?? code;
+  return adminOpsText(PERMISSION_LABELS[code] ?? code);
 }
 
 export function formatInstalledAt(timestamp: number): string {
   if (!timestamp) return "—";
-  return new Date(timestamp * 1000).toLocaleString("zh-CN", {
-    year: "numeric", month: "2-digit", day: "2-digit",
-    hour: "2-digit", minute: "2-digit",
-  });
+  return new Date(timestamp * 1000).toLocaleString(
+    getLocale() === "en-US" ? "en-US" : "zh-CN",
+    {
+      year: "numeric", month: "2-digit", day: "2-digit",
+      hour: "2-digit", minute: "2-digit",
+    },
+  );
 }
 
 export function PluginIcon({
@@ -88,3 +93,10 @@ export const MANIFEST_HELP = `{
   },
   "tools": ["run"]
 }`;
+
+export function manifestHelp(): string {
+  return MANIFEST_HELP
+    .replace('"我的插件"', JSON.stringify(adminOpsText("我的插件")))
+    .replace('"插件说明"', JSON.stringify(adminOpsText("插件说明")))
+    .replace('"工具"', JSON.stringify(adminOpsText("工具")));
+}

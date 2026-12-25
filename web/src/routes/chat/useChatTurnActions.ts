@@ -15,6 +15,7 @@ import type { ToolStep } from "@/features/chat/message-trace";
 import type { UseChatStream } from "@/features/chat/useChatStream";
 import { runs } from "@/lib/api/endpoints";
 import type { Message } from "@/lib/api/wire";
+import { chatText } from "@/lib/chatI18n";
 
 export interface UseChatTurnActionsOptions {
   threadId: string | null;
@@ -96,7 +97,9 @@ export function useChatTurnActions({
       { threadId, turnId: targetTurnId },
       {
         onSuccess: (result) => trackServerTurn(result.turnId, result.eventSeq),
-        onError: (error) => toast.error(`重新生成失败：${error instanceof Error ? error.message : "请稍后重试"}`),
+        onError: (error) => toast.error(chatText("重新生成失败：{error}", {
+          error: error instanceof Error ? error.message : chatText("请稍后重试"),
+        })),
       },
     );
   }
@@ -107,7 +110,9 @@ export function useChatTurnActions({
       { threadId, turnId: message.turnId, content },
       {
         onSuccess: (result) => trackServerTurn(result.turnId, result.eventSeq),
-        onError: (error) => toast.error(`编辑失败：${error instanceof Error ? error.message : "请稍后重试"}`),
+        onError: (error) => toast.error(chatText("编辑失败：{error}", {
+          error: error instanceof Error ? error.message : chatText("请稍后重试"),
+        })),
       },
     );
   }
@@ -123,24 +128,26 @@ export function useChatTurnActions({
       const { items } = await runs.steps(step.runId);
       const target = items.find((item) => item.toolCallId === step.id);
       if (!target) {
-        toast.error("这一步没有可重试的记录。");
+        toast.error(chatText("这一步没有可重试的记录。"));
         return;
       }
       if (!target.retryable) {
         toast.error(
           target.status === "failed"
-            ? "这一步所在的回合已不能重试，请改用“重新生成”。"
-            : "只有失败的步骤才能重试。",
+            ? chatText("这一步所在的回合已不能重试，请改用“重新生成”。")
+            : chatText("只有失败的步骤才能重试。"),
         );
         return;
       }
       const result = await retryStep.mutateAsync({
         threadId, runId: step.runId, stepId: target.id,
       });
-      toast.info("已从这一步继续执行。");
+      toast.info(chatText("已从这一步继续执行。"));
       trackServerTurn(result.turnId, result.eventSeq);
     } catch (error) {
-      toast.error(`重试失败：${error instanceof Error ? error.message : "请稍后重试"}`);
+      toast.error(chatText("重试失败：{error}", {
+        error: error instanceof Error ? error.message : chatText("请稍后重试"),
+      }));
     }
   }
 
@@ -151,11 +158,11 @@ export function useChatTurnActions({
       {
         onSuccess: (clone) => {
           onSelectThread(clone.threadId);
-          toast.success("已从该回答创建分支。");
+          toast.success(chatText("已从该回答创建分支。"));
         },
-        onError: (error) => toast.error(
-          "创建分支失败：" + (error instanceof Error ? error.message : "请稍后重试"),
-        ),
+        onError: (error) => toast.error(chatText("创建分支失败：{error}", {
+          error: error instanceof Error ? error.message : chatText("请稍后重试"),
+        })),
       },
     );
   }
@@ -170,13 +177,13 @@ export function useChatTurnActions({
       .find((message) => message.role === "assistant");
     if (!last) return;
     if (!navigator.clipboard) {
-      toast.warning("当前环境不支持剪贴板。");
+      toast.warning(chatText("当前环境不支持剪贴板。"));
       return;
     }
     void navigator.clipboard
       .writeText(last.content)
-      .then(() => toast.success("结论已复制到剪贴板。"))
-      .catch(() => toast.error("复制失败，请手动选择文本。"));
+      .then(() => toast.success(chatText("结论已复制到剪贴板。")))
+      .catch(() => toast.error(chatText("复制失败，请手动选择文本。")));
   }
 
   return {

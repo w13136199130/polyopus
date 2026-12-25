@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from "react";
 
+import { useSharedUiT } from "@/lib/sharedUiI18n";
 import styles from "./Toast.module.css";
 
 export type ToastTone = "success" | "error" | "warning" | "info";
@@ -78,6 +79,7 @@ export function Toast({
   duration,
   onClose,
 }: ToastProps) {
+  const t = useSharedUiT();
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
   const timeout = duration ?? DEFAULT_DURATION[tone];
@@ -89,13 +91,13 @@ export function Toast({
   }, [message, timeout]);
 
   if (!message) return null;
-  const heading = title ?? TITLES[tone];
+  const heading = title ?? t(TITLES[tone]);
   return (
     <div
       className={`${styles.toast} ${styles[tone]}`}
       role={tone === "error" ? "alert" : "status"}
       aria-live={tone === "error" ? "assertive" : "polite"}
-      aria-label={`${heading}：${message}，点击关闭`}
+      aria-label={t("{heading}：{message}，点击关闭", { heading, message })}
       data-testid="toast"
       data-tone={tone}
       onClick={() => closeRef.current()}
@@ -108,7 +110,7 @@ export function Toast({
       <button
         type="button"
         className={styles.close}
-        aria-label="关闭提示"
+        aria-label={t("关闭提示")}
         onClick={(event) => {
           event.stopPropagation();
           closeRef.current();

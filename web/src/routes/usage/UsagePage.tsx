@@ -17,7 +17,8 @@ import {
   type Column,
 } from "@/components/ui";
 import { PageShell } from "@/layouts/PageShell";
-import { useT } from "@/lib/i18n";
+import { getLocale, useT } from "@/lib/i18n";
+import { operationsText, useOperationsT } from "@/lib/operationsI18n";
 import { useCan } from "@/lib/auth/permissions";
 import { useAgents } from "@/features/agents/api";
 import { useAdminUsers } from "@/features/admin/api";
@@ -72,29 +73,29 @@ function columnsFor(view: View): Array<Column<UsageItemRow>> {
   return [
     {
       key: "group",
-      header: view === "day" ? "日期" : view === "agent" ? "专家" : "模型",
+      header: operationsText(view === "day" ? "日期" : view === "agent" ? "专家" : "模型"),
       render: (row) => <code>{labelOf(row, view)}</code>,
     },
-    { key: "turns", header: "轮次", render: (row) => row.turns, width: "70px" },
+    { key: "turns", header: operationsText("轮次"), render: (row) => row.turns, width: "70px" },
     {
       key: "input",
-      header: "输入",
+      header: operationsText("输入"),
       render: (row) => formatTokens(row.inputTokens),
       width: "90px",
     },
     {
       key: "output",
-      header: "输出",
+      header: operationsText("输出"),
       render: (row) => formatTokens(row.outputTokens),
       width: "90px",
     },
     {
       key: "cached",
-      header: "缓存",
+      header: operationsText("缓存"),
       render: (row) => formatTokens(row.cachedTokens),
       width: "90px",
     },
-    { key: "cost", header: "成本", render: (row) => row.costLabel, width: "96px" },
+    { key: "cost", header: operationsText("成本"), render: (row) => row.costLabel, width: "96px" },
   ];
 }
 
@@ -105,16 +106,17 @@ function UserFilter({
   value: string;
   onChange: (value: string) => void;
 }) {
+  const ct = useOperationsT();
   const users = useAdminUsers();
   return (
     <select
       className={styles.select}
-      aria-label="用户"
+      aria-label={ct("用户")}
       data-testid="usage-user"
       value={value}
       onChange={(event) => onChange(event.target.value)}
     >
-      <option value="">全部用户</option>
+      <option value="">{ct("全部用户")}</option>
       {(users.data?.items ?? []).map((user) => (
         <option key={user.userId} value={user.userId}>
           {user.displayName || user.username}
@@ -126,6 +128,7 @@ function UserFilter({
 
 export function UsagePage() {
   const tr = useT();
+  const ct = useOperationsT();
   const [params, setParams] = useSearchParams();
   const canUsers = useCan("user:read");
   const agentsQuery = useAgents();
@@ -187,10 +190,13 @@ export function UsagePage() {
   }
 
   const updatedAt = summary.dataUpdatedAt
-    ? new Date(summary.dataUpdatedAt).toLocaleTimeString("zh-CN", {
-        hour: "2-digit",
-        minute: "2-digit",
-      })
+    ? new Date(summary.dataUpdatedAt).toLocaleTimeString(
+        getLocale() === "en-US" ? "en-US" : "zh-CN",
+        {
+          hour: "2-digit",
+          minute: "2-digit",
+        },
+      )
     : "—";
 
   return (
@@ -213,12 +219,12 @@ export function UsagePage() {
       }
       tabs={
         <Tabs
-          ariaLabel="用量视图"
+          ariaLabel={ct("用量视图")}
           value={view}
           onChange={(next) => setFilter({ view: next })}
           items={VIEWS.map(([key, label]) => ({
             key,
-            label,
+            label: ct(label),
             testId: `usage-view-${key}`,
           }))}
         />
@@ -227,28 +233,33 @@ export function UsagePage() {
       <div className={styles.page}>
         <FilterBar
           testId="usage-filters"
-          right={<span className={styles.updated}>更新于 {updatedAt}</span>}
+          right={<span className={styles.updated}>{ct("更新于 {time}", { time: updatedAt })}</span>}
         >
           {canUsers ? (
             <UserFilter value={asUser} onChange={(value) => setFilter({ asUser: value })} />
           ) : (
-            <select className={styles.select} aria-label="用户" disabled title="用户维度筛选需要管理员权限">
-              <option>全部用户</option>
+            <select
+              className={styles.select}
+              aria-label={ct("用户")}
+              disabled
+              title={ct("用户维度筛选需要管理员权限")}
+            >
+              <option>{ct("全部用户")}</option>
             </select>
           )}
           <select
             className={styles.select}
-            aria-label="专家"
+            aria-label={ct("专家")}
             data-testid="usage-agent"
             value={agentId}
             onChange={(event) => setFilter({ agentId: event.target.value })}
           >
-            <option value="">全部专家</option>
+            <option value="">{ct("全部专家")}</option>
             {agents.map((agent) => (
               <option key={agent.agentId} value={agent.agentId}>{agent.name}</option>
             ))}
           </select>
-          <span className={styles.rangeLabel}>时间范围</span>
+          <span className={styles.rangeLabel}>{ct("时间范围")}</span>
           {RANGES.map((option) => (
             <Chip
               key={option}
@@ -256,15 +267,15 @@ export function UsagePage() {
               testId={`usage-range-${option}`}
               onClick={() => setFilter({ range: option })}
             >
-              {option} 天
+              {ct("{n} 天", { n: option })}
             </Chip>
           ))}
         </FilterBar>
 
         {summary.isLoading ? (
-          <Loading label="载入用量…" />
+          <Loading label={ct("载入用量…")} />
         ) : summary.isError ? (
-          <ErrorState message="用量加载失败" onRetry={() => void summary.refetch()} />
+          <ErrorState message={ct("用量加载失败")} onRetry={() => void summary.refetch()} />
         ) : !data || turns === 0 ? (
           <Empty title={tr("page.usage.emptyTitle")} hint={tr("page.usage.emptyHint")} />
         ) : view === "overview" ? (
@@ -283,9 +294,10 @@ export function UsagePage() {
           />
         ) : (
           <Table
-            caption={`最近 ${range} 天 · ${
-              view === "day" ? "按天" : view === "agent" ? "按专家" : "按模型"
-            }`}
+            caption={ct("最近 {n} 天 · {view}", {
+              n: range,
+              view: ct(view === "day" ? "按天" : view === "agent" ? "按专家" : "按模型"),
+            })}
             columns={columnsFor(view)}
             rows={rows}
             rowKey={(row) => row.key}

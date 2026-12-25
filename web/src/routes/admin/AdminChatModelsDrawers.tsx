@@ -3,6 +3,7 @@
 import { Button, Dialog, Drawer, Switch } from "@/components/ui";
 import icons from "@/layouts/icons";
 import type { ProviderModelRow, ProviderRow } from "@/lib/api/wire";
+import { useAdminModelsT } from "@/lib/adminModelsI18n";
 import styles from "./AdminConfig.module.css";
 import {
   Icon,
@@ -43,11 +44,12 @@ export function AdminChatModelsModelConfigDrawer({
   onProbeModel: (model: PoolModel) => void;
   onSave: () => void;
 }) {
+  const ct = useAdminModelsT();
   return (
     <Drawer
       open={modelEditing !== null}
       onOpenChange={(open) => { if (!open) onClose(); }}
-      title="配置模型"
+      title={ct("配置模型")}
       description={modelEditing
         ? `${modelEditing.provider.name} · ${modelEditing.model.name}`
         : undefined}
@@ -56,7 +58,7 @@ export function AdminChatModelsModelConfigDrawer({
       {modelEditing ? (
         <div className={`${styles.providerDrawerForm} ${styles.modelConfigPanel}`}>
           <label className={styles.field}>
-            <span>模型 ID <em className={styles.requiredMark}>*</em></span>
+            <span>{ct("模型 ID")} <em className={styles.requiredMark}>*</em></span>
             <input
               className={styles.mono}
               value={modelEditing.model.name}
@@ -65,7 +67,7 @@ export function AdminChatModelsModelConfigDrawer({
             />
           </label>
           <label className={styles.field}>
-            <span>模型名称</span>
+            <span>{ct("模型名称")}</span>
             <input
               data-testid="model-config-display-name"
               value={modelForm.displayName}
@@ -77,26 +79,26 @@ export function AdminChatModelsModelConfigDrawer({
             />
           </label>
           <label className={styles.field}>
-            <span>OpenAI API 模式</span>
+            <span>{ct("OpenAI API 模式")}</span>
             <select value="chat_completions" onChange={() => undefined}>
               <option value="chat_completions">
                 Chat Completions (/v1/chat/completions)
               </option>
             </select>
             <p className={styles.hint}>
-              请选择该模型提供商支持的生成端点；当前版本支持 Chat Completions。
+              {ct("请选择该模型提供商支持的生成端点；当前版本支持 Chat Completions。")}
             </p>
           </label>
           <div className={`${styles.modelSwitchRow} ${styles.activationRow}`}>
             <Switch
               checked={modelForm.enabled}
-              label="激活模型"
+              label={ct("激活模型")}
               testId="model-config-enabled"
               onChange={(next) => onModelFormChange({ ...modelForm, enabled: next })}
             />
             <div>
-              <b>激活模型</b>
-              <p className={styles.hint}>未激活的模型不会出现在对话模型选择中。</p>
+              <b>{ct("激活模型")}</b>
+              <p className={styles.hint}>{ct("未激活的模型不会出现在对话模型选择中。")}</p>
             </div>
           </div>
           <ModelCapabilityFields
@@ -120,15 +122,15 @@ export function AdminChatModelsModelConfigDrawer({
               })}
             >
               <Icon path={icons.spark} size={13} />
-              测试连接
+              {ct("测试连接")}
             </Button>
-            <Button variant="secondary" onClick={onClose}>取消</Button>
+            <Button variant="secondary" onClick={onClose}>{ct("取消")}</Button>
             <Button
               data-testid="model-config-save"
               loading={updateModelPending}
               onClick={onSave}
             >
-              保存修改
+              {ct("保存修改")}
             </Button>
           </div>
         </div>
@@ -180,6 +182,8 @@ export interface AdminChatModelsProviderDrawerProps {
   onAddModelToForm: () => void;
 }
 
+
+
 export function AdminChatModelsProviderDrawer({
   open,
   editing,
@@ -222,16 +226,21 @@ export function AdminChatModelsProviderDrawer({
   onCancelAddModel,
   onAddModelToForm,
 }: AdminChatModelsProviderDrawerProps) {
+  const ct = useAdminModelsT();
   return (
     <Drawer
       open={open}
       onOpenChange={(nextOpen) => { if (!nextOpen) onClose(); }}
-      title={editing ? "编辑供应商" : presetName ? `配置 ${presetName}` : "自定义供应商"}
-      description={editing
-        ? "修改供应商配置；API Key 留空保持原值。"
+      title={editing
+        ? ct("编辑供应商")
         : presetName
-          ? "已预填官方 Base URL 与常用模型；填写 API Key 后保存即可使用。"
-          : "添加 OpenAI 兼容模型服务；保存后模型进入可用模型池。"}
+          ? ct("配置 {name}", { name: ct(presetName) })
+          : ct("自定义供应商")}
+      description={editing
+        ? ct("修改供应商配置；API Key 留空保持原值。")
+        : presetName
+          ? ct("已预填官方 Base URL 与常用模型；填写 API Key 后保存即可使用。")
+          : ct("添加 OpenAI 兼容模型服务；保存后模型进入可用模型池。")}
       width={620}
       footer={(
         <div className={styles.drawerFooter}>
@@ -242,37 +251,37 @@ export function AdminChatModelsProviderDrawer({
               data-testid="provider-revoke"
               onClick={onRevokeRequest}
             >
-              撤销授权
+              {ct("撤销授权")}
             </Button>
           ) : null}
           <span className={styles.spacer} />
-          <Button variant="secondary" onClick={onClose}>取消</Button>
+          <Button variant="secondary" onClick={onClose}>{ct("取消")}</Button>
           <Button
             data-testid="provider-save"
             loading={savePending}
             onClick={onSave}
           >
-            {editing ? "保存" : "创建"}
+            {editing ? ct("保存") : ct("创建")}
           </Button>
         </div>
       )}
     >
       <div className={styles.providerDrawerForm}>
         <label className={styles.field}>
-          <span>名称 <em className={styles.requiredMark}>*</em></span>
+          <span>{ct("名称")} <em className={styles.requiredMark}>*</em></span>
           <input
             data-testid="provider-name"
             value={form.name}
-            placeholder="例如：my-openai"
+            placeholder={ct("例如：my-openai")}
             onChange={(event) => onFormChange({ ...form, name: event.target.value })}
           />
         </label>
         <label className={styles.field}>
-          <span>类型 <em className={styles.requiredMark}>*</em></span>
+          <span>{ct("类型")} <em className={styles.requiredMark}>*</em></span>
           <select value="openai_compat" disabled>
             <option value="openai_compat">openai</option>
           </select>
-          <p className={styles.hint}>当前版本仅支持 OpenAI 兼容接口。</p>
+          <p className={styles.hint}>{ct("当前版本仅支持 OpenAI 兼容接口。")}</p>
         </label>
         <label className={styles.field}>
           <span>Base URL <em className={styles.requiredMark}>*</em></span>
@@ -283,7 +292,7 @@ export function AdminChatModelsProviderDrawer({
             placeholder="https://api.openai.com/v1"
             onChange={(event) => onFormChange({ ...form, baseUrl: event.target.value })}
           />
-          <p className={styles.hint}>OpenAI 兼容 endpoint 的 base URL。</p>
+          <p className={styles.hint}>{ct("OpenAI 兼容 endpoint 的 base URL。")}</p>
         </label>
         <div className={styles.field}>
           <span>API Key</span>
@@ -292,14 +301,14 @@ export function AdminChatModelsProviderDrawer({
               data-testid="provider-key"
               type={showKey ? "text" : "password"}
               value={form.apiKey}
-              placeholder={editing?.configured ? "留空保持原 key" : "sk-…"}
+              placeholder={editing?.configured ? ct("留空保持原 key") : "sk-…"}
               onChange={(event) => onFormChange({ ...form, apiKey: event.target.value })}
             />
             <button
               type="button"
               className={styles.secretToggle}
-              aria-label={showKey ? "隐藏 API Key" : "显示 API Key"}
-              title={showKey ? "隐藏 API Key" : "显示 API Key"}
+              aria-label={showKey ? ct("隐藏 API Key") : ct("显示 API Key")}
+              title={showKey ? ct("隐藏 API Key") : ct("显示 API Key")}
               disabled={revealKeyPending}
               onClick={() => void onToggleKeyVisibility()}
             >
@@ -308,8 +317,8 @@ export function AdminChatModelsProviderDrawer({
           </div>
           <p className={styles.hint}>
             {editing?.configured
-              ? "已配置 API Key，留空表示保持原值。"
-              : "API Key 只写不读，保存后不会回显。"}
+              ? ct("已配置 API Key，留空表示保持原值。")
+              : ct("API Key 只写不读，保存后不会回显。")}
             {apiKeyUrl ? (
               <>
                 {" "}
@@ -319,14 +328,14 @@ export function AdminChatModelsProviderDrawer({
                   target="_blank"
                   rel="noreferrer"
                 >
-                  ↗ 获取 API Key
+                  {ct("↗ 获取 API Key")}
                 </a>
               </>
             ) : null}
           </p>
         </div>
         <label className={styles.field}>
-          <span>测试连接默认模型</span>
+          <span>{ct("测试连接默认模型")}</span>
           <select
             data-testid="provider-default-model"
             value={form.defaultModel}
@@ -335,22 +344,22 @@ export function AdminChatModelsProviderDrawer({
               defaultModel: event.target.value,
             })}
           >
-            <option value="">留空（使用第一个已激活的模型）</option>
+            <option value="">{ct("留空（使用第一个已激活的模型）")}</option>
             {formModels.map((name) => (
               <option key={name} value={name}>{name}</option>
             ))}
           </select>
           <p className={styles.hint}>
-            仅用于测试连接；留空则使用第一个已激活的模型。对话使用的默认模型在可用模型池的星标中设置。
+            {ct("仅用于测试连接；留空则使用第一个已激活的模型。对话使用的默认模型在可用模型池的星标中设置。")}
           </p>
         </label>
         <label className={styles.field}>
-          <span>备注（可选）</span>
+          <span>{ct("备注（可选）")}</span>
           <textarea
             data-testid="provider-note"
             rows={3}
             value={form.note}
-            placeholder="自定义说明，仅在仪表盘可见"
+            placeholder={ct("自定义说明，仅在仪表盘可见")}
             onChange={(event) => onFormChange({ ...form, note: event.target.value })}
           />
         </label>
@@ -358,7 +367,7 @@ export function AdminChatModelsProviderDrawer({
         <div className={styles.providerCompatSection}>
           <div className={styles.providerCompatHead}>
             <span className={styles.compatChevron}>⌄</span>
-            <span>兼容性</span>
+            <span>{ct("兼容性")}</span>
           </div>
           <div className={styles.providerTestRow}>
             <Button
@@ -369,7 +378,7 @@ export function AdminChatModelsProviderDrawer({
               onClick={() => onTestProviderForm()}
             >
               <Icon path={icons.spark} size={13} />
-              测试连接
+              {ct("测试连接")}
             </Button>
             <Button
               size="sm"
@@ -379,22 +388,22 @@ export function AdminChatModelsProviderDrawer({
               onClick={onFetchRemoteModels}
             >
               <Icon path={icons.refresh} size={13} />
-              获取模型列表
+              {ct("获取模型列表")}
             </Button>
           </div>
           <p className={styles.hint}>
-            测试连接会使用当前填写的配置发送一次最小请求；若聊天失败，请检查模型与 API Key。
+            {ct("测试连接会使用当前填写的配置发送一次最小请求；若聊天失败，请检查模型与 API Key。")}
           </p>
         </div>
 
-        <div className={styles.drawerDivider}><span>管理模型</span></div>
+        <div className={styles.drawerDivider}><span>{ct("管理模型")}</span></div>
         <div className={styles.providerModelsBlock}>
           <div className={styles.search}>
             <SearchIcon />
             <input
               data-testid="provider-model-search"
-              placeholder="搜索模型 ID 或名称"
-              aria-label="搜索模型 ID 或名称"
+              placeholder={ct("搜索模型 ID 或名称")}
+              aria-label={ct("搜索模型 ID 或名称")}
               value={modelSearch}
               onChange={(event) => onModelSearchChange(event.target.value)}
             />
@@ -408,7 +417,7 @@ export function AdminChatModelsProviderDrawer({
                 loading={updateModelsPending}
                 onClick={() => onSetDrawerModelsEnabled(true)}
               >
-                全部激活
+                {ct("全部激活")}
               </Button>
               <Button
                 size="sm"
@@ -417,16 +426,16 @@ export function AdminChatModelsProviderDrawer({
                 loading={updateModelsPending}
                 onClick={() => onSetDrawerModelsEnabled(false)}
               >
-                全部停用
+                {ct("全部停用")}
               </Button>
             </div>
           ) : null}
           {formModels.length === 0 ? (
             <div className={styles.providerModelsEmpty}>
-              暂无模型，点击下方「添加模型」或「获取模型列表」。
+              {ct("暂无模型，点击下方「添加模型」或「获取模型列表」。")}
             </div>
           ) : visibleDrawerModels.length === 0 ? (
-            <div className={styles.providerModelsEmpty}>没有匹配的模型</div>
+            <div className={styles.providerModelsEmpty}>{ct("没有匹配的模型")}</div>
           ) : (
             <div className={styles.providerModelList} data-testid="provider-model-list">
               {visibleDrawerModels.map(({ name, model }) => {
@@ -444,7 +453,7 @@ export function AdminChatModelsProviderDrawer({
                           ? row.enabled
                           : !disabledDraftModels.has(name)}
                         disabled={!row || updateModelPending}
-                        label={`激活模型 ${name}`}
+                        label={ct("激活模型 {name}", { name })}
                         testId={`provider-model-toggle-${name}`}
                         onChange={(next) => {
                           if (row) onToggleDrawerModel(row, next);
@@ -469,8 +478,8 @@ export function AdminChatModelsProviderDrawer({
                         type="button"
                         className={styles.iconBtn}
                         data-testid={`provider-model-test-${name}`}
-                        aria-label={`测试模型 ${name}`}
-                        title="测试模型"
+                        aria-label={ct("测试模型 {name}", { name })}
+                        title={ct("测试模型")}
                         disabled={probeConfigPending}
                         onClick={() => onTestProviderForm(name)}
                       >
@@ -481,8 +490,8 @@ export function AdminChatModelsProviderDrawer({
                           type="button"
                           className={styles.iconBtn}
                           data-testid={`provider-model-edit-${name}`}
-                          aria-label={`编辑模型 ${name}`}
-                          title="编辑模型"
+                          aria-label={ct("编辑模型 {name}", { name })}
+                          title={ct("编辑模型")}
                           onClick={() => onOpenInlineModel(row)}
                         >
                           <Icon path={icons.edit} size={14} />
@@ -492,8 +501,8 @@ export function AdminChatModelsProviderDrawer({
                         type="button"
                         className={`${styles.iconBtn} ${styles.iconDanger}`}
                         data-testid={`provider-model-remove-${name}`}
-                        aria-label={`移除模型 ${name}`}
-                        title="移除模型"
+                        aria-label={ct("移除模型 {name}", { name })}
+                        title={ct("移除模型")}
                         onClick={() => onRemoveModelFromForm(name)}
                       >
                         <Icon path={icons.trash} size={14} />
@@ -505,7 +514,7 @@ export function AdminChatModelsProviderDrawer({
                         data-testid="provider-model-inline-editor"
                       >
                         <label className={styles.field}>
-                          <span>模型名称</span>
+                          <span>{ct("模型名称")}</span>
                           <input
                             data-testid="provider-inline-display-name"
                             value={inlineModelForm.displayName}
@@ -527,7 +536,7 @@ export function AdminChatModelsProviderDrawer({
                             variant="secondary"
                             onClick={onCloseInlineModel}
                           >
-                            取消
+                            {ct("取消")}
                           </Button>
                           <Button
                             size="sm"
@@ -535,7 +544,7 @@ export function AdminChatModelsProviderDrawer({
                             loading={updateModelPending}
                             onClick={() => onSaveInlineModel(row)}
                           >
-                            保存模型
+                            {ct("保存模型")}
                           </Button>
                         </div>
                       </div>
@@ -550,7 +559,7 @@ export function AdminChatModelsProviderDrawer({
               <input
                 autoFocus
                 data-testid="provider-model-new-input"
-                placeholder="输入模型 ID，例如 deepseek-chat"
+                placeholder={ct("输入模型 ID，例如 deepseek-chat")}
                 value={newModelName}
                 onChange={(event) => onNewModelNameChange(event.target.value)}
                 onKeyDown={(event) => {
@@ -565,14 +574,14 @@ export function AdminChatModelsProviderDrawer({
                 data-testid="provider-model-add-confirm"
                 onClick={onAddModelToForm}
               >
-                添加
+                {ct("添加")}
               </Button>
               <Button
                 size="sm"
                 variant="secondary"
                 onClick={onCancelAddModel}
               >
-                取消
+                {ct("取消")}
               </Button>
             </div>
           ) : (
@@ -583,7 +592,7 @@ export function AdminChatModelsProviderDrawer({
               onClick={onOpenAddModel}
             >
               <Icon path={icons.plus} size={14} />
-              添加模型
+              {ct("添加模型")}
             </button>
           )}
         </div>
@@ -613,51 +622,56 @@ export function AdminChatModelsDialogs({
   removePending: boolean;
   onDeleteConfirm: () => void;
 }) {
+  const ct = useAdminModelsT();
   return (
     <>
       <Dialog
         open={revoking}
         onOpenChange={onRevokingChange}
-        title="撤销授权"
-        description="清除该供应商保存的 API Key，并标记为未配置；模型配置会保留。"
+        title={ct("撤销授权")}
+        description={ct("清除该供应商保存的 API Key，并标记为未配置；模型配置会保留。")}
         footer={(
           <>
-            <Button variant="secondary" onClick={() => onRevokingChange(false)}>取消</Button>
+            <Button variant="secondary" onClick={() => onRevokingChange(false)}>{ct("取消")}</Button>
             <Button
               variant="danger"
               data-testid="provider-revoke-confirm"
               loading={updatePending}
               onClick={onRevokeConfirm}
             >
-              撤销授权
+              {ct("撤销授权")}
             </Button>
           </>
         )}
       >
         <p className={styles.muted}>
-          确定撤销「{currentEditingName}」的 API Key 授权？撤销后需要重新填写 Key 才能调用。
+          {ct("确定撤销「{name}」的 API Key 授权？撤销后需要重新填写 Key 才能调用。", {
+            name: currentEditingName ?? "",
+          })}
         </p>
       </Dialog>
 
       <Dialog
         open={deleting !== null}
         onOpenChange={(open) => { if (!open) onDeletingChange(null); }}
-        title="删除供应商"
-        description="该供应商下的模型配置会一并删除；进行中的会话不受影响。"
+        title={ct("删除供应商")}
+        description={ct("该供应商下的模型配置会一并删除；进行中的会话不受影响。")}
         footer={
           <>
-            <Button variant="secondary" onClick={() => onDeletingChange(null)}>取消</Button>
+            <Button variant="secondary" onClick={() => onDeletingChange(null)}>{ct("取消")}</Button>
             <Button
               variant="danger"
               loading={removePending}
               onClick={onDeleteConfirm}
             >
-              删除
+              {ct("删除")}
             </Button>
           </>
         }
       >
-        <p className={styles.muted}>确定删除「{deleting?.name}」？</p>
+        <p className={styles.muted}>
+          {ct("确定删除「{name}」？", { name: deleting?.name ?? "" })}
+        </p>
       </Dialog>
     </>
   );

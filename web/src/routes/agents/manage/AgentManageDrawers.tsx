@@ -164,8 +164,8 @@ function ToolsPanel({ agent, onClose, onNotice, onError }: PanelProps) {
     void persistTools(
       rows,
       next
-        ? ct("已启用 {name}", { name: item.label })
-        : ct("已停用 {name}", { name: item.label }),
+        ? ct("已启用 {name}", { name: ct(item.label) })
+        : ct("已停用 {name}", { name: ct(item.label) }),
     );
   }
 
@@ -223,19 +223,19 @@ function ToolsPanel({ agent, onClose, onNotice, onError }: PanelProps) {
       ) : (
         groupEntries.map(([category, items]) => (
           <section key={category} className={styles.moduleSection}>
-            <h3>{category}</h3>
+            <h3>{ct(category)}</h3>
             <div className={`${styles.moduleGrid} ${styles.moduleGridCompact}`}>
               {items.map((item) => (
                 <article key={item.toolKey} className={styles.moduleCard}>
                   <div className={styles.moduleCardHead}>
                     <span className={styles.moduleIcon}>{item.icon}</span>
                     <span className={styles.moduleIdentity}>
-                      <b>{item.label}</b>
+                      <b>{ct(item.label)}</b>
                       <small>{item.toolKey}</small>
                     </span>
                     <Switch
                       testId="agent-tool-toggle"
-                      label={ct("启用 {name}", { name: item.label })}
+                      label={ct("启用 {name}", { name: ct(item.label) })}
                       checked={item.enabled}
                       disabled={!canWrite || busy}
                       onChange={(next) => toggleTool(item, next)}

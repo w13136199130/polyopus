@@ -3,11 +3,13 @@
 import { useState } from "react";
 import { Button, ErrorState, Loading, Switch } from "@/components/ui";
 import type { ModelServiceFamily, ModelServiceRow } from "@/lib/api/wire";
+import { adminModelsText, useAdminModelsT } from "@/lib/adminModelsI18n";
+import { getLocale } from "@/lib/i18n";
 import { useUpdateModelService } from "@/features/admin/api";
 import styles from "./AdminConfig.module.css";
 
 export function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : "操作失败";
+  return error instanceof Error ? error.message : adminModelsText("操作失败");
 }
 
 const KIND_LABEL: Record<string, string> = {
@@ -27,15 +29,16 @@ const KIND_LABEL: Record<string, string> = {
 };
 
 export function kindLabel(kind: string): string {
-  return KIND_LABEL[kind] ?? kind;
+  const label = KIND_LABEL[kind];
+  return label ? adminModelsText(label) : kind;
 }
 
 function serviceStatus(service: ModelServiceRow): [string, string] {
-  if (service.supported === false) return ["暂不支持", styles.badgeNeutral];
-  if (!service.enabled) return ["未启用", styles.badgeNeutral];
-  if (service.builtin) return ["内置", styles.badgeBlue];
-  if (service.configured) return ["已配置", styles.badgeGreen];
-  return ["未配置", styles.badgeNeutral];
+  if (service.supported === false) return [adminModelsText("暂不支持"), styles.badgeNeutral];
+  if (!service.enabled) return [adminModelsText("未启用"), styles.badgeNeutral];
+  if (service.builtin) return [adminModelsText("内置"), styles.badgeBlue];
+  if (service.configured) return [adminModelsText("已配置"), styles.badgeGreen];
+  return [adminModelsText("未配置"), styles.badgeNeutral];
 }
 
 export function TitleIcon({ path }: { path: string }) {
@@ -69,6 +72,7 @@ export function ServiceCard({
   onNotice: (message: string) => void;
   onError: (message: string) => void;
 }) {
+  const ct = useAdminModelsT();
   const update = useUpdateModelService();
   const [status, tone] = serviceStatus(service);
   const unsupported = service.supported === false;
@@ -97,7 +101,9 @@ export function ServiceCard({
       },
       {
         onSuccess: () =>
-          onNotice(`${next ? "已启用" : "已停用"}「${service.name}」`),
+          onNotice(next
+            ? ct("已启用「{name}」", { name: service.name })
+            : ct("已停用「{name}」", { name: service.name })),
         onError: (error) => onError(messageOf(error)),
       },
     );
@@ -137,15 +143,15 @@ export function ServiceCard({
         {isGeneration ? (
           <>
             <div>
-              <dt>图片</dt>
-              <dd title={imageModel}>{imageModel || "未配置"}</dd>
+              <dt>{ct("图片")}</dt>
+              <dd title={imageModel}>{imageModel || ct("未配置")}</dd>
             </div>
             <div>
-              <dt>视频</dt>
-              <dd title={videoModel}>{videoModel || "未配置"}</dd>
+              <dt>{ct("视频")}</dt>
+              <dd title={videoModel}>{videoModel || ct("未配置")}</dd>
             </div>
             <div>
-              <dt>路由 ID</dt>
+              <dt>{ct("路由 ID")}</dt>
               <dd title={service.providerKey}>{service.providerKey || "—"}</dd>
             </div>
           </>
@@ -154,39 +160,41 @@ export function ServiceCard({
           <div>
             <dt>API Key</dt>
             <dd className={service.hasKey ? "" : styles.infoEmpty}>
-              {service.hasKey ? "已配置" : "未配置"}
+              {service.hasKey ? ct("已配置") : ct("未配置")}
             </dd>
           </div>
         ) : null}
         {!isGeneration && !isSearch && activeModels.length > 0 ? (
           <div>
-            <dt>模型</dt>
+            <dt>{ct("模型")}</dt>
             <dd title={activeModels.join(", ")}>
-              {activeModels.slice(0, 2).join("、")}
-              {activeModels.length > 2 ? ` 等 ${activeModels.length} 个` : ""}
+              {activeModels.slice(0, 2).join(getLocale() === "en-US" ? ", " : "、")}
+              {activeModels.length > 2
+                ? ct(" 等 {n} 个", { n: activeModels.length })
+                : ""}
             </dd>
           </div>
         ) : !isGeneration && !isSearch ? (
           <div>
-            <dt>模型</dt>
+            <dt>{ct("模型")}</dt>
             <dd className={styles.infoEmpty}>
               {service.modelItems && service.modelItems.length > 0
-                ? "暂无已激活模型"
-                : "未填写"}
+                ? ct("暂无已激活模型")
+                : ct("未填写")}
             </dd>
           </div>
         ) : null}
         {service.note ? (
           <div>
-            <dt>备注</dt>
+            <dt>{ct("备注")}</dt>
             <dd title={service.note}>{service.note}</dd>
           </div>
         ) : null}
       </dl>
       <div className={styles.providerCardFoot}>
         <span className={styles.kindPill}>{kindLabel(service.kind)}</span>
-        {current ? <span className={styles.currentTag}>当前</span> : null}
-        {selected ? <span className={styles.currentTag}>已选择</span> : null}
+        {current ? <span className={styles.currentTag}>{ct("当前")}</span> : null}
+        {selected ? <span className={styles.currentTag}>{ct("已选择")}</span> : null}
         <span className={styles.spacer} />
         {!unsupported ? (
           <span
@@ -194,11 +202,11 @@ export function ServiceCard({
             onClick={(event) => event.stopPropagation()}
           >
             <span className={styles.serviceEnabledLabel}>
-              {service.enabled ? "已启用" : "未启用"}
+              {service.enabled ? ct("已启用") : ct("未启用")}
             </span>
             <Switch
               checked={service.enabled}
-              label={`启用 ${service.name}`}
+              label={ct("启用 {name}", { name: service.name })}
               testId={`model-service-toggle-${service.providerKey}`}
               onChange={toggleService}
             />
@@ -214,7 +222,7 @@ export function ServiceCard({
               onSetCurrent(service);
             }}
           >
-            设为当前
+            {ct("设为当前")}
           </Button>
         ) : null}
         {!service.builtin && !unsupported ? (
@@ -227,7 +235,7 @@ export function ServiceCard({
               onConfigure(service);
             }}
           >
-            配置
+            {ct("配置")}
           </Button>
         ) : null}
       </div>
@@ -271,6 +279,7 @@ export function GenerationModelCombo({
   testId: string;
   placeholder: string;
 }) {
+  const ct = useAdminModelsT();
   const [open, setOpen] = useState(false);
   const options = Array.from(new Set([
     ...(value ? [value] : []),
@@ -296,7 +305,7 @@ export function GenerationModelCombo({
         <button
           type="button"
           className={styles.modelComboToggle}
-          aria-label="展开模型列表"
+          aria-label={ct("展开模型列表")}
           aria-expanded={open}
           onClick={() => setOpen((current) => !current)}
         >
@@ -307,7 +316,7 @@ export function GenerationModelCombo({
         <div className={styles.modelComboMenu} role="listbox">
           {options.length === 0 ? (
             <div className={styles.modelComboEmpty}>
-              暂无可选模型，请点击「获取模型列表」或直接输入模型 ID
+              {ct("暂无可选模型，请点击「获取模型列表」或直接输入模型 ID")}
             </div>
           ) : options.map((option) => (
             <button
@@ -342,11 +351,14 @@ export function familyLoadingError(
   query: { isLoading: boolean; isError: boolean; refetch: () => unknown },
   label: string,
 ) {
-  if (query.isLoading) return <Loading label={`载入${label}…`} />;
+  const name = adminModelsText(label);
+  if (query.isLoading) {
+    return <Loading label={adminModelsText("载入{label}…", { label: name })} />;
+  }
   if (query.isError) {
     return (
       <ErrorState
-        message={`${label}加载失败`}
+        message={adminModelsText("{label}加载失败", { label: name })}
         onRetry={() => void query.refetch()}
       />
     );

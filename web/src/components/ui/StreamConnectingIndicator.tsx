@@ -1,3 +1,4 @@
+import { useSharedUiT } from "@/lib/sharedUiI18n";
 import styles from "./states.module.css";
 
 export interface StreamIndicatorProps {
@@ -9,12 +10,13 @@ export interface StreamIndicatorProps {
  * never looks dead without explanation.
  */
 export function StreamConnectingIndicator({
-  label = "连接中断，正在重连…",
+  label,
 }: StreamIndicatorProps) {
+  const t = useSharedUiT();
   return (
     <div className={styles.streamPill} role="status" aria-live="polite">
       <span className={styles.spinnerSm} aria-hidden="true" />
-      {label}
+      {label ?? t("连接中断，正在重连…")}
     </div>
   );
 }

@@ -6,6 +6,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { usage } from "@/lib/api/endpoints";
+import { operationsText } from "@/lib/operationsI18n";
 import type { UsageSummaryItem } from "@/lib/api/wire";
 
 export const RANGES = [7, 30, 90] as const;
@@ -39,7 +40,7 @@ export interface UsageItemRow extends UsageSummaryItem {
 }
 
 export function formatCost(micros: number): string {
-  if (micros === 0) return "未计价"; // unpriced until V05-18 seeds model_prices
+  if (micros === 0) return operationsText("未计价"); // unpriced until V05-18 seeds model_prices
   return `¥${(micros / 1_000_000).toFixed(4)}`;
 }
 

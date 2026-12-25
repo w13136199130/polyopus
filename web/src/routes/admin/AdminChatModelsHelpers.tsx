@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Switch } from "@/components/ui";
 import icons from "@/layouts/icons";
+import { adminModelsText, useAdminModelsT } from "@/lib/adminModelsI18n";
 import type {
   ProviderModelCaps,
   ProviderModelRow,
@@ -11,20 +12,20 @@ import type {
 import styles from "./AdminConfig.module.css";
 
 export function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : "操作失败";
+  return error instanceof Error ? error.message : adminModelsText("操作失败");
 }
 
 export function kindLabel(kind: string): string {
-  if (kind === "openai_compat" || kind === "openai") return "OpenAI 兼容";
-  return kind || "OpenAI 兼容";
+  if (kind === "openai_compat" || kind === "openai") return adminModelsText("OpenAI 兼容");
+  return kind || adminModelsText("OpenAI 兼容");
 }
 
 export function providerStatus(row: ProviderRow): { label: string; tone: string } {
-  if (!row.enabled) return { label: "未激活", tone: styles.badgeNeutral };
-  if (row.status === "authorized") return { label: "可用", tone: styles.badgeGreen };
-  if (row.status === "error") return { label: "连接失败", tone: styles.badgeRed };
-  if (!row.configured) return { label: "未配置", tone: styles.badgeNeutral };
-  return { label: "待测试", tone: styles.badgeAmber };
+  if (!row.enabled) return { label: adminModelsText("未激活"), tone: styles.badgeNeutral };
+  if (row.status === "authorized") return { label: adminModelsText("可用"), tone: styles.badgeGreen };
+  if (row.status === "error") return { label: adminModelsText("连接失败"), tone: styles.badgeRed };
+  if (!row.configured) return { label: adminModelsText("未配置"), tone: styles.badgeNeutral };
+  return { label: adminModelsText("待测试"), tone: styles.badgeAmber };
 }
 
 export type EffortValue = NonNullable<ProviderModelCaps["reasoning_effort"]>;
@@ -89,28 +90,34 @@ export interface ModelTag {
 export function modelTags(caps: ProviderModelCaps): ModelTag[] {
   const tags: ModelTag[] = [];
   if (caps.supports_reasoning) {
-    tags.push({ key: "reasoning", label: "推理", tone: "reasoning" });
+    tags.push({ key: "reasoning", label: adminModelsText("推理"), tone: "reasoning" });
   }
-  tags.push({ key: "text", label: "文本", tone: "text" });
+  tags.push({ key: "text", label: adminModelsText("文本"), tone: "text" });
   if (caps.supports_vision) {
-    tags.push({ key: "vision", label: "图像", tone: "vision" });
+    tags.push({ key: "vision", label: adminModelsText("图像"), tone: "vision" });
   }
   if (caps.supports_audio) {
-    tags.push({ key: "audio", label: "音频", tone: "text" });
+    tags.push({ key: "audio", label: adminModelsText("音频"), tone: "text" });
   }
   if (caps.max_input_tokens) {
     tags.push({
       key: "context",
-      label: `上下文 ${formatContextTokens(caps.max_input_tokens)}`,
+      label: adminModelsText("上下文 {tokens}", {
+        tokens: formatContextTokens(caps.max_input_tokens),
+      }),
       tone: "context",
     });
   }
   const effort = caps.reasoning_effort;
   if (effort === "auto") {
-    tags.push({ key: "effort", label: "自动", tone: "effort" });
+    tags.push({ key: "effort", label: adminModelsText("自动"), tone: "effort" });
   } else if (effort && effort !== "off") {
     const label = EFFORT_OPTIONS.find((item) => item.value === effort)?.label ?? effort;
-    tags.push({ key: "effort", label: `思考 ${label}`, tone: "effort" });
+    tags.push({
+      key: "effort",
+      label: adminModelsText("思考 {label}", { label: adminModelsText(label) }),
+      tone: "effort",
+    });
   }
   return tags;
 }
@@ -366,6 +373,7 @@ export function ModelCapabilityFields({
   onChange: (next: ModelFormState) => void;
   prefix: string;
 }) {
+  const ct = useAdminModelsT();
   const [capOpen, setCapOpen] = useState(true);
   const [protocolOpen, setProtocolOpen] = useState(true);
   const set = (patch: Partial<ModelFormState>) => onChange({ ...value, ...patch });
@@ -383,9 +391,9 @@ export function ModelCapabilityFields({
   return (
     <>
       <div className={styles.field}>
-        <span>支持的输入类型</span>
+        <span>{ct("支持的输入类型")}</span>
         <div className={styles.multiSelectBox}>
-          <span className={styles.multiChip}>文本</span>
+          <span className={styles.multiChip}>{ct("文本")}</span>
           <button
             type="button"
             className={`${styles.multiChipToggle} ${
@@ -395,7 +403,7 @@ export function ModelCapabilityFields({
             aria-pressed={value.supports_vision}
             onClick={() => set({ supports_vision: !value.supports_vision })}
           >
-            图像{value.supports_vision ? <span>×</span> : null}
+            {ct("图像")}{value.supports_vision ? <span>×</span> : null}
           </button>
           <button
             type="button"
@@ -406,7 +414,7 @@ export function ModelCapabilityFields({
             aria-pressed={value.supports_audio}
             onClick={() => set({ supports_audio: !value.supports_audio })}
           >
-            音频{value.supports_audio ? <span>×</span> : null}
+            {ct("音频")}{value.supports_audio ? <span>×</span> : null}
           </button>
           <span className={styles.multiArrow}>⌄</span>
         </div>
@@ -414,13 +422,13 @@ export function ModelCapabilityFields({
 
       <div className={styles.modelFieldGrid}>
         <div className={styles.field}>
-          <span>上下文窗口（Token 数）</span>
+          <span>{ct("上下文窗口（Token 数）")}</span>
           <input
             type="number"
             min={0}
             max={10000000}
             step={1024}
-            placeholder="如 16000（16K）"
+            placeholder={ct("如 16000（16K）")}
             data-testid={`${prefix}-context`}
             value={value.max_input_tokens || ""}
             onChange={(event) => set({
@@ -428,7 +436,7 @@ export function ModelCapabilityFields({
             })}
           />
           <div className={styles.quickChips}>
-            <span className={styles.quickLabel}>快速填写</span>
+            <span className={styles.quickLabel}>{ct("快速填写")}</span>
             {CONTEXT_PRESETS.map((preset) => (
               <button
                 key={preset.label}
@@ -447,26 +455,27 @@ export function ModelCapabilityFields({
                 className={styles.quickChip}
                 onClick={() => set({ max_input_tokens: 0 })}
               >
-                清除
+                {ct("清除")}
               </button>
             ) : null}
           </div>
           <p className={styles.hint}>
             {value.max_input_tokens
-              ? `约 ${formatContextTokens(value.max_input_tokens)} tokens（${
-                value.max_input_tokens.toLocaleString()
-              }），用于上下文占用提示，不影响能不能聊。`
-              : "留空时不会推断上下文，也不显示上下文标签。"}
+              ? ct("约 {tokens} tokens（{count}），用于上下文占用提示，不影响能不能聊。", {
+                tokens: formatContextTokens(value.max_input_tokens),
+                count: value.max_input_tokens.toLocaleString(),
+              })
+              : ct("留空时不会推断上下文，也不显示上下文标签。")}
           </p>
         </div>
         <div className={styles.field}>
-          <span>最大输出 Token</span>
+          <span>{ct("最大输出 Token")}</span>
           <input
             type="number"
             min={0}
             max={1000000}
             step={1024}
-            placeholder="如 16000（16K）"
+            placeholder={ct("如 16000（16K）")}
             data-testid={`${prefix}-max-output`}
             value={value.max_output_tokens || ""}
             onChange={(event) => set({
@@ -474,7 +483,7 @@ export function ModelCapabilityFields({
             })}
           />
           <div className={styles.quickChips}>
-            <span className={styles.quickLabel}>快速填写</span>
+            <span className={styles.quickLabel}>{ct("快速填写")}</span>
             {OUTPUT_PRESETS.map((preset) => (
               <button
                 key={preset.label}
@@ -493,14 +502,16 @@ export function ModelCapabilityFields({
                 className={styles.quickChip}
                 onClick={() => set({ max_output_tokens: 0 })}
               >
-                清除
+                {ct("清除")}
               </button>
             ) : null}
           </div>
           <p className={styles.hint}>
             {value.max_output_tokens
-              ? `约 ${formatContextTokens(value.max_output_tokens)} tokens。`
-              : "留空使用默认输出上限。"}
+              ? ct("约 {tokens} tokens。", {
+                tokens: formatContextTokens(value.max_output_tokens),
+              })
+              : ct("留空使用默认输出上限。")}
           </p>
         </div>
       </div>
@@ -511,15 +522,15 @@ export function ModelCapabilityFields({
         onClick={() => setCapOpen((open) => !open)}
       >
         <span aria-hidden="true">{capOpen ? "⌃" : "⌄"}</span>
-        {capOpen ? "收起模型能力" : "展开模型能力"}
+        {capOpen ? ct("收起模型能力") : ct("展开模型能力")}
       </button>
       {capOpen ? (
         <div className={styles.modelCapPanel}>
           <div className={styles.capSwitchBlock}>
-            <span className={styles.capFieldLabel}>支持推理</span>
+            <span className={styles.capFieldLabel}>{ct("支持推理")}</span>
             <Switch
               checked={value.supports_reasoning}
-              label="支持推理"
+              label={ct("支持推理")}
               testId={`${prefix}-reasoning`}
               onChange={(next) => set({
                 supports_reasoning: next,
@@ -533,19 +544,19 @@ export function ModelCapabilityFields({
             <>
               <div className={styles.modelFieldGrid}>
                 <div className={styles.field}>
-                  <span>允许在对话里关闭思考</span>
+                  <span>{ct("允许在对话里关闭思考")}</span>
                   <Switch
                     checked={value.allow_disable_reasoning}
-                    label="允许在对话里关闭思考"
+                    label={ct("允许在对话里关闭思考")}
                     testId={`${prefix}-allow-disable`}
                     onChange={(next) => set({ allow_disable_reasoning: next })}
                   />
                   <p className={styles.hint}>
-                    关闭后不能在对话里关掉推理，只走「默认思考」。
+                    {ct("关闭后不能在对话里关掉推理，只走「默认思考」。")}
                   </p>
                 </div>
                 <label className={styles.field}>
-                  <span>默认思考</span>
+                  <span>{ct("默认思考")}</span>
                   <select
                     data-testid={`${prefix}-effort`}
                     value={value.reasoning_effort}
@@ -555,7 +566,7 @@ export function ModelCapabilityFields({
                   >
                     {EFFORT_OPTIONS.map((option) => (
                       <option key={option.value} value={option.value}>
-                        {option.label}
+                        {ct(option.label)}
                       </option>
                     ))}
                   </select>
@@ -567,12 +578,12 @@ export function ModelCapabilityFields({
                 onClick={() => setProtocolOpen((open) => !open)}
               >
                 <span aria-hidden="true">{protocolOpen ? "⌃" : "⌄"}</span>
-                {protocolOpen ? "收起推理协议" : "展开推理协议"}
+                {protocolOpen ? ct("收起推理协议") : ct("展开推理协议")}
               </button>
               {protocolOpen ? (
                 <div className={styles.reasoningPanel}>
                   <div className={styles.field}>
-                    <span>支持的思考强度</span>
+                    <span>{ct("支持的思考强度")}</span>
                     <div className={styles.multiSelectBox}>
                       {REASONING_LEVELS.map((level) => {
                         const on = value.reasoning_levels.includes(level);
@@ -594,12 +605,12 @@ export function ModelCapabilityFields({
                       <span className={styles.multiArrow}>⌄</span>
                     </div>
                     <p className={styles.hint}>
-                      可选 low / medium / high / max；未勾选时使用默认思考。
+                      {ct("可选 low / medium / high / max；未勾选时使用默认思考。")}
                     </p>
                   </div>
                   <div className={styles.modelFieldGrid}>
                     <label className={styles.field}>
-                      <span>默认强度</span>
+                      <span>{ct("默认强度")}</span>
                       <select
                         data-testid={`${prefix}-default-strength`}
                         value={specificStrength ? value.reasoning_effort : ""}
@@ -612,14 +623,14 @@ export function ModelCapabilityFields({
                           });
                         }}
                       >
-                        <option value="">跟随默认思考</option>
+                        <option value="">{ct("跟随默认思考")}</option>
                         {REASONING_LEVELS.map((level) => (
                           <option key={level} value={level}>{level}</option>
                         ))}
                       </select>
                     </label>
                     <label className={styles.field}>
-                      <span>强度类型</span>
+                      <span>{ct("强度类型")}</span>
                       <select
                         data-testid={`${prefix}-strength-type`}
                         value={value.reasoning_strength_type}
@@ -628,13 +639,13 @@ export function ModelCapabilityFields({
                             "effort" | "token",
                         })}
                       >
-                        <option value="effort">强度档位</option>
-                        <option value="token">Token 预算</option>
+                        <option value="effort">{ct("强度档位")}</option>
+                        <option value="token">{ct("Token 预算")}</option>
                       </select>
                     </label>
                   </div>
                   <label className={styles.field}>
-                    <span>推理协议</span>
+                    <span>{ct("推理协议")}</span>
                     <select
                       data-testid={`${prefix}-protocol`}
                       value={value.reasoning_protocol}
@@ -644,7 +655,7 @@ export function ModelCapabilityFields({
                     >
                       {PROTOCOL_OPTIONS.map((option) => (
                         <option key={option.value} value={option.value}>
-                          {option.label}
+                          {ct(option.label)}
                         </option>
                       ))}
                     </select>
@@ -672,6 +683,7 @@ export function PresetProviderCard({
   onToggle: (row: ProviderRow, next: boolean) => void;
   onCreatePreset: (preset: ProviderPreset) => void;
 }) {
+  const ct = useAdminModelsT();
   const status = provider ? providerStatus(provider) : null;
   return (
     <article
@@ -691,16 +703,16 @@ export function PresetProviderCard({
     >
       <div className={styles.providerCardHead}>
         <span className={`${styles.providerLogo} ${styles[preset.tone]}`}>
-          {preset.initial}
+          {ct(preset.initial)}
         </span>
         <div className={styles.providerTitle}>
-          <b title={preset.name}>{preset.name}</b>
-          <span>{preset.description}</span>
+          <b title={ct(preset.name)}>{ct(preset.name)}</b>
+          <span>{ct(preset.description)}</span>
         </div>
         {status ? (
           <span className={`${styles.badge} ${status.tone}`}>{status.label}</span>
         ) : (
-          <span className={`${styles.badge} ${styles.badgeNeutral}`}>未配置</span>
+          <span className={`${styles.badge} ${styles.badgeNeutral}`}>{ct("未配置")}</span>
         )}
       </div>
       <dl className={styles.providerInfoList}>
@@ -711,20 +723,20 @@ export function PresetProviderCard({
           </dd>
         </div>
         <div>
-          <dt>模型</dt>
+          <dt>{ct("模型")}</dt>
           <dd>
             {provider
               ? provider.models.length
-                ? `${provider.models.length} 个模型`
-                : "暂无模型"
-              : `预设 ${preset.models.length} 个模型`}
+                ? ct("{n} 个模型", { n: provider.models.length })
+                : ct("暂无模型")
+              : ct("预设 {n} 个模型", { n: preset.models.length })}
           </dd>
         </div>
         {provider?.configured ? (
-          <div><dt>API Key</dt><dd>已配置</dd></div>
+          <div><dt>API Key</dt><dd>{ct("已配置")}</dd></div>
         ) : null}
         {provider?.note ? (
-          <div><dt>备注</dt><dd title={provider.note}>{provider.note}</dd></div>
+          <div><dt>{ct("备注")}</dt><dd title={provider.note}>{provider.note}</dd></div>
         ) : null}
       </dl>
       <div className={styles.providerCardFoot}>
@@ -737,7 +749,7 @@ export function PresetProviderCard({
           >
             <Switch
               checked={provider.enabled}
-              label={`激活 ${provider.name}`}
+              label={ct("激活 {name}", { name: provider.name })}
               testId="provider-toggle"
               onChange={(next) => onToggle(provider, next)}
             />
@@ -745,8 +757,8 @@ export function PresetProviderCard({
               type="button"
               className={styles.iconBtn}
               data-testid="provider-probe"
-              aria-label="测试连接"
-              title="测试连接"
+              aria-label={ct("测试连接")}
+              title={ct("测试连接")}
               disabled={probePending}
               onClick={() => onProbe(provider)}
             >
@@ -755,8 +767,8 @@ export function PresetProviderCard({
             <button
               type="button"
               className={styles.iconBtn}
-              aria-label="配置"
-              title="配置"
+              aria-label={ct("配置")}
+              title={ct("配置")}
               onClick={() => onConfigure(provider)}
             >
               <Icon path={icons.edit} size={14} />
@@ -765,8 +777,8 @@ export function PresetProviderCard({
               type="button"
               className={`${styles.iconBtn} ${styles.iconDanger}`}
               data-testid="provider-delete"
-              aria-label="删除"
-              title="删除"
+              aria-label={ct("删除")}
+              title={ct("删除")}
               onClick={() => onDelete(provider)}
             >
               <Icon path={icons.trash} size={14} />
@@ -782,7 +794,7 @@ export function PresetProviderCard({
               onCreatePreset(preset);
             }}
           >
-            配置 {preset.name}
+            {ct("配置 {name}", { name: ct(preset.name) })}
           </button>
         )}
       </div>

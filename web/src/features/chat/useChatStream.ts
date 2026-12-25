@@ -23,6 +23,7 @@ import {
 } from "./inflight-cache";
 import { chatKeys } from "./api";
 import { threads as threadsApi } from "@/lib/api/endpoints";
+import { chatText } from "@/lib/chatI18n";
 
 const ACK_TIMEOUT_MS = 2_000; // docs/49 §4.4: withdraw + restore on no-ack
 
@@ -131,7 +132,7 @@ export function useChatStream(
           || snapshot.status === "waiting_approval"
         ) {
           store.fail({
-            code: "STREAM_ERROR", message: "流式连接中断，可重试", retryable: true,
+            code: "STREAM_ERROR", message: chatText("流式连接中断，可重试"), retryable: true,
           });
         }
         return;
@@ -303,7 +304,7 @@ export function useChatStream(
     const id = threadIdRef.current;
     if (!id) {
       store.fail({
-        code: "STREAM_ERROR", message: "当前没有可用会话", retryable: false,
+        code: "STREAM_ERROR", message: chatText("当前没有可用会话"), retryable: false,
       });
       return false;
     }

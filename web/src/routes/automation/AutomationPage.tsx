@@ -8,6 +8,7 @@ import { useSearchParams } from "react-router";
 import { Button, Dialog, Drawer, Empty, ErrorState, FilterBar, Loading, Tabs, useToastFeedback } from "@/components/ui";
 import { PageShell } from "@/layouts/PageShell";
 import { useT } from "@/lib/i18n";
+import { useOperationsT } from "@/lib/operationsI18n";
 import { useCan } from "@/lib/auth/permissions";
 import { useSession } from "@/lib/auth/session";
 import { GroupGrantPicker } from "@/features/grants/GroupGrantPicker";
@@ -48,6 +49,7 @@ const EXAMPLES: Array<{ name: string; cron: string; text: string }> = [
 
 export function AutomationPage() {
   const tr = useT();
+  const ct = useOperationsT();
   const jobsQuery = useCronJobs();
   const createJob = useCreateCron();
   const updateJob = useUpdateCron();
@@ -90,7 +92,7 @@ export function AutomationPage() {
   const recentJob = historyJob ?? filtered[0] ?? jobs[0] ?? null;
 
   function reportError(err: unknown) {
-    setError(err instanceof Error ? err.message : "操作失败，请重试");
+    setError(err instanceof Error ? err.message : ct("操作失败，请重试"));
   }
 
   function runNow(job: CronJobView) {
@@ -99,10 +101,13 @@ export function AutomationPage() {
       onSuccess: (result) => {
         if (result.status === "succeeded") {
           setNotice(
-            `已立即执行「${job.name}」${result.ticketId ? ` · 任务 ${result.ticketId}` : ""}`,
+            ct("已立即执行「{name}」", { name: job.name })
+            + (result.ticketId ? ct(" · 任务 {id}", { id: result.ticketId }) : ""),
           );
         } else {
-          setError(`执行失败：${result.error ?? "未知错误"}`);
+          setError(ct("执行失败：{error}", {
+            error: result.error ?? ct("未知错误"),
+          }));
         }
       },
       onError: reportError,
@@ -112,7 +117,12 @@ export function AutomationPage() {
   function openCreate(example?: typeof EXAMPLES[number]) {
     setNotice(null);
     setPreset(example
-      ? { name: example.name, kind: "cron", cron: example.cron, text: example.text }
+      ? {
+          name: ct(example.name),
+          kind: "cron",
+          cron: example.cron,
+          text: ct(example.text),
+        }
       : null);
     setCreating(true);
   }
@@ -128,7 +138,7 @@ export function AutomationPage() {
       }
       tabs={
         <Tabs
-          ariaLabel="任务筛选"
+          ariaLabel={ct("任务筛选")}
           value={filter}
           onChange={(next) => setParam("filter", next === "all" ? null : next)}
           items={[
@@ -140,13 +150,13 @@ export function AutomationPage() {
       }
       filters={
         <FilterBar
-          count={`${enabled} 个任务已启用 · 按服务器时区调度`}
+          count={ct("{n} 个任务已启用 · 按服务器时区调度", { n: enabled })}
           right={
             <input
               className={styles.search}
               type="search"
-              placeholder="搜索任务名、Cron 或指令"
-              aria-label="搜索定时任务"
+              placeholder={ct("搜索任务名、Cron 或指令")}
+              aria-label={ct("搜索定时任务")}
               value={query}
               onChange={(event) => setParam("q", event.target.value || null)}
             />
@@ -156,20 +166,20 @@ export function AutomationPage() {
     >
       <div className={styles.page}>
         {jobsQuery.isLoading && !jobsQuery.data ? (
-          <Loading label="载入定时任务…" />
+          <Loading label={ct("载入定时任务…")} />
         ) : jobsQuery.isError ? (
-          <ErrorState message="定时任务加载失败" onRetry={() => void jobsQuery.refetch()} />
+          <ErrorState message={ct("定时任务加载失败")} onRetry={() => void jobsQuery.refetch()} />
         ) : filtered.length === 0 ? (
           <Empty
             title={jobs.length
               ? tr("page.automation.noMatchTitle")
               : tr("page.automation.emptyTitle")}
             hint={jobs.length
-              ? "换个关键词或切换状态筛选。"
-              : "定时让专家执行巡检、汇总或提醒；也可以从下面的示例开始。"}
+              ? ct("换个关键词或切换状态筛选。")
+              : ct("定时让专家执行巡检、汇总或提醒；也可以从下面的示例开始。")}
             action={jobs.length
-              ? { label: "清除搜索", onClick: () => { setParam("q", null); setParam("filter", null); } }
-              : { label: "创建定时任务", onClick: () => openCreate() }}
+              ? { label: ct("清除搜索"), onClick: () => { setParam("q", null); setParam("filter", null); } }
+              : { label: ct("创建定时任务"), onClick: () => openCreate() }}
           />
         ) : (
           <div className={styles.rows}>
@@ -200,7 +210,7 @@ export function AutomationPage() {
 
         {jobs.length === 0 ? (
           <div className={styles.examples} data-testid="cron-examples">
-            <span className={styles.examplesLabel}>从示例开始</span>
+            <span className={styles.examplesLabel}>{ct("从示例开始")}</span>
             {EXAMPLES.map((example) => (
               <button
                 key={example.name}
@@ -208,9 +218,9 @@ export function AutomationPage() {
                 className={styles.example}
                 onClick={() => openCreate(example)}
               >
-                <b>{example.name}</b>
+                <b>{ct(example.name)}</b>
                 <code>{example.cron}</code>
-                <span>{example.text}</span>
+                <span>{ct(example.text)}</span>
               </button>
             ))}
           </div>
@@ -242,7 +252,7 @@ export function AutomationPage() {
               {
                 onSuccess: () => {
                   setEditing(null);
-                  setNotice(`已更新「${body.name}」`);
+                  setNotice(ct("已更新「{name}」", { name: body.name }));
                 },
                 onError: reportError,
               },
@@ -254,7 +264,7 @@ export function AutomationPage() {
                 onSuccess: () => {
                   setCreating(false);
                   setPreset(null);
-                  setNotice(`已创建「${body.name}」`);
+                  setNotice(ct("已创建「{name}」", { name: body.name }));
                 },
                 onError: reportError,
               },
@@ -266,8 +276,8 @@ export function AutomationPage() {
       <Drawer
         open={shareJob !== null}
         onOpenChange={(open) => { if (!open) setShareJob(null); }}
-        title="共享定时任务"
-        description="仅创建者可设置访问范围；共享后其他成员只读查看，不能启停、编辑或立即执行。"
+        title={ct("共享定时任务")}
+        description={ct("仅创建者可设置访问范围；共享后其他成员只读查看，不能启停、编辑或立即执行。")}
         width={420}
       >
         {shareJob ? (
@@ -284,11 +294,11 @@ export function AutomationPage() {
       <Dialog
         open={deleting !== null}
         onOpenChange={(open) => { if (!open) setDeleting(null); }}
-        title="删除定时任务"
-        description="任务及其历史执行记录会一并删除，此操作不可撤销。"
+        title={ct("删除定时任务")}
+        description={ct("任务及其历史执行记录会一并删除，此操作不可撤销。")}
         footer={
           <>
-            <Button variant="secondary" onClick={() => setDeleting(null)}>取消</Button>
+            <Button variant="secondary" onClick={() => setDeleting(null)}>{ct("取消")}</Button>
             <Button
               variant="danger"
               data-testid="cron-delete-confirm"
@@ -297,7 +307,7 @@ export function AutomationPage() {
                 if (!deleting) return;
                 deleteJob.mutate(deleting.cronJobId, {
                   onSuccess: () => {
-                    setNotice(`已删除「${deleting.name}」`);
+                    setNotice(ct("已删除「{name}」", { name: deleting.name }));
                     if (historyJob?.cronJobId === deleting.cronJobId) setHistoryJob(null);
                     setDeleting(null);
                   },
@@ -305,12 +315,12 @@ export function AutomationPage() {
                 });
               }}
             >
-              删除
+              {ct("删除")}
             </Button>
           </>
         }
       >
-        <p>确定删除「{deleting?.name}」？</p>
+        <p>{ct("确定删除「{name}」？", { name: deleting?.name ?? "" })}</p>
       </Dialog>
     </PageShell>
   );

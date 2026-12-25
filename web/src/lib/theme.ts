@@ -3,6 +3,8 @@
  * accent palette, density. `data-theme` / `data-palette` / `data-density`
  * on <html> are the single source; explicit choices persist in localStorage.
  */
+import { getLocale, type Locale } from "./i18n";
+import { workspaceSettingsText } from "./workspaceSettingsI18n";
 
 const THEME_KEY = "poly:theme";
 const PALETTE_KEY = "poly:palette";
@@ -29,6 +31,14 @@ export const PALETTES: Palette[] = [
   { id: "amber", label: "琥珀", color: "#d97706" },
   { id: "slate", label: "石墨", color: "#475569" },
 ];
+
+/** Localized display label for a palette preset (ids/colors stay stable). */
+export function paletteLabel(
+  palette: Pick<Palette, "label">,
+  locale: Locale = getLocale(),
+): string {
+  return workspaceSettingsText(palette.label, undefined, locale);
+}
 
 function read(key: string): string | null {
   try {

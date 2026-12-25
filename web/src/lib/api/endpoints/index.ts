@@ -6,6 +6,7 @@
  */
 
 import { apiFetch } from "../client";
+import { chatText } from "@/lib/chatI18n";
 import type {
   AdminAppSnapshot,
   AdminOverview,
@@ -404,7 +405,7 @@ export const threads = {
         { credentials: "include" },
       );
       if (!response.ok) {
-        throw new Error(`导出失败：HTTP ${response.status}`);
+        throw new Error(chatText("导出失败：HTTP {status}", { status: response.status }));
       }
       // The title is the file name; it travels RFC 5987-encoded because it
       // is usually not ASCII.

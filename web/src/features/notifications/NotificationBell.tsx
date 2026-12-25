@@ -2,6 +2,8 @@
 
 import { useState } from "react";
 import { useNavigate } from "react-router";
+import { getLocale } from "@/lib/i18n";
+import { useOperationsT } from "@/lib/operationsI18n";
 import type { NotificationRow } from "@/lib/api/wire";
 import { pendingInbox, useAttentions } from "@/lib/api/hooks";
 import { useToast } from "@/components/ui";
@@ -13,10 +15,13 @@ import {
 import styles from "./NotificationBell.module.css";
 
 function timeOf(row: NotificationRow): string {
-  return new Date(row.createdAt * 1000).toLocaleString();
+  return new Date(row.createdAt * 1000).toLocaleString(
+    getLocale() === "en-US" ? "en-US" : "zh-CN",
+  );
 }
 
 export function NotificationBell() {
+  const ct = useOperationsT();
   const [open, setOpen] = useState(false);
   const navigate = useNavigate();
   const toast = useToast();
@@ -32,7 +37,9 @@ export function NotificationBell() {
     if (!row.readAt) {
       markRead.mutate(row.notificationId, {
         onError: (err) => toast.error(
-          "标记已读失败：" + (err instanceof Error ? err.message : "请稍后重试"),
+          ct("标记已读失败：{error}", {
+            error: err instanceof Error ? err.message : ct("请稍后重试"),
+          }),
         ),
       });
     }
@@ -46,11 +53,13 @@ export function NotificationBell() {
         type="button"
         className={styles.trigger}
         data-testid="notification-bell"
-        aria-label={unread > 0 ? `通知，${unread} 条未读` : "通知"}
+        aria-label={unread > 0
+          ? ct("通知，{n} 条未读", { n: unread })
+          : ct("通知")}
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
       >
-        通知
+        {ct("通知")}
         {unread > 0 ? (
           <span className={styles.badge} data-testid="notification-badge">
             {unread > 99 ? "99+" : unread}
@@ -58,7 +67,7 @@ export function NotificationBell() {
         ) : null}
       </button>
       {open ? (
-        <div className={styles.panel} role="dialog" aria-label="通知列表">
+        <div className={styles.panel} role="dialog" aria-label={ct("通知列表")}>
           <button
             type="button"
             className={styles.inboxLink}
@@ -68,26 +77,28 @@ export function NotificationBell() {
               navigate("/tasks?bucket=attention");
             }}
           >
-            <span>待我决定</span>
+            <span>{ct("待我决定")}</span>
             <b className={`${styles.inboxCount} ${pending ? styles.inboxCountHot : ""}`}>
               {pending}
             </b>
-            <span className={styles.inboxGo}>去处理 →</span>
+            <span className={styles.inboxGo}>{ct("去处理 →")}</span>
           </button>
           <div className={styles.head}>
-            <span>{unread} 条未读</span>
+            <span>{ct("{n} 条未读", { n: unread })}</span>
             <button
               type="button"
               data-testid="notification-read-all"
               disabled={unread === 0 || markAll.isPending}
-              onClick={() => markAll.mutate(undefined, { onError: (err) => toast.error(err instanceof Error ? err.message : "操作失败") })}
+              onClick={() => markAll.mutate(undefined, {
+                onError: (err) => toast.error(err instanceof Error ? err.message : ct("操作失败")),
+              })}
             >
-              全部已读
+              {ct("全部已读")}
             </button>
           </div>
-          {query.isLoading ? <div className={styles.empty}>载入通知…</div> : null}
+          {query.isLoading ? <div className={styles.empty}>{ct("载入通知…")}</div> : null}
           {!query.isLoading && items.length === 0 ? (
-            <div className={styles.empty}>暂无通知</div>
+            <div className={styles.empty}>{ct("暂无通知")}</div>
           ) : null}
           {items.map((row) => (
             <button
@@ -111,7 +122,7 @@ export function NotificationBell() {
               navigate("/notifications");
             }}
           >
-            查看全部通知
+            {ct("查看全部通知")}
           </button>
         </div>
       ) : null}

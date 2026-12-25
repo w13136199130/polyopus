@@ -1,4 +1,5 @@
 import { Button, StatusTag, Switch } from "@/components/ui";
+import { useOperationsT } from "@/lib/operationsI18n";
 import type { CronJobView } from "@/lib/api/wire";
 import { describe, fmt } from "@/features/automation/form";
 import styles from "./AutomationPage.module.css";
@@ -29,9 +30,10 @@ export function CronJobRow({
   onEdit,
   onDelete,
 }: CronJobRowProps) {
+  const ct = useOperationsT();
   const kind = job.schedule.startsWith("interval:")
-    ? "间隔"
-    : job.schedule.startsWith("once:") ? "单次" : "Cron";
+    ? ct("间隔")
+    : job.schedule.startsWith("once:") ? ct("单次") : "Cron";
 
   return (
     <article className={styles.row} data-testid="cron-row">
@@ -39,7 +41,7 @@ export function CronJobRow({
         <div className={styles.rowTitle}>
           <b className={styles.name}>{job.name}</b>
           <StatusTag tone={job.enabled ? "green" : "neutral"}>
-            {job.enabled ? "已启用" : "已暂停"}
+            {job.enabled ? ct("已启用") : ct("已暂停")}
           </StatusTag>
           <span className={styles.kind}>{kind}</span>
           {readOnly ? (
@@ -47,7 +49,7 @@ export function CronJobRow({
               className={styles.kind}
               data-testid="cron-readonly-tag"
             >
-              共享只读
+              {ct("共享只读")}
             </span>
           ) : null}
         </div>
@@ -56,13 +58,13 @@ export function CronJobRow({
           <span>·</span>
           <span>{describe(job.schedule)}</span>
           <span>·</span>
-          <span>上次 {fmt(job.lastRunAt)}</span>
+          <span>{ct("上次 {time}", { time: fmt(job.lastRunAt) })}</span>
         </div>
         <div className={styles.instruction}>{job.text || "—"}</div>
       </div>
 
       <div className={styles.next}>
-        <span className={styles.nextLabel}>下次执行</span>
+        <span className={styles.nextLabel}>{ct("下次执行")}</span>
         <b>{fmt(job.nextRunAt)}</b>
         <span className={styles.timezone}>{job.timezone}</span>
       </div>
@@ -71,7 +73,7 @@ export function CronJobRow({
         <Switch
           checked={job.enabled}
           disabled={!canWrite}
-          label={job.enabled ? "暂停任务" : "启用任务"}
+          label={job.enabled ? ct("暂停任务") : ct("启用任务")}
           testId="cron-toggle"
           onChange={onToggle}
         />
@@ -83,13 +85,13 @@ export function CronJobRow({
           loading={runPending}
           onClick={onRun}
         >
-          立即执行
+          {ct("立即执行")}
         </Button>
         <Button size="sm" variant="ghost" data-testid="cron-history" onClick={onHistory}>
-          运行记录
+          {ct("运行记录")}
         </Button>
         <Button size="sm" variant="ghost" data-testid="cron-edit" disabled={!canWrite} onClick={onEdit}>
-          编辑
+          {ct("编辑")}
         </Button>
         {!readOnly ? (
           <Button
@@ -98,7 +100,7 @@ export function CronJobRow({
             data-testid="cron-share"
             onClick={onShare}
           >
-            共享
+            {ct("共享")}
           </Button>
         ) : null}
         <Button
@@ -109,7 +111,7 @@ export function CronJobRow({
           disabled={!canWrite}
           onClick={onDelete}
         >
-          删除
+          {ct("删除")}
         </Button>
       </div>
     </article>

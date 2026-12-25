@@ -9,7 +9,8 @@ import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { Button, Empty, ErrorState, Loading, Tabs, useToast } from "@/components/ui";
 import { PageShell } from "@/layouts/PageShell";
-import { useT } from "@/lib/i18n";
+import { getLocale, useT } from "@/lib/i18n";
+import { operationsText, useOperationsT } from "@/lib/operationsI18n";
 import type { NotificationRow } from "@/lib/api/wire";
 import { pendingInbox, useAttentions } from "@/lib/api/hooks";
 import {
@@ -35,22 +36,27 @@ function permissionNow(): Permission {
 }
 
 function timeOf(ts: number): string {
+  const locale = getLocale();
+  const lang = locale === "en-US" ? "en-US" : "zh-CN";
   const now = Date.now();
   const seconds = Math.max(0, Math.floor(now / 1000 - ts));
-  if (seconds < 60) return "刚刚";
-  if (seconds < 3600) return `${Math.floor(seconds / 60)} 分钟前`;
+  if (seconds < 60) return operationsText("刚刚", undefined, locale);
+  if (seconds < 3600) {
+    return operationsText("{n} 分钟前", { n: Math.floor(seconds / 60) }, locale);
+  }
   const date = new Date(ts * 1000);
   const today = new Date();
   if (date.toDateString() === today.toDateString()) {
-    return date.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
+    return date.toLocaleTimeString(lang, { hour: "2-digit", minute: "2-digit" });
   }
-  return date.toLocaleString("zh-CN", {
+  return date.toLocaleString(lang, {
     month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit",
   });
 }
 
 export function NotificationsPage() {
   const tr = useT();
+  const ct = useOperationsT();
   const navigate = useNavigate();
   const query = useNotifications({ limit: 100 });
   const markRead = useMarkNotificationRead();
@@ -88,13 +94,13 @@ export function NotificationsPage() {
       const result = await Notification.requestPermission();
       setPermission(result as Permission);
       if (result === "granted") {
-        toast.info("已授权；系统推送通道随 v1.1 接入，站内通知不受影响。");
+        toast.info(ct("已授权；系统推送通道随 v1.1 接入，站内通知不受影响。"));
       } else if (result === "denied") {
-        toast.warning("系统通知权限未开启，已降级为站内通知");
+        toast.warning(ct("系统通知权限未开启，已降级为站内通知"));
       }
     } catch {
       setPermission("denied");
-      toast.error("开启系统通知失败");
+      toast.error(ct("开启系统通知失败"));
     }
   }
 
@@ -102,29 +108,29 @@ export function NotificationsPage() {
     if (permission === "unsupported") {
       return (
         <div className={`${styles.perm} ${styles.permNeutral}`} data-testid="notification-perm">
-          当前浏览器不支持系统通知 · 已降级为站内通知，不影响接收
+          {ct("当前浏览器不支持系统通知 · 已降级为站内通知，不影响接收")}
         </div>
       );
     }
     if (permission === "denied") {
       return (
         <div className={`${styles.perm} ${styles.permDenied}`} data-testid="notification-perm">
-          系统通知权限被拒绝 · 已降级为站内通知；可在浏览器站点设置中重新开启
+          {ct("系统通知权限被拒绝 · 已降级为站内通知；可在浏览器站点设置中重新开启")}
         </div>
       );
     }
     if (permission === "granted") {
       return (
         <div className={`${styles.perm} ${styles.permOk}`} data-testid="notification-perm">
-          系统通知已授权 · 服务端后台推送随 v1.1 接入，站内记录始终保留
+          {ct("系统通知已授权 · 服务端后台推送随 v1.1 接入，站内记录始终保留")}
         </div>
       );
     }
     return (
       <div className={`${styles.perm} ${styles.permWarn}`} data-testid="notification-perm">
-        <span>系统通知未开启 · 站内通知仍会正常接收</span>
+        <span>{ct("系统通知未开启 · 站内通知仍会正常接收")}</span>
         <Button size="sm" variant="secondary" onClick={() => void askPermission()}>
-          开启系统通知
+          {ct("开启系统通知")}
         </Button>
       </div>
     );
@@ -142,21 +148,21 @@ export function NotificationsPage() {
           disabled={unreadCount === 0 || markAll.isPending}
           loading={markAll.isPending}
           onClick={() => markAll.mutate(undefined, {
-            onSuccess: () => toast.success("已全部标为已读"),
-            onError: (err) => toast.error(err instanceof Error ? err.message : "操作失败"),
+            onSuccess: () => toast.success(ct("已全部标为已读")),
+            onError: (err) => toast.error(err instanceof Error ? err.message : ct("操作失败")),
           })}
         >
-          全部已读
+          {ct("全部已读")}
         </Button>
       }
       tabs={
         <Tabs
-          ariaLabel="通知筛选"
+          ariaLabel={ct("通知筛选")}
           value={filter}
           onChange={setFilter}
           items={[
-            { key: "all", label: "全部", badge: items.length },
-            { key: "unread", label: "未读", badge: unreadCount, testId: "notifications-unread-filter" },
+            { key: "all", label: ct("全部"), badge: items.length },
+            { key: "unread", label: ct("未读"), badge: unreadCount, testId: "notifications-unread-filter" },
           ]}
         />
       }
@@ -166,11 +172,11 @@ export function NotificationsPage() {
 
         <div className={styles.inboxBar} data-testid="notifications-inbox">
           <div className={styles.inboxCopy}>
-            <b>待我决定</b>
+            <b>{ct("待我决定")}</b>
             <span>
               {pending > 0
-                ? `${pending} 项审批或问题等待处理`
-                : "没有待你决定的事项；处理完会回到通知流"}
+                ? ct("{n} 项审批或问题等待处理", { n: pending })
+                : ct("没有待你决定的事项；处理完会回到通知流")}
             </span>
           </div>
           <Button
@@ -180,24 +186,24 @@ export function NotificationsPage() {
             disabled={pending === 0}
             onClick={() => navigate("/inbox")}
           >
-            去任务页处理
+            {ct("去任务页处理")}
           </Button>
         </div>
 
         {query.isLoading && !query.data ? (
-          <Loading label="载入通知…" />
+          <Loading label={ct("载入通知…")} />
         ) : query.isError ? (
-          <ErrorState message="通知加载失败" onRetry={() => void query.refetch()} />
+          <ErrorState message={ct("通知加载失败")} onRetry={() => void query.refetch()} />
         ) : visible.length === 0 ? (
           <Empty
-            title={filter === "unread" ? "没有未读通知" : "暂无通知"}
+            title={filter === "unread" ? ct("没有未读通知") : ct("暂无通知")}
             hint={
               filter === "unread"
-                ? "需要你决定的事项会出现在任务页；这里只做告知。"
-                : "任务完成、审批与导出结果会出现在这里。"
+                ? ct("需要你决定的事项会出现在任务页；这里只做告知。")
+                : ct("任务完成、审批与导出结果会出现在这里。")
             }
             action={filter === "unread"
-              ? { label: "查看全部通知", onClick: () => setFilter("all") }
+              ? { label: ct("查看全部通知"), onClick: () => setFilter("all") }
               : undefined}
           />
         ) : (
@@ -213,7 +219,9 @@ export function NotificationsPage() {
                   <div className={styles.title}>{row.title}</div>
                   {row.body ? <div className={styles.desc}>{row.body}</div> : null}
                   <div className={styles.meta}>
-                    <span className={styles.kind}>{KIND_LABEL[row.kind] ?? row.kind}</span>
+                    <span className={styles.kind}>
+                      {KIND_LABEL[row.kind] ? ct(KIND_LABEL[row.kind]) : row.kind}
+                    </span>
                     <span className={styles.time}>{timeOf(row.createdAt)}</span>
                   </div>
                 </div>
@@ -224,19 +232,19 @@ export function NotificationsPage() {
                       variant="ghost"
                       data-testid="notification-mark-read"
                       onClick={() => markRead.mutate(row.notificationId, {
-                        onSuccess: () => toast.success("已标为已读"),
+                        onSuccess: () => toast.success(ct("已标为已读")),
                         onError: (err) =>
-                          toast.error(err instanceof Error ? err.message : "操作失败"),
+                          toast.error(err instanceof Error ? err.message : ct("操作失败")),
                       })}
                     >
-                      标为已读
+                      {ct("标为已读")}
                     </Button>
                   ) : (
-                    <span className={styles.readTag}>已读</span>
+                    <span className={styles.readTag}>{ct("已读")}</span>
                   )}
                   {row.link ? (
                     <Button size="sm" variant="secondary" onClick={() => openItem(row)}>
-                      查看关联
+                      {ct("查看关联")}
                     </Button>
                   ) : null}
                 </div>

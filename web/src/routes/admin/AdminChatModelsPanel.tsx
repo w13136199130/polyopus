@@ -5,6 +5,7 @@ import type {
   ProviderModelRow,
   ProviderRow,
 } from "@/lib/api/wire";
+import { useAdminModelsT } from "@/lib/adminModelsI18n";
 import {
   useCreateProvider,
   useDeleteProvider,
@@ -52,6 +53,7 @@ export function AdminChatModelsPanel({
   onNotice: (message: string) => void;
   onError: (message: string) => void;
 }) {
+  const ct = useAdminModelsT();
   const query = useProviders();
   const create = useCreateProvider();
   const update = useUpdateProvider();
@@ -150,14 +152,14 @@ export function AdminChatModelsPanel({
     ? dbPool
     : env?.configured
       ? [{
-        provider: "环境变量",
+        provider: ct("环境变量"),
         providerId: "env",
         kind: "openai_compat",
         configured: true,
         env: true,
         models: [{
           modelId: "env",
-          name: env.modelName ?? "环境默认模型",
+          name: env.modelName ?? ct("环境默认模型"),
           displayName: null,
           providerId: "env",
           caps: {},
@@ -233,7 +235,7 @@ export function AdminChatModelsPanel({
   function save() {
     onError("");
     if (!form.name.trim() || !form.baseUrl.trim()) {
-      onError("名称与 Base URL 不能为空");
+      onError(ct("名称与 Base URL 不能为空"));
       return;
     }
     const models = form.models
@@ -243,7 +245,7 @@ export function AdminChatModelsPanel({
       .filter((name) => models.includes(name));
     const defaultModel = form.defaultModel.trim() || null;
     if (defaultModel && !models.includes(defaultModel)) {
-      onError("默认模型必须在模型列表中");
+      onError(ct("默认模型必须在模型列表中"));
       return;
     }
     if (editing) {
@@ -261,7 +263,7 @@ export function AdminChatModelsPanel({
         {
           onSuccess: () => {
             setEditing(null);
-            onNotice(`已保存供应商「${form.name.trim()}」`);
+            onNotice(ct("已保存供应商「{name}」", { name: form.name.trim() }));
           },
           onError: (error) => onError(messageOf(error)),
         },
@@ -282,7 +284,7 @@ export function AdminChatModelsPanel({
             setCreating(false);
             setPresetName(null);
             resetDrawerLocals();
-            onNotice(`已创建供应商「${form.name.trim()}」`);
+            onNotice(ct("已创建供应商「{name}」", { name: form.name.trim() }));
           },
           onError: (error) => onError(messageOf(error)),
         },
@@ -294,7 +296,10 @@ export function AdminChatModelsPanel({
     probe.mutate(row.providerId, {
       onSuccess: (result) =>
         result.ok
-          ? onNotice(`${row.name} 连接正常 · ${result.detail}`)
+          ? onNotice(ct("{name} 连接正常 · {detail}", {
+            name: row.name,
+            detail: result.detail,
+          }))
           : onError(`${row.name}: ${result.detail}`),
       onError: (error) => onError(messageOf(error)),
     });
@@ -322,7 +327,9 @@ export function AdminChatModelsPanel({
       { providerId: row.providerId, enabled: next },
       {
         onSuccess: () =>
-          onNotice(`${next ? "已激活" : "已停用"}供应商「${row.name}」`),
+          onNotice(next
+            ? ct("已激活供应商「{name}」", { name: row.name })
+            : ct("已停用供应商「{name}」", { name: row.name })),
         onError: (error) => onError(messageOf(error)),
       },
     );
@@ -342,12 +349,12 @@ export function AdminChatModelsPanel({
     onError("");
     if (!Number.isFinite(modelForm.max_input_tokens)
       || (modelForm.max_input_tokens !== 0 && modelForm.max_input_tokens < 256)) {
-      onError("上下文窗口留空，或填写不小于 256 的整数");
+      onError(ct("上下文窗口留空，或填写不小于 256 的整数"));
       return;
     }
     if (!Number.isFinite(modelForm.max_output_tokens)
       || (modelForm.max_output_tokens !== 0 && modelForm.max_output_tokens < 1)) {
-      onError("最大输出 Token 留空，或填写大于 0 的整数");
+      onError(ct("最大输出 Token 留空，或填写大于 0 的整数"));
       return;
     }
     updateModel.mutate(
@@ -360,7 +367,7 @@ export function AdminChatModelsPanel({
       },
       {
         onSuccess: () => {
-          onNotice(`已保存模型「${modelEditing.model.name}」`);
+          onNotice(ct("已保存模型「{name}」", { name: modelEditing.model.name }));
           setModelEditing(null);
         },
         onError: (error) => onError(messageOf(error)),
@@ -374,8 +381,14 @@ export function AdminChatModelsPanel({
       {
         onSuccess: (result) =>
           result.ok
-            ? onNotice(`模型「${model.name}」测试正常 · ${result.detail}`)
-            : onError(`模型「${model.name}」测试失败：${result.detail}`),
+            ? onNotice(ct("模型「{name}」测试正常 · {detail}", {
+              name: model.name,
+              detail: result.detail,
+            }))
+            : onError(ct("模型「{name}」测试失败：{detail}", {
+              name: model.name,
+              detail: result.detail,
+            })),
         onError: (error) => onError(messageOf(error)),
       },
     );
@@ -383,12 +396,12 @@ export function AdminChatModelsPanel({
 
   function testProviderForm(modelName?: string) {
     if (!form.baseUrl.trim()) {
-      onError("请填写 Base URL");
+      onError(ct("请填写 Base URL"));
       return;
     }
     const target = (modelName || form.defaultModel || form.models[0] || "").trim();
     if (!target) {
-      onError("请先添加模型或选择默认模型");
+      onError(ct("请先添加模型或选择默认模型"));
       return;
     }
     probeConfig.mutate(
@@ -401,8 +414,8 @@ export function AdminChatModelsPanel({
       {
         onSuccess: (result) =>
           result.ok
-            ? onNotice(`连接正常 · ${result.detail}`)
-            : onError(`连接失败：${result.detail}`),
+            ? onNotice(ct("连接正常 · {detail}", { detail: result.detail }))
+            : onError(ct("连接失败：{detail}", { detail: result.detail })),
         onError: (error) => onError(messageOf(error)),
       },
     );
@@ -410,7 +423,7 @@ export function AdminChatModelsPanel({
 
   function fetchRemoteModels() {
     if (!form.baseUrl.trim()) {
-      onError("请填写 Base URL");
+      onError(ct("请填写 Base URL"));
       return;
     }
     fetchModels.mutate(
@@ -422,11 +435,11 @@ export function AdminChatModelsPanel({
       {
         onSuccess: (result) => {
           if (!result.ok) {
-            onError(`获取模型列表失败：${result.detail}`);
+            onError(ct("获取模型列表失败：{detail}", { detail: result.detail }));
             return;
           }
           if (result.items.length === 0) {
-            onError("未获取到模型");
+            onError(ct("未获取到模型"));
             return;
           }
           const additions = result.items.filter(
@@ -442,11 +455,11 @@ export function AdminChatModelsPanel({
           if (additions.length > 0) {
             setDisabledDraftModels((prev) => new Set([...prev, ...additions]));
           }
-          onNotice(
-            `获取到 ${result.items.length} 个模型${
-              additions.length > 0 ? "（新模型默认关闭，保存后可按需激活）" : ""
-            }`,
-          );
+          onNotice(additions.length > 0
+            ? ct("获取到 {n} 个模型（新模型默认关闭，保存后可按需激活）", {
+              n: result.items.length,
+            })
+            : ct("获取到 {n} 个模型", { n: result.items.length }));
         },
         onError: (error) => onError(messageOf(error)),
       },
@@ -456,11 +469,11 @@ export function AdminChatModelsPanel({
   function addModelToForm() {
     const value = newModelName.trim();
     if (!value) {
-      onError("请输入模型 ID");
+      onError(ct("请输入模型 ID"));
       return;
     }
     if (form.models.includes(value)) {
-      onError("模型已在列表中");
+      onError(ct("模型已在列表中"));
       return;
     }
     setForm({ ...form, models: [...form.models, value] });
@@ -481,7 +494,7 @@ export function AdminChatModelsPanel({
       return next;
     });
     if (inlineModelName === name) setInlineModelName(null);
-    onNotice(`已从列表移除模型「${name}」，保存供应商后生效`);
+    onNotice(ct("已从列表移除模型「{name}」，保存供应商后生效", { name }));
   }
 
   function toggleDrawerModel(row: ProviderModelRow, next: boolean) {
@@ -494,7 +507,9 @@ export function AdminChatModelsPanel({
       },
       {
         onSuccess: () =>
-          onNotice(`${next ? "已激活" : "已停用"}模型「${row.name}」`),
+          onNotice(next
+            ? ct("已激活模型「{name}」", { name: row.name })
+            : ct("已停用模型「{name}」", { name: row.name })),
         onError: (error) => onError(messageOf(error)),
       },
     );
@@ -510,7 +525,9 @@ export function AdminChatModelsPanel({
       },
       {
         onSuccess: () =>
-          onNotice(`${next ? "已激活" : "已停用"}模型「${model.name}」`),
+          onNotice(next
+            ? ct("已激活模型「{name}」", { name: model.name })
+            : ct("已停用模型「{name}」", { name: model.name })),
         onError: (error) => onError(messageOf(error)),
       },
     );
@@ -525,7 +542,7 @@ export function AdminChatModelsPanel({
         isDefault: true,
       },
       {
-        onSuccess: () => onNotice(`已设为默认模型「${model.name}」`),
+        onSuccess: () => onNotice(ct("已设为默认模型「{name}」", { name: model.name })),
         onError: (error) => onError(messageOf(error)),
       },
     );
@@ -538,7 +555,9 @@ export function AdminChatModelsPanel({
       { providerId, enabled },
       {
         onSuccess: () =>
-          onNotice(`${enabled ? "已激活" : "已停用"}「${providerName}」的全部模型`),
+          onNotice(enabled
+            ? ct("已激活「{name}」的全部模型", { name: providerName })
+            : ct("已停用「{name}」的全部模型", { name: providerName })),
         onError: (error) => onError(messageOf(error)),
       },
     );
@@ -559,13 +578,13 @@ export function AdminChatModelsPanel({
     if (!Number.isFinite(inlineModelForm.max_input_tokens)
       || (inlineModelForm.max_input_tokens !== 0
         && inlineModelForm.max_input_tokens < 256)) {
-      onError("上下文窗口留空，或填写不小于 256 的整数");
+      onError(ct("上下文窗口留空，或填写不小于 256 的整数"));
       return;
     }
     if (!Number.isFinite(inlineModelForm.max_output_tokens)
       || (inlineModelForm.max_output_tokens !== 0
         && inlineModelForm.max_output_tokens < 1)) {
-      onError("最大输出 Token 留空，或填写大于 0 的整数");
+      onError(ct("最大输出 Token 留空，或填写大于 0 的整数"));
       return;
     }
     updateModel.mutate(
@@ -578,7 +597,7 @@ export function AdminChatModelsPanel({
       },
       {
         onSuccess: () => {
-          onNotice(`已保存模型「${row.name}」`);
+          onNotice(ct("已保存模型「{name}」", { name: row.name }));
           setInlineModelName(null);
         },
         onError: (error) => onError(messageOf(error)),
@@ -593,7 +612,7 @@ export function AdminChatModelsPanel({
       {
         onSuccess: () => {
           setRevoking(false);
-          onNotice(`已撤销供应商「${currentEditing.name}」的授权`);
+          onNotice(ct("已撤销供应商「{name}」的授权", { name: currentEditing.name }));
         },
         onError: (error) => onError(messageOf(error)),
       },
@@ -604,7 +623,7 @@ export function AdminChatModelsPanel({
     if (!deleting) return;
     remove.mutate(deleting.providerId, {
       onSuccess: () => {
-        onNotice(`已删除供应商「${deleting.name}」`);
+        onNotice(ct("已删除供应商「{name}」", { name: deleting.name }));
         setDeleting(null);
         setEditing(null);
       },

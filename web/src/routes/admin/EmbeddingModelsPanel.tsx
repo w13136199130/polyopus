@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import type { ModelServiceRow } from "@/lib/api/wire";
+import { useAdminModelsT } from "@/lib/adminModelsI18n";
 import {
   useModelServices,
   useSaveModelFamilySettings,
@@ -21,6 +22,7 @@ export function EmbeddingModelsPanel({
   onNotice: (message: string) => void;
   onError: (message: string) => void;
 }) {
+  const ct = useAdminModelsT();
   const query = useModelServices("embedding");
   const save = useSaveModelFamilySettings();
   const [drawer, setDrawer] = useState<DrawerState>({
@@ -55,7 +57,7 @@ export function EmbeddingModelsPanel({
     save.mutate(
       { family: "embedding", defaultServiceId: service.serviceId },
       {
-        onSuccess: () => onNotice(`已切换到「${service.name}」`),
+        onSuccess: () => onNotice(ct("已切换到「{name}」", { name: service.name })),
         onError: (error) => onError(messageOf(error)),
       },
     );
@@ -66,25 +68,25 @@ export function EmbeddingModelsPanel({
       <section className={styles.poolSection} data-testid="embedding-model-pool">
         <div className={styles.poolHeader}>
           <div className={styles.poolTitleRow}>
-            <h3>可用向量模型</h3>
+            <h3>{ct("可用向量模型")}</h3>
           </div>
           <span className={`${styles.badge} ${styles.badgeGreen}`}>
-            {groups.reduce((sum, group) => sum + group.models.length, 0)} 个模型
+            {ct("{n} 个模型", {
+              n: groups.reduce((sum, group) => sum + group.models.length, 0),
+            })}
           </span>
         </div>
         <p className={styles.poolDesc}>
-          知识库与检索使用下列向量模型；配置向量服务后可在服务卡片中指定当前服务。
-          Local Hash 仅为本地 token 哈希（local-hash，非语义），dense / hybrid 不具备语义理解。
+          {ct("知识库与检索使用下列向量模型；配置向量服务后可在服务卡片中指定当前服务。 Local Hash 仅为本地 token 哈希（local-hash，非语义），dense / hybrid 不具备语义理解。")}
         </p>
         {items.some((item) =>
           item.serviceId === currentId && item.embeddingStrategy === "local-hash") ? (
           <p className={`${styles.poolDesc}`} data-testid="embedding-local-hash-note">
-            当前启用的是 Local Hash（local-hash，非语义）：只做词面哈希，
-            不建议作为生产语义检索方案。
+            {ct("当前启用的是 Local Hash（local-hash，非语义）：只做词面哈希， 不建议作为生产语义检索方案。")}
           </p>
         ) : null}
         {groups.length === 0 ? (
-          <p className={styles.poolEmpty}>暂无可用的向量模型配置。</p>
+          <p className={styles.poolEmpty}>{ct("暂无可用的向量模型配置。")}</p>
         ) : (
           <div className={styles.poolList}>
             {groups.map((group) => (
@@ -93,14 +95,16 @@ export function EmbeddingModelsPanel({
                   <b>{group.name}</b>
                   <span className={styles.kindPill}>embedding</span>
                   <span className={styles.spacer} />
-                  <span className={styles.poolGroupCount}>{group.models.length} 个模型</span>
+                  <span className={styles.poolGroupCount}>
+                    {ct("{n} 个模型", { n: group.models.length })}
+                  </span>
                 </div>
                 <div className={styles.poolModels}>
                   {group.models.map((model) => (
                     <div key={model} className={styles.poolModelRow}>
                       <b>{model}</b>
                       <div className={styles.poolTags}>
-                        <span className={styles.tagText}>向量</span>
+                        <span className={styles.tagText}>{ct("向量")}</span>
                       </div>
                     </div>
                   ))}
@@ -113,10 +117,9 @@ export function EmbeddingModelsPanel({
       <section className={styles.serviceSection}>
         <div className={styles.sectionHeader}>
           <div>
-            <h2>向量服务</h2>
+            <h2>{ct("向量服务")}</h2>
             <p>
-              管理知识库使用的 embedding 服务；支持 OpenAI 兼容语义向量服务，
-              以及本地 local-hash 哈希向量（非语义，仅开发/测试）。
+              {ct("管理知识库使用的 embedding 服务；支持 OpenAI 兼容语义向量服务， 以及本地 local-hash 哈希向量（非语义，仅开发/测试）。")}
             </p>
           </div>
         </div>
@@ -144,8 +147,8 @@ export function EmbeddingModelsPanel({
             })}
           >
             <span>＋</span>
-            <b>添加自定义服务</b>
-            <small>接入 OpenAI 兼容服务</small>
+            <b>{ct("添加自定义服务")}</b>
+            <small>{ct("接入 OpenAI 兼容服务")}</small>
           </button>
         </div>
       </section>

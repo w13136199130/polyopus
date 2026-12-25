@@ -6,6 +6,8 @@
 
 import { useState } from "react";
 import { Button, Dialog, Drawer, Empty, ErrorState, Loading, useToastFeedback } from "@/components/ui";
+import { getLocale } from "@/lib/i18n";
+import { connectivityText, useConnectivityT } from "@/lib/connectivityI18n";
 import { useCan } from "@/lib/auth/permissions";
 import { useSession } from "@/lib/auth/session";
 import { GroupGrantPicker } from "@/features/grants/GroupGrantPicker";
@@ -25,12 +27,13 @@ import type { SourceView } from "@/lib/api/wire";
 import styles from "./SourcesTab.module.css";
 
 function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : "操作失败";
+  return error instanceof Error ? error.message : connectivityText("操作失败");
 }
 
 function fmtTime(ts: number | null): string {
   if (!ts) return "—";
-  return new Date(ts * 1000).toLocaleString();
+  const locale = getLocale() === "en-US" ? "en-US" : "zh-CN";
+  return new Date(ts * 1000).toLocaleString(locale);
 }
 
 type PendingDelete =
@@ -39,6 +42,7 @@ type PendingDelete =
   | null;
 
 export function SourcesTab() {
+  const ct = useConnectivityT();
   const { user } = useSession();
   const userId = user?.userId ?? "";
   const canSourceWrite = useCan("source:write");
@@ -68,7 +72,7 @@ export function SourcesTab() {
   const [jobName, setJobName] = useState("");
   const [jobSchedule, setJobSchedule] = useState("cron:0 9 * * *");
   const [jobTimezone, setJobTimezone] = useState("Asia/Shanghai");
-  const [jobText, setJobText] = useState("/polyopus 定时任务");
+  const [jobText, setJobText] = useState(() => ct("/polyopus 定时任务"));
 
   const webhookSources = (sourcesQuery.data?.items ?? []).filter(
     (source) => source.kind !== "schedule"
@@ -107,7 +111,7 @@ export function SourcesTab() {
       setSecretNotice(
         created.secret ? { name: created.name, secret: created.secret } : null,
       );
-      setNotice(`已创建来源「${created.name}」`);
+      setNotice(ct("已创建来源「{name}」", { name: created.name }));
       setName("");
       setCallbackUrl("");
       setGenerateSecret(false);
@@ -127,7 +131,10 @@ export function SourcesTab() {
         timezone: jobTimezone.trim(),
         text: jobText.trim(),
       });
-      setNotice(`已创建定时任务「${job.name}」，下次 ${fmtTime(job.nextRunAt)}`);
+      setNotice(ct("已创建定时任务「{name}」，下次 {time}", {
+        name: job.name,
+        time: fmtTime(job.nextRunAt),
+      }));
       setJobName("");
     } catch (err) {
       setError(messageOf(err));
@@ -138,7 +145,9 @@ export function SourcesTab() {
     resetError();
     try {
       const ticketId = await sendTestWebhook(source);
-      setNotice(ticketId ? `已触发任务 ${ticketId}` : "已发送 webhook");
+      setNotice(ticketId
+        ? ct("已触发任务 {id}", { id: ticketId })
+        : ct("已发送 webhook"));
     } catch (err) {
       setError(messageOf(err));
     }
@@ -149,9 +158,11 @@ export function SourcesTab() {
     try {
       const result = await testReply.mutateAsync(source.sourceId);
       if (result.delivered) {
-        setNotice(`回调成功（HTTP ${result.statusCode ?? 200}）`);
+        setNotice(ct("回调成功（HTTP {status}）", { status: result.statusCode ?? 200 }));
       } else {
-        setError(`回调失败：${result.error ?? `HTTP ${result.statusCode ?? "?"}`}`);
+        setError(ct("回调失败：{error}", {
+          error: result.error ?? `HTTP ${result.statusCode ?? "?"}`,
+        }));
       }
     } catch (err) {
       setError(messageOf(err));
@@ -164,12 +175,12 @@ export function SourcesTab() {
     setPendingDelete(null);
     if (action.kind === "source") {
       deleteSource.mutate(action.id, {
-        onSuccess: () => setNotice(`已删除来源「${action.name}」`),
+        onSuccess: () => setNotice(ct("已删除来源「{name}」", { name: action.name })),
         onError: (err) => setError(messageOf(err)),
       });
     } else {
       deleteJob.mutate(action.id, {
-        onSuccess: () => setNotice(`已删除定时任务「${action.name}」`),
+        onSuccess: () => setNotice(ct("已删除定时任务「{name}」", { name: action.name })),
         onError: (err) => setError(messageOf(err)),
       });
     }
@@ -179,34 +190,34 @@ export function SourcesTab() {
     <div className={styles.page}>
         {secretNotice ? (
           <div className={styles.secret} data-testid="source-secret-once">
-            <strong>密钥只显示一次</strong>
+            <strong>{ct("密钥只显示一次")}</strong>
             <span>{secretNotice.name}</span>
             <code>{secretNotice.secret}</code>
             <Button size="sm" variant="secondary" onClick={() => setSecretNotice(null)}>
-              我已保存
+              {ct("我已保存")}
             </Button>
           </div>
         ) : null}
         <section className={styles.panel}>
           <div className={styles.panelHead}>
-            <h2>Webhook 来源</h2>
+            <h2>{ct("Webhook 来源")}</h2>
             <span className={styles.hint}>
-              外部系统向此地址推送事件；Gate 通过后自动建单，密钥只在创建时显示一次。
+              {ct("外部系统向此地址推送事件；Gate 通过后自动建单，密钥只在创建时显示一次。")}
             </span>
           </div>
           <form className={styles.form} onSubmit={(event) => void submitWebhook(event)}>
             <label>
-              名称
+              {ct("名称")}
               <input
                 data-testid="source-name-input"
                 required
                 value={name}
                 onChange={(event) => setName(event.target.value)}
-                placeholder="CI 通知"
+                placeholder={ct("CI 通知")}
               />
             </label>
             <label>
-              允许 actor
+              {ct("允许 actor")}
               <input
                 data-testid="source-actor-input"
                 value={actor}
@@ -215,7 +226,7 @@ export function SourcesTab() {
               />
             </label>
             <label>
-              显式触发模式
+              {ct("显式触发模式")}
               <input
                 data-testid="source-pattern-input"
                 value={pattern}
@@ -224,7 +235,7 @@ export function SourcesTab() {
               />
             </label>
             <label>
-              回调 URL（可选）
+              {ct("回调 URL（可选）")}
               <input
                 data-testid="source-callback-input"
                 value={callbackUrl}
@@ -233,13 +244,13 @@ export function SourcesTab() {
               />
             </label>
             <label>
-              回复风格
+              {ct("回复风格")}
               <select
                 value={replyStyle}
                 onChange={(event) => setReplyStyle(event.target.value as "structured" | "full")}
               >
-                <option value="structured">structured（webhook JSON）</option>
-                <option value="full">full（Web Markdown）</option>
+                <option value="structured">{ct("structured（webhook JSON）")}</option>
+                <option value="full">{ct("full（Web Markdown）")}</option>
               </select>
             </label>
             <label className={styles.check}>
@@ -249,7 +260,7 @@ export function SourcesTab() {
                 checked={generateSecret}
                 onChange={(event) => setGenerateSecret(event.target.checked)}
               />
-              生成签名 secret
+              {ct("生成签名 secret")}
             </label>
             <Button
               type="submit"
@@ -257,16 +268,16 @@ export function SourcesTab() {
               loading={createSource.isPending}
               disabled={!canSourceWrite}
             >
-              创建来源
+              {ct("创建来源")}
             </Button>
           </form>
 
           {sourcesQuery.isLoading ? (
-            <Loading label="载入来源…" />
+            <Loading label={ct("载入来源…")} />
           ) : sourcesQuery.isError ? (
-            <ErrorState message="来源加载失败" onRetry={() => void sourcesQuery.refetch()} />
+            <ErrorState message={ct("来源加载失败")} onRetry={() => void sourcesQuery.refetch()} />
           ) : webhookSources.length === 0 ? (
-            <Empty title="还没有 webhook 来源" hint="填上面的表单创建第一个来源。" />
+            <Empty title={ct("还没有 webhook 来源")} hint={ct("填上面的表单创建第一个来源。")} />
           ) : (
             <ul className={styles.rows}>
               {sourceRows.map(({ source, readOnly, owner }) => (
@@ -281,13 +292,15 @@ export function SourcesTab() {
                           className={styles.readonlyTag}
                           data-testid="source-readonly-tag"
                         >
-                          共享只读
+                          {ct("共享只读")}
                         </span>
                       ) : null}
                     </div>
                     <div className={styles.meta}>
                       <code>{source.sourceId}</code>
-                      {source.callbackUrl ? <span>回调 {source.callbackUrl}</span> : null}
+                      {source.callbackUrl ? (
+                        <span>{ct("回调 {url}", { url: source.callbackUrl })}</span>
+                      ) : null}
                       <span>actors: {(source.allowActors ?? []).join(", ") || "—"}</span>
                     </div>
                   </div>
@@ -299,7 +312,7 @@ export function SourcesTab() {
                       disabled={!canSourceWrite || !owner}
                       onClick={() => void fireTest(source)}
                     >
-                      发测试事件
+                      {ct("发测试事件")}
                     </Button>
                     {source.callbackUrl ? (
                       <Button
@@ -309,7 +322,7 @@ export function SourcesTab() {
                         disabled={!canSourceWrite || !owner}
                         onClick={() => void probeCallback(source)}
                       >
-                        测试回调
+                        {ct("测试回调")}
                       </Button>
                     ) : null}
                     <Button
@@ -320,12 +333,12 @@ export function SourcesTab() {
                       disabled={!canSourceWrite || !owner}
                       onClick={() => toggleSource.mutate(source, {
                         onSuccess: () => setNotice(
-                          source.status === "active" ? "来源已暂停" : "来源已恢复",
+                          source.status === "active" ? ct("来源已暂停") : ct("来源已恢复"),
                         ),
                         onError: (err) => setError(messageOf(err)),
                       })}
                     >
-                      {source.status === "active" ? "暂停" : "恢复"}
+                      {source.status === "active" ? ct("暂停") : ct("恢复")}
                     </Button>
                     {owner ? (
                       <Button
@@ -338,7 +351,7 @@ export function SourcesTab() {
                           name: source.name,
                         })}
                       >
-                        共享
+                        {ct("共享")}
                       </Button>
                     ) : null}
                     <Button
@@ -351,7 +364,7 @@ export function SourcesTab() {
                         setPendingDelete({ kind: "source", id: source.sourceId, name: source.name })
                       }
                     >
-                      删除
+                      {ct("删除")}
                     </Button>
                   </div>
                 </li>
@@ -362,20 +375,20 @@ export function SourcesTab() {
 
         <section className={styles.panel}>
           <div className={styles.panelHead}>
-            <h2>定时任务</h2>
+            <h2>{ct("定时任务")}</h2>
             <span className={styles.hint}>
-              cron/interval/once 走同一个 intake 管线；时区显式。
+              {ct("cron/interval/once 走同一个 intake 管线；时区显式。")}
             </span>
           </div>
           <form className={styles.form} onSubmit={(event) => void submitSchedule(event)}>
             <label>
-              名称
+              {ct("名称")}
               <input
                 data-testid="schedule-name-input"
                 required
                 value={jobName}
                 onChange={(event) => setJobName(event.target.value)}
-                placeholder="每日巡检"
+                placeholder={ct("每日巡检")}
               />
             </label>
             <label>
@@ -389,7 +402,7 @@ export function SourcesTab() {
               />
             </label>
             <label>
-              时区
+              {ct("时区")}
               <input
                 data-testid="schedule-timezone-input"
                 required
@@ -398,7 +411,7 @@ export function SourcesTab() {
               />
             </label>
             <label>
-              触发文本
+              {ct("触发文本")}
               <input
                 data-testid="schedule-text-input"
                 value={jobText}
@@ -411,16 +424,22 @@ export function SourcesTab() {
               loading={createJob.isPending}
               disabled={!canCronWrite}
             >
-              创建定时任务
+              {ct("创建定时任务")}
             </Button>
           </form>
 
           {jobsQuery.isLoading ? (
-            <Loading label="载入定时任务…" />
+            <Loading label={ct("载入定时任务…")} />
           ) : jobsQuery.isError ? (
-            <ErrorState message="定时任务加载失败" onRetry={() => void jobsQuery.refetch()} />
+            <ErrorState
+              message={ct("定时任务加载失败")}
+              onRetry={() => void jobsQuery.refetch()}
+            />
           ) : jobs.length === 0 ? (
-            <Empty title="还没有定时任务" hint="用 cron/interval/once 创建第一个。" />
+            <Empty
+              title={ct("还没有定时任务")}
+              hint={ct("用 cron/interval/once 创建第一个。")}
+            />
           ) : (
             <ul className={styles.rows}>
               {jobRows.map(({ job, readOnly, owner }) => (
@@ -435,14 +454,14 @@ export function SourcesTab() {
                           className={styles.readonlyTag}
                           data-testid="cron-readonly-tag"
                         >
-                          共享只读
+                          {ct("共享只读")}
                         </span>
                       ) : null}
                     </div>
                     <div className={styles.meta}>
                       <code>{job.schedule}</code>
                       <span>{job.timezone}</span>
-                      <span>下次 {fmtTime(job.nextRunAt)}</span>
+                      <span>{ct("下次 {time}", { time: fmtTime(job.nextRunAt) })}</span>
                     </div>
                   </div>
                   <div className={styles.actions}>
@@ -454,12 +473,12 @@ export function SourcesTab() {
                       disabled={!canCronWrite || !owner}
                       onClick={() => toggleJob.mutate(job, {
                         onSuccess: () => setNotice(
-                          job.enabled ? "定时任务已暂停" : "定时任务已启用",
+                          job.enabled ? ct("定时任务已暂停") : ct("定时任务已启用"),
                         ),
                         onError: (err) => setError(messageOf(err)),
                       })}
                     >
-                      {job.enabled ? "暂停" : "启用"}
+                      {job.enabled ? ct("暂停") : ct("启用")}
                     </Button>
                     {owner ? (
                       <Button
@@ -472,7 +491,7 @@ export function SourcesTab() {
                           name: job.name,
                         })}
                       >
-                        共享
+                        {ct("共享")}
                       </Button>
                     ) : null}
                     <Button
@@ -485,7 +504,7 @@ export function SourcesTab() {
                         setPendingDelete({ kind: "cron", id: job.cronJobId, name: job.name })
                       }
                     >
-                      删除
+                      {ct("删除")}
                     </Button>
                   </div>
                 </li>
@@ -497,8 +516,10 @@ export function SourcesTab() {
       <Drawer
         open={shareTarget !== null}
         onOpenChange={(open) => { if (!open) setShareTarget(null); }}
-        title={shareTarget?.kind === "source" ? "共享 Webhook 来源" : "共享定时任务"}
-        description="仅创建者可设置访问范围；共享后其他成员只读查看，不能修改、启停或删除。"
+        title={shareTarget?.kind === "source"
+          ? ct("共享 Webhook 来源")
+          : ct("共享定时任务")}
+        description={ct("仅创建者可设置访问范围；共享后其他成员只读查看，不能修改、启停或删除。")}
         width={420}
       >
         {shareTarget ? (
@@ -517,24 +538,26 @@ export function SourcesTab() {
         onOpenChange={(open) => {
           if (!open) setPendingDelete(null);
         }}
-        title="确认删除"
+        title={ct("确认删除")}
         description={
           pendingDelete
-            ? `将删除「${pendingDelete.name}」及其配置，历史工单与审计保留。`
+            ? ct("将删除「{name}」及其配置，历史工单与审计保留。", {
+              name: pendingDelete.name,
+            })
             : undefined
         }
         footer={
           <>
             <Button variant="ghost" onClick={() => setPendingDelete(null)}>
-              取消
+              {ct("取消")}
             </Button>
             <Button variant="danger" data-testid="confirm-delete" onClick={confirmDelete}>
-              确认删除
+              {ct("确认删除")}
             </Button>
           </>
         }
       >
-        <p>此操作不可撤销。</p>
+        <p>{ct("此操作不可撤销。")}</p>
       </Dialog>
     </div>
   );

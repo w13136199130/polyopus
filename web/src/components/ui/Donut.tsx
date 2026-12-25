@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { useSharedUiT } from "@/lib/sharedUiI18n";
 import styles from "./Donut.module.css";
 
 export interface DonutSegment {
@@ -28,6 +29,7 @@ function formatValue(value: number): string {
 
 /** Small SVG donut + legend; no chart dependency (docs/52 §6). */
 export function Donut({ title, segments, centerLabel, testId }: DonutProps) {
+  const t = useSharedUiT();
   const total = segments.reduce((sum, segment) => sum + segment.value, 0);
   let offset = 0;
 
@@ -41,7 +43,7 @@ export function Donut({ title, segments, centerLabel, testId }: DonutProps) {
           className={styles.donut}
           viewBox={`0 0 ${SIZE} ${SIZE}`}
           role="img"
-          aria-label={typeof title === "string" ? title : "分布"}
+          aria-label={typeof title === "string" ? title : t("分布")}
         >
           <circle
             className={styles.track}

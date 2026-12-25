@@ -4,6 +4,8 @@ import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
 import { Button, Dialog, ErrorState, Loading, Switch, Tabs } from "@/components/ui";
 import { useCan } from "@/lib/auth/permissions";
+import { adminOpsText, useAdminOpsT } from "@/lib/adminOpsI18n";
+import { useLocale, type Locale } from "@/lib/i18n";
 import type {
   SecurityCommandRule,
   SecurityRule,
@@ -38,7 +40,21 @@ const RULE_ACTION_LABELS: Record<string, string> = {
 };
 
 function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : "操作失败";
+  return error instanceof Error ? error.message : adminOpsText("操作失败");
+}
+
+function toolLabel(
+  tool: { toolKey: string; description?: string },
+  locale?: Locale,
+): string {
+  const display = toolDisplay(tool);
+  const known = TOOL_LABELS[tool.toolKey];
+  if (known) return adminOpsText(known, undefined, locale);
+  if (tool.toolKey.startsWith("plugin.")) {
+    const plugin = tool.toolKey.split(".")[1] || "plugin";
+    return adminOpsText("插件工具 · {plugin}", { plugin }, locale);
+  }
+  return display.label;
 }
 
 function Icon({ path, size = 16 }: { path: string; size?: number }) {
@@ -110,6 +126,8 @@ export function AdminSecurityTab({
   onNotice: (message: string) => void;
   onError: (message: string) => void;
 }) {
+  const ct = useAdminOpsT();
+  const locale = useLocale();
   const query = useSecuritySnapshot();
   const save = useSaveSecuritySettings();
   const publish = usePublishPolicy();
@@ -175,10 +193,10 @@ export function AdminSecurityTab({
       const leftBuiltin = TOOL_LABELS[left.toolKey] ? 0 : 1;
       const rightBuiltin = TOOL_LABELS[right.toolKey] ? 0 : 1;
       if (leftBuiltin !== rightBuiltin) return leftBuiltin - rightBuiltin;
-      return toolDisplay(left).label.localeCompare(toolDisplay(right).label, "zh-CN");
+      return toolLabel(left, locale).localeCompare(toolLabel(right, locale), locale);
     });
     return rows;
-  }, [data]);
+  }, [data, locale]);
 
   function toggleApprovalTool(toolKey: string, checked: boolean) {
     setApprovalTools((current) =>
@@ -207,7 +225,7 @@ export function AdminSecurityTab({
       skillScan: { mode: skillMode },
     };
     save.mutate(payload, {
-      onSuccess: () => onNotice("已保存全部安全设置"),
+      onSuccess: () => onNotice(ct("已保存全部安全设置")),
       onError: (error) => onError(messageOf(error)),
     });
   }
@@ -216,16 +234,18 @@ export function AdminSecurityTab({
     let rules: SecurityRule[];
     try {
       const parsed = JSON.parse(policyText) as unknown;
-      if (!Array.isArray(parsed)) throw new Error("rules 必须是数组");
+      if (!Array.isArray(parsed)) throw new Error(ct("rules 必须是数组"));
       rules = parsed as SecurityRule[];
     } catch (error) {
-      onError(`规则 JSON 无法解析：${messageOf(error)}`);
+      onError(ct("规则 JSON 无法解析：{error}", { error: messageOf(error) }));
       return;
     }
     publish.mutate(rules, {
       onSuccess: (result) => {
         setEditing(false);
-        onNotice(`已发布策略 v${result.published.version}`);
+        onNotice(ct("已发布策略 v{version}", {
+          version: result.published.version,
+        }));
       },
       onError: (error) => onError(messageOf(error)),
     });
@@ -234,12 +254,12 @@ export function AdminSecurityTab({
   function doRollback() {
     const version = Number(rollbackVersion);
     if (!Number.isFinite(version) || version <= 0) {
-      onError("请选择要回滚的版本");
+      onError(ct("请选择要回滚的版本"));
       return;
     }
     rollback.mutate(version, {
       onSuccess: () => {
-        onNotice(`已回滚到策略 v${version}；只影响未来工单`);
+        onNotice(ct("已回滚到策略 v{version}；只影响未来工单", { version }));
         setRollbackVersion("");
       },
       onError: (error) => onError(messageOf(error)),
@@ -252,10 +272,10 @@ export function AdminSecurityTab({
         <table className={styles.ruleTable}>
           <thead>
             <tr>
-              <th style={{ width: 110 }}>严重级别</th>
-              <th>检测说明</th>
-              <th style={{ width: 150 }}>适用工具</th>
-              <th style={{ width: 250 }}>匹配模式（示例）</th>
+              <th style={{ width: 110 }}>{ct("严重级别")}</th>
+              <th>{ct("检测说明")}</th>
+              <th style={{ width: 150 }}>{ct("适用工具")}</th>
+              <th style={{ width: 250 }}>{ct("匹配模式（示例）")}</th>
             </tr>
           </thead>
           <tbody>
@@ -267,7 +287,7 @@ export function AdminSecurityTab({
                     <button
                       type="button"
                       className={styles.ruleDescButton}
-                      aria-label={open ? "收起规则" : "展开规则"}
+                      aria-label={open ? ct("收起规则") : ct("展开规则")}
                       onClick={() => setExpandedRule(open ? null : rule.id)}
                     >
                       {open ? "−" : "+"}
@@ -279,13 +299,17 @@ export function AdminSecurityTab({
                         {rule.severity}
                       </span>
                       {" "}
-                      {rule.description || "未命名规则"}
+                      {rule.description || ct("未命名规则")}
                     </div>
                     <div className={styles.ruleDescId}>{rule.id}</div>
                     {open ? (
                       <div className={styles.ruleExpanded}>
-                        <div>分类：{rule.category || "general"}</div>
-                        {rule.remediation ? <div>建议：{rule.remediation}</div> : null}
+                        <div>
+                          {ct("分类：{category}", { category: rule.category || "general" })}
+                        </div>
+                        {rule.remediation ? (
+                          <div>{ct("建议：{remediation}", { remediation: rule.remediation })}</div>
+                        ) : null}
                         {rule.patterns.map((pattern) => (
                           <code key={pattern}>{pattern}</code>
                         ))}
@@ -321,7 +345,7 @@ export function AdminSecurityTab({
       <section className={styles.shell}>
         <div className={styles.tabsBar}>
           <Tabs
-            ariaLabel="安全防护"
+            ariaLabel={ct("安全防护")}
             value={sub}
             onChange={setSub}
             size="lg"
@@ -331,7 +355,7 @@ export function AdminSecurityTab({
               label: (
                 <span className={styles.tabLabel}>
                   <Icon path={ICONS[key]} size={14} />
-                  {label}
+                  {ct(label)}
                 </span>
               ),
             }))}
@@ -342,12 +366,12 @@ export function AdminSecurityTab({
           <AdminAuditTab onNotice={onNotice} onError={onError} />
         ) : query.isLoading ? (
           <div className={styles.content}>
-            <Loading label="载入安全设置…" />
+            <Loading label={ct("载入安全设置…")} />
           </div>
         ) : query.isError || !data || !security ? (
           <div className={styles.content}>
             <ErrorState
-              message="安全信息加载失败"
+              message={ct("安全信息加载失败")}
               onRetry={() => void query.refetch()}
             />
           </div>
@@ -357,26 +381,26 @@ export function AdminSecurityTab({
               <>
                 <TabIntro
                   icon={ICONS.approval}
-                  title="工具审批"
-                  subtitle="选中的工具在执行前暂停，等待人工在对话中批准或拒绝。"
+                  title={ct("工具审批")}
+                  subtitle={ct("选中的工具在执行前暂停，等待人工在对话中批准或拒绝。")}
                 />
                 <div className={styles.toggleBlock}>
                   <div className={styles.toggleLine}>
-                    <span>启用工具人工审批</span>
+                    <span>{ct("启用工具人工审批")}</span>
                     <Switch
-                      label="启用工具人工审批"
+                      label={ct("启用工具人工审批")}
                       testId="security-approval-enabled"
                       checked={approvalEnabled}
                       disabled={!canWrite}
                       onChange={setApprovalEnabled}
                     />
                   </div>
-                  <p>命中列表的工具在执行前会暂停，等待用户在对话中批准或拒绝。</p>
+                  <p>{ct("命中列表的工具在执行前会暂停，等待用户在对话中批准或拒绝。")}</p>
                 </div>
                 <div className={styles.sectionHead}>
                   <div>
-                    <h3>需审批的工具</h3>
-                    <p>勾选需要在执行前人工审批的工具，下方为工具 id。</p>
+                    <h3>{ct("需审批的工具")}</h3>
+                    <p>{ct("勾选需要在执行前人工审批的工具，下方为工具 id。")}</p>
                   </div>
                   <div className={styles.sectionActions}>
                     <button
@@ -385,7 +409,7 @@ export function AdminSecurityTab({
                       data-testid="security-approval-recommended"
                       onClick={() => setApprovalTools(security.toolApproval.recommendedTools)}
                     >
-                      推荐默认项
+                      {ct("推荐默认项")}
                     </button>
                     <button
                       type="button"
@@ -393,7 +417,7 @@ export function AdminSecurityTab({
                       data-testid="security-approval-all"
                       onClick={() => setApprovalTools(toolOptions.map((tool) => tool.toolKey))}
                     >
-                      全选
+                      {ct("全选")}
                     </button>
                     <button
                       type="button"
@@ -401,13 +425,14 @@ export function AdminSecurityTab({
                       data-testid="security-approval-clear"
                       onClick={() => setApprovalTools([])}
                     >
-                      清空
+                      {ct("清空")}
                     </button>
                   </div>
                 </div>
                 <div className={styles.toolGrid}>
                   {toolOptions.map((tool) => {
                     const display = toolDisplay(tool);
+                    const label = toolLabel(tool, locale);
                     const checked = approvalTools.includes(tool.toolKey);
                     return (
                       <label
@@ -424,7 +449,7 @@ export function AdminSecurityTab({
                         />
                         <span className={styles.toolCheck} aria-hidden="true">✓</span>
                         <span className={styles.toolCardText}>
-                          <b>{display.label}</b>
+                          <b>{label}</b>
                           <span>{display.id}</span>
                         </span>
                       </label>
@@ -433,20 +458,23 @@ export function AdminSecurityTab({
                 </div>
 
                 <details className={styles.advanced} data-testid="security-advanced-policy">
-                  <summary>高级策略规则与历史版本</summary>
+                  <summary>{ct("高级策略规则与历史版本")}</summary>
                   <div className={styles.advancedBody}>
                     <div className={styles.advancedHead}>
                       <span className={styles.muted}>
-                        当前策略
-                        {data.policy.version ? ` v${data.policy.version}` : "（默认）"}
-                        {" · "}source={data.policy.source}
+                        {ct(data.policy.version
+                          ? "当前策略 v{version} · source={source}"
+                          : "当前策略（默认） · source={source}", {
+                          version: data.policy.version ?? "",
+                          source: data.policy.source,
+                        })}
                       </span>
                       <span style={{ flex: 1 }} />
                       <select
                         value={rollbackVersion}
                         onChange={(event) => setRollbackVersion(event.target.value)}
                       >
-                        <option value="">选择历史版本</option>
+                        <option value="">{ct("选择历史版本")}</option>
                         {data.policy.history
                           .filter((item) => item.version !== data.policy.version)
                           .map((item) => (
@@ -461,7 +489,7 @@ export function AdminSecurityTab({
                         loading={rollback.isPending}
                         onClick={doRollback}
                       >
-                        回滚
+                        {ct("回滚")}
                       </Button>
                       <Button
                         size="sm"
@@ -469,17 +497,17 @@ export function AdminSecurityTab({
                         data-testid="security-policy-edit"
                         onClick={() => setEditing(true)}
                       >
-                        编辑 JSON 规则
+                        {ct("编辑 JSON 规则")}
                       </Button>
                     </div>
                     <div className={styles.policyTableWrap}>
                       <table className={styles.policyTable}>
                         <thead>
                           <tr>
-                            <th>规则</th>
-                            <th>优先级</th>
-                            <th>匹配</th>
-                            <th>动作</th>
+                            <th>{ct("规则")}</th>
+                            <th>{ct("优先级")}</th>
+                            <th>{ct("匹配")}</th>
+                            <th>{ct("动作")}</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -513,14 +541,14 @@ export function AdminSecurityTab({
               <>
                 <TabIntro
                   icon={ICONS.files}
-                  title="文件访问"
-                  subtitle="禁止文件工具读写敏感路径。"
+                  title={ct("文件访问")}
+                  subtitle={ct("禁止文件工具读写敏感路径。")}
                 />
                 <div className={styles.toggleBlock}>
                   <div className={styles.toggleLine}>
-                    <span>启用文件路径规则</span>
+                    <span>{ct("启用文件路径规则")}</span>
                     <Switch
-                      label="启用文件路径规则"
+                      label={ct("启用文件路径规则")}
                       testId="security-file-enabled"
                       checked={fileEnabled}
                       disabled={!canWrite}
@@ -528,14 +556,15 @@ export function AdminSecurityTab({
                     />
                   </div>
                   <p>
-                    工作区目录：<span className={styles.mono}>{data.posture.workspaceDir}</span>
+                    {ct("工作区目录：")}
+                    <span className={styles.mono}>{data.posture.workspaceDir}</span>
                     {" · "}
-                    {data.posture.workspaceJail ? "工作区 jail 强制" : "未启用 jail"}
+                    {data.posture.workspaceJail ? ct("工作区 jail 强制") : ct("未启用 jail")}
                   </p>
                 </div>
                 <div className={styles.fieldBlock}>
                   <label htmlFor="security-sensitive-paths">
-                    敏感路径（每行一条，支持 glob）
+                    {ct("敏感路径（每行一条，支持 glob）")}
                   </label>
                   <textarea
                     id="security-sensitive-paths"
@@ -546,8 +575,8 @@ export function AdminSecurityTab({
                     onChange={(event) => setPathsText(event.target.value)}
                   />
                   <p className={styles.hint}>
-                    匹配的路径将对 read/write 类文件工具拒绝访问；支持相对工作区路径与绝对路径模式，例如
-                    {" "}<code>**/.env</code>、<code>/home/*/.ssh/**</code>。
+                    {ct("匹配的路径将对 read/write 类文件工具拒绝访问；支持相对工作区路径与绝对路径模式，例如")}
+                    {" "}<code>**/.env</code>{ct("、")}<code>/home/*/.ssh/**</code>{ct("。")}
                   </p>
                 </div>
               </>
@@ -557,14 +586,14 @@ export function AdminSecurityTab({
               <>
                 <TabIntro
                   icon={ICONS.pii}
-                  title="敏感信息"
-                  subtitle="检测并脱敏工具参数与工具结果中的 API Key。"
+                  title={ct("敏感信息")}
+                  subtitle={ct("检测并脱敏工具参数与工具结果中的 API Key。")}
                 />
                 <div className={styles.toggleBlock}>
                   <div className={styles.toggleLine}>
-                    <span>启用 API Key 脱敏</span>
+                    <span>{ct("启用 API Key 脱敏")}</span>
                     <Switch
-                      label="启用 API Key 脱敏"
+                      label={ct("启用 API Key 脱敏")}
                       testId="security-pii-enabled"
                       checked={piiEnabled}
                       disabled={!canWrite}
@@ -572,11 +601,11 @@ export function AdminSecurityTab({
                     />
                   </div>
                   <p>
-                    开启后，工具调用的参数预览和返回结果会按下方策略处理敏感凭据。
+                    {ct("开启后，工具调用的参数预览和返回结果会按下方策略处理敏感凭据。")}
                   </p>
                 </div>
                 <div className={styles.fieldBlock}>
-                  <label htmlFor="security-pii-mode">脱敏策略</label>
+                  <label htmlFor="security-pii-mode">{ct("脱敏策略")}</label>
                   <select
                     id="security-pii-mode"
                     data-testid="security-pii-mode"
@@ -584,14 +613,13 @@ export function AdminSecurityTab({
                     onChange={(event) =>
                       setPiiMode(event.target.value as SecuritySettingsPayload["sensitiveInfo"]["mode"])}
                   >
-                    <option value="mask">掩码</option>
-                    <option value="remove">删除</option>
-                    <option value="hash">哈希</option>
-                    <option value="block">阻断</option>
+                    <option value="mask">{ct("掩码")}</option>
+                    <option value="remove">{ct("删除")}</option>
+                    <option value="hash">{ct("哈希")}</option>
+                    <option value="block">{ct("阻断")}</option>
                   </select>
                   <p className={styles.hint}>
-                    掩码保留前后少量字符；删除替换为 [removed]；哈希输出不可逆摘要；
-                    阻断会中止包含疑似 API Key 的工具结果。
+                    {ct("掩码保留前后少量字符；删除替换为 [removed]；哈希输出不可逆摘要； 阻断会中止包含疑似 API Key 的工具结果。")}
                   </p>
                 </div>
               </>
@@ -601,14 +629,14 @@ export function AdminSecurityTab({
               <>
                 <TabIntro
                   icon={ICONS.command}
-                  title="命令防护"
-                  subtitle="在执行前按规则集扫描 shell 命令参数。"
+                  title={ct("命令防护")}
+                  subtitle={ct("在执行前按规则集扫描 shell 命令参数。")}
                 />
                 <div className={styles.toggleBlock}>
                   <div className={styles.toggleLine}>
-                    <span>启用命令参数扫描</span>
+                    <span>{ct("启用命令参数扫描")}</span>
                     <Switch
-                      label="启用命令参数扫描"
+                      label={ct("启用命令参数扫描")}
                       testId="security-command-enabled"
                       checked={guardEnabled}
                       disabled={!canWrite}
@@ -616,12 +644,12 @@ export function AdminSecurityTab({
                     />
                   </div>
                   <p>
-                    对参数包含 <code>command</code> / <code>cmd</code> 的工具调用做正则扫描；
-                    阻断会直接拒绝，需要人工审批会走对话审批流程。
+                    {ct("对参数包含 ")}<code>command</code>{ct(" / ")}<code>cmd</code>
+                    {ct(" 的工具调用做正则扫描； 阻断会直接拒绝，需要人工审批会走对话审批流程。")}
                   </p>
                 </div>
                 <div className={styles.fieldBlock}>
-                  <label htmlFor="security-command-mode">命中规则后的动作</label>
+                  <label htmlFor="security-command-mode">{ct("命中规则后的动作")}</label>
                   <select
                     id="security-command-mode"
                     data-testid="security-command-mode"
@@ -629,25 +657,25 @@ export function AdminSecurityTab({
                     onChange={(event) =>
                       setGuardMode(event.target.value as SecuritySettingsPayload["commandGuard"]["mode"])}
                   >
-                    <option value="warn">仅记录警告</option>
-                    <option value="ask">需要人工审批</option>
-                    <option value="block">直接阻断</option>
+                    <option value="warn">{ct("仅记录警告")}</option>
+                    <option value="ask">{ct("需要人工审批")}</option>
+                    <option value="block">{ct("直接阻断")}</option>
                   </select>
                   <p className={styles.hint}>
-                    {RULE_ACTION_LABELS[guardMode]}：仅记录警告会写审计但不阻断；需要人工审批会在对话中暂停；
-                    直接阻断会立即拒绝该工具调用。
+                    {ct("{action}：仅记录警告会写审计但不阻断；需要人工审批会在对话中暂停； 直接阻断会立即拒绝该工具调用。", {
+                      action: ct(RULE_ACTION_LABELS[guardMode]),
+                    })}
                   </p>
                 </div>
                 <div className={styles.infoBanner}>
-                  <b>防护规则（{security.commandGuard.ruleCount} 条）</b>
+                  <b>{ct("防护规则（{n} 条）", { n: security.commandGuard.ruleCount })}</b>
                   <p>
-                    规则保存在当前安全设置中，可在下方编辑 YAML 并保存；保存后对新工具调用生效。
-                    支持 id、tools、params、severity、patterns、description、remediation 字段。
+                    {ct("规则保存在当前安全设置中，可在下方编辑 YAML 并保存；保存后对新工具调用生效。 支持 id、tools、params、severity、patterns、description、remediation 字段。")}
                   </p>
                 </div>
                 <div className={styles.ruleCard}>
                   <div className={styles.ruleCardHead}>
-                    <b>规则 YAML</b>
+                    <b>{ct("规则 YAML")}</b>
                     <span style={{ flex: 1 }} />
                     <Button
                       size="sm"
@@ -657,7 +685,7 @@ export function AdminSecurityTab({
                       loading={save.isPending}
                       onClick={saveAll}
                     >
-                      保存规则
+                      {ct("保存规则")}
                     </Button>
                     <Button
                       size="sm"
@@ -666,11 +694,11 @@ export function AdminSecurityTab({
                       disabled={!canWrite}
                       onClick={() => setRulesYaml(security.defaults.commandRulesYaml)}
                     >
-                      恢复默认规则
+                      {ct("恢复默认规则")}
                     </Button>
                   </div>
                   <textarea
-                    aria-label="规则 YAML"
+                    aria-label={ct("规则 YAML")}
                     data-testid="security-command-rules"
                     spellCheck={false}
                     value={rulesYaml}
@@ -679,7 +707,7 @@ export function AdminSecurityTab({
                 </div>
                 {security.commandGuard.rules.length
                   ? renderRulesTable(security.commandGuard.rules)
-                  : <p className={styles.muted}>当前 YAML 尚未保存或没有有效规则。</p>}
+                  : <p className={styles.muted}>{ct("当前 YAML 尚未保存或没有有效规则。")}</p>}
               </>
             ) : null}
 
@@ -687,25 +715,25 @@ export function AdminSecurityTab({
               <>
                 <TabIntro
                   icon={ICONS.skill}
-                  title="技能扫描"
-                  subtitle="在安装技能前扫描其中的风险模式。"
+                  title={ct("技能扫描")}
+                  subtitle={ct("在安装技能前扫描其中的风险模式。")}
                 />
                 <div className={styles.fieldBlock}>
-                  <label htmlFor="security-skill-mode">扫描模式</label>
+                  <label htmlFor="security-skill-mode">{ct("扫描模式")}</label>
                   <select
                     id="security-skill-mode"
                     data-testid="security-skill-mode"
                     value={skillMode}
                     disabled
-                    title="技能扫描器尚未接入，当前配置不会执行扫描"
+                    title={ct("技能扫描器尚未接入，当前配置不会执行扫描")}
                     onChange={(event) =>
                       setSkillMode(event.target.value as SecuritySettingsPayload["skillScan"]["mode"])}
                   >
-                    <option value="warn">警告</option>
-                    <option value="block">阻断</option>
+                    <option value="warn">{ct("警告")}</option>
+                    <option value="block">{ct("阻断")}</option>
                   </select>
                   <p className={styles.hint}>
-                    技能扫描器尚未接入：当前配置仅保留为占位，不会执行扫描，也不会阻断安装。
+                    {ct("技能扫描器尚未接入：当前配置仅保留为占位，不会执行扫描，也不会阻断安装。")}
                   </p>
                 </div>
               </>
@@ -718,11 +746,10 @@ export function AdminSecurityTab({
                 loading={save.isPending}
                 onClick={saveAll}
               >
-                保存全部安全设置
+                {ct("保存全部安全设置")}
               </Button>
               <span className={styles.saveNotice}>
-                会一并保存所有安全页签（工具审批、文件访问、敏感信息、命令防护），
-                运行中的专家会在保存后自动重载。
+                {ct("会一并保存所有安全页签（工具审批、文件访问、敏感信息、命令防护）， 运行中的专家会在保存后自动重载。")}
               </span>
             </div>
           </div>
@@ -732,14 +759,14 @@ export function AdminSecurityTab({
       <Dialog
         open={editing}
         onOpenChange={setEditing}
-        title="编辑策略规则"
-        description="JSON 数组；动作 allow/ask/deny。发布即生成新版本，不回写历史工单。"
+        title={ct("编辑策略规则")}
+        description={ct("JSON 数组；动作 allow/ask/deny。发布即生成新版本，不回写历史工单。")}
         width={760}
         footer={(
           <>
-            <Button variant="secondary" onClick={() => setEditing(false)}>取消</Button>
+            <Button variant="secondary" onClick={() => setEditing(false)}>{ct("取消")}</Button>
             <Button loading={publish.isPending} onClick={savePolicy} data-testid="policy-publish">
-              发布新版本
+              {ct("发布新版本")}
             </Button>
           </>
         )}

@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import { Button, Dialog, ErrorState, Loading, Tabs } from "@/components/ui";
 import { useCan } from "@/lib/auth/permissions";
+import { useAdminOpsT } from "@/lib/adminOpsI18n";
 import type { AppConfigFile, HttpsCheckResult } from "@/lib/api/wire";
 import {
   useAdminApp,
@@ -42,6 +43,7 @@ export function AdminAppTab({
   onNotice: (message: string) => void;
   onError: (message: string) => void;
 }) {
+  const ct = useAdminOpsT();
   const canWrite = useCan("admin:write");
   const query = useAdminApp();
   const createEnv = useSaveEnvVar();
@@ -136,7 +138,7 @@ export function AdminAppTab({
     const name = envDialog.name.trim();
     const value = envDialog.value;
     if (!name) {
-      onError("请填写变量名");
+      onError(ct("请填写变量名"));
       return;
     }
     try {
@@ -146,10 +148,10 @@ export function AdminAppTab({
           ...(value !== "" || !envDialog.secret ? { value } : {}),
           secret: envDialog.secret,
         });
-        onNotice(`已更新环境变量 ${name}`);
+        onNotice(ct("已更新环境变量 {name}", { name }));
       } else {
         await createEnv.mutateAsync({ name, value, secret: envDialog.secret });
-        onNotice(`已添加环境变量 ${name}`);
+        onNotice(ct("已添加环境变量 {name}", { name }));
       }
       setEnvDialog({ open: false, editing: null, name: "", value: "", secret: false });
     } catch (error) {
@@ -178,7 +180,7 @@ export function AdminAppTab({
     if (!deletingEnv) return;
     try {
       await deleteEnv.mutateAsync(deletingEnv);
-      onNotice(`已删除环境变量 ${deletingEnv}`);
+      onNotice(ct("已删除环境变量 {name}", { name: deletingEnv }));
       setDeletingEnv(null);
     } catch (error) {
       onError(messageOf(error));
@@ -215,7 +217,7 @@ export function AdminAppTab({
       },
       {
         onSuccess: () => {
-          onNotice("已保存可观测设置（仅保存配置，不导出 trace）");
+          onNotice(ct("已保存可观测设置（仅保存配置，不导出 trace）"));
           setObsTestResult(null);
         },
         onError: (error) => onError(messageOf(error)),
@@ -236,10 +238,19 @@ export function AdminAppTab({
       {
         onSuccess: (result) => {
           setObsTestResult(
-            `${result.ok ? "连接成功" : "连接失败"}：${result.message} · ${result.latencyMs}ms`,
+            ct("{status}：{message} · {latencyMs}ms", {
+              status: result.ok ? ct("连接成功") : ct("连接失败"),
+              message: result.message,
+              latencyMs: result.latencyMs,
+            }),
           );
-          if (result.ok) onNotice(`Langfuse 连接成功 · ${result.latencyMs}ms`);
-          else onError(`Langfuse 连接失败：${result.message}`);
+          if (result.ok) {
+            onNotice(ct("Langfuse 连接成功 · {latencyMs}ms", {
+              latencyMs: result.latencyMs,
+            }));
+          } else {
+            onError(ct("Langfuse 连接失败：{message}", { message: result.message }));
+          }
         },
         onError: (error) => onError(messageOf(error)),
       },
@@ -247,10 +258,12 @@ export function AdminAppTab({
   }
 
   function saveCaptchaConfig() {
+    const providerLabel = CAPTCHA_OPTIONS.find(([key]) => key === captchaProvider)?.[1]
+      ?? captchaProvider;
     saveCaptcha.mutate(captchaProvider, {
-      onSuccess: () => onNotice(`已保存登录验证码配置（仅保存，当前不生效）：${
-        CAPTCHA_OPTIONS.find(([key]) => key === captchaProvider)?.[1] ?? captchaProvider
-      }`),
+      onSuccess: () => onNotice(ct("已保存登录验证码配置（仅保存，当前不生效）：{provider}", {
+        provider: ct(providerLabel),
+      })),
       onError: (error) => onError(messageOf(error)),
     });
   }
@@ -274,7 +287,7 @@ export function AdminAppTab({
         origins,
       },
       {
-        onSuccess: () => onNotice("已保存通行密钥设置（仅保存，当前不生效）"),
+        onSuccess: () => onNotice(ct("已保存通行密钥设置（仅保存，当前不生效）")),
         onError: (error) => onError(messageOf(error)),
       },
     );
@@ -288,8 +301,8 @@ export function AdminAppTab({
           setHttpsResult(result);
           onNotice(
             result.ok
-              ? "HTTPS 检查完成（仅本地配置，不申请证书）"
-              : "HTTPS 检查完成，请查看结果",
+              ? ct("HTTPS 检查完成（仅本地配置，不申请证书）")
+              : ct("HTTPS 检查完成，请查看结果"),
           );
         },
         onError: (error) => onError(messageOf(error)),
@@ -300,7 +313,10 @@ export function AdminAppTab({
   function runUpdateCheck() {
     checkUpdate.mutate(undefined, {
       onSuccess: (info) => onNotice(
-        `当前版本 ${info.currentVersion}；${info.note}`,
+        ct("当前版本 {currentVersion}；{note}", {
+          currentVersion: info.currentVersion,
+          note: info.note,
+        }),
       ),
       onError: (error) => onError(messageOf(error)),
     });
@@ -337,12 +353,12 @@ export function AdminAppTab({
         !parsed || typeof parsed !== "object"
         || typeof parsed.tls !== "object" || typeof parsed.database !== "object"
       ) {
-        throw new Error("配置必须包含 database 与 tls 对象");
+        throw new Error(ct("配置必须包含 database 与 tls 对象"));
       }
       setConfigDraft(parsed);
       setConfigError(null);
     } catch (error) {
-      setConfigError(`JSON 无法解析：${messageOf(error)}`);
+      setConfigError(ct("JSON 无法解析：{error}", { error: messageOf(error) }));
     }
   }
 
@@ -357,7 +373,7 @@ export function AdminAppTab({
         setConfigDraft(result.config.raw);
         setConfigText(JSON.stringify(result.config.raw, null, 2));
         setConfigError(null);
-        onNotice("已保存应用配置，重启服务后生效");
+        onNotice(ct("已保存应用配置，重启服务后生效"));
       },
       onError: (error) => onError(messageOf(error)),
     });
@@ -366,9 +382,9 @@ export function AdminAppTab({
   async function copyConfigJson() {
     try {
       await navigator.clipboard.writeText(configText);
-      onNotice("已复制配置 JSON");
+      onNotice(ct("已复制配置 JSON"));
     } catch {
-      onError("复制失败，请手动选择文本");
+      onError(ct("复制失败，请手动选择文本"));
     }
   }
 
@@ -392,7 +408,7 @@ export function AdminAppTab({
       <section className={styles.shell}>
         <div className={styles.tabsBar}>
           <Tabs
-            ariaLabel="应用设置"
+            ariaLabel={ct("应用设置")}
             value={sub}
             onChange={setSub}
             size="lg"
@@ -402,7 +418,7 @@ export function AdminAppTab({
               label: (
                 <span className={styles.tabLabel}>
                   <SvgIcon path={ICONS[key]} size={14} />
-                  {label}
+                  {ct(label)}
                 </span>
               ),
             }))}
@@ -416,11 +432,11 @@ export function AdminAppTab({
             onError={onError}
           />
         ) : query.isLoading ? (
-          <div className={styles.content}><Loading label="载入应用设置…" /></div>
+          <div className={styles.content}><Loading label={ct("载入应用设置…")} /></div>
         ) : query.isError || !data ? (
           <div className={styles.content}>
             <ErrorState
-              message="应用设置加载失败"
+              message={ct("应用设置加载失败")}
               onRetry={() => void query.refetch()}
             />
           </div>
@@ -514,8 +530,8 @@ export function AdminAppTab({
             setEnvDialog({ open: false, editing: null, name: "", value: "", secret: false });
           }
         }}
-        title={envDialog.editing ? "编辑环境变量" : "添加环境变量"}
-        description="变量保存在实例设置中；Secret 类型默认脱敏展示，可点击小眼睛查看。"
+        title={envDialog.editing ? ct("编辑环境变量") : ct("添加环境变量")}
+        description={ct("变量保存在实例设置中；Secret 类型默认脱敏展示，可点击小眼睛查看。")}
         footer={(
           <>
             <Button
@@ -524,40 +540,40 @@ export function AdminAppTab({
                 open: false, editing: null, name: "", value: "", secret: false,
               })}
             >
-              取消
+              {ct("取消")}
             </Button>
             <Button
               data-testid="app-env-save"
               loading={createEnv.isPending || updateEnv.isPending}
               onClick={() => void saveEnvDialog()}
             >
-              {envDialog.editing ? "保存" : "添加"}
+              {envDialog.editing ? ct("保存") : ct("添加")}
             </Button>
           </>
         )}
       >
         <div className={styles.dialogForm}>
           <label className={styles.field}>
-            <span>变量名 <em className={styles.required}>*</em></span>
+            <span>{ct("变量名")} <em className={styles.required}>*</em></span>
             <input
               data-testid="app-env-name"
               value={envDialog.name}
               disabled={Boolean(envDialog.editing)}
-              placeholder="例如 SEARCH_API_KEY"
+              placeholder={ct("例如 SEARCH_API_KEY")}
               onChange={(event) => setEnvDialog({
                 ...envDialog, name: event.target.value,
               })}
             />
           </label>
           <label className={styles.field}>
-            <span>值</span>
+            <span>{ct("值")}</span>
             <textarea
               data-testid="app-env-value"
               rows={3}
               value={envDialog.value}
               placeholder={envDialog.editing && envDialog.secret
-                ? "留空保持不变"
-                : "变量值"}
+                ? ct("留空保持不变")
+                : ct("变量值")}
               onChange={(event) => setEnvDialog({
                 ...envDialog, value: event.target.value,
               })}
@@ -572,7 +588,7 @@ export function AdminAppTab({
                 ...envDialog, secret: event.target.checked,
               })}
             />
-            作为敏感值加密保存（列表默认掩码显示）
+            {ct("作为敏感值加密保存（列表默认掩码显示）")}
           </label>
         </div>
       </Dialog>
@@ -580,23 +596,23 @@ export function AdminAppTab({
       <Dialog
         open={deletingEnv !== null}
         onOpenChange={(open) => { if (!open) setDeletingEnv(null); }}
-        title="删除环境变量"
-        description={deletingEnv ? `确定删除 ${deletingEnv}？` : undefined}
+        title={ct("删除环境变量")}
+        description={deletingEnv ? ct("确定删除 {name}？", { name: deletingEnv }) : undefined}
         footer={(
           <>
-            <Button variant="secondary" onClick={() => setDeletingEnv(null)}>取消</Button>
+            <Button variant="secondary" onClick={() => setDeletingEnv(null)}>{ct("取消")}</Button>
             <Button
               variant="danger"
               data-testid="app-env-delete-confirm"
               loading={deleteEnv.isPending}
               onClick={() => void confirmDeleteEnv()}
             >
-              删除
+              {ct("删除")}
             </Button>
           </>
         )}
       >
-        <p className={styles.hint}>删除后新启动的插件运行时将不再继承该变量。</p>
+        <p className={styles.hint}>{ct("删除后新启动的插件运行时将不再继承该变量。")}</p>
       </Dialog>
     </div>
   );

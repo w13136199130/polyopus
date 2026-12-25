@@ -11,6 +11,7 @@ import {
   useUpdateModelService,
 } from "@/features/admin/api";
 import { modelServices } from "@/lib/api/endpoints";
+import { useAdminModelsT } from "@/lib/adminModelsI18n";
 import styles from "./AdminConfig.module.css";
 import {
   type DrawerState,
@@ -40,6 +41,7 @@ function DecisionServiceDrawer({
   onNotice: (message: string) => void;
   onError: (message: string) => void;
 }) {
+  const ct = useAdminModelsT();
   const update = useUpdateModelService();
   const testService = useTestModelService();
   const [baseUrl, setBaseUrl] = useState("");
@@ -77,12 +79,12 @@ function DecisionServiceDrawer({
 
   if (!service) return null;
   const infoText = providerKey === "jev"
-    ? "Typesafe 的决策模型。不写回答，只判断每一项是否适用，并给出 0 到 1 的概率。"
+    ? ct("Typesafe 的决策模型。不写回答，只判断每一项是否适用，并给出 0 到 1 的概率。")
     : providerKey === "microsoft"
-      ? "微软从 Qwen 微调的小决策模型。判断方式和 Jev 一样，只返回概率，不生成正文。"
+      ? ct("微软从 Qwen 微调的小决策模型。判断方式和 Jev 一样，只返回概率，不生成正文。")
       : isLaya
-        ? "开源决策模型，当前由服务端内置的本地评分适配器提供，不需要外部安装。"
-        : "用于接入使用同一决策接口的其他模型或服务。";
+        ? ct("开源决策模型，当前由服务端内置的本地评分适配器提供，不需要外部安装。")
+        : ct("用于接入使用同一决策接口的其他模型或服务。");
   const keyUrl = baseUrl.toLowerCase().includes("openrouter")
     ? "https://openrouter.ai/keys"
     : null;
@@ -106,11 +108,11 @@ function DecisionServiceDrawer({
 
   function saveDecisionService() {
     if (!isLaya && !baseUrl.trim()) {
-      onError("请填写服务地址");
+      onError(ct("请填写服务地址"));
       return;
     }
     if (!isLaya && !isCustom && !modelName.trim()) {
-      onError("请填写模型");
+      onError(ct("请填写模型"));
       return;
     }
     update.mutate(
@@ -129,7 +131,7 @@ function DecisionServiceDrawer({
       },
       {
         onSuccess: () => {
-          onNotice(`已保存「${service!.name}」`);
+          onNotice(ct("已保存「{name}」", { name: service!.name }));
           onClose();
         },
         onError: (error) => onError(messageOf(error)),
@@ -148,8 +150,8 @@ function DecisionServiceDrawer({
       {
         onSuccess: (result) =>
           result.ok
-            ? onNotice(`连接正常 · ${result.detail}`)
-            : onError(`连接失败：${result.detail}`),
+            ? onNotice(ct("连接正常 · {detail}", { detail: result.detail }))
+            : onError(ct("连接失败：{detail}", { detail: result.detail })),
         onError: (error) => onError(messageOf(error)),
       },
     );
@@ -159,11 +161,11 @@ function DecisionServiceDrawer({
     <Drawer
       open={state.open}
       onOpenChange={(open) => { if (!open) onClose(); }}
-      title={`配置 ${service.name}`}
+      title={ct("配置 {name}", { name: service.name })}
       width={520}
       footer={(
         <div className={styles.drawerFooter}>
-          <Button variant="secondary" onClick={onClose}>取消</Button>
+          <Button variant="secondary" onClick={onClose}>{ct("取消")}</Button>
           <Button
             variant="outline"
             data-testid="decision-service-test"
@@ -171,14 +173,14 @@ function DecisionServiceDrawer({
             onClick={testDecisionService}
           >
             <TitleIcon path={icons.spark} />
-            测试连接
+            {ct("测试连接")}
           </Button>
           <Button
             data-testid="decision-service-save"
             loading={update.isPending}
             onClick={saveDecisionService}
           >
-            保存
+            {ct("保存")}
           </Button>
         </div>
       )}
@@ -188,20 +190,20 @@ function DecisionServiceDrawer({
         {isLaya ? (
           <div className={styles.decisionLayaPanel}>
             <div className={styles.decisionLayaHead}>
-              <b>本机安装</b>
+              <b>{ct("本机安装")}</b>
               <div className={styles.voiceBadges}>
-                <span className={`${styles.badge} ${styles.badgeGreen}`}>服务已就绪</span>
-                <span className={`${styles.badge} ${styles.badgeNeutral}`}>内置</span>
+                <span className={`${styles.badge} ${styles.badgeGreen}`}>{ct("服务已就绪")}</span>
+                <span className={`${styles.badge} ${styles.badgeNeutral}`}>{ct("内置")}</span>
               </div>
             </div>
             <p className={styles.hint}>
-              当前版本由服务端内置本地评分适配器运行，无需安装外部进程。
+              {ct("当前版本由服务端内置本地评分适配器运行，无需安装外部进程。")}
             </p>
           </div>
         ) : null}
-        <div className={styles.drawerDivider}><span>连接配置</span></div>
+        <div className={styles.drawerDivider}><span>{ct("连接配置")}</span></div>
         <label className={styles.field}>
-          <span>服务地址 {isCustom || !isLaya ? <em className={styles.requiredMark}>*</em> : null}</span>
+          <span>{ct("服务地址")} {isCustom || !isLaya ? <em className={styles.requiredMark}>*</em> : null}</span>
           <input
             data-testid="decision-base-url"
             className={styles.mono}
@@ -212,7 +214,7 @@ function DecisionServiceDrawer({
         </label>
         {isLaya ? (
           <div className={styles.field}>
-            <span>模型 <em className={styles.requiredMark}>*</em></span>
+            <span>{ct("模型")} <em className={styles.requiredMark}>*</em></span>
             <div className={styles.decisionRadioList}>
               {LAYA_DECISION_MODELS.map((option) => (
                 <label
@@ -227,18 +229,18 @@ function DecisionServiceDrawer({
                     checked={modelName === option.value}
                     onChange={() => setModelName(option.value)}
                   />
-                  <span>{option.label}</span>
+                  <span>{ct(option.label)}</span>
                 </label>
               ))}
             </div>
             <p className={styles.hint}>
-              自动选择会按文本语言挑选检查点，也可以固定用其中一项。
+              {ct("自动选择会按文本语言挑选检查点，也可以固定用其中一项。")}
             </p>
           </div>
         ) : (
           <label className={styles.field}>
             <span>
-              模型 {isCustom ? null : <em className={styles.requiredMark}>*</em>}
+              {ct("模型")} {isCustom ? null : <em className={styles.requiredMark}>*</em>}
             </span>
             <input
               data-testid="decision-model"
@@ -251,8 +253,8 @@ function DecisionServiceDrawer({
             />
             <p className={styles.hint}>
               {isCustom
-                ? "按该服务的文档填写。没有模型名就留空。"
-                : "可以从列表里选，也可以直接填写。"}
+                ? ct("按该服务的文档填写。没有模型名就留空。")
+                : ct("可以从列表里选，也可以直接填写。")}
             </p>
           </label>
         )}
@@ -265,13 +267,13 @@ function DecisionServiceDrawer({
               data-testid="decision-api-key"
               type={showKey ? "text" : "password"}
               value={apiKey}
-              placeholder={service.hasKey ? "已保存；留空保持不变" : "sk-…"}
+              placeholder={service.hasKey ? ct("已保存；留空保持不变") : "sk-…"}
               onChange={(event) => setApiKey(event.target.value)}
             />
             <button
               type="button"
               className={styles.secretToggle}
-              aria-label={showKey ? "隐藏 API Key" : "显示 API Key"}
+              aria-label={showKey ? ct("隐藏 API Key") : ct("显示 API Key")}
               onClick={() => void toggleKeyVisibility()}
             >
               <TitleIcon path={showKey ? icons.eyeOff : icons.eye} />
@@ -279,8 +281,8 @@ function DecisionServiceDrawer({
           </div>
           <p className={styles.hint}>
             {isLaya
-              ? "本机服务默认不校验密钥，留空即可；如启动时设置了密钥再填写。"
-              : "密钥只保存在服务端，留空表示稍后再填。"}
+              ? ct("本机服务默认不校验密钥，留空即可；如启动时设置了密钥再填写。")
+              : ct("密钥只保存在服务端，留空表示稍后再填。")}
             {keyUrl ? (
               <>
                 {" "}
@@ -290,7 +292,7 @@ function DecisionServiceDrawer({
                   target="_blank"
                   rel="noreferrer"
                 >
-                  在 OpenRouter 创建密钥
+                  {ct("在 OpenRouter 创建密钥")}
                 </a>
               </>
             ) : null}
@@ -316,17 +318,18 @@ function DecisionServiceCard({
   onNotice: (message: string) => void;
   onError: (message: string) => void;
 }) {
+  const ct = useAdminModelsT();
   const update = useUpdateModelService();
   const initial = service.name.trim().slice(0, 1).toUpperCase() || "D";
   const isLocal = service.builtin || service.kind === "local";
   const isCustom = service.providerKey === "custom" || service.isCustom;
   const badges: Array<{ label: string; tone: string }> = isLocal
     ? [
-      { label: "本机部署", tone: styles.badgeNeutral },
+      { label: ct("本机部署"), tone: styles.badgeNeutral },
       {
         label: !service.enabled
-          ? "未启用"
-          : service.configured ? "服务已就绪" : "未配置",
+          ? ct("未启用")
+          : service.configured ? ct("服务已就绪") : ct("未配置"),
         tone: service.enabled && service.configured
           ? styles.badgeGreen
           : styles.badgeNeutral,
@@ -334,18 +337,18 @@ function DecisionServiceCard({
     ]
     : isCustom
       ? [
-        { label: "自定义服务", tone: styles.badgeNeutral },
+        { label: ct("自定义服务"), tone: styles.badgeNeutral },
         ...(service.configured && !service.enabled
-          ? [{ label: "未启用", tone: styles.badgeNeutral }]
+          ? [{ label: ct("未启用"), tone: styles.badgeNeutral }]
           : []),
       ]
       : [
-        { label: "云端服务", tone: styles.badgeNeutral },
+        { label: ct("云端服务"), tone: styles.badgeNeutral },
         ...(!service.configured
-          ? [{ label: "未配置", tone: styles.badgeNeutral }]
+          ? [{ label: ct("未配置"), tone: styles.badgeNeutral }]
           : service.enabled
             ? []
-            : [{ label: "未启用", tone: styles.badgeNeutral }]),
+            : [{ label: ct("未启用"), tone: styles.badgeNeutral }]),
       ];
 
   function toggleEnabled(next: boolean) {
@@ -357,7 +360,9 @@ function DecisionServiceCard({
       },
       {
         onSuccess: () =>
-          onNotice(`${next ? "已启用" : "已停用"}「${service.name}」`),
+          onNotice(next
+            ? ct("已启用「{name}」", { name: service.name })
+            : ct("已停用「{name}」", { name: service.name })),
         onError: (error) => onError(messageOf(error)),
       },
     );
@@ -388,7 +393,7 @@ function DecisionServiceCard({
         </div>
       </div>
       <p className={styles.decisionCardDesc}>
-        {service.description || "决策模型服务。"}
+        {service.description || ct("决策模型服务。")}
       </p>
       <div className={styles.decisionCardFoot}>
         {service.configured ? (
@@ -398,7 +403,7 @@ function DecisionServiceCard({
           >
             <Switch
               checked={service.enabled}
-              label={`启用 ${service.name}`}
+              label={ct("启用 {name}", { name: service.name })}
               testId={`model-service-toggle-${service.providerKey}`}
               onChange={toggleEnabled}
             />
@@ -414,7 +419,7 @@ function DecisionServiceCard({
           }}
         >
           <TitleIcon path={icons.sliders} />
-          配置
+          {ct("配置")}
         </Button>
       </div>
     </article>
@@ -427,6 +432,7 @@ export function DecisionModelsPanel({
   onNotice: (message: string) => void;
   onError: (message: string) => void;
 }) {
+  const ct = useAdminModelsT();
   const query = useModelServices("decision");
   const save = useSaveModelFamilySettings();
   const [drawer, setDrawer] = useState<DrawerState>({
@@ -463,7 +469,7 @@ export function DecisionModelsPanel({
 
   function saveDecision() {
     if (enabled && !decisionReady) {
-      onError("已开启决策模型，但尚未选择并配置可用的默认决策服务，请先完成服务配置后再保存。");
+      onError(ct("已开启决策模型，但尚未选择并配置可用的默认决策服务，请先完成服务配置后再保存。"));
       return;
     }
     save.mutate(
@@ -481,7 +487,9 @@ export function DecisionModelsPanel({
       },
       {
         onSuccess: () => onNotice(
-          enabled ? "已保存决策模型设置" : "已保存决策模型设置（当前关闭）",
+          enabled
+            ? ct("已保存决策模型设置")
+            : ct("已保存决策模型设置（当前关闭）"),
         ),
         onError: (error) => onError(messageOf(error)),
       },
@@ -491,13 +499,13 @@ export function DecisionModelsPanel({
   return (
     <div className={styles.familyPage} data-testid="decision-settings">
       <p className={styles.decisionIntro}>
-        聊天模型开口前，先用一个小模型缩小这一轮的技能、工具和团队成员。默认关闭，关闭时和现在一样。
+        {ct("聊天模型开口前，先用一个小模型缩小这一轮的技能、工具和团队成员。默认关闭，关闭时和现在一样。")}
       </p>
       <div className={styles.decisionSwitchRow}>
-        <span>启用决策模型</span>
+        <span>{ct("启用决策模型")}</span>
         <Switch
           checked={enabled}
-          label="启用决策模型"
+          label={ct("启用决策模型")}
           testId="decision-enabled"
           onChange={setEnabled}
         />
@@ -505,14 +513,14 @@ export function DecisionModelsPanel({
 
       {enabled && !decisionReady ? (
         <div className={`${styles.alert} ${styles.alertWarn}`}>
-          已开启决策模型，但尚未选择并配置可用的默认服务；请先完成服务配置后再保存。
+          {ct("已开启决策模型，但尚未选择并配置可用的默认服务；请先完成服务配置后再保存。")}
         </div>
       ) : null}
       {enabled ? (
       <>
       <section className={styles.serviceSection}>
         <div className={styles.voiceSectionHead}>
-          <h2>选择默认服务</h2>
+          <h2>{ct("选择默认服务")}</h2>
         </div>
         <div className={styles.decisionGrid}>
           {items.map((service) => (
@@ -533,7 +541,7 @@ export function DecisionModelsPanel({
 
       <section className={styles.serviceSection}>
         <div className={styles.voiceSectionHead}>
-          <h2>决策用在哪</h2>
+          <h2>{ct("决策用在哪")}</h2>
         </div>
         <div className={styles.decisionUseGrid}>
           <label className={`${styles.decisionUseOption} ${
@@ -546,9 +554,9 @@ export function DecisionModelsPanel({
                 checked={filterSkills}
                 onChange={(event) => setFilterSkills(event.target.checked)}
               />
-              <b>筛选技能</b>
+              <b>{ct("筛选技能")}</b>
             </span>
-            <small>只把相关技能交给聊天模型。</small>
+            <small>{ct("只把相关技能交给聊天模型。")}</small>
           </label>
           <label className={`${styles.decisionUseOption} ${
             filterTools ? styles.decisionUseOptionOn : ""
@@ -560,10 +568,10 @@ export function DecisionModelsPanel({
                 checked={filterTools}
                 onChange={(event) => setFilterTools(event.target.checked)}
               />
-              <b>筛选工具</b>
+              <b>{ct("筛选工具")}</b>
             </span>
             <small>
-              去掉本轮用不上的插件/MCP 工具；投递、浏览器、截屏等内置能力仍会保留。
+              {ct("去掉本轮用不上的插件/MCP 工具；投递、浏览器、截屏等内置能力仍会保留。")}
             </small>
           </label>
           <label className={`${styles.decisionUseOption} ${
@@ -576,9 +584,9 @@ export function DecisionModelsPanel({
                 checked={filterMembers}
                 onChange={(event) => setFilterMembers(event.target.checked)}
               />
-              <b>筛选团队成员</b>
+              <b>{ct("筛选团队成员")}</b>
             </span>
-            <small>只把相关成员放进这一轮的派工名单。</small>
+            <small>{ct("只把相关成员放进这一轮的派工名单。")}</small>
           </label>
         </div>
       </section>
@@ -590,12 +598,12 @@ export function DecisionModelsPanel({
           onClick={() => setAdvancedOpen((open) => !open)}
         >
           <span aria-hidden="true">{advancedOpen ? "⌄" : "›"}</span>
-          入选分数和工具数量
+          {ct("入选分数和工具数量")}
         </button>
         {advancedOpen ? (
           <div className={styles.decisionAdvancedBody}>
             <div className={styles.decisionSliderBlock}>
-              <span className={styles.decisionFieldLabel}>入选分数</span>
+              <span className={styles.decisionFieldLabel}>{ct("入选分数")}</span>
               <input
                 type="range"
                 min={0}
@@ -606,16 +614,16 @@ export function DecisionModelsPanel({
                 onChange={(event) => setThreshold(Number(event.target.value))}
               />
               <div className={styles.decisionSliderLabels}>
-                <span>宽松</span>
-                <span>标准</span>
-                <span>严格</span>
+                <span>{ct("宽松")}</span>
+                <span>{ct("标准")}</span>
+                <span>{ct("严格")}</span>
               </div>
               <p className={styles.hint}>
-                每一项会得到 0 到 1 的分。达到这条线才留下，向右更难入选。差一点到线的也会留下。
+                {ct("每一项会得到 0 到 1 的分。达到这条线才留下，向右更难入选。差一点到线的也会留下。")}
               </p>
             </div>
             <label className={styles.decisionNumberField}>
-              <span>工具数量超过多少才筛选</span>
+              <span>{ct("工具数量超过多少才筛选")}</span>
               <input
                 type="number"
                 min={0}
@@ -626,14 +634,14 @@ export function DecisionModelsPanel({
                   Math.max(0, Number(event.target.value) || 0),
                 )}
               />
-              <p className={styles.hint}>工具不多时保持现在的完整列表。</p>
+              <p className={styles.hint}>{ct("工具不多时保持现在的完整列表。")}</p>
             </label>
           </div>
         ) : null}
       </section>
 
       <p className={styles.hint}>
-        分数不够、或服务没有返回结果时，这一轮仍使用原来的技能、工具和成员名单。
+        {ct("分数不够、或服务没有返回结果时，这一轮仍使用原来的技能、工具和成员名单。")}
       </p>
       </>
       ) : null}
@@ -644,7 +652,7 @@ export function DecisionModelsPanel({
           loading={save.isPending}
           onClick={saveDecision}
         >
-          保存
+          {ct("保存")}
         </Button>
       </div>
 

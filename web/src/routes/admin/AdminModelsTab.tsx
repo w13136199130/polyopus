@@ -9,6 +9,7 @@
 import { useSearchParams } from "react-router";
 import { Tabs } from "@/components/ui";
 import icons, { type IconName } from "@/layouts/icons";
+import { useAdminModelsT } from "@/lib/adminModelsI18n";
 import { AdminChatModelsPanel } from "./AdminChatModelsPanel";
 import { DecisionModelsPanel } from "./DecisionModelsPanel";
 import { EmbeddingModelsPanel } from "./EmbeddingModelsPanel";
@@ -43,6 +44,7 @@ export function AdminModelsTab({
   onNotice: (message: string) => void;
   onError: (message: string) => void;
 }) {
+  const ct = useAdminModelsT();
   const [params, setParams] = useSearchParams();
   const requested = params.get("sub");
   const sub: SubTab = SUB_TABS.some(([key]) => key === requested)
@@ -58,7 +60,7 @@ export function AdminModelsTab({
   return (
     <div className={styles.page}>
       <Tabs
-        ariaLabel="模型配置"
+        ariaLabel={ct("模型配置")}
         variant="page"
         size="lg"
         value={sub}
@@ -70,7 +72,7 @@ export function AdminModelsTab({
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path d={icons[TAB_ICONS[key]]} />
               </svg>
-              {label}
+              {ct(label)}
             </span>
           ),
           testId: `admin-model-sub-${key}`,

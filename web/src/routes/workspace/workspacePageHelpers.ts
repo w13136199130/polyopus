@@ -2,6 +2,8 @@
 
 import { useEffect } from "react";
 import type { WorkspaceDoc, WorkspaceEntry } from "@/lib/api/wire";
+import { getLocale, type Locale } from "@/lib/i18n";
+import { workspaceSettingsText } from "@/lib/workspaceSettingsI18n";
 import styles from "./WorkspacePage.module.css";
 
 export const SOURCE_LABELS: Record<WorkspaceDoc["source"], string> = {
@@ -52,10 +54,13 @@ export function iconsFor(name: string): string {
   return styles.fileText;
 }
 
-export function sorted(items: WorkspaceEntry[]): WorkspaceEntry[] {
+export function sorted(
+  items: WorkspaceEntry[], locale: Locale = getLocale(),
+): WorkspaceEntry[] {
+  const collator = locale === "en-US" ? "en-US" : "zh-Hans-CN";
   return [...items].sort((left, right) => {
     if (left.type !== right.type) return left.type === "dir" ? -1 : 1;
-    return left.name.localeCompare(right.name, "zh-Hans-CN");
+    return left.name.localeCompare(right.name, collator);
   });
 }
 
@@ -85,10 +90,10 @@ export function formatSize(size: number): string {
   return `${Math.round(size / 1024 / 102.4) / 10}MB`;
 }
 
-export function modifiedLabel(ts: number): string {
+export function modifiedLabel(ts: number, locale: Locale = getLocale()): string {
   if (!ts) return "—";
   const date = new Date(ts * 1000);
-  return date.toLocaleString("zh-CN", {
+  return date.toLocaleString(locale === "en-US" ? "en-US" : "zh-CN", {
     year: "numeric", month: "2-digit", day: "2-digit",
     hour: "2-digit", minute: "2-digit",
   });
@@ -98,7 +103,7 @@ export async function readBase64(file: File): Promise<string> {
   const data = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result ?? ""));
-    reader.onerror = () => reject(new Error("读取文件失败"));
+    reader.onerror = () => reject(new Error(workspaceSettingsText("读取文件失败")));
     reader.readAsDataURL(file);
   });
   return data.includes(",") ? data.slice(data.indexOf(",") + 1) : data;

@@ -8,6 +8,7 @@
  */
 
 import type { EventFrame, StreamTransport, TransportState } from "@/lib/stream/transport";
+import { chatText } from "@/lib/chatI18n";
 
 export type TurnStatus =
   | "idle" // nothing running
@@ -193,7 +194,7 @@ export class ChatStreamStore {
       status: retryable ? "error" : "failed",
       error: {
         ...(input.code ? { code: input.code } : {}),
-        message: input.message || (retryable ? "生成中断，可重试" : "本轮生成失败"),
+        message: input.message || (retryable ? chatText("生成中断，可重试") : chatText("本轮生成失败")),
         retryable,
       },
     });

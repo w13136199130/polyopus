@@ -194,6 +194,97 @@ test("personalization shared panels render English copy", async ({ page }) => {
   await expect(page.getByTestId("mbti-card-INTJ")).toContainText("Architect");
 });
 
+test("admin model and ops tabs render English body copy", async ({ page }) => {
+  await login(page);
+  await page.goto("/admin?tab=models");
+  await switchToEnglish(page);
+  await expect(page.getByRole("heading", { name: "Models", level: 1 })).toBeVisible();
+  await expect(page.getByTestId("admin-model-sub-chat")).toContainText("Chat models");
+  await expect(page.getByTestId("admin-model-sub-embedding"))
+    .toContainText("Embedding models");
+
+  await page.goto("/admin?tab=storage");
+  await expect(page.getByRole("heading", { name: "Storage", level: 1 })).toBeVisible();
+  await expect(page.getByTestId("admin-storage-tab-mine")).toContainText("My storage");
+
+  await page.goto("/admin?tab=plugins");
+  await expect(page.getByRole("heading", { name: "Plugins", level: 1 })).toBeVisible();
+  await expect(page.getByTestId("admin-plugin-tab-installed"))
+    .toContainText("Installed plugins");
+  await expect(page.getByTestId("admin-plugin-tab-market"))
+    .toContainText("Plugin marketplace");
+
+  await page.goto("/admin?tab=security");
+  await expect(page.getByRole("heading", { name: "Security", level: 1 })).toBeVisible();
+  await expect(page.getByTestId("admin-subtab-approval")).toContainText("Tool approval");
+  await expect(page.getByTestId("admin-subtab-files")).toContainText("File access");
+
+  await page.goto("/admin?tab=app");
+  await expect(page.getByRole("heading", { name: "App settings", level: 1 })).toBeVisible();
+  await expect(page.getByTestId("admin-subtab-env")).toContainText("Environment variables");
+  await page.goto("/admin?tab=app&sub=backup");
+  await expect(page.getByTestId("admin-subtab-backup")).toContainText("Backup and restore");
+  await expect(page.getByRole("heading", { name: "Backup files" })).toBeVisible();
+
+  await page.goto("/admin?tab=security&sub=audit");
+  await expect(page.getByTestId("admin-subtab-audit")).toContainText("Audit log");
+});
+
+test("automation, usage and notifications page bodies render English copy", async ({ page }) => {
+  await login(page);
+  await page.goto("/automation");
+  await switchToEnglish(page);
+  await expect(page.getByRole("heading", { name: "Automation", level: 1 })).toBeVisible();
+  await expect(page.getByTestId("cron-new")).toContainText("New scheduled task");
+
+  await page.goto("/usage");
+  await expect(page.getByRole("heading", { name: "Token usage", level: 1 })).toBeVisible();
+  await expect(page.getByTestId("usage-view-overview")).toContainText("Overview");
+  await expect(page.getByRole("button", { name: "Export CSV" })).toBeVisible();
+
+  await page.goto("/notifications");
+  await expect(page.getByRole("heading", { name: "Notifications", level: 1 })).toBeVisible();
+  await expect(page.getByTestId("notifications-read-all")).toContainText("Mark all read");
+  await expect(page.getByTestId("notifications-unread-filter")).toContainText("Unread");
+});
+
+test("connections, settings, workspace and extensions render English copy", async ({ page }) => {
+  await login(page);
+  await page.goto("/connections");
+  await switchToEnglish(page);
+  await expect(page.getByRole("heading", { name: "Connectors", level: 1 })).toBeVisible();
+  await expect(page.getByTestId("connector-subtab-enabled"))
+    .toContainText("Enabled connectors");
+  await expect(page.getByTestId("connector-subtab-builtin"))
+    .toContainText("Built-in connectors");
+
+  await page.goto("/channels");
+  await expect(page.getByRole("heading", { name: "Channels", level: 1 })).toBeVisible();
+  await expect(page.getByTestId("channel-new")).toContainText("New channel");
+  await expect(page.getByTestId("channel-supported-summary")).toContainText("Connected");
+
+  await page.goto("/sources");
+  await expect(page.getByRole("heading", { name: "Webhook sources", level: 1 })).toBeVisible();
+  await expect(page.getByTestId("source-create-submit")).toContainText("Create source");
+
+  await page.goto("/extensions");
+  await expect(page.getByRole("heading", { name: "Extensions", level: 1 })).toBeVisible();
+  await expect(page.getByTestId("ext-tab-plugins")).toContainText("Plugins");
+  await page.getByTestId("ext-tab-tools").click();
+  await expect(page.getByRole("heading", { name: "Tool registry" })).toBeVisible();
+
+  await page.goto("/settings");
+  await expect(page.getByRole("heading", { name: "Personal settings", level: 1 }))
+    .toBeVisible();
+  await expect(page.getByTestId("settings-tab-appearance")).toContainText("Appearance");
+  await expect(page.getByTestId("settings-tab-account")).toContainText("Account");
+  await expect(page.getByTestId("palette-rose")).toHaveAttribute("aria-label", "Rose");
+
+  await page.goto("/workspace?scope=user&label=My%20files");
+  await expect(page.getByRole("heading", { name: "Workspace", level: 1 })).toBeVisible();
+  await expect(page.getByTestId("workspace-folder-new")).toContainText("New folder");
+});
+
 test("account menu language toggle switches locale without reload", async ({ page }) => {
   await login(page);
   await expect(page.locator("html")).toHaveAttribute("lang", "zh-CN");

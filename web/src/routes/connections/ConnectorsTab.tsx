@@ -9,6 +9,7 @@ import { useSearchParams } from "react-router";
 import { Button, Dialog, ErrorState, Loading, Tabs, useToastFeedback } from "@/components/ui";
 import { useCan } from "@/lib/auth/permissions";
 import { useSession } from "@/lib/auth/session";
+import { connectivityText, useConnectivityT } from "@/lib/connectivityI18n";
 import paths from "@/layouts/icons";
 import {
   useConnectorCatalog,
@@ -97,7 +98,7 @@ function Glyph({ name, size = 22 }: { name: keyof typeof paths; size?: number })
 }
 
 function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : "操作失败";
+  return error instanceof Error ? error.message : connectivityText("操作失败");
 }
 
 function initials(name: string): string {
@@ -125,54 +126,76 @@ function authLabel(authKind: string): string {
 function credentialLabel(authKind: string): string {
   if (authKind === "oauth") return "OAuth";
   if (authKind === "token") return "Token";
-  if (authKind === "imap") return "IMAP / 授权码";
+  if (authKind === "imap") return connectivityText("IMAP / 授权码");
   return authKind;
 }
 
 function instanceDesc(row: ConnectorInstanceRow): string {
-  if (!row.configured) return "凭证未配置；请先填写配置";
-  if (row.kind === "mcp") return "自定义 MCP · HTTP / Stdio · 校验仅本地配置";
+  if (!row.configured) return connectivityText("凭证未配置；请先填写配置");
+  if (row.kind === "mcp") {
+    return connectivityText("自定义 MCP · HTTP / Stdio · 校验仅本地配置");
+  }
   if (row.status === "pending") {
     return row.authKind === "oauth"
-      ? "等待 OAuth 授权与工具发现"
-      : "等待连接探测与工具发现";
+      ? connectivityText("等待 OAuth 授权与工具发现")
+      : connectivityText("等待连接探测与工具发现");
   }
-  if (row.status === "error") return row.lastError || "连接探测失败";
-  if (row.executionSupported === false) return `${kindMeta(row.kind).desc} · 仅保存凭证`;
+  if (row.status === "error") return row.lastError || connectivityText("连接探测失败");
+  const desc = connectivityText(kindMeta(row.kind).desc);
+  if (row.executionSupported === false) {
+    return connectivityText("{desc} · 仅保存凭证", { desc });
+  }
   if (row.providerAccount) {
-    return `${kindMeta(row.kind).desc} · 已连接 ${row.providerAccount}`;
+    return connectivityText("{desc} · 已连接 {account}", {
+      desc,
+      account: row.providerAccount,
+    });
   }
-  return `${kindMeta(row.kind).desc} · ${authLabel(row.authKind)}`;
+  return connectivityText("{desc} · {auth}", { desc, auth: authLabel(row.authKind) });
 }
 
 function instanceStatus(row: ConnectorInstanceRow): { label: string; cls: string } {
-  if (!row.configured) return { label: "待配置", cls: styles.tagAmber };
+  if (!row.configured) {
+    return { label: connectivityText("待配置"), cls: styles.tagAmber };
+  }
   if (row.status === "pending") {
     return {
-      label: row.authKind === "oauth" ? "待授权" : "待探测",
+      label: row.authKind === "oauth"
+        ? connectivityText("待授权")
+        : connectivityText("待探测"),
       cls: styles.tagAmber,
     };
   }
-  if (row.status === "error") return { label: "连接失败", cls: styles.tagRed };
+  if (row.status === "error") {
+    return { label: connectivityText("连接失败"), cls: styles.tagRed };
+  }
   if (row.status === "expired") {
     return {
-      label: row.authKind === "oauth" ? "已过期（需重新授权）" : "已过期",
+      label: row.authKind === "oauth"
+        ? connectivityText("已过期（需重新授权）")
+        : connectivityText("已过期"),
       cls: styles.tagAmber,
     };
   }
-  if (row.status === "disabled") return { label: "已停用", cls: styles.tagNeutral };
+  if (row.status === "disabled") {
+    return { label: connectivityText("已停用"), cls: styles.tagNeutral };
+  }
   const credentialOnly = row.executionSupported === false || row.credentialOnly === true;
   if (credentialOnly) {
     return !row.lastProbeAt
-      ? { label: "仅保存凭证", cls: styles.tagNeutral }
-      : { label: "本地校验通过 · 仅凭证", cls: styles.tagNeutral };
+      ? { label: connectivityText("仅保存凭证"), cls: styles.tagNeutral }
+      : { label: connectivityText("本地校验通过 · 仅凭证"), cls: styles.tagNeutral };
   }
-  if (!row.lastProbeAt) return { label: "待测试", cls: styles.tagNeutral };
-  return { label: "已连接", cls: styles.tagGreen };
+  if (!row.lastProbeAt) {
+    return { label: connectivityText("待测试"), cls: styles.tagNeutral };
+  }
+  return { label: connectivityText("已连接"), cls: styles.tagGreen };
 }
 
 function probeLabel(row: ConnectorInstanceRow): string {
-  return row.probeMode === "remote_probe" ? "测试连接" : "校验配置";
+  return row.probeMode === "remote_probe"
+    ? connectivityText("测试连接")
+    : connectivityText("校验配置");
 }
 
 function AddCard({
@@ -212,6 +235,7 @@ export function ConnectorsTab({
   openMcpRequest: boolean;
   onMcpOpened: () => void;
 }) {
+  const ct = useConnectivityT();
   const catalogQuery = useConnectorCatalog();
   const instancesQuery = useConnectorInstances();
   const create = useCreateConnector();
@@ -301,21 +325,21 @@ export function ConnectorsTab({
       try {
         parsedSpec = JSON.parse(openApiSpec);
       } catch {
-        setOpenApiError("内联 OpenAPI 文档不是合法 JSON");
+        setOpenApiError(ct("内联 OpenAPI 文档不是合法 JSON"));
         return;
       }
     }
     if (!openApiUrl.trim() && parsedSpec === undefined) {
-      setOpenApiError("请填写 OpenAPI 文档 URL 或粘贴 JSON 文档");
+      setOpenApiError(ct("请填写 OpenAPI 文档 URL 或粘贴 JSON 文档"));
       return;
     }
     let auth: Record<string, unknown> = { type: "none" };
     try {
       if (openApiAuthType === "bearer") {
-        if (!openApiToken.trim()) throw new Error("请填写 Bearer Token");
+        if (!openApiToken.trim()) throw new Error(ct("请填写 Bearer Token"));
         auth = { type: "bearer", token: openApiToken.trim() };
       } else if (openApiAuthType === "apiKey") {
-        if (!openApiToken.trim()) throw new Error("请填写 API Key");
+        if (!openApiToken.trim()) throw new Error(ct("请填写 API Key"));
         auth = {
           type: "apiKey",
           apiKey: openApiToken.trim(),
@@ -326,7 +350,7 @@ export function ConnectorsTab({
         };
       } else if (openApiAuthType === "basic") {
         const [username, password = ""] = openApiToken.split(":", 2);
-        if (!username.trim()) throw new Error("请按 用户名:密码 填写 Basic 凭据");
+        if (!username.trim()) throw new Error(ct("请按 用户名:密码 填写 Basic 凭据"));
         auth = { type: "basic", username: username.trim(), password };
       }
     } catch (err) {
@@ -343,8 +367,10 @@ export function ConnectorsTab({
         auth,
       });
       setNotice(
-        `已导入 ${result.tools.length} 个 OpenAPI 工具${
-          result.warnings.length ? `（${result.warnings.length} 条提示）` : ""
+        `${ct("已导入 {n} 个 OpenAPI 工具", { n: result.tools.length })}${
+          result.warnings.length
+            ? ct("（{n} 条提示）", { n: result.warnings.length })
+            : ""
         }`,
       );
       setOpenApiOpen(false);
@@ -378,11 +404,17 @@ export function ConnectorsTab({
       onSuccess: (data) =>
         data.ok
           ? setNotice(
-            `${row.displayName} ${
-              data.message ?? "本地配置校验通过；未发起远端连接或认证"
-            }`,
+            ct("{name} {message}", {
+              name: row.displayName,
+              message: data.message ?? ct("本地配置校验通过；未发起远端连接或认证"),
+            }),
           )
-          : setError(`${row.displayName}: ${data.error ?? "配置不完整"}`),
+          : setError(
+            ct("{name}: {error}", {
+              name: row.displayName,
+              error: data.error ?? ct("配置不完整"),
+            }),
+          ),
       onError: (err) => setError(messageOf(err)),
     });
   }
@@ -394,8 +426,8 @@ export function ConnectorsTab({
         onSuccess: () =>
           setNotice(
             row.defaultOpen
-              ? `已取消 ${row.displayName} 的默认打开`
-              : `已将 ${row.displayName} 设为默认打开`,
+              ? ct("已取消 {name} 的默认打开", { name: row.displayName })
+              : ct("已将 {name} 设为默认打开", { name: row.displayName }),
           ),
         onError: (err) => setError(messageOf(err)),
       },
@@ -411,7 +443,9 @@ export function ConnectorsTab({
     }
     setJsonError(null);
     setNotice(
-      `格式有效（${parsed.serverNames.length} 个 server）；保存后可在实例里校验配置或发现工具`,
+      ct("格式有效（{n} 个 server）；保存后可在实例里校验配置或发现工具", {
+        n: parsed.serverNames.length,
+      }),
     );
   }
 
@@ -433,7 +467,7 @@ export function ConnectorsTab({
       },
       {
         onSuccess: (created) => {
-          setNotice(`已创建连接 ${created.displayName}`);
+          setNotice(ct("已创建连接 {name}", { name: created.displayName }));
           setMcpMode("visual");
           setSubTab("custom");
         },
@@ -460,20 +494,22 @@ export function ConnectorsTab({
             <span className={styles.desc}>{instanceDesc(row)}</span>
           </div>
           <span className={styles.tools} data-testid="connector-card-mode">
-            {row.executionSupported === false ? "仅保存凭证" : `${row.toolsCount} 工具`}
+            {row.executionSupported === false
+              ? ct("仅保存凭证")
+              : ct("{n} 工具", { n: row.toolsCount })}
           </span>
         </div>
         <div className={styles.metaRow}>
           {row.defaultOpen ? (
-            <span className={`${styles.tag} ${styles.tagBlue}`}>默认打开</span>
+            <span className={`${styles.tag} ${styles.tagBlue}`}>{ct("默认打开")}</span>
           ) : (
-            <span className={`${styles.tag} ${styles.tagNeutral}`}>手动选择</span>
+            <span className={`${styles.tag} ${styles.tagNeutral}`}>{ct("手动选择")}</span>
           )}
           <span className={`${styles.tag} ${styles.tagOutline}`}>
-            {row.shared ? "共享" : "仅自己"}
+            {row.shared ? ct("共享") : ct("仅自己")}
           </span>
           {row.shared && !manageable ? (
-            <span className={`${styles.tag} ${styles.tagNeutral}`}>只读</span>
+            <span className={`${styles.tag} ${styles.tagNeutral}`}>{ct("只读")}</span>
           ) : null}
         </div>
         <div className={styles.foot}>
@@ -484,7 +520,7 @@ export function ConnectorsTab({
             disabled={!manageable}
             onClick={() => openInstance(row)}
           >
-            配置
+            {ct("配置")}
           </Button>
           <Button
             size="sm"
@@ -503,7 +539,7 @@ export function ConnectorsTab({
             disabled={!manageable || update.isPending}
             onClick={() => toggleDefault(row)}
           >
-            {row.defaultOpen ? "取消默认" : "设为默认"}
+            {row.defaultOpen ? ct("取消默认") : ct("设为默认")}
           </Button>
           <Button
             size="sm"
@@ -513,7 +549,7 @@ export function ConnectorsTab({
             disabled={!manageable}
             onClick={() => setPendingDelete(row)}
           >
-            删除
+            {ct("删除")}
           </Button>
         </div>
       </article>
@@ -536,23 +572,23 @@ export function ConnectorsTab({
             </div>
             <span className={styles.desc}>
               {row.configured
-                ? "自定义 MCP · HTTP / Stdio · 校验仅本地配置"
-                : "还没有 server，保存后可校验配置"}
+                ? ct("自定义 MCP · HTTP / Stdio · 校验仅本地配置")
+                : ct("还没有 server，保存后可校验配置")}
             </span>
           </div>
-          <span className={styles.tools}>{row.toolsCount} 工具</span>
+          <span className={styles.tools}>{ct("{n} 工具", { n: row.toolsCount })}</span>
         </div>
         <div className={styles.metaRow}>
           <span className={`${styles.tag} ${styles.tagOutline}`}>MCP</span>
           <span className={`${styles.tag} ${styles.tagOutline}`}>HTTP / Stdio</span>
           <span className={`${styles.tag} ${styles.tagOutline}`}>
-            {row.shared ? "共享" : "仅自己"}
+            {row.shared ? ct("共享") : ct("仅自己")}
           </span>
           {row.shared && !manageable ? (
-            <span className={`${styles.tag} ${styles.tagNeutral}`}>只读</span>
+            <span className={`${styles.tag} ${styles.tagNeutral}`}>{ct("只读")}</span>
           ) : null}
           {row.defaultOpen ? (
-            <span className={`${styles.tag} ${styles.tagBlue}`}>默认打开</span>
+            <span className={`${styles.tag} ${styles.tagBlue}`}>{ct("默认打开")}</span>
           ) : null}
         </div>
         <div className={styles.foot}>
@@ -563,7 +599,7 @@ export function ConnectorsTab({
             disabled={!manageable}
             onClick={() => openInstance(row)}
           >
-            编辑
+            {ct("编辑")}
           </Button>
           <Button
             size="sm"
@@ -572,7 +608,7 @@ export function ConnectorsTab({
             disabled={!manageable}
             onClick={() => probeRow(row)}
           >
-            校验配置
+            {ct("校验配置")}
           </Button>
           <span className={styles.spacer} />
           <Button
@@ -583,7 +619,7 @@ export function ConnectorsTab({
             disabled={!manageable}
             onClick={() => setPendingDelete(row)}
           >
-            删除
+            {ct("删除")}
           </Button>
         </div>
       </article>
@@ -593,23 +629,23 @@ export function ConnectorsTab({
   return (
     <div className={styles.page}>
       <Tabs
-        ariaLabel="连接器视图"
+        ariaLabel={ct("连接器视图")}
         variant="segmented"
         value={subTab}
         onChange={setSubTab}
         items={[
-          { key: "enabled", label: "已启用连接器", testId: "connector-subtab-enabled" },
-          { key: "builtin", label: "内置连接器", testId: "connector-subtab-builtin" },
-          { key: "custom", label: "自定义连接器", testId: "connector-subtab-custom" },
+          { key: "enabled", label: ct("已启用连接器"), testId: "connector-subtab-enabled" },
+          { key: "builtin", label: ct("内置连接器"), testId: "connector-subtab-builtin" },
+          { key: "custom", label: ct("自定义连接器"), testId: "connector-subtab-custom" },
         ]}
       />
 
       {subTab === "enabled" ? (
         instancesQuery.isLoading && !instancesQuery.data ? (
-          <Loading label="载入连接器…" />
+          <Loading label={ct("载入连接器…")} />
         ) : instancesQuery.isError ? (
           <ErrorState
-            message="连接器加载失败"
+            message={ct("连接器加载失败")}
             onRetry={() => void instancesQuery.refetch()}
           />
         ) : instances.length === 0 ? (
@@ -617,18 +653,20 @@ export function ConnectorsTab({
             <span className={styles.emptyGlyph}>
               <Glyph name="plug" size={26} />
             </span>
-            <b>还没有连接器</b>
-            <p>Webhook 可投递事件，自定义 MCP 可发现并调用工具；GitHub/飞书支持 OAuth2 授权，邮箱支持 IMAP 探测与邮件读取。</p>
+            <b>{ct("还没有连接器")}</b>
+            <p>
+              {ct("Webhook 可投递事件，自定义 MCP 可发现并调用工具；GitHub/飞书支持 OAuth2 授权，邮箱支持 IMAP 探测与邮件读取。")}
+            </p>
             <div className={styles.emptyActions}>
               <Button
                 data-testid="connector-new"
                 disabled={!canWrite}
                 onClick={() => openCreate("webhook")}
               >
-                添加连接器
+                {ct("添加连接器")}
               </Button>
               <Button variant="secondary" onClick={() => setSubTab("builtin")}>
-                浏览内置连接器
+                {ct("浏览内置连接器")}
               </Button>
             </div>
           </div>
@@ -636,15 +674,15 @@ export function ConnectorsTab({
           <div className={styles.grid}>
             {instances.map(renderEnabledCard)}
             <AddCard
-              title="添加连接"
-              hint="从内置连接器或 MCP 开始。"
+              title={ct("添加连接")}
+              hint={ct("从内置连接器或 MCP 开始。")}
               testId="connector-new"
               disabled={!canWrite}
               onClick={() => openCreate("webhook")}
             />
             <AddCard
-              title="导入 OpenAPI"
-              hint="从 URL 或 JSON 文档生成可调用工具。"
+              title={ct("导入 OpenAPI")}
+              hint={ct("从 URL 或 JSON 文档生成可调用工具。")}
               testId="openapi-new"
               disabled={!canWrite}
               onClick={openOpenApiImport}
@@ -663,15 +701,15 @@ export function ConnectorsTab({
                 className={`${styles.chip} ${category === name ? styles.chipOn : ""}`}
                 onClick={() => setCategory(name)}
               >
-                {name}
+                {ct(name)}
               </button>
             ))}
           </div>
           {catalogQuery.isLoading && !catalogQuery.data ? (
-            <Loading label="载入内置连接器…" />
+            <Loading label={ct("载入内置连接器…")} />
           ) : catalogQuery.isError ? (
             <ErrorState
-              message="内置目录加载失败"
+              message={ct("内置目录加载失败")}
               onRetry={() => void catalogQuery.refetch()}
             />
           ) : (
@@ -696,25 +734,25 @@ export function ConnectorsTab({
                         <div className={styles.nameRow}>
                           <b>{item.name}</b>
                         </div>
-                        <span className={styles.desc}>{item.note || meta.desc}</span>
+                        <span className={styles.desc}>{item.note || ct(meta.desc)}</span>
                       </div>
                       <span
                         className={`${styles.tag} ${configured ? styles.tagGreen : styles.tagNeutral}`}
                       >
-                        {configured ? "已添加" : "未配置"}
+                        {configured ? ct("已添加") : ct("未配置")}
                       </span>
                     </div>
                     <div className={styles.metaRow}>
                       <span className={`${styles.tag} ${styles.tagOutline}`}>
-                        {meta.category}
+                        {ct(meta.category)}
                       </span>
                       <span className={`${styles.tag} ${styles.tagNeutral}`}>
                         {credentialLabel(item.authKind)}
                       </span>
                       {item.executionSupported === false ? (
-                        <span className={`${styles.tag} ${styles.tagAmber}`}>仅凭证</span>
+                        <span className={`${styles.tag} ${styles.tagAmber}`}>{ct("仅凭证")}</span>
                       ) : (
-                        <span className={`${styles.tag} ${styles.tagGreen}`}>可执行工具</span>
+                        <span className={`${styles.tag} ${styles.tagGreen}`}>{ct("可执行工具")}</span>
                       )}
                     </div>
                     <div className={styles.foot}>
@@ -729,18 +767,18 @@ export function ConnectorsTab({
                         )}
                       >
                         {item.kind === "openapi"
-                          ? "导入"
-                          : (configured ? "添加实例" : "连接")}
+                          ? ct("导入")
+                          : (configured ? ct("添加实例") : ct("连接"))}
                       </Button>
                       <span className={styles.spacer} />
                       <span className={styles.hint}>
                         {item.executionSupported === false
                           ? (configured
-                            ? `${count} 个实例 · 执行尚未接入`
-                            : "仅保存凭证 · 执行尚未接入")
+                            ? ct("{n} 个实例 · 执行尚未接入", { n: count })
+                            : ct("仅保存凭证 · 执行尚未接入"))
                           : (configured
-                            ? `${count} 个实例 · 可调用工具`
-                            : "可执行工具 · 创建后刷新工具")}
+                            ? ct("{n} 个实例 · 可调用工具", { n: count })
+                            : ct("可执行工具 · 创建后刷新工具"))}
                       </span>
                     </div>
                   </article>
@@ -760,7 +798,7 @@ export function ConnectorsTab({
                 className={`${styles.chip} ${mcpMode === "visual" ? styles.chipOn : ""}`}
                 onClick={() => setMcpMode("visual")}
               >
-                可视化
+                {ct("可视化")}
               </button>
               <button
                 type="button"
@@ -777,7 +815,7 @@ export function ConnectorsTab({
               disabled={!canWrite}
               onClick={() => openCreate("mcp", "http")}
             >
-              添加 HTTP Server
+              {ct("添加 HTTP Server")}
             </Button>
             <Button
               size="sm"
@@ -785,19 +823,19 @@ export function ConnectorsTab({
               disabled={!canWrite}
               onClick={() => openCreate("mcp", "stdio")}
             >
-              添加 Stdio Server
+              {ct("添加 Stdio Server")}
             </Button>
           </div>
 
           {mcpMode === "visual" ? (
             instancesQuery.isLoading && !instancesQuery.data ? (
-              <Loading label="载入自定义连接器…" />
+              <Loading label={ct("载入自定义连接器…")} />
             ) : (
               <div className={styles.grid}>
                 {customInstances.map(renderCustomCard)}
                 <AddCard
-                  title="添加 MCP Server"
-                  hint="支持 HTTP / Stdio、Headers、Args、Env。"
+                  title={ct("添加 MCP Server")}
+                  hint={ct("支持 HTTP / Stdio、Headers、Args、Env。")}
                   testId="mcp-add-card"
                   disabled={!canWrite}
                   onClick={() => openCreate("mcp", "http")}
@@ -807,9 +845,9 @@ export function ConnectorsTab({
           ) : (
             <div className={styles.jsonPanel}>
               <div className={styles.jsonHead}>
-                <b>MCP 配置 JSON</b>
+                <b>{ct("MCP 配置 JSON")}</b>
                 <span className={styles.hint}>
-                  支持 {"{ \"servers\": { ... } }"} 或 name → server 简写；保存后可在实例里发现工具。
+                  {ct("支持 { \"servers\": { ... } } 或 name → server 简写；保存后可在实例里发现工具。")}
                 </span>
               </div>
               <textarea
@@ -828,7 +866,7 @@ export function ConnectorsTab({
               ) : null}
               <div className={styles.jsonFoot}>
                 <Button size="sm" variant="secondary" onClick={validateJson}>
-                  校验格式
+                  {ct("校验格式")}
                 </Button>
                 <span className={styles.spacer} />
                 <Button
@@ -838,7 +876,7 @@ export function ConnectorsTab({
                   loading={create.isPending}
                   onClick={saveJson}
                 >
-                  保存 JSON
+                  {ct("保存 JSON")}
                 </Button>
               </div>
             </div>
@@ -862,8 +900,8 @@ export function ConnectorsTab({
         onOpenChange={(open) => {
           if (!open && !importOpenApi.isPending) setOpenApiOpen(false);
         }}
-        title="导入 OpenAPI 工具"
-        description="支持 OpenAPI 3.x / Swagger 2.0；GET 工具只读，写方法默认高风险需审批。鉴权凭证只写入加密配置，不会回显。"
+        title={ct("导入 OpenAPI 工具")}
+        description={ct("支持 OpenAPI 3.x / Swagger 2.0；GET 工具只读，写方法默认高风险需审批。鉴权凭证只写入加密配置，不会回显。")}
         footer={
           <>
             <Button
@@ -871,21 +909,21 @@ export function ConnectorsTab({
               disabled={importOpenApi.isPending}
               onClick={() => setOpenApiOpen(false)}
             >
-              取消
+              {ct("取消")}
             </Button>
             <Button
               data-testid="openapi-import-submit"
               loading={importOpenApi.isPending}
               onClick={() => void submitOpenApiImport()}
             >
-              导入
+              {ct("导入")}
             </Button>
           </>
         }
       >
         <div style={{ display: "grid", gap: 10 }}>
           <label>
-            OpenAPI 文档 URL（JSON / YAML）
+            {ct("OpenAPI 文档 URL（JSON / YAML）")}
             <input
               data-testid="openapi-import-url"
               type="url"
@@ -896,7 +934,7 @@ export function ConnectorsTab({
             />
           </label>
           <label>
-            或粘贴内联文档（JSON）
+            {ct("或粘贴内联文档（JSON）")}
             <textarea
               data-testid="openapi-import-spec"
               value={openApiSpec}
@@ -908,7 +946,7 @@ export function ConnectorsTab({
           </label>
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
             <label>
-              显示名称（可选）
+              {ct("显示名称（可选）")}
               <input
                 data-testid="openapi-import-name"
                 value={openApiName}
@@ -917,7 +955,7 @@ export function ConnectorsTab({
               />
             </label>
             <label>
-              Base URL 覆盖（可选）
+              {ct("Base URL 覆盖（可选）")}
               <input
                 data-testid="openapi-import-base-url"
                 value={openApiBaseUrl}
@@ -929,23 +967,23 @@ export function ConnectorsTab({
           </div>
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
             <label>
-              鉴权方式
+              {ct("鉴权方式")}
               <select
                 data-testid="openapi-import-auth-type"
                 value={openApiAuthType}
                 onChange={(event) => setOpenApiAuthType(event.target.value)}
                 style={{ width: "100%", marginTop: 4 }}
               >
-                <option value="none">无鉴权</option>
+                <option value="none">{ct("无鉴权")}</option>
                 <option value="bearer">Bearer Token</option>
                 <option value="apiKey">API Key</option>
-                <option value="basic">Basic（用户名:密码）</option>
+                <option value="basic">{ct("Basic（用户名:密码）")}</option>
               </select>
             </label>
             {openApiAuthType !== "none" ? (
               <label>
                 {openApiAuthType === "basic"
-                  ? "用户名:密码"
+                  ? ct("用户名:密码")
                   : openApiAuthType === "apiKey" ? "API Key" : "Token"}
                 <input
                   data-testid="openapi-import-token"
@@ -960,7 +998,7 @@ export function ConnectorsTab({
           {openApiAuthType === "apiKey" ? (
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
               <label>
-                参数位置
+                {ct("参数位置")}
                 <select
                   value={openApiKeyLocation}
                   onChange={(event) => setOpenApiKeyLocation(
@@ -973,7 +1011,7 @@ export function ConnectorsTab({
                 </select>
               </label>
               <label>
-                参数名
+                {ct("参数名")}
                 <input
                   value={openApiKeyName}
                   onChange={(event) => setOpenApiKeyName(event.target.value)}
@@ -989,7 +1027,7 @@ export function ConnectorsTab({
                 checked={openApiAllowPrivate}
                 onChange={(event) => setOpenApiAllowPrivate(event.target.checked)}
               />
-              允许私网 / 回环目标（仅管理员，慎用）
+              {ct("允许私网 / 回环目标（仅管理员，慎用）")}
             </label>
           ) : null}
           {openApiError ? (
@@ -1005,12 +1043,12 @@ export function ConnectorsTab({
         onOpenChange={(open) => {
           if (!open) setPendingDelete(null);
         }}
-        title="删除连接器"
-        description="删除后对话中不能再选择该实例；历史会话不受影响。"
+        title={ct("删除连接器")}
+        description={ct("删除后对话中不能再选择该实例；历史会话不受影响。")}
         footer={
           <>
             <Button variant="secondary" onClick={() => setPendingDelete(null)}>
-              取消
+              {ct("取消")}
             </Button>
             <Button
               variant="danger"
@@ -1019,19 +1057,19 @@ export function ConnectorsTab({
                 if (!pendingDelete) return;
                 remove.mutate(pendingDelete.instanceId, {
                   onSuccess: () => {
-                    setNotice(`已删除 ${pendingDelete.displayName}`);
+                    setNotice(ct("已删除 {name}", { name: pendingDelete.displayName }));
                     setPendingDelete(null);
                   },
                   onError: (err) => setError(messageOf(err)),
                 });
               }}
             >
-              确认删除
+              {ct("确认删除")}
             </Button>
           </>
         }
       >
-        <p>确定删除「{pendingDelete?.displayName}」？</p>
+        <p>{ct("确定删除「{name}」？", { name: pendingDelete?.displayName ?? "" })}</p>
       </Dialog>
     </div>
   );

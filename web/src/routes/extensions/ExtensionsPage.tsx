@@ -6,6 +6,7 @@ import { Navigate, useSearchParams } from "react-router";
 import { Button, Empty, ErrorState, Loading, Switch, Tabs, useToastFeedback } from "@/components/ui";
 import { PageShell } from "@/layouts/PageShell";
 import { useT } from "@/lib/i18n";
+import { connectivityText, useConnectivityT } from "@/lib/connectivityI18n";
 import { useCan } from "@/lib/auth/permissions";
 import type { AgentToolBinding } from "@/lib/api/wire";
 import { useAgents } from "@/features/agents/api";
@@ -21,10 +22,11 @@ import styles from "./ExtensionsPage.module.css";
 type Tab = "plugins" | "tools" | "agent";
 
 function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : "操作失败";
+  return error instanceof Error ? error.message : connectivityText("操作失败");
 }
 
 function AgentToolsPanel({ onNotice }: { onNotice: (message: string) => void }) {
+  const ct = useConnectivityT();
   const agentsQuery = useAgents();
   const [agentId, setAgentId] = useState<string | null>(null);
   const agents = agentsQuery.data?.items ?? [];
@@ -39,7 +41,7 @@ function AgentToolsPanel({ onNotice }: { onNotice: (message: string) => void }) 
   }, [query.data]);
 
   if (agents.length === 0) {
-    return <Empty title="先在专家页创建一个专家" />;
+    return <Empty title={ct("先在专家页创建一个专家")} />;
   }
 
   return (
@@ -54,12 +56,12 @@ function AgentToolsPanel({ onNotice }: { onNotice: (message: string) => void }) 
           <option key={agent.agentId} value={agent.agentId}>{agent.name}</option>
         ))}
       </select>
-      {query.isLoading ? <Loading label="载入专家工具…" /> : (
+      {query.isLoading ? <Loading label={ct("载入专家工具…")} /> : (
         <>
           <div className={styles.tableWrap}>
             <table className={styles.table}>
               <thead>
-                <tr><th>工具</th><th style={{ width: 90 }}>启用</th></tr>
+                <tr><th>{ct("工具")}</th><th style={{ width: 90 }}>{ct("启用")}</th></tr>
               </thead>
               <tbody>
                 {draft.map((item) => (
@@ -68,7 +70,7 @@ function AgentToolsPanel({ onNotice }: { onNotice: (message: string) => void }) 
                     <td>
                       <Switch
                         testId="agent-tool-enabled"
-                        label={`启用 ${item.toolKey}`}
+                        label={ct("启用 {toolKey}", { toolKey: item.toolKey })}
                         checked={item.enabled}
                         disabled={!canWrite}
                         onChange={(next) =>
@@ -93,10 +95,10 @@ function AgentToolsPanel({ onNotice }: { onNotice: (message: string) => void }) 
             loading={save.isPending}
             onClick={() => save.mutate(
               draft.map((item) => ({ toolKey: item.toolKey, enabled: item.enabled })),
-              { onSuccess: () => onNotice("已保存专家工具设置") },
+              { onSuccess: () => onNotice(ct("已保存专家工具设置")) },
             )}
           >
-            保存专家设置
+            {ct("保存专家设置")}
           </Button>
         </>
       )}
@@ -106,6 +108,7 @@ function AgentToolsPanel({ onNotice }: { onNotice: (message: string) => void }) 
 
 export function ExtensionsPage() {
   const tr = useT();
+  const ct = useConnectivityT();
   const canWrite = useCan("extension:write");
   const toolsQuery = useTools();
   const setToolGlobal = useSetToolGlobal();
@@ -132,13 +135,13 @@ export function ExtensionsPage() {
       subtitle={tr("page.extensions.subtitle")}
       tabs={
         <Tabs
-          ariaLabel="扩展视图"
+          ariaLabel={ct("扩展视图")}
           value={tab}
           onChange={setTab}
           items={[
-            { key: "plugins", label: "插件", testId: "ext-tab-plugins" },
-            { key: "tools", label: "工具", testId: "ext-tab-tools" },
-            { key: "agent", label: "专家工具", testId: "ext-tab-agent" },
+            { key: "plugins", label: ct("插件"), testId: "ext-tab-plugins" },
+            { key: "tools", label: ct("工具"), testId: "ext-tab-tools" },
+            { key: "agent", label: ct("专家工具"), testId: "ext-tab-agent" },
           ]}
         />
       }
@@ -151,18 +154,18 @@ export function ExtensionsPage() {
         {tab === "tools" ? (
           <section className={styles.panel}>
             <div className={styles.head}>
-              <h2>工具注册表</h2>
-              <span>{tools.length} 个</span>
+              <h2>{ct("工具注册表")}</h2>
+              <span>{ct("{n} 个", { n: tools.length })}</span>
             </div>
-            {toolsQuery.isLoading ? <Loading label="载入工具…" /> : toolsQuery.isError ? (
-              <ErrorState message="工具加载失败" onRetry={() => void toolsQuery.refetch()} />
-            ) : tools.length === 0 ? <Empty title="暂无工具" /> : (
+            {toolsQuery.isLoading ? <Loading label={ct("载入工具…")} /> : toolsQuery.isError ? (
+              <ErrorState message={ct("工具加载失败")} onRetry={() => void toolsQuery.refetch()} />
+            ) : tools.length === 0 ? <Empty title={ct("暂无工具")} /> : (
               <div className={styles.tableWrap}>
                 <table className={styles.table}>
                   <thead>
                     <tr>
-                      <th>工具</th><th>说明</th><th>风险</th><th>来源</th>
-                      <th style={{ width: 90 }}>全局启用</th>
+                      <th>{ct("工具")}</th><th>{ct("说明")}</th><th>{ct("风险")}</th><th>{ct("来源")}</th>
+                      <th style={{ width: 90 }}>{ct("全局启用")}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -185,7 +188,7 @@ export function ExtensionsPage() {
                         <td>
                           <Switch
                             testId="tool-enabled"
-                            label={`全局启用 ${tool.toolKey}`}
+                            label={ct("全局启用 {toolKey}", { toolKey: tool.toolKey })}
                             checked={tool.enabledGlobal}
                             disabled={!canWrite}
                             onChange={(next) => setToolGlobal.mutate({
@@ -193,7 +196,10 @@ export function ExtensionsPage() {
                               enabled: next,
                             }, {
                               onSuccess: () => setNotice(
-                                `${tool.toolKey} 全局${next ? "启用" : "停用"}`,
+                                ct(
+                                  next ? "{toolKey} 全局启用" : "{toolKey} 全局停用",
+                                  { toolKey: tool.toolKey },
+                                ),
                               ),
                               onError: (err) => setError(messageOf(err)),
                             })}
@@ -211,8 +217,8 @@ export function ExtensionsPage() {
         {tab === "agent" ? (
           <section className={styles.panel}>
             <div className={styles.head}>
-              <h2>专家工具设置</h2>
-              <span>只缩小可用集合，不扩大策略</span>
+              <h2>{ct("专家工具设置")}</h2>
+              <span>{ct("只缩小可用集合，不扩大策略")}</span>
             </div>
             <AgentToolsPanel onNotice={setNotice} />
           </section>

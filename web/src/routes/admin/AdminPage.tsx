@@ -90,7 +90,7 @@ export function AdminPage() {
   const meta = tab === "security" && !canAdmin
     ? {
         title: tr("page.admin.security.title"),
-        subtitle: "Audit logs are read-only; policy configuration requires admin permission.",
+        subtitle: tr("page.admin.security.readOnlySubtitle"),
       }
     : {
         title: tr(META_KEYS[tab].title as "page.admin.users.title"),
@@ -108,7 +108,7 @@ export function AdminPage() {
           void queryClient.invalidateQueries({ queryKey: ["admin-providers"] });
         }}
       >
-        刷新
+        {tr("common.refresh")}
       </Button>
     );
   }

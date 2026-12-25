@@ -17,6 +17,8 @@ import {
 } from "@/features/connectors/api";
 import { MCP_TEMPLATE } from "@/features/connectors/mcpConfig";
 import { GroupGrantPicker } from "@/features/grants/GroupGrantPicker";
+import { getLocale } from "@/lib/i18n";
+import { connectivityText, useConnectivityT } from "@/lib/connectivityI18n";
 import type { ConnectorCatalogRow, ConnectorInstanceRow } from "@/lib/api/wire";
 import styles from "./ConnectorDrawer.module.css";
 
@@ -48,13 +50,13 @@ const CREDENTIALS: Record<string, Array<[key: string, label: string, secret?: bo
 };
 
 function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : "操作失败";
+  return error instanceof Error ? error.message : connectivityText("操作失败");
 }
 
 function authText(value: string): string {
   if (value === "oauth") return "OAuth";
   if (value === "token") return "Token";
-  if (value === "imap") return "IMAP / 授权码";
+  if (value === "imap") return connectivityText("IMAP / 授权码");
   return value;
 }
 
@@ -66,21 +68,31 @@ function statusText(
   authorized: boolean,
 ): string {
   if (value === "pending") {
-    return authKind === "oauth" && !authorized ? "待授权" : "待探测";
+    return authKind === "oauth" && !authorized
+      ? connectivityText("待授权")
+      : connectivityText("待探测");
   }
   if (value === "active") {
     if (!executionSupported) {
-      return probed ? "本地校验通过（仅保存凭证）" : "仅保存凭证";
+      return probed
+        ? connectivityText("本地校验通过（仅保存凭证）")
+        : connectivityText("仅保存凭证");
     }
-    if (authKind === "oauth" && !authorized) return "待授权";
-    return probed ? "已连接（远端校验通过）" : "已连接";
+    if (authKind === "oauth" && !authorized) return connectivityText("待授权");
+    return probed
+      ? connectivityText("已连接（远端校验通过）")
+      : connectivityText("已连接");
   }
   if (value === "expired") {
-    return authKind === "oauth" ? "已过期（需重新授权）" : "已过期";
+    return authKind === "oauth"
+      ? connectivityText("已过期（需重新授权）")
+      : connectivityText("已过期");
   }
-  if (value === "disabled") return "已停用";
+  if (value === "disabled") return connectivityText("已停用");
   if (value === "error") {
-    return executionSupported ? "连接失败" : "配置不完整";
+    return executionSupported
+      ? connectivityText("连接失败")
+      : connectivityText("配置不完整");
   }
   return value;
 }
@@ -122,6 +134,8 @@ function serverConfig(servers: McpServer[]): Record<string, unknown> {
 export function ConnectorDrawer({
   open, instance, initialKind, initialTransport, catalog, onClose, onNotice, onError,
 }: Props) {
+  const ct = useConnectivityT();
+  const locale = getLocale() === "en-US" ? "en-US" : "zh-CN";
   const queryClient = useQueryClient();
   const create = useCreateConnector();
   const update = useUpdateConnector();
@@ -185,7 +199,7 @@ export function ConnectorDrawer({
     const status = oauthPendingQuery.data.status;
     if (status === "pending") return;
     if (status === "authorized") {
-      onNotice("OAuth 授权成功，工具列表已刷新");
+      onNotice(connectivityText("OAuth 授权成功，工具列表已刷新"));
       void queryClient.invalidateQueries({ queryKey: connectorKeys.instances });
       if (instance) {
         void queryClient.invalidateQueries({
@@ -193,7 +207,7 @@ export function ConnectorDrawer({
         });
       }
     } else {
-      onError(`OAuth 授权未完成：${status}`);
+      onError(connectivityText("OAuth 授权未完成：{status}", { status }));
     }
     setOauthLink(null);
   }, [
@@ -208,7 +222,7 @@ export function ConnectorDrawer({
     instance?.executionSupported ?? catalogRow?.executionSupported,
   );
   const probeMode = catalogRow?.probeMode ?? instance?.probeMode ?? "local_validation";
-  const probeLabel = probeMode === "remote_probe" ? "测试连接" : "校验配置";
+  const probeLabel = probeMode === "remote_probe" ? ct("测试连接") : ct("校验配置");
 
   function switchToJson() {
     if (servers.some((server) => server.name.trim())) {
@@ -227,7 +241,7 @@ export function ConnectorDrawer({
       const next = asServers(parsed);
       if (next.length) setServers(next);
     } catch {
-      onError("JSON 无法解析，保留当前可视化配置");
+      onError(ct("JSON 无法解析，保留当前可视化配置"));
     }
     setMcpMode("visual");
   }
@@ -239,17 +253,17 @@ export function ConnectorDrawer({
         try {
           return JSON.parse(configText) as Record<string, unknown>;
         } catch {
-          throw new Error("MCP JSON 配置无法解析");
+          throw new Error(ct("MCP JSON 配置无法解析"));
         }
       }
       const named = servers.filter((server) => server.name.trim());
       if (named.length === 0) return undefined;
       for (const server of named) {
         if (server.type === "http" && !server.url.trim()) {
-          throw new Error(`${server.name}: 缺少 URL`);
+          throw new Error(ct("{name}: 缺少 URL", { name: server.name }));
         }
         if (server.type === "stdio" && !server.command.trim()) {
-          throw new Error(`${server.name}: 缺少 Command`);
+          throw new Error(ct("{name}: 缺少 Command", { name: server.name }));
         }
       }
       const built = serverConfig(named);
@@ -267,7 +281,7 @@ export function ConnectorDrawer({
       try {
         return JSON.parse(configText) as Record<string, unknown>;
       } catch {
-        throw new Error("配置 JSON 无法解析");
+        throw new Error(ct("配置 JSON 无法解析"));
       }
     }
     return undefined;
@@ -275,7 +289,7 @@ export function ConnectorDrawer({
 
   function save() {
     if (!displayName.trim()) {
-      onError("显示名称不能为空");
+      onError(ct("显示名称不能为空"));
       return;
     }
     let config: Record<string, unknown> | undefined;
@@ -295,7 +309,7 @@ export function ConnectorDrawer({
         },
         {
           onSuccess: () => {
-            onNotice(`已保存连接 ${displayName.trim()}`);
+            onNotice(ct("已保存连接 {name}", { name: displayName.trim() }));
             onClose();
           },
           onError: (err) => onError(messageOf(err)),
@@ -313,7 +327,7 @@ export function ConnectorDrawer({
       },
       {
         onSuccess: (created) => {
-          onNotice(`已创建连接 ${created.displayName}`);
+          onNotice(ct("已创建连接 {name}", { name: created.displayName }));
           onClose();
         },
         onError: (err) => onError(messageOf(err)),
@@ -327,11 +341,17 @@ export function ConnectorDrawer({
       onSuccess: (result) =>
         result.ok
           ? onNotice(
-            `${instance.displayName} ${
-              result.message ?? "本地配置校验通过；未发起远端连接或认证"
-            }`,
+            ct("{name} {message}", {
+              name: instance.displayName,
+              message: result.message ?? ct("本地配置校验通过；未发起远端连接或认证"),
+            }),
           )
-          : onError(`${instance.displayName}: ${result.error ?? "配置不完整"}`),
+          : onError(
+            ct("{name}: {error}", {
+              name: instance.displayName,
+              error: result.error ?? ct("配置不完整"),
+            }),
+          ),
       onError: (err) => onError(messageOf(err)),
     });
   }
@@ -341,11 +361,11 @@ export function ConnectorDrawer({
     discover.mutate(instance.instanceId, {
       onSuccess: (result) => {
         if (result.errors.length) {
-          onError(result.errors.map((item) => `${item.server}: ${item.error}`).join("；"));
+          onError(result.errors.map((item) => `${item.server}: ${item.error}`).join(ct("；")));
         } else {
           onNotice(instance.kind === "webhook"
-            ? `已刷新 ${result.items.length} 个 Webhook 工具`
-            : `发现 ${result.items.length} 个工具`);
+            ? ct("已刷新 {n} 个 Webhook 工具", { n: result.items.length })
+            : ct("发现 {n} 个工具", { n: result.items.length }));
         }
       },
       onError: (err) => onError(messageOf(err)),
@@ -362,7 +382,7 @@ export function ConnectorDrawer({
             stateId: started.stateId,
             authorizeUrl: started.authorizeUrl,
           });
-          onNotice("已打开 OAuth 授权页，请在浏览器中完成授权");
+          onNotice(ct("已打开 OAuth 授权页，请在浏览器中完成授权"));
           try {
             window.open(started.authorizeUrl, "_blank", "noopener,noreferrer");
           } catch {
@@ -377,7 +397,9 @@ export function ConnectorDrawer({
   function refreshOAuthFlow() {
     if (!instance) return;
     refreshOAuth.mutate(instance.instanceId, {
-      onSuccess: () => onNotice(`已刷新 ${instance.displayName} 的访问令牌`),
+      onSuccess: () => onNotice(
+        ct("已刷新 {name} 的访问令牌", { name: instance.displayName }),
+      ),
       onError: (err) => onError(messageOf(err)),
     });
   }
@@ -385,7 +407,9 @@ export function ConnectorDrawer({
   function revokeOAuthFlow() {
     if (!instance) return;
     revokeOAuth.mutate(instance.instanceId, {
-      onSuccess: () => onNotice(`已撤销 ${instance.displayName} 的授权`),
+      onSuccess: () => onNotice(
+        ct("已撤销 {name} 的授权", { name: instance.displayName }),
+      ),
       onError: (err) => onError(messageOf(err)),
     });
   }
@@ -395,7 +419,9 @@ export function ConnectorDrawer({
     toggleTool.mutate(
       { instanceId: instance.instanceId, toolKey, enabled },
       {
-        onSuccess: () => onNotice(`${enabled ? "已启用" : "已停用"}工具 ${toolKey}`),
+        onSuccess: () => onNotice(
+          ct(enabled ? "已启用工具 {toolKey}" : "已停用工具 {toolKey}", { toolKey }),
+        ),
         onError: (err) => onError(messageOf(err)),
       },
     );
@@ -406,15 +432,21 @@ export function ConnectorDrawer({
       <Drawer
         open={open}
         onOpenChange={(next) => { if (!next) onClose(); }}
-        title={instance ? instance.displayName : `添加${catalogRow?.name ?? "连接器"}`}
+        title={instance
+          ? instance.displayName
+          : ct("添加{name}", { name: catalogRow?.name ?? ct("连接器") })}
         description={
           instance
-            ? `${catalogRow?.name ?? instance.kind} · ${authText(instance.authKind)} · ${
-              executionSupported ? `${instance.toolsCount} 个工具` : "仅保存凭证"
-            }`
+            ? ct("{name} · {auth} · {tools}", {
+              name: catalogRow?.name ?? instance.kind,
+              auth: authText(instance.authKind),
+              tools: executionSupported
+                ? ct("{n} 个工具", { n: instance.toolsCount })
+                : ct("仅保存凭证"),
+            })
             : probeMode === "remote_probe"
-              ? "凭证加密保存且只写不读；连接测试会校验远端授权并发现工具。"
-              : "凭证加密保存且只写不读；校验配置只检查必填字段与 JSON 形状，不发起远端连接。"
+              ? ct("凭证加密保存且只写不读；连接测试会校验远端授权并发现工具。")
+              : ct("凭证加密保存且只写不读；校验配置只检查必填字段与 JSON 形状，不发起远端连接。")
         }
         width={600}
         footer={
@@ -430,18 +462,18 @@ export function ConnectorDrawer({
                   className={styles.danger}
                   onClick={() => setConfirmDelete(true)}
                 >
-                  删除
+                  {ct("删除")}
                 </Button>
               </>
             ) : null}
             <span className={styles.flex} />
-            <Button variant="secondary" onClick={onClose}>取消</Button>
+            <Button variant="secondary" onClick={onClose}>{ct("取消")}</Button>
             <Button
               data-testid="connector-save"
               loading={create.isPending || update.isPending}
               onClick={save}
             >
-              {instance ? "保存" : "创建连接"}
+              {instance ? ct("保存") : ct("创建连接")}
             </Button>
           </>
         }
@@ -449,7 +481,7 @@ export function ConnectorDrawer({
         <div className={styles.form}>
           {!instance ? (
             <label className={styles.field}>
-              连接器类型
+              {ct("连接器类型")}
               <select
                 data-testid="connector-kind"
                 value={kind}
@@ -463,7 +495,7 @@ export function ConnectorDrawer({
           ) : null}
 
           <label className={styles.field}>
-            显示名称
+            {ct("显示名称")}
             <input
               data-testid="connector-name"
               value={displayName}
@@ -474,11 +506,11 @@ export function ConnectorDrawer({
           {instance ? (
             <div className={styles.stateGrid}>
               <div>
-                <span>认证方式</span>
+                <span>{ct("认证方式")}</span>
                 <b>{authText(instance.authKind)}</b>
               </div>
               <div>
-                <span>状态</span>
+                <span>{ct("状态")}</span>
                 <b>
                   {statusText(
                     instance.status, instance.lastProbeAt !== null,
@@ -488,8 +520,12 @@ export function ConnectorDrawer({
                 </b>
               </div>
               <div>
-                <span>工具</span>
-                <b>{executionSupported ? `${instance.toolsCount} 个` : "尚未接入"}</b>
+                <span>{ct("工具")}</span>
+                <b>
+                  {executionSupported
+                    ? ct("{n} 个", { n: instance.toolsCount })
+                    : ct("尚未接入")}
+                </b>
               </div>
             </div>
           ) : null}
@@ -498,13 +534,18 @@ export function ConnectorDrawer({
             <section className={styles.discovered} data-testid="connector-tools">
               <div className={styles.discoveredHead}>
                 <div>
-                  <b>可调用工具</b>
+                  <b>{ct("可调用工具")}</b>
                   <span>
                     {toolsQuery.data
-                      ? `${toolsQuery.data.items.length} 个 · ${
-                        toolsQuery.data.items.filter((tool) => tool.enabled !== false).length
-                      } 启用 · 调用前按策略审批`
-                      : `${instance.toolsCount} 个 · 调用前按策略审批`}
+                      ? ct("{total} 个 · {enabled} 启用 · 调用前按策略审批", {
+                        total: toolsQuery.data.items.length,
+                        enabled: toolsQuery.data.items.filter(
+                          (tool) => tool.enabled !== false,
+                        ).length,
+                      })
+                      : ct("{total} 个 · 调用前按策略审批", {
+                        total: instance.toolsCount,
+                      })}
                   </span>
                 </div>
                 <Button
@@ -514,11 +555,11 @@ export function ConnectorDrawer({
                   loading={discover.isPending}
                   onClick={discoverTools}
                 >
-                  {instance.kind === "mcp" ? "发现工具" : "刷新工具"}
+                  {instance.kind === "mcp" ? ct("发现工具") : ct("刷新工具")}
                 </Button>
               </div>
               {toolsQuery.isLoading ? (
-                <p className={styles.hint}>读取已发现工具…</p>
+                <p className={styles.hint}>{ct("读取已发现工具…")}</p>
               ) : toolsQuery.data?.items.length ? (
                 <div className={styles.toolList}>
                   {toolsQuery.data.items.map((tool) => (
@@ -527,10 +568,12 @@ export function ConnectorDrawer({
                         <b>{tool.toolName}</b>
                         <span>{tool.server}</span>
                       </div>
-                      <p>{tool.description || "无描述"}</p>
+                      <p>{tool.description || ct("无描述")}</p>
                       <label
                         className={styles.toolToggle}
-                        title={tool.enabled === false ? "已停用：模型看不到该工具" : "启用：模型可调用该工具"}
+                        title={tool.enabled === false
+                          ? ct("已停用：模型看不到该工具")
+                          : ct("启用：模型可调用该工具")}
                       >
                         <input
                           type="checkbox"
@@ -540,7 +583,7 @@ export function ConnectorDrawer({
                           onChange={(event) =>
                             setToolEnabled(tool.toolKey, event.target.checked)}
                         />
-                        {tool.enabled === false ? "停用" : "启用"}
+                        {tool.enabled === false ? ct("停用") : ct("启用")}
                       </label>
                     </div>
                   ))}
@@ -548,8 +591,8 @@ export function ConnectorDrawer({
               ) : (
                 <p className={styles.hint}>
                   {instance.kind === "mcp"
-                    ? "还没有发现工具。保存连接后点击「发现工具」，会把 MCP 的 tools/list 注册到当前租户。"
-                    : "还没有注册工具。请先完善配置后点击「刷新工具」。"}
+                    ? ct("还没有发现工具。保存连接后点击「发现工具」，会把 MCP 的 tools/list 注册到当前租户。")
+                    : ct("还没有注册工具。请先完善配置后点击「刷新工具」。")}
                 </p>
               )}
             </section>
@@ -557,7 +600,7 @@ export function ConnectorDrawer({
 
           {isMcp ? (
             <>
-              <div className={styles.modeTabs} role="tablist" aria-label="MCP 配置视图">
+              <div className={styles.modeTabs} role="tablist" aria-label={ct("MCP 配置视图")}>
                 <button
                   type="button"
                   role="tab"
@@ -565,7 +608,7 @@ export function ConnectorDrawer({
                   className={`${styles.modeTab} ${mcpMode === "visual" ? styles.modeOn : ""}`}
                   onClick={switchToVisual}
                 >
-                  可视化
+                  {ct("可视化")}
                 </button>
                 <button
                   type="button"
@@ -577,31 +620,33 @@ export function ConnectorDrawer({
                   {"</>"} JSON
                 </button>
                 <span className={styles.flex} />
-                <span className={styles.hint}>配置只写不读；编辑时留空保持原值</span>
+                <span className={styles.hint}>{ct("配置只写不读；编辑时留空保持原值")}</span>
               </div>
 
               {mcpMode === "visual" ? (
                 <div className={styles.servers}>
                   {instance ? (
                     <p className={styles.hint}>
-                      已保存的配置不会回显；添加 Server 后保存会覆盖原配置，直接保存则保持不变。
+                      {ct("已保存的配置不会回显；添加 Server 后保存会覆盖原配置，直接保存则保持不变。")}
                     </p>
                   ) : null}
                   {servers.length === 0 ? (
-                    <p className={styles.hint}>还没有 Server，点下面的按钮添加一个。</p>
+                    <p className={styles.hint}>
+                      {ct("还没有 Server，点下面的按钮添加一个。")}
+                    </p>
                   ) : null}
                   {servers.map((server, index) => (
                     <div key={index} className={styles.serverRow} data-testid="mcp-server-row">
                       <input
-                        aria-label={`Server ${index + 1} 名称`}
-                        placeholder="server 名称"
+                        aria-label={ct("Server {n} 名称", { n: index + 1 })}
+                        placeholder={ct("server 名称")}
                         value={server.name}
                         onChange={(event) => setServers((current) =>
                           current.map((item, i) =>
                             i === index ? { ...item, name: event.target.value } : item))}
                       />
                       <select
-                        aria-label={`Server ${index + 1} 类型`}
+                        aria-label={ct("Server {n} 类型", { n: index + 1 })}
                         value={server.type}
                         onChange={(event) => setServers((current) =>
                           current.map((item, i) =>
@@ -614,7 +659,7 @@ export function ConnectorDrawer({
                       </select>
                       {server.type === "http" ? (
                         <input
-                          aria-label={`Server ${index + 1} URL`}
+                          aria-label={ct("Server {n} URL", { n: index + 1 })}
                           placeholder="https://mcp.example.com/mcp"
                           value={server.url}
                           onChange={(event) => setServers((current) =>
@@ -623,7 +668,7 @@ export function ConnectorDrawer({
                         />
                       ) : (
                         <input
-                          aria-label={`Server ${index + 1} Command`}
+                          aria-label={ct("Server {n} Command", { n: index + 1 })}
                           placeholder="npx -y my-mcp-server"
                           value={server.command}
                           onChange={(event) => setServers((current) =>
@@ -633,7 +678,7 @@ export function ConnectorDrawer({
                       )}
                       <button
                         type="button"
-                        aria-label={`移除 Server ${index + 1}`}
+                        aria-label={ct("移除 Server {n}", { n: index + 1 })}
                         onClick={() => setServers((current) =>
                           current.filter((_, i) => i !== index))}
                       >
@@ -650,12 +695,12 @@ export function ConnectorDrawer({
                       { name: `server-${current.length + 1}`, type: "http", url: "", command: "" },
                     ])}
                   >
-                    ＋ 添加 Server
+                    {ct("＋ 添加 Server")}
                   </Button>
                 </div>
               ) : (
                 <label className={styles.field}>
-                  MCP 配置 JSON
+                  {ct("MCP 配置 JSON")}
                   <textarea
                     data-testid="connector-config"
                     className={styles.mono}
@@ -663,13 +708,13 @@ export function ConnectorDrawer({
                     value={configText}
                     placeholder={
                       instance
-                        ? "留空保持已保存的配置；填写后保存会覆盖"
-                        : "粘贴 MCP 配置 JSON"
+                        ? ct("留空保持已保存的配置；填写后保存会覆盖")
+                        : ct("粘贴 MCP 配置 JSON")
                     }
                     onChange={(event) => setConfigText(event.target.value)}
                   />
                   <span className={styles.hint}>
-                    支持 HTTP / Stdio；也接受顶层 name→server 的简写。
+                    {ct("支持 HTTP / Stdio；也接受顶层 name→server 的简写。")}
                   </span>
                 </label>
               )}
@@ -679,11 +724,13 @@ export function ConnectorDrawer({
               <div className={styles.credGrid}>
                 {(CREDENTIALS[effectiveKind] ?? []).map(([key, label, secret]) => (
                   <label key={key} className={styles.field}>
-                    {label}
+                    {ct(label)}
                     <input
                       type={secret ? "password" : "text"}
                       value={creds[key] ?? ""}
-                      placeholder={instance?.configured ? "已保存；留空保持不变" : ""}
+                      placeholder={instance?.configured
+                        ? ct("已保存；留空保持不变")
+                        : ""}
                       onChange={(event) => setCreds((current) => ({
                         ...current, [key]: event.target.value,
                       }))}
@@ -693,7 +740,7 @@ export function ConnectorDrawer({
               </div>
               {!CREDENTIALS[effectiveKind] ? (
                 <label className={styles.field}>
-                  配置 JSON（只写）
+                  {ct("配置 JSON（只写）")}
                   <textarea
                     data-testid="connector-config"
                     className={styles.mono}
@@ -704,7 +751,7 @@ export function ConnectorDrawer({
                 </label>
               ) : (
                 <p className={styles.hint}>
-                  已有凭证已加密保存且不会回显；留空字段保持原值。
+                  {ct("已有凭证已加密保存且不会回显；留空字段保持原值。")}
                 </p>
               )}
               {effectiveKind === "webhook" ? (
@@ -716,10 +763,10 @@ export function ConnectorDrawer({
                       checked={allowPrivateNetwork}
                       onChange={(event) => setAllowPrivateNetwork(event.target.checked)}
                     />
-                    允许访问本机/内网地址（仅可信联调）
+                    {ct("允许访问本机/内网地址（仅可信联调）")}
                   </label>
                   <p className={styles.hint}>
-                    调用 webhook.send 会真实 POST 到该 URL；默认阻止回环/私网/保留地址。
+                    {ct("调用 webhook.send 会真实 POST 到该 URL；默认阻止回环/私网/保留地址。")}
                   </p>
                 </>
               ) : null}
@@ -733,7 +780,7 @@ export function ConnectorDrawer({
                 checked={defaultOpen}
                 onChange={(event) => setDefaultOpen(event.target.checked)}
               />
-              对话默认选中
+              {ct("对话默认选中")}
             </label>
           </div>
 
@@ -748,11 +795,11 @@ export function ConnectorDrawer({
           {!executionSupported ? (
             <div className={styles.oauth} data-testid="connector-credential-only">
               <div>
-                <b>仅凭证记录（尚未接入工具执行）</b>
+                <b>{ct("仅凭证记录（尚未接入工具执行）")}</b>
                 <span>
                   {catalogRow?.note ?? instance?.capabilityNote
-                    ?? "当前不会向第三方发起请求，专家也无法调用该连接器的工具。"}
-                  校验配置只检查本地必填项，不代表远端授权成功。
+                    ?? ct("当前不会向第三方发起请求，专家也无法调用该连接器的工具。")}
+                  {ct("校验配置只检查本地必填项，不代表远端授权成功。")}
                 </span>
               </div>
               <span className={styles.hint}>v1.1</span>
@@ -763,21 +810,22 @@ export function ConnectorDrawer({
             <div className={styles.oauth} data-testid="connector-oauth">
               <div>
                 <b>
-                  {instance.authorized ? "OAuth 已授权" : "OAuth 尚未授权"}
+                  {instance.authorized ? ct("OAuth 已授权") : ct("OAuth 尚未授权")}
                 </b>
                 <span data-testid="connector-oauth-status">
                   {instance.authorized
-                    ? `账号 ${instance.providerAccount || "—"} · 令牌到期 ${
-                      instance.tokenExpiresAt
-                        ? new Date(instance.tokenExpiresAt * 1000).toLocaleString("zh-CN")
-                        : "未知"
-                    } · scopes ${
-                      (instance.scopes ?? []).join(" ") || "—"
-                    }${
-                      instance.tokenExpired ? " · 令牌已过期" : ""
-                    }`
-                    : "使用 OAuth2 + PKCE 授权；完成后自动加密保存令牌并发现工具。"}
-                  {instance.lastError ? ` · 最近错误：${instance.lastError}` : ""}
+                    ? ct("账号 {account} · 令牌到期 {expires} · scopes {scopes}{expired}", {
+                      account: instance.providerAccount || "—",
+                      expires: instance.tokenExpiresAt
+                        ? new Date(instance.tokenExpiresAt * 1000).toLocaleString(locale)
+                        : ct("未知"),
+                      scopes: (instance.scopes ?? []).join(" ") || "—",
+                      expired: instance.tokenExpired ? ct(" · 令牌已过期") : "",
+                    })
+                    : ct("使用 OAuth2 + PKCE 授权；完成后自动加密保存令牌并发现工具。")}
+                  {instance.lastError
+                    ? ct(" · 最近错误：{error}", { error: instance.lastError })
+                    : ""}
                 </span>
                 {oauthLink ? (
                   <a
@@ -786,12 +834,12 @@ export function ConnectorDrawer({
                     rel="noreferrer"
                     data-testid="connector-oauth-link"
                   >
-                    在新窗口打开授权页
+                    {ct("在新窗口打开授权页")}
                   </a>
                 ) : null}
                 {oauthPendingQuery.data ? (
                   <span data-testid="connector-oauth-pending">
-                    授权状态：{oauthPendingQuery.data.status}
+                    {ct("授权状态：{status}", { status: oauthPendingQuery.data.status })}
                   </span>
                 ) : null}
               </div>
@@ -803,7 +851,7 @@ export function ConnectorDrawer({
                   loading={startOAuth.isPending}
                   onClick={startOAuthFlow}
                 >
-                  {instance.authorized ? "重新授权" : "OAuth 授权"}
+                  {instance.authorized ? ct("重新授权") : ct("OAuth 授权")}
                 </Button>
                 {instance.authorized ? (
                   <>
@@ -814,7 +862,7 @@ export function ConnectorDrawer({
                       loading={refreshOAuth.isPending}
                       onClick={refreshOAuthFlow}
                     >
-                      刷新令牌
+                      {ct("刷新令牌")}
                     </Button>
                     <Button
                       size="sm"
@@ -824,7 +872,7 @@ export function ConnectorDrawer({
                       loading={revokeOAuth.isPending}
                       onClick={revokeOAuthFlow}
                     >
-                      撤销授权
+                      {ct("撤销授权")}
                     </Button>
                   </>
                 ) : null}
@@ -837,11 +885,13 @@ export function ConnectorDrawer({
       <Dialog
         open={confirmDelete}
         onOpenChange={setConfirmDelete}
-        title="删除连接"
-        description="删除后对话中将无法再选择该连接器，历史会话不受影响。"
+        title={ct("删除连接")}
+        description={ct("删除后对话中将无法再选择该连接器，历史会话不受影响。")}
         footer={
           <>
-            <Button variant="secondary" onClick={() => setConfirmDelete(false)}>取消</Button>
+            <Button variant="secondary" onClick={() => setConfirmDelete(false)}>
+              {ct("取消")}
+            </Button>
             <Button
               variant="danger"
               loading={remove.isPending}
@@ -849,7 +899,7 @@ export function ConnectorDrawer({
                 if (!instance) return;
                 remove.mutate(instance.instanceId, {
                   onSuccess: () => {
-                    onNotice(`已删除连接 ${instance.displayName}`);
+                    onNotice(ct("已删除连接 {name}", { name: instance.displayName }));
                     setConfirmDelete(false);
                     onClose();
                   },
@@ -857,12 +907,12 @@ export function ConnectorDrawer({
                 });
               }}
             >
-              删除
+              {ct("删除")}
             </Button>
           </>
         }
       >
-        <p>确定删除「{instance?.displayName}」？</p>
+        <p>{ct("确定删除「{name}」？", { name: instance?.displayName ?? "" })}</p>
       </Dialog>
     </>
   );

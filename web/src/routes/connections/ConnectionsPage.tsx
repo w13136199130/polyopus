@@ -2,6 +2,7 @@ import { useCallback, useState } from "react";
 import { Button } from "@/components/ui";
 import { PageShell } from "@/layouts/PageShell";
 import { useT } from "@/lib/i18n";
+import { useConnectivityT } from "@/lib/connectivityI18n";
 import { ConnectorsTab } from "./ConnectorsTab";
 
 /**
@@ -10,6 +11,7 @@ import { ConnectorsTab } from "./ConnectorsTab";
  */
 export function ConnectionsPage() {
   const tr = useT();
+  const ct = useConnectivityT();
   // Pending request survives remounts inside the tab; the child clears it once
   // the drawer opens.
   const [mcpPending, setMcpPending] = useState(false);
@@ -25,7 +27,7 @@ export function ConnectionsPage() {
           data-testid="mcp-new"
           onClick={() => setMcpPending(true)}
         >
-          ＋ 添加自定义 MCP
+          {ct("＋ 添加自定义 MCP")}
         </Button>
       }
     >

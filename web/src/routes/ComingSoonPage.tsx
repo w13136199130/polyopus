@@ -1,5 +1,6 @@
 import { PageShell } from "@/layouts/PageShell";
 import { t, useLocale } from "@/lib/i18n";
+import { capabilityText } from "@/lib/capabilityI18n";
 import styles from "./ComingSoonPage.module.css";
 
 interface Props {
@@ -12,11 +13,11 @@ interface Props {
 export function ComingSoonPage({ title, milestone, note }: Props) {
   const locale = useLocale();
   return (
-    <PageShell title={title}>
+    <PageShell title={capabilityText(title, locale)}>
       <div className={styles.box}>
         <span className={styles.badge}>{milestone}</span>
         <p className={styles.text}>
-          {note ?? t("page.soon.default", locale)}
+          {note ? capabilityText(note, locale) : t("page.soon.default", locale)}
         </p>
       </div>
     </PageShell>

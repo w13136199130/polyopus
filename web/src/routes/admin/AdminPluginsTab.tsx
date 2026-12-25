@@ -26,12 +26,13 @@ import {
   useUninstallPlugin,
 } from "@/features/plugins/api";
 import { useCan } from "@/lib/auth/permissions";
+import { useAdminOpsT } from "@/lib/adminOpsI18n";
 import type { PluginMarketItem, PluginRow } from "@/lib/api/wire";
 import icons from "@/layouts/icons";
 import styles from "./AdminPlugins.module.css";
 
 import {
-  Icon, MANIFEST_HELP, PluginIcon, formatInstalledAt, isEnabled, messageOf,
+  Icon, PluginIcon, formatInstalledAt, isEnabled, manifestHelp, messageOf,
   permissionLabel, statusText,
 } from "./AdminPluginsHelpers";
 
@@ -42,6 +43,7 @@ export function AdminPluginsTab({
   onNotice: (message: string) => void;
   onError: (message: string) => void;
 }) {
+  const ct = useAdminOpsT();
   const canWrite = useCan("admin:write");
   const [params, setParams] = useSearchParams();
   const view: "installed" | "market" = params.get("sub") === "market"
@@ -103,7 +105,9 @@ export function AdminPluginsTab({
       { pluginId: item.pluginId, overwrite: overwriteExisting },
       {
         onSuccess: (plugin) => onNotice(
-          `${item.updateAvailable ? "已更新" : "已安装"}插件「${plugin.name}」`,
+          ct(item.updateAvailable ? "已更新插件「{name}」" : "已安装插件「{name}」", {
+            name: plugin.name,
+          }),
         ),
         onError: (error) => onError(messageOf(error)),
       },
@@ -115,7 +119,9 @@ export function AdminPluginsTab({
       { pluginId: plugin.pluginId, enabled: next },
       {
         onSuccess: () => onNotice(
-          `${next ? "已启用" : "已停用"}插件「${plugin.name}」`,
+          ct(next ? "已启用插件「{name}」" : "已停用插件「{name}」", {
+            name: plugin.name,
+          }),
         ),
         onError: (error) => onError(messageOf(error)),
       },
@@ -124,7 +130,9 @@ export function AdminPluginsTab({
 
   function reloadAll() {
     reloadPlugins.mutate(undefined, {
-      onSuccess: (data) => onNotice(`已重新加载 ${data.items.length} 个插件`),
+      onSuccess: (data) => onNotice(ct("已重新加载 {n} 个插件", {
+        n: data.items.length,
+      })),
       onError: (error) => onError(messageOf(error)),
     });
   }
@@ -133,7 +141,7 @@ export function AdminPluginsTab({
     if (!deleting) return;
     uninstallPlugin.mutate(deleting.pluginId, {
       onSuccess: () => {
-        onNotice(`已卸载插件「${deleting.name}」`);
+        onNotice(ct("已卸载插件「{name}」", { name: deleting.name }));
         if (selectedId === deleting.pluginId) setSelectedId(null);
         setDeleting(null);
       },
@@ -147,7 +155,7 @@ export function AdminPluginsTab({
 
   function onZipSelected(file: File) {
     if (!file.name.toLowerCase().endsWith(".zip")) {
-      onError("请选择 .zip 插件包");
+      onError(ct("请选择 .zip 插件包"));
       return;
     }
     const reader = new FileReader();
@@ -155,14 +163,14 @@ export function AdminPluginsTab({
       const result = String(reader.result || "");
       const encoded = result.includes(",") ? result.slice(result.indexOf(",") + 1) : "";
       if (!encoded) {
-        onError("读取 ZIP 文件失败");
+        onError(ct("读取 ZIP 文件失败"));
         return;
       }
       setZipSigner("local");
       setZipSignature("");
       setZipPending({ filename: file.name, contentBase64: encoded });
     };
-    reader.onerror = () => onError("读取 ZIP 文件失败");
+    reader.onerror = () => onError(ct("读取 ZIP 文件失败"));
     reader.readAsDataURL(file);
     if (zipInputRef.current) zipInputRef.current.value = "";
   }
@@ -176,7 +184,7 @@ export function AdminPluginsTab({
       <section className={styles.shell}>
         <div className={styles.tabsBar}>
           <Tabs
-            ariaLabel="插件管理视图"
+            ariaLabel={ct("插件管理视图")}
             value={view}
             onChange={setView}
             size="lg"
@@ -187,7 +195,7 @@ export function AdminPluginsTab({
                 label: (
                   <span className={styles.tabLabel}>
                     <Icon path={icons.puzzle} size={14} />
-                    已安装插件
+                    {ct("已安装插件")}
                   </span>
                 ),
               },
@@ -197,7 +205,7 @@ export function AdminPluginsTab({
                 label: (
                   <span className={styles.tabLabel}>
                     <Icon path={icons.plug} size={14} />
-                    插件市场
+                    {ct("插件市场")}
                   </span>
                 ),
               },
@@ -218,42 +226,37 @@ export function AdminPluginsTab({
                 {helpOpen ? "▾" : "▸"}
               </span>
               <Icon path={icons.book} size={14} />
-              <b>如何开发并导入插件</b>
+              <b>{ct("如何开发并导入插件")}</b>
               <span className={styles.helpSummary}>
-                使用 MCP 运行时声明 manifest，打包为 ZIP 后即可安装
+                {ct("使用 MCP 运行时声明 manifest，打包为 ZIP 后即可安装")}
               </span>
             </button>
             {helpOpen ? (
               <div className={styles.helpPanel} data-testid="admin-plugin-help">
                 <div>
-                  <b>1. 准备运行时</b>
+                  <b>{ct("1. 准备运行时")}</b>
                   <p>
-                    插件是一个独立的 MCP stdio 或 HTTP 服务，不依赖宿主内部接口；
-                    工具调用按高风险工具处理，需要专家绑定后才会执行。
+                    {ct("插件是一个独立的 MCP stdio 或 HTTP 服务，不依赖宿主内部接口； 工具调用按高风险工具处理，需要专家绑定后才会执行。")}
                   </p>
                 </div>
                 <div>
-                  <b>2. 编写 manifest.json</b>
+                  <b>{ct("2. 编写 manifest.json")}</b>
                   <p>
-                    放在 ZIP 根目录或唯一一级目录内，apiVersion 需为 2.0，
-                    runtime 声明启动命令，tools 列出可由 MCP 发现的工具名。
+                    {ct("放在 ZIP 根目录或唯一一级目录内，apiVersion 需为 2.0， runtime 声明启动命令，tools 列出可由 MCP 发现的工具名。")}
                   </p>
-                  <pre>{MANIFEST_HELP}</pre>
+                  <pre>{manifestHelp()}</pre>
                 </div>
                 <div>
-                  <b>3. 从 ZIP 安装</b>
+                  <b>{ct("3. 从 ZIP 安装")}</b>
                   <p>
-                    ZIP 最大 8 MB、解压后不超过 30 MB。安装前会用 Ed25519 公钥校验
-                    manifest 签名（本地签名或 POLY_PLUGIN_TRUSTED_KEYS 配置的信任公钥），
-                    未签名或不受信任的插件会被拒绝。安装时会实际启动运行时并发现工具，
-                    相对 cwd 会以解压后的插件目录为基准。
+                    {ct("ZIP 最大 8 MB、解压后不超过 30 MB。安装前会用 Ed25519 公钥校验 manifest 签名（本地签名或 POLY_PLUGIN_TRUSTED_KEYS 配置的信任公钥）， 未签名或不受信任的插件会被拒绝。安装时会实际启动运行时并发现工具， 相对 cwd 会以解压后的插件目录为基准。")}
                   </p>
                 </div>
               </div>
             ) : null}
 
             <div className={styles.toolbar}>
-              <span className={styles.count}>共 {installedCount} 个插件</span>
+              <span className={styles.count}>{ct("共 {n} 个插件", { n: installedCount })}</span>
               <span className={styles.spacer} />
               <ViewToggle
                 value={viewMode}
@@ -267,7 +270,7 @@ export function AdminPluginsTab({
                   checked={overwrite}
                   onChange={(event) => setOverwrite(event.target.checked)}
                 />
-                覆盖已安装
+                {ct("覆盖已安装")}
               </label>
               <Button
                 size="sm"
@@ -278,7 +281,7 @@ export function AdminPluginsTab({
                 onClick={reloadAll}
               >
                 <Icon path={icons.refresh} size={13} />
-                重新加载
+                {ct("重新加载")}
               </Button>
               <Button
                 size="sm"
@@ -289,7 +292,7 @@ export function AdminPluginsTab({
                 onClick={chooseZip}
               >
                 <Icon path={icons.upload} size={13} />
-                从 ZIP 安装
+                {ct("从 ZIP 安装")}
               </Button>
               <Button
                 size="sm"
@@ -297,7 +300,7 @@ export function AdminPluginsTab({
                 onClick={() => setView("market")}
               >
                 <Icon path={icons.plus} size={13} />
-                安装
+                {ct("安装")}
               </Button>
               <input
                 ref={zipInputRef}
@@ -313,10 +316,10 @@ export function AdminPluginsTab({
             </div>
 
             {installedQuery.isLoading ? (
-              <Loading label="载入插件…" />
+              <Loading label={ct("载入插件…")} />
             ) : installedQuery.isError ? (
               <ErrorState
-                message="插件加载失败"
+                message={ct("插件加载失败")}
                 onRetry={() => void installedQuery.refetch()}
               />
             ) : plugins.length === 0 ? (
@@ -324,15 +327,15 @@ export function AdminPluginsTab({
                 <span className={styles.emptyIcon}>
                   <Icon path={icons.puzzle} size={34} />
                 </span>
-                <b>尚未安装插件</b>
-                <p>可前往插件市场，将精选插件安装到本机。</p>
+                <b>{ct("尚未安装插件")}</b>
+                <p>{ct("可前往插件市场，将精选插件安装到本机。")}</p>
                 <Button
                   size="sm"
                   data-testid="admin-plugin-empty-market"
                   onClick={() => setView("market")}
                 >
                   <Icon path={icons.plug} size={13} />
-                  打开插件市场
+                  {ct("打开插件市场")}
                 </Button>
               </div>
             ) : viewMode === "card" ? (
@@ -351,7 +354,7 @@ export function AdminPluginsTab({
                         <div className={styles.pluginIdentity}>
                           <b title={plugin.name}>{plugin.name}</b>
                           <span>
-                            tool · {plugin.category || "工具"} · v{plugin.version}
+                            tool · {ct(plugin.category || "工具")} · v{plugin.version}
                           </span>
                         </div>
                         <span
@@ -367,7 +370,7 @@ export function AdminPluginsTab({
                         </span>
                       </div>
                       <p className={styles.pluginDesc}>
-                        {plugin.description || `${plugin.name} 插件`}
+                        {plugin.description || ct("{name} 插件", { name: plugin.name })}
                       </p>
                       <div className={styles.pluginFoot}>
                         <button
@@ -376,11 +379,13 @@ export function AdminPluginsTab({
                           data-testid="admin-plugin-detail"
                           onClick={() => setSelectedId(plugin.pluginId)}
                         >
-                          查看详情
+                          {ct("查看详情")}
                         </button>
                         <span className={styles.spacer} />
                         <Switch
-                          label={`${enabled ? "停用" : "启用"} ${plugin.name}`}
+                          label={ct(enabled ? "停用 {name}" : "启用 {name}", {
+                            name: plugin.name,
+                          })}
                           testId={`admin-plugin-toggle-${plugin.pluginId}`}
                           checked={enabled}
                           disabled={!canWrite}
@@ -390,8 +395,8 @@ export function AdminPluginsTab({
                           type="button"
                           className={styles.trashButton}
                           data-testid="admin-plugin-remove"
-                          aria-label={`卸载 ${plugin.name}`}
-                          title="卸载插件"
+                          aria-label={ct("卸载 {name}", { name: plugin.name })}
+                          title={ct("卸载插件")}
                           disabled={!canWrite}
                           onClick={() => setDeleting(plugin)}
                         >
@@ -407,14 +412,14 @@ export function AdminPluginsTab({
                 <table className={styles.table}>
                   <thead>
                     <tr>
-                      <th>名称</th>
+                      <th>{ct("名称")}</th>
                       <th>ID</th>
-                      <th>版本</th>
-                      <th>类型</th>
-                      <th>分组</th>
-                      <th>状态</th>
-                      <th>启用</th>
-                      <th>操作</th>
+                      <th>{ct("版本")}</th>
+                      <th>{ct("类型")}</th>
+                      <th>{ct("分组")}</th>
+                      <th>{ct("状态")}</th>
+                      <th>{ct("启用")}</th>
+                      <th>{ct("操作")}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -439,7 +444,7 @@ export function AdminPluginsTab({
                           <td className={styles.mono}>{plugin.pluginId}</td>
                           <td className={styles.mono}>{plugin.version}</td>
                           <td><span className={styles.typeChip}>tool</span></td>
-                          <td>{plugin.category || "工具"}</td>
+                          <td>{ct(plugin.category || "工具")}</td>
                           <td>
                             <span
                               className={`${styles.badge} ${
@@ -455,7 +460,9 @@ export function AdminPluginsTab({
                           </td>
                           <td>
                             <Switch
-                              label={`${enabled ? "停用" : "启用"} ${plugin.name}`}
+                              label={ct(enabled ? "停用 {name}" : "启用 {name}", {
+                                name: plugin.name,
+                              })}
                               testId={`admin-plugin-toggle-${plugin.pluginId}`}
                               checked={enabled}
                               disabled={!canWrite}
@@ -470,14 +477,14 @@ export function AdminPluginsTab({
                                 data-testid="admin-plugin-detail"
                                 onClick={() => setSelectedId(plugin.pluginId)}
                               >
-                                查看详情
+                                {ct("查看详情")}
                               </button>
                               <button
                                 type="button"
                                 className={styles.trashButton}
                                 data-testid="admin-plugin-remove"
-                                aria-label={`卸载 ${plugin.name}`}
-                                title="卸载插件"
+                                aria-label={ct("卸载 {name}", { name: plugin.name })}
+                                title={ct("卸载插件")}
                                 disabled={!canWrite}
                                 onClick={() => setDeleting(plugin)}
                               >
@@ -496,7 +503,7 @@ export function AdminPluginsTab({
         ) : (
           <div className={styles.content}>
             <div className={styles.marketTop}>
-              <span className={styles.count}>共 {filteredMarket.length} 个</span>
+              <span className={styles.count}>{ct("共 {n} 个", { n: filteredMarket.length })}</span>
               <span className={styles.spacer} />
               <label className={styles.checkLabel}>
                 <input
@@ -505,14 +512,14 @@ export function AdminPluginsTab({
                   checked={overwrite}
                   onChange={(event) => setOverwrite(event.target.checked)}
                 />
-                覆盖已安装
+                {ct("覆盖已安装")}
               </label>
               <div className={styles.searchBox}>
                 <Icon path={icons.search} size={14} />
                 <input
                   type="search"
-                  aria-label="搜索插件市场"
-                  placeholder="搜索插件市场"
+                  aria-label={ct("搜索插件市场")}
+                  placeholder={ct("搜索插件市场")}
                   data-testid="admin-plugin-market-search"
                   value={marketSearch}
                   onChange={(event) => setMarketSearch(event.target.value)}
@@ -521,7 +528,7 @@ export function AdminPluginsTab({
               <button
                 type="button"
                 className={styles.iconButton}
-                aria-label="刷新插件市场"
+                aria-label={ct("刷新插件市场")}
                 data-testid="admin-plugin-market-refresh"
                 onClick={() => void marketQuery.refetch()}
               >
@@ -536,22 +543,22 @@ export function AdminPluginsTab({
                   testId={`admin-plugin-category-${item}`}
                   onClick={() => setCategory(item)}
                 >
-                  {item}
+                  {ct(item)}
                 </Chip>
               ))}
             </div>
 
             {marketQuery.isLoading ? (
-              <Loading label="载入插件市场…" />
+              <Loading label={ct("载入插件市场…")} />
             ) : marketQuery.isError ? (
               <ErrorState
-                message="插件市场加载失败"
+                message={ct("插件市场加载失败")}
                 onRetry={() => void marketQuery.refetch()}
               />
             ) : filteredMarket.length === 0 ? (
               <Empty
-                title="没有匹配的插件"
-                hint="换个分类或关键词试试。"
+                title={ct("没有匹配的插件")}
+                hint={ct("换个分类或关键词试试。")}
               />
             ) : (
               <div className={styles.marketGrid}>
@@ -568,7 +575,7 @@ export function AdminPluginsTab({
                         <PluginIcon icon={item.icon} color={item.color} />
                         <div className={styles.pluginIdentity}>
                           <b title={item.name}>{item.name}</b>
-                          <span>tool · {item.category} · v{item.version}</span>
+                          <span>tool · {ct(item.category)} · v{item.version}</span>
                         </div>
                         {installed ? (
                           <span
@@ -580,8 +587,8 @@ export function AdminPluginsTab({
                             data-testid={`admin-plugin-market-status-${item.id}`}
                           >
                             {item.updateAvailable
-                              ? `可更新 v${item.latestVersion}`
-                              : "已安装"}
+                              ? ct("可更新 v{version}", { version: item.latestVersion })
+                              : ct("已安装")}
                           </span>
                         ) : null}
                       </div>
@@ -607,9 +614,9 @@ export function AdminPluginsTab({
                         >
                           {installed
                             ? (item.updateAvailable
-                              ? `更新到 v${item.latestVersion}`
-                              : (overwrite ? "重新安装" : "已安装"))
-                            : "安装"}
+                              ? ct("更新到 v{version}", { version: item.latestVersion })
+                              : (overwrite ? ct("重新安装") : ct("已安装")))
+                            : ct("安装")}
                         </Button>
                       </div>
                     </article>
@@ -626,7 +633,7 @@ export function AdminPluginsTab({
         onOpenChange={(open) => {
           if (!open) setSelectedId(null);
         }}
-        title={selectedPlugin?.name ?? "插件详情"}
+        title={selectedPlugin?.name ?? ct("插件详情")}
         description={selectedPlugin?.pluginId}
         width={520}
         footer={selectedPlugin ? (
@@ -643,7 +650,7 @@ export function AdminPluginsTab({
               }}
             >
               <Icon path={icons.trash} size={13} />
-              卸载插件
+              {ct("卸载插件")}
             </Button>
             <span className={styles.spacer} />
             <Button
@@ -651,7 +658,7 @@ export function AdminPluginsTab({
               variant="secondary"
               onClick={() => setSelectedId(null)}
             >
-              关闭
+              {ct("关闭")}
             </Button>
           </>
         ) : null}
@@ -665,12 +672,14 @@ export function AdminPluginsTab({
                 size="lg"
               />
               <div>
-                <p>{selectedPlugin.description || "暂无插件说明"}</p>
+                <p>{selectedPlugin.description || ct("暂无插件说明")}</p>
               </div>
             </div>
             <div className={styles.detailBadges}>
               <span className={styles.typeChip}>tool</span>
-              <span className={styles.badge}>{selectedPlugin.category || "工具"}</span>
+              <span className={styles.badge}>
+                {ct(selectedPlugin.category || "工具")}
+              </span>
               <span className={styles.badge}>v{selectedPlugin.version}</span>
               <span
                 className={`${styles.badge} ${
@@ -685,20 +694,22 @@ export function AdminPluginsTab({
               </span>
               {!selectedPlugin.ui ? (
                 <span className={`${styles.badge} ${styles.badgeNeutral}`}>
-                  暂无 UI
+                  {ct("暂无 UI")}
                 </span>
               ) : null}
             </div>
 
             <div className={styles.enableBox}>
               <div>
-                <b>启用</b>
+                <b>{ct("启用")}</b>
                 <p>
-                  启用后插件会在服务端加载；专家可在工具配置中启用对应工具。
+                  {ct("启用后插件会在服务端加载；专家可在工具配置中启用对应工具。")}
                 </p>
               </div>
               <Switch
-                label={`${isEnabled(selectedPlugin) ? "停用" : "启用"} ${selectedPlugin.name}`}
+                label={ct(isEnabled(selectedPlugin) ? "停用 {name}" : "启用 {name}", {
+                  name: selectedPlugin.name,
+                })}
                 testId="admin-plugin-detail-toggle"
                 checked={isEnabled(selectedPlugin)}
                 disabled={!canWrite}
@@ -707,16 +718,16 @@ export function AdminPluginsTab({
             </div>
 
             <div className={styles.detailSection}>
-              <h3>基本信息</h3>
+              <h3>{ct("基本信息")}</h3>
               <dl className={styles.infoList}>
                 <div>
-                  <dt>路径</dt>
+                  <dt>{ct("路径")}</dt>
                   <dd className={`${styles.mono} ${styles.pathText}`}>
-                    {selectedPlugin.packagePath || "内置插件包"}
+                    {selectedPlugin.packagePath || ct("内置插件包")}
                   </dd>
                 </div>
                 <div>
-                  <dt>前端 UI</dt>
+                  <dt>{ct("前端 UI")}</dt>
                   <dd className={styles.mono}>
                     {selectedPlugin.ui ? (
                       <a
@@ -727,66 +738,72 @@ export function AdminPluginsTab({
                       >
                         {selectedPlugin.ui} ↗
                       </a>
-                    ) : "暂无 UI"}
+                    ) : ct("暂无 UI")}
                   </dd>
                 </div>
                 <div>
-                  <dt>依赖</dt>
+                  <dt>{ct("依赖")}</dt>
                   <dd>
                     {selectedPlugin.requiresNetwork
-                      ? "清单声明网络访问 · MCP 运行时"
-                      : "未声明网络访问 · MCP 运行时"}
+                      ? ct("清单声明网络访问 · MCP 运行时")
+                      : ct("未声明网络访问 · MCP 运行时")}
                   </dd>
                 </div>
                 <div>
-                  <dt>运行时</dt>
+                  <dt>{ct("运行时")}</dt>
                   <dd>
                     {selectedPlugin.runtimeReady
                       ? `MCP · ${selectedPlugin.runtimeTransport || "stdio"}`
-                      : "未发现可执行运行时"}
+                      : ct("未发现可执行运行时")}
                   </dd>
                 </div>
                 <div>
-                  <dt>来源</dt>
+                  <dt>{ct("来源")}</dt>
                   <dd>
                     {selectedPlugin.source === "market"
-                      ? "插件市场"
+                      ? ct("插件市场")
                       : selectedPlugin.source === "zip"
-                        ? "ZIP 安装"
-                        : "手动安装"}
+                        ? ct("ZIP 安装")
+                        : ct("手动安装")}
                   </dd>
                 </div>
                 <div>
-                  <dt>签名</dt>
+                  <dt>{ct("签名")}</dt>
                   <dd data-testid="admin-plugin-trust">
                     {selectedPlugin.signatureVerified
-                      ? `Ed25519 公钥验签通过 · 签名者：${selectedPlugin.signer || "local"}`
+                      ? ct("Ed25519 公钥验签通过 · 签名者：{signer}", {
+                        signer: selectedPlugin.signer || "local",
+                      })
                       : selectedPlugin.signed
-                        ? "签名无效或不受信任（已拒绝执行）"
-                        : "未签名（已拒绝执行）"}
+                        ? ct("签名无效或不受信任（已拒绝执行）")
+                        : ct("未签名（已拒绝执行）")}
                   </dd>
                 </div>
                 <div>
-                  <dt>运行时隔离</dt>
+                  <dt>{ct("运行时隔离")}</dt>
                   <dd data-testid="admin-plugin-sandbox">
                     {selectedPlugin.revoked
-                      ? `已撤销：${selectedPlugin.revocationReason || "策略撤销"}`
-                      : `${selectedPlugin.isolationLevel || "process"} 隔离 · sandboxMode=${selectedPlugin.sandboxMode || "process"} · ${
-                        selectedPlugin.osSandboxed
-                          ? "OS 级沙箱已启用（只读文件系统/能力限制/资源配额/网络默认禁止）"
-                          : "受控进程隔离（Job Object/rlimit、环境变量白名单、包目录 cwd、超时/进程树终止）；强隔离后端不可用时仅允许内部可信插件"
-                      }`}
+                      ? ct("已撤销：{reason}", {
+                        reason: selectedPlugin.revocationReason || ct("策略撤销"),
+                      })
+                      : ct("{level} 隔离 · sandboxMode={sandboxMode} · {mode}", {
+                        level: selectedPlugin.isolationLevel || "process",
+                        sandboxMode: selectedPlugin.sandboxMode || "process",
+                        mode: selectedPlugin.osSandboxed
+                          ? ct("OS 级沙箱已启用（只读文件系统/能力限制/资源配额/网络默认禁止）")
+                          : ct("受控进程隔离（Job Object/rlimit、环境变量白名单、包目录 cwd、超时/进程树终止）；强隔离后端不可用时仅允许内部可信插件"),
+                      })}
                   </dd>
                 </div>
                 <div>
-                  <dt>安装时间</dt>
+                  <dt>{ct("安装时间")}</dt>
                   <dd>{formatInstalledAt(selectedPlugin.installedAt)}</dd>
                 </div>
               </dl>
             </div>
 
             <div className={styles.detailSection}>
-              <h3>工具（{selectedPlugin.tools.length}）</h3>
+              <h3>{ct("工具（{n}）", { n: selectedPlugin.tools.length })}</h3>
               {selectedPlugin.toolDetails?.length ? (
                 <ul className={styles.toolList}>
                   {selectedPlugin.toolDetails.map((tool) => (
@@ -803,14 +820,14 @@ export function AdminPluginsTab({
                   {selectedPlugin.tools.length ? selectedPlugin.tools.map((tool) => (
                     <code key={tool} className={styles.toolChip}>{tool}</code>
                   )) : (
-                    <span className={styles.muted}>未发现工具</span>
+                    <span className={styles.muted}>{ct("未发现工具")}</span>
                   )}
                 </div>
               )}
             </div>
 
             <div className={styles.detailSection}>
-              <h3>权限（{selectedPlugin.permissions.length}）</h3>
+              <h3>{ct("权限（{n}）", { n: selectedPlugin.permissions.length })}</h3>
               <div className={styles.chipWrap}>
                 {selectedPlugin.permissions.length
                   ? selectedPlugin.permissions.map((permission) => (
@@ -822,31 +839,35 @@ export function AdminPluginsTab({
                       {permissionLabel(permission)}
                     </span>
                   ))
-                  : <span className={styles.muted}>无需额外权限</span>}
+                  : <span className={styles.muted}>{ct("无需额外权限")}</span>}
               </div>
               <p className={styles.muted}>
-                network 对 HTTP 运行时强制校验；stdio 子进程尚未启用 OS 级网络/文件沙箱，请只安装可信插件。
+                {ct("network 对 HTTP 运行时强制校验；stdio 子进程尚未启用 OS 级网络/文件沙箱，请只安装可信插件。")}
               </p>
               {selectedPlugin.networkAllowlist?.length ? (
                 <p className={styles.muted}>
-                  网络域名白名单：{selectedPlugin.networkAllowlist.join("、")}
+                  {ct("网络域名白名单：{list}", {
+                    list: selectedPlugin.networkAllowlist.join(ct("、")),
+                  })}
                 </p>
               ) : null}
               {selectedPlugin.permissionSummary?.fsWorkspaceWrite ? (
-                <p className={styles.muted}>允许显式任务工作区读写。</p>
+                <p className={styles.muted}>{ct("允许显式任务工作区读写。")}</p>
               ) : null}
               {selectedPlugin.runtimeEnvVars?.length ? (
                 <p className={styles.muted}>
-                  可读取应用环境变量：{selectedPlugin.runtimeEnvVars.join("、")}
+                  {ct("可读取应用环境变量：{list}", {
+                    list: selectedPlugin.runtimeEnvVars.join(ct("、")),
+                  })}
                 </p>
               ) : (
-                <p className={styles.muted}>不会读取应用环境变量。</p>
+                <p className={styles.muted}>{ct("不会读取应用环境变量。")}</p>
               )}
             </div>
 
             {selectedPlugin.lastError ? (
               <div className={styles.errorBox}>
-                最近错误：{selectedPlugin.lastError}
+                {ct("最近错误：{error}", { error: selectedPlugin.lastError })}
               </div>
             ) : null}
           </div>
@@ -856,13 +877,13 @@ export function AdminPluginsTab({
       <Dialog
         open={zipPending !== null}
         onOpenChange={(open) => { if (!open) setZipPending(null); }}
-        title="从 ZIP 安装已签名插件"
+        title={ct("从 ZIP 安装已签名插件")}
         description={zipPending ? zipPending.filename : undefined}
         width={520}
         footer={(
           <>
             <Button variant="secondary" onClick={() => setZipPending(null)}>
-              取消
+              {ct("取消")}
             </Button>
             <Button
               data-testid="admin-plugin-zip-confirm"
@@ -881,7 +902,7 @@ export function AdminPluginsTab({
                   {
                     onSuccess: (plugin) => {
                       setZipPending(null);
-                      onNotice(`已从 ZIP 安装插件「${plugin.name}」`);
+                      onNotice(ct("已从 ZIP 安装插件「{name}」", { name: plugin.name }));
                       setView("installed");
                     },
                     onError: (error) => onError(messageOf(error)),
@@ -889,35 +910,34 @@ export function AdminPluginsTab({
                 );
               }}
             >
-              校验签名并安装
+              {ct("校验签名并安装")}
             </Button>
           </>
         )}
       >
         <div className={styles.form}>
           <label className={styles.field}>
-            <span>签名者（signer）</span>
+            <span>{ct("签名者（signer）")}</span>
             <input
               data-testid="admin-plugin-zip-signer"
               value={zipSigner}
               maxLength={64}
               onChange={(event) => setZipSigner(event.target.value)}
-              placeholder="local 或已配置信任公钥的发布者名"
+              placeholder={ct("local 或已配置信任公钥的发布者名")}
             />
           </label>
           <label className={styles.field}>
-            <span>Ed25519 签名（base64）*</span>
+            <span>{ct("Ed25519 签名（base64）*")}</span>
             <textarea
               data-testid="admin-plugin-zip-signature"
               rows={3}
               value={zipSignature}
               onChange={(event) => setZipSignature(event.target.value)}
-              placeholder="由发布者离线对 manifest 签名；未签名或签名不匹配将被拒绝"
+              placeholder={ct("由发布者离线对 manifest 签名；未签名或签名不匹配将被拒绝")}
             />
           </label>
           <p className={styles.muted}>
-            本地签名由实例 secret 派生的 Ed25519 密钥生成；外部发布者需在
-            POLY_PLUGIN_TRUSTED_KEYS 中配置对应的公钥。
+            {ct("本地签名由实例 secret 派生的 Ed25519 密钥生成；外部发布者需在 POLY_PLUGIN_TRUSTED_KEYS 中配置对应的公钥。")}
           </p>
         </div>
       </Dialog>
@@ -927,13 +947,13 @@ export function AdminPluginsTab({
         onOpenChange={(open) => {
           if (!open) setDeleting(null);
         }}
-        title="卸载插件"
-        description="卸载后对应工具会从工具注册表停用，已安装的插件目录也会移除。"
+        title={ct("卸载插件")}
+        description={ct("卸载后对应工具会从工具注册表停用，已安装的插件目录也会移除。")}
         width={420}
         footer={(
           <>
             <Button variant="secondary" onClick={() => setDeleting(null)}>
-              取消
+              {ct("取消")}
             </Button>
             <Button
               variant="danger"
@@ -941,12 +961,12 @@ export function AdminPluginsTab({
               loading={uninstallPlugin.isPending}
               onClick={confirmUninstall}
             >
-              卸载
+              {ct("卸载")}
             </Button>
           </>
         )}
       >
-        <p>确定卸载「{deleting?.name}」？</p>
+        <p>{ct("确定卸载「{name}」？", { name: deleting?.name ?? "" })}</p>
       </Dialog>
     </div>
   );

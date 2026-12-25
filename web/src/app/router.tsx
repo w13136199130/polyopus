@@ -5,6 +5,7 @@ import { AppShell } from "@/layouts/AppShell";
 import { LoginPage } from "@/routes/auth/LoginPage";
 import { ComingSoonPage } from "@/routes/ComingSoonPage";
 import { CAPABILITIES } from "@/lib/capabilities.gen";
+import { useSharedUiT } from "@/lib/sharedUiI18n";
 import { NotFoundPage } from "@/routes/NotFoundPage";
 import { ChatPage } from "@/routes/chat/ChatPage";
 import { RouteError } from "./route-error";
@@ -68,9 +69,14 @@ const WorkspacePage = routePage(() =>
   import("@/routes/workspace/WorkspacePage")
     .then((m) => ({ default: m.WorkspacePage })));
 
+function RouteLoading() {
+  const t = useSharedUiT();
+  return <PageLoading label={t("载入页面…")} />;
+}
+
 function load(node: ReactNode): ReactNode {
   return (
-    <Suspense fallback={<PageLoading label="载入页面…" />}>
+    <Suspense fallback={<RouteLoading />}>
       {node}
     </Suspense>
   );

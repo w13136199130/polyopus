@@ -1,4 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
+import { useSharedUiT } from "@/lib/sharedUiI18n";
 import styles from "./states.module.css";
 
 interface Props {
@@ -7,6 +8,34 @@ interface Props {
 
 interface State {
   error: Error | null;
+}
+
+function ErrorBoundaryFallback({
+  error,
+  onRetry,
+}: {
+  error: Error;
+  onRetry: () => void;
+}) {
+  const t = useSharedUiT();
+  return (
+    <div className={styles.stateBox} role="alert">
+      <p className={`${styles.stateTitle} ${styles.stateTitleDanger}`}>{t("页面出错了")}</p>
+      <p className={styles.stateHint}>{String(error.message)}</p>
+      {error.stack ? (
+        <p className={styles.traceId}>
+          <code>{error.stack.split("\n")[1]?.trim()}</code>
+        </p>
+      ) : null}
+      <button
+        type="button"
+        className={styles.stateAction}
+        onClick={onRetry}
+      >
+        {t("重试")}
+      </button>
+    </div>
+  );
 }
 
 /**
@@ -28,22 +57,10 @@ export class ErrorBoundary extends Component<Props, State> {
   render(): ReactNode {
     if (this.state.error) {
       return (
-        <div className={styles.stateBox} role="alert">
-          <p className={`${styles.stateTitle} ${styles.stateTitleDanger}`}>页面出错了</p>
-          <p className={styles.stateHint}>{String(this.state.error.message)}</p>
-          {this.state.error.stack ? (
-            <p className={styles.traceId}>
-              <code>{this.state.error.stack.split("\n")[1]?.trim()}</code>
-            </p>
-          ) : null}
-          <button
-            type="button"
-            className={styles.stateAction}
-            onClick={() => this.setState({ error: null })}
-          >
-            重试
-          </button>
-        </div>
+        <ErrorBoundaryFallback
+          error={this.state.error}
+          onRetry={() => this.setState({ error: null })}
+        />
       );
     }
     return this.props.children;

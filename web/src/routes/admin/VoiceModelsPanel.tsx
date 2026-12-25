@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Button, Switch } from "@/components/ui";
 import type { ModelServiceRow } from "@/lib/api/wire";
+import { useAdminModelsT } from "@/lib/adminModelsI18n";
 import {
   useModelServices,
   useSaveModelFamilySettings,
@@ -33,6 +34,7 @@ function VoiceServiceCard({
   onNotice: (message: string) => void;
   onError: (message: string) => void;
 }) {
+  const ct = useAdminModelsT();
   const update = useUpdateModelService();
   const initial = service.name.trim().slice(0, 1).toUpperCase() || "V";
   const kindCode = service.providerKey.replace(/_/g, " ").toUpperCase();
@@ -40,9 +42,9 @@ function VoiceServiceCard({
   const freeLabel = unsupported
     ? null
     : !service.requiresKey || service.providerKey === "tencent_cloud"
-      ? "免费"
+      ? ct("免费")
       : service.providerKey === "xiaomi_mimo" && family === "voice_tts"
-        ? "限时免费"
+        ? ct("限时免费")
         : null;
   const free = Boolean(freeLabel);
   const canUse = service.enabled && service.configured && !unsupported;
@@ -56,7 +58,9 @@ function VoiceServiceCard({
       },
       {
         onSuccess: () =>
-          onNotice(`${next ? "已启用" : "已停用"}「${service.name}」`),
+          onNotice(next
+            ? ct("已启用「{name}」", { name: service.name })
+            : ct("已停用「{name}」", { name: service.name })),
         onError: (error) => onError(messageOf(error)),
       },
     );
@@ -78,29 +82,31 @@ function VoiceServiceCard({
         </div>
         <div className={styles.voiceBadges}>
           {unsupported ? (
-            <span className={`${styles.badge} ${styles.badgeNeutral}`}>暂不支持</span>
+            <span className={`${styles.badge} ${styles.badgeNeutral}`}>{ct("暂不支持")}</span>
           ) : null}
           {!unsupported && !service.enabled && service.configured ? (
-            <span className={`${styles.badge} ${styles.badgeNeutral}`}>未启用</span>
+            <span className={`${styles.badge} ${styles.badgeNeutral}`}>{ct("未启用")}</span>
           ) : null}
           {current && service.enabled ? (
-            <span className={`${styles.badge} ${styles.badgeGreen}`}>✓ 当前</span>
+            <span className={`${styles.badge} ${styles.badgeGreen}`}>{ct("✓ 当前")}</span>
           ) : null}
           {freeLabel ? (
             <span className={`${styles.badge} ${styles.badgeGreen}`}>{freeLabel}</span>
           ) : null}
           {service.configured ? null : (
-            <span className={`${styles.badge} ${styles.badgeNeutral}`}>未配置</span>
+            <span className={`${styles.badge} ${styles.badgeNeutral}`}>{ct("未配置")}</span>
           )}
           {service.configured && service.enabled && !current && !free ? (
-            <span className={`${styles.badge} ${styles.badgeGreen}`}>已配置</span>
+            <span className={`${styles.badge} ${styles.badgeGreen}`}>{ct("已配置")}</span>
           ) : null}
         </div>
       </div>
       <p className={styles.voiceCardDesc}>
         {unsupported
-          ? service.unsupportedReason || service.description || `${service.name} 暂不支持。`
-          : service.description || `${service.name} 语音服务。`}
+          ? service.unsupportedReason
+            || service.description
+            || ct("{name} 暂不支持。", { name: service.name })
+          : service.description || ct("{name} 语音服务。", { name: service.name })}
       </p>
       <div className={styles.voiceCardFoot}>
         {service.configured && !unsupported ? (
@@ -110,7 +116,7 @@ function VoiceServiceCard({
           >
             <Switch
               checked={service.enabled}
-              label={`启用 ${service.name}`}
+              label={ct("启用 {name}", { name: service.name })}
               testId={`model-service-toggle-${service.providerKey}`}
               onChange={toggleEnabled}
             />
@@ -118,7 +124,7 @@ function VoiceServiceCard({
         ) : null}
         <span className={styles.spacer} />
         {current && service.enabled && !unsupported ? (
-          <Button size="sm" variant="secondary" disabled>使用中</Button>
+          <Button size="sm" variant="secondary" disabled>{ct("使用中")}</Button>
         ) : null}
         {!current && canUse ? (
           <Button
@@ -127,7 +133,7 @@ function VoiceServiceCard({
             data-testid={`model-service-current-${service.providerKey}`}
             onClick={() => onSetCurrent(service)}
           >
-            设为当前
+            {ct("设为当前")}
           </Button>
         ) : null}
         {!service.builtin && !unsupported ? (
@@ -137,7 +143,7 @@ function VoiceServiceCard({
             data-testid={`model-service-configure-${service.providerKey}`}
             onClick={() => onConfigure(service)}
           >
-            配置
+            {ct("配置")}
           </Button>
         ) : null}
       </div>
@@ -151,6 +157,7 @@ export function VoiceModelsPanel({
   onNotice: (message: string) => void;
   onError: (message: string) => void;
 }) {
+  const ct = useAdminModelsT();
   const sttQuery = useModelServices("voice_stt");
   const ttsQuery = useModelServices("voice_tts");
   const save = useSaveModelFamilySettings();
@@ -180,7 +187,7 @@ export function VoiceModelsPanel({
     save.mutate(
       { family, defaultServiceId: service.serviceId },
       {
-        onSuccess: () => onNotice(`已切换到「${service.name}」`),
+        onSuccess: () => onNotice(ct("已切换到「{name}」", { name: service.name })),
         onError: (error) => onError(messageOf(error)),
       },
     );
@@ -194,7 +201,7 @@ export function VoiceModelsPanel({
     <div className={styles.familyPage}>
       <section className={styles.serviceSection} data-testid="voice-stt-section">
         <div className={styles.voiceSectionHead}>
-          <h2>语音输入 (STT)</h2>
+          <h2>{ct("语音输入 (STT)")}</h2>
         </div>
         <div className={styles.voiceGrid}>
           {sttItems.map((service) => (
@@ -213,7 +220,7 @@ export function VoiceModelsPanel({
       </section>
       <section className={styles.serviceSection} data-testid="voice-tts-section">
         <div className={styles.voiceSectionHead}>
-          <h2>语音朗读 (TTS)</h2>
+          <h2>{ct("语音朗读 (TTS)")}</h2>
         </div>
         <div className={styles.voiceGrid}>
           {ttsItems.map((service) => (

@@ -1,4 +1,10 @@
 import type { CronJobView } from "@/lib/api/wire";
+import { getLocale, type Locale } from "@/lib/i18n";
+import { operationsText } from "@/lib/operationsI18n";
+
+function dateLocale(locale: Locale): string {
+  return locale === "en-US" ? "en-US" : "zh-CN";
+}
 
 export type ScheduleKind = "cron" | "interval" | "once";
 
@@ -28,43 +34,52 @@ export function splitSchedule(schedule: string): { kind: ScheduleKind; value: st
   };
 }
 
-export function describe(schedule: string): string {
+export function describe(schedule: string, locale: Locale = getLocale()): string {
   const { kind, value } = splitSchedule(schedule);
   if (kind === "interval") {
     const seconds = Number(value);
     if (!Number.isFinite(seconds) || seconds <= 0) return schedule;
-    if (seconds % 3600 === 0) return `每 ${seconds / 3600} 小时`;
-    if (seconds % 60 === 0) return `每 ${seconds / 60} 分钟`;
-    return `每 ${seconds} 秒`;
+    if (seconds % 3600 === 0) {
+      return operationsText("每 {n} 小时", { n: seconds / 3600 }, locale);
+    }
+    if (seconds % 60 === 0) {
+      return operationsText("每 {n} 分钟", { n: seconds / 60 }, locale);
+    }
+    return operationsText("每 {n} 秒", { n: seconds }, locale);
   }
   if (kind === "once") {
     const ts = Number(value);
     return Number.isFinite(ts) && ts > 0
-      ? `单次 · ${new Date(ts * 1000).toLocaleString("zh-CN")}`
+      ? operationsText("单次 · {time}", {
+          time: new Date(ts * 1000).toLocaleString(dateLocale(locale)),
+        }, locale)
       : schedule;
   }
   const fields = value.trim().split(/\s+/);
   if (fields.length === 5) {
     const [minute, hour, dom, month, dow] = fields;
     if (minute === "0" && hour !== "*" && dom === "*" && month === "*" && dow === "*") {
-      return `每天 ${hour.padStart(2, "0")}:00`;
+      return operationsText("每天 {time}", { time: `${hour.padStart(2, "0")}:00` }, locale);
     }
     if (minute === "0" && hour !== "*" && dow === "1-5") {
-      return `工作日 ${hour.padStart(2, "0")}:00`;
+      return operationsText("工作日 {time}", { time: `${hour.padStart(2, "0")}:00` }, locale);
     }
     if (minute === "0" && hour !== "*" && dow !== "*") {
-      return `每周 ${dow} ${hour.padStart(2, "0")}:00`;
+      return operationsText("每周 {dow} {time}", {
+        dow,
+        time: `${hour.padStart(2, "0")}:00`,
+      }, locale);
     }
     if (minute.startsWith("*/") && hour === "*" && dom === "*" && month === "*" && dow === "*") {
-      return `每 ${minute.slice(2)} 分钟`;
+      return operationsText("每 {n} 分钟", { n: minute.slice(2) }, locale);
     }
   }
   return `Cron ${value}`;
 }
 
-export function fmt(ts: number | null): string {
+export function fmt(ts: number | null, locale: Locale = getLocale()): string {
   if (!ts) return "—";
-  return new Date(ts * 1000).toLocaleString("zh-CN", {
+  return new Date(ts * 1000).toLocaleString(dateLocale(locale), {
     month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit",
   });
 }
@@ -110,7 +125,7 @@ export function formOf(job: CronJobView | null, seed?: Partial<FormState> | null
         interval: "3600",
         once: "",
         timezone: defaultTimezone(),
-        text: "/polyopus 定时任务",
+        text: operationsText("/polyopus 定时任务"),
         enabled: true,
       };
   return { ...base, ...(seed ?? {}) };
@@ -128,18 +143,20 @@ export function scheduleOf(form: FormState): string {
 }
 
 /** Returns a field-level error message, or null when the form is valid. */
-export function validateForm(form: FormState): string | null {
-  if (!form.name.trim()) return "任务名称不能为空";
+export function validateForm(form: FormState, locale: Locale = getLocale()): string | null {
+  if (!form.name.trim()) return operationsText("任务名称不能为空", undefined, locale);
   if (form.kind === "cron" && form.cron.trim().split(/\s+/).length !== 5) {
-    return "Cron 需要 5 段：分 时 日 月 周";
+    return operationsText("Cron 需要 5 段：分 时 日 月 周", undefined, locale);
   }
   if (form.kind === "interval" && Number(form.interval) <= 0) {
-    return "间隔必须大于 0 秒";
+    return operationsText("间隔必须大于 0 秒", undefined, locale);
   }
   if (form.kind === "once") {
     const ts = new Date(form.once).getTime();
-    if (!Number.isFinite(ts) || ts <= Date.now()) return "单次执行时间需要晚于当前时间";
+    if (!Number.isFinite(ts) || ts <= Date.now()) {
+      return operationsText("单次执行时间需要晚于当前时间", undefined, locale);
+    }
   }
-  if (!form.text.trim()) return "发送给智能体的指令不能为空";
+  if (!form.text.trim()) return operationsText("发送给智能体的指令不能为空", undefined, locale);
   return null;
 }

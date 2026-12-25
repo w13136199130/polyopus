@@ -1,3 +1,4 @@
+import { useSharedUiT } from "@/lib/sharedUiI18n";
 import styles from "./states.module.css";
 
 export interface LoadingProps {
@@ -5,11 +6,12 @@ export interface LoadingProps {
 }
 
 /** Inline/loading-area spinner. Announces politely to screen readers. */
-export function Loading({ label = "加载中…" }: LoadingProps) {
+export function Loading({ label }: LoadingProps) {
+  const t = useSharedUiT();
   return (
     <div className={styles.loading} role="status" aria-live="polite">
       <span className={styles.spinnerLg} aria-hidden="true" />
-      <span>{label}</span>
+      <span>{label ?? t("加载中…")}</span>
     </div>
   );
 }

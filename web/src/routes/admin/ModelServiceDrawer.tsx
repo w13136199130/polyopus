@@ -11,6 +11,7 @@ import {
   useUpdateModelService,
 } from "@/features/admin/api";
 import { modelServices } from "@/lib/api/endpoints";
+import { useAdminModelsT } from "@/lib/adminModelsI18n";
 import styles from "./AdminConfig.module.css";
 import {
   apiKeyConsoleUrl,
@@ -49,6 +50,7 @@ export function ModelServiceDrawer({
   onNotice: (message: string) => void;
   onError: (message: string) => void;
 }) {
+  const ct = useAdminModelsT();
   const create = useCreateModelService();
   const update = useUpdateModelService();
   const remove = useDeleteModelService();
@@ -140,7 +142,7 @@ export function ModelServiceDrawer({
 
   async function save() {
     if (!name.trim()) {
-      onError("名称不能为空");
+      onError(ct("名称不能为空"));
       return;
     }
     const cleanModels = isGeneration
@@ -179,7 +181,7 @@ export function ModelServiceDrawer({
           apiKey: apiKey.trim(),
           config: baseConfig,
         });
-        onNotice(`已创建服务「${name.trim()}」`);
+        onNotice(ct("已创建服务「{name}」", { name: name.trim() }));
       } else if (service) {
         await update.mutateAsync({
           serviceId: service.serviceId,
@@ -189,7 +191,7 @@ export function ModelServiceDrawer({
           ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
           config: baseConfig,
         });
-        onNotice(`已保存「${name.trim()}」`);
+        onNotice(ct("已保存「{name}」", { name: name.trim() }));
       }
       onClose();
     } catch (error) {
@@ -199,7 +201,7 @@ export function ModelServiceDrawer({
 
   function fetchRemoteModels() {
     if (!baseUrl.trim()) {
-      onError("请填写 Base URL");
+      onError(ct("请填写 Base URL"));
       return;
     }
     fetchModels.mutate(
@@ -211,11 +213,11 @@ export function ModelServiceDrawer({
       {
         onSuccess: (result) => {
           if (!result.ok) {
-            onError(`获取模型列表失败：${result.detail}`);
+            onError(ct("获取模型列表失败：{detail}", { detail: result.detail }));
             return;
           }
           if (result.items.length === 0) {
-            onError("未获取到模型");
+            onError(ct("未获取到模型"));
             return;
           }
           const merged = [...modelNames];
@@ -230,7 +232,7 @@ export function ModelServiceDrawer({
             }
             return next;
           });
-          onNotice(`获取到 ${result.items.length} 个模型（新模型默认关闭）`);
+          onNotice(ct("获取到 {n} 个模型（新模型默认关闭）", { n: result.items.length }));
         },
         onError: (error) => onError(messageOf(error)),
       },
@@ -239,7 +241,7 @@ export function ModelServiceDrawer({
 
   function probeVoiceService() {
     if (!service || state.creating) {
-      onError("请先保存服务后再探测");
+      onError(ct("请先保存服务后再探测"));
       return;
     }
     testService.mutate(
@@ -247,8 +249,8 @@ export function ModelServiceDrawer({
       {
         onSuccess: (result) =>
           result.ok
-            ? onNotice(`探测通过 · ${result.detail}`)
-            : onError(`探测失败：${result.detail}`),
+            ? onNotice(ct("探测通过 · {detail}", { detail: result.detail }))
+            : onError(ct("探测失败：{detail}", { detail: result.detail })),
         onError: (error) => onError(messageOf(error)),
       },
     );
@@ -256,7 +258,7 @@ export function ModelServiceDrawer({
 
   function verifyGenerationCredentials() {
     if (!baseUrl.trim()) {
-      onError("请填写 API 地址");
+      onError(ct("请填写 API 地址"));
       return;
     }
     fetchModels.mutate(
@@ -268,14 +270,14 @@ export function ModelServiceDrawer({
       {
         onSuccess: (result) => {
           if (!result.ok) {
-            onError(`凭证验证失败：${result.detail}`);
+            onError(ct("凭证验证失败：{detail}", { detail: result.detail }));
             return;
           }
           if (result.items.length > 0) {
             setGenerationModels((prev) =>
               Array.from(new Set([...prev, ...result.items])));
           }
-          onNotice(`凭证验证通过 · ${result.detail}`);
+          onNotice(ct("凭证验证通过 · {detail}", { detail: result.detail }));
         },
         onError: (error) => onError(messageOf(error)),
       },
@@ -284,7 +286,7 @@ export function ModelServiceDrawer({
 
   function fetchGenerationModels() {
     if (!baseUrl.trim()) {
-      onError("请填写 API 地址");
+      onError(ct("请填写 API 地址"));
       return;
     }
     fetchModels.mutate(
@@ -296,16 +298,16 @@ export function ModelServiceDrawer({
       {
         onSuccess: (result) => {
           if (!result.ok) {
-            onError(`获取模型列表失败：${result.detail}`);
+            onError(ct("获取模型列表失败：{detail}", { detail: result.detail }));
             return;
           }
           if (result.items.length === 0) {
-            onError("未获取到模型");
+            onError(ct("未获取到模型"));
             return;
           }
           setGenerationModels((prev) =>
             Array.from(new Set([...prev, ...result.items])));
-          onNotice(`获取到 ${result.items.length} 个模型`);
+          onNotice(ct("获取到 {n} 个模型", { n: result.items.length }));
         },
         onError: (error) => onError(messageOf(error)),
       },
@@ -314,7 +316,7 @@ export function ModelServiceDrawer({
 
   function testGeneration(capability: "image" | "video") {
     if (!service || state.creating) {
-      onError("请先保存服务商后再测试");
+      onError(ct("请先保存服务商后再测试"));
       return;
     }
     const targetModel = capability === "image"
@@ -326,16 +328,16 @@ export function ModelServiceDrawer({
         model: targetModel || undefined,
         capability,
         input: capability === "image"
-          ? "一只橘猫坐在窗台上"
-          : "一只小猫在草地上奔跑",
+          ? ct("一只橘猫坐在窗台上")
+          : ct("一只小猫在草地上奔跑"),
       },
       {
         onSuccess: (result) =>
           result.ok
-            ? onNotice(
-              `${capability === "image" ? "图片" : "视频"}模型测试通过 · ${result.detail}`,
-            )
-            : onError(`测试失败：${result.detail}`),
+            ? onNotice(capability === "image"
+              ? ct("图片模型测试通过 · {detail}", { detail: result.detail })
+              : ct("视频模型测试通过 · {detail}", { detail: result.detail }))
+            : onError(ct("测试失败：{detail}", { detail: result.detail })),
         onError: (error) => onError(messageOf(error)),
       },
     );
@@ -360,7 +362,7 @@ export function ModelServiceDrawer({
 
   function testEmbeddingModel(modelName?: string) {
     if (!service || state.creating) {
-      onError("请先保存服务后再测试连接");
+      onError(ct("请先保存服务后再测试连接"));
       return;
     }
     const target = modelName
@@ -373,8 +375,8 @@ export function ModelServiceDrawer({
       {
         onSuccess: (result) =>
           result.ok
-            ? onNotice(`连接正常 · ${result.detail}`)
-            : onError(`连接失败：${result.detail}`),
+            ? onNotice(ct("连接正常 · {detail}", { detail: result.detail }))
+            : onError(ct("连接失败：{detail}", { detail: result.detail })),
         onError: (error) => onError(messageOf(error)),
       },
     );
@@ -383,11 +385,11 @@ export function ModelServiceDrawer({
   function addModel() {
     const value = newModelName.trim();
     if (!value) {
-      onError("请输入模型 ID");
+      onError(ct("请输入模型 ID"));
       return;
     }
     if (modelNames.includes(value)) {
-      onError("模型已在列表中");
+      onError(ct("模型已在列表中"));
       return;
     }
     setModels([...modelNames, value].join("\n"));
@@ -407,7 +409,7 @@ export function ModelServiceDrawer({
     });
     if (defaultModel === modelName) setDefaultModel("");
     if (editingModel === modelName) setEditingModel(null);
-    onNotice(`已从列表移除「${modelName}」，保存服务后生效`);
+    onNotice(ct("已从列表移除「{name}」，保存服务后生效", { name: modelName }));
   }
 
   function openModelEditor(modelName: string) {
@@ -438,13 +440,15 @@ export function ModelServiceDrawer({
             note: note.trim(),
           },
         });
-        onNotice(`已保存模型「${editingDisplayName.trim() || editingModel}」`);
+        onNotice(ct("已保存模型「{name}」", {
+          name: editingDisplayName.trim() || editingModel,
+        }));
         setEditingModel(null);
       } catch (error) {
         onError(messageOf(error));
       }
     } else {
-      onNotice("已更新模型信息，保存服务后生效");
+      onNotice(ct("已更新模型信息，保存服务后生效"));
       setEditingModel(null);
     }
   }
@@ -458,7 +462,7 @@ export function ModelServiceDrawer({
         clearApiKey: true,
       },
       {
-        onSuccess: () => onNotice(`已撤销「${service.name}」的授权`),
+        onSuccess: () => onNotice(ct("已撤销「{name}」的授权", { name: service.name })),
         onError: (error) => onError(messageOf(error)),
       },
     );
@@ -473,8 +477,8 @@ export function ModelServiceDrawer({
       });
       onNotice(
         service.isCustom
-          ? `已删除服务「${service.name}」`
-          : `已清除「${service.name}」配置`,
+          ? ct("已删除服务「{name}」", { name: service.name })
+          : ct("已清除「{name}」配置", { name: service.name }),
       );
       setConfirmDelete(false);
       onClose();
@@ -495,10 +499,12 @@ export function ModelServiceDrawer({
       <Drawer
         open={state.open}
         onOpenChange={(open) => { if (!open) onClose(); }}
-        title={state.creating ? "添加自定义服务" : `配置 ${service?.name ?? ""}`}
+        title={state.creating
+          ? ct("添加自定义服务")
+          : ct("配置 {name}", { name: service?.name ?? "" })}
         description={state.creating
-          ? "接入 OpenAI 兼容模型服务；保存后可在下方卡片中管理。"
-          : "API Key 只写不读；留空表示保持已保存的值。"}
+          ? ct("接入 OpenAI 兼容模型服务；保存后可在下方卡片中管理。")
+          : ct("API Key 只写不读；留空表示保持已保存的值。")}
         width={600}
         footer={(
           <ModelServiceDrawerFooter
@@ -573,13 +579,13 @@ export function ModelServiceDrawer({
           ) : null}
           {isEmbedding ? (
             <label className={styles.field}>
-              <span>默认模型</span>
+              <span>{ct("默认模型")}</span>
               <select
                 data-testid="model-service-default-model"
                 value={defaultModel}
                 onChange={(event) => setDefaultModel(event.target.value)}
               >
-                <option value="">使用第一个已激活的模型</option>
+                <option value="">{ct("使用第一个已激活的模型")}</option>
                 {modelNames
                   .filter((modelName) => settingOf(modelName).enabled)
                   .map((modelName) => (
@@ -588,7 +594,7 @@ export function ModelServiceDrawer({
                     </option>
                   ))}
               </select>
-              <p className={styles.hint}>测试连接时使用此模型；留空则使用第一个已激活的模型。</p>
+              <p className={styles.hint}>{ct("测试连接时使用此模型；留空则使用第一个已激活的模型。")}</p>
             </label>
           ) : null}
 
@@ -618,7 +624,7 @@ export function ModelServiceDrawer({
                 onTest={() => testEmbeddingModel()}
                 onFetchModels={fetchRemoteModels}
               />
-              <div className={styles.drawerDivider}><span>管理模型</span></div>
+              <div className={styles.drawerDivider}><span>{ct("管理模型")}</span></div>
               <EmbeddingModelManager
                 modelNames={modelNames}
                 filteredModels={filteredModels}
@@ -654,13 +660,13 @@ export function ModelServiceDrawer({
 
           {!isVoice ? (
           <label className={styles.field}>
-            <span>备注（可选）</span>
+            <span>{ct("备注（可选）")}</span>
             <textarea
               data-testid="model-service-note"
               rows={2}
               maxLength={300}
               value={note}
-              placeholder="自定义说明，仅在配置页展示"
+              placeholder={ct("自定义说明，仅在配置页展示")}
               onChange={(event) => setNote(event.target.value)}
             />
           </label>

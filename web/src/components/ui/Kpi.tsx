@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { useSharedUiT } from "@/lib/sharedUiI18n";
 import styles from "./Kpi.module.css";
 
 export interface KpiItem {
@@ -17,11 +18,12 @@ export interface KpiProps {
 
 /** One-row KPI strip (docs/52 §6): 7 segments on desktop, scrolls on narrow. */
 export function Kpi({ items, framed = true }: KpiProps) {
+  const t = useSharedUiT();
   return (
     <div
       className={`${styles.strip} ${framed ? styles.framed : ""}`}
       role="list"
-      aria-label="关键指标"
+      aria-label={t("关键指标")}
     >
       {items.map((item) => (
         <div key={item.label} className={styles.item} role="listitem">
