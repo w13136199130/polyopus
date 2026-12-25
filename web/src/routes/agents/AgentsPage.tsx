@@ -21,6 +21,7 @@ import {
 } from "@/components/ui";
 import { PageShell } from "@/layouts/PageShell";
 import { useT } from "@/lib/i18n";
+import { expertText, useExpertT } from "@/lib/expertI18n";
 import { TeamPanel } from "@/features/teams/components/TeamPanel";
 import { useCan } from "@/lib/auth/permissions";
 import { useSession } from "@/lib/auth/session";
@@ -61,14 +62,15 @@ function messageOf(error: unknown): string {
     const details = (error as { details?: Record<string, unknown> }).details;
     const missing = details?.missing;
     if (Array.isArray(missing) && missing.length > 0) {
-      return `缺少依赖：${missing.join("、")}`;
+      return expertText("缺少依赖：{list}", { list: missing.join("、") });
     }
   }
-  return error instanceof Error ? error.message : "操作失败";
+  return error instanceof Error ? error.message : expertText("操作失败");
 }
 
 export function AgentsPage() {
   const tr = useT();
+  const ct = useExpertT();
   const query = useAgents();
   const canWrite = useCan("agent:write");
   const { user } = useSession();
@@ -206,8 +208,8 @@ export function AgentsPage() {
       const result = await importBundle.mutateAsync({ bundle: parsed });
       showNotice(
         result.hashMatched
-          ? `已导入 ${result.name}，能力快照一致`
-          : `已导入 ${result.name}，外部引用未迁移`,
+          ? ct("已导入 {name}，能力快照一致", { name: result.name })
+          : ct("已导入 {name}，外部引用未迁移", { name: result.name }),
       );
       openAgent(result.agentId);
     } catch (err) {
@@ -224,7 +226,7 @@ export function AgentsPage() {
     try {
       const parsed = JSON.parse(await file.text()) as Record<string, unknown>;
       const imported = await importTemplate.mutateAsync({ template: parsed });
-      showNotice(`已导入模板「${imported.name}」`);
+      showNotice(ct("已导入模板「{name}」", { name: imported.name }));
     } catch (err) {
       showNotice(messageOf(err), "error");
     }
@@ -242,7 +244,7 @@ export function AgentsPage() {
       anchor.download = `${template.name || template.id}.template.json`;
       anchor.click();
       URL.revokeObjectURL(url);
-      showNotice(`已导出模板「${template.name}」`);
+      showNotice(ct("已导出模板「{name}」", { name: template.name }));
     } catch (err) {
       showNotice(messageOf(err), "error");
     }
@@ -257,7 +259,7 @@ export function AgentsPage() {
     if (!pendingPublish) return;
     try {
       const published = await publishAgent.mutateAsync(pendingPublish.agentId);
-      showNotice(`已发布 ${published.name} v${published.version}`);
+      showNotice(ct("已发布 {name} v{version}", { name: published.name, version: published.version }));
     } catch (err) {
       showNotice(messageOf(err), "error");
     } finally {
@@ -269,7 +271,7 @@ export function AgentsPage() {
     if (!pendingDelete) return;
     try {
       await deleteAgent.mutateAsync(pendingDelete.agentId);
-      showNotice(`已删除 ${pendingDelete.name}`);
+      showNotice(ct("已删除 {name}", { name: pendingDelete.name }));
       if (editingId === pendingDelete.agentId) setEditingId(null);
     } catch (err) {
       showNotice(messageOf(err), "error");
@@ -288,7 +290,7 @@ export function AgentsPage() {
         agentId: agent.agentId,
         body: { status: next ? "published" : "disabled" },
       });
-      showNotice(next ? `已启用 ${agent.name}` : `已停用 ${agent.name}`);
+      showNotice(next ? ct("已启用 {name}", { name: agent.name }) : ct("已停用 {name}", { name: agent.name }));
     } catch (err) {
       showNotice(messageOf(err), "error");
     }
@@ -298,7 +300,7 @@ export function AgentsPage() {
     setExpertInstalling(slug);
     try {
       const installed = await installExpert.mutateAsync(slug);
-      showNotice(`已安装专家「${name}」`);
+      showNotice(ct("已安装专家「{name}」", { name }));
       setParams(
         (prev) => {
           const next = new URLSearchParams(prev);
@@ -319,7 +321,7 @@ export function AgentsPage() {
     if (!pendingUninstall) return;
     try {
       await uninstallExpert.mutateAsync(pendingUninstall.agentId);
-      showNotice(`已卸载 ${pendingUninstall.name}`);
+      showNotice(ct("已卸载 {name}", { name: pendingUninstall.name }));
       if (editingId === pendingUninstall.agentId) setEditingId(null);
     } catch (err) {
       showNotice(messageOf(err), "error");
@@ -334,17 +336,17 @@ export function AgentsPage() {
       subtitle={tr("page.agents.subtitle")}
       actions={
         <>
-          <Button size="sm" variant="outline" disabled title="云端托管专家随 v1.1 接入">
-            添加云端专家 · v1.1
+          <Button size="sm" variant="outline" disabled title={ct("云端托管专家随 v1.1 接入")}>
+            {ct("添加云端专家 · v1.1")}
           </Button>
-          <Button size="sm" variant="outline" disabled title="托管专家随 LTS 接入">
-            新建托管专家 · LTS
+          <Button size="sm" variant="outline" disabled title={ct("托管专家随 LTS 接入")}>
+            {ct("新建托管专家 · LTS")}
           </Button>
         </>
       }
       tabs={
         <Tabs
-          ariaLabel="专家视图"
+          ariaLabel={ct("专家视图")}
           value={tab}
           onChange={(next) => setParam("tab", next, "mine")}
           items={[
@@ -360,15 +362,15 @@ export function AgentsPage() {
         {tab === "mine" ? (
           <>
             <FilterBar
-              count={`共 ${filtered.length} 个专家`}
+              count={ct("共 {n} 个专家", { n: filtered.length })}
               testId="agents-filter"
               right={
                 <>
                   <input
                     className={styles.search}
                     type="search"
-                    aria-label="搜索专家"
-                    placeholder="搜索名称、ID 或模型"
+                    aria-label={ct("搜索专家")}
+                    placeholder={ct("搜索名称、ID 或模型")}
                     value={search}
                     onChange={(event) => setParam("q", event.target.value, "")}
                   />
@@ -379,7 +381,7 @@ export function AgentsPage() {
                     onClick={() => void query.refetch()}
                     loading={query.isFetching}
                   >
-                    刷新
+                    {ct("刷新")}
                   </Button>
                   <Button size="sm" data-testid="agent-new" disabled={!canWrite} onClick={openCreate}>
                     ＋ {tr("page.agents.new")}
@@ -392,7 +394,7 @@ export function AgentsPage() {
                     loading={importBundle.isPending}
                     onClick={() => importFileRef.current?.click()}
                   >
-                    导入 .poly
+                    {ct("导入 .poly")}
                   </Button>
                   <input
                     ref={importFileRef}
@@ -407,24 +409,24 @@ export function AgentsPage() {
                     data-testid="agent-market-new"
                     onClick={() => setParam("tab", "discover", "mine")}
                   >
-                    从专家市场新建
+                    {ct("从专家市场新建")}
                   </Button>
                 </>
               }
             >
               <Chip active={scope === "all"} onClick={() => setParam("scope", "all", "all")} count={agents.length}>
-                全部
+                {ct("全部")}
               </Chip>
               <Chip active={scope === "local"} onClick={() => setParam("scope", "local", "all")} count={agents.length}>
-                本地
+                {ct("本地")}
               </Chip>
-              <Chip disabled title="云端专家随 v1.1 接入">云端</Chip>
+              <Chip disabled title={ct("云端专家随 v1.1 接入")}>{ct("云端")}</Chip>
               <Chip
                 active={scope === "shared"}
                 onClick={() => setParam("scope", "shared", "all")}
                 count={sharedCount}
               >
-                共享
+                {ct("共享")}
               </Chip>
             </FilterBar>
 
@@ -491,15 +493,15 @@ export function AgentsPage() {
         {tab === "discover" ? (
           <>
             <FilterBar
-              count={`共 ${filteredTemplates.length} 个模板`}
+              count={ct("共 {n} 个模板", { n: filteredTemplates.length })}
               testId="discover-filter"
               right={
                 <>
                   <input
                     className={styles.search}
                     type="search"
-                    aria-label="搜索专家模板"
-                    placeholder="搜索模板或标签"
+                    aria-label={ct("搜索专家模板")}
+                    placeholder={ct("搜索模板或标签")}
                     value={templateSearch}
                     onChange={(event) => setTemplateSearch(event.target.value)}
                   />
@@ -509,7 +511,7 @@ export function AgentsPage() {
                     loading={query.isFetching}
                     onClick={() => void query.refetch()}
                   >
-                    刷新
+                    {ct("刷新")}
                   </Button>
                   <Button
                     size="sm"
@@ -519,7 +521,7 @@ export function AgentsPage() {
                     loading={importTemplate.isPending}
                     onClick={() => templateFileRef.current?.click()}
                   >
-                    导入模板
+                    {ct("导入模板")}
                   </Button>
                   <input
                     ref={templateFileRef}
@@ -532,7 +534,7 @@ export function AgentsPage() {
               }
             >
               <Chip active={!templateTag} onClick={() => setTemplateTag(null)}>
-                全部
+                {ct("全部")}
               </Chip>
               {templateTags.map((tag) => (
                 <Chip
@@ -546,8 +548,8 @@ export function AgentsPage() {
             </FilterBar>
             {filteredTemplates.length === 0 ? (
               <Empty
-                title={templateSearch || templateTag ? "没有匹配的模板" : "暂无专家模板"}
-                hint="清空搜索或换一个标签试试。"
+                title={templateSearch || templateTag ? ct("没有匹配的模板") : ct("暂无专家模板")}
+                hint={ct("清空搜索或换一个标签试试。")}
               />
             ) : (
               <div className={styles.templateGrid} data-testid="discover-grid">
@@ -563,19 +565,19 @@ export function AgentsPage() {
                       </span>
                       <div className={styles.templateTitle}>
                         <b>{template.name}</b>
-                        <small>{template.model || "默认模型"}</small>
+                        <small>{template.model || ct("默认模型")}</small>
                       </div>
                     </div>
                     <p>{template.description}</p>
                     <pre className={styles.templatePrompt}>{template.systemPrompt}</pre>
                     {template.quickPrompts?.length ? (
                       <p className={styles.templateMeta}>
-                        快捷提示：{template.quickPrompts.join(" / ")}
+                        {ct("快捷提示：{list}", { list: template.quickPrompts.join(" / ") })}
                       </p>
                     ) : null}
                     {template.requiredTools?.length ? (
                       <p className={styles.templateMeta}>
-                        所需工具：{template.requiredTools.join("、")}
+                        {ct("所需工具：{list}", { list: template.requiredTools.join("、") })}
                       </p>
                     ) : null}
                     <div className={styles.templateFoot}>
@@ -587,7 +589,7 @@ export function AgentsPage() {
                           data-testid="agent-template-export"
                           onClick={() => void exportTemplate(template)}
                         >
-                          导出
+                          {ct("导出")}
                         </Button>
                         <Button
                           size="sm"
@@ -598,7 +600,7 @@ export function AgentsPage() {
                             setCreateOpen(true);
                           }}
                         >
-                          使用模板
+                          {ct("使用模板")}
                         </Button>
                       </div>
                     </div>
@@ -613,14 +615,14 @@ export function AgentsPage() {
             >
               <div className={styles.expertMarketHead}>
                 <div>
-                  <b>专家市场</b>
-                  <span>安装后创建专家，并自动装配其技能包。</span>
+                  <b>{ct("专家市场")}</b>
+                  <span>{ct("安装后创建专家，并自动装配其技能包。")}</span>
                 </div>
                 <input
                   className={styles.search}
                   type="search"
-                  aria-label="搜索专家市场"
-                  placeholder="搜索专家或场景"
+                  aria-label={ct("搜索专家市场")}
+                  placeholder={ct("搜索专家或场景")}
                   data-testid="expert-market-search"
                   value={expertSearch}
                   onChange={(event) => setExpertSearch(event.target.value)}
@@ -631,20 +633,20 @@ export function AgentsPage() {
                   loading={expertQuery.isFetching}
                   onClick={() => void expertQuery.refetch()}
                 >
-                  刷新
+                  {ct("刷新")}
                 </Button>
               </div>
               {expertQuery.isLoading ? (
-                <Loading label="加载专家市场…" />
+                <Loading label={ct("加载专家市场…")} />
               ) : expertQuery.isError ? (
                 <ErrorState
-                  message="专家市场加载失败"
+                  message={ct("专家市场加载失败")}
                   onRetry={() => void expertQuery.refetch()}
                 />
               ) : (expertQuery.data?.items ?? []).length === 0 ? (
                 <Empty
-                  title={expertSearch ? "没有匹配的专家包" : "专家市场暂无可安装条目"}
-                  hint={expertSearch ? "换个关键词试试。" : "稍后重试或检查专家市场连接。"}
+                  title={expertSearch ? ct("没有匹配的专家包") : ct("专家市场暂无可安装条目")}
+                  hint={expertSearch ? ct("换个关键词试试。") : ct("稍后重试或检查专家市场连接。")}
                 />
               ) : (
                 <div className={styles.templateGrid} data-testid="expert-market-grid">
@@ -660,12 +662,12 @@ export function AgentsPage() {
                         </span>
                         <div className={styles.templateTitle}>
                           <b>{entry.name}</b>
-                          <small>{entry.scene || "专家包"}</small>
+                          <small>{entry.scene || ct("专家包")}</small>
                         </div>
                       </div>
-                      <p>{entry.description || "暂无描述"}</p>
+                      <p>{entry.description || ct("暂无描述")}</p>
                       <div className={styles.templateFoot}>
-                        <span>{entry.skillCount} 个技能</span>
+                        <span>{ct("{n} 个技能", { n: entry.skillCount })}</span>
                         <Button
                           size="sm"
                           data-testid="expert-market-install"
@@ -673,7 +675,7 @@ export function AgentsPage() {
                           loading={expertInstalling === entry.slug}
                           onClick={() => void installMarketExpert(entry.slug, entry.name)}
                         >
-                          安装为专家
+                          {ct("安装为专家")}
                         </Button>
                       </div>
                     </article>
@@ -714,7 +716,7 @@ export function AgentsPage() {
         canWrite={canWrite}
         initialTemplateId={createTemplate}
         onCreated={(agent) => {
-          showNotice(`已创建草稿 ${agent.name}`);
+          showNotice(ct("已创建草稿 {name}", { name: agent.name }));
           if (createTemplate) setEditingId(agent.agentId);
           setCreateTemplate(null);
         }}
@@ -732,8 +734,8 @@ export function AgentsPage() {
       <Dialog
         open={pendingUninstall !== null}
         onOpenChange={(open) => { if (!open) setPendingUninstall(null); }}
-        title="卸载专家包"
-        description="会删除该专家以及安装时创建的技能包。"
+        title={ct("卸载专家包")}
+        description={ct("会删除该专家以及安装时创建的技能包。")}
         width={420}
         align="top"
         footer={(
@@ -742,7 +744,7 @@ export function AgentsPage() {
               variant="secondary"
               onClick={() => setPendingUninstall(null)}
             >
-              取消
+              {ct("取消")}
             </Button>
             <Button
               variant="danger"
@@ -750,14 +752,13 @@ export function AgentsPage() {
               data-testid="agent-uninstall-confirm"
               onClick={() => void confirmUninstall()}
             >
-              卸载
+              {ct("卸载")}
             </Button>
           </>
         )}
       >
         <p>
-          卸载「{pendingUninstall?.name}」后，专家与其市场技能包都会被移除；
-          已产生的历史会话不受影响。
+          {ct("卸载「{name}」后，专家与其市场技能包都会被移除；已产生的历史会话不受影响。", { name: pendingUninstall?.name ?? "" })}
         </p>
       </Dialog>
 

@@ -3,6 +3,7 @@ import { StatusTag, Switch } from "@/components/ui";
 import { useCan } from "@/lib/auth/permissions";
 import type { AgentRow } from "@/lib/api/wire";
 import icons from "@/layouts/icons";
+import { expertText, useExpertT } from "@/lib/expertI18n";
 import type { AgentManagePanel } from "./manage/AgentManageDrawers";
 import styles from "./AgentCard.module.css";
 
@@ -15,9 +16,11 @@ function accentFor(agentId: string): string {
 }
 
 function statusLabel(agent: AgentRow): string {
-  if (agent.status === "published") return `已发布 v${agent.version}`;
-  if (agent.status === "disabled") return "已停用";
-  return "草稿";
+  if (agent.status === "published") {
+    return expertText("已发布 v{version}", { version: agent.version });
+  }
+  if (agent.status === "disabled") return expertText("已停用");
+  return expertText("草稿");
 }
 
 const MENU: Array<[AgentManagePanel, string]> = [
@@ -88,6 +91,7 @@ export function AgentCard({
   onToggle,
   onManage,
 }: AgentCardProps) {
+  const ct = useExpertT();
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const canChannels = useCan("channel:read");
@@ -128,7 +132,7 @@ export function AgentCard({
         </span>
         <div className={styles.identity}>
           <b className={styles.name} title={agent.name}>{agent.name}</b>
-          <span className={styles.id} title={agent.agentId}>专家 ID · {agent.agentId}</span>
+          <span className={styles.id} title={agent.agentId}>{ct("专家 ID · {id}", { id: agent.agentId })}</span>
           <div className={styles.meta}>
             <StatusTag
               tone={agent.status === "published" ? "green" : "amber"}
@@ -139,53 +143,55 @@ export function AgentCard({
             {agent.tagline ? (
               <span className={styles.model}>{agent.tagline}</span>
             ) : null}
-            <span className={styles.model}>{agent.model || "默认模型"}</span>
+            <span className={styles.model}>{agent.model || ct("默认模型")}</span>
             {agent.market?.source === "expert-market" ? (
-              <span className={styles.model}>专家市场</span>
+              <span className={styles.model}>{ct("专家市场")}</span>
             ) : null}
             {shared ? (
-              <span className={styles.model}>共享 · 只读</span>
+              <span className={styles.model}>{ct("共享 · 只读")}</span>
             ) : null}
           </div>
         </div>
         <Switch
           checked={published}
-          label={published ? `停用 ${agent.name}` : `启用 ${agent.name}`}
+          label={published
+            ? ct("停用 {name}", { name: agent.name })
+            : ct("启用 {name}", { name: agent.name })}
           testId={`agent-toggle-${agent.agentId}`}
           disabled={!canManage || !onToggle}
           onChange={(next) => onToggle?.(next)}
         />
       </div>
-      <p className={styles.desc}>{agent.description || "无描述"}</p>
+      <p className={styles.desc}>{agent.description || ct("无描述")}</p>
       <div className={styles.actions}>
         <IconAction
-          label="工作区"
+          label={ct("工作区")}
           path={icons.folder}
           testId="agent-workspace"
           onClick={() => onWorkspace?.()}
         />
         <IconAction
-          label="刷新"
+          label={ct("刷新")}
           path={icons.refresh}
           testId="agent-refresh"
           onClick={() => onRefresh?.()}
         />
         <IconAction
-          label="编辑专家"
+          label={ct("编辑专家")}
           path={icons.edit}
           testId="agent-open"
           disabled={!canManage}
           onClick={onOpen}
         />
         <IconAction
-          label="删除专家"
+          label={ct("删除专家")}
           path={icons.trash}
           testId="agent-delete"
           disabled={!canManage}
           onClick={onDelete}
         />
         <IconAction
-          label={published ? "更新发布" : "发布"}
+          label={published ? ct("更新发布") : ct("发布")}
           path={icons.upload}
           testId="agent-publish"
           disabled={!canManage}
@@ -195,8 +201,8 @@ export function AgentCard({
           <button
             type="button"
             className={styles.iconButton}
-            title={canManage ? "更多" : "共享专家只读"}
-            aria-label="更多"
+            title={canManage ? ct("更多") : ct("共享专家只读")}
+            aria-label={ct("更多")}
             aria-expanded={menuOpen}
             data-testid="agent-more"
             disabled={!canManage}
@@ -218,7 +224,7 @@ export function AgentCard({
                     onManage?.(panel);
                   }}
                 >
-                  {label}
+                  {ct(label)}
                 </button>
               ))}
               {onUninstall ? (
@@ -233,7 +239,7 @@ export function AgentCard({
                       onUninstall();
                     }}
                   >
-                    卸载专家包
+                    {ct("卸载专家包")}
                   </button>
                 </>
               ) : null}
@@ -247,7 +253,7 @@ export function AgentCard({
           data-testid="agent-try"
           onClick={onTest}
         >
-          对话
+          {ct("对话")}
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d={icons.chev} />
           </svg>

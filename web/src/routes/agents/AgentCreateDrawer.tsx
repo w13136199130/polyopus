@@ -5,6 +5,7 @@ import {
   useCreateAgentFromTemplate,
 } from "@/features/agents/api";
 import type { AgentRow, AgentTemplate } from "@/lib/api/wire";
+import { useExpertT } from "@/lib/expertI18n";
 import styles from "./AgentsPage.module.css";
 
 export interface AgentCreateDrawerProps {
@@ -25,6 +26,7 @@ export function AgentCreateDrawer({
   initialTemplateId,
   onCreated,
 }: AgentCreateDrawerProps) {
+  const ct = useExpertT();
   const createAgent = useCreateAgent();
   const createFromTemplate = useCreateAgentFromTemplate();
   const toast = useToast();
@@ -56,7 +58,7 @@ export function AgentCreateDrawer({
       onCreated(created);
       onOpenChange(false);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "创建失败");
+      toast.error(err instanceof Error ? err.message : ct("创建失败"));
     }
   }
 
@@ -64,11 +66,11 @@ export function AgentCreateDrawer({
     <Drawer
       open={open}
       onOpenChange={onOpenChange}
-      title="新建专家"
-      description="创建后为草稿，发布前不会进入对话选择器。"
+      title={ct("新建专家")}
+      description={ct("创建后为草稿，发布前不会进入对话选择器。")}
       footer={
         <>
-          <Button variant="ghost" onClick={() => onOpenChange(false)}>取消</Button>
+          <Button variant="ghost" onClick={() => onOpenChange(false)}>{ct("取消")}</Button>
           <Button
             type="submit"
             form="agent-create-form"
@@ -76,33 +78,33 @@ export function AgentCreateDrawer({
             loading={createAgent.isPending || createFromTemplate.isPending}
             disabled={!canWrite || !name.trim()}
           >
-            创建专家
+            {ct("创建专家")}
           </Button>
         </>
       }
     >
       <form id="agent-create-form" className={styles.form} onSubmit={(event) => void submit(event)}>
         <label className={styles.field}>
-          <span>模板</span>
+          <span>{ct("模板")}</span>
           <select
             data-testid="agent-template"
             value={template}
             onChange={(event) => applyTemplate(event.target.value)}
           >
-            <option value="">（空白）</option>
+            <option value="">{ct("（空白）")}</option>
             {templates.map((item) => (
               <option key={item.id} value={item.id}>{item.name}</option>
             ))}
           </select>
         </label>
         <label className={styles.field}>
-          <span>名称 *</span>
+          <span>{ct("名称 *")}</span>
           <input
             data-testid="agent-name"
             required
             maxLength={100}
             autoFocus
-            placeholder="例如：发布检查员"
+            placeholder={ct("例如：发布检查员")}
             value={name}
             onChange={(event) => setName(event.target.value)}
           />

@@ -2,6 +2,7 @@
 
 import * as RadixDialog from "@radix-ui/react-dialog";
 import type { ReactNode } from "react";
+import { useExpertT } from "@/lib/expertI18n";
 import styles from "./AgentModuleDialog.module.css";
 
 export function AgentModuleDialog({
@@ -15,6 +16,7 @@ export function AgentModuleDialog({
   /** Workspace-like content owns its own padding and header. */
   flush?: boolean;
 }) {
+  const ct = useExpertT();
   return (
     <RadixDialog.Root open={open} onOpenChange={onOpenChange}>
       <RadixDialog.Portal>
@@ -24,7 +26,7 @@ export function AgentModuleDialog({
           aria-describedby={undefined}
         >
           <header className={styles.head}>
-            <RadixDialog.Close className={styles.close} aria-label="关闭">
+            <RadixDialog.Close className={styles.close} aria-label={ct("关闭")}>
               ×
             </RadixDialog.Close>
             <RadixDialog.Title className={styles.title}>{title}</RadixDialog.Title>

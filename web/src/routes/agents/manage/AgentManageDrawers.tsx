@@ -24,6 +24,7 @@ import { SubagentsPanel } from "@/routes/personalization/SubagentsPanel";
 import { MbtiPanel } from "@/routes/personalization/MbtiPanel";
 import { MemoryPanel } from "@/routes/personalization/MemoryPanel";
 import { AgentModuleDialog } from "./AgentModuleDialog";
+import { useExpertT } from "@/lib/expertI18n";
 import styles from "../AgentsPage.module.css";
 
 export type AgentManagePanel =
@@ -38,11 +39,12 @@ interface PanelProps {
 }
 
 function SkillsManagePanel({ agent, onClose }: PanelProps) {
+  const ct = useExpertT();
   return (
     <AgentModuleDialog
       open
       onOpenChange={(next) => { if (!next) onClose(); }}
-      title="技能"
+      title={ct("技能")}
     >
       <SkillsPanel expertId={agent.agentId} embedded />
     </AgentModuleDialog>
@@ -50,11 +52,12 @@ function SkillsManagePanel({ agent, onClose }: PanelProps) {
 }
 
 function MbtiManagePanel({ agent, onClose }: PanelProps) {
+  const ct = useExpertT();
   return (
     <AgentModuleDialog
       open
       onOpenChange={(next) => { if (!next) onClose(); }}
-      title="MBTI 风格偏好"
+      title={ct("MBTI 风格偏好")}
     >
       <MbtiPanel agent={agent} />
     </AgentModuleDialog>
@@ -62,11 +65,12 @@ function MbtiManagePanel({ agent, onClose }: PanelProps) {
 }
 
 function MemoryManagePanel({ agent, onClose }: PanelProps) {
+  const ct = useExpertT();
   return (
     <AgentModuleDialog
       open
       onOpenChange={(next) => { if (!next) onClose(); }}
-      title="记忆"
+      title={ct("记忆")}
     >
       <MemoryPanel agentId={agent.agentId} />
     </AgentModuleDialog>
@@ -74,11 +78,12 @@ function MemoryManagePanel({ agent, onClose }: PanelProps) {
 }
 
 function SubagentsManagePanel({ agent, onClose }: PanelProps) {
+  const ct = useExpertT();
   return (
     <AgentModuleDialog
       open
       onOpenChange={(next) => { if (!next) onClose(); }}
-      title="子智能体管理"
+      title={ct("子智能体管理")}
     >
       <SubagentsPanel agent={agent} />
     </AgentModuleDialog>
@@ -88,6 +93,7 @@ function SubagentsManagePanel({ agent, onClose }: PanelProps) {
 type ToolTab = "builtin" | "plugin" | "collab";
 
 function ToolsPanel({ agent, onClose, onNotice, onError }: PanelProps) {
+  const ct = useExpertT();
   const canWrite = useCan("agent:write");
   const toolsQuery = useAgentTools(agent.agentId);
   const catalogQuery = useTools();
@@ -145,7 +151,7 @@ function ToolsPanel({ agent, onClose, onNotice, onError }: PanelProps) {
       onNotice(message);
     } catch (err) {
       setDraft(previous);
-      onError(err instanceof Error ? err.message : "保存失败");
+      onError(err instanceof Error ? err.message : ct("保存失败"));
     } finally {
       setSaving(false);
     }
@@ -155,60 +161,64 @@ function ToolsPanel({ agent, onClose, onNotice, onError }: PanelProps) {
     const rows = draft.map((row) => (
       row.toolKey === item.toolKey ? { ...row, enabled: next } : row
     ));
-    void persistTools(rows, `${item.label}已${next ? "启用" : "停用"}`);
+    void persistTools(
+      rows,
+      next
+        ? ct("已启用 {name}", { name: item.label })
+        : ct("已停用 {name}", { name: item.label }),
+    );
   }
 
   return (
     <AgentModuleDialog
       open
       onOpenChange={(next) => { if (!next) onClose(); }}
-      title="工具"
+      title={ct("工具")}
       footer={(
         <>
-          <span className={styles.muted}>开关切换后立即保存</span>
+          <span className={styles.muted}>{ct("开关切换后立即保存")}</span>
           <span className={styles.spacer} />
-          <Button variant="secondary" onClick={onClose}>关闭</Button>
+          <Button variant="secondary" onClick={onClose}>{ct("关闭")}</Button>
         </>
       )}
     >
       <Tabs
-        ariaLabel="工具分区"
+        ariaLabel={ct("工具分区")}
         size="lg"
         value={tab}
         onChange={(next) => setTab(next as ToolTab)}
         items={[
           {
-            key: "builtin", label: "内置工具", badge: builtin.length,
+            key: "builtin", label: ct("内置工具"), badge: builtin.length,
             testId: "agent-tools-tab-builtin",
           },
           {
-            key: "plugin", label: "插件工具", badge: plugin.length,
+            key: "plugin", label: ct("插件工具"), badge: plugin.length,
             testId: "agent-tools-tab-plugin",
           },
           {
-            key: "collab", label: "智能体协作", badge: collab.length,
+            key: "collab", label: ct("智能体协作"), badge: collab.length,
             testId: "agent-tools-tab-collab",
           },
         ]}
       />
       <p className={styles.moduleNote}>
-        关闭后模型将无法调用该工具；系统必需工具不可关闭。
-        插件工具安装后会出现在这里。
+        {ct("关闭后模型将无法调用该工具；系统必需工具不可关闭。插件工具安装后会出现在这里。")}
       </p>
       {toolsQuery.isLoading || catalogQuery.isLoading ? (
-        <Loading label="载入工具…" />
+        <Loading label={ct("载入工具…")} />
       ) : toolsQuery.isError ? (
         <ErrorState
-          message="工具加载失败"
+          message={ct("工具加载失败")}
           onRetry={() => void toolsQuery.refetch()}
         />
       ) : active.length === 0 ? (
         <Empty
           title={
-            tab === "plugin" ? "暂无插件工具"
-              : tab === "collab" ? "暂无协作工具" : "暂无可配置工具"
+            tab === "plugin" ? ct("暂无插件工具")
+              : tab === "collab" ? ct("暂无协作工具") : ct("暂无可配置工具")
           }
-          hint={tab === "plugin" ? "在插件管理中安装带工具的插件。" : undefined}
+          hint={tab === "plugin" ? ct("在插件管理中安装带工具的插件。") : undefined}
         />
       ) : (
         groupEntries.map(([category, items]) => (
@@ -225,14 +235,14 @@ function ToolsPanel({ agent, onClose, onNotice, onError }: PanelProps) {
                     </span>
                     <Switch
                       testId="agent-tool-toggle"
-                      label={`启用 ${item.label}`}
+                      label={ct("启用 {name}", { name: item.label })}
                       checked={item.enabled}
                       disabled={!canWrite || busy}
                       onChange={(next) => toggleTool(item, next)}
                     />
                   </div>
                   <p className={styles.moduleCardDesc}>
-                    {item.description || "暂无说明"}
+                    {item.description || ct("暂无说明")}
                   </p>
                 </article>
               ))}
@@ -245,6 +255,7 @@ function ToolsPanel({ agent, onClose, onNotice, onError }: PanelProps) {
 }
 
 function PluginsPanel({ onClose, onNotice, onError }: PanelProps) {
+  const ct = useExpertT();
   const canWrite = useCan("admin:write");
   const pluginsQuery = usePlugins();
   const togglePlugin = useTogglePlugin();
@@ -255,10 +266,12 @@ function PluginsPanel({ onClose, onNotice, onError }: PanelProps) {
       { pluginId: plugin.pluginId, enabled: next },
       {
         onSuccess: () => onNotice(
-          `${next ? "已启用" : "已停用"}插件「${plugin.name}」`,
+          next
+            ? ct("已启用插件「{name}」", { name: plugin.name })
+            : ct("已停用插件「{name}」", { name: plugin.name }),
         ),
         onError: (err) => onError(
-          err instanceof Error ? err.message : "插件状态更新失败",
+          err instanceof Error ? err.message : ct("插件状态更新失败"),
         ),
       },
     );
@@ -268,24 +281,24 @@ function PluginsPanel({ onClose, onNotice, onError }: PanelProps) {
     <AgentModuleDialog
       open
       onOpenChange={(next) => { if (!next) onClose(); }}
-      title="插件"
+      title={ct("插件")}
       footer={(
         <>
-          <span className={styles.muted}>插件由实例统一安装和授权</span>
+          <span className={styles.muted}>{ct("插件由实例统一安装和授权")}</span>
           <span className={styles.spacer} />
           {canWrite ? (
             <Link to="/admin?tab=plugins" onClick={onClose}>
-              <Button variant="outline">打开插件管理</Button>
+              <Button variant="outline">{ct("打开插件管理")}</Button>
             </Link>
           ) : null}
         </>
       )}
     >
       <p className={styles.moduleNote}>
-        插件由实例统一安装；这里控制实例级启停，启用后可在个性化或工具抽屉中按专家装配工具。
+        {ct("插件由实例统一安装；这里控制实例级启停，启用后可在个性化或工具抽屉中按专家装配工具。")}
       </p>
       <div className={styles.moduleToolbar}>
-        <span className={styles.muted}>已安装 {items.length} 个插件</span>
+        <span className={styles.muted}>{ct("已安装 {n} 个插件", { n: items.length })}</span>
         <span className={styles.spacer} />
         <Button
           size="sm"
@@ -293,20 +306,20 @@ function PluginsPanel({ onClose, onNotice, onError }: PanelProps) {
           loading={pluginsQuery.isFetching}
           onClick={() => void pluginsQuery.refetch()}
         >
-          刷新
+          {ct("刷新")}
         </Button>
       </div>
       {pluginsQuery.isLoading ? (
-        <Loading label="载入插件…" />
+        <Loading label={ct("载入插件…")} />
       ) : pluginsQuery.isError ? (
         <ErrorState
-          message="插件加载失败"
+          message={ct("插件加载失败")}
           onRetry={() => void pluginsQuery.refetch()}
         />
       ) : items.length === 0 ? (
         <Empty
-          title="还没有安装插件"
-          hint="到插件管理从插件市场安装真实可执行插件。"
+          title={ct("还没有安装插件")}
+          hint={ct("到插件管理从插件市场安装真实可执行插件。")}
         />
       ) : (
         <div className={styles.moduleGrid}>
@@ -322,7 +335,9 @@ function PluginsPanel({ onClose, onNotice, onError }: PanelProps) {
                   </span>
                   <Switch
                     testId="agent-plugin-toggle"
-                    label={`${enabled ? "停用" : "启用"} ${plugin.name}`}
+                    label={enabled
+                      ? ct("停用 {name}", { name: plugin.name })
+                      : ct("启用 {name}", { name: plugin.name })}
                     checked={enabled}
                     disabled={!canWrite || plugin.status === "failed"}
                     onChange={(next) => toggle(plugin, next)}
@@ -330,19 +345,19 @@ function PluginsPanel({ onClose, onNotice, onError }: PanelProps) {
                 </div>
                 <p className={styles.moduleCardDesc}>
                   {plugin.tools.length
-                    ? `工具：${plugin.tools.slice(0, 4).join("、")}`
-                    : "未注册工具"}
+                    ? ct("工具：{list}", { list: plugin.tools.slice(0, 4).join("、") })
+                    : ct("未注册工具")}
                 </p>
                 <div className={styles.moduleCardFoot}>
                   <StatusTag tone={
                     enabled ? "green"
                       : plugin.status === "failed" ? "red" : "neutral"
                   }>
-                    {enabled ? "已启用"
-                      : plugin.status === "failed" ? "异常" : "已停用"}
+                    {enabled ? ct("已启用")
+                      : plugin.status === "failed" ? ct("异常") : ct("已停用")}
                   </StatusTag>
                   <span className={styles.muted}>
-                    {plugin.signed ? "已签名" : "未签名"} · {plugin.permissions.length} 项权限
+                    {plugin.signed ? ct("已签名") : ct("未签名")} · {ct("{n} 项权限", { n: plugin.permissions.length })}
                   </span>
                 </div>
               </article>
@@ -365,6 +380,7 @@ const MORE_CHANNELS: Array<[string, string, string]> = [
 ];
 
 function ChannelsPanel({ agent, onClose, onNotice, onError }: PanelProps) {
+  const ct = useExpertT();
   const channelsQuery = useAgentChannels(agent.agentId);
   const save = useSetAgentChannels(agent.agentId);
   const items = channelsQuery.data?.items ?? [];
@@ -376,10 +392,12 @@ function ChannelsPanel({ agent, onClose, onNotice, onError }: PanelProps) {
       : enabledIds.filter((id) => id !== row.channelId);
     save.mutate(ids, {
       onSuccess: () => onNotice(
-        `${next ? "已绑定" : "已解绑"}通道「${row.displayName}」`,
+        next
+          ? ct("已绑定通道「{name}」", { name: row.displayName })
+          : ct("已解绑通道「{name}」", { name: row.displayName }),
       ),
       onError: (err) => onError(
-        err instanceof Error ? err.message : "通道绑定失败",
+        err instanceof Error ? err.message : ct("通道绑定失败"),
       ),
     });
   }
@@ -388,20 +406,20 @@ function ChannelsPanel({ agent, onClose, onNotice, onError }: PanelProps) {
     <AgentModuleDialog
       open
       onOpenChange={(next) => { if (!next) onClose(); }}
-      title="通道"
+      title={ct("通道")}
       footer={(
         <>
-          <span className={styles.muted}>一个通道只路由到一个专家</span>
+          <span className={styles.muted}>{ct("一个通道只路由到一个专家")}</span>
           <span className={styles.spacer} />
           <Link to="/channels" onClick={onClose}>
-            <Button variant="outline">打开通道管理</Button>
+            <Button variant="outline">{ct("打开通道管理")}</Button>
           </Link>
         </>
       )}
     >
       <div className={styles.moduleToolbar}>
         <span className={styles.muted}>
-          当前支持 4 个通道，{agent.name} 已绑定 {enabledIds.length} 个
+          {ct("当前支持 4 个通道，{name} 已绑定 {n} 个", { name: agent.name, n: enabledIds.length })}
         </span>
         <span className={styles.spacer} />
         <Button
@@ -410,17 +428,17 @@ function ChannelsPanel({ agent, onClose, onNotice, onError }: PanelProps) {
           loading={channelsQuery.isFetching}
           onClick={() => void channelsQuery.refetch()}
         >
-          刷新
+          {ct("刷新")}
         </Button>
       </div>
       <p className={styles.moduleNote}>
-        打开表示该通道的消息由「{agent.name}」接收；通道本身仍是实例级配置。
+        {ct("打开表示该通道的消息由「{name}」接收；通道本身仍是实例级配置。", { name: agent.name })}
       </p>
       {channelsQuery.isLoading ? (
-        <Loading label="载入通道…" />
+        <Loading label={ct("载入通道…")} />
       ) : channelsQuery.isError ? (
         <ErrorState
-          message="通道加载失败"
+          message={ct("通道加载失败")}
           onRetry={() => void channelsQuery.refetch()}
         />
       ) : (
@@ -428,29 +446,31 @@ function ChannelsPanel({ agent, onClose, onNotice, onError }: PanelProps) {
           {items.map((row) => (
             <article key={row.channelId} className={styles.moduleCard}>
               <div className={styles.moduleCardHead}>
-                <span className={styles.moduleIcon}>飞</span>
+                <span className={styles.moduleIcon}>{ct("飞")}</span>
                 <span className={styles.moduleIdentity}>
                   <b>{row.displayName}</b>
                   <small>{row.appId ?? row.kind}</small>
                 </span>
                 <Switch
                   testId="agent-channel-toggle"
-                  label={`${row.enabled ? "解绑" : "绑定"} ${row.displayName}`}
+                  label={row.enabled
+                    ? ct("解绑 {name}", { name: row.displayName })
+                    : ct("绑定 {name}", { name: row.displayName })}
                   checked={row.enabled}
                   disabled={save.isPending}
                   onChange={(next) => toggle(row, next)}
                 />
               </div>
               <p className={styles.moduleCardDesc}>
-                群消息自动建单，审批结果回传飞书。
+                {ct("群消息自动建单，审批结果回传飞书。")}
               </p>
               <div className={styles.moduleCardFoot}>
                 <StatusTag tone={row.status === "active" ? "green" : "neutral"}>
-                  {row.status === "active" ? "已启用" : "已停用"}
+                  {row.status === "active" ? ct("已启用") : ct("已停用")}
                 </StatusTag>
                 {!row.enabled && row.boundAgentName ? (
                   <span className={styles.muted}>
-                    当前绑定：{row.boundAgentName}
+                    {ct("当前绑定：{name}", { name: row.boundAgentName })}
                   </span>
                 ) : null}
                 {row.lastError ? (
@@ -467,12 +487,12 @@ function ChannelsPanel({ agent, onClose, onNotice, onError }: PanelProps) {
               <div className={styles.moduleCardHead}>
                 <span className={styles.moduleIcon}>{name.slice(0, 1)}</span>
                 <span className={styles.moduleIdentity}>
-                  <b>{name}</b>
-                  <small>{detail}</small>
+                  <b>{ct(name)}</b>
+                  <small>{ct(detail)}</small>
                 </span>
-                <StatusTag tone="neutral">{tag}</StatusTag>
+                <StatusTag tone="neutral">{ct(tag)}</StatusTag>
               </div>
-              <p className={styles.moduleCardDesc}>当前版本只接入飞书。</p>
+              <p className={styles.moduleCardDesc}>{ct("当前版本只接入飞书。")}</p>
             </article>
           ))}
         </div>

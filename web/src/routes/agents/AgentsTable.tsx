@@ -1,5 +1,6 @@
 import { Button, Table, type Column } from "@/components/ui";
 import type { AgentRow } from "@/lib/api/wire";
+import { useExpertT } from "@/lib/expertI18n";
 import styles from "./AgentsPage.module.css";
 
 export interface AgentsTableProps {
@@ -26,23 +27,24 @@ export function AgentsTable({
   onPublish,
   onDelete,
 }: AgentsTableProps) {
+  const ct = useExpertT();
   const columns: Array<Column<AgentRow>> = [
     {
       key: "name",
-      header: "专家",
+      header: ct("专家"),
       render: (agent) => (
         <div className={styles.cellName}>
           <b>{agent.name}</b>
           <small>{agent.agentId}</small>
           {canWrite && !canManage(agent) ? (
-            <small>共享 · 只读</small>
+            <small>{ct("共享 · 只读")}</small>
           ) : null}
         </div>
       ),
     },
     {
       key: "status",
-      header: "状态",
+      header: ct("状态"),
       width: "110px",
       render: (agent) => (
         <span
@@ -51,25 +53,27 @@ export function AgentsTable({
           }`}
           data-testid="agent-status"
         >
-          {agent.status === "published" ? `已发布 v${agent.version}` : "草稿"}
+          {agent.status === "published"
+            ? ct("已发布 v{version}", { version: agent.version })
+            : ct("草稿")}
         </span>
       ),
     },
     {
       key: "model",
-      header: "模型",
+      header: ct("模型"),
       width: "160px",
-      render: (agent) => agent.model || "默认模型",
+      render: (agent) => agent.model || ct("默认模型"),
     },
     {
       key: "updated",
-      header: "更新时间",
+      header: ct("更新时间"),
       width: "110px",
       render: (agent) => updatedAt(agent.updatedAt),
     },
     {
       key: "actions",
-      header: "操作",
+      header: ct("操作"),
       width: "220px",
       render: (agent) => {
         const manageable = canWrite && canManage(agent);
@@ -81,16 +85,16 @@ export function AgentsTable({
               disabled={!manageable}
               onClick={() => onOpen(agent)}
             >
-              打开
+              {ct("打开")}
             </Button>
             <Button size="sm" variant="ghost" disabled={!manageable} onClick={() => onTest(agent)}>
-              试运行
+              {ct("试运行")}
             </Button>
             <Button size="sm" variant="ghost" disabled={!manageable} onClick={() => onPublish(agent)}>
-              发布
+              {ct("发布")}
             </Button>
             <Button size="sm" variant="ghost" disabled={!manageable} onClick={() => onDelete(agent)}>
-              删除
+              {ct("删除")}
             </Button>
           </div>
         );
@@ -101,7 +105,7 @@ export function AgentsTable({
   return (
     <div className={styles.tableWrap}>
       <Table
-        caption="专家列表"
+        caption={ct("专家列表")}
         columns={columns}
         rows={agents}
         rowKey={(agent) => agent.agentId}

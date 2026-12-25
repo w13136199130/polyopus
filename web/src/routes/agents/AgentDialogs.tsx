@@ -1,5 +1,6 @@
 import { Button, Dialog } from "@/components/ui";
 import type { AgentRow } from "@/lib/api/wire";
+import { useExpertT } from "@/lib/expertI18n";
 import styles from "./AgentDialogs.module.css";
 
 export interface AgentDialogProps {
@@ -10,55 +11,61 @@ export interface AgentDialogProps {
 }
 
 export function DialogPublish({ agent, loading, onCancel, onConfirm }: AgentDialogProps) {
+  const ct = useExpertT();
   return (
     <Dialog
       open={agent !== null}
       onOpenChange={(open) => { if (!open) onCancel(); }}
-      title="发布新版本"
-      description={agent ? `将把「${agent.name}」的当前草稿发布为不可变新版本。` : undefined}
+      title={ct("发布新版本")}
+      description={agent
+        ? ct("将把「{name}」的当前草稿发布为不可变新版本。", { name: agent.name })
+        : undefined}
       footer={
         <>
-          <Button variant="ghost" onClick={onCancel}>取消</Button>
+          <Button variant="ghost" onClick={onCancel}>{ct("取消")}</Button>
           <Button
             data-testid="confirm-agent-publish"
             loading={loading}
             onClick={onConfirm}
           >
-            确认发布
+            {ct("确认发布")}
           </Button>
         </>
       }
     >
       <p className={styles.note}>
-        已发布版本不可修改；正在进行的会话继续使用其锁定的旧版本。
+        {ct("已发布版本不可修改；正在进行的会话继续使用其锁定的旧版本。")}
       </p>
     </Dialog>
   );
 }
 
 export function DialogDelete({ agent, loading, onCancel, onConfirm }: AgentDialogProps) {
+  const ct = useExpertT();
   return (
     <Dialog
       open={agent !== null}
       onOpenChange={(open) => { if (!open) onCancel(); }}
-      title="确认删除专家"
-      description={agent ? `将删除「${agent.name}」及其草稿。` : undefined}
+      title={ct("确认删除专家")}
+      description={agent
+        ? ct("将删除「{name}」及其草稿。", { name: agent.name })
+        : undefined}
       footer={
         <>
-          <Button variant="ghost" onClick={onCancel}>取消</Button>
+          <Button variant="ghost" onClick={onCancel}>{ct("取消")}</Button>
           <Button
             variant="danger"
             data-testid="confirm-agent-delete"
             loading={loading}
             onClick={onConfirm}
           >
-            确认删除
+            {ct("确认删除")}
           </Button>
         </>
       }
     >
       <p className={styles.note}>
-        已发布的历史版本记录将一并删除；此操作不可撤销。
+        {ct("已发布的历史版本记录将一并删除；此操作不可撤销。")}
       </p>
     </Dialog>
   );

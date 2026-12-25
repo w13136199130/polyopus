@@ -122,6 +122,16 @@ test("chat page body renders English copy", async ({ page }) => {
   await expect(page.getByTestId("new-chat").first()).toContainText("New chat");
 });
 
+test("experts page body renders English copy", async ({ page }) => {
+  await login(page);
+  await page.goto("/agents");
+  await switchToEnglish(page);
+  await expect(page.getByRole("heading", { name: "Experts", level: 1 })).toBeVisible();
+  await expect(page.getByTestId("agent-new")).toContainText("New expert");
+  await expect(page.getByPlaceholder("Search name, ID or model")).toBeVisible();
+  await expect(page.getByTestId("agents-filter")).toContainText("All");
+});
+
 test("account menu language toggle switches locale without reload", async ({ page }) => {
   await login(page);
   await expect(page.locator("html")).toHaveAttribute("lang", "zh-CN");

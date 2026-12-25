@@ -4,6 +4,7 @@ import { Button, Dialog, Drawer, Empty, ErrorState, Loading, useToastFeedback } 
 import { useCan } from "@/lib/auth/permissions";
 import type { AgentRow, TeamMode, TeamRow } from "@/lib/api/wire";
 import { useCreateTeam, useRunTeam, useStopTeam, useTeams } from "@/features/teams/api";
+import { useExpertT } from "@/lib/expertI18n";
 import styles from "./TeamPanel.module.css";
 
 function dateOf(ts: number): string {
@@ -52,26 +53,27 @@ function TeamCard({
   onRun: () => void;
   onStop: () => void;
 }) {
+  const ct = useExpertT();
   return (
     <article className={styles.card} data-testid="team-row">
       <header className={styles.head}>
         <div className={styles.titleBlock}>
           <h2 className={styles.name}>{team.name}</h2>
-          <span className={styles.count}>{team.memberCount} 名成员</span>
+          <span className={styles.count}>{ct("{n} 名成员", { n: team.memberCount })}</span>
         </div>
         <span className={styles.updated}>{dateOf(team.updatedAt)}</span>
       </header>
-      <p className={styles.desc}>{team.description || "无描述"}</p>
+      <p className={styles.desc}>{team.description || ct("无描述")}</p>
       {team.members.length === 0 ? (
-        <span className={styles.noMembers}>暂无成员</span>
+        <span className={styles.noMembers}>{ct("暂无成员")}</span>
       ) : (
         <div className={styles.members}>
           {team.members.map((member) => (
             <span key={member.agentId} className={styles.member}>
-              {member.role === "lead" ? <i className={styles.lead}>负责人</i> : null}
+              {member.role === "lead" ? <i className={styles.lead}>{ct("负责人")}</i> : null}
               {member.name}
               <em className={styles.memberState}>
-                {member.status === "published" ? `v${member.version}` : "草稿"}
+                {member.status === "published" ? `v${member.version}` : ct("草稿")}
               </em>
             </span>
           ))}
@@ -83,13 +85,13 @@ function TeamCard({
           size="sm"
           data-testid="team-run"
           disabled={!canWrite || team.memberCount === 0}
-          title={team.memberCount === 0 ? "先给团队添加成员" : undefined}
+          title={team.memberCount === 0 ? ct("先给团队添加成员") : undefined}
           onClick={onRun}
         >
-          运行
+          {ct("运行")}
         </Button>
         <Button size="sm" variant="ghost" disabled={!canWrite} onClick={onStop}>
-          停止
+          {ct("停止")}
         </Button>
       </div>
     </article>
@@ -97,6 +99,7 @@ function TeamCard({
 }
 
 function LatestRunSummary({ team }: { team: TeamRow }) {
+  const ct = useExpertT();
   const run = team.latestRun;
   if (!run) return null;
   const tasks = run.plan?.tasks ?? [];
@@ -106,11 +109,11 @@ function LatestRunSummary({ team }: { team: TeamRow }) {
   return (
     <section className={styles.latestRun} data-testid="team-latest-run">
       <div className={styles.runMeta} data-testid="team-latest-run-meta">
-        <span>状态：{RUN_STATE_LABEL[run.state] ?? run.state}</span>
-        <span>模式：{MODE_LABEL[run.mode] ?? run.mode}</span>
-        <span>规划：{PLANNER_LABEL[run.planner] ?? run.planner}</span>
+        <span>{ct("状态：{value}", { value: ct(RUN_STATE_LABEL[run.state] ?? run.state) })}</span>
+        <span>{ct("模式：{value}", { value: ct(MODE_LABEL[run.mode] ?? run.mode) })}</span>
+        <span>{ct("规划：{value}", { value: ct(PLANNER_LABEL[run.planner] ?? run.planner) })}</span>
         {run.fallbackReason ? (
-          <span data-testid="team-fallback-reason">降级：{run.fallbackReason}</span>
+          <span data-testid="team-fallback-reason">{ct("降级：{reason}", { reason: run.fallbackReason })}</span>
         ) : null}
       </div>
       {tasks.length === 0 ? (
@@ -137,13 +140,13 @@ function LatestRunSummary({ team }: { team: TeamRow }) {
                   <strong>{task.id}</strong>
                   <span>{delegation?.speaker ?? task.memberAgentId}</span>
                   <span data-testid="team-task-state">
-                    {TASK_STATE_LABEL[delegation?.state ?? "pending"]
-                      ?? delegation?.state ?? "待运行"}
+                    {ct(TASK_STATE_LABEL[delegation?.state ?? "pending"]
+                      ?? delegation?.state ?? "待运行")}
                   </span>
-                  <span>优先级 {task.priority ?? 0}</span>
+                  <span>{ct("优先级 {n}", { n: task.priority ?? 0 })}</span>
                   {task.dependsOn?.length ? (
                     <span data-testid="team-task-deps">
-                      依赖 {task.dependsOn.join("、")}
+                      {ct("依赖 {list}", { list: task.dependsOn.join("、") })}
                     </span>
                   ) : null}
                 </div>
@@ -155,7 +158,7 @@ function LatestRunSummary({ team }: { team: TeamRow }) {
                 ) : null}
                 {artifacts.length ? (
                   <div className={styles.taskArtifacts} data-testid="team-task-artifacts">
-                    产物：{artifacts.map((item) => (
+                    {ct("产物：")}{artifacts.map((item) => (
                       <code key={String(item.artifactId ?? item.ref)}>
                         {String(item.artifactId ?? item.ref ?? "")}
                       </code>
@@ -173,6 +176,7 @@ function LatestRunSummary({ team }: { team: TeamRow }) {
 
 /** Team roster + create/run/stop (v1.1 orchestration slice 2). */
 export function TeamPanel({ agents }: { agents: readonly AgentRow[] }) {
+  const ct = useExpertT();
   const query = useTeams();
   const navigate = useNavigate();
   const canWrite = useCan("team:write");
@@ -191,9 +195,9 @@ export function TeamPanel({ agents }: { agents: readonly AgentRow[] }) {
   return (
     <div data-testid="teams-page" className={styles.wrap}>
       <div className={styles.toolbar}>
-        <span className={styles.toolbarCount}>共 {items.length} 个团队</span>
+        <span className={styles.toolbarCount}>{ct("共 {n} 个团队", { n: items.length })}</span>
         <Button size="sm" variant="ghost" onClick={() => void query.refetch()} loading={query.isFetching}>
-          刷新
+          {ct("刷新")}
         </Button>
         <Button
           size="sm"
@@ -204,24 +208,23 @@ export function TeamPanel({ agents }: { agents: readonly AgentRow[] }) {
             setCreateOpen(true);
           }}
         >
-          ＋ 新建团队
+          ＋ {ct("新建团队")}
         </Button>
       </div>
 
       <p className={styles.executionNote} data-testid="team-execution-note">
-        支持并行派发与监督者模式：默认同一任务发送给成员；监督者模式由负责人模型规划任务 DAG
-        （依赖/优先级/预算），规划失败自动降级为并行兜底；成员之间不进行协商。
+        {ct("支持并行派发与监督者模式：默认同一任务发送给成员；监督者模式由负责人模型规划任务 DAG（依赖/优先级/预算），规划失败自动降级为并行兜底；成员之间不进行协商。")}
       </p>
 
       {query.isLoading ? (
-        <Loading label="载入团队…" />
+        <Loading label={ct("载入团队…")} />
       ) : query.isError ? (
-        <ErrorState message="团队加载失败" onRetry={() => void query.refetch()} />
+        <ErrorState message={ct("团队加载失败")} onRetry={() => void query.refetch()} />
       ) : items.length === 0 ? (
         <Empty
-          title="还没有团队"
-          hint="创建一个团队并选入已发布专家，运行时会并行派发同一任务并汇总结果。"
-          action={canWrite ? { label: "新建团队", onClick: () => setCreateOpen(true) } : undefined}
+          title={ct("还没有团队")}
+          hint={ct("创建一个团队并选入已发布专家，运行时会并行派发同一任务并汇总结果。")}
+          action={canWrite ? { label: ct("新建团队"), onClick: () => setCreateOpen(true) } : undefined}
         />
       ) : (
         <div className={styles.grid}>
@@ -248,7 +251,7 @@ export function TeamPanel({ agents }: { agents: readonly AgentRow[] }) {
         pending={createTeam.isPending}
         onCreate={async (body) => {
           const team = await createTeam.mutateAsync(body);
-          setNotice(`已创建团队 ${team.name}`);
+          setNotice(ct("已创建团队 {name}", { name: team.name }));
         }}
         onError={setError}
       />
@@ -265,9 +268,11 @@ export function TeamPanel({ agents }: { agents: readonly AgentRow[] }) {
           });
           setRunTarget(null);
           const label = result.mode === "supervisor"
-            ? `监督者${result.planner === "fallback" ? "（已降级）" : ""}`
-            : "并行派发";
-          setNotice(`已以${label}派发 ${result.delegations.length} 名成员`);
+            ? ct("监督者{mode}", { mode: result.planner === "fallback" ? ct("（已降级）") : "" })
+            : ct("并行派发");
+          setNotice(ct("已以{mode}派发 {n} 名成员", {
+            mode: label, n: result.delegations.length,
+          }));
           navigate(`/chat/${encodeURIComponent(result.roomThreadId)}`);
         }}
         onError={setError}
@@ -276,11 +281,13 @@ export function TeamPanel({ agents }: { agents: readonly AgentRow[] }) {
       <Dialog
         open={stopTarget !== null}
         onOpenChange={(open) => { if (!open) setStopTarget(null); }}
-        title="停止团队运行"
-        description={stopTarget ? `将停止「${stopTarget.name}」当前房间内的运行。` : undefined}
+        title={ct("停止团队运行")}
+        description={stopTarget
+          ? ct("将停止「{name}」当前房间内的运行。", { name: stopTarget.name })
+          : undefined}
         footer={
           <>
-            <Button variant="ghost" onClick={() => setStopTarget(null)}>取消</Button>
+            <Button variant="ghost" onClick={() => setStopTarget(null)}>{ct("取消")}</Button>
             <Button
               variant="danger"
               data-testid="team-stop-confirm"
@@ -288,18 +295,18 @@ export function TeamPanel({ agents }: { agents: readonly AgentRow[] }) {
               onClick={() => {
                 if (!stopTarget) return;
                 stopTeam.mutate(stopTarget.teamId, {
-                  onSuccess: () => setNotice(`已停止 ${stopTarget.name}`),
-                  onError: (err) => setError(err instanceof Error ? err.message : "停止失败"),
+                  onSuccess: () => setNotice(ct("已停止 {name}", { name: stopTarget.name })),
+                  onError: (err) => setError(err instanceof Error ? err.message : ct("停止失败")),
                   onSettled: () => setStopTarget(null),
                 });
               }}
             >
-              确认停止
+              {ct("确认停止")}
             </Button>
           </>
         }
       >
-        <p className={styles.stopNote}>正在执行的成员并行派发会收到停止请求；已产生的任务保留。</p>
+        <p className={styles.stopNote}>{ct("正在执行的成员并行派发会收到停止请求；已产生的任务保留。")}</p>
       </Dialog>
     </div>
   );
@@ -324,6 +331,7 @@ function CreateTeamDrawer({
   }) => Promise<void>;
   onError: (message: string) => void;
 }) {
+  const ct = useExpertT();
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [leadId, setLeadId] = useState("");
@@ -340,11 +348,11 @@ function CreateTeamDrawer({
     <Drawer
       open={open}
       onOpenChange={(next) => { if (!next) reset(); onOpenChange(next); }}
-      title="新建团队"
-      description="成员需为已发布专家；运行时并行派发同一任务并确定性汇总，当前没有自动规划型协调者。"
+      title={ct("新建团队")}
+      description={ct("成员需为已发布专家；运行时并行派发同一任务并确定性汇总，当前没有自动规划型协调者。")}
       footer={
         <>
-          <Button variant="ghost" onClick={() => onOpenChange(false)}>取消</Button>
+          <Button variant="ghost" onClick={() => onOpenChange(false)}>{ct("取消")}</Button>
           <Button
             type="submit"
             form="team-create-form"
@@ -352,7 +360,7 @@ function CreateTeamDrawer({
             loading={pending}
             disabled={!canWrite || !name.trim()}
           >
-            创建团队
+            {ct("创建团队")}
           </Button>
         </>
       }
@@ -371,33 +379,33 @@ function CreateTeamDrawer({
             reset();
             onOpenChange(false);
           }).catch((err: unknown) => {
-            onError(err instanceof Error ? err.message : "创建团队失败");
+            onError(err instanceof Error ? err.message : ct("创建团队失败"));
           });
         }}
       >
         <label className={styles.field}>
-          <span>团队名称 *</span>
+          <span>{ct("团队名称 *")}</span>
           <input data-testid="team-name" required maxLength={100} value={name}
-            onChange={(event) => setName(event.target.value)} placeholder="例如：发布保障组" />
+            onChange={(event) => setName(event.target.value)} placeholder={ct("例如：发布保障组")} />
         </label>
         <label className={styles.field}>
-          <span>描述</span>
+          <span>{ct("描述")}</span>
           <textarea rows={2} value={description}
             onChange={(event) => setDescription(event.target.value)} />
         </label>
         <label className={styles.field}>
-          <span>负责人（仅展示，不参与自动派发）</span>
+          <span>{ct("负责人（仅展示，不参与自动派发）")}</span>
           <select data-testid="team-lead" value={leadId} onChange={(event) => setLeadId(event.target.value)}>
-            <option value="">（暂不指定）</option>
+            <option value="">{ct("（暂不指定）")}</option>
             {agents.map((agent) => (
               <option key={agent.agentId} value={agent.agentId}>{agent.name}</option>
             ))}
           </select>
         </label>
         <div className={styles.field}>
-          <span>成员</span>
+          <span>{ct("成员")}</span>
           <div className={styles.memberPick}>
-            {agents.length === 0 ? <em>还没有已发布专家</em> : null}
+            {agents.length === 0 ? <em>{ct("还没有已发布专家")}</em> : null}
             {agents.map((agent) => (
               <label key={agent.agentId} className={styles.check} data-testid="team-member-option">
                 <input
@@ -439,6 +447,7 @@ function RunTeamDrawer({
   ) => Promise<void>;
   onError: (message: string) => void;
 }) {
+  const ct = useExpertT();
   const [task, setTask] = useState("");
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [mode, setMode] = useState<TeamMode>("parallel_fanout");
@@ -459,11 +468,11 @@ function RunTeamDrawer({
     <Drawer
       open={team !== null}
       onOpenChange={(open) => { if (!open) onClose(); }}
-      title="运行团队"
+      title={ct("运行团队")}
       description={team?.name}
       footer={
         <>
-          <Button variant="ghost" onClick={onClose}>取消</Button>
+          <Button variant="ghost" onClick={onClose}>{ct("取消")}</Button>
           <Button
             type="submit"
             form="team-run-form"
@@ -471,7 +480,7 @@ function RunTeamDrawer({
             loading={pending}
             disabled={!canWrite || !task.trim() || (selected.size === 0 && workers.length === 0)}
           >
-            开始运行
+            {ct("开始运行")}
           </Button>
         </>
       }
@@ -490,29 +499,29 @@ function RunTeamDrawer({
               maxTotalSeconds: Math.max(1, Number(maxTotalSeconds) || 3600),
             },
           ).catch((err: unknown) => {
-            onError(err instanceof Error ? err.message : "团队派发失败");
+            onError(err instanceof Error ? err.message : ct("团队派发失败"));
           });
         }}
       >
         <p className={styles.runNote} data-testid="team-run-note">
           {mode === "supervisor"
-            ? "监督者模式：负责人模型先规划任务 DAG（依赖、优先级与预算），规划失败自动降级为并行兜底；成员之间不协商。"
-            : "并行派发：同一任务会原样发送给所选成员，结束后汇总各自结果；没有协调者自动拆解或协商。"}
+            ? ct("监督者模式：负责人模型先规划任务 DAG（依赖、优先级与预算），规划失败自动降级为并行兜底；成员之间不协商。")
+            : ct("并行派发：同一任务会原样发送给所选成员，结束后汇总各自结果；没有协调者自动拆解或协商。")}
         </p>
         <label className={styles.field}>
-          <span>执行模式</span>
+          <span>{ct("执行模式")}</span>
           <select
             data-testid="team-run-mode"
             value={mode}
             onChange={(event) => setMode(event.target.value as TeamMode)}
           >
-            <option value="parallel_fanout">并行派发</option>
-            <option value="supervisor">监督者模式</option>
+            <option value="parallel_fanout">{ct("并行派发")}</option>
+            <option value="supervisor">{ct("监督者模式")}</option>
           </select>
         </label>
         <div className={styles.budgetRow}>
           <label className={styles.field}>
-            <span>最大任务数（预算）</span>
+            <span>{ct("最大任务数（预算）")}</span>
             <input
               data-testid="team-budget-max-tasks"
               type="number"
@@ -523,7 +532,7 @@ function RunTeamDrawer({
             />
           </label>
           <label className={styles.field}>
-            <span>最长运行秒数（预算）</span>
+            <span>{ct("最长运行秒数（预算）")}</span>
             <input
               data-testid="team-budget-max-seconds"
               type="number"
@@ -535,20 +544,20 @@ function RunTeamDrawer({
           </label>
         </div>
         <label className={styles.field}>
-          <span>任务内容 *</span>
+          <span>{ct("任务内容 *")}</span>
           <textarea
             data-testid="team-run-task"
             rows={4}
             required
             value={task}
             onChange={(event) => setTask(event.target.value)}
-            placeholder="例如：检查本周发布说明，分别核对变更、风险和回滚步骤。"
+            placeholder={ct("例如：检查本周发布说明，分别核对变更、风险和回滚步骤。")}
           />
         </label>
         <div className={styles.field}>
-          <span>参与成员（不选则全部成员）</span>
+          <span>{ct("参与成员（不选则全部成员）")}</span>
           <div className={styles.memberPick}>
-            {workers.length === 0 ? <em>团队还没有普通成员，请先补充成员。</em> : null}
+            {workers.length === 0 ? <em>{ct("团队还没有普通成员，请先补充成员。")}</em> : null}
             {workers.map((member) => (
               <label key={member.agentId} className={styles.check}>
                 <input
