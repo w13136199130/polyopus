@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { Button, Dialog, Drawer, ErrorState, Loading, StatusTag, Switch, useToastFeedback } from "@/components/ui";
 import { PageShell } from "@/layouts/PageShell";
+import { useT } from "@/lib/i18n";
 import type { ChannelRouteInput, ChannelRow } from "@/lib/api/wire";
 import { useCan } from "@/lib/auth/permissions";
 import { useSession } from "@/lib/auth/session";
@@ -55,6 +56,7 @@ const MORE_KINDS = [
 
 /** 通道页：卡片网格 + 飞书配置抽屉 (docs/52 §10). */
 export function ChannelsPage() {
+  const tr = useT();
   const canWrite = useCan("channel:write");
   const { user } = useSession();
   const userId = user?.userId ?? "";
@@ -116,11 +118,11 @@ export function ChannelsPage() {
 
   return (
     <PageShell
-      title="通道"
-      subtitle="当前已接入飞书适配器：消息进入任务中心、审批结果可回传；其他通道需实现 ChannelAdapter 后开放。"
+      title={tr("page.channels.title")}
+      subtitle={tr("page.channels.subtitle")}
       actions={
         <>
-          <Link to="/sources" className={styles.linkBtn}>Webhook 来源</Link>
+          <Link to="/sources" className={styles.linkBtn}>{tr("page.sources.title")}</Link>
           <Button
             size="sm"
             data-testid="channel-new"

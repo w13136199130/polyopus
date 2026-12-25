@@ -1,6 +1,7 @@
 import { useCallback, useState } from "react";
 import { Button } from "@/components/ui";
 import { PageShell } from "@/layouts/PageShell";
+import { useT } from "@/lib/i18n";
 import { ConnectorsTab } from "./ConnectorsTab";
 
 /**
@@ -8,6 +9,7 @@ import { ConnectorsTab } from "./ConnectorsTab";
  * separate destinations now; this page owns only connector instances.
  */
 export function ConnectionsPage() {
+  const tr = useT();
   // Pending request survives remounts inside the tab; the child clears it once
   // the drawer opens.
   const [mcpPending, setMcpPending] = useState(false);
@@ -15,8 +17,8 @@ export function ConnectionsPage() {
 
   return (
     <PageShell
-      title="连接器"
-      subtitle="Webhook 可投递事件，自定义 MCP 可发现并调用工具，OpenAPI / Swagger 文档可一键导入为工具；GitHub/飞书支持 OAuth2（PKCE/刷新/撤销），邮箱支持 IMAP 探测与邮件读取。"
+      title={tr("page.connections.title")}
+      subtitle={tr("page.connections.subtitle")}
       actions={
         <Button
           size="sm"

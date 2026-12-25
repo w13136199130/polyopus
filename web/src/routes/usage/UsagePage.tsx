@@ -17,6 +17,7 @@ import {
   type Column,
 } from "@/components/ui";
 import { PageShell } from "@/layouts/PageShell";
+import { useT } from "@/lib/i18n";
 import { useCan } from "@/lib/auth/permissions";
 import { useAgents } from "@/features/agents/api";
 import { useAdminUsers } from "@/features/admin/api";
@@ -124,6 +125,7 @@ function UserFilter({
 }
 
 export function UsagePage() {
+  const tr = useT();
   const [params, setParams] = useSearchParams();
   const canUsers = useCan("user:read");
   const agentsQuery = useAgents();
@@ -193,8 +195,8 @@ export function UsagePage() {
 
   return (
     <PageShell
-      title="Token 统计"
-      subtitle="页面展示的 Token 用量仅供参考；部分消耗尚未纳入统计。"
+      title={tr("page.usage.title")}
+      subtitle={tr("page.usage.subtitle")}
       actions={
         <Button
           variant="secondary"
@@ -206,7 +208,7 @@ export function UsagePage() {
             agentId: agentId || undefined,
           })}
         >
-          导出 CSV
+          {tr("page.usage.export")}
         </Button>
       }
       tabs={
@@ -264,7 +266,7 @@ export function UsagePage() {
         ) : summary.isError ? (
           <ErrorState message="用量加载失败" onRetry={() => void summary.refetch()} />
         ) : !data || turns === 0 ? (
-          <Empty title="该范围还没有用量" hint="发几轮对话后，这里会出现 token 与成本统计。" />
+          <Empty title={tr("page.usage.emptyTitle")} hint={tr("page.usage.emptyHint")} />
         ) : view === "overview" ? (
           <UsageOverview
             range={range}

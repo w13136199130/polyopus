@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { Navigate, useSearchParams } from "react-router";
 import { Button, Empty, ErrorState, Loading, Switch, Tabs, useToastFeedback } from "@/components/ui";
 import { PageShell } from "@/layouts/PageShell";
+import { useT } from "@/lib/i18n";
 import { useCan } from "@/lib/auth/permissions";
 import type { AgentToolBinding } from "@/lib/api/wire";
 import { useAgents } from "@/features/agents/api";
@@ -104,6 +105,7 @@ function AgentToolsPanel({ onNotice }: { onNotice: (message: string) => void }) 
 }
 
 export function ExtensionsPage() {
+  const tr = useT();
   const canWrite = useCan("extension:write");
   const toolsQuery = useTools();
   const setToolGlobal = useSetToolGlobal();
@@ -126,8 +128,8 @@ export function ExtensionsPage() {
 
   return (
     <PageShell
-      title="扩展"
-      subtitle="插件从插件市场或 ZIP 安装；工具设置只缩小权限，永不扩大策略。"
+      title={tr("page.extensions.title")}
+      subtitle={tr("page.extensions.subtitle")}
       tabs={
         <Tabs
           ariaLabel="扩展视图"

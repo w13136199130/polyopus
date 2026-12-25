@@ -45,7 +45,7 @@ import {
   useWorkspaceTree,
   type BulkThreadAction,
 } from "@/features/chat/api";
-import { useLocale } from "@/lib/i18n";
+import { useLocale, useT } from "@/lib/i18n";
 import {
   pendingApprovalsForTurn,
   useAnswerAttention,
@@ -93,6 +93,7 @@ import {
 import styles from "./ChatPage.module.css";
 
 export function ChatPage() {
+  const tr = useT();
   const { user } = useSession();
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
@@ -197,10 +198,10 @@ export function ChatPage() {
     next.delete("new");
     setParams(next, { replace: true });
     createThread.mutate(
-      { title: "新对话", agentId: null },
+      { title: tr("page.chat.newThread"), agentId: null },
       { onSuccess: (thread) => setParams({ threadId: thread.threadId }) },
     );
-  }, [newRequested, canWrite, params, setParams, createThread]);
+  }, [newRequested, canWrite, params, setParams, createThread, tr]);
   const activeModels = modelsQuery.data?.items ?? [];
   const modelSource = modelsQuery.data?.source;
   const simulated = modelSource === "fake";
@@ -368,11 +369,11 @@ export function ChatPage() {
         ? (active.agentId ?? null) === target
         : draft?.threadId === threadId && draft.agentId === target);
     if (alreadyDraft) {
-      toast.info("当前对话还没有发送消息，已沿用这个会话。");
+      toast.info(tr("page.chat.emptyReuse"));
       return;
     }
     createThread.mutate(
-      { title: "新对话", agentId: target },
+      { title: tr("page.chat.newThread"), agentId: target },
       {
         onSuccess: (thread) => {
           draftThreadRef.current = { threadId: thread.threadId, agentId: target };
@@ -405,7 +406,7 @@ export function ChatPage() {
       setPendingSend({ content, attachmentIds });
       setPendingMode(overrideMode ?? mode);
       createThread.mutate(
-        { title: content.slice(0, 24) || "新对话", agentId: draftAgent || null },
+        { title: content.slice(0, 24) || tr("page.chat.newThread"), agentId: draftAgent || null },
         {
           onSuccess: (thread) => setParams({ threadId: thread.threadId }),
           onError: () => {
@@ -732,7 +733,7 @@ export function ChatPage() {
                   onRetry={() => void messagesQuery.refetch()}
                 />
                 <Button size="sm" variant="secondary" onClick={() => handleCreate(null)}>
-                  新建对话
+                  {tr("page.chat.newConversation")}
                 </Button>
               </div>
             ) : (

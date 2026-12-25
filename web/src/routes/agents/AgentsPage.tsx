@@ -20,6 +20,7 @@ import {
   type ToastTone,
 } from "@/components/ui";
 import { PageShell } from "@/layouts/PageShell";
+import { useT } from "@/lib/i18n";
 import { TeamPanel } from "@/features/teams/components/TeamPanel";
 import { useCan } from "@/lib/auth/permissions";
 import { useSession } from "@/lib/auth/session";
@@ -67,6 +68,7 @@ function messageOf(error: unknown): string {
 }
 
 export function AgentsPage() {
+  const tr = useT();
   const query = useAgents();
   const canWrite = useCan("agent:write");
   const { user } = useSession();
@@ -328,8 +330,8 @@ export function AgentsPage() {
 
   return (
     <PageShell
-      title="专家"
-      subtitle="草稿可改；发布后的版本不可变，旧会话继续锁定旧版本。"
+      title={tr("page.agents.title")}
+      subtitle={tr("page.agents.subtitle")}
       actions={
         <>
           <Button size="sm" variant="outline" disabled title="云端托管专家随 v1.1 接入">
@@ -346,9 +348,9 @@ export function AgentsPage() {
           value={tab}
           onChange={(next) => setParam("tab", next, "mine")}
           items={[
-            { key: "mine", label: "我的专家" },
-            { key: "team", label: "我的团队" },
-            { key: "discover", label: "发现专家" },
+            { key: "mine", label: tr("page.agents.tabMine") },
+            { key: "team", label: tr("page.agents.tabTeam") },
+            { key: "discover", label: tr("page.agents.tabDiscover") },
           ]}
         />
       }
@@ -380,7 +382,7 @@ export function AgentsPage() {
                     刷新
                   </Button>
                   <Button size="sm" data-testid="agent-new" disabled={!canWrite} onClick={openCreate}>
-                    ＋ 新建专家
+                    ＋ {tr("page.agents.new")}
                   </Button>
                   <Button
                     size="sm"
@@ -427,25 +429,25 @@ export function AgentsPage() {
             </FilterBar>
 
             {query.isLoading ? (
-              <Loading label="载入专家…" />
+              <Loading label={tr("page.agents.loading")} />
             ) : query.isError ? (
-              <ErrorState message="专家加载失败" onRetry={() => void query.refetch()} />
+              <ErrorState message={tr("page.agents.loadError")} onRetry={() => void query.refetch()} />
             ) : agents.length === 0 ? (
               <Empty
-                title="暂无专家"
-                hint="从模板创建一个，或直接输入名称新建。"
-                action={canWrite ? { label: "新建专家", onClick: openCreate } : undefined}
+                title={tr("page.agents.emptyTitle")}
+                hint={tr("page.agents.emptyHint")}
+                action={canWrite ? { label: tr("page.agents.new"), onClick: openCreate } : undefined}
               />
             ) : scoped.length === 0 ? (
               <Empty
-                title="暂无共享专家"
-                hint="其他成员把专家设为共享后会出现在这里。"
+                title={tr("page.agents.emptySharedTitle")}
+                hint={tr("page.agents.emptySharedHint")}
               />
             ) : filtered.length === 0 ? (
               <Empty
-                title="没有匹配的专家"
-                hint="换个关键词，或清空搜索。"
-                action={{ label: "清空搜索", onClick: () => setParam("q", "", "") }}
+                title={tr("page.agents.noMatchTitle")}
+                hint={tr("page.agents.noMatchHint")}
+                action={{ label: tr("page.agents.clearSearch"), onClick: () => setParam("q", "", "") }}
               />
             ) : view === "table" ? (
               <AgentsTable

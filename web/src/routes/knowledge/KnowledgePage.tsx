@@ -7,6 +7,7 @@ import { useDeferredValue, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button, Empty, Tabs, useToastFeedback } from "@/components/ui";
 import { PageShell } from "@/layouts/PageShell";
+import { useT } from "@/lib/i18n";
 import { useCan } from "@/lib/auth/permissions";
 import { useSession } from "@/lib/auth/session";
 import { knowledge } from "@/lib/api/endpoints";
@@ -63,6 +64,7 @@ function downloadJson(name: string, value: unknown) {
 }
 
 export function KnowledgePage() {
+  const tr = useT();
   const canWrite = useCan("knowledge:write");
   const { user } = useSession();
   const userId = user?.userId ?? "";
@@ -237,8 +239,8 @@ export function KnowledgePage() {
 
   return (
     <PageShell
-      title="知识库"
-      subtitle="Markdown 按标题切片；检索命中带文档与标题引用。"
+      title={tr("page.knowledge.title")}
+      subtitle={tr("page.knowledge.subtitle")}
       actions={
         <Button
           size="sm"
@@ -247,7 +249,7 @@ export function KnowledgePage() {
           disabled={!active}
           onClick={() => setSettingsOpen(true)}
         >
-          知识库设置
+          {tr("page.knowledge.settings")}
         </Button>
       }
     >
@@ -268,9 +270,9 @@ export function KnowledgePage() {
         <section className={styles.panel}>
           {!active ? (
             <Empty
-              title="选择或创建一个知识库"
-              hint="创建后上传 Markdown，对话里会按标题切片检索并带引用。"
-              action={canWrite ? { label: "新建知识库", onClick: () => setCreateOpen(true) } : undefined}
+              title={tr("page.knowledge.selectTitle")}
+              hint={tr("page.knowledge.selectHint")}
+              action={canWrite ? { label: tr("page.knowledge.new"), onClick: () => setCreateOpen(true) } : undefined}
             />
           ) : (
             <>

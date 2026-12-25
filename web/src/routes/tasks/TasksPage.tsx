@@ -7,6 +7,7 @@ import { useMemo, useState } from "react";
 import { useParams, useSearchParams } from "react-router";
 import { Button, Dialog, Tabs } from "@/components/ui";
 import { PageShell } from "@/layouts/PageShell";
+import { useT } from "@/lib/i18n";
 import { useCan } from "@/lib/auth/permissions";
 import {
   bucketCounts,
@@ -23,12 +24,12 @@ import { TicketList } from "@/features/tasks/components/TicketList";
 import { TaskToolbar, type TaskSort } from "@/features/tasks/components/TaskToolbar";
 import styles from "./TasksPage.module.css";
 
-const BUCKETS: Array<[BucketFilter, string]> = [
-  ["all", "全部"],
-  ["attention", "待我决定"],
-  ["running", "进行中"],
-  ["queued", "已排队"],
-  ["done", "已完成"],
+const BUCKET_KEYS: Array<[BucketFilter, string]> = [
+  ["all", "page.tasks.tabAll"],
+  ["attention", "page.tasks.tabAttention"],
+  ["running", "page.tasks.tabRunning"],
+  ["queued", "page.tasks.tabQueued"],
+  ["done", "page.tasks.tabDone"],
 ];
 
 function sortRows<T extends { createdAt: number; costMicros?: number; ticketId: string }>(
@@ -45,6 +46,7 @@ function sortRows<T extends { createdAt: number; costMicros?: number; ticketId: 
 }
 
 export function TasksPage() {
+  const tr = useT();
   const [params, setParams] = useSearchParams();
   const bucketParam = params.get("bucket");
   const filter: BucketFilter = (["attention", "running", "queued", "done"] as const).includes(
@@ -157,14 +159,14 @@ export function TasksPage() {
       setParams({ ticketId: created.ticketId });
       await ticketsQuery.refetch();
     } catch (err) {
-      setCreateError(err instanceof Error ? err.message : "创建失败");
+      setCreateError(err instanceof Error ? err.message : tr("page.tasks.createFailed"));
     }
   }
 
   return (
     <PageShell
-      title="任务"
-      subtitle="Agent 正在处理的工作；来源、执行器与状态都在同一屏里。"
+      title={tr("page.tasks.title")}
+      subtitle={tr("page.tasks.subtitle")}
       actions={
         <Button
           size="sm"
@@ -172,7 +174,7 @@ export function TasksPage() {
           disabled={!canWrite}
           onClick={() => setCreating(true)}
         >
-          ＋ 新建任务
+          {tr("page.tasks.new")}
         </Button>
       }
       tabs={
@@ -180,7 +182,7 @@ export function TasksPage() {
           ariaLabel="任务桶"
           value={filter}
           onChange={(next) => setParam("bucket", next === "all" ? null : next)}
-          items={BUCKETS.map(([key, label]) => ({
+          items={BUCKET_KEYS.map(([key, label]) => ({
             key,
             label,
             badge: key === "all" ? baseFiltered.length : counts[key as Bucket],
@@ -230,11 +232,11 @@ export function TasksPage() {
       <Dialog
         open={creating}
         onOpenChange={(open) => { if (!open) setCreating(false); }}
-        title="新建任务"
-        description="手动任务与来源任务同权：都会拿到 mandate 和执行线程。"
+        title={tr("page.tasks.createTitle")}
+        description={tr("page.tasks.createDesc")}
         footer={
           <>
-            <Button variant="ghost" onClick={() => setCreating(false)}>取消</Button>
+            <Button variant="ghost" onClick={() => setCreating(false)}>{tr("common.cancel")}</Button>
             <Button
               data-testid="new-ticket-submit"
               type="submit"
@@ -242,7 +244,7 @@ export function TasksPage() {
               loading={createTicket.isPending}
               disabled={!title.trim()}
             >
-              创建
+              {tr("common.create")}
             </Button>
           </>
         }
@@ -274,16 +276,16 @@ export function TasksPage() {
             />
           </label>
           <label className={styles.field}>
-            执行器
+            {tr("page.tasks.executor")}
             <select
               data-testid="new-ticket-executor"
               value={createExecutor}
               onChange={(event) => setCreateExecutor(event.target.value)}
             >
-              <option value="builtin">内置执行器</option>
-              <option value="codex">Codex（ACP）</option>
-              <option value="claude_code">Claude Code（ACP）</option>
-              <option value="dsh">DSH（ACP）</option>
+              <option value="builtin">{tr("page.tasks.executorBuiltin")}</option>
+              <option value="codex">{tr("page.tasks.executorCodex")}</option>
+              <option value="claude_code">{tr("page.tasks.executorClaude")}</option>
+              <option value="dsh">{tr("page.tasks.executorDsh")}</option>
             </select>
           </label>
         </form>

@@ -18,6 +18,7 @@ import {
 } from "@/lib/api/hooks";
 import type { NotificationRow } from "@/lib/api/wire";
 import { PageShell } from "@/layouts/PageShell";
+import { useT } from "@/lib/i18n";
 import { useTickets } from "@/features/tasks/api";
 import { TicketDetailPanel } from "@/features/tasks/components/TicketDetailPanel";
 import {
@@ -34,6 +35,7 @@ import {
 } from "./InboxParts";
 
 export function InboxPage() {
+  const tr = useT();
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const ticketsQuery = useTickets();
@@ -310,8 +312,8 @@ export function InboxPage() {
 
   return (
     <PageShell
-      title="收件箱"
-      subtitle="审批、提问、待办与消息统一汇总；处理后的记录仍会保留，可随时回看。"
+      title={tr("page.inbox.title")}
+      subtitle={tr("page.inbox.subtitle")}
     >
       <div className={styles.page}>
         <div className={styles.toolbar} data-testid="inbox-filters">
@@ -432,17 +434,17 @@ export function InboxPage() {
         ) : null}
 
         {loading && items.length === 0 ? (
-          <Loading label="载入收件箱…" />
+          <Loading label={tr("page.inbox.loading")} />
         ) : error && items.length === 0 ? (
-          <ErrorState message="收件箱加载失败" onRetry={refetchAll} />
+          <ErrorState message={tr("page.inbox.loadError")} onRetry={refetchAll} />
         ) : items.length === 0 ? (
           <Empty
-            title="收件箱是空的"
-            hint="审批、提问、待办提醒和系统消息都会汇总在这里；处理后的记录也会保留。"
+            title={tr("page.inbox.emptyTitle")}
+            hint={tr("page.inbox.emptyHint")}
           />
         ) : filtered.length === 0 ? (
           <Empty
-            title="没有匹配的消息"
+            title={tr("page.inbox.noMatchTitle")}
             hint={kind === "all" ? "换个关键词试试。" : `当前分类「${KINDS.find(([k]) => k === kind)?.[1] ?? ""}」下暂无记录。`}
             action={{ label: "查看全部", onClick: () => setParam("kind", null) }}
           />
@@ -521,7 +523,7 @@ export function InboxPage() {
                 />
               ) : (
                 <div className={styles.emptyDetail}>
-                  <Empty title="选择一条消息" hint="左侧的消息、审批和提醒会在这里展开。" />
+                  <Empty title={tr("page.inbox.selectTitle")} hint={tr("page.inbox.selectHint")} />
                 </div>
               )}
             </div>

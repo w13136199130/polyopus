@@ -6,6 +6,7 @@ import { Button } from "@/components/ui";
 import { useAgents } from "@/features/agents/api";
 import { CapabilitySummary } from "@/features/capabilities/CapabilitySummary";
 import { PageShell } from "@/layouts/PageShell";
+import { useT } from "@/lib/i18n";
 import { useCan } from "@/lib/auth/permissions";
 import { useSession } from "@/lib/auth/session";
 import icons, { type IconName } from "@/layouts/icons";
@@ -38,19 +39,8 @@ const MODULES: Array<[Tab, string, IconName]> = [
   ["channels", "通道", "cloud"],
 ];
 
-const TITLES: Record<Tab, string> = {
-  skills: "技能",
-  subagents: "子智能体",
-  tools: "工具",
-  plugins: "插件",
-  knowledge: "知识库",
-  mbti: "MBTI",
-  memory: "记忆",
-  channels: "通道",
-  files: "文件视图",
-};
-
 export function PersonalizationPage() {
+  const tr = useT();
   const [params, setParams] = useSearchParams();
   const [configOpen, setConfigOpen] = useState(false);
   const expertRailRef = useRef<HTMLDivElement | null>(null);
@@ -131,8 +121,10 @@ export function PersonalizationPage() {
 
   return (
     <PageShell
-      title={`个性化 / ${TITLES[tab]}`}
-      subtitle="配置当前专家的技能、工具、插件、子智能体、通道、人格与记忆。"
+      title={tr("page.personalization.title", {
+        section: tr(`page.personalization.${tab}` as "page.personalization.skills"),
+      })}
+      subtitle={tr("page.personalization.subtitle")}
       actions={(
         <nav className={styles.moduleSwitch} aria-label="个性化功能">
           {modules.map(([key, label, icon]) => (

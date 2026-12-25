@@ -1,3 +1,4 @@
+import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   MESSAGES,
@@ -10,6 +11,7 @@ import {
   subscribeLocale,
   t,
   toggleLocale,
+  useT,
 } from "./i18n";
 
 afterEach(() => {
@@ -67,5 +69,24 @@ describe("i18n locale store (D-17)", () => {
     setLocale("not-a-locale");
     expect(getLocale()).toBe("zh-CN");
     expect(t("login.submit", "zh-CN")).toBe("登录");
+  });
+
+  it("translates page-body headers and re-renders useT callers on locale change", () => {
+    expect(t("page.tasks.title", "zh-CN")).toBe("任务");
+    expect(t("page.tasks.title", "en-US")).toBe("Tasks");
+    expect(t("page.agents.title", "en-US")).toBe("Experts");
+    expect(t("page.knowledge.title", "en-US")).toBe("Knowledge");
+    expect(t("page.skills.title", "en-US")).toBe("Skill packs");
+    expect(t("page.automation.subtitle", "en-US", { jobs: 3, enabled: 1 }))
+      .toBe("3 scheduled jobs · 1 enabled · scheduled in the server timezone");
+    expect(t("page.error.title404", "en-US")).toBe("Page not found");
+
+    const { result } = renderHook(() => useT());
+    expect(result.current("page.tasks.title")).toBe("任务");
+    act(() => {
+      setLocale("en-US");
+    });
+    expect(result.current("page.tasks.title")).toBe("Tasks");
+    expect(result.current("page.tasks.new")).toBe("＋ New task");
   });
 });

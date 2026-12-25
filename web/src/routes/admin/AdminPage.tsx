@@ -10,6 +10,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router";
 import { Button, useToast } from "@/components/ui";
 import { PageShell } from "@/layouts/PageShell";
+import { useT } from "@/lib/i18n";
 import { useCan } from "@/lib/auth/permissions";
 import { AdminAppTab } from "./AdminAppTab";
 import { AdminAuditTab } from "./AdminAuditTab";
@@ -23,35 +24,17 @@ import styles from "./AdminPage.module.css";
 
 type Tab = "users" | "models" | "storage" | "plugins" | "security" | "app";
 
-const META: Record<Tab, { title: string; subtitle: string }> = {
-  users: {
-    title: "用户管理",
-    subtitle:
-      "管理内置账号、角色、用户分组与外部身份映射；当前支持密码登录，OIDC / 飞书 / 企微 / 钉钉随 v1.1 接入。",
-  },
-  models: {
-    title: "模型配置",
-    subtitle: "配置对话、向量、生成、语音、决策和搜索所用的模型。",
-  },
-  storage: {
-    title: "存储管理",
-    subtitle: "配置可供专家使用的存储后端，如本地目录、对象存储、沙箱与数据库。",
-  },
-  plugins: {
-    title: "插件管理",
-    subtitle: "安装并管理服务端插件，各专家可在个性化中单独启用。",
-  },
-  security: {
-    title: "安全防护",
-    subtitle: "配置工具审批、命令防护、文件访问与敏感信息防护。",
-  },
-  app: {
-    title: "应用设置",
-    subtitle: "管理环境变量、备份、HTTPS 与系统更新。",
-  },
+const META_KEYS: Record<Tab, { title: string; subtitle: string }> = {
+  users: { title: "page.admin.users.title", subtitle: "page.admin.users.subtitle" },
+  models: { title: "page.admin.models.title", subtitle: "page.admin.models.subtitle" },
+  storage: { title: "page.admin.storage.title", subtitle: "page.admin.storage.subtitle" },
+  plugins: { title: "page.admin.plugins.title", subtitle: "page.admin.plugins.subtitle" },
+  security: { title: "page.admin.security.title", subtitle: "page.admin.security.subtitle" },
+  app: { title: "page.admin.app.title", subtitle: "page.admin.app.subtitle" },
 };
 
 export function AdminPage() {
+  const tr = useT();
   const queryClient = useQueryClient();
   const canAdmin = useCan("admin:write");
   const canUsers = useCan("user:read");
@@ -105,8 +88,14 @@ export function AdminPage() {
   );
 
   const meta = tab === "security" && !canAdmin
-    ? { title: "安全防护", subtitle: "审计日志只读；策略配置需要管理员权限。" }
-    : META[tab];
+    ? {
+        title: tr("page.admin.security.title"),
+        subtitle: "Audit logs are read-only; policy configuration requires admin permission.",
+      }
+    : {
+        title: tr(META_KEYS[tab].title as "page.admin.users.title"),
+        subtitle: tr(META_KEYS[tab].subtitle as "page.admin.users.subtitle"),
+      };
 
   let actions: ReactNode = null;
   if (tab === "models" && (params.get("sub") ?? "chat") === "chat") {

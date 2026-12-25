@@ -11,6 +11,7 @@ import {
   type ToastTone,
 } from "@/components/ui";
 import { PageShell } from "@/layouts/PageShell";
+import { useT } from "@/lib/i18n";
 import { useCan } from "@/lib/auth/permissions";
 import { useSession } from "@/lib/auth/session";
 import { useDebouncedValue } from "@/lib/useDebouncedValue";
@@ -59,6 +60,7 @@ import {
 import styles from "./SkillsPage.module.css";
 
 export function SkillsPage() {
+  const tr = useT();
   const canWrite = useCan("agent:write");
   const { user } = useSession();
   const userId = user?.userId ?? "";
@@ -338,8 +340,8 @@ export function SkillsPage() {
 
   return (
     <PageShell
-      title="技能包"
-      subtitle="创建和维护可复用的技能包；添加技能后在专家页装配。"
+      title={tr("page.skills.title")}
+      subtitle={tr("page.skills.subtitle")}
     >
       <div className={styles.layout}>
         <PackRail
@@ -358,13 +360,13 @@ export function SkillsPage() {
 
         <section className={styles.main}>
           {packsQuery.isError ? (
-            <ErrorState message="技能包加载失败" onRetry={() => void packsQuery.refetch()} />
+            <ErrorState message={tr("page.skills.loadError")} onRetry={() => void packsQuery.refetch()} />
           ) : !selected ? (
             <>
               <Empty
-                title="先创建一个技能包"
-                hint="技能包可复用；专家装配后才进入运行时提示。"
-                action={{ label: "创建技能包", onClick: () => setCreatePackOpen(true) }}
+                title={tr("page.skills.emptyTitle")}
+                hint={tr("page.skills.emptyHint")}
+                action={{ label: tr("page.skills.create"), onClick: () => setCreatePackOpen(true) }}
               />
               <div className={styles.emptyActions}>
                 <Button

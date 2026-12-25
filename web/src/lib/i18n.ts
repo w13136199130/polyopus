@@ -5,7 +5,8 @@
  * missing keys fall back to English with a console warning, never a bare key.
  * `data-locale` / `<html lang>` carry the active locale for CSS and a11y.
  */
-import { useSyncExternalStore } from "react";
+import { useCallback, useSyncExternalStore } from "react";
+import { PAGE_EN, PAGE_ZH } from "./pageI18n";
 
 export type Locale = "zh-CN" | "en-US";
 export type ShortLocale = "zh" | "en";
@@ -15,6 +16,7 @@ export const SUPPORTED_LOCALES: readonly Locale[] = ["zh-CN", "en-US"];
 export const DEFAULT_LOCALE: Locale = "zh-CN";
 
 const ZH = {
+  ...PAGE_ZH,
   "nav.group.setup": "设置",
   "nav.group.control": "控制",
   "nav.group.admin": "管理",
@@ -99,6 +101,7 @@ const ZH = {
 export type MessageKey = keyof typeof ZH;
 
 const EN: Record<MessageKey, string> = {
+  ...PAGE_EN,
   "nav.group.setup": "Setup",
   "nav.group.control": "Control",
   "nav.group.admin": "Admin",
@@ -251,6 +254,18 @@ export function subscribeLocale(listener: () => void): () => void {
 
 export function useLocale(): Locale {
   return useSyncExternalStore(subscribeLocale, getLocale, getLocale);
+}
+
+/** Bound translator hook: re-renders the caller when the locale changes. */
+export function useT(): (
+  key: MessageKey, params?: Record<string, string | number>,
+) => string {
+  const locale = useLocale();
+  return useCallback(
+    (key: MessageKey, params?: Record<string, string | number>) =>
+      t(key, locale, params),
+    [locale],
+  );
 }
 
 export function t(

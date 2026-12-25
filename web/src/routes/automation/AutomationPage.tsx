@@ -7,6 +7,7 @@ import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
 import { Button, Dialog, Drawer, Empty, ErrorState, FilterBar, Loading, Tabs, useToastFeedback } from "@/components/ui";
 import { PageShell } from "@/layouts/PageShell";
+import { useT } from "@/lib/i18n";
 import { useCan } from "@/lib/auth/permissions";
 import { useSession } from "@/lib/auth/session";
 import { GroupGrantPicker } from "@/features/grants/GroupGrantPicker";
@@ -46,6 +47,7 @@ const EXAMPLES: Array<{ name: string; cron: string; text: string }> = [
 ];
 
 export function AutomationPage() {
+  const tr = useT();
   const jobsQuery = useCronJobs();
   const createJob = useCreateCron();
   const updateJob = useUpdateCron();
@@ -117,11 +119,11 @@ export function AutomationPage() {
 
   return (
     <PageShell
-      title="自动化"
-      subtitle={`${jobs.length} 个定时任务 · ${enabled} 个启用 · 按服务器时区调度`}
+      title={tr("page.automation.title")}
+      subtitle={tr("page.automation.subtitle", { jobs: jobs.length, enabled })}
       actions={
         <Button size="sm" data-testid="cron-new" disabled={!canWrite} onClick={() => openCreate()}>
-          ＋ 创建定时任务
+          {tr("page.automation.new")}
         </Button>
       }
       tabs={
@@ -130,9 +132,9 @@ export function AutomationPage() {
           value={filter}
           onChange={(next) => setParam("filter", next === "all" ? null : next)}
           items={[
-            { key: "all", label: "全部", badge: jobs.length },
-            { key: "on", label: "已启用", badge: enabled },
-            { key: "off", label: "已暂停", badge: jobs.length - enabled },
+            { key: "all", label: tr("page.automation.tabAll"), badge: jobs.length },
+            { key: "on", label: tr("page.automation.tabOn"), badge: enabled },
+            { key: "off", label: tr("page.automation.tabOff"), badge: jobs.length - enabled },
           ]}
         />
       }
@@ -159,7 +161,9 @@ export function AutomationPage() {
           <ErrorState message="定时任务加载失败" onRetry={() => void jobsQuery.refetch()} />
         ) : filtered.length === 0 ? (
           <Empty
-            title={jobs.length ? "没有匹配的任务" : "开启你的第一个定时任务吧"}
+            title={jobs.length
+              ? tr("page.automation.noMatchTitle")
+              : tr("page.automation.emptyTitle")}
             hint={jobs.length
               ? "换个关键词或切换状态筛选。"
               : "定时让专家执行巡检、汇总或提醒；也可以从下面的示例开始。"}

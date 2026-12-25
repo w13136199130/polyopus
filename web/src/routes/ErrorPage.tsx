@@ -1,26 +1,15 @@
 import { Link, useNavigate } from "react-router";
 import { Button } from "@/components/ui";
+import { t, useLocale } from "@/lib/i18n";
 import styles from "./ErrorPage.module.css";
 
 type Code = 403 | 404 | 409 | 500;
 
-const META: Record<Code, { title: string; body: string }> = {
-  403: {
-    title: "没有权限",
-    body: "当前账号无权访问此页面。可以返回上一页，或联系管理员申请权限。",
-  },
-  404: {
-    title: "页面不存在",
-    body: "这个地址没有对应的页面。检查链接，或从导航回到工作区。",
-  },
-  409: {
-    title: "内容已发生变化",
-    body: "提交时数据已被其他操作更新。刷新后重试；需要时重新应用你的修改。",
-  },
-  500: {
-    title: "服务暂时不可用",
-    body: "请求没有完成。可以先重试；如果持续出现，请联系管理员查看审计与日志。",
-  },
+const META_KEYS: Record<Code, { title: string; body: string }> = {
+  403: { title: "page.error.title403", body: "page.error.body403" },
+  404: { title: "page.error.title404", body: "page.error.body404" },
+  409: { title: "page.error.title409", body: "page.error.body409" },
+  500: { title: "page.error.title500", body: "page.error.body500" },
 };
 
 export function ErrorPage({
@@ -31,7 +20,11 @@ export function ErrorPage({
   detail?: string;
 }) {
   const navigate = useNavigate();
-  const meta = META[code];
+  const locale = useLocale();
+  const meta = {
+    title: t(META_KEYS[code].title as "page.error.title404", locale),
+    body: t(META_KEYS[code].body as "page.error.body404", locale),
+  };
   return (
     <div className={styles.wrap} role="alert" data-testid={`error-page-${code}`}>
       <section className={styles.card}>
@@ -41,13 +34,13 @@ export function ErrorPage({
         <div className={styles.actions}>
           {code === 500 || code === 409 ? (
             <Button size="sm" onClick={() => window.location.reload()}>
-              刷新重试
+              {t("page.error.refresh", locale)}
             </Button>
           ) : null}
           <Button size="sm" variant="secondary" onClick={() => navigate(-1)}>
-            返回上一页
+            {t("page.error.back", locale)}
           </Button>
-          <Link to="/chat" className={styles.home}>回到对话</Link>
+          <Link to="/chat" className={styles.home}>{t("page.error.home", locale)}</Link>
         </div>
       </section>
     </div>

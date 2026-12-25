@@ -9,6 +9,7 @@ import { useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { Button, Empty, ErrorState, Loading, Tabs, useToastFeedback } from "@/components/ui";
 import { PageShell } from "@/layouts/PageShell";
+import { useT } from "@/lib/i18n";
 import { useSession } from "@/lib/auth/session";
 import {
   PALETTES,
@@ -77,6 +78,7 @@ function writeNotify(key: string, on: boolean): void {
 }
 
 export function SettingsPage() {
+  const tr = useT();
   const { user, logout, refresh } = useSession();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
@@ -261,8 +263,8 @@ export function SettingsPage() {
 
   return (
     <PageShell
-      title="个人设置"
-      subtitle="账户、外观、语言与安全。"
+      title={tr("page.settings.title")}
+      subtitle={tr("page.settings.subtitle")}
       actions={
         <Button
           size="sm"

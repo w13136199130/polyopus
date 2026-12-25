@@ -1,4 +1,5 @@
 import { PageShell } from "@/layouts/PageShell";
+import { t, useLocale } from "@/lib/i18n";
 import styles from "./ComingSoonPage.module.css";
 
 interface Props {
@@ -9,12 +10,13 @@ interface Props {
 
 /** Placeholder for pages outside v0.5 — the sidebar must not lie (docs/48 F2). */
 export function ComingSoonPage({ title, milestone, note }: Props) {
+  const locale = useLocale();
   return (
     <PageShell title={title}>
       <div className={styles.box}>
         <span className={styles.badge}>{milestone}</span>
         <p className={styles.text}>
-          {note ?? "此能力尚未实现，将在后续版本提供。"}
+          {note ?? t("page.soon.default", locale)}
         </p>
       </div>
     </PageShell>

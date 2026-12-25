@@ -9,6 +9,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { Button, Empty, ErrorState, Loading, Tabs, useToast } from "@/components/ui";
 import { PageShell } from "@/layouts/PageShell";
+import { useT } from "@/lib/i18n";
 import type { NotificationRow } from "@/lib/api/wire";
 import { pendingInbox, useAttentions } from "@/lib/api/hooks";
 import {
@@ -49,6 +50,7 @@ function timeOf(ts: number): string {
 }
 
 export function NotificationsPage() {
+  const tr = useT();
   const navigate = useNavigate();
   const query = useNotifications({ limit: 100 });
   const markRead = useMarkNotificationRead();
@@ -130,8 +132,8 @@ export function NotificationsPage() {
 
   return (
     <PageShell
-      title="通知"
-      subtitle="站内通知是真相；系统通知失败不会丢记录。"
+      title={tr("page.notifications.title")}
+      subtitle={tr("page.notifications.subtitle")}
       actions={
         <Button
           size="sm"

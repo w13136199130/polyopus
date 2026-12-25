@@ -8,6 +8,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router";
 import { Button, Dialog, Empty, ErrorState, Loading, useToast } from "@/components/ui";
 import { PageShell } from "@/layouts/PageShell";
+import { useT } from "@/lib/i18n";
 import { useCan } from "@/lib/auth/permissions";
 import { workspace } from "@/lib/api/endpoints";
 import type { WorkspaceDoc, WorkspaceEntry } from "@/lib/api/wire";
@@ -26,6 +27,7 @@ import {
 export function WorkspacePage({
   scope: scopeProp, label: labelProp, onClose, width, modal = false,
 }: Props = {}) {
+  const tr = useT();
   const [params] = useSearchParams();
   const scope = scopeProp ?? params.get("scope") ?? "user";
   const label = labelProp ?? params.get("label") ?? "我的文件";
@@ -983,11 +985,16 @@ export function WorkspacePage({
 
   return (
     <PageShell
-      title="工作区"
-      subtitle={`${label} · ${scope === "user" ? "个人文件" : "专家文件"}`}
+      title={tr("page.workspace.title")}
+      subtitle={tr("page.workspace.subtitle", {
+        name: label,
+        scope: scope === "user"
+          ? tr("page.workspace.userScope")
+          : tr("page.workspace.expertScope"),
+      })}
       actions={(
         <Link to="/chat">
-          <Button size="sm" variant="outline">返回对话</Button>
+          <Button size="sm" variant="outline">{tr("page.workspace.back")}</Button>
         </Link>
       )}
     >
