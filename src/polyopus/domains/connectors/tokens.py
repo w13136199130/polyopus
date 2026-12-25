@@ -8,7 +8,7 @@ import time
 from typing import Any, cast
 
 from polyopus.domains.audit import service as audit
-from polyopus.domains.connectors import adapters
+from polyopus.domains.connectors import adapters, oauth_generic
 from polyopus.platform.errors import AppError
 from polyopus.platform.security import secretbox
 
@@ -229,7 +229,15 @@ def ensure_fresh_config(
     kind = str(row["kind"])
     config = load_config(row, secret_key, conn=conn)
     adapter = adapters.get_adapter(kind)
-    if adapter is None or adapter.auth_kind != "oauth":
+    native_oauth = adapter is not None and adapter.auth_kind == "oauth"
+    generic_oauth = (
+        adapter is None
+        and (
+            str(row["auth_kind"] or "") == "oauth2"
+            or oauth_generic.is_oauth2_config(config)
+        )
+    )
+    if not native_oauth and not generic_oauth:
         return config, False
     if not config.get("access_token"):
         raise AppError(
@@ -276,7 +284,11 @@ def ensure_fresh_config(
             )
         return config, False
     try:
-        tokens = adapter.refresh_access_token(config, refresh_token)
+        tokens = (
+            adapter.refresh_access_token(config, refresh_token)
+            if adapter is not None else
+            oauth_generic.refresh_access_token(config, refresh_token)
+        )
     except AppError as exc:
         status = (
             "expired"

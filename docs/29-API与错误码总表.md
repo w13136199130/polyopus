@@ -525,9 +525,9 @@
 | POST | `/connectors/instances/{id}/discover` | 发现/刷新工具：MCP 调用 `tools/list`；Webhook 注册静态 `send`；GitHub/飞书/IMAP 校验远端授权并注册静态工具（成功置 `active`，失败置 `error` 且不暴露工具） |
 | GET/PATCH | `/connectors/instances/{id}/tools` | 列出/启停实例工具 |
 | POST | `/connectors/instances/{id}/probe` | 原生适配器执行远端授权校验 + 工具发现，返回 `mode=remote_probe`、`remoteChecked=true`；Webhook/MCP 保持本地校验（`mode=local_validation`、`remoteChecked=false`）；探测失败不会置为 `active` |
-| POST | `/connectors/oauth/start` | 发起真实 OAuth2 + PKCE（state/verifier 加密保存、scope 最小化）：`{kind,instanceId?,redirectUri?,scopes?}`；无 `instanceId` 时使用该 kind 最近实例；返回 `stateId/authorizeUrl/expiresAt/scopes/redirectUri` |
+| POST | `/connectors/oauth/start` | 发起真实 OAuth2 + PKCE（state/verifier 加密保存、scope 最小化）：`{kind,instanceId?,redirectUri?,scopes?}`；支持原生适配器与 `auth.type=oauth2` 的 OpenAPI 连接器（从 spec securityScheme 提取 authorize/token URL 与 scopes；无 `instanceId` 时使用该 kind 最近实例）；返回 `stateId/authorizeUrl/expiresAt/scopes/redirectUri` |
 | GET | `/connectors/oauth/pending/{state}` | 轮询 OAuth state（`pending/authorized/denied/expired/error`，过期自动标记） |
-| GET | `/connectors/oauth/callback` | OAuth 回调：校验 state/过期/归属，用 PKCE verifier 交换令牌并加密写入实例，随后自动发现工具；state 重放返回 400 `CONNECTOR_OAUTH_STATE_INVALID`，用户拒绝返回 403 `CONNECTOR_OAUTH_DENIED` |
+| GET | `/connectors/oauth/callback` | OAuth 回调：校验 state/过期/归属，用 PKCE verifier 交换令牌并加密写入实例，随后自动发现工具；OpenAPI 通用 OAuth2 支持 `tokenRequestFormat=form/json` 并注入 `Authorization: Bearer`；state 重放返回 400 `CONNECTOR_OAUTH_STATE_INVALID`，用户拒绝返回 403 `CONNECTOR_OAUTH_DENIED` |
 | POST | `/connectors/instances/{id}/oauth/refresh` | 强制刷新 OAuth access token（使用 refresh_token，更新加密配置与到期元数据，写脱敏审计） |
 | POST | `/connectors/instances/{id}/oauth/revoke` | 调用 provider revoke（若支持）并清除本地加密令牌/工具，实例置 `expired`（需重新授权）；写脱敏审计 |
 | GET | `/plugins` | 已安装插件列表（含来源/路径/工具/运行时状态、isolationLevel/sandboxMode、签名/权限与撤销状态） |
@@ -717,7 +717,7 @@
 | PATCH | `/admin/policies/{ruleId}` | 修改规则 |
 | DELETE | `/admin/policies/{ruleId}` | 删除规则 |
 | POST | `/admin/policies/evaluate` | 干跑求值（测试用） |
-| POST | `/connectors/openapi/import` | OpenAPI → 工具 |
+| POST | `/connectors/openapi/import` | OpenAPI → 工具：URL/内联 spec（OpenAPI 3.x + Swagger 2.0），支持根文档内 `$ref` 与相对/绝对外部 `$ref`、multipart 文件上传、bearer/apiKey/basic/headers 与 OAuth2（authorizationCode + PKCE，可从 spec securityScheme 读取端点/scopes；未配置授权时给 warning）；callbacks/webhooks/links 不导入并给 warning；同身份刷新保留已授权 OAuth2 令牌 |
 
 ### 3.11 团队 / 派工（v1.1）
 

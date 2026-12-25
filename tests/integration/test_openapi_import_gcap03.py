@@ -6,6 +6,7 @@ covers: T-CAP-07
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import sqlite3
 import threading
@@ -20,7 +21,7 @@ from fastapi.testclient import TestClient
 
 from polyopus.api.app import create_app
 from polyopus.config import Settings
-from polyopus.domains.connectors import catalog, tokens, tool_catalog
+from polyopus.domains.connectors import adapters, catalog, tokens, tool_catalog
 from polyopus.domains.connectors import service as connectors
 from polyopus.domains.tools import service as tools_service
 from polyopus.kernel.models import gateway as gt
@@ -39,6 +40,7 @@ PASSWORD = "admin-pw"
 class ApiHandler(BaseHTTPRequestHandler):
     requests: list[dict[str, Any]] = []
     spec_payload: dict[str, Any] | None = None
+    ref_payload: dict[str, Any] | None = None
 
     def log_message(self, *args: object) -> None:  # silence test output
         pass
@@ -61,6 +63,16 @@ class ApiHandler(BaseHTTPRequestHandler):
         if parsed.path == "/openapi.json":
             self._json(ApiHandler.spec_payload or {})
             return
+        if parsed.path == "/schemas/common.json":
+            self._json(ApiHandler.ref_payload or {})
+            return
+        if parsed.path == "/api/upload" and self.command == "POST":
+            self._json({
+                "contentType": self.headers.get("Content-Type", ""),
+                "body": raw.decode("utf-8", errors="replace"),
+                "length": len(raw),
+            })
+            return
         if parsed.path == "/api/users/42" and self.command == "GET":
             self._json({"id": "42", "name": "Ada", "verbose": True})
             return
@@ -71,6 +83,33 @@ class ApiHandler(BaseHTTPRequestHandler):
             query = dict(urllib.parse.parse_qsl(parsed.query))
             query.pop("key", None)
             self._json({"query": query})
+            return
+        if parsed.path == "/oauth/token" and self.command == "POST":
+            form = dict(urllib.parse.parse_qsl(raw.decode("utf-8", errors="replace")))
+            if form.get("grant_type") == "refresh_token":
+                access = "oauth-access-refreshed"
+                refresh = form.get("refresh_token") or "oauth-refresh"
+            else:
+                access = "oauth-access-1"
+                refresh = "oauth-refresh-1"
+            self._json({
+                "access_token": access,
+                "refresh_token": refresh,
+                "token_type": "Bearer",
+                "expires_in": 3600,
+                "scope": "read write",
+            })
+            return
+        if parsed.path == "/oauth/token-json" and self.command == "POST":
+            self._json({
+                "access_token": "oauth-json-access",
+                "token_type": "Bearer",
+                "expires_in": 3600,
+                "scope": "read",
+            })
+            return
+        if parsed.path == "/oauth/revoke" and self.command == "POST":
+            self._json({"revoked": True})
             return
         self._json({"error": "not found"}, status=404)
 
@@ -93,6 +132,7 @@ class ApiHandler(BaseHTTPRequestHandler):
 def api_server() -> Iterator[str]:
     ApiHandler.requests = []
     ApiHandler.spec_payload = None
+    ApiHandler.ref_payload = None
     server = ThreadingHTTPServer(("127.0.0.1", 0), ApiHandler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -558,4 +598,435 @@ def test_delete_openapi_instance_removes_imported_global_tools(
         "SELECT count(*) FROM connector_instances WHERE instance_id = ?",
         (instance_id,),
     ).fetchone()[0] == 0
+
+
+def test_external_ref_multipart_upload_and_unsupported_feature_warnings(
+    conn: sqlite3.Connection, api_server: str,
+) -> None:
+    from polyopus.domains.connectors import openapi
+
+    ApiHandler.ref_payload = {
+        "components": {
+            "schemas": {
+                "UserInput": {
+                    "type": "object",
+                    "properties": {
+                        "name": {"type": "string"},
+                        "avatar": {"type": "string", "format": "binary"},
+                    },
+                    "required": ["name"],
+                },
+            },
+        },
+    }
+    spec = {
+        "openapi": "3.0.3",
+        "info": {"title": "External Demo", "version": "1.0.0"},
+        "servers": [{"url": f"{api_server}/api"}],
+        "webhooks": {"ping": {"post": {"responses": {"200": {"description": "ok"}}}}},
+        "paths": {
+            "/users": {
+                "post": {
+                    "operationId": "createExternalUser",
+                    "callbacks": {"created": {}},
+                    "requestBody": {
+                        "required": True,
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "/schemas/common.json#/components/schemas/UserInput",
+                                },
+                            },
+                        },
+                    },
+                    "responses": {
+                        "201": {
+                            "description": "created",
+                            "links": {"self": {"operationRef": "#/paths/~1users/post"}},
+                        },
+                    },
+                },
+            },
+            "/upload": {
+                "post": {
+                    "operationId": "uploadFile",
+                    "requestBody": {
+                        "required": True,
+                        "content": {
+                            "multipart/form-data": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "name": {"type": "string"},
+                                        "avatar": {"type": "string", "format": "binary"},
+                                    },
+                                    "required": ["name", "avatar"],
+                                },
+                            },
+                        },
+                    },
+                    "responses": {"200": {"description": "ok"}},
+                },
+            },
+        },
+    }
+    ApiHandler.spec_payload = spec
+    imported = connectors.import_openapi(
+        conn, tenant_id="default", owner_id="u_cap",
+        url=f"{api_server}/openapi.json",
+        allow_private_network=True,
+        secret_key=SECRET,
+    )
+    warnings = " ".join(imported["warnings"])
+    assert "webhooks" in warnings
+    assert "callbacks" in warnings
+    assert "links" in warnings
+    assert "external $ref" not in warnings
+
+    tools = {item["toolKey"]: item for item in imported["tools"]}
+    user_key = next(key for key in tools if key.endswith(".createExternalUser"))
+    upload_key = next(key for key in tools if key.endswith(".uploadFile"))
+    assert set(tools[user_key]["inputSchema"]["properties"]) == {"name", "avatar"}
+    assert "base64" in str(
+        tools[upload_key]["inputSchema"]["properties"]["avatar"].get("description")
+    )
+
+    instance = conn.execute(
+        "SELECT * FROM connector_instances WHERE instance_id = ?",
+        (imported["instanceId"],),
+    ).fetchone()
+    config = tokens.load_config(instance, SECRET, conn=conn)
+    external = openapi.call_operation(
+        config, "createExternalUser", {"name": "Ada"},
+    )
+    assert external["statusCode"] == 201
+    assert external["json"]["user"]["name"] == "Ada"
+
+    payload = base64.b64encode(b"hello-avatar").decode("ascii")
+    upload = openapi.call_operation(config, "uploadFile", {
+        "name": "Ada",
+        "avatar": {
+            "filename": "avatar.txt", "contentBase64": payload,
+            "mime": "text/plain",
+        },
+    })
+    assert upload["statusCode"] == 200
+    body = upload["json"]
+    assert body["contentType"].startswith("multipart/form-data; boundary=")
+    assert 'name="name"' in body["body"]
+    assert "Ada" in body["body"]
+    assert 'filename="avatar.txt"' in body["body"]
+    assert "Content-Type: text/plain" in body["body"]
+    assert "hello-avatar" in body["body"]
+
+
+def test_oauth2_authorization_code_flow_refresh_revoke_and_bearer(
+    conn: sqlite3.Connection, api_server: str,
+) -> None:
+    external = {
+        "openapi": "3.0.3",
+        "info": {"title": "OAuth API", "version": "1.0.0"},
+        "servers": [{"url": f"{api_server}/api"}],
+        "components": {
+            "securitySchemes": {
+                "oauth": {
+                    "type": "oauth2",
+                    "flows": {
+                        "authorizationCode": {
+                            "authorizationUrl": f"{api_server}/oauth/authorize",
+                            "tokenUrl": f"{api_server}/oauth/token",
+                            "scopes": {
+                                "read": "Read data",
+                                "write": "Write data",
+                            },
+                        },
+                    },
+                },
+            },
+        },
+        "paths": {
+            "/echo": {
+                "get": {
+                    "operationId": "echoOauth",
+                    "parameters": [
+                        {"name": "q", "in": "query", "schema": {"type": "string"}},
+                    ],
+                    "responses": {"200": {"description": "ok"}},
+                },
+            },
+        },
+    }
+    auth = {
+        "type": "oauth2",
+        "clientId": "cid",
+        "clientSecret": "csec",
+        "scopes": ["read", "write"],
+        "allowedScopes": ["read", "write"],
+        "revokeUrl": f"{api_server}/oauth/revoke",
+    }
+    imported = connectors.import_openapi(
+        conn,
+        tenant_id="default",
+        owner_id="u_cap",
+        spec=external,
+        auth=auth,
+        name="OAuth API",
+        allow_private_network=True,
+        secret_key=SECRET,
+    )
+    instance_id = str(imported["instanceId"])
+    instance = conn.execute(
+        "SELECT * FROM connector_instances WHERE instance_id = ?",
+        (instance_id,),
+    ).fetchone()
+    assert instance is not None
+    assert instance["auth_kind"] == "oauth2"
+    assert instance["auth_authorized_at"] is None
+    config = tokens.load_config(instance, SECRET, conn=conn)
+    assert config["auth"]["authorizeUrl"] == f"{api_server}/oauth/authorize"
+    assert config["auth"]["tokenUrl"] == f"{api_server}/oauth/token"
+    assert config["auth"]["scopes"] == ["read", "write"]
+    before_auth = next(
+        item for item in connectors.list_instances(conn, tenant_id="default")
+        if item["instanceId"] == instance_id
+    )
+    assert before_auth["executionReady"] is False
+    assert before_auth["executionReason"] == "authorization_required"
+    assert before_auth["oauthStatus"] == "unauthorized"
+
+    with pytest.raises(AppError) as unauth:
+        tool_catalog.call_tool(
+            conn, tenant_id="default", instance_id=instance_id,
+            server="openapi", tool_name="echoOauth",
+            arguments={"q": "x"}, secret_key=SECRET,
+        )
+    assert unauth.value.code == "CONNECTOR_INVALID_CREDENTIALS"
+    assert unauth.value.details["reason"] == "authorization_required"
+
+    with pytest.raises(AppError) as bad_scope:
+        connectors.oauth_start(
+            conn, tenant_id="default", kind="openapi", secret_key=SECRET,
+            instance_id=instance_id, scopes=["admin"],
+            redirect_uri="https://example.test/cb", owner_id="u_cap",
+        )
+    assert bad_scope.value.code == "VALIDATION_FAILED"
+    assert bad_scope.value.details["reason"] == "scope_not_allowed"
+
+    started = connectors.oauth_start(
+        conn, tenant_id="default", kind="openapi", secret_key=SECRET,
+        instance_id=instance_id, scopes=["read"],
+        redirect_uri="https://example.test/cb", owner_id="u_cap",
+    )
+    state_id = str(started["stateId"])
+    authorize = urllib.parse.urlsplit(str(started["authorizeUrl"]))
+    assert f"{authorize.scheme}://{authorize.netloc}{authorize.path}" == (
+        f"{api_server}/oauth/authorize"
+    )
+    authorize_qs = dict(urllib.parse.parse_qsl(authorize.query))
+    assert authorize_qs["client_id"] == "cid"
+    assert authorize_qs["response_type"] == "code"
+    assert authorize_qs["scope"] == "read"
+    assert authorize_qs["redirect_uri"] == "https://example.test/cb"
+    assert authorize_qs["state"] == state_id
+    assert authorize_qs["code_challenge_method"] == "S256"
+
+    authorized = connectors.oauth_callback(
+        conn, tenant_id="default", state_id=state_id,
+        code="auth-code-1", secret_key=SECRET, actor_id="u_cap",
+    )
+    assert authorized["ok"] is True, authorized
+    assert authorized["status"] == "authorized"
+    assert authorized["toolsCount"] == 1
+    exchange_req = next(
+        item for item in ApiHandler.requests
+        if item["path"] == "/oauth/token"
+    )
+    exchange_form = dict(urllib.parse.parse_qsl(str(exchange_req["body"])))
+    assert exchange_form["grant_type"] == "authorization_code"
+    assert exchange_form["code"] == "auth-code-1"
+    assert exchange_form["client_id"] == "cid"
+    assert exchange_form["client_secret"] == "csec"
+    assert exchange_form["redirect_uri"] == "https://example.test/cb"
+    assert authorize_qs["code_challenge"] == adapters.pkce_challenge(
+        exchange_form["code_verifier"]
+    )
+
+    instance = conn.execute(
+        "SELECT * FROM connector_instances WHERE instance_id = ?",
+        (instance_id,),
+    ).fetchone()
+    assert instance is not None
+    config = tokens.load_config(instance, SECRET, conn=conn)
+    assert config["access_token"] == "oauth-access-1"
+    assert config["refresh_token"] == "oauth-refresh-1"
+    after_auth = next(
+        item for item in connectors.list_instances(conn, tenant_id="default")
+        if item["instanceId"] == instance_id
+    )
+    assert after_auth["executionReady"] is True
+    assert after_auth["oauthStatus"] == "authorized"
+
+    called = tool_catalog.call_tool(
+        conn, tenant_id="default", instance_id=instance_id,
+        server="openapi", tool_name="echoOauth",
+        arguments={"q": "hello"}, secret_key=SECRET,
+    )
+    assert called["statusCode"] == 200
+    assert called["json"]["query"] == {"q": "hello"}
+    assert ApiHandler.requests[-1]["headers"]["authorization"] == (
+        "Bearer oauth-access-1"
+    )
+
+    refreshed = connectors.oauth_refresh(
+        conn, tenant_id="default", instance_id=instance_id,
+        secret_key=SECRET, actor_id="u_cap",
+    )
+    assert refreshed["refreshed"] is True
+    refresh_req = [
+        item for item in ApiHandler.requests
+        if item["path"] == "/oauth/token"
+        and "grant_type=refresh_token" in str(item["body"])
+    ][-1]
+    refresh_form = dict(urllib.parse.parse_qsl(str(refresh_req["body"])))
+    assert refresh_form["refresh_token"] == "oauth-refresh-1"
+    refreshed_call = tool_catalog.call_tool(
+        conn, tenant_id="default", instance_id=instance_id,
+        server="openapi", tool_name="echoOauth",
+        arguments={"q": "again"}, secret_key=SECRET,
+    )
+    assert refreshed_call["statusCode"] == 200
+    assert ApiHandler.requests[-1]["headers"]["authorization"] == (
+        "Bearer oauth-access-refreshed"
+    )
+
+    reimported = connectors.import_openapi(
+        conn, tenant_id="default", owner_id="u_cap",
+        spec=external,
+        auth=auth,
+        name="OAuth API",
+        allow_private_network=True,
+        secret_key=SECRET,
+    )
+    assert reimported["instanceId"] == instance_id
+    reimported_instance = conn.execute(
+        "SELECT * FROM connector_instances WHERE instance_id = ?",
+        (instance_id,),
+    ).fetchone()
+    assert reimported_instance is not None
+    assert reimported_instance["auth_authorized_at"] is not None
+    assert tokens.load_config(
+        reimported_instance, SECRET, conn=conn,
+    )["access_token"] == "oauth-access-refreshed"
+
+    revoked = connectors.oauth_revoke(
+        conn, tenant_id="default", instance_id=instance_id,
+        secret_key=SECRET, actor_id="u_cap",
+    )
+    assert revoked["revoked"] is True
+    assert revoked["remoteRevoked"] is True
+    revoke_req = next(
+        item for item in ApiHandler.requests
+        if item["path"] == "/oauth/revoke"
+    )
+    revoke_form = dict(urllib.parse.parse_qsl(str(revoke_req["body"])))
+    assert revoke_form["token"] == "oauth-access-refreshed"
+    revoked_instance = conn.execute(
+        "SELECT * FROM connector_instances WHERE instance_id = ?",
+        (instance_id,),
+    ).fetchone()
+    assert revoked_instance is not None
+    assert revoked_instance["auth_authorized_at"] is None
+    assert "access_token" not in tokens.load_config(
+        revoked_instance, SECRET, conn=conn,
+    )
+    with pytest.raises(AppError) as after_revoke:
+        tool_catalog.call_tool(
+            conn, tenant_id="default", instance_id=instance_id,
+            server="openapi", tool_name="echoOauth",
+            arguments={"q": "x"}, secret_key=SECRET,
+        )
+    assert after_revoke.value.code == "TOOL_DISABLED"
+    assert after_revoke.value.details["tool"] == "echoOauth"
+
+
+def test_oauth2_json_token_request_and_spec_scheme_warning(
+    conn: sqlite3.Connection, api_server: str,
+) -> None:
+    spec = {
+        "openapi": "3.0.3",
+        "info": {"title": "JSON OAuth API", "version": "1.0.0"},
+        "servers": [{"url": f"{api_server}/api"}],
+        "components": {
+            "securitySchemes": {
+                "oauth": {
+                    "type": "oauth2",
+                    "flows": {
+                        "authorizationCode": {
+                            "authorizationUrl": f"{api_server}/oauth/authorize",
+                            "tokenUrl": f"{api_server}/oauth/token-json",
+                            "scopes": {"read": "Read data"},
+                        },
+                    },
+                },
+            },
+        },
+        "paths": {
+            "/echo": {
+                "get": {
+                    "operationId": "echoJsonOauth",
+                    "responses": {"200": {"description": "ok"}},
+                },
+            },
+        },
+    }
+    warned = connectors.import_openapi(
+        conn, tenant_id="default", owner_id="u_cap",
+        spec=spec, auth={"type": "bearer", "token": "static"},
+        name="Static API", secret_key=SECRET,
+    )
+    assert any("OAuth2" in warning for warning in warned["warnings"])
+
+    imported = connectors.import_openapi(
+        conn, tenant_id="default", owner_id="u_cap",
+        spec=spec,
+        auth={
+            "type": "oauth2", "clientId": "json-cid",
+            "clientSecret": "json-csec", "tokenRequestFormat": "json",
+        },
+        name="JSON OAuth API",
+        allow_private_network=True,
+        secret_key=SECRET,
+    )
+    instance_id = str(imported["instanceId"])
+    started = connectors.oauth_start(
+        conn, tenant_id="default", kind="openapi", secret_key=SECRET,
+        instance_id=instance_id, redirect_uri="https://example.test/cb",
+        owner_id="u_cap",
+    )
+    authorized = connectors.oauth_callback(
+        conn, tenant_id="default", state_id=str(started["stateId"]),
+        code="json-code", secret_key=SECRET, actor_id="u_cap",
+    )
+    assert authorized["ok"] is True, authorized
+    token_req = next(
+        item for item in ApiHandler.requests
+        if item["path"] == "/oauth/token-json"
+    )
+    assert token_req["headers"]["content-type"] == "application/json"
+    token_body = token_req["body"]
+    assert isinstance(token_body, dict)
+    assert token_body["grant_type"] == "authorization_code"
+    assert token_body["code"] == "json-code"
+    assert token_body["client_id"] == "json-cid"
+    assert token_body["client_secret"] == "json-csec"
+    assert token_body["code_verifier"]
+    called = tool_catalog.call_tool(
+        conn, tenant_id="default", instance_id=instance_id,
+        server="openapi", tool_name="echoJsonOauth",
+        arguments={}, secret_key=SECRET,
+    )
+    assert called["statusCode"] == 200
+    assert ApiHandler.requests[-1]["headers"]["authorization"] == (
+        "Bearer oauth-json-access"
+    )
 

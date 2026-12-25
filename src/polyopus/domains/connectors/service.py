@@ -11,7 +11,7 @@ import time
 from typing import Any, cast
 
 from polyopus.domains.audit import service as audit
-from polyopus.domains.connectors import adapters, openapi, tokens, webhook
+from polyopus.domains.connectors import adapters, oauth_generic, openapi, tokens, webhook
 from polyopus.platform.db.tx import transaction
 from polyopus.platform.errors import AppError
 from polyopus.platform.security import egress, secretbox
@@ -37,6 +37,10 @@ def _view(row: sqlite3.Row) -> dict[str, Any]:
     kind = str(row["kind"])
     meta = _BY_KIND.get(kind, {})
     adapter = adapters.get_adapter(kind)
+    oauth_like = (
+        (adapter is not None and adapter.auth_kind == "oauth")
+        or str(row["auth_kind"] or "") == "oauth2"
+    )
     supported = bool(meta.get("executionSupported", False))
     status = str(row["status"])
     configured = bool(row["config_enc"])
@@ -46,7 +50,7 @@ def _view(row: sqlite3.Row) -> dict[str, Any]:
     token_expired = bool(
         expires_at is not None and int(expires_at) <= _now()
     )
-    if adapter is not None and adapter.auth_kind == "oauth":
+    if oauth_like:
         authorized = bool(authorized_at)
         if authorized and token_expired:
             oauth_status = "expired"
@@ -61,6 +65,7 @@ def _view(row: sqlite3.Row) -> dict[str, Any]:
         oauth_status = "not_applicable"
     execution_ready = bool(
         supported and status == "active" and not token_expired
+        and (not oauth_like or bool(authorized_at))
     )
     execution_reason: str | None = None
     if not supported:
@@ -69,7 +74,7 @@ def _view(row: sqlite3.Row) -> dict[str, Any]:
         execution_reason = last_error or "probe_failed"
     elif token_expired:
         execution_reason = "token_expired"
-    elif adapter is not None and adapter.auth_kind == "oauth" and not authorized_at:
+    elif oauth_like and not authorized_at:
         execution_reason = "authorization_required"
     elif status == "pending":
         execution_reason = "probe_required"
@@ -260,7 +265,18 @@ def import_openapi(
             "VALIDATION_FAILED",
             details={"field": "auth", "reason": "object_required"},
         )
-    normalized_auth = openapi.normalize_auth(auth or {})
+    requested_auth_type = str(
+        auth_raw.get("type") or auth_raw.get("kind")
+        or auth_raw.get("scheme") or ""
+    ).strip().lower()
+    try:
+        normalized_auth = openapi.normalize_auth(auth or {})
+    except AppError:
+        if requested_auth_type not in ("oauth2", "oauth"):
+            raise
+        # OAuth2 endpoints may be supplied by the OpenAPI security scheme;
+        # finish validation once the spec has been fetched.
+        normalized_auth = {}
     allow_private = bool(
         allow_private_network
         or normalized_auth.get("allowPrivateNetwork")
@@ -304,11 +320,26 @@ def import_openapi(
                 details={"reason": "spec_too_large"},
             )
         spec_doc = spec
+    oauth_defaults = openapi.oauth2_scheme_defaults(spec_doc)
+    if oauth_defaults and requested_auth_type in ("oauth2", "oauth"):
+        merged_auth = {**oauth_defaults, **auth_raw}
+        if not auth_raw.get("scopes") and not auth_raw.get("scope"):
+            merged_auth["scopes"] = oauth_defaults.get("scopes", [])
+        normalized_auth = openapi.normalize_auth(merged_auth)
+    elif not normalized_auth and auth is not None:
+        normalized_auth = openapi.normalize_auth(auth_raw)
+    if oauth_defaults and requested_auth_type not in ("oauth2", "oauth"):
+        warnings.append(
+            "OpenAPI 文档声明 OAuth2 安全方案；配置 auth.type=oauth2 与 "
+            "clientId/clientSecret 后可通过 /connectors/oauth/start 交互授权"
+        )
     plan = openapi.import_plan(
         spec_doc,
         spec_url=spec_url,
         base_url=override_base or None,
         warnings=warnings,
+        auth=normalized_auth,
+        allow_private=allow_private,
     )
     resolved_base = str(plan["baseUrl"] or "").strip().rstrip("/")
     if not resolved_base:
@@ -366,19 +397,22 @@ def import_openapi(
     display_name = str(name or plan["title"] or "OpenAPI").strip()[:120]
     if not display_name:
         display_name = "OpenAPI"
-    auth_kind = (
-        "token"
-        if normalized_auth.get("type") not in (None, "none")
+    if normalized_auth.get("type") == "oauth2":
+        auth_kind = "oauth2"
+    elif (
+        normalized_auth.get("type") not in (None, "none")
         or normalized_auth.get("headers")
-        else "none"
-    )
+    ):
+        auth_kind = "token"
+    else:
+        auth_kind = "none"
     now = _now()
-    encrypted = tokens.encrypt_config(config, secret_key)
     existing = conn.execute(
         "SELECT * FROM connector_instances WHERE tenant_id = ?"
         " AND owner_id = ? AND display_name = ?",
         (tenant_id, owner_id, display_name),
     ).fetchone()
+    preserve_tokens = False
     old_keys: list[str] = []
     if existing is not None:
         if str(existing["kind"]) != "openapi":
@@ -386,6 +420,23 @@ def import_openapi(
                 "CONFLICT", details={"reason": "connector_name_taken"},
             )
         instance_id = str(existing["instance_id"])
+        old_config = tokens.load_config(existing, secret_key, conn=conn)
+        raw_old_auth = old_config.get("auth")
+        old_auth: dict[str, Any] = (
+            raw_old_auth if isinstance(raw_old_auth, dict) else {}
+        )
+        if (
+            normalized_auth.get("type") == "oauth2"
+            and str(old_auth.get("type") or "") == "oauth2"
+            and old_auth.get("clientId") == normalized_auth.get("clientId")
+            and old_auth.get("authorizeUrl") == normalized_auth.get("authorizeUrl")
+            and old_auth.get("tokenUrl") == normalized_auth.get("tokenUrl")
+            and old_config.get("access_token")
+        ):
+            preserve_tokens = True
+            for field in tokens.TOKEN_FIELDS:
+                if field in old_config:
+                    config[field] = old_config[field]
         old_keys = [
             str(row["tool_key"]) for row in conn.execute(
                 "SELECT tool_key FROM connector_tools"
@@ -395,6 +446,7 @@ def import_openapi(
         ]
     else:
         instance_id = openapi.new_instance_id()
+    encrypted = tokens.encrypt_config(config, secret_key)
     new_keys = [
         tool_catalog._tool_key(
             instance_id, "openapi", item["tool_name"], kind="openapi",
@@ -433,6 +485,11 @@ def import_openapi(
                 if default_open is not None:
                     updates.append("default_open = ?")
                     params.append(int(bool(default_open)))
+                if not preserve_tokens:
+                    updates.extend([
+                        "auth_authorized_at = NULL",
+                        "auth_expires_at = NULL", "auth_scopes = ''",
+                    ])
                 params.extend([tenant_id, instance_id])
                 conn.execute(
                     f"UPDATE connector_instances SET {', '.join(updates)}"
@@ -885,7 +942,10 @@ def oauth_start(
     owner_id: str | None = None,
 ) -> dict[str, Any]:
     adapter = adapters.get_adapter(kind)
-    if adapter is None or adapter.auth_kind != "oauth":
+    if (
+        (adapter is not None and adapter.auth_kind != "oauth")
+        or (adapter is None and kind != "openapi")
+    ):
         raise AppError(
             "SERVICE_UNAVAILABLE",
             details={
@@ -901,18 +961,49 @@ def oauth_start(
     )
     instance_id = str(row["instance_id"])
     config = tokens.load_config(row, secret_key, conn=conn)
-    problems = adapter.validate_config(config)
+    generic_oauth = (
+        adapter is None
+        and (
+            str(row["auth_kind"] or "") == "oauth2"
+            or oauth_generic.is_oauth2_config(config)
+        )
+    )
+    if adapter is None and not generic_oauth:
+        raise AppError(
+            "SERVICE_UNAVAILABLE",
+            details={
+                "reason": "oauth_not_supported",
+                "kind": kind,
+                "message": "该连接器不使用 OAuth2 授权。",
+            },
+        )
+    if adapter is not None:
+        problems = adapter.validate_config(config)
+    else:
+        problems = oauth_generic.validate_config(config)
     if problems:
         raise AppError(
             "CONNECTOR_INVALID_CREDENTIALS",
             message="OAuth 应用配置不完整",
             details={"kind": kind, "errors": problems},
         )
-    scope_list = adapter.resolve_scopes(config, scopes)
+    scope_list = (
+        adapter.resolve_scopes(config, scopes)
+        if adapter is not None else
+        oauth_generic.resolve_scopes(config, scopes)
+    )
     redirect = str(
         redirect_uri or config.get("redirect_uri")
         or config.get("redirectUri") or ""
     ).strip()
+    if not redirect:
+        raw_auth_cfg = config.get("auth")
+        auth_cfg: dict[str, Any] = (
+            raw_auth_cfg if isinstance(raw_auth_cfg, dict) else {}
+        )
+        redirect = str(
+            auth_cfg.get("redirect_uri") or auth_cfg.get("redirectUri") or ""
+        ).strip()
     if not redirect:
         raise AppError(
             "VALIDATION_FAILED",
@@ -922,9 +1013,16 @@ def oauth_start(
     verifier = secrets.token_urlsafe(64)
     challenge = adapters.pkce_challenge(verifier)
     expires_at = _now() + max(60, ttl_seconds)
-    authorize_url = adapter.build_authorize_url(
-        config, state=state_id, redirect_uri=redirect,
-        code_challenge=challenge, scopes=scope_list,
+    authorize_url = (
+        adapter.build_authorize_url(
+            config, state=state_id, redirect_uri=redirect,
+            code_challenge=challenge, scopes=scope_list,
+        )
+        if adapter is not None else
+        oauth_generic.build_authorize_url(
+            config, state=state_id, redirect_uri=redirect,
+            code_challenge=challenge, scopes=scope_list,
+        )
     )
     conn.execute(
         "INSERT INTO connector_oauth_states (tenant_id, state_id, connector_kind,"
@@ -1073,12 +1171,20 @@ def oauth_callback(
             details={"reason": "kind_mismatch", "stateId": state_id},
         )
     adapter = adapters.get_adapter(kind)
-    if adapter is None or adapter.auth_kind != "oauth":
+    config = tokens.load_config(instance, secret_key, conn=conn)
+    native_oauth = adapter is not None and adapter.auth_kind == "oauth"
+    generic_oauth = (
+        adapter is None
+        and (
+            str(instance["auth_kind"] or "") == "oauth2"
+            or oauth_generic.is_oauth2_config(config)
+        )
+    )
+    if not native_oauth and not generic_oauth:
         raise AppError(
             "CONNECTOR_OAUTH_STATE_INVALID",
             details={"reason": "unsupported_kind", "kind": kind},
         )
-    config = tokens.load_config(instance, secret_key, conn=conn)
     try:
         verifier = secretbox.decrypt(str(row["verifier_enc"] or ""), secret_key, purpose="connector")
     except ValueError as exc:
@@ -1087,10 +1193,18 @@ def oauth_callback(
             details={"reason": "verifier_invalid", "stateId": state_id},
         ) from exc
     try:
-        exchanged = adapter.exchange_code(
-            config, code=code,
-            redirect_uri=str(row["redirect_uri"] or ""),
-            code_verifier=verifier,
+        exchanged = (
+            adapter.exchange_code(
+                config, code=code,
+                redirect_uri=str(row["redirect_uri"] or ""),
+                code_verifier=verifier,
+            )
+            if adapter is not None else
+            oauth_generic.exchange_code(
+                config, code=code,
+                redirect_uri=str(row["redirect_uri"] or ""),
+                code_verifier=verifier,
+            )
         )
     except AppError as exc:
         conn.execute(
@@ -1110,7 +1224,10 @@ def oauth_callback(
         config, exchanged, requested_scope=str(row["scopes"] or ""),
     )
     current_status = str(instance["status"] or "")
-    next_status = "disabled" if current_status == "disabled" else "pending"
+    next_status = (
+        "disabled" if current_status == "disabled"
+        else ("pending" if adapter is not None else "active")
+    )
     tokens.store_config(
         conn, tenant_id=tenant_id, instance_id=instance_id,
         config=new_config, secret_key=secret_key, status=next_status,
@@ -1161,11 +1278,20 @@ def oauth_refresh(
     secret_key: str, actor_id: str | None = None,
 ) -> dict[str, Any]:
     row = _instance(conn, tenant_id, instance_id)
-    adapter = adapters.get_adapter(str(row["kind"]))
-    if adapter is None or adapter.auth_kind != "oauth":
+    kind = str(row["kind"])
+    adapter = adapters.get_adapter(kind)
+    config = tokens.load_config(row, secret_key, conn=conn)
+    generic_oauth = (
+        adapter is None
+        and (
+            str(row["auth_kind"] or "") == "oauth2"
+            or oauth_generic.is_oauth2_config(config)
+        )
+    )
+    if not ((adapter is not None and adapter.auth_kind == "oauth") or generic_oauth):
         raise AppError(
             "VALIDATION_FAILED",
-            details={"reason": "not_oauth", "kind": str(row["kind"])},
+            details={"reason": "not_oauth", "kind": kind},
         )
     config, _refreshed = tokens.ensure_fresh_config(
         conn, tenant_id=tenant_id, instance_id=instance_id,
@@ -1185,17 +1311,28 @@ def oauth_revoke(
     row = _instance(conn, tenant_id, instance_id)
     kind = str(row["kind"])
     adapter = adapters.get_adapter(kind)
-    if adapter is None or adapter.auth_kind != "oauth":
+    config = tokens.load_config(row, secret_key, conn=conn)
+    native_oauth = adapter is not None and adapter.auth_kind == "oauth"
+    generic_oauth = (
+        adapter is None
+        and (
+            str(row["auth_kind"] or "") == "oauth2"
+            or oauth_generic.is_oauth2_config(config)
+        )
+    )
+    if not native_oauth and not generic_oauth:
         raise AppError(
             "VALIDATION_FAILED",
             details={"reason": "not_oauth", "kind": kind},
         )
-    config = tokens.load_config(row, secret_key, conn=conn)
     token = str(config.get("access_token") or "")
     try:
-        remote = adapter.revoke_token(config, token) if token else {
-            "revoked": False, "remote": False,
-        }
+        if token and adapter is not None:
+            remote = adapter.revoke_token(config, token)
+        elif token:
+            remote = oauth_generic.revoke_token(config, token)
+        else:
+            remote = {"revoked": False, "remote": False}
     except AppError as exc:
         _audit(
             conn, action="connector.oauth_revoke", result="error",

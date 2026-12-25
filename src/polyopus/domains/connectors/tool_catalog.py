@@ -44,16 +44,12 @@ def _instance(conn: sqlite3.Connection, tenant_id: str, instance_id: str) -> sql
 
 def _config(conn: sqlite3.Connection, tenant_id: str, instance_id: str,
             secret_key: str) -> tuple[sqlite3.Row, dict[str, Any]]:
-    row = _instance(conn, tenant_id, instance_id)
-    kind = str(row["kind"])
-    adapter = adapters.get_adapter(kind)
-    if adapter is not None:
-        config, _refreshed = tokens.ensure_fresh_config(
-            conn, tenant_id=tenant_id, instance_id=instance_id,
-            secret_key=secret_key,
-        )
-        return _instance(conn, tenant_id, instance_id), config
-    return row, tokens.load_config(row, secret_key, conn=conn)
+    _instance(conn, tenant_id, instance_id)
+    config, _refreshed = tokens.ensure_fresh_config(
+        conn, tenant_id=tenant_id, instance_id=instance_id,
+        secret_key=secret_key,
+    )
+    return _instance(conn, tenant_id, instance_id), config
 
 
 def _tool_key(

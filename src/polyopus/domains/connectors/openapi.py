@@ -16,10 +16,12 @@ import re
 import secrets
 import time
 import urllib.parse
+from contextvars import ContextVar
 from typing import Any
 
 import yaml  # type: ignore[import-untyped]
 
+from polyopus.domains.connectors import oauth_generic
 from polyopus.platform.errors import AppError
 from polyopus.platform.security import egress
 
@@ -144,6 +146,66 @@ def normalize_auth(raw: Any) -> dict[str, Any]:
         if not user and not secret:
             raise _validation_error("auth", "credentials_required")
         result = {"type": "basic", "username": user, "password": secret}
+    elif auth_type in ("oauth2", "oauth"):
+        authorize = str(
+            raw.get("authorizeUrl") or raw.get("authorizationUrl")
+            or raw.get("authorize_url") or raw.get("authorization_url") or ""
+        ).strip()
+        token_url = str(
+            raw.get("tokenUrl") or raw.get("token_url") or ""
+        ).strip()
+        client_id_value = str(
+            raw.get("clientId") or raw.get("client_id") or ""
+        ).strip()
+        if not authorize:
+            raise _validation_error("auth", "authorize_url_required")
+        if not token_url:
+            raise _validation_error("auth", "token_url_required")
+        if not client_id_value:
+            raise _validation_error("auth", "client_id_required")
+        fmt = str(
+            raw.get("tokenRequestFormat") or raw.get("token_request_format")
+            or "form"
+        ).strip().lower()
+        if fmt not in ("form", "json"):
+            raise _validation_error("auth", "invalid_token_request_format")
+        raw_scopes = raw.get("scopes", raw.get("scope"))
+        if isinstance(raw_scopes, str):
+            scopes = [item for item in raw_scopes.replace(",", " ").split() if item]
+        elif isinstance(raw_scopes, list):
+            scopes = [str(item).strip() for item in raw_scopes if str(item).strip()]
+        else:
+            scopes = []
+        allowed = [
+            str(item).strip()
+            for item in (
+                raw.get("allowedScopes", raw.get("allowed_scopes")) or []
+            )
+            if str(item).strip()
+        ] if isinstance(
+            raw.get("allowedScopes", raw.get("allowed_scopes")), list
+        ) else []
+        result = {
+            "type": "oauth2",
+            "authorizeUrl": authorize,
+            "tokenUrl": token_url,
+            "clientId": client_id_value,
+            "clientSecret": str(
+                raw.get("clientSecret") or raw.get("client_secret") or ""
+            ),
+            "scopes": scopes,
+            "tokenRequestFormat": fmt,
+        }
+        if allowed:
+            result["allowedScopes"] = allowed
+        if raw.get("revokeUrl") or raw.get("revoke_url"):
+            result["revokeUrl"] = str(
+                raw.get("revokeUrl") or raw.get("revoke_url")
+            ).strip()
+        if raw.get("redirectUri") or raw.get("redirect_uri"):
+            result["redirectUri"] = str(
+                raw.get("redirectUri") or raw.get("redirect_uri")
+            ).strip()
     else:
         raise _validation_error(
             "auth", "unsupported_auth_type", authType=auth_type,
@@ -249,10 +311,13 @@ def validate_config(config: dict[str, Any]) -> list[str]:
             reason = str(exc.details.get("reason") or exc.code)
             errors.append(f"baseUrl: {reason}")
     try:
-        normalize_auth(config.get("auth") or {})
+        normalized = normalize_auth(config.get("auth") or {})
     except AppError as exc:
         reason = str(exc.details.get("reason") or exc.code)
         errors.append(f"auth: {reason}")
+    else:
+        if normalized.get("type") == "oauth2":
+            errors.extend(oauth_generic.validate_config(config))
     operations = config.get("operations")
     if not isinstance(operations, dict) or not operations:
         errors.append("operations required")
@@ -345,6 +410,73 @@ def parse_spec_text(text: str) -> Any:
     return value
 
 
+def oauth2_scheme_defaults(spec: dict[str, Any]) -> dict[str, Any]:
+    """Extract OAuth2 authorization-code endpoints/scopes from a spec, if any."""
+    candidates: list[dict[str, Any]] = []
+    components = spec.get("components")
+    if isinstance(components, dict):
+        schemes = components.get("securitySchemes")
+        if isinstance(schemes, dict):
+            candidates.extend(
+                value for value in schemes.values() if isinstance(value, dict)
+            )
+    security_defs = spec.get("securityDefinitions")
+    if isinstance(security_defs, dict):
+        candidates.extend(
+            value for value in security_defs.values() if isinstance(value, dict)
+        )
+    for scheme in candidates:
+        if str(scheme.get("type") or "").lower() != "oauth2":
+            continue
+        flows = scheme.get("flows")
+        if isinstance(flows, dict):
+            auth_code = flows.get("authorizationCode")
+            if isinstance(auth_code, dict):
+                scopes = auth_code.get("scopes")
+                return {
+                    "authorizeUrl": str(
+                        auth_code.get("authorizationUrl")
+                        or auth_code.get("authorizeUrl") or ""
+                    ),
+                    "tokenUrl": str(
+                        auth_code.get("tokenUrl") or auth_code.get("refreshUrl")
+                        or ""
+                    ),
+                    "scopes": list(scopes) if isinstance(scopes, dict) else [],
+                }
+            client_creds = flows.get("clientCredentials")
+            if isinstance(client_creds, dict):
+                cc_scopes = client_creds.get("scopes")
+                return {
+                    "tokenUrl": str(client_creds.get("tokenUrl") or ""),
+                    "scopes": list(cc_scopes) if isinstance(cc_scopes, dict) else [],
+                }
+            implicit = flows.get("implicit")
+            if isinstance(implicit, dict):
+                imp_scopes = implicit.get("scopes")
+                return {
+                    "authorizeUrl": str(implicit.get("authorizationUrl") or ""),
+                    "scopes": list(imp_scopes) if isinstance(imp_scopes, dict) else [],
+                }
+        flow = str(scheme.get("flow") or "").lower()
+        scopes = scheme.get("scopes")
+        if flow in ("accesscode", "authorizationcode", "authorization_code"):
+            return {
+                "authorizeUrl": str(
+                    scheme.get("authorizationUrl")
+                    or scheme.get("authorizeUrl") or ""
+                ),
+                "tokenUrl": str(scheme.get("tokenUrl") or ""),
+                "scopes": list(scopes) if isinstance(scopes, dict) else [],
+            }
+        if flow == "application":
+            return {
+                "tokenUrl": str(scheme.get("tokenUrl") or ""),
+                "scopes": list(scopes) if isinstance(scopes, dict) else [],
+            }
+    return {}
+
+
 def _pointer(doc: dict[str, Any], ref: str) -> Any:
     if not ref.startswith("#/"):
         return None
@@ -363,6 +495,67 @@ def _pointer(doc: dict[str, Any], ref: str) -> Any:
     return node
 
 
+class _RefResolver:
+    """Fetches external $ref documents (bounded, pinned egress, cached)."""
+
+    def __init__(
+        self,
+        root: dict[str, Any],
+        *,
+        spec_url: str | None,
+        auth: dict[str, Any] | None = None,
+        allow_private: bool = False,
+    ) -> None:
+        self.root = root
+        self.spec_url = spec_url
+        self.auth = auth or {}
+        self.allow_private = allow_private
+        self._docs: dict[str, dict[str, Any]] = {}
+
+    def absolute(self, base: str | None, ref_file: str) -> str | None:
+        if ref_file.startswith(("http://", "https://")):
+            return ref_file
+        if not base:
+            return None
+        return urllib.parse.urljoin(base, ref_file)
+
+    def fetch(self, url: str) -> dict[str, Any]:
+        cached = self._docs.get(url)
+        if cached is not None:
+            return cached
+        if self.spec_url and url == self.spec_url:
+            self._docs[url] = self.root
+            return self.root
+        headers = {
+            "Accept": "application/json, application/yaml, text/yaml;q=0.8, */*;q=0.2",
+            "User-Agent": "PolyOpus-OpenAPI/1.0",
+            **auth_headers(self.auth),
+        }
+        try:
+            response = egress.pinned_http_request(
+                "GET", url, headers=headers, timeout=10.0, field="ref",
+                max_bytes=MAX_SPEC_BYTES, allow_private=self.allow_private,
+            )
+        except (TimeoutError, OSError, http.client.HTTPException, ValueError) as exc:
+            raise _import_error(
+                "ref_fetch_failed", f"拉取外部 $ref 失败：{exc}",
+            ) from exc
+        if response.status >= 400 or response.truncated:
+            raise _import_error(
+                "ref_fetch_failed", f"外部 $ref 返回异常（{response.status}）",
+            )
+        parsed = parse_spec_text(response.body.decode("utf-8", errors="replace"))
+        if not isinstance(parsed, dict):
+            raise _import_error("ref_invalid_document", "外部 $ref 文档不是对象")
+        self._docs[url] = parsed
+        return parsed
+
+
+_CURRENT_RESOLVER: ContextVar[_RefResolver | None] = ContextVar(
+    "polyopus_openapi_resolver", default=None,
+)
+
+
 def _resolve(
     doc: dict[str, Any],
     node: Any,
@@ -370,6 +563,7 @@ def _resolve(
     *,
     depth: int = 0,
     stack: tuple[str, ...] = (),
+    base_url: str | None = None,
 ) -> Any:
     if depth > 24:
         warnings.append("schema recursion depth limit reached; kept shallow object")
@@ -377,28 +571,61 @@ def _resolve(
     if isinstance(node, dict):
         ref = node.get("$ref")
         if isinstance(ref, str):
-            if not ref.startswith("#/"):
+            if ref.startswith("#/"):
+                if ref in stack:
+                    warnings.append(f"cyclic $ref detected: {ref}")
+                    return {}
+                target = _pointer(doc, ref)
+                if target is None:
+                    warnings.append(f"unresolved $ref: {ref}")
+                    return {}
+                return _resolve(
+                    doc, target, warnings, depth=depth + 1, stack=(*stack, ref),
+                    base_url=base_url,
+                )
+            file_part, _, pointer = ref.partition("#")
+            resolver = _CURRENT_RESOLVER.get()
+            if not file_part or resolver is None:
                 warnings.append(f"external $ref not supported: {ref[:120]}")
                 return {}
-            if ref in stack:
-                warnings.append(f"cyclic $ref detected: {ref}")
+            absolute = resolver.absolute(base_url or resolver.spec_url, file_part)
+            if not absolute:
+                warnings.append(
+                    f"external $ref needs a base URL: {ref[:120]}"
+                )
                 return {}
-            target = _pointer(doc, ref)
+            key = f"{absolute}#{pointer}"
+            if key in stack:
+                warnings.append(f"cyclic $ref detected: {ref[:120]}")
+                return {}
+            try:
+                external = resolver.fetch(absolute)
+            except AppError as exc:
+                warnings.append(
+                    f"external $ref fetch failed ({ref[:120]}): {exc.code}"
+                )
+                return {}
+            target = _pointer(external, f"#{pointer}") if pointer else external
             if target is None:
-                warnings.append(f"unresolved $ref: {ref}")
+                warnings.append(f"unresolved $ref: {ref[:120]}")
                 return {}
             return _resolve(
-                doc, target, warnings, depth=depth + 1, stack=(*stack, ref),
+                external, target, warnings, depth=depth + 1,
+                stack=(*stack, key), base_url=absolute,
             )
         return {
             str(key): _resolve(
                 doc, value, warnings, depth=depth + 1, stack=stack,
+                base_url=base_url,
             )
             for key, value in node.items()
         }
     if isinstance(node, list):
         return [
-            _resolve(doc, item, warnings, depth=depth + 1, stack=stack)
+            _resolve(
+                doc, item, warnings, depth=depth + 1, stack=stack,
+                base_url=base_url,
+            )
             for item in node
         ]
     return node
@@ -503,6 +730,17 @@ def _unique_arg_name(
     return candidate
 
 
+def _is_binary_property(schema: dict[str, Any]) -> bool:
+    fmt = str(schema.get("format") or "").strip().lower()
+    kind = str(schema.get("type") or "").strip().lower()
+    return (
+        fmt in ("binary", "byte")
+        or kind == "file"
+        or bool(schema.get("contentMediaType"))
+        or bool(schema.get("contentEncoding") == "base64")
+    )
+
+
 def _merge_body_schema(
     schema: dict[str, Any],
     *,
@@ -518,6 +756,7 @@ def _merge_body_schema(
     if isinstance(schema.get("properties"), dict):
         fields: dict[str, str] = {}
         required_fields: list[str] = []
+        binary_fields: list[str] = []
         raw_required = schema.get("required")
         required_names = (
             {str(item) for item in raw_required}
@@ -540,17 +779,30 @@ def _merge_body_schema(
                 warnings=warnings,
             )
             fields[arg_name] = prop_name
+            if kind == "multipart" and _is_binary_property(prop_schema):
+                binary_fields.append(prop_name)
+                if not str(prop_schema.get("description") or "").strip():
+                    prop_schema = {
+                        **prop_schema,
+                        "description": (
+                            "文件内容：base64 字符串或 "
+                            "{filename, contentBase64, mime}"
+                        ),
+                    }
             properties[arg_name] = prop_schema
             if prop_name in required_names:
                 required_list.append(arg_name)
                 required_fields.append(arg_name)
-        return {
+        meta: dict[str, Any] = {
             "kind": kind,
             "contentType": content_type,
             "fields": fields,
             "requiredFields": required_fields,
             "required": bool(required),
         }
+        if kind == "multipart":
+            meta["binaryFields"] = binary_fields
+        return meta
     arg_name = _unique_arg_name(
         "body", used, where=arg_prefix, param_name="body", warnings=warnings,
     )
@@ -615,13 +867,10 @@ def _request_body_meta(
         if media.lower() in (
             "application/x-www-form-urlencoded", "multipart/form-data",
         ):
-            if media.lower() == "multipart/form-data":
-                warnings.append(
-                    "multipart/form-data imported as urlencoded form; "
-                    "file uploads are not supported"
-                )
             return _merge_body_schema(
-                schema, kind="form", content_type=media,
+                schema,
+                kind="multipart" if media.lower() == "multipart/form-data" else "form",
+                content_type=media,
                 required=bool(body.get("required")),
                 properties=properties, required_list=required_list,
                 used=used, arg_prefix="body", warnings=warnings,
@@ -701,6 +950,16 @@ def _parse_operation(
         warnings.append(
             f"duplicate operationId {desired_name!r}; renamed {tool_name!r}"
         )
+    if isinstance(op.get("callbacks"), dict) and op["callbacks"]:
+        warnings.append(f"callbacks not imported on {method.upper()} {path}")
+    raw_responses = op.get("responses")
+    if isinstance(raw_responses, dict):
+        for response_obj in raw_responses.values():
+            if isinstance(response_obj, dict) and response_obj.get("links"):
+                warnings.append(
+                    f"response links not imported on {method.upper()} {path}"
+                )
+                break
     used_names.add(tool_name)
 
     properties: dict[str, Any] = {}
@@ -761,9 +1020,18 @@ def _parse_operation(
                 props[name] = _parameter_schema(param)
                 if param.get("required"):
                     req.append(name)
+            is_multipart = any(
+                _is_binary_property(schema)
+                for schema in props.values()
+                if isinstance(schema, dict)
+            )
             body_meta = _merge_body_schema(
                 {"type": "object", "properties": props, "required": req},
-                kind="form", content_type="application/x-www-form-urlencoded",
+                kind="multipart" if is_multipart else "form",
+                content_type=(
+                    "multipart/form-data" if is_multipart
+                    else "application/x-www-form-urlencoded"
+                ),
                 required=True, properties=properties,
                 required_list=required_list, used=used_args,
                 arg_prefix="body", warnings=warnings,
@@ -871,7 +1139,7 @@ def _parse_operation(
     }
 
 
-def import_plan(
+def _import_plan_impl(
     spec: dict[str, Any],
     *,
     spec_url: str | None = None,
@@ -882,6 +1150,8 @@ def import_plan(
     if not isinstance(spec, dict):
         raise _spec_error("root_object_required")
     notes = warnings if warnings is not None else []
+    if isinstance(spec.get("webhooks"), dict) and spec["webhooks"]:
+        notes.append("top-level webhooks are not imported as tools")
     openapi_version = spec.get("openapi")
     swagger_version = spec.get("swagger")
     if isinstance(openapi_version, str) and openapi_version.startswith("3."):
@@ -945,6 +1215,32 @@ def import_plan(
     }
 
 
+def import_plan(
+    spec: dict[str, Any],
+    *,
+    spec_url: str | None = None,
+    base_url: str | None = None,
+    warnings: list[str] | None = None,
+    auth: dict[str, Any] | None = None,
+    allow_private: bool = False,
+) -> dict[str, Any]:
+    """Parse a spec, resolving external $ref documents with the same egress guard."""
+    if not isinstance(spec, dict):
+        return _import_plan_impl(
+            spec, spec_url=spec_url, base_url=base_url, warnings=warnings,
+        )
+    resolver = _RefResolver(
+        spec, spec_url=spec_url, auth=auth, allow_private=allow_private,
+    )
+    token = _CURRENT_RESOLVER.set(resolver)
+    try:
+        return _import_plan_impl(
+            spec, spec_url=spec_url, base_url=base_url, warnings=warnings,
+        )
+    finally:
+        _CURRENT_RESOLVER.reset(token)
+
+
 # ---- execution ---------------------------------------------------------------
 
 
@@ -976,6 +1272,106 @@ def _map_egress_error(exc: AppError) -> AppError:
     )
 
 
+def _safe_header_value(value: str) -> str:
+    return value.replace("\\", "_").replace('"', "_").replace("\r", " ").replace("\n", " ")
+
+
+def _decode_binary_value(prop: str, value: Any) -> tuple[bytes, str, str]:
+    if isinstance(value, dict):
+        raw_b64 = value.get("contentBase64", value.get("content_base64"))
+        if raw_b64 is None:
+            content = value.get("content")
+            if content is None:
+                raise AppError(
+                    "VALIDATION_FAILED",
+                    details={
+                        "field": prop,
+                        "reason": "file_content_required",
+                        "hint": "{filename, contentBase64, mime}",
+                    },
+                )
+            data = (
+                content if isinstance(content, bytes)
+                else str(content).encode("utf-8")
+            )
+        else:
+            try:
+                data = base64.b64decode(str(raw_b64), validate=True)
+            except Exception as exc:  # noqa: BLE001 - caller input
+                raise AppError(
+                    "VALIDATION_FAILED",
+                    details={"field": prop, "reason": "invalid_base64"},
+                ) from exc
+        filename = str(value.get("filename") or prop)
+        mime = str(
+            value.get("mime") or value.get("contentType")
+            or "application/octet-stream"
+        )
+        return data, filename, mime
+    if isinstance(value, bytes):
+        return value, prop, "application/octet-stream"
+    if isinstance(value, str):
+        if value.startswith("data:") and "," in value:
+            header, encoded = value.split(",", 1)
+            mime = header[5:].split(";", 1)[0] or "application/octet-stream"
+            try:
+                return base64.b64decode(encoded, validate=True), prop, mime
+            except Exception as exc:  # noqa: BLE001 - caller input
+                raise AppError(
+                    "VALIDATION_FAILED",
+                    details={"field": prop, "reason": "invalid_data_url"},
+                ) from exc
+        return value.encode("utf-8"), prop, "application/octet-stream"
+    return (
+        json.dumps(value, ensure_ascii=False).encode("utf-8"),
+        prop,
+        "application/octet-stream",
+    )
+
+
+def _encode_multipart(
+    fields: dict[str, Any], body_meta: dict[str, Any],
+) -> tuple[bytes, str]:
+    boundary = "----PolyOpusBoundary" + secrets.token_hex(12)
+    binary_fields = {
+        str(item) for item in (body_meta.get("binaryFields") or [])
+    }
+    chunks = bytearray()
+    for prop, value in fields.items():
+        name = _safe_header_value(str(prop))
+        chunks.extend(f"--{boundary}\r\n".encode())
+        if prop in binary_fields or (
+            isinstance(value, dict)
+            and ("contentBase64" in value or "content_base64" in value)
+        ):
+            data, filename, mime = _decode_binary_value(str(prop), value)
+            filename = _safe_header_value(filename)
+            chunks.extend(
+                (
+                    f'Content-Disposition: form-data; name="{name}"; '
+                    f'filename="{filename}"\r\n'
+                    f"Content-Type: {_safe_header_value(mime)}\r\n\r\n"
+                ).encode()
+            )
+            chunks.extend(data)
+            chunks.extend(b"\r\n")
+        else:
+            if isinstance(value, bool):
+                text = "true" if value else "false"
+            elif isinstance(value, (dict, list)):
+                text = json.dumps(value, ensure_ascii=False)
+            else:
+                text = str(value)
+            chunks.extend(
+                (
+                    f'Content-Disposition: form-data; name="{name}"\r\n\r\n'
+                    f"{text}\r\n"
+                ).encode()
+            )
+    chunks.extend(f"--{boundary}--\r\n".encode())
+    return bytes(chunks), boundary
+
+
 def call_operation(
     config: dict[str, Any],
     tool_name: str,
@@ -1005,6 +1401,16 @@ def call_operation(
         "User-Agent": "PolyOpus-OpenAPI/1.0",
         **auth_headers(auth),
     }
+    if auth.get("type") == "oauth2":
+        access_token = str(config.get("access_token") or "").strip()
+        if not access_token:
+            raise AppError(
+                "CONNECTOR_INVALID_CREDENTIALS",
+                message="OpenAPI 连接器尚未完成 OAuth2 授权",
+                details={"reason": "authorization_required"},
+            )
+        token_type = str(config.get("token_type") or "Bearer").strip() or "Bearer"
+        headers["Authorization"] = f"{token_type} {access_token}".strip()
     query_pairs: list[tuple[str, str]] = []
 
     path = str(operation.get("path") or "")
@@ -1061,6 +1467,8 @@ def call_operation(
     body_meta = operation.get("body")
     json_body: Any = None
     form_body: dict[str, Any] | None = None
+    multipart_body: bytes | None = None
+    multipart_boundary = ""
     raw_body: bytes | None = None
     if isinstance(body_meta, dict):
         kind = str(body_meta.get("kind") or "json")
@@ -1079,7 +1487,11 @@ def call_operation(
                 if arg in arguments and arguments[arg] is not None
             }
             if built or body_meta.get("required"):
-                if kind == "form":
+                if kind == "multipart":
+                    multipart_body, multipart_boundary = _encode_multipart(
+                        built, body_meta,
+                    )
+                elif kind == "form":
                     form_body = built
                 else:
                     json_body = built
@@ -1091,6 +1503,15 @@ def call_operation(
                     raise AppError("VALIDATION_FAILED", details={
                         "reason": "missing_argument", "parameter": arg,
                     })
+            elif kind == "multipart":
+                if not isinstance(value, dict):
+                    raise AppError(
+                        "VALIDATION_FAILED",
+                        details={"field": arg, "reason": "multipart_object_required"},
+                    )
+                multipart_body, multipart_boundary = _encode_multipart(
+                    dict(value), body_meta,
+                )
             elif kind == "form":
                 form_body = (
                     dict(value) if isinstance(value, dict)
@@ -1111,6 +1532,11 @@ def call_operation(
                 headers.setdefault("Content-Type", content_type)
             else:
                 json_body = value
+    if multipart_body is not None:
+        raw_body = multipart_body
+        headers["Content-Type"] = (
+            f"multipart/form-data; boundary={multipart_boundary}"
+        )
     started = time.monotonic()
     try:
         if raw_body is not None:
