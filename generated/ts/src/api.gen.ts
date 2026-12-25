@@ -1047,11 +1047,61 @@ export interface Step {
   endedAt?: string;
   inputRef?: string;
   outputRef?: string;
+  toolCallId?: string;
+  toolKey?: string;
+  error?: Record<string, unknown>;
+  retryable?: boolean;
 }
 
 export interface StepList {
   items: Step[];
   nextCursor?: string;
+}
+
+export interface StepRetryResult {
+  turnId: string;
+  runId: string;
+  stepId: string;
+  status: "queued";
+  eventSeq: number;
+}
+
+export interface ThreadExportTool {
+  callId: string;
+  name: string;
+  args: string;
+  status: "ok" | "failed" | "interrupted";
+  durationMs?: number;
+  output?: string;
+}
+
+export interface KnowledgeCitation {
+  kb: string;
+  doc: string;
+  heading?: string;
+  score?: number;
+  kbId?: string;
+  docId?: string;
+  chunkId?: string;
+  span?: number[];
+}
+
+export interface ThreadExportMessage {
+  role: "user" | "assistant" | "system";
+  content: string;
+  createdAt?: string;
+  turnId?: string;
+  reasoning?: string;
+  tools?: ThreadExportTool[];
+  citations?: KnowledgeCitation[];
+}
+
+export interface ThreadExport {
+  threadId: string;
+  title: string;
+  exportedAt: string;
+  messageCount: number;
+  messages?: ThreadExportMessage[];
 }
 
 export interface Trace {

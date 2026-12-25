@@ -8,9 +8,12 @@ import {
   useBranchMessage,
   useEditTurn,
   useRegenerateTurn,
+  useRetryStep,
   useStopTurn,
 } from "@/features/chat/api";
+import type { ToolStep } from "@/features/chat/message-trace";
 import type { UseChatStream } from "@/features/chat/useChatStream";
+import { runs } from "@/lib/api/endpoints";
 import type { Message } from "@/lib/api/wire";
 
 export interface UseChatTurnActionsOptions {
@@ -27,6 +30,8 @@ export interface UseChatTurnActionsOptions {
 export interface ChatTurnActions {
   handleStop: () => void;
   handleRegenerate: (turnId: string) => void;
+  /** Re-run one failed tool step of the newest turn (G-CHAT-04). */
+  handleRetryStep: (step: ToolStep) => void;
   handleEditMessage: (message: Message, content: string) => void;
   handleBranchMessage: (message: Message) => void;
   handleFollowUp: (action: "trace" | "share") => void;
@@ -46,6 +51,7 @@ export function useChatTurnActions({
   const branchMessage = useBranchMessage();
   const stopTurn = useStopTurn();
   const regenerateTurn = useRegenerateTurn();
+  const retryStep = useRetryStep();
   const editTurn = useEditTurn();
 
   function handleStop() {
@@ -106,6 +112,38 @@ export function useChatTurnActions({
     );
   }
 
+  /**
+   * The trace knows a step by its tool call id; the retry endpoint wants the
+   * step that recorded it, so look it up first. Then it behaves like
+   * regenerate: the turn is re-queued and tracked live from the requeue.
+   */
+  async function handleRetryStep(step: ToolStep) {
+    if (!threadId || !step.runId) return;
+    try {
+      const { items } = await runs.steps(step.runId);
+      const target = items.find((item) => item.toolCallId === step.id);
+      if (!target) {
+        toast.error("这一步没有可重试的记录。");
+        return;
+      }
+      if (!target.retryable) {
+        toast.error(
+          target.status === "failed"
+            ? "这一步所在的回合已不能重试，请改用“重新生成”。"
+            : "只有失败的步骤才能重试。",
+        );
+        return;
+      }
+      const result = await retryStep.mutateAsync({
+        threadId, runId: step.runId, stepId: target.id,
+      });
+      toast.info("已从这一步继续执行。");
+      trackServerTurn(result.turnId, result.eventSeq);
+    } catch (error) {
+      toast.error(`重试失败：${error instanceof Error ? error.message : "请稍后重试"}`);
+    }
+  }
+
   function handleBranchMessage(message: Message) {
     if (!threadId) return;
     branchMessage.mutate(
@@ -144,6 +182,7 @@ export function useChatTurnActions({
   return {
     handleStop,
     handleRegenerate,
+    handleRetryStep,
     handleEditMessage,
     handleBranchMessage,
     handleFollowUp,

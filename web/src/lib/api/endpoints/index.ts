@@ -377,6 +377,61 @@ export const threads = {
         path: { turn_id: turnId, steer_id: steerId },
       }),
   ),
+  /** Execution attempts of a turn (regenerate and step retry each add one). */
+  turnRuns: opRoute(
+    "GET /api/v1/turns/{turn_id}/runs",
+    (turnId: string) =>
+      callOpenApi("GET /api/v1/turns/{turn_id}/runs", {
+        path: { turn_id: turnId },
+      }),
+  ),
+  /**
+   * Raw attachment (Markdown or JSON) — plain fetch, not the JSON client.
+   * Built on the server so it carries tool calls and citations with tool
+   * arguments and outputs redacted there, whatever the browser had loaded.
+   */
+  exportTranscript: op(
+    "GET",
+    "/threads/{thread_id}/export",
+    async (threadId: string, format: "markdown" | "json" = "markdown") => {
+      const response = await fetch(
+        `/api/v1/threads/${encodeURIComponent(threadId)}/export?format=${format}`,
+        { credentials: "include" },
+      );
+      if (!response.ok) {
+        throw new Error(`导出失败：HTTP ${response.status}`);
+      }
+      // The title is the file name; it travels RFC 5987-encoded because it
+      // is usually not ASCII.
+      const disposition = response.headers.get("Content-Disposition") ?? "";
+      const encoded = /filename\*=UTF-8''([^;]+)/i.exec(disposition)?.[1];
+      return {
+        body: await response.text(),
+        filename: encoded
+          ? decodeURIComponent(encoded)
+          : `polyopus-conversation.${format === "json" ? "json" : "md"}`,
+      };
+    },
+  ),
+};
+
+/** Run attempts' tool steps and single-step retry (G-CHAT-04). */
+export const runs = {
+  steps: opRoute(
+    "GET /api/v1/runs/{run_id}/steps",
+    (runId: string) =>
+      callOpenApi("GET /api/v1/runs/{run_id}/steps", {
+        path: { run_id: runId },
+      }),
+  ),
+  /** Re-queues the turn from one failed step; resolves like regenerate. */
+  retryStep: opRoute(
+    "POST /api/v1/runs/{run_id}/steps/{step_id}/retry",
+    (runId: string, stepId: string) =>
+      callOpenApi("POST /api/v1/runs/{run_id}/steps/{step_id}/retry", {
+        path: { run_id: runId, step_id: stepId },
+      }),
+  ),
 };
 
 export const attachments = {
@@ -1371,9 +1426,11 @@ export const knowledge = {
   ),
   preview: opRoute(
     "GET /api/v1/knowledge-docs/{doc_id}/preview",
-    (docId: string) =>
+    (docId: string, chunkId?: string) =>
       callOpenApi("GET /api/v1/knowledge-docs/{doc_id}/preview", {
         path: { doc_id: docId },
+        // Anchors the window at one chunk: where a chat citation jumps to.
+        query: chunkId ? { chunkId } : undefined,
       }),
   ),
   search: opRoute(
@@ -2385,7 +2442,7 @@ export const storageApi = {
 };
 
 export const ENDPOINT_GROUPS = [
-  auth, threads, attentions, attachments, sources, channels, cronJobs, tickets, usage,
+  auth, threads, runs, attentions, attachments, sources, channels, cronJobs, tickets, usage,
   users, roles, groups, sourceActors, resourceGrants, invites, notifications, agents, teams,
   tools, labels, knowledge, modelServices,
   connectors, plugins, settings, adminOps, models, workspace, memories, proactive,

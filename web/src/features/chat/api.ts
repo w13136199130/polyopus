@@ -8,7 +8,10 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { models as modelsApi, threads, workspace } from "@/lib/api/endpoints";
+import {
+  knowledge, models as modelsApi, runs, threads, workspace,
+} from "@/lib/api/endpoints";
+import type { CitationTarget } from "./message-trace";
 import type {
   CompactResult, ContextUsage, Thread, ThreadListResponse, ThreadSettings,
 } from "@/lib/api/wire";
@@ -203,6 +206,36 @@ export function useRegenerateTurn() {
       void client.invalidateQueries({ queryKey: chatKeys.messages(input.threadId) });
       void client.invalidateQueries({ queryKey: chatKeys.threads });
     },
+  });
+}
+
+/**
+ * Single-step retry (G-CHAT-04): the turn is re-queued from one failed tool
+ * step and continues from the call's fresh result; the failed run is kept.
+ */
+export function useRetryStep() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { threadId: string; runId: string; stepId: string }) =>
+      runs.retryStep(input.runId, input.stepId),
+    onSuccess: (_result, input) => {
+      void client.invalidateQueries({ queryKey: chatKeys.messages(input.threadId) });
+      void client.invalidateQueries({ queryKey: chatKeys.threads });
+    },
+  });
+}
+
+/** The document window a citation jumps to, anchored at its chunk. */
+export function useCitationPreview(target: CitationTarget | null) {
+  return useQuery({
+    queryKey: [
+      "knowledge-citation", target?.docId ?? "none", target?.chunkId ?? "",
+    ],
+    queryFn: () => knowledge.preview(
+      (target as CitationTarget).docId, (target as CitationTarget).chunkId,
+    ),
+    enabled: target !== null,
+    staleTime: 60_000,
   });
 }
 

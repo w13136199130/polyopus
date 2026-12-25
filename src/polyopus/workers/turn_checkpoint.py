@@ -11,8 +11,9 @@ import json
 import sqlite3
 import time
 from dataclasses import dataclass, field
-from typing import Any, cast
+from typing import Any
 
+from polyopus.domains.conversations import runs
 from polyopus.kernel.models import gateway as gateway_types
 from polyopus.platform.events import projection
 from polyopus.platform.events.store import EventStore
@@ -48,83 +49,26 @@ def _message_blocks(state: _StreamState) -> list[dict[str, object]]:
 # ---- step checkpoint (P0-01) -------------------------------------------------
 
 CHECKPOINT_KIND = "checkpoint"
-CHECKPOINT_IDX_BASE = 100_000
+CHECKPOINT_IDX_BASE = runs.CHECKPOINT_IDX_BASE
 LEASE_TTL_SECONDS = 60
 HEARTBEAT_INTERVAL_SECONDS = 15.0
 
 
-def _serialize_messages(messages: list[gateway_types.ChatMessage]) -> list[dict[str, object]]:
-    out: list[dict[str, object]] = []
-    for message in messages:
-        out.append({
-            "role": message.role,
-            "content": message.content,
-            "tool_calls": [
-                {
-                    "id": call.id,
-                    "name": call.name,
-                    "arguments_json": call.arguments_json,
-                }
-                for call in message.tool_calls
-            ],
-            "tool_call_id": message.tool_call_id,
-            "reasoning_content": message.reasoning_content,
-            "images": [
-                {
-                    "mime": image.mime,
-                    "data_url": image.data_url,
-                    "name": image.name,
-                    "attachment_id": image.attachment_id,
-                }
-                for image in (getattr(message, "images", ()) or ())
-            ],
-        })
-    return out
+# Message (de)serialization lives in the conversations domain so the replay
+# a single-step retry is built from and the worker checkpoint share one form.
+_serialize_messages = runs.serialize_messages
+_deserialize_messages = runs.deserialize_messages
 
 
-def _deserialize_messages(raw: object) -> list[gateway_types.ChatMessage]:
-    out: list[gateway_types.ChatMessage] = []
-    if not isinstance(raw, list):
-        return out
-    for item in raw:
-        if not isinstance(item, dict):
-            continue
-        tool_calls = tuple(
-            gateway_types.ToolCallMessagePart(
-                id=str(call.get("id") or ""),
-                name=str(call.get("name") or ""),
-                arguments_json=str(call.get("arguments_json") or "{}"),
-            )
-            for call in item.get("tool_calls") or []
-            if isinstance(call, dict)
-        )
-        role = str(item.get("role") or "user")
-        if role not in ("system", "user", "assistant", "tool"):
-            role = "user"
-        out.append(gateway_types.ChatMessage(
-            role=cast(Any, role),
-            content=str(item.get("content") or ""),
-            tool_calls=tool_calls,
-            tool_call_id=(
-                str(item["tool_call_id"])
-                if item.get("tool_call_id") is not None else None
-            ),
-            reasoning_content=(
-                str(item["reasoning_content"])
-                if item.get("reasoning_content") is not None else None
-            ),
-            images=tuple(
-                gateway_types.VisionImage(
-                    mime=str(image.get("mime") or "image/png"),
-                    data_url=str(image.get("data_url") or ""),
-                    name=str(image.get("name") or ""),
-                    attachment_id=str(image.get("attachment_id") or ""),
-                )
-                for image in item.get("images") or []
-                if isinstance(image, dict) and image.get("data_url")
-            ),
-        ))
-    return out
+def tail_start_of(checkpoint: dict[str, Any]) -> int | None:
+    """Where a checkpointed run's own tool exchange begins in its messages.
+
+    ``None`` for checkpoints written before the index was recorded; such a
+    run stores no replay rather than guessing where history ends."""
+    raw = checkpoint.get("tail_start")
+    if isinstance(raw, bool) or not isinstance(raw, int) or raw < 0:
+        return None
+    return raw
 
 
 def _serialize_calls(calls: list[gateway_types.ToolCallDelta]) -> list[dict[str, str]]:
@@ -195,6 +139,7 @@ def _save_checkpoint(
     batch_in_flight: bool,
     owner: str | None = None,
     lease_token: str | None = None,
+    tail_start: int | None = None,
 ) -> None:
     if owner is not None:
         lease.assert_owned(conn, run_id, owner=owner, token=lease_token)
@@ -210,6 +155,9 @@ def _save_checkpoint(
         "model_in_flight": model_in_flight,
         "pending_calls": _serialize_calls(pending_calls),
         "batch_in_flight": batch_in_flight,
+        # Index where this run's own exchange begins: a resumed run inherits
+        # it so the replay it stores at the end covers the whole exchange.
+        "tail_start": tail_start,
     }
     now = _now()
     row = conn.execute(
@@ -427,3 +375,6 @@ def fail_turn(
     if commit:
         conn.commit()
     _clear_checkpoints(conn, turn_id, commit=commit)
+    # A failed run has no replay to continue from; its pending retry (if any)
+    # must not be picked up by whatever run the user starts next.
+    runs.clear_retry(conn, turn_id=turn_id, commit=commit)

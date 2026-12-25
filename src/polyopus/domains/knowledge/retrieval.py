@@ -246,6 +246,7 @@ def _vector_search(
         "hits": [
             {
                 "chunkId": row["chunk_id"],
+                "docId": row["doc_id"],
                 "doc": row["filename"],
                 "heading": row["heading_path"],
                 "span": [row["char_start"], row["char_end"]],
@@ -305,6 +306,7 @@ def _lexical_search(
         "hits": [
             {
                 "chunkId": r["chunk_id"],
+                "docId": r["doc_id"],
                 "doc": r["filename"],
                 "heading": r["heading_path"],
                 "span": [r["char_start"], r["char_end"]],

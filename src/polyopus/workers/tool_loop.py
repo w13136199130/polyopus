@@ -17,6 +17,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from polyopus.domains.conversations import runs as runs_svc
 from polyopus.kernel.tools import (
     NON_WORKSPACE_TOOLS,
     SKILL_READ_TOOL,
@@ -628,8 +629,9 @@ def _record_success(
            output_json, started_at, finished_at)
         VALUES (?, ?, ?, ?, 'tool', 'completed', ?, ?, ?, ?)
         """,
-        (tenant_id, f"st_{run_id}_tool{tool_round}_{call_id[-6:]}", run_id,
-         tool_round, arguments_json[:500], output_json[:4000], now_tool, _now()),
+        (tenant_id, runs_svc.tool_step_id(run_id, tool_round, call_id), run_id,
+         runs_svc.next_tool_step_idx(conn, run_id),
+         arguments_json[:500], output_json[:4000], now_tool, _now()),
     )
     conn.commit()
     from polyopus.platform.observability import metrics
@@ -701,10 +703,11 @@ def _record_failure(
         INSERT OR REPLACE INTO steps
           (tenant_id, step_id, run_id, idx, kind, status, input_json,
            output_json, started_at, finished_at)
-        VALUES (?, ?, ?, ?, 'tool', 'completed', ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, 'tool', 'failed', ?, ?, ?, ?)
         """,
-        (tenant_id, f"st_{run_id}_tool{tool_round}_{call_id[-6:]}", run_id,
-         tool_round, arguments_json[:500], output_json[:4000], now_tool, _now()),
+        (tenant_id, runs_svc.tool_step_id(run_id, tool_round, call_id), run_id,
+         runs_svc.next_tool_step_idx(conn, run_id),
+         arguments_json[:500], output_json[:4000], now_tool, _now()),
     )
     conn.commit()
     from polyopus.platform.observability import metrics

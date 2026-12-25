@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from polyopus.domains.conversations import runs as runs_svc
 from polyopus.kernel.models import gateway as gateway_types
 from polyopus.kernel.tools import Rule
 from polyopus.platform.events.store import EventStore
@@ -226,8 +227,9 @@ def _refuse_call(
            output_json, started_at, finished_at)
         VALUES (?, ?, ?, ?, 'tool', 'failed', ?, ?, ?, ?)
         """,
-        (tenant_id, f"st_{run_id}_tool{tool_round}_{call_id[-6:]}", run_id,
-         tool_round, arguments_json[:500], output_json[:4000], _now(), _now()),
+        (tenant_id, runs_svc.tool_step_id(run_id, tool_round, call_id), run_id,
+         runs_svc.next_tool_step_idx(conn, run_id),
+         arguments_json[:500], output_json[:4000], _now(), _now()),
     )
     conn.commit()
     from polyopus.platform.observability import metrics

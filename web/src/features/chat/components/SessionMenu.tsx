@@ -14,23 +14,26 @@ export interface SessionMenuProps {
   /** "rail" hides the share entry; the header owns sharing. */
   variant?: "rail" | "header";
   onShare?: (thread: Thread) => void;
+  /** Download the conversation (Markdown or JSON), built on the server. */
+  onExport?: (thread: Thread, format: "markdown" | "json") => void;
 }
 
 /**
  * The ⋯ menu shared by the session rail and the chat header
- * (prototype: 重命名 / 置顶 / 创建分支 / 删除会话 / 分享).
+ * (prototype: 重命名 / 置顶 / 创建分支 / 删除会话 / 分享 / 导出).
  *
  * Rendered through a portal with fixed coordinates so an overflowing rail
  * cannot clip it. Closes on outside click, Escape, scroll and resize.
  */
 export function SessionMenu({
   thread, onRename, onPin, onBranch, onDelete, onUpgrade, variant = "rail",
-  onShare,
+  onShare, onExport,
 }: SessionMenuProps) {
   const trigger = useRef<HTMLButtonElement | null>(null);
   const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
   const showShare = variant === "header" && Boolean(onShare);
   const showUpgrade = Boolean(thread.agentId && onUpgrade);
+  const showExport = Boolean(onExport);
 
   useEffect(() => {
     if (!pos) return;
@@ -60,7 +63,8 @@ export function SessionMenu({
     const rect = trigger.current?.getBoundingClientRect();
     if (!rect) return;
     const width = 188;
-    const height = 176 + (showShare ? 36 : 0) + (showUpgrade ? 36 : 0);
+    const height = 176 + (showShare ? 36 : 0) + (showUpgrade ? 36 : 0)
+      + (showExport ? 72 : 0);
     setPos({
       x: Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8)),
       y: Math.max(8, Math.min(rect.bottom + 4, window.innerHeight - height - 8)),
@@ -121,6 +125,26 @@ export function SessionMenu({
                 <button type="button" role="menuitem" onClick={() => run(onShare)}>
                   分享链接
                 </button>
+              ) : null}
+              {showExport && onExport ? (
+                <>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    data-testid="thread-menu-export-md"
+                    onClick={() => run((target) => onExport(target, "markdown"))}
+                  >
+                    导出对话 (Markdown)
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    data-testid="thread-menu-export-json"
+                    onClick={() => run((target) => onExport(target, "json"))}
+                  >
+                    导出对话 (JSON)
+                  </button>
+                </>
               ) : null}
               <div className={styles.sep} />
               <button

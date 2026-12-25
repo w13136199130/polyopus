@@ -423,10 +423,10 @@ _model("KnowledgeSearchKb", {
     "kbId": _str(), "name": _str(),
 }, ("kbId", "name"))
 _model("KnowledgeHit", {
-    "chunkId": _str(), "doc": _str(), "heading": _nstr(),
+    "chunkId": _str(), "docId": _str(), "doc": _str(), "heading": _nstr(),
     "span": {"type": "array", "items": _int()},
     "score": _num(), "content": _str(),
-}, ("chunkId", "doc", "heading", "span", "score", "content"))
+}, ("chunkId", "docId", "doc", "heading", "span", "score", "content"))
 _model("KnowledgeSearchResult", {
     "status": _enum("ok", "abstain"), "mode": _str(),
     "kb": _ref("KnowledgeSearchKb"), "hits": _arr(_ref("KnowledgeHit")),
@@ -467,12 +467,44 @@ _model("KnowledgeDocDeleteResponse", {
     "ok": _bool(), "docId": _str(),
 }, ("ok", "docId"))
 _model("KnowledgePreviewChunk", {
-    "idx": _int(), "heading": _nstr(), "content": _str(),
-}, ("idx", "heading", "content"))
+    "chunkId": _str(), "idx": _int(), "heading": _nstr(), "content": _str(),
+    "span": {"type": "array", "items": _int()},
+}, ("chunkId", "idx", "heading", "content"))
 _model("KnowledgePreviewResponse", {
     "doc": _ref("KnowledgeDocRow"),
+    # The chunk a citation jump targets; null for a plain top-of-document
+    # preview (or when that chunk no longer exists).
+    "anchorChunkId": _nstr(), "anchorIdx": _nint(),
     "chunks": _arr(_ref("KnowledgePreviewChunk")),
 }, ("doc", "chunks"))
+
+# ---- runs / steps (G-CHAT-04) ------------------------------------------------
+
+_model("RunRow", {
+    "id": _str(), "turnId": _str(), "attempt": _int(), "status": _str(),
+    "startedAt": _nint(), "endedAt": _nint(),
+}, ("id", "turnId", "attempt", "status"))
+_model("RunListResponse", {
+    "items": _arr(_ref("RunRow")), "nextCursor": _nstr(),
+}, ("items",))
+_model("StepRow", {
+    "id": _str(), "runId": _str(), "idx": _int(),
+    "kind": _enum("model", "tool", "approval", "compact", "delegate"),
+    "status": _enum("running", "completed", "failed", "skipped"),
+    "startedAt": _nint(), "endedAt": _nint(),
+    "toolCallId": _nstr(), "toolKey": _nstr(),
+    "error": {
+        "type": ["object", "null"],
+        "properties": {"code": _str(), "message": _str()},
+        "required": ["code", "message"],
+    },
+    # Only a failed step of the thread's latest completed turn, whose call
+    # context is still stored, can be retried.
+    "retryable": _bool(),
+}, ("id", "runId", "idx", "kind", "status", "retryable"))
+_model("StepListResponse", {
+    "items": _arr(_ref("StepRow")), "nextCursor": _nstr(),
+}, ("items",))
 
 # ---- connectors -------------------------------------------------------------
 
@@ -595,6 +627,9 @@ RESPONSES: dict[tuple[str, str], str] = {
     ("POST", "/api/v1/threads/{thread_id}/turns/{turn_id}/stop"): "TurnActionResponse",
     ("POST", "/api/v1/threads/{thread_id}/turns/{turn_id}/regenerate"): "TurnActionResponse",
     ("POST", "/api/v1/threads/{thread_id}/turns/{turn_id}/edit"): "TurnActionResponse",
+    ("GET", "/api/v1/turns/{turn_id}/runs"): "RunListResponse",
+    ("GET", "/api/v1/runs/{run_id}/steps"): "StepListResponse",
+    ("POST", "/api/v1/runs/{run_id}/steps/{step_id}/retry"): "TurnActionResponse",
     ("GET", "/api/v1/threads/{thread_id}/trace"): "ThreadTraceResponse",
     ("GET", "/api/v1/threads/{thread_id}/context"): "ContextUsage",
     ("POST", "/api/v1/threads/{thread_id}/compact"): "CompactResult",

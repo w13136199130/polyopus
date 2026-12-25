@@ -1062,11 +1062,63 @@ class Step(BaseModel):
     endedAt: datetime | None = None
     inputRef: str | None = None
     outputRef: str | None = None
+    toolCallId: str | None = None
+    toolKey: str | None = None
+    error: dict[str, Any] | None = None
+    retryable: bool | None = None
 
 class StepList(BaseModel):
     model_config = ConfigDict(extra="forbid")
     items: list[Step]
     nextCursor: str | None = None
+
+class StepRetryResult(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    turnId: str
+    runId: str
+    stepId: str
+    status: Literal["queued"]
+    eventSeq: int
+
+class ThreadExportTool(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    callId: str
+    name: str
+    args: str
+    status: Literal["ok", "failed", "interrupted"]
+    durationMs: int | None = None
+    output: str | None = None
+
+class KnowledgeCitation(BaseModel):
+    """A knowledge passage the answer was grounded in, with where to find it."""
+    model_config = ConfigDict(extra="forbid")
+    kb: str
+    doc: str
+    heading: str | None = None
+    score: float | None = None
+    kbId: str | None = None
+    docId: str | None = None
+    chunkId: str | None = None
+    span: list[int] | None = None
+
+class ThreadExportMessage(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    role: Literal["user", "assistant", "system"]
+    content: str
+    createdAt: datetime | None = None
+    turnId: str | None = None
+    reasoning: str | None = None
+    tools: list[ThreadExportTool] | None = None
+    citations: list[KnowledgeCitation] | None = None
+
+class ThreadExport(BaseModel):
+    """A conversation downloaded as Markdown or JSON; the Markdown body is the same document rendered as text."""
+    model_config = ConfigDict(extra="forbid")
+    threadId: str
+    title: str
+    exportedAt: str
+    messageCount: int
+    messages: list[ThreadExportMessage] | None = None
 
 class Trace(BaseModel):
     model_config = ConfigDict(extra="forbid")

@@ -426,18 +426,39 @@ def get_doc(
 
 def preview_doc(
     conn: sqlite3.Connection, doc_id: str, *,
-    tenant_id: str = TENANT, limit: int = 5,
+    tenant_id: str = TENANT, limit: int = 5, chunk_id: str | None = None,
 ) -> dict[str, Any]:
+    """First chunks of a document, or — when ``chunk_id`` is given — the
+    window starting at that chunk, with ``anchorChunkId``/``anchorIdx``
+    naming it so a citation can be highlighted. A chunk that no longer
+    exists (the document was reindexed) falls back to the top of the
+    document rather than failing."""
     row = _doc(conn, doc_id, tenant_id)
+    cap = max(1, min(limit, 50))
+    offset = 0
+    anchor_idx: int | None = None
+    if chunk_id:
+        target = conn.execute(
+            "SELECT idx FROM knowledge_chunks WHERE tenant_id = ?"
+            " AND doc_id = ? AND chunk_id = ?",
+            (tenant_id, doc_id, chunk_id),
+        ).fetchone()
+        if target is not None:
+            anchor_idx = int(target["idx"])
+            offset = anchor_idx
     chunks = conn.execute(
-        "SELECT idx, heading_path, content, char_start, char_end"
-        " FROM knowledge_chunks WHERE tenant_id = ? AND doc_id = ?"
-        " ORDER BY idx LIMIT ?", (tenant_id, doc_id, max(1, min(limit, 50))),
+        "SELECT chunk_id, idx, heading_path, content, char_start, char_end"
+        " FROM knowledge_chunks WHERE tenant_id = ? AND doc_id = ? AND idx >= ?"
+        " ORDER BY idx LIMIT ?",
+        (tenant_id, doc_id, offset, cap),
     ).fetchall()
     return {
         "doc": _doc_view(row),
+        "anchorChunkId": chunk_id if anchor_idx is not None else None,
+        "anchorIdx": anchor_idx,
         "chunks": [
             {
+                "chunkId": chunk["chunk_id"],
                 "idx": int(chunk["idx"]),
                 "heading": chunk["heading_path"],
                 "content": chunk["content"],

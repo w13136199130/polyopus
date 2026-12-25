@@ -398,8 +398,10 @@
 | POST | `/threads/{id}/turns` | 发送消息，幂等键 |
 | GET | `/threads/{id}/events` | SSE，`after_seq`/Last-Event-ID |
 | GET | `/threads/{id}/capabilities` | 导出会话解析出的能力清单与 `capabilitiesHash`（重放/审计） |
-| GET | `/turns/{turnId}/runs` | 执行尝试列表 |
-| GET | `/runs/{runId}/steps` | Run 的步骤 |
+| GET | `/threads/{threadId}/export` | 对话导出（`format=markdown\|json`，附件下载，`Cache-Control: no-store`；工具参数/输出经租户密钥脱敏，写 `thread.export` 审计） |
+| GET | `/turns/{turnId}/runs` | 执行尝试列表（从旧到新，`cursor/limit`） |
+| GET | `/runs/{runId}/steps` | Run 的步骤（含 `toolCallId/toolKey/error/retryable`） |
+| POST | `/runs/{runId}/steps/{stepId}/retry` | 单步重试：仅最新 Turn 的最新 Run 中失败且可重试的步骤；以新尝试重新排队，审批门禁仍生效，保留失败 Run 历史 |
 | GET | `/threads/{threadId}/trace` | 会话轨迹回放 |
 | POST | `/threads/{threadId}/turns/{turnId}/stop` | 停止 |
 | GET | `/turns/{id}/steer` | 插话队列列表（`status` 过滤） |

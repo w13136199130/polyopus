@@ -220,14 +220,20 @@ def get_doc(
 @router.get("/knowledge-docs/{doc_id}/preview")
 def preview_doc(
     doc_id: str,
+    chunk_id: str | None = Query(default=None, alias="chunkId", max_length=200),
+    limit: int = Query(default=5, ge=1, le=50),
     user: User = Depends(require_permission("knowledge:read")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
+    """Chunk preview of a document; ``chunkId`` anchors it at one chunk (the
+    target of a chat citation jump)."""
     kb_id = service.doc_kb_id(conn, doc_id, tenant_id=user.tenant_id)
     service.ensure_access(
         conn, kb_id, tenant_id=user.tenant_id, user_id=user.user_id,
     )
-    return service.preview_doc(conn, doc_id, tenant_id=user.tenant_id)
+    return service.preview_doc(
+        conn, doc_id, tenant_id=user.tenant_id, limit=limit, chunk_id=chunk_id,
+    )
 
 
 @router.post("/knowledge-docs/{doc_id}/reindex")

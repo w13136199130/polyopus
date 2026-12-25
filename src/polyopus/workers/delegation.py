@@ -20,6 +20,7 @@ from polyopus.domains.capabilities.snapshot import (
     load_snapshot,
     manifest_for_snapshot,
 )
+from polyopus.domains.conversations import runs as runs_svc
 from polyopus.domains.security import ai_guard
 from polyopus.kernel.models import FakeModel
 from polyopus.kernel.models import gateway as gateway_types
@@ -1125,7 +1126,9 @@ async def _execute_delegation(
            output_json, started_at, finished_at)
         VALUES (?, ?, ?, ?, 'tool', ?, ?, ?, ?, ?)
         """,
-        (tenant_id, f"st_{run_id}_sub{call_id[-6:]}", run_id, tool_round,
+        (tenant_id,
+         runs_svc.tool_step_id(run_id, tool_round, call_id, delegation=True),
+         run_id, runs_svc.next_tool_step_idx(conn, run_id),
          "completed" if ok else "failed",
          arguments_json[:500], output_json[:4000], started, _now()),
     )

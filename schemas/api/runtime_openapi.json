@@ -3941,6 +3941,9 @@
           "doc": {
             "type": "string"
           },
+          "docId": {
+            "type": "string"
+          },
           "heading": {
             "type": [
               "string",
@@ -3959,6 +3962,7 @@
         },
         "required": [
           "chunkId",
+          "docId",
           "doc",
           "heading",
           "span",
@@ -3969,6 +3973,9 @@
       },
       "KnowledgePreviewChunk": {
         "properties": {
+          "chunkId": {
+            "type": "string"
+          },
           "content": {
             "type": "string"
           },
@@ -3980,9 +3987,16 @@
           },
           "idx": {
             "type": "integer"
+          },
+          "span": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array"
           }
         },
         "required": [
+          "chunkId",
           "idx",
           "heading",
           "content"
@@ -3991,6 +4005,18 @@
       },
       "KnowledgePreviewResponse": {
         "properties": {
+          "anchorChunkId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "anchorIdx": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "chunks": {
             "items": {
               "$ref": "#/components/schemas/KnowledgePreviewChunk"
@@ -6069,6 +6095,61 @@
         "title": "RollbackBody",
         "type": "object"
       },
+      "RunListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RunRow"
+            },
+            "type": "array"
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "RunRow": {
+        "properties": {
+          "attempt": {
+            "type": "integer"
+          },
+          "endedAt": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "startedAt": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "status": {
+            "type": "string"
+          },
+          "turnId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "turnId",
+          "attempt",
+          "status"
+        ],
+        "type": "object"
+      },
       "SearchBody": {
         "properties": {
           "mode": {
@@ -7070,6 +7151,112 @@
         "required": [
           "turnId",
           "items"
+        ],
+        "type": "object"
+      },
+      "StepListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/StepRow"
+            },
+            "type": "array"
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "StepRow": {
+        "properties": {
+          "endedAt": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "error": {
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "idx": {
+            "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "model",
+              "tool",
+              "approval",
+              "compact",
+              "delegate"
+            ],
+            "type": "string"
+          },
+          "retryable": {
+            "type": "boolean"
+          },
+          "runId": {
+            "type": "string"
+          },
+          "startedAt": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "status": {
+            "enum": [
+              "running",
+              "completed",
+              "failed",
+              "skipped"
+            ],
+            "type": "string"
+          },
+          "toolCallId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "toolKey": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "runId",
+          "idx",
+          "kind",
+          "status",
+          "retryable"
         ],
         "type": "object"
       },
@@ -17934,6 +18121,7 @@
     },
     "/api/v1/knowledge-docs/{doc_id}/preview": {
       "get": {
+        "description": "Chunk preview of a document; ``chunkId`` anchors it at one chunk (the\ntarget of a chat citation jump).",
         "operationId": "preview_doc_api_v1_knowledge_docs__doc_id__preview_get",
         "parameters": [
           {
@@ -17943,6 +18131,35 @@
             "schema": {
               "title": "Doc Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "chunkId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Chunkid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 5,
+              "maximum": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
             }
           }
         ],
@@ -20825,6 +21042,129 @@
         ]
       }
     },
+    "/api/v1/runs/{run_id}/steps": {
+      "get": {
+        "description": "Tool steps of one run in execution order, with error and retryability.",
+        "operationId": "list_run_steps_api_v1_runs__run_id__steps_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StepListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Run Steps",
+        "tags": [
+          "turns"
+        ]
+      }
+    },
+    "/api/v1/runs/{run_id}/steps/{step_id}/retry": {
+      "post": {
+        "description": "Re-run one failed tool step of the thread's latest turn.\n\nThe step's call runs again as a new attempt under the current policy\n(an approval-gated tool asks again) and the answer continues from its\nresult; the failed run keeps its steps and events.",
+        "operationId": "retry_run_step_api_v1_runs__run_id__steps__step_id__retry_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "step_id",
+            "required": true,
+            "schema": {
+              "title": "Step Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TurnActionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Retry Run Step",
+        "tags": [
+          "turns"
+        ]
+      }
+    },
     "/api/v1/search/web": {
       "post": {
         "operationId": "search_web_api_v1_search_web_post",
@@ -23119,6 +23459,61 @@
         ]
       }
     },
+    "/api/v1/threads/{thread_id}/export": {
+      "get": {
+        "description": "Download the conversation (Markdown or JSON) as an attachment.\n\nCarries what a reader of the thread sees — messages, each turn's tool\ncalls and knowledge citations — with tool arguments and outputs passed\nthrough the tenant's secret redaction.",
+        "operationId": "export_thread_api_v1_threads__thread_id__export_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "thread_id",
+            "required": true,
+            "schema": {
+              "title": "Thread Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "default": "markdown",
+              "enum": [
+                "markdown",
+                "json"
+              ],
+              "title": "Format",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Export Thread",
+        "tags": [
+          "threads"
+        ]
+      }
+    },
     "/api/v1/threads/{thread_id}/messages": {
       "get": {
         "operationId": "list_messages_api_v1_threads__thread_id__messages_get",
@@ -24426,6 +24821,77 @@
         "summary": "List Triggers",
         "tags": [
           "intake"
+        ]
+      }
+    },
+    "/api/v1/turns/{turn_id}/runs": {
+      "get": {
+        "description": "Execution attempts of a turn, oldest first (regenerate and step retry\neach add one).",
+        "operationId": "list_turn_runs_api_v1_turns__turn_id__runs_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "turn_id",
+            "required": true,
+            "schema": {
+              "title": "Turn Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Turn Runs",
+        "tags": [
+          "turns"
         ]
       }
     },

@@ -49,8 +49,10 @@ import {
 import type { Thread, ThreadSettings } from "@/lib/api/wire";
 import { threads as threadsApi } from "@/lib/api/endpoints";
 import { useChatStream } from "@/features/chat/useChatStream";
+import type { Citation } from "@/features/chat/message-trace";
 import { quotaMessage } from "@/features/usage/quotaMessage";
 import { ChatHeader } from "@/features/chat/components/ChatHeader";
+import { CitationSourceDrawer } from "@/features/chat/components/CitationSourceDrawer";
 import { ContextBudgetDialog } from "@/features/chat/components/ContextBudgetDialog";
 import { Composer } from "@/features/chat/components/Composer";
 import { Dock } from "@/features/chat/components/Dock";
@@ -134,6 +136,8 @@ export function ChatPage() {
   const queryClient = useQueryClient();
   const [traceOpen, setTraceOpen] = useState(false);
   const [contextOpen, setContextOpen] = useState(false);
+  /** Citation chip clicked in the transcript: its source is opened. */
+  const [openCitation, setOpenCitation] = useState<Citation | null>(null);
   const [sessionsOpen, setSessionsOpen] = useState(false);
   const [manageOpen, setManageOpen] = useState(false);
   const [requestedPreview, setRequestedPreview] = useState<{
@@ -242,6 +246,7 @@ export function ChatPage() {
   const {
     handleStop,
     handleRegenerate,
+    handleRetryStep,
     handleEditMessage,
     handleBranchMessage,
     handleFollowUp,
@@ -534,25 +539,35 @@ export function ChatPage() {
     }
   }
 
-  function exportTranscript() {
-    const items = messagesQuery.data?.items ?? [];
-    if (!items.length) {
+  /**
+   * Server-side export (G-CHAT-04): the download is built from the stored
+   * thread, so it carries every tool call and citation with secrets
+   * redacted there — not just the text the browser happens to hold.
+   */
+  async function exportTranscript(format: "markdown" | "json" = "markdown") {
+    if (!threadId) {
       toast.info("当前会话还没有消息可导出。");
       return;
     }
-    const title = activeThread?.title || "对话";
-    const body = items
-      .map((message) => `## ${message.role === "user" ? "我" : "助手"}\n\n${message.content}`)
-      .join("\n\n");
-    const blob = new Blob([`# ${title}\n\n${body}\n`], {
-      type: "text/markdown;charset=utf-8",
-    });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = `${title.replace(/[/\\?%*:|"<>]/g, "-")}.md`;
-    anchor.click();
-    URL.revokeObjectURL(url);
+    try {
+      const file = await threadsApi.exportTranscript(threadId, format);
+      const blob = new Blob([file.body], {
+        type: format === "json"
+          ? "application/json;charset=utf-8"
+          : "text/markdown;charset=utf-8",
+      });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = file.filename;
+      anchor.click();
+      URL.revokeObjectURL(url);
+      toast.success(`已导出 ${file.filename}`);
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : "导出失败，请稍后重试",
+      );
+    }
   }
 
   function newThreadFromComposer() {
@@ -646,6 +661,7 @@ export function ChatPage() {
           onToggleRail={() => setRailOpen((open) => !open)}
           compact={workspaceOpen}
           onShare={handleShare}
+          onExport={(_thread, format) => void exportTranscript(format)}
           onRename={openRename}
           onPin={togglePin}
           onBranch={handleBranch}
@@ -702,6 +718,8 @@ export function ChatPage() {
                 onNotice={notify}
                 readOnly={threadReadOnly}
                 onRegenerate={threadReadOnly ? undefined : handleRegenerate}
+                onRetryStep={handleRetryStep}
+                onOpenCitation={setOpenCitation}
                 onBranch={threadReadOnly ? undefined : handleBranchMessage}
                 onEditMessage={threadReadOnly ? undefined : handleEditMessage}
                 turnActive={composerBusy || snapshot.status === "waiting_approval"}
@@ -902,6 +920,11 @@ export function ChatPage() {
         canWrite={canWrite && !threadReadOnly}
         onNotice={(message) => toast.success(message)}
         onError={(message) => toast.error(message)}
+      />
+
+      <CitationSourceDrawer
+        citation={openCitation}
+        onClose={() => setOpenCitation(null)}
       />
 
       <RenameThreadDialog

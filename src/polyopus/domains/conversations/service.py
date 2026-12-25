@@ -9,6 +9,7 @@ import sqlite3
 import time
 from typing import Any, cast
 
+from polyopus.domains.conversations import runs as runs_svc
 from polyopus.domains.conversations.threads import (
     DEFAULT_THREAD_TITLE as DEFAULT_THREAD_TITLE,
 )
@@ -531,6 +532,58 @@ def _requeue_turn(
     assistant rows are soft-deleted so the next run reconstructs history
     without the answer being replaced. The turn goes back to `queued` and the
     worker picks it up as attempt 2."""
+    _requeueable_turn(
+        conn, tenant_id=tenant_id, owner_id=owner_id,
+        thread_id=thread_id, turn_id=turn_id,
+    )
+    now = int(time.time())
+    if content is not None:
+        clean = content.strip()
+        if not clean:
+            raise AppError(
+                "VALIDATION_FAILED", details={"fields": {"content": "required"}}
+            )
+        cur = conn.execute(
+            "UPDATE messages SET content = ?, updated_at = ? "
+            "WHERE turn_id = ? AND role = 'user' AND deleted_at IS NULL",
+            (clean, now, turn_id),
+        )
+        if cur.rowcount == 0:
+            raise AppError("MESSAGE_NOT_FOUND", details={"turnId": turn_id})
+    conn.execute(
+        "UPDATE messages SET deleted_at = ?, updated_at = ? "
+        "WHERE turn_id = ? AND role = 'assistant' AND deleted_at IS NULL",
+        (now, now, turn_id),
+    )
+    conn.execute(
+        "UPDATE turns SET status = 'queued', updated_at = ? WHERE turn_id = ?",
+        (now, turn_id),
+    )
+    # A plain re-run starts from scratch: a step retry still queued for this
+    # turn must not hijack it.
+    runs_svc.clear_retry(conn, turn_id=turn_id, commit=False)
+    conn.commit()
+    event = store.append(
+        thread_id,
+        "turn.requeued",
+        {"turn_id": turn_id, "by": owner_id,
+         "reason": "edit" if content is not None else "regenerate"},
+        tenant_id=tenant_id, turn_id=turn_id,
+    )
+    return turn_id, int(event.seq)
+
+
+def _requeueable_turn(
+    conn: sqlite3.Connection,
+    *,
+    tenant_id: str,
+    owner_id: str,
+    thread_id: str,
+    turn_id: str,
+) -> sqlite3.Row:
+    """Guards shared by regenerate/edit and step retry: the turn must be the
+    thread's latest one, idle, and without a live run (history is rebuilt
+    from the messages after it, so re-running an older one is not sound)."""
     row = _turn_for_owner(
         conn, tenant_id=tenant_id, owner_id=owner_id,
         thread_id=thread_id, turn_id=turn_id,
@@ -556,20 +609,52 @@ def _requeue_turn(
         raise AppError(
             "CONFLICT", details={"reason": "run_active", "turnId": turn_id}
         )
-    now = int(time.time())
-    if content is not None:
-        clean = content.strip()
-        if not clean:
-            raise AppError(
-                "VALIDATION_FAILED", details={"fields": {"content": "required"}}
-            )
-        cur = conn.execute(
-            "UPDATE messages SET content = ?, updated_at = ? "
-            "WHERE turn_id = ? AND role = 'user' AND deleted_at IS NULL",
-            (clean, now, turn_id),
+    return row
+
+
+def retry_step(
+    conn: sqlite3.Connection,
+    store: EventStore,
+    *,
+    tenant_id: str,
+    owner_id: str,
+    thread_id: str,
+    run_id: str,
+    step_id: str,
+) -> tuple[str, int]:
+    """Single-step retry: re-queue the turn from one failed tool step.
+
+    The step's call is re-executed by a NEW run of the same turn under the
+    current policy and the model continues from its fresh result. The failed
+    run keeps its steps and events; only the turn's assistant answer is
+    replaced. Returns `(turn_id, requeued_event_seq)` like regenerate."""
+    get_thread(conn, tenant_id=tenant_id, owner_id=owner_id, thread_id=thread_id)
+    turn = conn.execute(
+        "SELECT turn_id FROM runs WHERE run_id = ? AND turn_id IN"
+        " (SELECT turn_id FROM turns WHERE thread_id = ?)",
+        (run_id, thread_id),
+    ).fetchone()
+    if turn is None:
+        raise AppError(
+            "NOT_FOUND",
+            details={"reason": "run_not_found", "runId": run_id},
         )
-        if cur.rowcount == 0:
-            raise AppError("MESSAGE_NOT_FOUND", details={"turnId": turn_id})
+    turn_id = str(turn[0])
+    step = conn.execute(
+        "SELECT 1 FROM steps WHERE run_id = ? AND step_id = ? AND kind = 'tool'",
+        (run_id, step_id),
+    ).fetchone()
+    if step is None:
+        raise AppError("NOT_FOUND", details={
+            "reason": "step_not_found", "runId": run_id, "stepId": step_id,
+        })
+    _requeueable_turn(
+        conn, tenant_id=tenant_id, owner_id=owner_id,
+        thread_id=thread_id, turn_id=turn_id,
+    )
+    plan = runs_svc.retry_plan_for(conn, run_id=run_id, step_id=step_id)
+    now = int(time.time())
+    runs_svc.insert_retry(conn, tenant_id=tenant_id, plan=plan)
     conn.execute(
         "UPDATE messages SET deleted_at = ?, updated_at = ? "
         "WHERE turn_id = ? AND role = 'assistant' AND deleted_at IS NULL",
@@ -580,11 +665,22 @@ def _requeue_turn(
         (now, turn_id),
     )
     conn.commit()
+    from polyopus.domains.audit import service as audit
+
+    audit.record(
+        conn, tenant_id=tenant_id, action="thread.step_retry", result="ok",
+        actor_id=owner_id, resource_type="thread", resource_id=thread_id,
+        detail={
+            "turnId": turn_id, "runId": run_id, "stepId": step_id,
+            "toolKey": plan.get("toolKey"),
+        },
+    )
+    conn.commit()
     event = store.append(
         thread_id,
         "turn.requeued",
-        {"turn_id": turn_id, "by": owner_id,
-         "reason": "edit" if content is not None else "regenerate"},
+        {"turn_id": turn_id, "by": owner_id, "reason": "step_retry",
+         "run_id": run_id, "step_id": step_id},
         tenant_id=tenant_id, turn_id=turn_id,
     )
     return turn_id, int(event.seq)

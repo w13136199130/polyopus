@@ -19,6 +19,8 @@ interface Props {
   /** Chat column is narrow because the workspace side panel is open. */
   compact?: boolean;
   onShare: (thread: Thread) => void;
+  /** Download the conversation (G-CHAT-04): Markdown or JSON, from the server. */
+  onExport?: (thread: Thread, format: "markdown" | "json") => void;
   onRename: (thread: Thread) => void;
   onPin: (thread: Thread) => void;
   onBranch: (thread: Thread) => void;
@@ -38,8 +40,8 @@ function initials(name: string | undefined): string {
  */
 export function ChatHeader({
   thread, fallbackTitle, agent, modelLabel, mode = "Act", dockOpen,
-  onToggleDock, railOpen, onToggleRail, compact = false, onShare, onRename,
-  onPin, onBranch, onDelete, onUpgrade, onOpenSessions, onOpenContext,
+  onToggleDock, railOpen, onToggleRail, compact = false, onShare, onExport,
+  onRename, onPin, onBranch, onDelete, onUpgrade, onOpenSessions, onOpenContext,
 }: Props) {
   const agentName = agent?.name ?? "默认助手";
   const title = thread?.title || fallbackTitle || "新对话";
@@ -108,6 +110,7 @@ export function ChatHeader({
             onDelete={onDelete}
             onUpgrade={onUpgrade}
             onShare={onShare}
+            onExport={onExport}
           />
         ) : null}
       </div>

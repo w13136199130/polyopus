@@ -16,6 +16,7 @@ from pathlib import Path
 from polyopus.domains.agents import models as agents_registry
 from polyopus.domains.capabilities.manifest import capabilities_hash
 from polyopus.domains.capabilities.snapshot import manifest_for_snapshot
+from polyopus.domains.conversations import runs as runs_svc
 from polyopus.domains.security import ai_guard
 from polyopus.kernel.models import FakeModel
 from polyopus.kernel.models import gateway as gateway_types
@@ -412,8 +413,7 @@ def resume_after_approval(
             conn, tenant_id=tenant_id, model=resolved.model,
         ),
     )
-    messages: list[gateway_types.ChatMessage] = [
-        *base_messages,
+    exchange: list[gateway_types.ChatMessage] = [
         gateway_types.ChatMessage(
             role="assistant", content="",
             reasoning_content=str(request_data.get("reasoning_content") or "") or None,
@@ -431,6 +431,20 @@ def resume_after_approval(
             tool_call_id=call_id
         ),
     ]
+    # The approved (or refused) call is a step like any other: record it on
+    # the run's replay so it can be retried. Whatever it was asked for by, the
+    # turn's retry directive is spent now that the call ran.
+    try:
+        runs_svc.append_replay_exchange(
+            conn, tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
+            internal=internal, tool_round=99, call_id=call_id,
+            wire_name=wire_name, arguments_json=arguments_json,
+            exchange=exchange,
+        )
+    except Exception:  # noqa: BLE001 - replay only enables retry
+        pass
+    runs_svc.clear_retry(conn, turn_id=turn_id)
+    messages: list[gateway_types.ChatMessage] = [*base_messages, *exchange]
     source: gateway_types.ModelGateway
     if resolved.fake:
         source = FakeModel(chunk_words=cfg.chunk_words, delay_seconds=cfg.delay_seconds)

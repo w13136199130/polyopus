@@ -361,13 +361,17 @@ def topo_models(models: tuple[api_spec.Model, ...]) -> list[api_spec.Model]:
                 deps[m.name].add(p.type[4:])
             elif p.type.startswith("arr:obj:"):
                 deps[m.name].add(p.type[len("arr:obj:"):])
+    # A model with several not-yet-emitted dependencies must not inherit set
+    # iteration order (hash-randomized per process) or the output — and the
+    # "generated in sync" gate — would change from run to run.
+    declared = {m.name: index for index, m in enumerate(models)}
     ordered: list[api_spec.Model] = []
     seen: set[str] = set()
 
     def visit(name: str) -> None:
         if name in seen:
             return
-        for d in deps[name]:
+        for d in sorted(deps[name], key=lambda dep: declared[dep]):
             if d in by_name:
                 visit(d)
         seen.add(name)

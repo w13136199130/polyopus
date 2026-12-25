@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import sqlite3
 
+from polyopus.domains.conversations import runs
 from polyopus.platform.events import projection
 from polyopus.platform.events.store import EventStore
 from polyopus.platform.queue import lease
@@ -125,6 +126,9 @@ def _finish(
     lease.stop_heartbeat(run_id, lease_token)
     _set_turn_status(conn, turn_id, status, now)
     _clear_checkpoints(conn, turn_id)
+    # Whatever run closes here spent the turn's retry directive: it either
+    # re-executed the step or was cancelled before it could.
+    runs.clear_retry(conn, turn_id=turn_id)
     _ = note  # reserved for richer finish payloads
     if status == "completed":
         # V05-11 (S8): a completed HUMAN-message turn on a parked ticket's

@@ -446,7 +446,7 @@ def _kb_evidence(
 
     lines: list[str] = []
     citations: list[dict[str, object]] = []
-    seen: set[tuple[str, str, str]] = set()
+    seen: set[tuple[str, str]] = set()
     for kb_id in [str(x) for x in kb_ids][:8]:
         try:
             result = kb_service.search(
@@ -465,7 +465,9 @@ def _kb_evidence(
             heading = str(hit.get("heading") or "").strip()
             where = " › ".join(x for x in (doc, heading) if x)
             lines.append(f"- [{kb_name} · {where}] {content[:400]}")
-            key = (kb_name, doc, heading)
+            # One citation per chunk: two passages under the same heading are
+            # two places to jump to, not a duplicate.
+            key = (kb_id, str(hit.get("chunkId") or where))
             if key not in seen and len(citations) < 8:
                 seen.add(key)
                 citations.append({
@@ -473,6 +475,12 @@ def _kb_evidence(
                     "doc": doc,
                     "heading": heading,
                     "score": hit.get("score"),
+                    # Locating fields for citation jump: the UI opens the
+                    # document at this exact chunk.
+                    "kbId": kb_id,
+                    "docId": hit.get("docId"),
+                    "chunkId": hit.get("chunkId"),
+                    "span": hit.get("span"),
                 })
     if not lines:
         return None, []

@@ -414,7 +414,7 @@
 .fileName { font-family: var(--font-mono); font-size: 10.5px; }
 .hint { color: var(--text-4); font-size: 10.5px; }
 
-/* citations */
+/* citations: plain tags; those with a locating chunk are jump buttons */
 .citations {
   display: flex;
   align-items: center;
@@ -423,7 +423,7 @@
   margin-top: 2px;
 }
 
-.citeTag {
+.citeTag, .citeButton {
   padding: 0 7px;
   border: 1px solid var(--line-2);
   border-radius: 4px;
@@ -434,6 +434,41 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.citeButton {
+  background: transparent;
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease;
+}
+
+.citeButton:hover {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+
+.citeButton:focus-visible, .toolRetry:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+
+/* single-step retry offered on a failed tool call (G-CHAT-04) */
+.toolRetry {
+  flex: none;
+  padding: 0 8px;
+  border: 1px solid var(--line-2);
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: 10px;
+  line-height: 17px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease;
+}
+
+.toolRetry:hover {
+  border-color: var(--primary);
+  color: var(--primary);
 }
 
 /* hover actions */

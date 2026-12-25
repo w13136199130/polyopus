@@ -1,5 +1,5 @@
 {
-  "count": 359,
+  "count": 363,
   "ops": [
     {
       "method": "DELETE",
@@ -523,6 +523,10 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/runs/{run_id}/steps"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/skill-labels"
     },
     {
@@ -599,6 +603,10 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/threads/{thread_id}/export"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/threads/{thread_id}/messages"
     },
     {
@@ -632,6 +640,10 @@
     {
       "method": "GET",
       "path": "/api/v1/triggers"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/turns/{turn_id}/runs"
     },
     {
       "method": "GET",
@@ -1180,6 +1192,10 @@
     {
       "method": "POST",
       "path": "/api/v1/roles"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/runs/{run_id}/steps/{step_id}/retry"
     },
     {
       "method": "POST",

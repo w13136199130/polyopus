@@ -16,6 +16,7 @@ vi.mock("@/features/chat/api", () => ({
   useBranchMessage: () => ({ mutate: vi.fn() }),
   useEditTurn: () => ({ mutate: editMutate }),
   useRegenerateTurn: () => ({ mutate: vi.fn() }),
+  useRetryStep: () => ({ mutateAsync: vi.fn() }),
   useStopTurn: () => ({ mutate: vi.fn() }),
 }));
 

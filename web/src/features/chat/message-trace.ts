@@ -21,6 +21,8 @@ export interface ToolStep {
   status: "running" | "ok" | "failed";
   durationMs?: number;
   output?: string;
+  /** Run that executed the call — where its step (and retry) lives. */
+  runId?: string;
   /** FE-2 custom renderer descriptor (validated host contract). */
   ui?: ToolUiSpec;
   /** Child tool calls made by a delegated subagent. */
@@ -39,6 +41,37 @@ export interface Citation {
   doc: string;
   heading?: string;
   score?: number;
+  /** Locating fields (G-CHAT-04): where in the knowledge base this passage
+   *  is. Absent on turns recorded before they existed — then the chip is
+   *  plain text instead of a jump. */
+  kbId?: string;
+  docId?: string;
+  chunkId?: string;
+  span?: [number, number];
+}
+
+/** Where a citation points inside the knowledge base. */
+export interface CitationTarget {
+  docId: string;
+  chunkId: string;
+}
+
+/** A citation can be jumped to only when it says which chunk it came from. */
+export function citationTarget(item: Citation): CitationTarget | null {
+  return item.docId && item.chunkId ? { docId: item.docId, chunkId: item.chunkId } : null;
+}
+
+/** `/knowledge` deep link for a citation (survives a reload; the page opens
+ *  the document at the chunk). */
+export function citationKnowledgeUrl(item: Citation): string | null {
+  const target = citationTarget(item);
+  if (!target) return item.kbId ? `/knowledge?kb=${encodeURIComponent(item.kbId)}` : null;
+  const params = new URLSearchParams({
+    kb: item.kbId ?? "",
+    doc: target.docId,
+    chunk: target.chunkId,
+  });
+  return `/knowledge?${params.toString()}`;
 }
 
 export interface TurnTrace {
@@ -398,6 +431,14 @@ export function summarizeTrace(
           doc: String(row.doc ?? ""),
           heading: row.heading ? String(row.heading) : undefined,
           score: typeof row.score === "number" ? row.score : undefined,
+          kbId: typeof row.kbId === "string" ? row.kbId : undefined,
+          docId: typeof row.docId === "string" ? row.docId : undefined,
+          chunkId: typeof row.chunkId === "string" ? row.chunkId : undefined,
+          span: Array.isArray(row.span)
+            && row.span.length === 2
+            && row.span.every((value) => typeof value === "number")
+            ? [row.span[0] as number, row.span[1] as number]
+            : undefined,
         });
       }
       continue;
@@ -441,7 +482,10 @@ export function summarizeTrace(
       const callId = String(payload.tool_call_id ?? event.seq);
       const name = String(payload.name ?? "tool");
       const args = String(payload.args_preview ?? "");
-      const step: ToolStep = { id: callId, name, args: formatArgs(name, args), status: "running" };
+      const step: ToolStep = {
+        id: callId, name, args: formatArgs(name, args), status: "running",
+        runId: event.runId ?? undefined,
+      };
       let parent: ToolStep | undefined;
       for (const [prefix, candidate] of childParents) {
         if (callId.startsWith(prefix)) {

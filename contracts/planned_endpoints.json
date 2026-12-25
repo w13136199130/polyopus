@@ -15,8 +15,6 @@
     {"method": "POST", "path": "/admin/sso-providers", "milestone": "v1.1", "reason": "SSO provider administration not implemented", "implemented": false},
     {"method": "PATCH", "path": "/admin/sso-providers/{providerId}", "milestone": "v1.1", "reason": "SSO provider administration not implemented", "implemented": false},
     {"method": "GET", "path": "/threads/{threadId}", "milestone": "v1.1", "reason": "single-thread fetch not exposed; list carries payload", "implemented": false},
-    {"method": "GET", "path": "/turns/{turnId}/runs", "milestone": "v1.1", "reason": "turn run history not exposed separately", "implemented": false},
-    {"method": "GET", "path": "/runs/{runId}/steps", "milestone": "v1.1", "reason": "run step history not exposed separately", "implemented": false},
     {"method": "GET", "path": "/channel-bindings", "milestone": "v1.1", "reason": "legacy channel bindings replaced by channel routes", "implemented": false},
     {"method": "POST", "path": "/channel-bindings", "milestone": "v1.1", "reason": "legacy channel bindings replaced by channel routes", "implemented": false},
     {"method": "PATCH", "path": "/channel-bindings/{bindingId}", "milestone": "v1.1", "reason": "legacy channel bindings replaced by channel routes", "implemented": false},

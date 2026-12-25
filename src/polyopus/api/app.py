@@ -242,6 +242,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(settings_api.router, prefix="/api/v1")
     app.include_router(threads.router, prefix="/api/v1")
     app.include_router(turns_api.router, prefix="/api/v1")
+    app.include_router(turns_api.runs_router, prefix="/api/v1")
     app.include_router(attachments_api.router, prefix="/api/v1")
     app.include_router(models_api.router, prefix="/api/v1")
     app.include_router(model_runtime_api.router, prefix="/api/v1")

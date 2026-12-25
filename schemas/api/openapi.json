@@ -5000,6 +5000,124 @@
         ]
       }
     },
+    "/runs/{runId}/steps/{stepId}/retry": {
+      "post": {
+        "operationId": "retryRunStep",
+        "summary": "Re-run one failed tool step of the latest turn as a new attempt",
+        "tags": [
+          "turns"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StepRetryResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "runId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "stepId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/threads/{threadId}/export": {
+      "get": {
+        "operationId": "exportThread",
+        "summary": "Download a conversation as Markdown or JSON",
+        "tags": [
+          "threads"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThreadExport"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "threadId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "markdown",
+                "json"
+              ]
+            }
+          }
+        ]
+      }
+    },
     "/threads/{threadId}/trace": {
       "get": {
         "operationId": "getThreadTrace",
@@ -19290,6 +19408,14 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "chunk_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ]
       }
@@ -25828,6 +25954,19 @@
           },
           "outputRef": {
             "type": "string"
+          },
+          "toolCallId": {
+            "type": "string"
+          },
+          "toolKey": {
+            "type": "string"
+          },
+          "error": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "retryable": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -25855,6 +25994,188 @@
         "required": [
           "items"
         ]
+      },
+      "StepRetryResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "turnId": {
+            "type": "string",
+            "x-id-prefix": "tu"
+          },
+          "runId": {
+            "type": "string",
+            "x-id-prefix": "rn"
+          },
+          "stepId": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "queued"
+            ]
+          },
+          "eventSeq": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "turnId",
+          "runId",
+          "stepId",
+          "status",
+          "eventSeq"
+        ]
+      },
+      "ThreadExport": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "threadId": {
+            "type": "string",
+            "x-id-prefix": "th"
+          },
+          "title": {
+            "type": "string"
+          },
+          "exportedAt": {
+            "type": "string"
+          },
+          "messageCount": {
+            "type": "integer"
+          },
+          "messages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ThreadExportMessage"
+            }
+          }
+        },
+        "required": [
+          "threadId",
+          "title",
+          "exportedAt",
+          "messageCount"
+        ],
+        "description": "A conversation downloaded as Markdown or JSON; the Markdown body is the same document rendered as text."
+      },
+      "ThreadExportMessage": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "role": {
+            "type": "string",
+            "enum": [
+              "user",
+              "assistant",
+              "system"
+            ]
+          },
+          "content": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "turnId": {
+            "type": "string",
+            "x-id-prefix": "tu"
+          },
+          "reasoning": {
+            "type": "string"
+          },
+          "tools": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ThreadExportTool"
+            }
+          },
+          "citations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KnowledgeCitation"
+            }
+          }
+        },
+        "required": [
+          "role",
+          "content"
+        ]
+      },
+      "ThreadExportTool": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "callId": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "args": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "failed",
+              "interrupted"
+            ]
+          },
+          "durationMs": {
+            "type": "integer"
+          },
+          "output": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "callId",
+          "name",
+          "args",
+          "status"
+        ]
+      },
+      "KnowledgeCitation": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "kb": {
+            "type": "string"
+          },
+          "doc": {
+            "type": "string"
+          },
+          "heading": {
+            "type": "string"
+          },
+          "score": {
+            "type": "number"
+          },
+          "kbId": {
+            "type": "string"
+          },
+          "docId": {
+            "type": "string"
+          },
+          "chunkId": {
+            "type": "string"
+          },
+          "span": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            }
+          }
+        },
+        "required": [
+          "kb",
+          "doc"
+        ],
+        "description": "A knowledge passage the answer was grounded in, with where to find it."
       },
       "Trace": {
         "type": "object",

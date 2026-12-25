@@ -608,8 +608,39 @@ MODELS: tuple[Model, ...] = (
         f("status", "enum:running|completed|failed|skipped"),
         f("startedAt", "ts", required=False), f("endedAt", "ts", required=False),
         f("inputRef", "str", required=False), f("outputRef", "str", required=False),
+        # G-CHAT-04: which call the step was and whether it can be retried.
+        f("toolCallId", "str", required=False), f("toolKey", "str", required=False),
+        f("error", "json", required=False), f("retryable", "bool", required=False),
     )),
     Model("StepList", (f("items", "arr:obj:Step"), f("nextCursor", "str", required=False))),
+    Model("StepRetryResult", (
+        f("turnId", "ref:tu"), f("runId", "ref:rn"), f("stepId", "str"),
+        f("status", "enum:queued"), f("eventSeq", "int"),
+    )),
+    Model("ThreadExport", (
+        f("threadId", "ref:th"), f("title", "str"), f("exportedAt", "str"),
+        f("messageCount", "int"),
+        f("messages", "arr:obj:ThreadExportMessage", required=False),
+    ), "A conversation downloaded as Markdown or JSON; the Markdown body is the same document rendered as text."),
+    Model("ThreadExportMessage", (
+        f("role", "enum:user|assistant|system"), f("content", "str"),
+        f("createdAt", "ts", required=False), f("turnId", "ref:tu", required=False),
+        f("reasoning", "str", required=False),
+        f("tools", "arr:obj:ThreadExportTool", required=False),
+        f("citations", "arr:obj:KnowledgeCitation", required=False),
+    )),
+    Model("ThreadExportTool", (
+        f("callId", "str"), f("name", "str"), f("args", "str"),
+        f("status", "enum:ok|failed|interrupted"),
+        f("durationMs", "int", required=False), f("output", "str", required=False),
+    )),
+    Model("KnowledgeCitation", (
+        f("kb", "str"), f("doc", "str"), f("heading", "str", required=False),
+        f("score", "float", required=False),
+        # Locating fields for citation jump.
+        f("kbId", "str", required=False), f("docId", "str", required=False),
+        f("chunkId", "str", required=False), f("span", "arr:int", required=False),
+    ), "A knowledge passage the answer was grounded in, with where to find it."),
     Model("Trace", (f("turn", "obj:Turn"), f("runs", "arr:obj:Run"))),
 
     # ---- M0/M1: attachments / sources / health --------------------------
@@ -1670,6 +1701,15 @@ OPS: tuple[Op, ...] = (
     Op("GET", "/runs/{runId}/steps", "listRunSteps", "Steps of a run", "turns", "StepList",
        params=(Param("runId", "path", "str", required=True),
                Param("cursor", "query", "str"), Param("limit", "query", "int"))),
+    Op("POST", "/runs/{runId}/steps/{stepId}/retry", "retryRunStep",
+       "Re-run one failed tool step of the latest turn as a new attempt", "turns",
+       "StepRetryResult",
+       params=(Param("runId", "path", "str", required=True),
+               Param("stepId", "path", "str", required=True))),
+    Op("GET", "/threads/{threadId}/export", "exportThread",
+       "Download a conversation as Markdown or JSON", "threads", "ThreadExport",
+       params=(Param("threadId", "path", "str", required=True),
+               Param("format", "query", "enum:markdown|json"))),
     Op("GET", "/threads/{threadId}/trace", "getThreadTrace",
        "Thread trace for replay", "turns", "Trace",
        params=(Param("threadId", "path", "str", required=True),)),
@@ -2498,7 +2538,8 @@ OPS: tuple[Op, ...] = (
        params=(Param("doc_id", "path", "str", required=True),)),
     Op("GET", "/knowledge-docs/{doc_id}/preview", "preview_doc_api_v1_knowledge_docs__doc_id__preview_get",
        "Preview Doc", "knowledge", "JsonValue",
-       params=(Param("doc_id", "path", "str", required=True),)),
+       params=(Param("doc_id", "path", "str", required=True),
+               Param("chunk_id", "query", "str"))),
     Op("POST", "/knowledge-docs/{doc_id}/reindex", "reindex_doc_api_v1_knowledge_docs__doc_id__reindex_post",
        "Reindex Doc", "knowledge", "JsonValue",
        params=(Param("doc_id", "path", "str", required=True),)),
@@ -2660,7 +2701,7 @@ def assert_valid_name(name: str, where: str) -> None:
 
 
 def validate_spec() -> None:
-    assert len(MODELS) == 332, len(MODELS)
+    assert len(MODELS) == 337, len(MODELS)
     names = {m.name for m in MODELS}
     for m in MODELS:
         assert_valid_name(m.name, "model name")

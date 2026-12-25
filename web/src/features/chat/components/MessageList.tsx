@@ -2,7 +2,10 @@ import { memo, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router";
 import type { ChatStreamSnapshot } from "../streamStore";
 import { mergeHistory } from "../merge-history";
-import { summarizeTrace, toolLabel, traceFor, type TurnTrace } from "../message-trace";
+import {
+  citationTarget, summarizeTrace, toolLabel, traceFor,
+  type Citation, type ToolStep, type TurnTrace,
+} from "../message-trace";
 import type {
   AttentionItem, Message, SkillUsageEntry, TraceEvent,
 } from "@/lib/api/wire";
@@ -29,6 +32,11 @@ interface Props {
   onFollowUp?: (action: "trace" | "share") => void;
   onNotice?: (message: string) => void;
   onRegenerate?: (turnId: string) => void;
+  /** Single-step retry: re-run one failed tool call of the newest turn and
+   *  continue the answer from its result (G-CHAT-04). */
+  onRetryStep?: (step: ToolStep) => void;
+  /** A knowledge citation chip was clicked: open its source chunk. */
+  onOpenCitation?: (citation: Citation) => void;
   onBranch?: (message: Message) => void;
   onEditMessage?: (message: Message, content: string) => void;
   /** A turn is still running: hide edit/regenerate/branch until it ends. */
@@ -294,7 +302,13 @@ function Steps({ trace }: { trace: TurnTrace }) {
 }
 
 /** One compact row per tool call (prototype tool row), each expandable. */
-function ToolCard({ trace }: { trace: TurnTrace }) {
+function ToolCard({
+  trace, onRetry,
+}: {
+  trace: TurnTrace;
+  /** Offered for a failed call when the turn can still be re-run. */
+  onRetry?: (step: ToolStep) => void;
+}) {
   if (!trace.steps.length) return null;
   return (
     <div className={styles.toolList} data-testid="tool-card">
@@ -307,6 +321,22 @@ function ToolCard({ trace }: { trace: TurnTrace }) {
             </b>
             <span className={styles.toolArg}>{step.args}</span>
             <span className={styles.spacer} />
+            {step.status === "failed" && onRetry ? (
+              <button
+                type="button"
+                className={styles.toolRetry}
+                data-testid="step-retry"
+                title="只重跑这一步，并从它的结果继续回答"
+                // Inside <summary>: keep the click from toggling the details.
+                onClick={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  onRetry(step);
+                }}
+              >
+                重试此步
+              </button>
+            ) : null}
             {step.durationMs ? (
               <span className={styles.toolTime}>{duration(step.durationMs)}</span>
             ) : null}
@@ -453,22 +483,47 @@ function SkillUsage({ skills }: { skills?: SkillUsageEntry[] }) {
   );
 }
 
-function Citations({ trace }: { trace: TurnTrace }) {
+function Citations({
+  trace, onOpen,
+}: {
+  trace: TurnTrace;
+  /** Chips that know their chunk jump to it; older ones stay plain text. */
+  onOpen?: (citation: Citation) => void;
+}) {
   if (!trace.citations.length) return null;
   return (
     <div className={styles.citations} data-testid="citations">
       <span className={styles.hint}>引用</span>
-      {trace.citations.map((item) => (
-        <span
-          key={`${item.kb}-${item.doc}-${item.heading ?? ""}`}
-          className={styles.citeTag}
-          title={item.score !== undefined ? `score ${item.score}` : undefined}
-        >
-          ◇ {item.kb}
-          {item.doc ? ` · ${item.doc}` : ""}
-          {item.heading ? ` · ${item.heading}` : ""}
-        </span>
-      ))}
+      {trace.citations.map((item) => {
+        const label = (
+          <>
+            ◇ {item.kb}
+            {item.doc ? ` · ${item.doc}` : ""}
+            {item.heading ? ` · ${item.heading}` : ""}
+          </>
+        );
+        const score = item.score !== undefined ? `score ${item.score}` : undefined;
+        const key = `${item.kb}-${item.doc}-${item.heading ?? ""}-${item.chunkId ?? ""}`;
+        if (onOpen && citationTarget(item)) {
+          return (
+            <button
+              key={key}
+              type="button"
+              className={styles.citeButton}
+              data-testid="citation-chip"
+              title={score ? `查看原文 · ${score}` : "查看原文"}
+              onClick={() => onOpen(item)}
+            >
+              {label}
+            </button>
+          );
+        }
+        return (
+          <span key={key} className={styles.citeTag} title={score}>
+            {label}
+          </span>
+        );
+      })}
     </div>
   );
 }
@@ -746,7 +801,8 @@ const UserRow = memo(function UserRow({
 });
 
 const AssistantRow = memo(function AssistantRow({
-  bubble, trace, agentName, onNotice, onRegenerate, onBranch, turnActive,
+  bubble, trace, agentName, onNotice, onRegenerate, onRetryStep, onOpenCitation,
+  onBranch, turnActive,
   latestTurnId, onModeAction, taskCard, onCreateTask, onDismissTask, onOpenTicket,
   workspaceScope, onPreviewFile,
 }: {
@@ -755,6 +811,8 @@ const AssistantRow = memo(function AssistantRow({
   agentName: string;
   onNotice?: (message: string) => void;
   onRegenerate?: (turnId: string) => void;
+  onRetryStep?: (step: ToolStep) => void;
+  onOpenCitation?: (citation: Citation) => void;
   onBranch?: (message: Message) => void;
   turnActive?: boolean;
   latestTurnId?: string | null;
@@ -826,13 +884,21 @@ const AssistantRow = memo(function AssistantRow({
             onAction={onModeAction}
           />
         ) : null}
-        <ToolCard trace={trace} />
+        <ToolCard
+          trace={trace}
+          // Like regenerate: only the newest idle turn can be continued.
+          onRetry={
+            onRetryStep && bubble.turnId === latestTurnId && !turnActive
+              ? onRetryStep
+              : undefined
+          }
+        />
         <FileCard
           trace={trace}
           scope={workspaceScope}
           onPreview={onPreviewFile}
         />
-        <Citations trace={trace} />
+        <Citations trace={trace} onOpen={onOpenCitation} />
         <SkillUsage skills={bubble.usedSkills} />
         {taskCard && bubble.turnId && onCreateTask && onOpenTicket ? (
           <ChatTaskCard
@@ -887,7 +953,8 @@ const AssistantRow = memo(function AssistantRow({
  * hover actions (copy / edit+resend / regenerate / branch). */
 export function MessageList({
   messages, snapshot, onScrollRef, onQuickPrompt, trace, agentName,
-  onFollowUp, onNotice, onRegenerate, onBranch, onEditMessage, turnActive,
+  onFollowUp, onNotice, onRegenerate, onRetryStep, onOpenCitation, onBranch,
+  onEditMessage, turnActive,
   latestTurnId, readOnly = false, approvals = [], approvalBusy = false, onApprovalAnswer,
   onModeAction, taskCards = {}, dismissedTaskTurns = [], onDismissTaskCard,
   onCreateTask, onOpenTicket, workspaceScope, onPreviewFile,
@@ -1010,6 +1077,8 @@ export function MessageList({
                   agentName={agentName ?? "默认助手"}
                   onNotice={onNotice}
                   onRegenerate={onRegenerate}
+                  onRetryStep={readOnly ? undefined : onRetryStep}
+                  onOpenCitation={onOpenCitation}
                   onBranch={onBranch}
                   turnActive={turnActive}
                   latestTurnId={latestTurnId}

@@ -41,6 +41,10 @@
   "T-CHAT-15": [
     "tests/requirements/test_gate_batch.py"
   ],
+  "T-CHAT-17": [
+    "tests/integration/test_chat_gchat04.py",
+    "web/e2e/chat-gchat04.spec.ts"
+  ],
   "T-EXP-06": [
     "tests/integration/test_tools.py"
   ],

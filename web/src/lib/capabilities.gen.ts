@@ -237,6 +237,21 @@ export const CAPABILITIES: readonly Capability[] = [
     ]
   },
   {
+    "id": "api-thread-export",
+    "title": "对话导出",
+    "kind": "api",
+    "status": "implemented",
+    "implemented": true,
+    "milestone": "v1.1",
+    "owner": "be",
+    "api": [
+      {
+        "method": "GET",
+        "path": "/threads/{threadId}/export"
+      }
+    ]
+  },
+  {
     "id": "api-steer-queue",
     "title": "会话插话队列",
     "kind": "api",
@@ -263,11 +278,10 @@ export const CAPABILITIES: readonly Capability[] = [
     "id": "api-turn-runs",
     "title": "回合运行历史",
     "kind": "api",
-    "status": "planned",
-    "implemented": false,
+    "status": "implemented",
+    "implemented": true,
     "milestone": "v1.1",
     "owner": "be",
-    "reason": "turn run history not exposed separately",
     "api": [
       {
         "method": "GET",
@@ -279,15 +293,29 @@ export const CAPABILITIES: readonly Capability[] = [
     "id": "api-run-steps",
     "title": "运行步骤历史",
     "kind": "api",
-    "status": "planned",
-    "implemented": false,
+    "status": "implemented",
+    "implemented": true,
     "milestone": "v1.1",
     "owner": "be",
-    "reason": "run step history not exposed separately",
     "api": [
       {
         "method": "GET",
         "path": "/runs/{runId}/steps"
+      }
+    ]
+  },
+  {
+    "id": "api-step-retry",
+    "title": "单步重试",
+    "kind": "api",
+    "status": "implemented",
+    "implemented": true,
+    "milestone": "v1.1",
+    "owner": "be",
+    "api": [
+      {
+        "method": "POST",
+        "path": "/runs/{runId}/steps/{stepId}/retry"
       }
     ]
   },

@@ -21,6 +21,7 @@ from polyopus.domains.capabilities.manifest import capabilities_hash
 from polyopus.domains.capabilities.snapshot import (
     manifest_for_snapshot as manifest_for_snapshot,
 )
+from polyopus.domains.conversations import runs as runs_svc
 from polyopus.domains.security import ai_guard
 from polyopus.kernel.models import FakeModel as FakeModel
 from polyopus.kernel.models import gateway as gateway_types
@@ -112,6 +113,7 @@ from polyopus.workers.turn_checkpoint import (
     _save_checkpoint,
     _StreamState,
     fail_turn,
+    tail_start_of,
 )
 from polyopus.workers.turn_finalize import (
     _cancel_turn,
@@ -185,6 +187,69 @@ def _drain_steers(
             role="user", content=str(item.get("text") or ""),
         ))
     return len(items)
+
+
+def _save_replay(
+    conn: sqlite3.Connection,
+    *,
+    tenant_id: str,
+    turn_id: str,
+    run_id: str,
+    tail_start: int | None,
+    messages: list[gateway_types.ChatMessage],
+    calls: list[dict[str, Any]],
+    tool_round: int,
+    delegations: int,
+) -> None:
+    """Store the run's tool exchange for single-step retry. Best effort: a
+    finished turn must not fail because its replay did not store."""
+    try:
+        runs_svc.save_replay(
+            conn, tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
+            tail_start=tail_start, messages=messages, calls=calls,
+            tool_round=tool_round, delegations=delegations,
+        )
+    except Exception as exc:  # noqa: BLE001 - replay only enables retry
+        tlog.log(logger, 30, "turn.replay_failed", turn_id=turn_id, error=str(exc))
+
+
+def _load_retry_plan(
+    conn: sqlite3.Connection,
+    store: EventStore,
+    *,
+    tenant_id: str,
+    thread_id: str,
+    turn_id: str,
+    run_id: str,
+    attempt: int,
+) -> runs_svc.RetryPlan | None:
+    """The step retry waiting for this run, announced on the event stream."""
+    try:
+        plan = runs_svc.load_retry_plan(
+            conn, tenant_id=tenant_id, turn_id=turn_id, attempt=attempt,
+        )
+    except Exception as exc:  # noqa: BLE001 - a damaged directive degrades to a plain re-run
+        tlog.log(logger, 30, "turn.step_retry_invalid", turn_id=turn_id, error=str(exc))
+        runs_svc.clear_retry(conn, turn_id=turn_id)
+        return None
+    if plan is None:
+        return None
+    store.append(
+        thread_id,
+        "turn.resumed",
+        {
+            "turn_id": turn_id,
+            "run_id": run_id,
+            "from_step": plan.tool_round,
+            "reason": "user_resume",
+            "step_id": plan.step_id,
+            "retry_of_run_id": plan.source_run_id,
+        },
+        tenant_id=tenant_id,
+        turn_id=turn_id,
+        run_id=run_id,
+    )
+    return plan
 
 
 async def run_turn(
@@ -567,10 +632,16 @@ async def _run_turn(
     tool_round = 0
     tools_enabled = True
     delegations = 0
+    # Everything the run appends after this index is its own tool exchange —
+    # what the replay keeps so one failed step can be retried later.
+    tail_start: int | None = len(messages)
+    replay_calls: list[dict[str, Any]] = []
+    retry_plan: runs_svc.RetryPlan | None = None
     if checkpoint is not None:
         saved_messages = _deserialize_messages(checkpoint.get("messages"))
         if saved_messages:
             messages = saved_messages
+        tail_start = tail_start_of(checkpoint)
         tool_round = int(checkpoint.get("tool_round") or 0)
         delegations = int(checkpoint.get("delegations") or 0)
         if checkpoint.get("batch_in_flight"):
@@ -646,6 +717,18 @@ async def _run_turn(
                 tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
             ),
         )
+        retry_plan = _load_retry_plan(
+            conn, store, tenant_id=tenant_id, thread_id=thread_id,
+            turn_id=turn_id, run_id=run_id, attempt=attempt,
+        )
+        if retry_plan is not None:
+            # Single-step retry: continue from the stored exchange instead of
+            # a blank round. The retried call goes through the same policy
+            # gate as any other call once the loop below plans it.
+            messages.extend(retry_plan.prefix)
+            pending_calls = [retry_plan.call]
+            tool_round = retry_plan.tool_round
+            delegations = retry_plan.delegations
 
     source: gateway_types.ModelGateway
     if model is not None:
@@ -692,7 +775,7 @@ async def _run_turn(
                 delegations=delegations, message_id=message_id,
                 model_in_flight=True, pending_calls=[],
                 batch_in_flight=False, owner=owner,
-                lease_token=lease_token,
+                lease_token=lease_token, tail_start=tail_start,
             )
             reasoning_cfg = None
             if resolved.caps.supports_reasoning and resolved.caps.reasoning_effort in (
@@ -758,7 +841,7 @@ async def _run_turn(
                 delegations=delegations, message_id=message_id,
                 model_in_flight=False, pending_calls=calls,
                 batch_in_flight=False, owner=owner,
-                lease_token=lease_token,
+                lease_token=lease_token, tail_start=tail_start,
             )
 
         raw_calls = pending_calls
@@ -769,7 +852,7 @@ async def _run_turn(
             delegations=delegations, message_id=message_id,
             model_in_flight=False, pending_calls=raw_calls,
             batch_in_flight=True, owner=owner,
-            lease_token=lease_token,
+            lease_token=lease_token, tail_start=tail_start,
         )
         paused = False
         planned: list[dict[str, Any]] = []
@@ -850,9 +933,23 @@ async def _run_turn(
             if decision.effect == "ask":
                 break
 
+        # Wire call of every planned entry, for the replay record below.
+        planned_calls = {
+            str(entry["call_id"]): entry["call"] for entry in planned
+        }
+
         def _append_tool_message(
             call_id: str, internal: str, source: str, output_json: str,
+            _calls: dict[str, gateway_types.ToolCallDelta] = planned_calls,
+            _round: int = tool_round,
         ) -> None:
+            call = _calls.get(call_id)
+            if call is not None and tail_start is not None:
+                replay_calls.append(runs_svc.replay_call(
+                    run_id=run_id, call_id=call_id, internal=internal,
+                    tool_round=_round, call=call,
+                    tail_index=len(messages) - tail_start,
+                ))
             tool_content = (
                 output_json if internal == "artifact.read"
                 else output_json[:16000]
@@ -919,6 +1016,12 @@ async def _run_turn(
                             )
                         except _DelegationPaused:
                             lease.stop_heartbeat(run_id, lease_token)
+                            _save_replay(
+                                conn, tenant_id=tenant_id, turn_id=turn_id,
+                                run_id=run_id, tail_start=tail_start,
+                                messages=messages, calls=replay_calls,
+                                tool_round=tool_round, delegations=delegations,
+                            )
                             _clear_checkpoints(conn, turn_id)
                             return "waiting_approval"
                         except _Cancelled:
@@ -1117,7 +1220,26 @@ async def _run_turn(
             index += 1
         if duplicate_terminated:
             tools_enabled = False
+        if retry_plan is not None and not paused:
+            # The retried call's fresh result is in. Put back the same-round
+            # siblings that followed it — with their original results, they
+            # are not re-run — so the assistant tool_calls message above
+            # stays fully answered, and a later retry of this call finds them.
+            followup_at = len(messages) - int(tail_start or 0)
+            messages.extend(retry_plan.followup)
+            replay_calls.extend(
+                {**entry, "index": followup_at + offset,
+                 "prefixLen": followup_at + offset}
+                for offset, entry in enumerate(retry_plan.followup_calls)
+            )
+            runs_svc.clear_retry(conn, turn_id=turn_id)
+            retry_plan = None
         if paused:
+            _save_replay(
+                conn, tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
+                tail_start=tail_start, messages=messages, calls=replay_calls,
+                tool_round=tool_round, delegations=delegations,
+            )
             _clear_checkpoints(conn, turn_id)
             return "waiting_approval"
         _save_checkpoint(
@@ -1126,10 +1248,15 @@ async def _run_turn(
             delegations=delegations, message_id=message_id,
             model_in_flight=False, pending_calls=[],
             batch_in_flight=False, owner=owner,
-            lease_token=lease_token,
+            lease_token=lease_token, tail_start=tail_start,
         )
 
     lease.assert_owned(conn, run_id, owner=owner, token=lease_token)
+    _save_replay(
+        conn, tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
+        tail_start=tail_start, messages=messages, calls=replay_calls,
+        tool_round=tool_round, delegations=delegations,
+    )
     if not state.text.strip() and (tool_round > 0 or not tools_enabled):
         state.text = (
             "工具调用已完成，但模型没有返回最终文字。"

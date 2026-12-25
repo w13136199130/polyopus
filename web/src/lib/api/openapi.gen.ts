@@ -120,9 +120,9 @@ export interface KnowledgeDocDeleteResponse { docId: string; ok: boolean }
 export interface KnowledgeDocListResponse { items: Array<KnowledgeDocRow> }
 export interface KnowledgeDocRow { chunkCount: number; createdAt: number; docId: string; filename: string; kbId: string; mime: string; sha256: string; size: number; status: string }
 export interface KnowledgeEmbeddingInfo { dimension?: number; model: string; provider: string; semantic?: boolean; serviceId: string; strategy?: string }
-export interface KnowledgeHit { chunkId: string; content: string; doc: string; heading: string | null; score: number; span: Array<number> }
-export interface KnowledgePreviewChunk { content: string; heading: string | null; idx: number }
-export interface KnowledgePreviewResponse { chunks: Array<KnowledgePreviewChunk>; doc: KnowledgeDocRow }
+export interface KnowledgeHit { chunkId: string; content: string; doc: string; docId: string; heading: string | null; score: number; span: Array<number> }
+export interface KnowledgePreviewChunk { chunkId: string; content: string; heading: string | null; idx: number; span?: Array<number> }
+export interface KnowledgePreviewResponse { anchorChunkId?: string | null; anchorIdx?: number | null; chunks: Array<KnowledgePreviewChunk>; doc: KnowledgeDocRow }
 export interface KnowledgeRetrievalCapabilities { checks?: Array<KnowledgeRetrievalCheck>; defaultMode: string; embeddingConfigured: boolean; embeddingModel?: string | null; embeddingProvider?: string | null; embeddingSemantic?: boolean; embeddingStrategy?: string | null; featureEnabled?: boolean; modes: Array<string>; notes?: Record<string, string>; prerequisitesOk?: boolean; reason?: string | null; vectorBackend?: KnowledgeVectorBackend }
 export interface KnowledgeRetrievalCheck { detail: string; id: string; ok: boolean }
 export interface KnowledgeSearchKb { kbId: string; name: string }
@@ -174,6 +174,8 @@ export interface RefreshBody { refresh_token?: string | null }
 export interface RoleCreateBody { allowedBackendTypes?: Array<string> | null; description?: string | null; maxAgents?: number | null; monthlyTokenLimit?: number | null; name: string; permissions: Array<string>; storageRoots?: Array<string> | null }
 export interface RoleUpdateBody { allowedBackendTypes?: Array<string> | null; description?: string | null; maxAgents?: number | null; monthlyTokenLimit?: number | null; name?: string | null; permissions?: Array<string> | null; storageRoots?: Array<string> | null }
 export interface RollbackBody { version: number }
+export interface RunListResponse { items: Array<RunRow>; nextCursor?: string | null }
+export interface RunRow { attempt: number; endedAt?: number | null; id: string; startedAt?: number | null; status: string; turnId: string }
 export interface SearchBody { mode?: "auto" | "lexical" | "dense" | "hybrid"; query: string; rerank?: boolean | null; topK?: number }
 export interface SearchWebBody { maxResults?: number; query: string }
 export interface SecretRotateBody { newValueCipher: string }
@@ -196,6 +198,8 @@ export interface SteerBody { clientPendingId?: string | null; content?: unknown;
 export interface SteerDeleteResponse { id: string; ok: boolean; status: string; steerId: string }
 export interface SteerItem { clientPendingId?: string | null; content?: unknown; createdAt: number; drainedAt?: number | null; id: string; kind: string; status: "queued" | "drained" | "removed" | "rejected"; steerId?: string; text?: string; turnId: string }
 export interface SteerListResponse { items: Array<SteerItem>; turnId: string }
+export interface StepListResponse { items: Array<StepRow>; nextCursor?: string | null }
+export interface StepRow { endedAt?: number | null; error?: { code: string; message: string } | null; id: string; idx: number; kind: "model" | "tool" | "approval" | "compact" | "delegate"; retryable: boolean; runId: string; startedAt?: number | null; status: "running" | "completed" | "failed" | "skipped"; toolCallId?: string | null; toolKey?: string | null }
 export interface StorageBackendCreateBody { config?: Record<string, unknown>; kind: string; name: string; secretAccessKey?: string | null; status?: string | null }
 export interface StorageBackendPatchBody { config?: Record<string, unknown> | null; kind?: string | null; migrateData?: boolean | null; name?: string | null; secretAccessKey?: string | null; status?: string | null }
 export interface SubagentCatalog { categories: Array<SubagentCatalogCategory>; items: Array<SubagentCatalogEntry> }
@@ -371,6 +375,7 @@ export const OPENAPI_ROUTES = {
   "GET /api/v1/resource-grants/principals": "list_principals_api_v1_resource_grants_principals_get",
   "GET /api/v1/roles": "list_roles_api_v1_roles_get",
   "GET /api/v1/roles/{role_id}": "get_role_api_v1_roles__role_id__get",
+  "GET /api/v1/runs/{run_id}/steps": "list_run_steps_api_v1_runs__run_id__steps_get",
   "GET /api/v1/skill-labels": "get_skill_labels_api_v1_skill_labels_get",
   "GET /api/v1/skill-market": "list_market_api_v1_skill_market_get",
   "GET /api/v1/skill-packs": "list_packs_api_v1_skill_packs_get",
@@ -390,6 +395,7 @@ export const OPENAPI_ROUTES = {
   "GET /api/v1/threads/{thread_id}/capabilities": "get_thread_capabilities_api_v1_threads__thread_id__capabilities_get",
   "GET /api/v1/threads/{thread_id}/context": "get_thread_context_api_v1_threads__thread_id__context_get",
   "GET /api/v1/threads/{thread_id}/events": "replay_events_api_v1_threads__thread_id__events_get",
+  "GET /api/v1/threads/{thread_id}/export": "export_thread_api_v1_threads__thread_id__export_get",
   "GET /api/v1/threads/{thread_id}/messages": "list_messages_api_v1_threads__thread_id__messages_get",
   "GET /api/v1/threads/{thread_id}/trace": "thread_trace_api_v1_threads__thread_id__trace_get",
   "GET /api/v1/tickets": "list_tickets_api_v1_tickets_get",
@@ -399,6 +405,7 @@ export const OPENAPI_ROUTES = {
   "GET /api/v1/tool-labels": "get_tool_labels_api_v1_tool_labels_get",
   "GET /api/v1/tools": "list_tools_api_v1_tools_get",
   "GET /api/v1/triggers": "list_triggers_api_v1_triggers_get",
+  "GET /api/v1/turns/{turn_id}/runs": "list_turn_runs_api_v1_turns__turn_id__runs_get",
   "GET /api/v1/turns/{turn_id}/steer": "list_steers_api_v1_turns__turn_id__steer_get",
   "GET /api/v1/usage/export": "usage_export_api_v1_usage_export_get",
   "GET /api/v1/usage/summary": "usage_summary_api_v1_usage_summary_get",
@@ -536,6 +543,7 @@ export const OPENAPI_ROUTES = {
   "POST /api/v1/proactive/run": "run_now_api_v1_proactive_run_post",
   "POST /api/v1/resource-grants/revoke": "revoke_resource_grants_api_v1_resource_grants_revoke_post",
   "POST /api/v1/roles": "create_role_api_v1_roles_post",
+  "POST /api/v1/runs/{run_id}/steps/{step_id}/retry": "retry_run_step_api_v1_runs__run_id__steps__step_id__retry_post",
   "POST /api/v1/search/web": "search_web_api_v1_search_web_post",
   "POST /api/v1/skill-market/{entry_id}/install": "install_market_entry_api_v1_skill_market__entry_id__install_post",
   "POST /api/v1/skill-packs": "create_pack_api_v1_skill_packs_post",
@@ -2044,7 +2052,7 @@ export interface OpenApiOperations {
     path: "/api/v1/knowledge-docs/{doc_id}/preview";
     parameters: {
       path: { doc_id: string };
-      query: Record<string, never>;
+      query: { chunkId?: string | null; limit?: number };
     };
     response: KnowledgePreviewResponse;
     responses: {
@@ -2409,6 +2417,20 @@ export interface OpenApiOperations {
     "422": HTTPValidationError;
     };
   };
+  "GET /api/v1/runs/{run_id}/steps": {
+    operationId: "list_run_steps_api_v1_runs__run_id__steps_get";
+    method: "GET";
+    path: "/api/v1/runs/{run_id}/steps";
+    parameters: {
+      path: { run_id: string };
+      query: { cursor?: string | null; limit?: number };
+    };
+    response: StepListResponse;
+    responses: {
+    "200": StepListResponse;
+    "422": HTTPValidationError;
+    };
+  };
   "GET /api/v1/skill-labels": {
     operationId: "get_skill_labels_api_v1_skill_labels_get";
     method: "GET";
@@ -2671,6 +2693,20 @@ export interface OpenApiOperations {
     "422": HTTPValidationError;
     };
   };
+  "GET /api/v1/threads/{thread_id}/export": {
+    operationId: "export_thread_api_v1_threads__thread_id__export_get";
+    method: "GET";
+    path: "/api/v1/threads/{thread_id}/export";
+    parameters: {
+      path: { thread_id: string };
+      query: { format?: "markdown" | "json" };
+    };
+    response: unknown;
+    responses: {
+    "200": unknown;
+    "422": HTTPValidationError;
+    };
+  };
   "GET /api/v1/threads/{thread_id}/messages": {
     operationId: "list_messages_api_v1_threads__thread_id__messages_get";
     method: "GET";
@@ -2793,6 +2829,20 @@ export interface OpenApiOperations {
     response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
+    "422": HTTPValidationError;
+    };
+  };
+  "GET /api/v1/turns/{turn_id}/runs": {
+    operationId: "list_turn_runs_api_v1_turns__turn_id__runs_get";
+    method: "GET";
+    path: "/api/v1/turns/{turn_id}/runs";
+    parameters: {
+      path: { turn_id: string };
+      query: { cursor?: string | null; limit?: number };
+    };
+    response: RunListResponse;
+    responses: {
+    "200": RunListResponse;
     "422": HTTPValidationError;
     };
   };
@@ -4790,6 +4840,20 @@ export interface OpenApiOperations {
     response: Record<string, unknown>;
     responses: {
     "201": Record<string, unknown>;
+    "422": HTTPValidationError;
+    };
+  };
+  "POST /api/v1/runs/{run_id}/steps/{step_id}/retry": {
+    operationId: "retry_run_step_api_v1_runs__run_id__steps__step_id__retry_post";
+    method: "POST";
+    path: "/api/v1/runs/{run_id}/steps/{step_id}/retry";
+    parameters: {
+      path: { run_id: string; step_id: string };
+      query: Record<string, never>;
+    };
+    response: TurnActionResponse;
+    responses: {
+    "202": TurnActionResponse;
     "422": HTTPValidationError;
     };
   };

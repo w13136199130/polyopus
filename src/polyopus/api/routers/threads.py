@@ -9,8 +9,9 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 from sqlite3 import Connection
 from typing import Any, Literal
+from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, Header, Query, Request
+from fastapi import APIRouter, Depends, Header, Query, Request, Response
 from fastapi.responses import StreamingResponse
 from pydantic import AliasChoices, BaseModel, Field, field_validator
 
@@ -19,6 +20,7 @@ from polyopus.api.pagination import PageParams, page_params
 from polyopus.domains.capabilities.snapshot import thread_capability_state
 from polyopus.domains.conversations import compaction, context_usage, service
 from polyopus.domains.conversations import context as context_svc
+from polyopus.domains.conversations import export as export_svc
 from polyopus.domains.identity.service import User
 from polyopus.platform.db.migrator import connect_readonly
 from polyopus.platform.events.store import EventStore
@@ -481,6 +483,49 @@ def list_messages(
             conn, thread_id=thread_id, tenant_id=user.tenant_id,
         )
     }
+
+
+@router.get("/{thread_id}/export")
+def export_thread(
+    thread_id: str,
+    fmt: Literal["markdown", "json"] = Query(default="markdown", alias="format"),
+    user: User = Depends(require_permission("chat:read")),
+    conn: Connection = Depends(get_db),
+) -> Response:
+    """Download the conversation (Markdown or JSON) as an attachment.
+
+    Carries what a reader of the thread sees — messages, each turn's tool
+    calls and knowledge citations — with tool arguments and outputs passed
+    through the tenant's secret redaction."""
+    service.ensure_access(
+        conn, tenant_id=user.tenant_id, thread_id=thread_id,
+        user_id=user.user_id, write=False,
+    )
+    result = export_svc.build_export(
+        conn, tenant_id=user.tenant_id, thread_id=thread_id, fmt=fmt,
+    )
+    from polyopus.domains.audit import service as audit
+
+    audit.record(
+        conn, tenant_id=user.tenant_id, action="thread.export", result="ok",
+        actor_id=user.user_id, resource_type="thread", resource_id=thread_id,
+        detail={"format": fmt, "bytes": len(result["body"])},
+    )
+    conn.commit()
+    extension = "md" if fmt == "markdown" else "json"
+    return Response(
+        content=result["body"],
+        media_type=result["contentType"],
+        headers={
+            "Content-Disposition": (
+                f'attachment; filename="polyopus-conversation.{extension}"; '
+                f"filename*=UTF-8''{quote(str(result['filename']))}"
+            ),
+            # An export holds conversation content: never let a shared cache
+            # keep it.
+            "Cache-Control": "no-store",
+        },
+    )
 
 
 @router.post("/{thread_id}/turns", status_code=202)
