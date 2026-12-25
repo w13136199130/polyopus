@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime
 from sqlite3 import Connection, Row
+from typing import Literal
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import AliasChoices, BaseModel, Field
@@ -29,10 +30,19 @@ class UpdateTicketBody(BaseModel):
     )
 
 
+ExecutorKind = Literal["builtin", "codex", "claude_code", "dsh"]
+
+
 class CreateTicketBody(BaseModel):
     title: str = Field(min_length=1, max_length=200)
     content: str | None = Field(default=None, max_length=4000)
     priority: int = Field(default=0, ge=0, le=10)
+    executor: ExecutorKind | None = None
+
+
+class ReassignBody(BaseModel):
+    executor: ExecutorKind | None = None
+    note: str | None = Field(default=None, max_length=500)
 
 
 class AddBudgetBody(BaseModel):
@@ -94,8 +104,15 @@ SELECT t.ticket_id, t.title, t.state, t.bucket, t.strength, t.source_id,
        (SELECT COALESCE(u.display_name, u.username) FROM users u
          WHERE u.user_id = json_extract(t.actor_json, '$.id')) AS actor_name,
        s.name AS source_name, s.kind AS source_kind,
-       (SELECT a.executor FROM assignments a
-         WHERE a.ticket_id = t.ticket_id ORDER BY a.id DESC LIMIT 1) AS executor,
+       COALESCE(
+         (SELECT a.executor FROM assignments a
+           WHERE a.ticket_id = t.ticket_id ORDER BY a.id DESC LIMIT 1),
+         (SELECT json_extract(te.payload_json, '$.executor')
+            FROM timeline_events te
+           WHERE te.ticket_id = t.ticket_id AND te.kind = 'executor_selected'
+           ORDER BY te.id DESC LIMIT 1),
+         'builtin'
+       ) AS executor,
        (SELECT a.progress FROM assignments a
          WHERE a.ticket_id = t.ticket_id ORDER BY a.id DESC LIMIT 1) AS progress,
        (SELECT r.summary FROM reports r
@@ -174,6 +191,7 @@ def create_ticket(
     ticket_id = service.create_manual(
         conn, store, tenant_id=user.tenant_id, created_by=user.user_id,
         title=body.title, content=body.content, priority=body.priority,
+        executor=body.executor,
     )
     return {"ticketId": ticket_id, "bucket": "queued", "state": "open"}
 
@@ -254,6 +272,7 @@ _TIMELINE_KIND = {
     "reassigned": "assignment",
     "budget_adjusted": "report",
     "rerun": "ticket",
+    "executor_selected": "assignment",
 }
 
 
@@ -462,8 +481,16 @@ def get_ticket(
                (SELECT COALESCE(u.display_name, u.username) FROM users u
                  WHERE u.user_id = json_extract(t.actor_json, '$.id')) AS actor_name,
                s.name AS source_name, s.kind AS source_kind,
-               (SELECT a.executor FROM assignments a
-                 WHERE a.ticket_id = t.ticket_id ORDER BY a.id DESC LIMIT 1) AS executor,
+               COALESCE(
+                 (SELECT a.executor FROM assignments a
+                   WHERE a.ticket_id = t.ticket_id ORDER BY a.id DESC LIMIT 1),
+                 (SELECT json_extract(te.payload_json, '$.executor')
+                    FROM timeline_events te
+                   WHERE te.ticket_id = t.ticket_id
+                     AND te.kind = 'executor_selected'
+                   ORDER BY te.id DESC LIMIT 1),
+                 'builtin'
+               ) AS executor,
                (SELECT a.progress FROM assignments a
                  WHERE a.ticket_id = t.ticket_id ORDER BY a.id DESC LIMIT 1) AS progress,
                (SELECT r.summary FROM reports r
@@ -540,13 +567,15 @@ def stop_ticket(
 @router.post("/{ticket_id}/reassign")
 def reassign_ticket(
     ticket_id: str,
+    body: ReassignBody | None = None,
     user: User = Depends(require_permission("ticket:write")),
     conn: Connection = Depends(get_db),
     store: EventStore = Depends(get_store),
 ) -> dict[str, object]:
     _ticket_access(conn, user, ticket_id, write=True)
     service.reassign(
-        conn, store, ticket_id, by=user.user_id, tenant_id=user.tenant_id
+        conn, store, ticket_id, by=user.user_id, tenant_id=user.tenant_id,
+        executor=body.executor if body is not None else None,
     )
     return {"ticketId": ticket_id, "bucket": "queued", "state": "open"}
 

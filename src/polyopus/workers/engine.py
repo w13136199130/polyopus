@@ -276,6 +276,12 @@ async def run_turn(
         tenant_id = str(turn_row[0]) if turn_row is not None and turn_row[0] else "default"
         registry = agents_registry.Registry(conn, tenant_id=tenant_id)
     try:
+        from polyopus.domains.tickets import external as external_exec
+
+        if external_exec.is_external_turn(conn, turn_id):
+            return await external_exec.run_external_turn(
+                conn, store, turn_id, owner=owner, workspace=cfg.workspace,
+            )
         return await _run_turn(
             conn, store, turn_id,
             owner=owner, config=cfg, model=model,

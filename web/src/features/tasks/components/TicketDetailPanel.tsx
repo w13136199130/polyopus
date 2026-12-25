@@ -121,6 +121,7 @@ export function TicketDetailPanel({ ticketId, onBack, onDeleted }: Props) {
   const [editInstruction, setEditInstruction] = useState("");
   const [budgetOpen, setBudgetOpen] = useState(false);
   const [yuan, setYuan] = useState("1");
+  const [reassignExecutor, setReassignExecutor] = useState("");
   const [previewArtifact, setPreviewArtifact] = useState<TicketArtifact | null>(null);
   const previewQuery = useQuery({
     queryKey: ["workspace-file", ticketId, previewArtifact?.ref ?? ""],
@@ -214,10 +215,19 @@ export function TicketDetailPanel({ ticketId, onBack, onDeleted }: Props) {
   }
 
   function doReassign() {
-    reassign.mutate(ticket.ticketId, {
-      onSuccess: () => toast.success("已重新排队，执行器会重新领取该任务。"),
-      onError: (error) => toast.error(`重新派工失败：${errorText(error)}`),
-    });
+    const nextExecutor = (
+      reassignExecutor || ticket.executor || "builtin"
+    ) as "builtin" | "codex" | "claude_code" | "dsh";
+    reassign.mutate(
+      { ticketId: ticket.ticketId, executor: nextExecutor },
+      {
+        onSuccess: () => {
+          setReassignExecutor("");
+          toast.success("已重新排队，执行器会重新领取该任务。");
+        },
+        onError: (error) => toast.error(`重新派工失败：${errorText(error)}`),
+      },
+    );
   }
 
   return (
@@ -300,6 +310,19 @@ export function TicketDetailPanel({ ticketId, onBack, onDeleted }: Props) {
             </>
           ) : (
             <>
+              <select
+                aria-label="重新派工执行器"
+                data-testid="detail-executor-select"
+                value={reassignExecutor || data.executor || "builtin"}
+                disabled={!canOperate || attentionPending}
+                onChange={(event) => setReassignExecutor(event.target.value)}
+                style={{ fontSize: 12, padding: "4px 6px" }}
+              >
+                <option value="builtin">内置执行器</option>
+                <option value="codex">Codex（ACP）</option>
+                <option value="claude_code">Claude Code（ACP）</option>
+                <option value="dsh">DSH（ACP）</option>
+              </select>
               <Button
                 size="sm"
                 variant="outline"

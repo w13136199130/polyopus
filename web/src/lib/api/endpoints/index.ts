@@ -664,10 +664,13 @@ export const cronJobs = {
     )),
 };
 
+export type TicketExecutor = "builtin" | "codex" | "claude_code" | "dsh";
+
 export const tickets = {
   list: op("GET", "/tickets", () => apiFetch<TicketListResponse>("/tickets")),
   create: op("POST", "/tickets", (body: {
     title: string; content?: string; priority?: number;
+    executor?: TicketExecutor;
   }) => apiFetch<{ ticketId: string; bucket: string; state: string }>(
     "/tickets", { method: "POST", body: JSON.stringify(body) },
   )),
@@ -690,10 +693,15 @@ export const tickets = {
     `/tickets/${encodeURIComponent(ticketId)}`,
     { method: "PATCH", body: JSON.stringify(body) },
   )),
-  reassign: op("POST", "/tickets/{ticket_id}/reassign", (ticketId: string) =>
+  reassign: op("POST", "/tickets/{ticket_id}/reassign", (
+    ticketId: string, body?: { executor?: TicketExecutor; note?: string },
+  ) =>
     apiFetch<{ ticketId: string; bucket: string; state: string }>(
       `/tickets/${encodeURIComponent(ticketId)}/reassign`,
-      { method: "POST" },
+      {
+        method: "POST",
+        ...(body ? { body: JSON.stringify(body) } : {}),
+      },
     )),
   rerun: op("POST", "/tickets/{ticket_id}/rerun", (ticketId: string) =>
     apiFetch<{ ticketId: string; bucket: string; state: string }>(

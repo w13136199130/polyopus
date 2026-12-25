@@ -436,6 +436,7 @@ def reassign(
     *,
     by: str,
     tenant_id: str | None = None,
+    executor: str | None = None,
 ) -> None:
     """Human "重新派工": end current assignments and put the ticket back in
     the queue. The ticket worker claims it again (same builtin executor).
@@ -444,6 +445,11 @@ def reassign(
     waiting turn instead of making progress."""
     ticket = _ticket(conn, ticket_id, tenant_id)
     tenant = str(ticket["tenant_id"] or TENANT)
+    from polyopus.domains.tickets import external as external_exec
+
+    next_executor = (
+        external_exec.normalize_executor(executor) if executor else None
+    )
     if str(ticket["state"]) != "open":
         raise AppError(
             "CONFLICT", details={"reason": "ticket_ended", "ticketId": ticket_id}
@@ -475,6 +481,10 @@ def reassign(
         "WHERE ticket_id = ?",
         ("等待重新执行", now, ticket_id),
     )
+    if next_executor is not None:
+        external_exec.set_executor_hint(
+            conn, ticket_id, next_executor, by=by, commit=False,
+        )
     conn.execute(
         """
         INSERT INTO timeline_events
@@ -483,13 +493,17 @@ def reassign(
         VALUES (?, ?, ?, 'reassigned', '重新派工', ?, ?, ?)
         """,
         ("tl_" + secrets.token_hex(8), tenant, ticket_id, by,
-         json.dumps({"by": by}, ensure_ascii=False), now),
+         json.dumps(
+             {"by": by, **({"executor": next_executor} if next_executor else {})},
+             ensure_ascii=False,
+         ), now),
     )
     conn.commit()
     store.append(
         thread_id,
         "ticket.reassigned",
-        {"ticket_id": ticket_id, "by": by},
+        {"ticket_id": ticket_id, "by": by,
+         **({"executor": next_executor} if next_executor else {})},
         tenant_id=tenant,
     )
     from polyopus.domains.audit import service as audit
@@ -511,11 +525,16 @@ def create_manual(
     content: str | None = None,
     priority: int = 0,
     scope: list[str] | None = None,
+    executor: str | None = None,
 ) -> str:
     """Manual ticket (P0-3): same execution basis as intake tickets — mandate
     + system execution thread + ticket.opened — just no source/trigger."""
     from polyopus.domains.policy import service as policy
+    from polyopus.domains.tickets import external as external_exec
 
+    executor_kind = (
+        external_exec.normalize_executor(executor) if executor else "builtin"
+    )
     tenant = tenant_id or TENANT
     title = title.strip() or "手动任务"
     now = _now()
@@ -557,6 +576,10 @@ def create_manual(
     thread_id = thread.thread_id
     conn.commit()
     link_thread(conn, ticket_id, thread_id)
+    if executor_kind != "builtin":
+        external_exec.set_executor_hint(
+            conn, ticket_id, executor_kind, by=created_by, commit=False,
+        )
     if content and content.strip():
         conn.execute(
             """
@@ -574,6 +597,7 @@ def create_manual(
         "ticket.opened",
         {
             "ticket_id": ticket_id, "title": title, "source_id": None,
+            "executor": executor_kind,
             "mandate": {
                 "policy_version": policy_version, "scope": scope,
                 "strength": "explicit", "matched_rules": ["manual"],

@@ -423,7 +423,7 @@
 | GET | `/tickets/{id}` | 详情 |
 | POST | `/tickets/{id}/stop` | 停止 |
 | POST | `/tickets/{id}/messages` | 人工消息：暂停票恢复 / ended 只记录（V05-11） |
-| POST | `/tickets/{id}/reassign` | 改派（重新派工） |
+| POST | `/tickets/{id}/reassign` | 改派（重新派工）；可选 body `{executor: builtin\|codex\|claude_code\|dsh, note?}` 指定下一执行器（默认沿用当前/hint） |
 | POST | `/tickets/{id}/budget` | 调预算 |
 | POST | `/tickets/{id}/merge` | 合并 |
 | GET | `/tickets/{id}/reports` | 报告 |
@@ -820,7 +820,7 @@
 | POST | `/channels/{kind}/{channelId}/events` | 通道公网回调入口（飞书事件） |
 | POST | `/teams/{id}/runs` | 团队运行：默认并行派发（同任务分发 + 确定性汇总），`mode=supervisor` 走 lead 模型规划/依赖/预算/确定性降级；`plan` 可选 `{id,memberAgentId,task,dependsOn,priority}` 手动拆分，`mode`/`budget` 可按次覆盖；返回 `runId/plan/budget/usage/fallbackReason/mode/planner/summaryMode/negotiation` 与持久化 `delegations(taskId/dependsOn/priority)` |
 | POST | `/threads/{id}/branch` | 从会话分支创建新线程 |
-| POST | `/tickets` | 创建手动工单 |
+| POST | `/tickets` | 创建手动工单；可选 `executor`（builtin/codex/claude_code/dsh，外部执行器需先配置对应命令） |
 | POST | `/tickets/watchdog/run` | 手动触发工单 watchdog 扫描 |
 | POST | `/tickets/{id}/rerun` | 重新运行已结束工单 |
 | POST | `/webhooks/{sourceId}` | 来源 Webhook 回调入口 |

@@ -78,6 +78,13 @@ class Settings(BaseSettings):
     # for dual-run/shadow evaluation and multi-instance deployments.
     db_driver: str = "sqlite"
     database_url: str = ""
+    # D-14: external ACP executor launch commands (empty = not configured).
+    # Commands are admin/provisioning configuration, never user input.
+    codex_executor_command: str = ""
+    claude_code_executor_command: str = ""
+    dsh_executor_command: str = ""
+    acp_executor_timeout_seconds: int = 900
+    acp_executor_env: dict[str, str] = {}
     # LV2-06: optional OCR backend for scanned PDFs. `auto` prefers a configured
     # remote OCR service, then local PaddleOCR, then Tesseract; `none` disables
     # OCR and keeps the honest `ocr_required` error.

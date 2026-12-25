@@ -133,6 +133,7 @@ class ExecutionContext:
     trace_id: str
     mandate: MandateRef | None = None
     budget_micros: int | None = None
+    prompt: str = ""
 
 
 @dataclass(frozen=True)

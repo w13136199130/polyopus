@@ -70,6 +70,7 @@ export function TasksPage() {
   const [creating, setCreating] = useState(false);
   const [title, setTitle] = useState("");
   const [brief, setBrief] = useState("");
+  const [createExecutor, setCreateExecutor] = useState("builtin");
   const [createError, setCreateError] = useState<string | null>(null);
 
   const sources = useMemo(
@@ -145,10 +146,14 @@ export function TasksPage() {
       const created = await createTicket.mutateAsync({
         title: title.trim(),
         content: brief.trim() || undefined,
+        ...(createExecutor !== "builtin"
+          ? { executor: createExecutor as "codex" | "claude_code" | "dsh" }
+          : {}),
       });
       setCreating(false);
       setTitle("");
       setBrief("");
+      setCreateExecutor("builtin");
       setParams({ ticketId: created.ticketId });
       await ticketsQuery.refetch();
     } catch (err) {
@@ -267,6 +272,19 @@ export function TasksPage() {
               onChange={(event) => setBrief(event.target.value)}
               placeholder="要做什么、产出是什么、有什么约束"
             />
+          </label>
+          <label className={styles.field}>
+            执行器
+            <select
+              data-testid="new-ticket-executor"
+              value={createExecutor}
+              onChange={(event) => setCreateExecutor(event.target.value)}
+            >
+              <option value="builtin">内置执行器</option>
+              <option value="codex">Codex（ACP）</option>
+              <option value="claude_code">Claude Code（ACP）</option>
+              <option value="dsh">DSH（ACP）</option>
+            </select>
           </label>
         </form>
       </Dialog>

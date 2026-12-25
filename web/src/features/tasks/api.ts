@@ -4,7 +4,7 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { sources, tickets } from "@/lib/api/endpoints";
+import { sources, tickets, type TicketExecutor } from "@/lib/api/endpoints";
 import type { TicketRow } from "@/lib/api/wire";
 
 export const BUCKETS = ["attention", "running", "queued", "done"] as const;
@@ -69,8 +69,17 @@ export function useStopTicket() {
 export function useReassignTicket() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (ticketId: string) => tickets.reassign(ticketId),
-    onSuccess: (_result, ticketId) => {
+    mutationFn: (
+      input: string | { ticketId: string; executor?: TicketExecutor; note?: string },
+    ) => {
+      if (typeof input === "string") return tickets.reassign(input);
+      return tickets.reassign(input.ticketId, {
+        ...(input.executor ? { executor: input.executor } : {}),
+        ...(input.note ? { note: input.note } : {}),
+      });
+    },
+    onSuccess: (_result, input) => {
+      const ticketId = typeof input === "string" ? input : input.ticketId;
       void client.invalidateQueries({ queryKey: taskKeys.tickets });
       void client.invalidateQueries({ queryKey: taskKeys.counts });
       void client.invalidateQueries({ queryKey: taskKeys.ticket(ticketId) });
@@ -140,8 +149,10 @@ export function useAddBudget() {
 export function useCreateTicket() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (body: { title: string; content?: string; priority?: number }) =>
-      tickets.create(body),
+    mutationFn: (body: {
+      title: string; content?: string; priority?: number;
+      executor?: TicketExecutor;
+    }) => tickets.create(body),
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: taskKeys.tickets });
       void client.invalidateQueries({ queryKey: taskKeys.counts });

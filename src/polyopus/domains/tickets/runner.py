@@ -17,7 +17,6 @@ from polyopus.domains import conversations
 from polyopus.domains import runtime as domain_runtime
 from polyopus.domains.tickets.budget import Budget, _budget_exceeded, _budget_summary
 from polyopus.domains.tickets.common import (
-    EXECUTOR,
     TENANT,
     _latest_human_message,
     _now,
@@ -51,6 +50,9 @@ def assign(conn: sqlite3.Connection, store: EventStore, ticket_id: str) -> str:
     assignment_id = "as_" + secrets.token_hex(8)
     now = _now()
     attempt = 0
+    from polyopus.domains.tickets import external as external_exec
+
+    executor = external_exec.executor_hint_of(conn, ticket_id)
     with transaction(conn):
         claimed = conn.execute(
             "UPDATE tickets SET bucket = 'running', summary = '执行中',"
@@ -74,13 +76,13 @@ def assign(conn: sqlite3.Connection, store: EventStore, ticket_id: str) -> str:
                started_at)
             VALUES (?, ?, ?, ?, 'pending', ?, ?)
             """,
-            (tenant, assignment_id, ticket_id, EXECUTOR, attempt, now),
+            (tenant, assignment_id, ticket_id, executor, attempt, now),
         )
     store.append(
         thread_id,
         "assignment.started",
         {"assignment_id": assignment_id, "ticket_id": ticket_id,
-         "executor_kind": EXECUTOR, "attempt": attempt},
+         "executor_kind": executor, "attempt": attempt},
         tenant_id=tenant,
     )
     return assignment_id
@@ -319,6 +321,26 @@ def _complete_assignment(
 
     from polyopus.domains.usage import service as usage_svc
 
+    external_summary = ""
+    external_facts: dict[str, Any] = {}
+    ext_row = conn.execute(
+        "SELECT payload_json FROM events WHERE thread_id = ?"
+        " AND type = 'executor.reported' ORDER BY id DESC LIMIT 1",
+        (thread_id,),
+    ).fetchone()
+    if ext_row is not None and ext_row[0]:
+        try:
+            ext_payload = json.loads(str(ext_row[0]))
+        except (TypeError, ValueError):
+            ext_payload = {}
+        if (
+            isinstance(ext_payload, dict)
+            and str(ext_payload.get("assignment_id") or "") == assignment_id
+        ):
+            external_summary = str(ext_payload.get("summary") or "")
+            raw_facts = ext_payload.get("facts")
+            if isinstance(raw_facts, dict):
+                external_facts = dict(raw_facts)
     ticket_cost = usage_svc.ticket_cost_micros(conn, ticket_id, tenant_id=tenant)
     if breaker is not None:
         summary = (
@@ -341,11 +363,18 @@ def _complete_assignment(
     elif exceeded:
         summary = _budget_summary(conn, ticket, budget, budget_reason, total_tokens)
     else:
-        summary = f"执行 {status}（{total_tokens} tokens / {ticket_cost} micros）"
-    report_id = _record_report(conn, store, ticket_id, assignment_id, thread_id,
-                               state, summary,
-                               facts={"total_tokens": total_tokens,
-                                      "cost_micros": ticket_cost})
+        summary = external_summary or (
+            f"执行 {status}（{total_tokens} tokens / {ticket_cost} micros）"
+        )
+    report_id = _record_report(
+        conn, store, ticket_id, assignment_id, thread_id,
+        state, summary,
+        facts={
+            **external_facts,
+            "total_tokens": total_tokens,
+            "cost_micros": ticket_cost,
+        },
+    )
     from polyopus.domains.notifications import service as notifications
 
     notify_title = {

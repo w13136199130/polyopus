@@ -524,6 +524,18 @@ def _open_ticket_impl(
 
     from polyopus.domains.tickets import service as tickets
     tickets.link_thread(conn, ticket_id, thread_id, commit=False)
+    executor_hint = str(
+        payload.get("executor") or routing.get("executor") or ""
+    ).strip()
+    if executor_hint:
+        from polyopus.domains.tickets import external as external_exec
+
+        try:
+            external_exec.set_executor_hint(
+                conn, ticket_id, executor_hint, by="intake", commit=False,
+            )
+        except AppError:
+            pass
     subscribe_ticket(conn, store, tenant_id=tenant, thread_id=thread_id,
                      ticket_id=ticket_id,
                      event_thread_key=str(trigger["thread_key"]), commit=False)
