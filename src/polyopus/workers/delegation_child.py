@@ -557,6 +557,7 @@ def _execute_child_tool(
                 "SENSITIVE_BLOCKED", "工具输出包含疑似 API Key，已阻断",
             )
         output_json = json.dumps(output, ensure_ascii=False)
+        original_json = output_json
         offload_meta: dict[str, object] | None = None
         if internal != "artifact.read":
             try:
@@ -571,6 +572,16 @@ def _execute_child_tool(
                     output_json=output_json,
                 )
             except Exception:  # noqa: BLE001 - offload is best effort
+                try:
+                    from polyopus.domains.conversations import offload as output_offload
+
+                    if output_offload.should_offload(original_json)[0]:
+                        output_json = output_offload.cleared_output_summary(
+                            tool_key=internal, output_json=original_json,
+                            reason="offload_error",
+                        )
+                except Exception:  # noqa: BLE001 - never break the tool result
+                    pass
                 offload_meta = None
         if cancel_event is not None and cancel_event.is_set():
             return json.dumps(
@@ -578,7 +589,9 @@ def _execute_child_tool(
                 ensure_ascii=False,
             )
         event_output: object = (
-            json.loads(output_json) if offload_meta is not None else output
+            json.loads(output_json)
+            if offload_meta is not None or output_json != original_json
+            else output
         )
         completed_payload: dict[str, object] = {
             "tool_call_id": call_id, "output": event_output,

@@ -550,6 +550,7 @@ def _record_success(
             detail={"categories": findings["categories"],
                     "toolCallId": call_id, "source": source},
         )
+    original_json = output_json
     offload_meta: dict[str, object] | None = None
     if internal != "artifact.read":
         try:
@@ -563,9 +564,21 @@ def _record_success(
                 workspace=offload_workspace, output_json=output_json,
             )
         except Exception:  # noqa: BLE001 - offload is best effort
+            try:
+                from polyopus.domains.conversations import offload as output_offload
+
+                if output_offload.should_offload(original_json)[0]:
+                    output_json = output_offload.cleared_output_summary(
+                        tool_key=internal, output_json=original_json,
+                        reason="offload_error",
+                    )
+            except Exception:  # noqa: BLE001 - never break the tool result
+                pass
             offload_meta = None
     event_output: object = (
-        json.loads(output_json) if offload_meta is not None else output
+        json.loads(output_json)
+        if offload_meta is not None or output_json != original_json
+        else output
     )
     charged_cost = 0
     if not prepared.get("cache_hit") and prepared.get("limits") is not None:

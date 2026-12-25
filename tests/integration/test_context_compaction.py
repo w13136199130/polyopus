@@ -1,4 +1,7 @@
-"""LV2-03: token budget, compaction snapshots, tool output offload and context API."""
+"""LV2-03: token budget, compaction snapshots, tool output offload and context API.
+
+covers: T-CHAT-20
+"""
 
 from __future__ import annotations
 
@@ -398,6 +401,38 @@ def test_tool_output_offload_artifact_read_and_events(
     )
     assert tail.output["nextOffset"] is None
     assert tail.output["truncated"] is False
+
+
+def test_offload_failure_clears_large_output_instead_of_full_payload(
+    conn: sqlite3.Connection, tmp_path: Path,
+) -> None:
+    large_json = json.dumps({"content": "A" * 30_000})
+    # A regular file where the workspace directory is expected makes the
+    # offload write fail with an OSError.
+    blocked = tmp_path / "blocked-workspace"
+    blocked.write_text("not a directory", encoding="utf-8")
+    thread_id = _seed_thread(conn, [], thread_id="th_offload_fail")
+
+    effective, meta = offload.maybe_offload_tool_output(
+        conn, tenant_id="default", thread_id=thread_id,
+        turn_id="tu_fail", run_id="run_fail", tool_key="fs.read",
+        workspace=blocked, output_json=large_json,
+    )
+    assert meta is None
+    summary = json.loads(effective)
+    assert summary["offloaded"] is False
+    assert summary["cleared"] is True
+    assert summary["reason"] == "storage_unavailable"
+    assert summary["originalChars"] == len(large_json)
+    assert len(summary["preview"]) == offload.PREVIEW_CHARS
+    assert len(effective) < 2_000
+    assert "A" * 5_000 not in effective
+    assert conn.execute("SELECT COUNT(*) FROM artifacts").fetchone()[0] == 0
+
+    cleared = offload.cleared_output_summary(
+        tool_key="fs.read", output_json=large_json, reason="offload_error",
+    )
+    assert json.loads(cleared)["reason"] == "offload_error"
 
 
 class _ToolGateway:

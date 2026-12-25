@@ -2,6 +2,7 @@ import { Button } from "@/components/ui";
 import { CapabilitySummary } from "@/features/capabilities/CapabilitySummary";
 import { NotificationBell } from "@/features/notifications/NotificationBell";
 import type { AgentRow, Thread } from "@/lib/api/wire";
+import { contextHot, contextPercent } from "@/features/chat/context-usage";
 import { SessionMenu } from "./SessionMenu";
 import styles from "./ChatHeader.module.css";
 
@@ -28,6 +29,8 @@ interface Props {
   onUpgrade?: (thread: Thread) => void;
   onOpenSessions: () => void;
   onOpenContext?: () => void;
+  /** Live context usage for the header ring (G-CHAT-03). */
+  contextUsage?: { used: number; window: number } | null;
 }
 
 function initials(name: string | undefined): string {
@@ -42,9 +45,15 @@ export function ChatHeader({
   thread, fallbackTitle, agent, modelLabel, mode = "Act", dockOpen,
   onToggleDock, railOpen, onToggleRail, compact = false, onShare, onExport,
   onRename, onPin, onBranch, onDelete, onUpgrade, onOpenSessions, onOpenContext,
+  contextUsage = null,
 }: Props) {
   const agentName = agent?.name ?? "默认助手";
   const title = thread?.title || fallbackTitle || "新对话";
+  const contextPct = contextPercent(contextUsage);
+  const hot = contextHot(contextPct);
+  const contextTitle = contextUsage
+    ? `上下文用量 ${contextPct}%：${contextUsage.used.toLocaleString()} / ${contextUsage.window.toLocaleString()} tokens`
+    : "查看上下文预算与压缩";
   return (
     <header
       className={`${styles.bar} ${compact ? styles.compact : ""}`}
@@ -125,11 +134,29 @@ export function ChatHeader({
         <Button
           size="sm"
           variant="ghost"
+          className={styles.contextBtn}
           data-testid="chat-context-open"
+          data-context-percent={contextPct}
           onClick={onOpenContext}
-          title="查看上下文预算与压缩"
+          title={contextTitle}
+          aria-label={contextUsage
+            ? `上下文用量 ${contextPct}%`
+            : "查看上下文预算与压缩"}
         >
-          上下文
+          <span className={styles.contextRing} aria-hidden="true">
+            <svg viewBox="0 0 24 24">
+              <circle cx="12" cy="12" r="9" className={styles.ringTrack} />
+              <circle
+                cx="12"
+                cy="12"
+                r="9"
+                pathLength={100}
+                strokeDasharray={`${contextPct} 100`}
+                className={`${styles.ringFill} ${hot ? styles.ringHot : ""}`}
+              />
+            </svg>
+          </span>
+          <span>上下文 {contextUsage ? `${contextPct}%` : ""}</span>
         </Button>
       ) : null}
 

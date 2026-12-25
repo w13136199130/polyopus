@@ -196,7 +196,7 @@ export interface SkillEnabledBody { enabled: boolean }
 export interface SkillPatchBody { allowedTools?: Array<string> | null; content?: string | null; dependencies?: Array<string> | null; description?: string | null; display?: Record<string, Record<string, string>> | null; emoji?: string | null; metadata?: Record<string, string> | null; name?: string | null; version?: string | null }
 export interface SkillPolishBody { field?: "description" | "displayName" | "displayDescription" | "content"; locale?: "zh" | "en"; text: string }
 export interface SkillUsageEntry { agentId: string; contentHash: string; createdAt: number; reason: string; runId: string; skillId: string; skillName: string; threadId: string; turnId: string; usageId: number }
-export interface SlashCommand { action: "new_thread" | "set_mode" | "export" | "help"; description: string; mode?: "act" | "ask" | "plan"; name: string; title: string; usage: string }
+export interface SlashCommand { action: "new_thread" | "set_mode" | "compact" | "export" | "help"; description: string; mode?: "act" | "ask" | "plan"; name: string; title: string; usage: string }
 export interface SlashCommandList { items: Array<SlashCommand>; locale: string }
 export interface SnoozeBody { until: number }
 export interface SourceActorCreateBody { actorId?: string | null; displayName?: string | null; externalId: string; kind?: "human" | "bot" | "system"; linkedUserId?: string | null; sourceKind: string; status?: "active" | "merged" | "deleted" }

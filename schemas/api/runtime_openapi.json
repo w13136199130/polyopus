@@ -7043,6 +7043,7 @@
             "enum": [
               "new_thread",
               "set_mode",
+              "compact",
               "export",
               "help"
             ],

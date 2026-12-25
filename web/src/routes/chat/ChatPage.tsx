@@ -30,12 +30,14 @@ import { useConnectorInstances } from "@/features/connectors/api";
 import {
   useBranchThread,
   useBulkThreadAction,
+  useCompactThread,
   useCreateThread,
   useDeleteThread,
   useMessages,
   useModels,
   useSlashCommands,
   useTextAssist,
+  useThreadContext,
   useThreadTrace,
   useThreads,
   useUpdateThread,
@@ -130,6 +132,8 @@ export function ChatPage() {
   const locale = useLocale();
   const slashCommandsQuery = useSlashCommands(locale);
   const textAssistMutation = useTextAssist();
+  const contextUsageQuery = useThreadContext(threadId, Boolean(threadId), 15_000);
+  const compactThread = useCompactThread();
 
   const [restored, setRestored] = useState<string | null>(null);
   const [pendingSend, setPendingSend] = useState<{
@@ -584,6 +588,28 @@ export function ChatPage() {
     return result.text;
   }
 
+  function compactFromComposer() {
+    if (!threadId) {
+      notify("先进入一个会话再压缩上下文。");
+      return;
+    }
+    compactThread.mutate({ threadId, strategy: "compress" }, {
+      onSuccess: (result) => {
+        if (result.strategy === "none") {
+          notify("当前上下文未超过阈值，无需压缩。");
+          return;
+        }
+        notify(
+          `已压缩上下文：${result.beforeTokens} → ${result.afterTokens} tokens` +
+          (result.probesPassed ? "" : "（摘要探针失败，已使用占位摘要）"),
+        );
+      },
+      onError: (error) => notify(
+        `上下文压缩失败：${error instanceof Error ? error.message : "请稍后重试"}`,
+      ),
+    });
+  }
+
   function newThreadFromComposer() {
     handleCreate(activeThread?.agentId ?? null);
   }
@@ -683,6 +709,7 @@ export function ChatPage() {
           onUpgrade={handleUpgrade}
           onOpenSessions={() => setSessionsOpen(true)}
           onOpenContext={() => setContextOpen(true)}
+          contextUsage={contextUsageQuery.data ?? null}
         />
 
         <div className={styles.bodyRow}>
@@ -822,6 +849,7 @@ export function ChatPage() {
               mentionFiles={workspaceQuery.data?.items ?? []}
               onNewThread={newThreadFromComposer}
               onExport={exportTranscript}
+              onCompact={compactFromComposer}
               onNotice={notify}
               slashCommands={slashCommandsQuery.data?.items ?? []}
               slashCommandsLoading={slashCommandsQuery.isLoading}

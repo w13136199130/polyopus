@@ -36,6 +36,32 @@ def should_offload(output_json: str) -> tuple[bool, int]:
     )
 
 
+def cleared_output_summary(
+    *, tool_key: str, output_json: str, reason: str,
+) -> str:
+    """Model-visible replacement when offload is needed but cannot be stored.
+
+    CT-3: a failed offload must still bound the context instead of handing the
+    full large output to the next model call; the original stays in the tool
+    event/step record for the UI and audit trail.
+    """
+    tokens = token_budget.estimate_text_tokens(output_json)
+    summary: dict[str, Any] = {
+        "offloaded": False,
+        "cleared": True,
+        "tool": tool_key,
+        "reason": reason,
+        "message": (
+            f"工具输出较大（约 {tokens} tokens），但卸载不可用（{reason}）；"
+            "已按上下文保护策略省略完整输出，仅保留预览。"
+        ),
+        "preview": output_json[:PREVIEW_CHARS],
+        "originalTokens": tokens,
+        "originalChars": len(output_json),
+    }
+    return json.dumps(summary, ensure_ascii=False)
+
+
 def maybe_offload_tool_output(
     conn: sqlite3.Connection,
     *,
@@ -61,7 +87,9 @@ def maybe_offload_tool_output(
     root = workspace.resolve()
     target = (root / rel).resolve()
     if not target.is_relative_to(root):
-        return output_json, None
+        return cleared_output_summary(
+            tool_key=tool_key, output_json=output_json, reason="unsafe_path",
+        ), None
     stored_text = output_json
     hard_truncated = False
     if tokens > HARD_TOKEN_THRESHOLD or len(output_json.encode("utf-8")) > MAX_STORED_BYTES:
@@ -87,8 +115,12 @@ def maybe_offload_tool_output(
         )
         conn.commit()
     except (OSError, sqlite3.Error):
-        # Offload is best effort; never fail a successful tool call for it.
-        return output_json, None
+        # Offload is best effort; never fail a successful tool call for it,
+        # but never pass the full oversized output to the model either.
+        return cleared_output_summary(
+            tool_key=tool_key, output_json=output_json,
+            reason="storage_unavailable",
+        ), None
     preview = output_json[:PREVIEW_CHARS]
     summary: dict[str, Any] = {
         "offloaded": True,
@@ -129,6 +161,7 @@ __all__ = [
     "OFFLOAD_CHAR_THRESHOLD",
     "OFFLOAD_DIR",
     "OFFLOAD_TOKEN_THRESHOLD",
+    "cleared_output_summary",
     "maybe_offload_tool_output",
     "should_offload",
 ]

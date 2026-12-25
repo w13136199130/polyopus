@@ -191,6 +191,23 @@ describe("Composer", () => {
     expect(onNotice).toHaveBeenCalledWith(expect.stringContaining("/help 帮助"));
   });
 
+  it("runs the registry /compact command through onCompact", async () => {
+    const onCompact = vi.fn();
+    render(
+      <Composer
+        {...baseProps}
+        onCompact={onCompact}
+        slashCommands={[{
+          name: "compact", usage: "/compact", title: "压缩上下文",
+          description: "压缩较早的上下文并保留关键引用", action: "compact",
+        }]}
+      />,
+    );
+    await userEvent.type(screen.getByLabelText("消息输入框"), "/");
+    await userEvent.click(screen.getByRole("button", { name: /\/compact/ }));
+    expect(onCompact).toHaveBeenCalledTimes(1);
+  });
+
   it("runs registry mode commands against the composer mode", async () => {
     const onModeChange = vi.fn();
     const onNotice = vi.fn();

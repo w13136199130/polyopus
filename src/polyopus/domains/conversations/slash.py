@@ -72,6 +72,20 @@ _COMMANDS: tuple[dict[str, Any], ...] = (
         },
     },
     {
+        "name": "compact",
+        "action": "compact",
+        "locale": {
+            "zh-CN": {
+                "title": "压缩上下文",
+                "description": "压缩较早的上下文并保留关键引用",
+            },
+            "en": {
+                "title": "Compact context",
+                "description": "Compact older context while keeping key references",
+            },
+        },
+    },
+    {
         "name": "export",
         "action": "export",
         "locale": {

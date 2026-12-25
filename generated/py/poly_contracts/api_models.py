@@ -1173,7 +1173,7 @@ class SlashCommand(BaseModel):
     usage: str
     title: str
     description: str
-    action: Literal["new_thread", "set_mode", "export", "help"]
+    action: Literal["new_thread", "set_mode", "compact", "export", "help"]
     mode: Literal["act", "ask", "plan"] | None = None
 
 class SlashCommandList(BaseModel):

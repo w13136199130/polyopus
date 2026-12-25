@@ -84,6 +84,8 @@ export interface ComposerProps {
   mentionFiles?: WorkspaceEntry[];
   onNewThread: () => void;
   onExport: () => void;
+  /** /compact: manually compact the current thread's older context. */
+  onCompact?: () => void;
   onNotice?: (message: string) => void;
   /** A turn is streaming: the send button becomes Stop, Enter queues. */
   streaming?: boolean;
@@ -146,7 +148,7 @@ export function Composer({
   experts,
   approvalPolicy, onApprovalPolicyChange,
   mode, onModeChange,
-  mentionFiles = [], onNewThread, onExport, onNotice, streaming = false, onStop,
+  mentionFiles = [], onNewThread, onExport, onCompact, onNotice, streaming = false, onStop,
   queued = [], onQueue, onRemoveQueued, usage, threadId = null,
   slashCommands, slashCommandsLoading = false, onTextAssist,
 }: ComposerProps) {
@@ -295,6 +297,11 @@ export function Composer({
     setMenu(null);
     if (command.action === "new_thread") {
       onNewThread();
+      return;
+    }
+    if (command.action === "compact") {
+      if (onCompact) onCompact();
+      else onNotice?.(command.description);
       return;
     }
     if (command.action === "export") {

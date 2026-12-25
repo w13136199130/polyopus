@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Button, Dialog, ErrorState, Loading } from "@/components/ui";
 import { useCompactThread, useThreadContext } from "@/features/chat/api";
+import { contextHot, contextPercent } from "@/features/chat/context-usage";
 import styles from "./ContextBudgetDialog.module.css";
 
 const SEGMENT_LABELS: Record<string, string> = {
@@ -40,9 +41,8 @@ export function ContextBudgetDialog({
   const [resultText, setResultText] = useState("");
 
   const usage = query.data;
-  const ratio = usage && usage.window > 0
-    ? Math.min(100, Math.round((usage.used / usage.window) * 100))
-    : 0;
+  const ratio = contextPercent(usage);
+  const hot = contextHot(ratio);
 
   function runCompact(strategy: "compress" | "clear") {
     if (!threadId) return;
@@ -118,7 +118,7 @@ export function ContextBudgetDialog({
             </div>
             <div className={styles.bar} role="progressbar" aria-valuenow={ratio} aria-valuemin={0} aria-valuemax={100}>
               <div
-                className={`${styles.barFill} ${ratio >= 85 ? styles.barHot : ""}`}
+                className={`${styles.barFill} ${hot ? styles.barHot : ""}`}
                 style={{ width: `${ratio}%` }}
               />
             </div>

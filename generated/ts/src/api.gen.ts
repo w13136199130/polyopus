@@ -1155,7 +1155,7 @@ export interface SlashCommand {
   usage: string;
   title: string;
   description: string;
-  action: "new_thread" | "set_mode" | "export" | "help";
+  action: "new_thread" | "set_mode" | "compact" | "export" | "help";
   mode?: "act" | "ask" | "plan";
 }
 

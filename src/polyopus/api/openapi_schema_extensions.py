@@ -626,7 +626,7 @@ SCHEMAS["ConnectorOAuthRevokeResult"] = {
 _model("SlashCommand", {
     "name": _str(), "usage": _str(), "title": _str(),
     "description": _str(),
-    "action": _enum("new_thread", "set_mode", "export", "help"),
+    "action": _enum("new_thread", "set_mode", "compact", "export", "help"),
     "mode": _enum("act", "ask", "plan"),
 }, ("name", "usage", "title", "description", "action"))
 _model("SlashCommandList", {

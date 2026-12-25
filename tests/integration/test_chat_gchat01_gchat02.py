@@ -95,12 +95,14 @@ def test_slash_commands_registry_is_localized_and_complete(
     body = zh.json()
     assert body["locale"] == "zh-CN"
     items = {item["name"]: item for item in body["items"]}
-    assert {"new", "plan", "ask", "act", "export", "help"} <= set(items)
+    assert {"new", "plan", "ask", "act", "compact", "export", "help"} <= set(items)
     assert len(items) == len(body["items"])
     for name, item in items.items():
         assert item["usage"] == f"/{name}"
         assert item["title"] and item["description"]
-        assert item["action"] in ("new_thread", "set_mode", "export", "help")
+        assert item["action"] in (
+            "new_thread", "set_mode", "compact", "export", "help",
+        )
         if item["action"] == "set_mode":
             assert item["mode"] in ("act", "ask", "plan")
     assert items["plan"]["mode"] == "plan"

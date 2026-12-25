@@ -675,7 +675,7 @@ MODELS: tuple[Model, ...] = (
     Model("SlashCommand", (
         f("name", "str"), f("usage", "str"), f("title", "str"),
         f("description", "str"),
-        f("action", "enum:new_thread|set_mode|export|help"),
+        f("action", "enum:new_thread|set_mode|compact|export|help"),
         f("mode", "enum:act|ask|plan", required=False),
     ), "A composer slash command with its localized title and UI action."),
     Model("SlashCommandList", (

@@ -322,12 +322,16 @@ export function useWorkspaceTree(scope: string, enabled: boolean) {
 }
 
 /** Context budget breakdown for the header context panel. */
-export function useThreadContext(threadId: string | null, enabled = true) {
+export function useThreadContext(
+  threadId: string | null, enabled = true,
+  refetchInterval?: number | false,
+) {
   return useQuery<ContextUsage>({
     queryKey: chatKeys.context(threadId ?? "none"),
     queryFn: () => threads.context(threadId as string),
     enabled: enabled && threadId !== null,
     staleTime: 2_000,
+    refetchInterval,
   });
 }
 

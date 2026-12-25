@@ -50,6 +50,9 @@
   "T-CHAT-19": [
     "tests/integration/test_chat_gchat01_gchat02.py"
   ],
+  "T-CHAT-20": [
+    "tests/integration/test_context_compaction.py"
+  ],
   "T-EXP-06": [
     "tests/integration/test_tools.py"
   ],
