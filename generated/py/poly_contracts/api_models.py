@@ -336,6 +336,30 @@ class AgentFromTemplateRequest(BaseModel):
     model: str | None = None
     storageBackendId: str | None = None
 
+class AgentBudgetLimit(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    metric: Literal["tokens", "cost", "requests"]
+    window: Literal["day", "month", "absolute"]
+    limit: int
+
+class AgentBudgetUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    limits: list[AgentBudgetLimit]
+
+class AgentBudgetLimitView(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    metric: Literal["tokens", "cost", "requests"]
+    window: Literal["day", "month", "absolute"]
+    limit: int
+    used: int
+    remaining: int | None = None
+    violated: bool
+
+class AgentBudget(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    agentId: str
+    limits: list[AgentBudgetLimitView]
+
 class CapabilityTier(BaseModel):
     model_config = ConfigDict(extra="forbid")
     id: str

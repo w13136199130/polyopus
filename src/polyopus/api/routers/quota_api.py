@@ -20,7 +20,7 @@ class UpdateQuotaBody(BaseModel):
 
 
 class CreateQuotaBody(BaseModel):
-    scope: str = Field(pattern="^(tenant|user|model|user_agent)$")
+    scope: str = Field(pattern="^(tenant|user|model|user_agent|agent)$")
     scope_id: str = Field(
         min_length=1, max_length=128,
         validation_alias=AliasChoices("scopeId", "scope_id"),

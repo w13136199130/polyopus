@@ -6,12 +6,15 @@ import { useCan } from "@/lib/auth/permissions";
 import { useSession } from "@/lib/auth/session";
 import { agents as agentsApi } from "@/lib/api/endpoints";
 import type { AgentRow } from "@/lib/api/wire";
+import type { AgentBudgetLimit } from "@/lib/api/openapi.gen";
 import {
+  useAgentBudget,
   useAgentFiles,
   useAgentVersion,
   useAgentVersions,
   useDeleteAgentFile,
   useRollbackAgent,
+  useSaveAgentBudget,
   useSaveAgentFile,
   useTestAgent,
   useUpdateAgent,
@@ -48,6 +51,8 @@ export function AgentEditDrawer({
   const rollback = useRollbackAgent(agent?.agentId ?? "");
   const versionQuery = useAgentVersion(agent?.agentId ?? null, null);
   const storageOptions = useStorageOptions();
+  const budgetQuery = useAgentBudget(agent?.agentId ?? null);
+  const saveBudget = useSaveAgentBudget(agent?.agentId ?? "");
 
   const [name, setName] = useState("");
   const [avatar, setAvatar] = useState("");
@@ -65,6 +70,8 @@ export function AgentEditDrawer({
   const [newFile, setNewFile] = useState("");
   const [testMessage, setTestMessage] = useState("你好，介绍一下你自己");
   const [pendingRollback, setPendingRollback] = useState<number | null>(null);
+  const [budgetDraft, setBudgetDraft] = useState<AgentBudgetLimit[]>([]);
+  const [budgetError, setBudgetError] = useState<string | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
   const [filesOpen, setFilesOpen] = useState(false);
   const [versionsOpen, setVersionsOpen] = useState(false);
@@ -104,6 +111,18 @@ export function AgentEditDrawer({
     setFilesOpen(false);
     setVersionsOpen(false);
   }, [open, initialSection, agent?.agentId]);
+
+  useEffect(() => {
+    setBudgetDraft([]);
+    setBudgetError(null);
+  }, [agent?.agentId]);
+
+  useEffect(() => {
+    if (!budgetQuery.data) return;
+    setBudgetDraft(budgetQuery.data.limits.map((item) => ({
+      metric: item.metric, window: item.window, limit: item.limit,
+    })));
+  }, [budgetQuery.data]);
 
   useEffect(() => {
     const items = filesQuery.data?.items ?? [];
@@ -185,6 +204,18 @@ export function AgentEditDrawer({
       onNotice("已导出专家配置 .poly（不含密钥/通道/记忆）");
     } catch (err) {
       onError(err instanceof Error ? err.message : "导出失败");
+    }
+  }
+
+  async function saveBudgetNow() {
+    try {
+      await saveBudget.mutateAsync({ limits: budgetDraft });
+      setBudgetError(null);
+      onNotice("已保存专家预算");
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "保存预算失败";
+      setBudgetError(message);
+      onError(message);
     }
   }
 
@@ -499,6 +530,113 @@ export function AgentEditDrawer({
 
           {moreOpen ? (
             <div className={styles.moreConfig}>
+              <details data-testid="agent-section-budget">
+                <summary>预算 · {budgetDraft.length} 项</summary>
+                <div className={styles.budgetPane}>
+                  <p className={styles.fieldHint}>
+                    按专家限制 tokens / 成本 / 请求数；0 表示不限，清空列表可清除预算。
+                  </p>
+                  {budgetQuery.isLoading ? (
+                    <p className={styles.muted}>载入预算…</p>
+                  ) : null}
+                  {budgetDraft.map((row, index) => {
+                    const used = budgetQuery.data?.limits[index];
+                    return (
+                      <div
+                        key={`${index}-${row.metric}-${row.window}`}
+                        className={styles.budgetRow}
+                        data-testid="agent-budget-row"
+                      >
+                        <select
+                          aria-label={`预算 ${index + 1} 指标`}
+                          value={row.metric}
+                          disabled={!canWrite}
+                          onChange={(event) => setBudgetDraft((current) =>
+                            current.map((item, idx) => idx === index
+                              ? {
+                                ...item,
+                                metric: event.target.value as AgentBudgetLimit["metric"],
+                              }
+                              : item))}
+                        >
+                          <option value="tokens">tokens</option>
+                          <option value="cost">cost</option>
+                          <option value="requests">requests</option>
+                        </select>
+                        <select
+                          aria-label={`预算 ${index + 1} 窗口`}
+                          value={row.window}
+                          disabled={!canWrite}
+                          onChange={(event) => setBudgetDraft((current) =>
+                            current.map((item, idx) => idx === index
+                              ? {
+                                ...item,
+                                window: event.target.value as AgentBudgetLimit["window"],
+                              }
+                              : item))}
+                        >
+                          <option value="day">day</option>
+                          <option value="month">month</option>
+                          <option value="absolute">absolute</option>
+                        </select>
+                        <input
+                          type="number"
+                          min={0}
+                          aria-label={`预算 ${index + 1} 上限`}
+                          value={row.limit}
+                          disabled={!canWrite}
+                          onChange={(event) => setBudgetDraft((current) =>
+                            current.map((item, idx) => idx === index
+                              ? { ...item, limit: Math.max(0, Number(event.target.value) || 0) }
+                              : item))}
+                        />
+                        {used ? (
+                          <small className={styles.budgetUsed}>
+                            已用 {used.used}{used.remaining !== null && used.remaining !== undefined
+                              ? ` / 剩余 ${used.remaining}` : ""}
+                          </small>
+                        ) : null}
+                        <button
+                          type="button"
+                          aria-label={`移除预算 ${index + 1}`}
+                          disabled={!canWrite}
+                          onClick={() => setBudgetDraft((current) =>
+                            current.filter((_, idx) => idx !== index))}
+                        >
+                          ×
+                        </button>
+                      </div>
+                    );
+                  })}
+                  <div className={styles.budgetActions}>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      data-testid="agent-budget-add"
+                      disabled={!canWrite || budgetDraft.length >= 50}
+                      onClick={() => setBudgetDraft((current) => [
+                        ...current,
+                        { metric: "tokens", window: "day", limit: 0 },
+                      ])}
+                    >
+                      添加预算
+                    </Button>
+                    <Button
+                      size="sm"
+                      data-testid="agent-budget-save"
+                      disabled={!canWrite}
+                      loading={saveBudget.isPending}
+                      onClick={() => void saveBudgetNow()}
+                    >
+                      保存预算
+                    </Button>
+                  </div>
+                  {budgetError ? (
+                    <p className={styles.budgetError} role="alert">{budgetError}</p>
+                  ) : null}
+                </div>
+              </details>
+
               <details
                 open={filesOpen}
                 onToggle={(event) => setFilesOpen(event.currentTarget.open)}

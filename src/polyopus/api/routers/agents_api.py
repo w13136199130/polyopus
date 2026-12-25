@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 from sqlite3 import Connection, Row
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Query, Request, Response
@@ -25,6 +25,7 @@ from polyopus.domains.identity.service import User
 from polyopus.domains.skills import service as skills_service
 from polyopus.domains.storage import scope as storage_scope
 from polyopus.domains.storage import service as storage_service
+from polyopus.domains.usage import quota as quota_service
 from polyopus.platform.errors import AppError
 from polyopus.platform.events.store import EventStore
 
@@ -76,6 +77,16 @@ class AgentCreateBody(BaseModel):
 class AgentBundleImportBody(BaseModel):
     bundle: dict[str, Any]
     name: str | None = Field(default=None, max_length=100)
+
+
+class AgentBudgetLimit(BaseModel):
+    metric: Literal["tokens", "cost", "requests"]
+    window: Literal["day", "month", "absolute"]
+    limit: int = Field(ge=0)
+
+
+class AgentBudgetUpdate(BaseModel):
+    limits: list[AgentBudgetLimit] = Field(default_factory=list, max_length=50)
 
 
 class AgentFromTemplateRequest(BaseModel):
@@ -274,6 +285,42 @@ def create_agent_from_template(
         storage_backend_id=body.storage_backend_id,
         workspace_root=request.app.state.settings.workspace_dir,
     ), request, user, conn)
+
+
+@router.get("/{agent_id}/budget")
+def get_agent_budget(
+    agent_id: str,
+    user: User = Depends(readable_agent),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    """Agent-scoped limits and live usage (G-EXP-03)."""
+    return quota_service.agent_budget(
+        conn, tenant_id=user.tenant_id, agent_id=agent_id,
+    )
+
+
+@router.put("/{agent_id}/budget")
+def put_agent_budget(
+    agent_id: str,
+    body: AgentBudgetUpdate,
+    user: User = Depends(writable_agent),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    """Replace agent-scoped limits; empty list clears them."""
+    result = quota_service.set_agent_budget(
+        conn, tenant_id=user.tenant_id, agent_id=agent_id,
+        limits=[item.model_dump() for item in body.limits],
+    )
+    audit.record(
+        conn, tenant_id=user.tenant_id, action="agent.budget.update", result="ok",
+        actor_id=user.user_id, resource_type="agent", resource_id=agent_id,
+        detail={"limits": [
+            f"{item['metric']}:{item['window']}={item['limit']}"
+            for item in result["limits"]
+        ]},
+    )
+    conn.commit()
+    return result
 
 
 @router.get("/{agent_id}/bundle")

@@ -72,6 +72,115 @@
         "title": "AgentBindingsBody",
         "type": "object"
       },
+      "AgentBudget": {
+        "properties": {
+          "agentId": {
+            "type": "string"
+          },
+          "limits": {
+            "items": {
+              "$ref": "#/components/schemas/AgentBudgetLimitView"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "agentId",
+          "limits"
+        ],
+        "type": "object"
+      },
+      "AgentBudgetLimit": {
+        "properties": {
+          "limit": {
+            "minimum": 0.0,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "metric": {
+            "enum": [
+              "tokens",
+              "cost",
+              "requests"
+            ],
+            "title": "Metric",
+            "type": "string"
+          },
+          "window": {
+            "enum": [
+              "day",
+              "month",
+              "absolute"
+            ],
+            "title": "Window",
+            "type": "string"
+          }
+        },
+        "required": [
+          "metric",
+          "window",
+          "limit"
+        ],
+        "title": "AgentBudgetLimit",
+        "type": "object"
+      },
+      "AgentBudgetLimitView": {
+        "properties": {
+          "limit": {
+            "type": "integer"
+          },
+          "metric": {
+            "enum": [
+              "tokens",
+              "cost",
+              "requests"
+            ],
+            "type": "string"
+          },
+          "remaining": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "used": {
+            "type": "integer"
+          },
+          "violated": {
+            "type": "boolean"
+          },
+          "window": {
+            "enum": [
+              "day",
+              "month",
+              "absolute"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "metric",
+          "window",
+          "limit",
+          "used",
+          "violated"
+        ],
+        "type": "object"
+      },
+      "AgentBudgetUpdate": {
+        "properties": {
+          "limits": {
+            "items": {
+              "$ref": "#/components/schemas/AgentBudgetLimit"
+            },
+            "maxItems": 50,
+            "title": "Limits",
+            "type": "array"
+          }
+        },
+        "title": "AgentBudgetUpdate",
+        "type": "object"
+      },
       "AgentBundle": {
         "properties": {
           "agent": {
@@ -1591,7 +1700,7 @@
             "type": "string"
           },
           "scope": {
-            "pattern": "^(tenant|user|model|user_agent)$",
+            "pattern": "^(tenant|user|model|user_agent|agent)$",
             "title": "Scope",
             "type": "string"
           },
@@ -2790,7 +2899,7 @@
             "type": "string"
           },
           "scope": {
-            "pattern": "^(tenant|user|model|user_agent)$",
+            "pattern": "^(tenant|user|model|user_agent|agent)$",
             "title": "Scope",
             "type": "string"
           },
@@ -13020,6 +13129,100 @@
           }
         },
         "summary": "Update Agent",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
+    "/api/v1/agents/{agent_id}/budget": {
+      "get": {
+        "description": "Agent-scoped limits and live usage (G-EXP-03).",
+        "operationId": "get_agent_budget_api_v1_agents__agent_id__budget_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentBudget"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Agent Budget",
+        "tags": [
+          "agents"
+        ]
+      },
+      "put": {
+        "description": "Replace agent-scoped limits; empty list clears them.",
+        "operationId": "put_agent_budget_api_v1_agents__agent_id__budget_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentBudgetUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentBudget"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Agent Budget",
         "tags": [
           "agents"
         ]

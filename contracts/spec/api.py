@@ -211,6 +211,24 @@ MODELS: tuple[Model, ...] = (
         f("model", "str", required=False),
         f("storageBackendId", "str", required=False),
     )),
+    Model("AgentBudgetLimit", (
+        f("metric", "enum:tokens|cost|requests"),
+        f("window", "enum:day|month|absolute"),
+        f("limit", "int"),
+    )),
+    Model("AgentBudgetUpdate", (
+        f("limits", "arr:obj:AgentBudgetLimit"),
+    )),
+    Model("AgentBudgetLimitView", (
+        f("metric", "enum:tokens|cost|requests"),
+        f("window", "enum:day|month|absolute"),
+        f("limit", "int"), f("used", "int"),
+        f("remaining", "int", required=False),
+        f("violated", "bool"),
+    )),
+    Model("AgentBudget", (
+        f("agentId", "str"), f("limits", "arr:obj:AgentBudgetLimitView"),
+    )),
     Model("CapabilityTier", (
         f("id", "str"), f("name", "str"), f("description", "str"),
         f("tools", "str"), f("maxSubagents", "int", required=False),
@@ -1462,6 +1480,13 @@ OPS: tuple[Op, ...] = (
        "Download an expert as a .poly package", "agents", "AgentBundle",
        params=(Param("agentId", "path", "str", required=True),
                Param("versionId", "query", "str"))),
+    Op("GET", "/agents/{agentId}/budget", "getAgentBudget",
+       "Get agent-scoped budget limits and live usage", "agents", "AgentBudget",
+       params=(Param("agentId", "path", "str", required=True),)),
+    Op("PUT", "/agents/{agentId}/budget", "updateAgentBudget",
+       "Replace agent-scoped budget limits", "agents", "AgentBudget",
+       params=(Param("agentId", "path", "str", required=True),),
+       body="AgentBudgetUpdate"),
     Op("GET", "/experts/templates", "listExpertTemplates",
        "List the persisted expert template library", "agents",
        "AgentTemplateList",
@@ -2751,7 +2776,7 @@ def assert_valid_name(name: str, where: str) -> None:
 
 
 def validate_spec() -> None:
-    assert len(MODELS) == 343, len(MODELS)
+    assert len(MODELS) == 347, len(MODELS)
     names = {m.name for m in MODELS}
     for m in MODELS:
         assert_valid_name(m.name, "model name")

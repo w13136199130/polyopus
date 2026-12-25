@@ -126,6 +126,7 @@ import {
 } from "../operation";
 import type {
   AgentBindingsBody,
+  AgentBudgetUpdate,
   AgentBundle,
   AgentBundleImportBody,
   AgentChannelsBody,
@@ -1531,6 +1532,21 @@ export const agents = {
       };
       return callOpenApi("POST /api/v1/agents/import", { body });
     },
+  ),
+  budget: opRoute(
+    "GET /api/v1/agents/{agent_id}/budget",
+    (agentId: string) =>
+      callOpenApi("GET /api/v1/agents/{agent_id}/budget", {
+        path: { agent_id: agentId },
+      }),
+  ),
+  setBudget: opRoute(
+    "PUT /api/v1/agents/{agent_id}/budget",
+    (agentId: string, body: AgentBudgetUpdate) =>
+      callOpenApi("PUT /api/v1/agents/{agent_id}/budget", {
+        path: { agent_id: agentId },
+        body,
+      }),
   ),
   importBundle: opRoute(
     "POST /api/v1/agents/import-bundle",

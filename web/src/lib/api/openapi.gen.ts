@@ -4,6 +4,10 @@
 export interface AcceptInviteBody { display_name?: string | null; password: string; token: string }
 export interface AddBudgetBody { additionalCostMicros?: number; additionalTokens?: number }
 export interface AgentBindingsBody { items?: Array<AgentSkillItemBody>; skillIds?: Array<string> }
+export interface AgentBudget { agentId: string; limits: Array<AgentBudgetLimitView> }
+export interface AgentBudgetLimit { limit: number; metric: "tokens" | "cost" | "requests"; window: "day" | "month" | "absolute" }
+export interface AgentBudgetLimitView { limit: number; metric: "tokens" | "cost" | "requests"; remaining?: number | null; used: number; violated: boolean; window: "day" | "month" | "absolute" }
+export interface AgentBudgetUpdate { limits?: Array<AgentBudgetLimit> }
 export interface AgentBundle { agent: AgentBundleAgent; dependencies?: Record<string, unknown>; external?: Array<string>; format: string; manifest: Record<string, unknown>; source?: Record<string, unknown>; version: number }
 export interface AgentBundleAgent { description?: string; mbti?: string; model?: string; name: string; systemPrompt?: string }
 export interface AgentBundleImportBody { bundle: Record<string, unknown>; name?: string | null }
@@ -313,6 +317,7 @@ export const OPENAPI_ROUTES = {
   "GET /api/v1/admin/storage/backends": "list_backends_api_v1_admin_storage_backends_get",
   "GET /api/v1/agents": "list_agents_api_v1_agents_get",
   "GET /api/v1/agents/{agent_id}": "get_agent_api_v1_agents__agent_id__get",
+  "GET /api/v1/agents/{agent_id}/budget": "get_agent_budget_api_v1_agents__agent_id__budget_get",
   "GET /api/v1/agents/{agent_id}/bundle": "export_agent_bundle_api_v1_agents__agent_id__bundle_get",
   "GET /api/v1/agents/{agent_id}/channels": "list_agent_channels_api_v1_agents__agent_id__channels_get",
   "GET /api/v1/agents/{agent_id}/effective": "get_agent_effective_api_v1_agents__agent_id__effective_get",
@@ -609,6 +614,7 @@ export const OPENAPI_ROUTES = {
   "PUT /api/v1/admin/model-services/{family}/settings": "save_settings_api_v1_admin_model_services__family__settings_put",
   "PUT /api/v1/admin/security/policy": "publish_policy_api_v1_admin_security_policy_put",
   "PUT /api/v1/admin/security/settings": "save_security_settings_api_v1_admin_security_settings_put",
+  "PUT /api/v1/agents/{agent_id}/budget": "put_agent_budget_api_v1_agents__agent_id__budget_put",
   "PUT /api/v1/agents/{agent_id}/channels": "set_agent_channels_api_v1_agents__agent_id__channels_put",
   "PUT /api/v1/agents/{agent_id}/files/{name}": "put_agent_file_api_v1_agents__agent_id__files__name__put",
   "PUT /api/v1/agents/{agent_id}/skills": "set_agent_skills_api_v1_agents__agent_id__skills_put",
@@ -1489,6 +1495,20 @@ export interface OpenApiOperations {
     response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
+    "422": HTTPValidationError;
+    };
+  };
+  "GET /api/v1/agents/{agent_id}/budget": {
+    operationId: "get_agent_budget_api_v1_agents__agent_id__budget_get";
+    method: "GET";
+    path: "/api/v1/agents/{agent_id}/budget";
+    parameters: {
+      path: { agent_id: string };
+      query: Record<string, never>;
+    };
+    response: AgentBudget;
+    responses: {
+    "200": AgentBudget;
     "422": HTTPValidationError;
     };
   };
@@ -5733,6 +5753,21 @@ export interface OpenApiOperations {
     response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
+    "422": HTTPValidationError;
+    };
+  };
+  "PUT /api/v1/agents/{agent_id}/budget": {
+    operationId: "put_agent_budget_api_v1_agents__agent_id__budget_put";
+    method: "PUT";
+    path: "/api/v1/agents/{agent_id}/budget";
+  requestBody: AgentBudgetUpdate;
+    parameters: {
+      path: { agent_id: string };
+      query: Record<string, never>;
+    };
+    response: AgentBudget;
+    responses: {
+    "200": AgentBudget;
     "422": HTTPValidationError;
     };
   };

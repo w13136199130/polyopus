@@ -245,6 +245,15 @@ _model("AgentTemplate", {
 _model("AgentTemplateList", {
     "items": _arr(_ref("AgentTemplate")),
 }, ("items",))
+_model("AgentBudgetLimitView", {
+    "metric": _enum("tokens", "cost", "requests"),
+    "window": _enum("day", "month", "absolute"),
+    "limit": _int(), "used": _int(), "remaining": _nint(),
+    "violated": _bool(),
+}, ("metric", "window", "limit", "used", "violated"))
+_model("AgentBudget", {
+    "agentId": _str(), "limits": _arr(_ref("AgentBudgetLimitView")),
+}, ("agentId", "limits"))
 
 _model("CapabilityTier", {
     "id": _str(), "name": _str(), "description": _str(), "tools": _str(),
@@ -682,6 +691,8 @@ RESPONSES: dict[tuple[str, str], str] = {
     ("POST", "/api/v1/agents/from-template"): "AgentRow",
     ("POST", "/api/v1/agents/import"): "AgentBundleImportResult",
     ("GET", "/api/v1/agents/{agent_id}/export"): "AgentBundle",
+    ("GET", "/api/v1/agents/{agent_id}/budget"): "AgentBudget",
+    ("PUT", "/api/v1/agents/{agent_id}/budget"): "AgentBudget",
     ("GET", "/api/v1/experts/templates"): "AgentTemplateList",
     ("GET", "/api/v1/agents/{agent_id}/bundle"): "AgentBundle",
     ("POST", "/api/v1/agents/import-bundle"): "AgentBundleImportResult",

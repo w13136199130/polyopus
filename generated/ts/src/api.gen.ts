@@ -322,6 +322,30 @@ export interface AgentFromTemplateRequest {
   storageBackendId?: string;
 }
 
+export interface AgentBudgetLimit {
+  metric: "tokens" | "cost" | "requests";
+  window: "day" | "month" | "absolute";
+  limit: number;
+}
+
+export interface AgentBudgetUpdate {
+  limits: AgentBudgetLimit[];
+}
+
+export interface AgentBudgetLimitView {
+  metric: "tokens" | "cost" | "requests";
+  window: "day" | "month" | "absolute";
+  limit: number;
+  used: number;
+  remaining?: number;
+  violated: boolean;
+}
+
+export interface AgentBudget {
+  agentId: string;
+  limits: AgentBudgetLimitView[];
+}
+
 export interface CapabilityTier {
   id: string;
   name: string;

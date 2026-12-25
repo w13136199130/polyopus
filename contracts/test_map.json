@@ -59,6 +59,9 @@
   "T-EXP-11": [
     "tests/integration/test_expert_templates_gexp01.py"
   ],
+  "T-EXP-12": [
+    "tests/integration/test_agent_budget_gexp03.py"
+  ],
   "T-INTAKE-01": [
     "tests/requirements/test_gate_batch.py"
   ],

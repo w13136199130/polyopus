@@ -19,7 +19,7 @@ from polyopus.platform.errors import AppError
 TENANT = "default"
 METRICS = ("tokens", "cost", "requests")
 WINDOWS = ("day", "month", "absolute")
-SCOPES = ("tenant", "user", "model", "user_agent")
+SCOPES = ("tenant", "user", "model", "user_agent", "agent")
 
 
 @dataclass(frozen=True)
@@ -112,6 +112,11 @@ def _validated(
             raise AppError("VALIDATION_FAILED", details={"subjectId": "required"})
         if not scope_id:
             raise AppError("VALIDATION_FAILED", details={"scopeId": "required"})
+    elif scope == "agent":
+        if not scope_id:
+            raise AppError("VALIDATION_FAILED", details={"scopeId": "required"})
+        if subject_id:
+            raise AppError("VALIDATION_FAILED", details={"subjectId": "agent_only"})
     elif subject_id:
         raise AppError("VALIDATION_FAILED", details={"subjectId": "user_agent_only"})
     return subject_id, scope_id
@@ -333,6 +338,24 @@ def used(
                     tenant_id, scope_id, subject_id, start, end,
                 ),
             ).fetchone()
+        elif scope == "agent":
+            row = conn.execute(
+                "SELECT count(*) FROM ("
+                "  SELECT t.turn_id FROM turns t JOIN threads th"
+                "    ON th.thread_id = t.thread_id"
+                "  WHERE t.tenant_id = ? AND th.agent_id = ?"
+                "    AND t.created_at >= ? AND t.created_at < ?"
+                "  UNION"
+                "  SELECT l.turn_id FROM usage_ledger l"
+                "  WHERE l.tenant_id = ? AND l.agent_id = ?"
+                "    AND l.turn_id IS NOT NULL"
+                "    AND l.created_at >= ? AND l.created_at < ?"
+                ")",
+                (
+                    tenant_id, scope_id, start, end,
+                    tenant_id, scope_id, start, end,
+                ),
+            ).fetchone()
         elif scope == "model":
             # Turns can emit several ledger rows; one request per turn.
             row = conn.execute(
@@ -356,6 +379,9 @@ def used(
     elif scope == "user_agent":
         where += " AND user_id = ? AND agent_id = ?"
         params.extend([subject_id, scope_id])
+    elif scope == "agent":
+        where += " AND agent_id = ?"
+        params.append(scope_id)
     elif scope == "model":
         where += " AND model = ?"
         params.append(scope_id)
@@ -583,6 +609,7 @@ def explain(
         ("tenant", tenant_id, ""),
         ("user", user_id, ""),
         ("user_agent", agent_id, user_id),
+        ("agent", agent_id, ""),
     ]
     if model:
         scopes.append(("model", model, ""))
@@ -733,6 +760,8 @@ def check(
         scopes.append(("user", user_id, ""))
         if agent_id:
             scopes.append(("user_agent", agent_id, user_id))
+    if agent_id:
+        scopes.append(("agent", agent_id, ""))
     if model:
         scopes.append(("model", model, ""))
     for scope, scope_id, subject_id in scopes:
@@ -829,8 +858,105 @@ def subject_for_actor(
     return str(row[0])
 
 
+def agent_budget(
+    conn: sqlite3.Connection,
+    *,
+    tenant_id: str,
+    agent_id: str,
+    now: int | None = None,
+) -> dict[str, Any]:
+    """Agent-level limits (scope=agent) plus live usage (G-EXP-03)."""
+    ts = now or int(time.time())
+    rows = conn.execute(
+        "SELECT * FROM quota_limits WHERE tenant_id = ? AND scope = 'agent'"
+        " AND scope_id = ? AND subject_id = '' ORDER BY metric, window, id",
+        (tenant_id, agent_id),
+    ).fetchall()
+    limits: list[dict[str, Any]] = []
+    for row in rows:
+        metric = str(row["metric"])
+        window = str(row["window"])
+        limit = int(row["limit_value"])
+        current = used(
+            conn, tenant_id=tenant_id, scope="agent", scope_id=agent_id,
+            metric=metric, window=window, now=ts,
+        )
+        limits.append({
+            "metric": metric,
+            "window": window,
+            "limit": limit,
+            "used": current,
+            "remaining": None if limit == 0 else max(0, limit - current),
+            "violated": limit > 0 and current >= limit,
+        })
+    return {"agentId": agent_id, "limits": limits}
+
+
+def set_agent_budget(
+    conn: sqlite3.Connection,
+    *,
+    tenant_id: str,
+    agent_id: str,
+    limits: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Replace all agent-scope limits; an empty list clears the budget."""
+    if len(limits) > 50:
+        raise AppError("VALIDATION_FAILED", details={"limits": "max_50"})
+    clean: list[tuple[str, str, int]] = []
+    seen: set[tuple[str, str]] = set()
+    for item in limits:
+        metric = str(item.get("metric") or "")
+        window = str(item.get("window") or "")
+        raw_limit = item.get("limit")
+        if raw_limit is None:
+            raw_limit = item.get("limit_value")
+        if raw_limit is None:
+            raise AppError("VALIDATION_FAILED", details={"limit": "required"})
+        try:
+            limit_value = int(str(raw_limit))
+        except (TypeError, ValueError):
+            raise AppError(
+                "VALIDATION_FAILED", details={"limit": raw_limit},
+            ) from None
+        _validated(
+            scope="agent", scope_id=agent_id, subject_id="",
+            metric=metric, limit_value=limit_value, window=window,
+        )
+        key = (metric, window)
+        if key in seen:
+            raise AppError(
+                "VALIDATION_FAILED",
+                details={"duplicate": f"{metric}:{window}"},
+            )
+        seen.add(key)
+        clean.append((metric, window, limit_value))
+    now = int(time.time())
+    conn.execute(
+        "DELETE FROM quota_limits WHERE tenant_id = ? AND scope = 'agent'"
+        " AND scope_id = ? AND subject_id = ''",
+        (tenant_id, agent_id),
+    )
+    for metric, window, limit_value in clean:
+        _upsert(
+            conn, tenant_id=tenant_id, scope="agent", scope_id=agent_id,
+            subject_id="", metric=metric, limit_value=limit_value,
+            window=window, now=now,
+        )
+    conn.commit()
+    for metric, _window, _limit_value in clean:
+        if metric == "cost":
+            from polyopus.domains.usage import budget_guard
+
+            budget_guard.reset_breaker(
+                conn, tenant_id=tenant_id, scope="agent", scope_id=agent_id,
+                subject_id="", reason="quota_limit_updated",
+            )
+    return agent_budget(conn, tenant_id=tenant_id, agent_id=agent_id)
+
+
 __all__ = [
-    "METRICS", "QuotaViolation", "SCOPES", "WINDOWS", "check", "default_model",
-    "explain", "import_csv", "list_limits", "matrix", "matrix_csv",
-    "set_limit", "set_limits", "subject_for_actor", "update_limit", "used",
+    "METRICS", "QuotaViolation", "SCOPES", "WINDOWS", "agent_budget",
+    "check", "default_model", "explain", "import_csv", "list_limits",
+    "matrix", "matrix_csv", "set_agent_budget", "set_limit", "set_limits",
+    "subject_for_actor", "update_limit", "used",
 ]

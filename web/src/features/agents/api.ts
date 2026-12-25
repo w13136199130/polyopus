@@ -50,6 +50,27 @@ export function useImportAgentBundle() {
   });
 }
 
+/** Agent-scoped budget/quota settings and live usage (G-EXP-03). */
+export function useAgentBudget(agentId: string | null) {
+  return useQuery({
+    queryKey: ["agent-budget", agentId ?? "none"] as const,
+    queryFn: () => agents.budget(agentId as string),
+    enabled: agentId !== null,
+  });
+}
+
+export function useSaveAgentBudget(agentId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: Parameters<typeof agents.setBudget>[1]) =>
+      agents.setBudget(agentId, input),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ["agent-budget", agentId] });
+      void client.invalidateQueries({ queryKey: ["admin-quotas"] });
+    },
+  });
+}
+
 export function useUpdateAgent() {
   const invalidate = useInvalidate();
   return useMutation({
