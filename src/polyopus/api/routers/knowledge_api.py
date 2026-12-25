@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from sqlite3 import Connection
 from typing import Literal
 
@@ -10,6 +11,7 @@ from pydantic import AliasChoices, BaseModel, Field
 
 from polyopus.api.deps import get_db, require_permission
 from polyopus.domains.identity.service import User
+from polyopus.domains.knowledge import eval as knowledge_eval
 from polyopus.domains.knowledge import service
 
 router = APIRouter(tags=["knowledge"])
@@ -45,6 +47,17 @@ class SearchBody(BaseModel):
     topK: int = Field(default=8, ge=1, le=50)
     mode: Literal["auto", "lexical", "dense", "hybrid"] = "auto"
     rerank: bool | None = None
+
+
+class KnowledgeEvalCaseRequest(BaseModel):
+    query: str = Field(min_length=1, max_length=1000)
+    expected: str = Field(min_length=1, max_length=1000)
+
+
+class KnowledgeEvalRequest(BaseModel):
+    cases: list[KnowledgeEvalCaseRequest] = Field(min_length=1, max_length=100)
+    topK: int = Field(default=5, ge=1, le=50)
+    mode: Literal["auto", "lexical", "dense", "hybrid"] = "lexical"
 
 
 @router.get("/knowledge-bases")
@@ -197,9 +210,37 @@ def search(
     service.ensure_access(
         conn, kb_id, tenant_id=user.tenant_id, user_id=user.user_id,
     )
-    return service.search(
+    started = time.perf_counter()
+    result = service.search(
         conn, kb_id, body.query, tenant_id=user.tenant_id, top_k=body.topK,
         mode=body.mode, rerank=body.rerank,
+        settings=getattr(request.app.state, "settings", None),
+    )
+    kb_view = service.get_kb(conn, kb_id, tenant_id=user.tenant_id)
+    result["latencyMs"] = max(1, round((time.perf_counter() - started) * 1000))
+    result["candidateCount"] = int(kb_view.get("chunkCount") or 0)
+    # v1 access is enforced at the KB boundary (visibility/owner/grants)
+    # before retrieval, so there is no per-chunk ACL filter count yet.
+    result["aclFiltered"] = 0
+    return result
+
+
+@router.post("/knowledge-bases/{kb_id}/eval")
+def eval_kb(
+    kb_id: str,
+    body: KnowledgeEvalRequest,
+    request: Request,
+    user: User = Depends(require_permission("knowledge:read")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    """Run a golden set against this KB and report recall@k/MRR/faithfulness."""
+    service.ensure_access(
+        conn, kb_id, tenant_id=user.tenant_id, user_id=user.user_id,
+    )
+    return knowledge_eval.evaluate_kb(
+        conn, kb_id, tenant_id=user.tenant_id,
+        cases=[item.model_dump() for item in body.cases],
+        top_k=body.topK, mode=body.mode,
         settings=getattr(request.app.state, "settings", None),
     )
 

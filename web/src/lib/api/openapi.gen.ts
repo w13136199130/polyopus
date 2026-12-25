@@ -126,13 +126,18 @@ export interface KnowledgeDocDeleteResponse { docId: string; ok: boolean }
 export interface KnowledgeDocListResponse { items: Array<KnowledgeDocRow> }
 export interface KnowledgeDocRow { chunkCount: number; createdAt: number; docId: string; filename: string; kbId: string; mime: string; sha256: string; size: number; status: string }
 export interface KnowledgeEmbeddingInfo { dimension?: number; model: string; provider: string; semantic?: boolean; serviceId: string; strategy?: string }
+export interface KnowledgeEvalCaseRequest { expected: string; query: string }
+export interface KnowledgeEvalCaseResult { durationMs: number; expected: string; faithfulness: number; hits: Array<KnowledgeHit>; query: string; rank: number | null; recall: boolean; reciprocalRank: number }
+export interface KnowledgeEvalRequest { cases: Array<KnowledgeEvalCaseRequest>; mode?: "auto" | "lexical" | "dense" | "hybrid"; topK?: number }
+export interface KnowledgeEvalResult { cases: Array<KnowledgeEvalCaseResult>; faithfulness: number; k: number; kbId: string; latencyMs: number; mode: string; mrr: number; passed: boolean; recallAtK: number; thresholds: KnowledgeEvalThresholds; total: number }
+export interface KnowledgeEvalThresholds { mrr: number; recallAtK: number }
 export interface KnowledgeHit { chunkId: string; content: string; doc: string; docId: string; heading: string | null; score: number; span: Array<number> }
 export interface KnowledgePreviewChunk { chunkId: string; content: string; heading: string | null; idx: number; span?: Array<number> }
 export interface KnowledgePreviewResponse { anchorChunkId?: string | null; anchorIdx?: number | null; chunks: Array<KnowledgePreviewChunk>; doc: KnowledgeDocRow }
 export interface KnowledgeRetrievalCapabilities { checks?: Array<KnowledgeRetrievalCheck>; defaultMode: string; embeddingConfigured: boolean; embeddingModel?: string | null; embeddingProvider?: string | null; embeddingSemantic?: boolean; embeddingStrategy?: string | null; featureEnabled?: boolean; modes: Array<string>; notes?: Record<string, string>; prerequisitesOk?: boolean; reason?: string | null; vectorBackend?: KnowledgeVectorBackend }
 export interface KnowledgeRetrievalCheck { detail: string; id: string; ok: boolean }
 export interface KnowledgeSearchKb { kbId: string; name: string }
-export interface KnowledgeSearchResult { components?: { embedding: number; lexical: number }; embedding?: KnowledgeEmbeddingInfo; fallback?: string; hits: Array<KnowledgeHit>; kb?: KnowledgeSearchKb; mode?: string; reason?: string; status: "ok" | "abstain"; vectorBackend?: string | null }
+export interface KnowledgeSearchResult { aclFiltered?: number; candidateCount?: number; components?: { embedding: number; lexical: number }; embedding?: KnowledgeEmbeddingInfo; fallback?: string; hits: Array<KnowledgeHit>; kb?: KnowledgeSearchKb; latencyMs?: number; mode?: string; reason?: string; status: "ok" | "abstain"; vectorBackend?: string | null }
 export interface KnowledgeVectorBackend { available: boolean; detail?: string | null; engine: string; version?: string | null }
 export interface LoginBody { mfa_code?: string | null; password: string; tenant?: string | null; username: string }
 export interface LoginResponse { accessToken: string; expiresIn: number; refreshToken?: string; user: SessionUser }
@@ -536,6 +541,7 @@ export const OPENAPI_ROUTES = {
   "POST /api/v1/knowledge-bases": "create_kb_api_v1_knowledge_bases_post",
   "POST /api/v1/knowledge-bases/{kb_id}/docs": "upload_doc_api_v1_knowledge_bases__kb_id__docs_post",
   "POST /api/v1/knowledge-bases/{kb_id}/embedding-jobs/{job_id}/retry": "retry_embedding_job_api_v1_knowledge_bases__kb_id__embedding_jobs__job_id__retry_post",
+  "POST /api/v1/knowledge-bases/{kb_id}/eval": "eval_kb_api_v1_knowledge_bases__kb_id__eval_post",
   "POST /api/v1/knowledge-bases/{kb_id}/reindex-all": "reindex_all_api_v1_knowledge_bases__kb_id__reindex_all_post",
   "POST /api/v1/knowledge-bases/{kb_id}/search": "search_api_v1_knowledge_bases__kb_id__search_post",
   "POST /api/v1/knowledge-docs/{doc_id}/reindex": "reindex_doc_api_v1_knowledge_docs__doc_id__reindex_post",
@@ -4612,6 +4618,21 @@ export interface OpenApiOperations {
     response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
+    "422": HTTPValidationError;
+    };
+  };
+  "POST /api/v1/knowledge-bases/{kb_id}/eval": {
+    operationId: "eval_kb_api_v1_knowledge_bases__kb_id__eval_post";
+    method: "POST";
+    path: "/api/v1/knowledge-bases/{kb_id}/eval";
+  requestBody: KnowledgeEvalRequest;
+    parameters: {
+      path: { kb_id: string };
+      query: Record<string, never>;
+    };
+    response: KnowledgeEvalResult;
+    responses: {
+    "200": KnowledgeEvalResult;
     "422": HTTPValidationError;
     };
   };

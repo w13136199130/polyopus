@@ -148,6 +148,7 @@ import type {
   InstancePatchBody,
   KbCreateBody,
   KbPatchBody,
+  KnowledgeEvalRequest,
   LoginBody,
   OAuthStartBody,
   OpenApiImportBody,
@@ -1478,6 +1479,14 @@ export const knowledge = {
     (docId: string) =>
       callOpenApi("POST /api/v1/knowledge-docs/{doc_id}/reindex", {
         path: { doc_id: docId },
+      }),
+  ),
+  evalKb: opRoute(
+    "POST /api/v1/knowledge-bases/{kb_id}/eval",
+    (kbId: string, body: KnowledgeEvalRequest) =>
+      callOpenApi("POST /api/v1/knowledge-bases/{kb_id}/eval", {
+        path: { kb_id: kbId },
+        body,
       }),
   ),
 };

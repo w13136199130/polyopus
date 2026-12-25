@@ -83,6 +83,9 @@
   "T-KB-07": [
     "tests/integration/test_knowledge.py"
   ],
+  "T-KB-10": [
+    "tests/integration/test_knowledge.py"
+  ],
   "T-MEM-04": [
     "tests/integration/test_memory.py"
   ],

@@ -111,7 +111,7 @@
 | G-REQ-01 | 01 中 ✅/⬆ 但 28 无 ID 的能力约 40+ 项 | — | `28`、`01`、CI 需求门禁 | 逐项落 ID 或降级为 `LATER` 并写理由；建议补一个"01→28"映射表 |
 | G-UI-01 | 30 缺 teams/workbench/channels/memory/observability 五块 | `dashboard/src/pages/*` | `30`、`04`、前端 feature 划分 | 每块补：页面结构、控件、状态矩阵、权限、API 映射、空/错态 |
 | G-CRON-01 | ~~定时任务只有 `POST /cron-jobs`~~ → 已补 7 端点（列表/创建/详情/修改/删除/立即执行/运行历史） | `cron.py`(8) | `29`、`28 INTAKE-007`、`30`、自动化页 | 实现侧：scheduler、错过补跑、`cron.fired` 已入事件契约 |
-| G-KB-01 | 缺检索评测（E9）、全量重建、embedding 模型管理 | `knowledge_bases.py`(29)、`onnx_models.py`(8) | `28 §2.6`、`29 §3.6`、知识库设置页 | 补 `/knowledge-bases/{id}/eval`、`/reindex-all`、`/embedding-models`；补 KB-009..012 |
+| G-KB-01 | ~~缺检索评测（E9）、全量重建、embedding 模型管理~~ → 已补：`POST /knowledge-bases/{id}/eval` 黄金集评测（recall@k/MRR/faithfulness/passed，逐条 rank/hits/耗时）；`/reindex-all` + `/embedding-jobs[/{job}/retry]` 全量重建与失败重试已闭环（KB-009）；embedding 模型管理走 `/admin/model-services/embedding`（配置/默认/探测/门禁）；检索调试面板显示候选/ACL 过滤/耗时/chunk 与评测面板 | `domains/knowledge/eval.py`、`retrieval.py`、`api/routers/knowledge_api.py`、`web/src/routes/knowledge/KnowledgeEvalPanel.tsx`、`RetrievalPanel.tsx` | `28`、`29`、`35`、`44`、`54`；`tests/integration/test_knowledge.py` |
 
 ### 3.2 P1 · 与 Octop 功能对齐 / 体验闭环
 

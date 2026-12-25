@@ -4135,6 +4135,178 @@
         ],
         "type": "object"
       },
+      "KnowledgeEvalCaseRequest": {
+        "properties": {
+          "expected": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Expected",
+            "type": "string"
+          },
+          "query": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Query",
+            "type": "string"
+          }
+        },
+        "required": [
+          "query",
+          "expected"
+        ],
+        "title": "KnowledgeEvalCaseRequest",
+        "type": "object"
+      },
+      "KnowledgeEvalCaseResult": {
+        "properties": {
+          "durationMs": {
+            "type": "integer"
+          },
+          "expected": {
+            "type": "string"
+          },
+          "faithfulness": {
+            "type": "number"
+          },
+          "hits": {
+            "items": {
+              "$ref": "#/components/schemas/KnowledgeHit"
+            },
+            "type": "array"
+          },
+          "query": {
+            "type": "string"
+          },
+          "rank": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "recall": {
+            "type": "boolean"
+          },
+          "reciprocalRank": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "query",
+          "expected",
+          "rank",
+          "recall",
+          "reciprocalRank",
+          "faithfulness",
+          "durationMs",
+          "hits"
+        ],
+        "type": "object"
+      },
+      "KnowledgeEvalRequest": {
+        "properties": {
+          "cases": {
+            "items": {
+              "$ref": "#/components/schemas/KnowledgeEvalCaseRequest"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Cases",
+            "type": "array"
+          },
+          "mode": {
+            "default": "lexical",
+            "enum": [
+              "auto",
+              "lexical",
+              "dense",
+              "hybrid"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "topK": {
+            "default": 5,
+            "maximum": 50.0,
+            "minimum": 1.0,
+            "title": "Topk",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "cases"
+        ],
+        "title": "KnowledgeEvalRequest",
+        "type": "object"
+      },
+      "KnowledgeEvalResult": {
+        "properties": {
+          "cases": {
+            "items": {
+              "$ref": "#/components/schemas/KnowledgeEvalCaseResult"
+            },
+            "type": "array"
+          },
+          "faithfulness": {
+            "type": "number"
+          },
+          "k": {
+            "type": "integer"
+          },
+          "kbId": {
+            "type": "string"
+          },
+          "latencyMs": {
+            "type": "integer"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "mrr": {
+            "type": "number"
+          },
+          "passed": {
+            "type": "boolean"
+          },
+          "recallAtK": {
+            "type": "number"
+          },
+          "thresholds": {
+            "$ref": "#/components/schemas/KnowledgeEvalThresholds"
+          },
+          "total": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kbId",
+          "mode",
+          "k",
+          "total",
+          "recallAtK",
+          "mrr",
+          "faithfulness",
+          "latencyMs",
+          "thresholds",
+          "passed",
+          "cases"
+        ],
+        "type": "object"
+      },
+      "KnowledgeEvalThresholds": {
+        "properties": {
+          "mrr": {
+            "type": "number"
+          },
+          "recallAtK": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "recallAtK",
+          "mrr"
+        ],
+        "type": "object"
+      },
       "KnowledgeHit": {
         "properties": {
           "chunkId": {
@@ -4344,6 +4516,12 @@
       },
       "KnowledgeSearchResult": {
         "properties": {
+          "aclFiltered": {
+            "type": "integer"
+          },
+          "candidateCount": {
+            "type": "integer"
+          },
           "components": {
             "properties": {
               "embedding": {
@@ -4373,6 +4551,9 @@
           },
           "kb": {
             "$ref": "#/components/schemas/KnowledgeSearchKb"
+          },
+          "latencyMs": {
+            "type": "integer"
           },
           "mode": {
             "type": "string"
@@ -18552,6 +18733,59 @@
           }
         },
         "summary": "Retry Embedding Job",
+        "tags": [
+          "knowledge"
+        ]
+      }
+    },
+    "/api/v1/knowledge-bases/{kb_id}/eval": {
+      "post": {
+        "description": "Run a golden set against this KB and report recall@k/MRR/faithfulness.",
+        "operationId": "eval_kb_api_v1_knowledge_bases__kb_id__eval_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "kb_id",
+            "required": true,
+            "schema": {
+              "title": "Kb Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KnowledgeEvalRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KnowledgeEvalResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Eval Kb",
         "tags": [
           "knowledge"
         ]

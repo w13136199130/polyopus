@@ -140,7 +140,12 @@ export function RetrievalPanel({
       {result ? (
         <div className={styles.pipeline} data-testid="kb-pipeline">
           <span className={styles.pipeChip}>top-k {result.hits.length}</span>
-          <span className={styles.pipeChip}>候选 {active.chunkCount} chunks</span>
+          <span className={styles.pipeChip}>
+            候选 {result.candidateCount ?? active.chunkCount} chunks
+          </span>
+          <span className={styles.pipeChip} data-testid="kb-acl-filtered">
+            ACL 过滤 {result.aclFiltered ?? 0}
+          </span>
           <span className={styles.pipeChip}>
             {result.mode === "hybrid"
               ? `hybrid · RRF${
@@ -172,8 +177,10 @@ export function RetrievalPanel({
               降级：{result.fallback === "embedding_not_configured" ? "embedding 未配置" : "embedding 调用失败"}
             </span>
           ) : null}
-          {latencyMs !== null ? (
-            <span className={`${styles.pipeChip} ${styles.pipeGreen}`}>{latencyMs}ms</span>
+          {(result.latencyMs ?? latencyMs) !== null ? (
+            <span className={`${styles.pipeChip} ${styles.pipeGreen}`} data-testid="kb-latency">
+              {result.latencyMs ?? latencyMs}ms
+            </span>
           ) : null}
           <span className={styles.spacer} />
           {result.status === "ok" ? (
@@ -201,6 +208,7 @@ export function RetrievalPanel({
               <span className={styles.rank}>#{index + 1}</span>
               <b>{hit.doc}</b>
               <span>{hit.heading || "正文"}</span>
+              <span title={hit.chunkId}>chunk {hit.chunkId.slice(0, 8)}</span>
               <span>score {hit.score} · char {hit.span[0]}–{hit.span[1]}</span>
             </div>
             <p>{hit.content}</p>

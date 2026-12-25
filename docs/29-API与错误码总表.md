@@ -555,7 +555,8 @@
 | POST | `/knowledge-docs/{id}/reindex` | 重建 |
 | POST | `/knowledge-bases/{id}/reindex-all` | 全量重建 |
 | DELETE | `/knowledge-docs/{id}` | 删除 |
-| POST | `/knowledge-bases/{id}/search` | 检索测试；`mode=auto|lexical|dense|hybrid`，可选 `rerank` 开关或 `POLY_RERANK_URL`（门禁后远程重排，失败保留原 lexical/hybrid 顺序并返回 `rerank.applied=false`/`fallback`）；dense/hybrid 需 `featureEnabled && prerequisitesOk`（embedding 服务/模型/可选依赖/sqlite-vec），未就绪返回 503 `KB_PREREQUISITES_FAILED`（缺什么见 `checks`），hybrid 未配置时降级 lexical 并返回 `fallback`；向量命中经 sqlite-vec MATCH；`GET /knowledge-bases` 的 `retrieval` 同步返回 `ocr`/`rerank` 能力 |
+| POST | `/knowledge-bases/{id}/search` | 检索测试；`mode=auto|lexical|dense|hybrid`，可选 `rerank` 开关或 `POLY_RERANK_URL`（门禁后远程重排，失败保留原 lexical/hybrid 顺序并返回 `rerank.applied=false`/`fallback`）；dense/hybrid 需 `featureEnabled && prerequisitesOk`（embedding 服务/模型/可选依赖/sqlite-vec），未就绪返回 503 `KB_PREREQUISITES_FAILED`（缺什么见 `checks`），hybrid 未配置时降级 lexical 并返回 `fallback`；向量命中经 sqlite-vec MATCH；返回 `latencyMs/candidateCount/aclFiltered` 调试元数据（KB 级 ACL 在检索前生效，v1 无逐 chunk 过滤）；`GET /knowledge-bases` 的 `retrieval` 同步返回 `ocr`/`rerank` 能力 |
+| POST | `/knowledge-bases/{id}/eval` | 黄金集评测：`{cases:[{query,expected}], topK?, mode?}`（最多 100 条，需 `knowledge:read`）；逐条走同一检索链路，返回 `recallAtK/mrr/faithfulness`（faithfulness 为返回 hit 内容包含期望片段的引用精度代理）、`passed`（recall@k≥0.8 且 MRR≥0.6）、`thresholds`、`latencyMs` 与逐条 `rank/hits/durationMs` |
 | GET | `/knowledge-bases/{kb_id}/embedding-jobs` | embedding/重建索引进度（任务列表与 pending/running/done/dead 计数） |
 | POST | `/knowledge-bases/{kb_id}/embedding-jobs/{job_id}/retry` | 重试失败/死信 embedding 任务（重置次数并立即处理） |
 

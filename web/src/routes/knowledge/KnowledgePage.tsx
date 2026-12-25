@@ -28,6 +28,7 @@ import { KbLibrary } from "./KbLibrary";
 import type { DocView } from "./DocViews";
 import { KnowledgeDocs } from "./KnowledgeDocs";
 import { KnowledgePanelHeader } from "./KnowledgePanelHeader";
+import { KnowledgeEvalPanel } from "./KnowledgeEvalPanel";
 import { KnowledgeOverlays } from "./KnowledgeOverlays";
 import { RetrievalPanel } from "./RetrievalPanel";
 import styles from "./KnowledgePage.module.css";
@@ -334,24 +335,31 @@ export function KnowledgePage() {
                   onClearSelection={() => setSelected(new Set())}
                 />
               ) : (
-                <RetrievalPanel
-                  active={active}
-                  query={query}
-                  onQuery={setQuery}
-                  mode={semanticReady ? mode : "lexical"}
-                  onMode={(value) => setMode(value as NonNullable<SearchBody["mode"]>)}
-                  embeddingConfigured={embeddingConfigured}
-                  embeddingStrategy={embeddingStrategy}
-                  embeddingSemantic={embeddingSemantic}
-                  featureEnabled={featureEnabled}
-                  prerequisitesOk={prerequisitesOk}
-                  checks={retrievalChecks}
-                  vectorBackend={vectorBackend}
-                  running={search.isPending}
-                  onSearch={(event) => void runSearch(event)}
-                  result={result}
-                  latencyMs={lastLatencyMs}
-                />
+                <>
+                  <RetrievalPanel
+                    active={active}
+                    query={query}
+                    onQuery={setQuery}
+                    mode={semanticReady ? mode : "lexical"}
+                    onMode={(value) => setMode(value as NonNullable<SearchBody["mode"]>)}
+                    embeddingConfigured={embeddingConfigured}
+                    embeddingStrategy={embeddingStrategy}
+                    embeddingSemantic={embeddingSemantic}
+                    featureEnabled={featureEnabled}
+                    prerequisitesOk={prerequisitesOk}
+                    checks={retrievalChecks}
+                    vectorBackend={vectorBackend}
+                    running={search.isPending}
+                    onSearch={(event) => void runSearch(event)}
+                    result={result}
+                    latencyMs={lastLatencyMs}
+                  />
+                  <KnowledgeEvalPanel
+                    kbId={kbId ?? ""}
+                    mode={semanticReady ? mode : "lexical"}
+                    disabled={!kbId || active.docCount === 0}
+                  />
+                </>
               )}
             </>
           )}

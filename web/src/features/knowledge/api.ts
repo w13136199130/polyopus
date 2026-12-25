@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { knowledge } from "@/lib/api/endpoints";
 import type { SearchBody } from "@/lib/api/openapi.gen";
+import type { KnowledgeEvalRequest } from "@/lib/api/wire";
 
 export const knowledgeKeys = {
   kbs: ["knowledge-bases"] as const,
@@ -85,6 +86,13 @@ export function useSearchKb(kbId: string) {
       query: string;
       mode: NonNullable<SearchBody["mode"]>;
     }) => knowledge.search(kbId, input.query, input.mode),
+  });
+}
+
+/** Run a golden set against the KB and report retrieval metrics (KB-010). */
+export function useEvalKb(kbId: string) {
+  return useMutation({
+    mutationFn: (body: KnowledgeEvalRequest) => knowledge.evalKb(kbId, body),
   });
 }
 

@@ -19577,6 +19577,65 @@
         }
       }
     },
+    "/knowledge-bases/{kb_id}/eval": {
+      "post": {
+        "operationId": "eval_kb_api_v1_knowledge_bases__kb_id__eval_post",
+        "summary": "Eval Kb",
+        "tags": [
+          "knowledge"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JsonValue"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "kb_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JsonValue"
+              }
+            }
+          }
+        }
+      }
+    },
     "/knowledge-bases/{kb_id}/embedding-jobs": {
       "get": {
         "operationId": "list_embedding_jobs_api_v1_knowledge_bases__kb_id__embedding_jobs_get",

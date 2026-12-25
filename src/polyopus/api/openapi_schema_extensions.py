@@ -451,7 +451,24 @@ _model("KnowledgeSearchResult", {
     "components": _obj({
         "lexical": _int(), "embedding": _int(),
     }, ("lexical", "embedding")),
+    "latencyMs": _int(), "candidateCount": _int(), "aclFiltered": _int(),
 }, ("status", "hits"))
+_model("KnowledgeEvalCaseResult", {
+    "query": _str(), "expected": _str(), "rank": _nint(),
+    "recall": _bool(), "reciprocalRank": _num(), "faithfulness": _num(),
+    "durationMs": _int(), "hits": _arr(_ref("KnowledgeHit")),
+}, ("query", "expected", "rank", "recall", "reciprocalRank",
+    "faithfulness", "durationMs", "hits"))
+_model("KnowledgeEvalThresholds", {
+    "recallAtK": _num(), "mrr": _num(),
+}, ("recallAtK", "mrr"))
+_model("KnowledgeEvalResult", {
+    "kbId": _str(), "mode": _str(), "k": _int(), "total": _int(),
+    "recallAtK": _num(), "mrr": _num(), "faithfulness": _num(),
+    "latencyMs": _int(), "thresholds": _ref("KnowledgeEvalThresholds"),
+    "passed": _bool(), "cases": _arr(_ref("KnowledgeEvalCaseResult")),
+}, ("kbId", "mode", "k", "total", "recallAtK", "mrr", "faithfulness",
+    "latencyMs", "thresholds", "passed", "cases"))
 _model("KnowledgeRetrievalCheck", {
     "id": _str(), "ok": _bool(), "detail": _str(),
 }, ("id", "ok", "detail"))
@@ -683,6 +700,7 @@ RESPONSES: dict[tuple[str, str], str] = {
     ("DELETE", "/api/v1/knowledge-docs/{doc_id}"): "KnowledgeDocDeleteResponse",
     ("GET", "/api/v1/knowledge-docs/{doc_id}/preview"): "KnowledgePreviewResponse",
     ("POST", "/api/v1/knowledge-bases/{kb_id}/search"): "KnowledgeSearchResult",
+    ("POST", "/api/v1/knowledge-bases/{kb_id}/eval"): "KnowledgeEvalResult",
     ("POST", "/api/v1/knowledge-bases/{kb_id}/reindex-all"): "KnowledgeBaseRow",
     ("POST", "/api/v1/knowledge-docs/{doc_id}/reindex"): "KnowledgeDocRow",
 

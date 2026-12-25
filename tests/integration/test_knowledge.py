@@ -1,6 +1,6 @@
 """Knowledge SQLite path: chunking, retrieval, gates, golden set (W11 batch 2)."""
 
-# covers: T-KB-03 T-KB-07
+# covers: T-KB-03 T-KB-07 T-KB-10
 
 from __future__ import annotations
 
@@ -782,4 +782,78 @@ def test_retrieval_capabilities_report_gate_checks(conn: sqlite3.Connection) -> 
     assert checks["embedding_service"]["ok"] is False
     assert checks["vector_backend"]["ok"] is True
     assert caps["vectorBackend"]["engine"] == "sqlite-vec"
+
+
+def test_search_debug_metadata_and_golden_eval_api(tmp_path: Path) -> None:
+    with _knowledge_client(tmp_path) as (client, _db):
+        created = client.post("/api/v1/knowledge-bases", json={"name": "评测库"})
+        assert created.status_code == 201, created.text
+        kb_id = created.json()["kbId"]
+        uploaded = client.post(
+            f"/api/v1/knowledge-bases/{kb_id}/docs",
+            json={"filename": "manual.md", "content": GOLDEN_DOC},
+        )
+        assert uploaded.status_code == 201, uploaded.text
+
+        searched = client.post(
+            f"/api/v1/knowledge-bases/{kb_id}/search",
+            json={"query": "备份保留多少份", "mode": "lexical"},
+        )
+        assert searched.status_code == 200, searched.text
+        search_body = searched.json()
+        assert search_body["status"] == "ok"
+        assert search_body["latencyMs"] >= 1
+        assert search_body["candidateCount"] > 0
+        assert search_body["aclFiltered"] == 0
+        top = search_body["hits"][0]
+        assert top["chunkId"] and top["docId"]
+        assert isinstance(top["score"], (int, float))
+
+        evaluated = client.post(
+            f"/api/v1/knowledge-bases/{kb_id}/eval",
+            json={
+                "cases": [
+                    {"query": query, "expected": expected}
+                    for query, expected in GOLDEN
+                ],
+                "topK": 5,
+                "mode": "lexical",
+            },
+        )
+        assert evaluated.status_code == 200, evaluated.text
+        body = evaluated.json()
+        assert body["kbId"] == kb_id
+        assert body["total"] == len(GOLDEN)
+        assert body["k"] == 5
+        assert body["recallAtK"] >= 0.8
+        assert body["mrr"] >= 0.6
+        assert 0.0 <= body["faithfulness"] <= 1.0
+        assert body["passed"] is True
+        assert body["latencyMs"] >= 1
+        assert body["thresholds"] == {"recallAtK": 0.8, "mrr": 0.6}
+        assert len(body["cases"]) == len(GOLDEN)
+        first = body["cases"][0]
+        assert first["recall"] is True
+        assert isinstance(first["rank"], int) and first["rank"] >= 1
+        assert first["durationMs"] >= 1
+        assert first["hits"]
+
+        empty = client.post(
+            f"/api/v1/knowledge-bases/{kb_id}/eval",
+            json={"cases": []},
+        )
+        assert empty.status_code == 422
+
+        bad_case = client.post(
+            f"/api/v1/knowledge-bases/{kb_id}/eval",
+            json={"cases": [{"query": "问题", "expected": ""}]},
+        )
+        assert bad_case.status_code == 422
+
+        client.cookies.clear()
+        unauth = client.post(
+            f"/api/v1/knowledge-bases/{kb_id}/eval",
+            json={"cases": [{"query": "问题", "expected": "答案"}]},
+        )
+        assert unauth.status_code == 401
 
