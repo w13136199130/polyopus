@@ -6832,6 +6832,65 @@
         ],
         "type": "object"
       },
+      "SlashCommand": {
+        "properties": {
+          "action": {
+            "enum": [
+              "new_thread",
+              "set_mode",
+              "export",
+              "help"
+            ],
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "mode": {
+            "enum": [
+              "act",
+              "ask",
+              "plan"
+            ],
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "usage": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "usage",
+          "title",
+          "description",
+          "action"
+        ],
+        "type": "object"
+      },
+      "SlashCommandList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SlashCommand"
+            },
+            "type": "array"
+          },
+          "locale": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "locale",
+          "items"
+        ],
+        "type": "object"
+      },
       "SnoozeBody": {
         "properties": {
           "until": {
@@ -8010,6 +8069,66 @@
           }
         },
         "title": "TestReplyBody",
+        "type": "object"
+      },
+      "TextAssistRequest": {
+        "properties": {
+          "action": {
+            "default": "polish",
+            "enum": [
+              "polish",
+              "shorten",
+              "expand",
+              "formal",
+              "casual"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "locale": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Locale"
+          },
+          "text": {
+            "maxLength": 20000,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "TextAssistRequest",
+        "type": "object"
+      },
+      "TextAssistResult": {
+        "properties": {
+          "action": {
+            "enum": [
+              "polish",
+              "shorten",
+              "expand",
+              "formal",
+              "casual"
+            ],
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "action"
+        ],
         "type": "object"
       },
       "Thread": {
@@ -22153,6 +22272,56 @@
         ]
       }
     },
+    "/api/v1/slash/commands": {
+      "get": {
+        "description": "Available composer commands; the UI builds its menu and help from this.",
+        "operationId": "list_slash_commands_api_v1_slash_commands_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "locale",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Locale"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SlashCommandList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Slash Commands",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
     "/api/v1/sources": {
       "get": {
         "operationId": "list_sources_api_v1_sources_get",
@@ -22941,6 +23110,48 @@
         "summary": "Stop Team",
         "tags": [
           "teams"
+        ]
+      }
+    },
+    "/api/v1/text-assist": {
+      "post": {
+        "description": "Rewrite the composer draft with the configured model.",
+        "operationId": "text_assist_api_v1_text_assist_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TextAssistRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TextAssistResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Text Assist",
+        "tags": [
+          "chat"
         ]
       }
     },

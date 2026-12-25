@@ -158,4 +158,79 @@ describe("Composer", () => {
     await screen.findByLabelText("消息输入框");
     expect(box).toHaveValue("没发出去的话");
   });
+
+  it("renders slash commands from the registry and builds help from it", async () => {
+    const onNotice = vi.fn();
+    render(
+      <Composer
+        {...baseProps}
+        onNotice={onNotice}
+        slashCommands={[
+          {
+            name: "new", usage: "/new", title: "新建会话",
+            description: "新建一个会话", action: "new_thread",
+          },
+          {
+            name: "plan", usage: "/plan", title: "计划模式",
+            description: "先给出执行计划，再动手", action: "set_mode",
+            mode: "plan",
+          },
+          {
+            name: "help", usage: "/help", title: "帮助",
+            description: "查看可用命令", action: "help",
+          },
+        ]}
+      />,
+    );
+    const box = screen.getByLabelText("消息输入框");
+    await userEvent.type(box, "/");
+    expect(screen.getByText("/new")).toBeInTheDocument();
+    expect(screen.getByText("先给出执行计划，再动手")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: /\/help/ }));
+    expect(onNotice).toHaveBeenCalledWith(expect.stringContaining("/new 新建会话"));
+    expect(onNotice).toHaveBeenCalledWith(expect.stringContaining("/help 帮助"));
+  });
+
+  it("runs registry mode commands against the composer mode", async () => {
+    const onModeChange = vi.fn();
+    const onNotice = vi.fn();
+    render(
+      <Composer
+        {...baseProps}
+        onModeChange={onModeChange}
+        onNotice={onNotice}
+        slashCommands={[{
+          name: "plan", usage: "/plan", title: "计划模式",
+          description: "先给出执行计划，再动手", action: "set_mode", mode: "plan",
+        }]}
+      />,
+    );
+    await userEvent.type(screen.getByLabelText("消息输入框"), "/");
+    await userEvent.click(screen.getByRole("button", { name: /\/plan/ }));
+    expect(onModeChange).toHaveBeenCalledWith("plan");
+    expect(onNotice).toHaveBeenCalledWith(expect.stringContaining("Plan 模式"));
+  });
+
+  it("rewrites the draft through text assist and keeps errors inline", async () => {
+    const onTextAssist = vi.fn(async () => "润色后的输入");
+    const { rerender } = render(
+      <Composer {...baseProps} onTextAssist={onTextAssist} />,
+    );
+    const box = screen.getByLabelText("消息输入框");
+    await userEvent.type(box, "原始输入");
+    await userEvent.click(screen.getByTestId("composer-assist-polish"));
+    expect(onTextAssist).toHaveBeenCalledWith("原始输入", "polish");
+    expect(box).toHaveValue("润色后的输入");
+
+    const failing = vi.fn(async () => {
+      throw new Error("模型不可用");
+    });
+    rerender(<Composer {...baseProps} onTextAssist={failing} />);
+    await userEvent.clear(screen.getByLabelText("消息输入框"));
+    await userEvent.type(screen.getByLabelText("消息输入框"), "保留我");
+    await userEvent.click(screen.getByTestId("composer-assist-shorten"));
+    expect(failing).toHaveBeenCalledWith("保留我", "shorten");
+    expect(screen.getByRole("alert")).toHaveTextContent("文本处理失败：模型不可用");
+    expect(screen.getByLabelText("消息输入框")).toHaveValue("保留我");
+  });
 });

@@ -30,6 +30,7 @@ from polyopus.api.routers import (
     attentions,
     auth,
     channels_api,
+    chat_assist_api,
     connectors_api,
     cron_api,
     delegations_api,
@@ -241,6 +242,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(plugins_api.router, prefix="/api/v1")
     app.include_router(settings_api.router, prefix="/api/v1")
     app.include_router(threads.router, prefix="/api/v1")
+    app.include_router(chat_assist_api.router, prefix="/api/v1")
     app.include_router(turns_api.router, prefix="/api/v1")
     app.include_router(turns_api.runs_router, prefix="/api/v1")
     app.include_router(attachments_api.router, prefix="/api/v1")

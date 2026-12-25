@@ -9,11 +9,12 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import {
-  knowledge, models as modelsApi, runs, threads, workspace,
+  chatAssist, knowledge, models as modelsApi, runs, threads, workspace,
 } from "@/lib/api/endpoints";
 import type { CitationTarget } from "./message-trace";
 import type {
-  CompactResult, ContextUsage, Thread, ThreadListResponse, ThreadSettings,
+  CompactResult, ContextUsage, TextAssistRequest, Thread,
+  ThreadListResponse, ThreadSettings,
 } from "@/lib/api/wire";
 import { attentionKeys } from "@/lib/api/hooks";
 
@@ -236,6 +237,22 @@ export function useCitationPreview(target: CitationTarget | null) {
     ),
     enabled: target !== null,
     staleTime: 60_000,
+  });
+}
+
+/** Slash command registry for the composer menu/help (G-CHAT-01). */
+export function useSlashCommands(locale?: string) {
+  return useQuery({
+    queryKey: ["slash-commands", locale ?? "default"] as const,
+    queryFn: () => chatAssist.slashCommands(locale),
+    staleTime: 5 * 60_000,
+  });
+}
+
+/** Rewrite the composer draft with the configured model (G-CHAT-02). */
+export function useTextAssist() {
+  return useMutation({
+    mutationFn: (input: TextAssistRequest) => chatAssist.textAssist(input),
   });
 }
 

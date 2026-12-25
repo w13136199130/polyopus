@@ -1125,6 +1125,32 @@ class Trace(BaseModel):
     turn: Turn
     runs: list[Run]
 
+class SlashCommand(BaseModel):
+    """A composer slash command with its localized title and UI action."""
+    model_config = ConfigDict(extra="forbid")
+    name: str
+    usage: str
+    title: str
+    description: str
+    action: Literal["new_thread", "set_mode", "export", "help"]
+    mode: Literal["act", "ask", "plan"] | None = None
+
+class SlashCommandList(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    locale: str
+    items: list[SlashCommand]
+
+class TextAssistRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    text: str
+    action: Literal["polish", "shorten", "expand", "formal", "casual"]
+    locale: str | None = None
+
+class TextAssistResult(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    text: str
+    action: Literal["polish", "shorten", "expand", "formal", "casual"]
+
 class Attachment(BaseModel):
     model_config = ConfigDict(extra="forbid")
     id: str

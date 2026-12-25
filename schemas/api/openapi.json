@@ -5167,6 +5167,104 @@
         ]
       }
     },
+    "/slash/commands": {
+      "get": {
+        "operationId": "listSlashCommands",
+        "summary": "List composer slash commands",
+        "tags": [
+          "chat"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SlashCommandList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "locale",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/text-assist": {
+      "post": {
+        "operationId": "textAssist",
+        "summary": "Rewrite or improve composer text with the configured model",
+        "tags": [
+          "chat"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TextAssistResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TextAssistRequest"
+              }
+            }
+          }
+        }
+      }
+    },
     "/attachments": {
       "post": {
         "operationId": "uploadAttachment",
@@ -26194,6 +26292,117 @@
         "required": [
           "turn",
           "runs"
+        ]
+      },
+      "SlashCommand": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "usage": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "new_thread",
+              "set_mode",
+              "export",
+              "help"
+            ]
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "act",
+              "ask",
+              "plan"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "usage",
+          "title",
+          "description",
+          "action"
+        ],
+        "description": "A composer slash command with its localized title and UI action."
+      },
+      "SlashCommandList": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "locale": {
+            "type": "string"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SlashCommand"
+            }
+          }
+        },
+        "required": [
+          "locale",
+          "items"
+        ]
+      },
+      "TextAssistRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "polish",
+              "shorten",
+              "expand",
+              "formal",
+              "casual"
+            ]
+          },
+          "locale": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "action"
+        ]
+      },
+      "TextAssistResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "polish",
+              "shorten",
+              "expand",
+              "formal",
+              "casual"
+            ]
+          }
+        },
+        "required": [
+          "text",
+          "action"
         ]
       },
       "Attachment": {

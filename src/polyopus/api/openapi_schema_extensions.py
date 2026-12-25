@@ -606,6 +606,22 @@ SCHEMAS["ConnectorOAuthRevokeResult"] = {
     ],
 }
 
+# ---- composer helpers (G-CHAT-01 / G-CHAT-02) --------------------------------
+
+_model("SlashCommand", {
+    "name": _str(), "usage": _str(), "title": _str(),
+    "description": _str(),
+    "action": _enum("new_thread", "set_mode", "export", "help"),
+    "mode": _enum("act", "ask", "plan"),
+}, ("name", "usage", "title", "description", "action"))
+_model("SlashCommandList", {
+    "locale": _str(), "items": _arr(_ref("SlashCommand")),
+}, ("locale", "items"))
+_model("TextAssistResult", {
+    "text": _str(),
+    "action": _enum("polish", "shorten", "expand", "formal", "casual"),
+}, ("text", "action"))
+
 # ---- operation response map -------------------------------------------------
 
 RESPONSES: dict[tuple[str, str], str] = {
@@ -630,6 +646,8 @@ RESPONSES: dict[tuple[str, str], str] = {
     ("GET", "/api/v1/turns/{turn_id}/runs"): "RunListResponse",
     ("GET", "/api/v1/runs/{run_id}/steps"): "StepListResponse",
     ("POST", "/api/v1/runs/{run_id}/steps/{step_id}/retry"): "TurnActionResponse",
+    ("GET", "/api/v1/slash/commands"): "SlashCommandList",
+    ("POST", "/api/v1/text-assist"): "TextAssistResult",
     ("GET", "/api/v1/threads/{thread_id}/trace"): "ThreadTraceResponse",
     ("GET", "/api/v1/threads/{thread_id}/context"): "ContextUsage",
     ("POST", "/api/v1/threads/{thread_id}/compact"): "CompactResult",

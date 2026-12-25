@@ -1109,6 +1109,31 @@ export interface Trace {
   runs: Run[];
 }
 
+export interface SlashCommand {
+  name: string;
+  usage: string;
+  title: string;
+  description: string;
+  action: "new_thread" | "set_mode" | "export" | "help";
+  mode?: "act" | "ask" | "plan";
+}
+
+export interface SlashCommandList {
+  locale: string;
+  items: SlashCommand[];
+}
+
+export interface TextAssistRequest {
+  text: string;
+  action: "polish" | "shorten" | "expand" | "formal" | "casual";
+  locale?: string;
+}
+
+export interface TextAssistResult {
+  text: string;
+  action: "polish" | "shorten" | "expand" | "formal" | "casual";
+}
+
 export interface Attachment {
   id: string;
   name: string;

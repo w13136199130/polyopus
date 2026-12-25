@@ -403,6 +403,8 @@
 | GET | `/runs/{runId}/steps` | Run 的步骤（含 `toolCallId/toolKey/error/retryable`） |
 | POST | `/runs/{runId}/steps/{stepId}/retry` | 单步重试：仅最新 Turn 的最新 Run 中失败且可重试的步骤；以新尝试重新排队，审批门禁仍生效，保留失败 Run 历史 |
 | GET | `/threads/{threadId}/trace` | 会话轨迹回放 |
+| GET | `/slash/commands` | Slash 命令注册表（`locale` 查询或 `Accept-Language`，返回 `locale + items[name/usage/title/description/action/mode]`，需 `chat:read`） |
+| POST | `/text-assist` | 输入增强（`action=polish\|shorten\|expand\|formal\|casual`，`text` 1..20000；经模型网关改写返回 `{text, action}`；未配置模型 503 `MODEL_NOT_CONFIGURED`；需 `chat:write`） |
 | POST | `/threads/{threadId}/turns/{turnId}/stop` | 停止 |
 | GET | `/turns/{id}/steer` | 插话队列列表（`status` 过滤） |
 | POST | `/turns/{id}/steer` | 插话（持久化 `steer_queue`，`kind=text|image|file`） |

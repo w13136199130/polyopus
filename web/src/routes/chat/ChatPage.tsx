@@ -34,6 +34,8 @@ import {
   useDeleteThread,
   useMessages,
   useModels,
+  useSlashCommands,
+  useTextAssist,
   useThreadTrace,
   useThreads,
   useUpdateThread,
@@ -41,6 +43,7 @@ import {
   useWorkspaceTree,
   type BulkThreadAction,
 } from "@/features/chat/api";
+import { useLocale } from "@/lib/i18n";
 import {
   pendingApprovalsForTurn,
   useAnswerAttention,
@@ -54,7 +57,10 @@ import { quotaMessage } from "@/features/usage/quotaMessage";
 import { ChatHeader } from "@/features/chat/components/ChatHeader";
 import { CitationSourceDrawer } from "@/features/chat/components/CitationSourceDrawer";
 import { ContextBudgetDialog } from "@/features/chat/components/ContextBudgetDialog";
-import { Composer } from "@/features/chat/components/Composer";
+import {
+  Composer,
+  type TextAssistAction,
+} from "@/features/chat/components/Composer";
 import { Dock } from "@/features/chat/components/Dock";
 import { TraceExplorer } from "@/features/chat/components/TraceExplorer";
 import { MessageList } from "@/features/chat/components/MessageList";
@@ -121,6 +127,9 @@ export function ChatPage() {
   const modelsQuery = useModels();
   const kbsQuery = useKnowledgeBases();
   const connectorsQuery = useConnectorInstances();
+  const locale = useLocale();
+  const slashCommandsQuery = useSlashCommands(locale);
+  const textAssistMutation = useTextAssist();
 
   const [restored, setRestored] = useState<string | null>(null);
   const [pendingSend, setPendingSend] = useState<{
@@ -570,6 +579,11 @@ export function ChatPage() {
     }
   }
 
+  async function assistText(text: string, action: TextAssistAction) {
+    const result = await textAssistMutation.mutateAsync({ text, action, locale });
+    return result.text;
+  }
+
   function newThreadFromComposer() {
     handleCreate(activeThread?.agentId ?? null);
   }
@@ -809,6 +823,9 @@ export function ChatPage() {
               onNewThread={newThreadFromComposer}
               onExport={exportTranscript}
               onNotice={notify}
+              slashCommands={slashCommandsQuery.data?.items ?? []}
+              slashCommandsLoading={slashCommandsQuery.isLoading}
+              onTextAssist={assistText}
               streaming={composerBusy}
               onStop={handleStop}
               usage={chatUsage}

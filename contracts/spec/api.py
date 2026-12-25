@@ -642,6 +642,24 @@ MODELS: tuple[Model, ...] = (
         f("chunkId", "str", required=False), f("span", "arr:int", required=False),
     ), "A knowledge passage the answer was grounded in, with where to find it."),
     Model("Trace", (f("turn", "obj:Turn"), f("runs", "arr:obj:Run"))),
+    Model("SlashCommand", (
+        f("name", "str"), f("usage", "str"), f("title", "str"),
+        f("description", "str"),
+        f("action", "enum:new_thread|set_mode|export|help"),
+        f("mode", "enum:act|ask|plan", required=False),
+    ), "A composer slash command with its localized title and UI action."),
+    Model("SlashCommandList", (
+        f("locale", "str"), f("items", "arr:obj:SlashCommand"),
+    )),
+    Model("TextAssistRequest", (
+        f("text", "str"),
+        f("action", "enum:polish|shorten|expand|formal|casual"),
+        f("locale", "str", required=False),
+    )),
+    Model("TextAssistResult", (
+        f("text", "str"),
+        f("action", "enum:polish|shorten|expand|formal|casual"),
+    )),
 
     # ---- M0/M1: attachments / sources / health --------------------------
     Model("Attachment", (
@@ -1713,6 +1731,12 @@ OPS: tuple[Op, ...] = (
     Op("GET", "/threads/{threadId}/trace", "getThreadTrace",
        "Thread trace for replay", "turns", "Trace",
        params=(Param("threadId", "path", "str", required=True),)),
+    Op("GET", "/slash/commands", "listSlashCommands",
+       "List composer slash commands", "chat", "SlashCommandList",
+       params=(Param("locale", "query", "str"),)),
+    Op("POST", "/text-assist", "textAssist",
+       "Rewrite or improve composer text with the configured model", "chat",
+       "TextAssistResult", body="TextAssistRequest"),
 
     # ---- M0/M1: attachments / sources / health ---------------------------
     Op("POST", "/attachments", "uploadAttachment", "Upload an attachment", "attachments",
@@ -2701,7 +2725,7 @@ def assert_valid_name(name: str, where: str) -> None:
 
 
 def validate_spec() -> None:
-    assert len(MODELS) == 337, len(MODELS)
+    assert len(MODELS) == 341, len(MODELS)
     names = {m.name for m in MODELS}
     for m in MODELS:
         assert_valid_name(m.name, "model name")

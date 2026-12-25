@@ -190,6 +190,8 @@ export interface SkillEnabledBody { enabled: boolean }
 export interface SkillPatchBody { allowedTools?: Array<string> | null; content?: string | null; dependencies?: Array<string> | null; description?: string | null; display?: Record<string, Record<string, string>> | null; emoji?: string | null; metadata?: Record<string, string> | null; name?: string | null; version?: string | null }
 export interface SkillPolishBody { field?: "description" | "displayName" | "displayDescription" | "content"; locale?: "zh" | "en"; text: string }
 export interface SkillUsageEntry { agentId: string; contentHash: string; createdAt: number; reason: string; runId: string; skillId: string; skillName: string; threadId: string; turnId: string; usageId: number }
+export interface SlashCommand { action: "new_thread" | "set_mode" | "export" | "help"; description: string; mode?: "act" | "ask" | "plan"; name: string; title: string; usage: string }
+export interface SlashCommandList { items: Array<SlashCommand>; locale: string }
 export interface SnoozeBody { until: number }
 export interface SourceActorCreateBody { actorId?: string | null; displayName?: string | null; externalId: string; kind?: "human" | "bot" | "system"; linkedUserId?: string | null; sourceKind: string; status?: "active" | "merged" | "deleted" }
 export interface SourceActorUpdateBody { displayName?: string | null; kind?: "human" | "bot" | "system" | null; linkedUserId?: string | null; metadata?: Record<string, unknown> | null; status?: "active" | "merged" | "deleted" | null }
@@ -218,6 +220,8 @@ export interface TeamRunBody { budget?: Record<string, unknown> | null; memberId
 export interface TeamStopBody { scope?: string }
 export interface TenantPurgeBody { confirmName: string; reason: string }
 export interface TestReplyBody { callback_url?: string | null }
+export interface TextAssistRequest { action?: "polish" | "shorten" | "expand" | "formal" | "casual"; locale?: string | null; text: string }
+export interface TextAssistResult { action: "polish" | "shorten" | "expand" | "formal" | "casual"; text: string }
 export interface Thread { agentId?: string | null; agentVersionId?: string | null; branchOf?: string | null; createdAt: number; lastMessageAt: number | null; ownerId?: string; pinned?: boolean; preview?: string | null; readOnly?: boolean; settings?: ThreadSettings; source?: string; sourceLabel?: string; status: string; threadId: string; title: string; unreadCount: number; visibility?: string }
 export interface ThreadBulkBody { action: "archive" | "unarchive" | "delete"; compact?: boolean; threadIds: Array<string> }
 export interface ThreadBulkFailure { reason: string; threadId: string }
@@ -386,6 +390,7 @@ export const OPENAPI_ROUTES = {
   "GET /api/v1/skills": "list_all_skills_api_v1_skills_get",
   "GET /api/v1/skills/{skill_id}": "get_catalog_skill_api_v1_skills__skill_id__get",
   "GET /api/v1/skills/{skill_id}/usage": "get_skill_usage_api_v1_skills__skill_id__usage_get",
+  "GET /api/v1/slash/commands": "list_slash_commands_api_v1_slash_commands_get",
   "GET /api/v1/sources": "list_sources_api_v1_sources_get",
   "GET /api/v1/storage/backends": "storage_options_api_v1_storage_backends_get",
   "GET /api/v1/subagent-catalog": "list_subagent_catalog_api_v1_subagent_catalog_get",
@@ -558,6 +563,7 @@ export const OPENAPI_ROUTES = {
   "POST /api/v1/teams/{team_id}/members": "add_member_api_v1_teams__team_id__members_post",
   "POST /api/v1/teams/{team_id}/runs": "start_team_run_api_v1_teams__team_id__runs_post",
   "POST /api/v1/teams/{team_id}/stop": "stop_team_api_v1_teams__team_id__stop_post",
+  "POST /api/v1/text-assist": "text_assist_api_v1_text_assist_post",
   "POST /api/v1/threads": "create_thread_api_v1_threads_post",
   "POST /api/v1/threads/bulk": "bulk_threads_api_v1_threads_bulk_post",
   "POST /api/v1/threads/{thread_id}/branch": "branch_thread_api_v1_threads__thread_id__branch_post",
@@ -2566,6 +2572,20 @@ export interface OpenApiOperations {
     response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
+    "422": HTTPValidationError;
+    };
+  };
+  "GET /api/v1/slash/commands": {
+    operationId: "list_slash_commands_api_v1_slash_commands_get";
+    method: "GET";
+    path: "/api/v1/slash/commands";
+    parameters: {
+      path: Record<string, never>;
+      query: { locale?: string | null };
+    };
+    response: SlashCommandList;
+    responses: {
+    "200": SlashCommandList;
     "422": HTTPValidationError;
     };
   };
@@ -5061,6 +5081,21 @@ export interface OpenApiOperations {
     response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
+    "422": HTTPValidationError;
+    };
+  };
+  "POST /api/v1/text-assist": {
+    operationId: "text_assist_api_v1_text_assist_post";
+    method: "POST";
+    path: "/api/v1/text-assist";
+  requestBody: TextAssistRequest;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: TextAssistResult;
+    responses: {
+    "200": TextAssistResult;
     "422": HTTPValidationError;
     };
   };

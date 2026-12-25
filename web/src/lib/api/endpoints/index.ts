@@ -156,6 +156,7 @@ import type {
   SubagentCreateBody,
   SubagentInstallBody,
   SubagentPatchBody,
+  TextAssistRequest,
   ThreadBulkBody,
   ToolToggleBody,
   UpdateMeBody,
@@ -431,6 +432,22 @@ export const runs = {
       callOpenApi("POST /api/v1/runs/{run_id}/steps/{step_id}/retry", {
         path: { run_id: runId, step_id: stepId },
       }),
+  ),
+};
+
+/** Composer helpers: slash command registry and text assist (G-CHAT-01/02). */
+export const chatAssist = {
+  slashCommands: opRoute(
+    "GET /api/v1/slash/commands",
+    (locale?: string) =>
+      callOpenApi("GET /api/v1/slash/commands", {
+        query: locale ? { locale } : undefined,
+      }),
+  ),
+  textAssist: opRoute(
+    "POST /api/v1/text-assist",
+    (body: TextAssistRequest) =>
+      callOpenApi("POST /api/v1/text-assist", { body }),
   ),
 };
 
@@ -2442,7 +2459,8 @@ export const storageApi = {
 };
 
 export const ENDPOINT_GROUPS = [
-  auth, threads, runs, attentions, attachments, sources, channels, cronJobs, tickets, usage,
+  auth, threads, runs, chatAssist, attentions, attachments, sources, channels,
+  cronJobs, tickets, usage,
   users, roles, groups, sourceActors, resourceGrants, invites, notifications, agents, teams,
   tools, labels, knowledge, modelServices,
   connectors, plugins, settings, adminOps, models, workspace, memories, proactive,

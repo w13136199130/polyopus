@@ -1,5 +1,5 @@
 {
-  "count": 363,
+  "count": 365,
   "ops": [
     {
       "method": "DELETE",
@@ -564,6 +564,10 @@
     {
       "method": "GET",
       "path": "/api/v1/skills/{skill_id}/usage"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/slash/commands"
     },
     {
       "method": "GET",
@@ -1252,6 +1256,10 @@
     {
       "method": "POST",
       "path": "/api/v1/teams/{team_id}/stop"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/text-assist"
     },
     {
       "method": "POST",

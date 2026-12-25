@@ -11,7 +11,9 @@ import type {
   ConnectorInstanceRow,
   KnowledgeBaseRow,
   ModelRow,
+  SlashCommand,
   SubagentRow,
+  TextAssistRequest,
   WorkspaceEntry,
 } from "@/lib/api/wire";
 import { attachments as attachmentsApi } from "@/lib/api/endpoints";
@@ -95,17 +97,25 @@ export interface ComposerProps {
   usage?: ChatUsage;
   /** Workspace scope for uploads: `user` or `agent:<id>`. */
   workspaceScope?: string;
+  /** Slash command registry from GET /slash/commands (G-CHAT-01). */
+  slashCommands?: SlashCommand[];
+  slashCommandsLoading?: boolean;
+  /** Rewrite the draft through POST /text-assist; resolves to the new text. */
+  onTextAssist?: (text: string, action: TextAssistAction) => Promise<string>;
 }
+
+export type TextAssistAction = NonNullable<TextAssistRequest["action"]>;
 
 const MAX_HEIGHT = 180;
 const MAX_FILES = 5;
 const MAX_FILE_BYTES = 10_000_000;
 
-const COMMANDS = [
-  { name: "new", hint: "新建一个会话" },
-  { name: "plan", hint: "先给出执行计划，再动手" },
-  { name: "export", hint: "导出当前对话为 Markdown" },
-  { name: "help", hint: "查看可用命令" },
+const ASSIST_ACTIONS: ReadonlyArray<[TextAssistAction, string, string]> = [
+  ["polish", "润色", "润色当前输入"],
+  ["shorten", "精简", "精简当前输入"],
+  ["expand", "展开", "补充当前输入"],
+  ["formal", "正式", "改成更正式的表达"],
+  ["casual", "口语", "改成更口语的表达"],
 ];
 
 function flattenFiles(
@@ -138,11 +148,14 @@ export function Composer({
   mode, onModeChange,
   mentionFiles = [], onNewThread, onExport, onNotice, streaming = false, onStop,
   queued = [], onQueue, onRemoveQueued, usage, threadId = null,
+  slashCommands, slashCommandsLoading = false, onTextAssist,
 }: ComposerProps) {
   const [value, setValue] = useState("");
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [menu, setMenu] = useState<MenuKey>(null);
   const [fileError, setFileError] = useState<string | null>(null);
+  const [assisting, setAssisting] = useState<TextAssistAction | null>(null);
+  const [assistError, setAssistError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(0);
   const root = useRef<HTMLDivElement | null>(null);
   const ref = useRef<HTMLTextAreaElement | null>(null);
@@ -276,24 +289,57 @@ export function Composer({
     if (fileInput.current) fileInput.current.value = "";
   }
 
-  function runCommand(name: string) {
+  const commands = slashCommands ?? [];
+
+  function runCommand(command: SlashCommand) {
     setMenu(null);
-    if (name === "new") {
+    if (command.action === "new_thread") {
       onNewThread();
       return;
     }
-    if (name === "export") {
+    if (command.action === "export") {
       onExport();
       return;
     }
-    if (name === "plan") {
-      onModeChange("plan");
-      onNotice?.("已切换到 Plan 模式：先出计划，不执行工具。");
+    if (command.action === "set_mode" && command.mode) {
+      onModeChange(command.mode);
+      const label = command.mode === "plan"
+        ? "Plan"
+        : command.mode === "ask" ? "Ask" : "Act";
+      onNotice?.(`已切换到 ${label} 模式：${command.description}。`);
       return;
     }
-    onNotice?.(
-      "可用命令：/new 新建、/plan 先出计划、/export 导出；输入 @ 可引用专家、知识库或文件。",
-    );
+    if (command.action === "help") {
+      const list = commands
+        .map((item) => `${item.usage} ${item.title}`)
+        .join("、");
+      onNotice?.(
+        list
+          ? `可用命令：${list}。输入 @ 可引用专家、知识库或文件。`
+          : command.description,
+      );
+      return;
+    }
+    onNotice?.(command.description);
+  }
+
+  async function applyAssist(action: TextAssistAction) {
+    if (!onTextAssist) return;
+    const source = value;
+    const trimmed = source.trim();
+    if (!trimmed) return;
+    setAssisting(action);
+    setAssistError(null);
+    try {
+      const next = await onTextAssist(trimmed, action);
+      if (next) setValue((current) => (current === source ? next : current));
+    } catch (error) {
+      setAssistError(
+        `文本处理失败：${error instanceof Error ? error.message : "请稍后重试"}`,
+      );
+    } finally {
+      setAssisting(null);
+    }
   }
 
   const files = flattenFiles(mentionFiles);
@@ -383,6 +429,27 @@ export function Composer({
         <p className={styles.fileError}>正在上传 {uploading} 个附件…</p>
       ) : null}
       {fileError ? <p className={styles.fileError}>{fileError}</p> : null}
+      {onTextAssist && value.trim() ? (
+        <div className={styles.enhanceRow} data-testid="composer-enhance">
+          <span className={styles.enhanceLabel}>输入增强</span>
+          {ASSIST_ACTIONS.map(([action, label, title]) => (
+            <button
+              key={action}
+              type="button"
+              className={styles.enhanceBtn}
+              data-testid={`composer-assist-${action}`}
+              title={title}
+              disabled={assisting !== null || busy}
+              onClick={() => void applyAssist(action)}
+            >
+              {assisting === action ? "处理中…" : label}
+            </button>
+          ))}
+          {assistError ? (
+            <span className={styles.enhanceError} role="alert">{assistError}</span>
+          ) : null}
+        </div>
+      ) : null}
 
       <div className={styles.composer}>
         {menu ? (
@@ -682,17 +749,21 @@ export function Composer({
             {menu === "slash" ? (
               <div className={styles.menuList}>
                 <div className={styles.menuTitle}>命令</div>
-                {COMMANDS.map((command) => (
+                {commands.length ? commands.map((command) => (
                   <button
                     key={command.name}
                     type="button"
                     className={styles.menuItem}
-                    onClick={() => runCommand(command.name)}
+                    onClick={() => runCommand(command)}
                   >
-                    <span>/{command.name}</span>
-                    <span className={styles.menuMeta}>{command.hint}</span>
+                    <span>{command.usage}</span>
+                    <span className={styles.menuMeta}>{command.description}</span>
                   </button>
-                ))}
+                )) : (
+                  <p className={styles.menuEmpty}>
+                    {slashCommandsLoading ? "正在加载命令…" : "暂无可用命令"}
+                  </p>
+                )}
               </div>
             ) : null}
 
