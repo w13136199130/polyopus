@@ -343,15 +343,79 @@ def use_sqlite(conn: Any) -> bool:
     return dialect_of_connection(conn) == SQLITE
 
 
+def connect_runtime(target: Any = None, *, readonly: bool = False) -> Any:
+    """Open a runtime connection from a Path, DSN, target or dict.
+
+    SQLite remains the default; PostgreSQL targets flow through
+    ``open_connection`` so API/worker code can switch drivers without
+    branching on SQLite paths at every call site.
+    """
+    if isinstance(target, str) and dialect_of_dsn(target) != POSTGRESQL:
+        target = Path(target)
+    return open_connection(target, readonly=readonly)
+
+
+def runtime_target_of(conn: Any) -> Any:
+    """Best-effort reconnect target (SQLite path or PostgreSQL DSN)."""
+    if dialect_of_connection(conn) == POSTGRESQL:
+        dsn = str(getattr(conn, "dsn", "") or "")
+        if dsn:
+            return dsn
+        raw = getattr(conn, "_raw", None)
+        info = getattr(raw, "info", None) if raw is not None else None
+        return str(getattr(info, "dsn", "") or "") or None
+    try:
+        rows = conn.execute("PRAGMA database_list").fetchall()
+    except Exception:  # noqa: BLE001 - non-SQLite or closed handle
+        return None
+    for row in rows:
+        try:
+            name = row[1]
+            file_name = row[2]
+        except Exception:  # noqa: BLE001 - dict-like fallback
+            if hasattr(row, "keys"):
+                name = row["name"]
+                file_name = row["file"]
+            else:
+                continue
+        if str(name) == "main" and file_name:
+            return Path(str(file_name)).resolve()
+    return None
+
+
+def sqlite_path_of_target(target: Any) -> Path | None:
+    """Return the SQLite file path for SQLite-specific helpers, else None."""
+    if isinstance(target, DatabaseTarget):
+        return None if target.is_postgres else target.sqlite_path
+    if isinstance(target, dict):
+        url = str(target.get("url") or target.get("database_url") or "").strip()
+        if url:
+            return None
+        return Path(str(
+            target.get("sqlite_path") or target.get("path")
+            or "data/polyopus.db"
+        ))
+    if target is None:
+        return Path("data/polyopus.db")
+    if isinstance(target, (str, Path)):
+        if str(target).lower().startswith(("postgresql://", "postgres://")):
+            return None
+        return Path(target)
+    return None
+
+
 __all__ = [
     "DRIVER_HINT",
     "DatabaseConnectionError",
     "PgResult",
     "PgRow",
     "PostgresConnection",
+    "connect_runtime",
     "connect_settings",
     "driver_available",
     "driver_name",
     "open_connection",
+    "runtime_target_of",
+    "sqlite_path_of_target",
     "use_sqlite",
 ]

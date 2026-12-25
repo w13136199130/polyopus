@@ -21,7 +21,6 @@ import sqlite3
 import threading
 import time
 from dataclasses import asdict, dataclass, field
-from pathlib import Path
 from typing import Any
 
 from polyopus.platform.telemetry import log as tlog
@@ -85,25 +84,34 @@ def _join_until(
         thread.join(remaining)
 
 
+def _target_available(target: Any | None) -> bool:
+    from polyopus.platform.db.connection import sqlite_path_of_target
+
+    if target is None:
+        return False
+    sqlite_path = sqlite_path_of_target(target)
+    return sqlite_path is None or sqlite_path.exists()
+
+
 def cancel_active_turns(
-    db_path: Path,
+    db_path: Any,
     *,
     reason: str = "shutdown",
     turn_ids: list[str] | None = None,
 ) -> list[str]:
     """Cooperatively cancel this process's running turns (best effort)."""
     from polyopus.domains.tools import async_control
-    from polyopus.platform.db import migrator
+    from polyopus.platform.db.connection import connect_runtime
     from polyopus.platform.events.store import EventStore
     from polyopus.workers import worker_loop
 
     ids = list(turn_ids) if turn_ids is not None else worker_loop.active_turn_ids()
-    if not ids or not Path(db_path).exists():
+    if not ids or not _target_available(db_path):
         return []
     cancelled: list[str] = []
     conn: sqlite3.Connection | None = None
     try:
-        conn = migrator.connect(Path(db_path))
+        conn = connect_runtime(db_path)
         store = EventStore(conn)
         for turn_id in ids:
             row = conn.execute(
@@ -153,17 +161,17 @@ def cancel_active_turns(
     return cancelled
 
 
-def _record_shutdown(report: ShutdownReport, db_path: Path | None) -> bool:
+def _record_shutdown(report: ShutdownReport, db_path: Any | None) -> bool:
     payload = report.as_dict()
     tlog.log(logger, 20, "service.shutdown", **payload)
-    if db_path is None or not Path(db_path).exists():
+    if not _target_available(db_path):
         return False
     conn: sqlite3.Connection | None = None
     try:
         from polyopus.domains.audit import service as audit
-        from polyopus.platform.db import migrator
+        from polyopus.platform.db.connection import connect_runtime
 
-        conn = migrator.connect(Path(db_path))
+        conn = connect_runtime(db_path)
         audit.record(
             conn,
             action="service.shutdown",
@@ -183,7 +191,7 @@ def _record_shutdown(report: ShutdownReport, db_path: Path | None) -> bool:
 
 
 def shutdown_workers(
-    db_path: Path | None = None,
+    db_path: Any | None = None,
     *,
     stop: threading.Event | None = None,
     threads: list[threading.Thread] | None = None,
@@ -210,7 +218,7 @@ def shutdown_workers(
     alive = [thread for thread in crew if thread.is_alive()]
     if alive and db_path is not None:
         report.cancelled_turns = cancel_active_turns(
-            Path(db_path), reason=reason, turn_ids=turn_ids,
+            db_path, reason=reason, turn_ids=turn_ids,
         )
         _join_until(crew, time.monotonic() + join_timeout)
     if (
@@ -220,10 +228,14 @@ def shutdown_workers(
     ):
         # Explicit turn ids can be cancelled even with no worker threads.
         report.cancelled_turns = cancel_active_turns(
-            Path(db_path), reason=reason, turn_ids=turn_ids,
+            db_path, reason=reason, turn_ids=turn_ids,
         )
     if close_executors:
-        async_info = async_tools.shutdown_async_tools(db_path=db_path)
+        from polyopus.platform.db.connection import sqlite_path_of_target
+
+        async_info = async_tools.shutdown_async_tools(
+            db_path=sqlite_path_of_target(db_path),
+        )
         report.killed_children = int(async_info.get("killed_children") or 0)
         if async_info.get("executor_closed"):
             report.executors_closed.append("async-tool-supervisor")

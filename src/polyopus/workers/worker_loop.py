@@ -191,7 +191,7 @@ def run_worker_loop(
     Returns how many turns were driven. Failures on one turn are terminalized
     and never kill the loop.
     """
-    from polyopus.platform.db.migrator import connect
+    from polyopus.platform.db.connection import connect_runtime
 
     exec_id = executor_id or _EXECUTOR_ID
     processed = 0
@@ -201,7 +201,7 @@ def run_worker_loop(
     while not stop.is_set() and (max_turns is None or processed < max_turns):
         try:
             if conn is None:
-                conn = connect(db_path_factory())
+                conn = connect_runtime(db_path_factory())
                 last_sweep = None
             now_sweep = time.monotonic()
             if last_sweep is None or now_sweep - last_sweep >= sweep_every:

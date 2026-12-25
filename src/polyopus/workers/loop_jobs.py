@@ -117,8 +117,15 @@ def _db_path_of(conn: sqlite3.Connection) -> Path:
 
 def _backup_tick(ctx: Any, _payload: dict[str, Any]) -> dict[str, Any]:
     from polyopus.config import load_settings
+    from polyopus.platform.db.connection import (
+        runtime_target_of,
+        sqlite_path_of_target,
+    )
     from polyopus.workers import backup_loop
 
+    sqlite_db = sqlite_path_of_target(runtime_target_of(ctx.conn))
+    if sqlite_db is None:
+        return {"work": 0, "skipped": "postgresql_backup_unsupported"}
     settings = load_settings()
     created = backup_loop.maybe_run(
         ctx.conn,
@@ -231,7 +238,7 @@ def run_periodic_job_loop(
     max_work: int | None = None,
 ) -> int:
     """Drive one periodic queue through JobRuntime (no bespoke claim loop)."""
-    from polyopus.platform.db.migrator import connect
+    from polyopus.platform.db.connection import connect_runtime
     from polyopus.platform.jobs import JobRuntime
 
     owner = f"{queue}:{os.getpid()}:{threading.get_ident()}"
@@ -244,7 +251,7 @@ def run_periodic_job_loop(
         ):
             try:
                 if conn is None:
-                    conn = connect(db_path_factory())
+                    conn = connect_runtime(db_path_factory())
                     runtime = JobRuntime(conn, owner=owner)
                     register_periodic_handlers(runtime, only=(queue,))
                 assert runtime is not None

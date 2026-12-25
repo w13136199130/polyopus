@@ -6,6 +6,8 @@ import json
 import sqlite3
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -17,8 +19,11 @@ from polyopus.platform.db.connection import (
     DatabaseConnectionError,
     driver_available,
     open_connection,
+    runtime_target_of,
+    sqlite_path_of_target,
 )
 from polyopus.platform.db.dialect import (
+    DatabaseTarget,
     day_bucket_sql,
     dialect_of_dsn,
     json_extract_sql,
@@ -300,3 +305,87 @@ def test_pg_migration_discovery_and_render() -> None:
     text = migrator.render(pg)
     assert "CREATE TABLE" in text
     assert "AUTOINCREMENT" not in text.upper()
+
+
+def test_runtime_switch_routes_api_and_worker_connections_through_target(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from fastapi.testclient import TestClient
+
+    from polyopus.api.app import create_app
+    from polyopus.platform.db import connection
+    from polyopus.platform.db.seed import ensure_admin
+    from polyopus.workers.worker_loop import run_worker_loop
+
+    sqlite_path = tmp_path / "runtime-fallback.db"
+    seeded = migrator.connect(sqlite_path)
+    try:
+        migrator.apply(seeded, migrator.discover(MIGRATIONS))
+        ensure_admin(seeded, password="runtime-pw")
+    finally:
+        seeded.close()
+
+    original = connection.open_connection
+    targets: list[object] = []
+
+    def fake_open_connection(target: Any, *, readonly: bool = False) -> Any:
+        targets.append(target)
+        if isinstance(target, DatabaseTarget) and target.is_postgres:
+            return migrator.connect(sqlite_path)
+        return original(target, readonly=readonly)
+
+    monkeypatch.setattr(connection, "open_connection", fake_open_connection)
+    settings = Settings(
+        env="test",
+        db_driver="postgresql",
+        database_url="postgresql://u:p@localhost/polyopus",
+        db_path=sqlite_path,
+        data_dir=tmp_path / "data",
+        workspace_dir=tmp_path / "workspace",
+        secret_key="s",
+        embedded_worker=False,
+    )
+    target = settings.resolved_database_target()
+    assert target.is_postgres
+    assert sqlite_path_of_target(target) is None
+
+    with TestClient(create_app(settings)) as client:
+        ready = client.get("/readyz")
+        assert ready.status_code == 200, ready.text
+        assert ready.json()["status"] == "ready"
+        login = client.post("/api/v1/auth/login", json={
+            "username": "admin", "password": "runtime-pw",
+        })
+        assert login.status_code == 200, login.text
+
+    assert targets
+    assert all(
+        isinstance(item, DatabaseTarget) and item.is_postgres
+        for item in targets
+    )
+
+    before = len(targets)
+    stop = threading.Event()
+    worker = threading.Thread(
+        target=run_worker_loop,
+        args=(settings.resolved_database_target,),
+        kwargs={"stop": stop, "poll_seconds": 0.01, "max_turns": 1},
+        daemon=True,
+    )
+    worker.start()
+    deadline = time.time() + 3.0
+    while time.time() < deadline and len(targets) <= before:
+        time.sleep(0.01)
+    stop.set()
+    worker.join(timeout=2.0)
+    assert len(targets) > before
+    assert all(
+        isinstance(item, DatabaseTarget) and item.is_postgres
+        for item in targets[before:]
+    )
+
+    class FakePg:
+        dialect = "postgresql"
+        dsn = "postgresql://u:p@localhost/polyopus"
+
+    assert runtime_target_of(FakePg()) == FakePg.dsn

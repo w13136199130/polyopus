@@ -14,7 +14,6 @@ import sqlite3
 import threading
 import time
 from dataclasses import dataclass
-from pathlib import Path
 
 
 class LeaseLost(RuntimeError):
@@ -217,14 +216,10 @@ _BEAT_WAKE = threading.Event()
 
 
 def _db_path_of(conn: sqlite3.Connection) -> str:
-    try:
-        rows = conn.execute("PRAGMA database_list").fetchall()
-    except sqlite3.Error:
-        return ""
-    for row in rows:
-        if len(row) >= 3 and str(row[1]) == "main" and row[2]:
-            return str(Path(str(row[2])).resolve())
-    return ""
+    from polyopus.platform.db.connection import runtime_target_of
+
+    target = runtime_target_of(conn)
+    return str(target) if target else ""
 
 
 def _monitor() -> None:
@@ -239,14 +234,14 @@ def _monitor() -> None:
         for run_id, entry in entries:
             if now - entry.last < entry.interval:
                 continue
-            from polyopus.platform.db.migrator import connect
+            from polyopus.platform.db.connection import connect_runtime
 
             path = entry.db_path
             if not path:
                 continue
             conn: sqlite3.Connection | None = None
             try:
-                conn = connect(Path(path))
+                conn = connect_runtime(path)
                 ok = heartbeat(
                     conn, run_id, entry.owner, entry.ttl, token=entry.token,
                 )

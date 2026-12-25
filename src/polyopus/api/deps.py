@@ -10,7 +10,7 @@ from fastapi import Depends, Request
 
 from polyopus.domains.identity import rbac
 from polyopus.domains.identity.service import Session, User, load_session
-from polyopus.platform.db.migrator import connect
+from polyopus.platform.db.connection import connect_settings
 from polyopus.platform.errors import AppError
 from polyopus.platform.events.store import EventStore
 from polyopus.platform.security import tokens
@@ -22,7 +22,7 @@ REFRESH_COOKIE = "poly_refresh"
 
 def get_db(request: Request) -> Iterator[Connection]:
     settings = request.app.state.settings
-    conn = connect(settings.resolved_db_path())
+    conn = connect_settings(settings)
     try:
         yield conn
     finally:

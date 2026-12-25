@@ -29,7 +29,8 @@ class LoopSelectionError(ValueError):
 
 @dataclass(frozen=True)
 class LoopContext:
-    db_path_factory: Callable[[], Path]
+    # Path (SQLite) or DatabaseTarget/DSN (PostgreSQL runtime switch).
+    db_path_factory: Callable[[], Any]
     stop: threading.Event
     mode: str = "embedded"
     concurrency: int = 1
@@ -356,7 +357,7 @@ class RunningLoops:
 
 
 def start_loops(
-    db_path_factory: Callable[[], Path],
+    db_path_factory: Callable[[], Any],
     *,
     mode: str,
     stop: threading.Event | None = None,
@@ -409,7 +410,7 @@ def start_loops(
 
 
 def start_embedded_loops(
-    db_path_factory: Callable[[], Path],
+    db_path_factory: Callable[[], Any],
     *,
     concurrency: int = 1,
     stop: threading.Event | None = None,

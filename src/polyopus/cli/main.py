@@ -128,11 +128,26 @@ def cmd_doctor(_: argparse.Namespace) -> int:
     return 1 if failed else 0
 
 
-def _pending_migrations(db_path: Path) -> list[Migration]:
-    migrations = discover(MIGRATIONS_DIR)
-    if not db_path.exists():
+def _target_dialect(target: object) -> str:
+    from polyopus.platform.db.dialect import dialect_of_dsn
+
+    dialect = getattr(target, "dialect", None)
+    if isinstance(dialect, str):
+        return dialect
+    return dialect_of_dsn(str(target))
+
+
+def _pending_migrations(target: object) -> list[Migration]:
+    from polyopus.platform.db.connection import connect_runtime
+
+    migrations = discover(MIGRATIONS_DIR, dialect=_target_dialect(target))
+    if hasattr(target, "is_postgres") and not target.is_postgres:
+        path = getattr(target, "sqlite_path", target)
+        if isinstance(path, (str, Path)) and not Path(path).exists():
+            return migrations
+    elif isinstance(target, (str, Path)) and not Path(target).exists():
         return migrations
-    conn = connect(db_path)
+    conn = connect_runtime(target)
     try:
         return pending(conn, migrations)
     finally:
@@ -175,18 +190,20 @@ def cmd_agents_sync(_: argparse.Namespace) -> int:
 
 
 def cmd_migrate(args: argparse.Namespace) -> int:
+    from polyopus.platform.db.connection import connect_runtime
+
     settings = load_settings()
-    db_path = settings.resolved_db_path()
+    target = settings.resolved_database_target()
     created_admin = False
     one_time_password = ""
 
     try:
-        migrations = discover(MIGRATIONS_DIR)
+        migrations = discover(MIGRATIONS_DIR, dialect=target.dialect)
         if args.sql:
-            print(render(_pending_migrations(db_path)), end="")
+            print(render(_pending_migrations(target)), end="")
             return 0
         if args.check:
-            pend = _pending_migrations(db_path)
+            pend = _pending_migrations(target)
             if pend:
                 names = ", ".join(m.path.name for m in pend)
                 print(f"{len(pend)} pending: {names}\nrun: poly migrate")
@@ -194,7 +211,7 @@ def cmd_migrate(args: argparse.Namespace) -> int:
             print("up to date")
             return 0
 
-        conn = connect(db_path)
+        conn = connect_runtime(target)
         try:
             pending(conn, migrations)  # validate gaps / unknown applied versions
             applied = apply(conn, migrations)
@@ -264,22 +281,27 @@ def _migrate_and_seed() -> int:
         import shutil
 
         settings_for_reset = load_settings()
-        db = settings_for_reset.resolved_db_path()
-        if db.exists():
-            db.unlink()
-        for suffix in ("-wal", "-shm"):
-            side = db.with_name(db.name + suffix)
-            if side.exists():
-                side.unlink()
-        ws = settings_for_reset.workspace_dir
-        if ws.exists():
-            shutil.rmtree(ws, ignore_errors=True)
-        print(f"e2e reset: removed {db}")
+        target_for_reset = settings_for_reset.resolved_database_target()
+        if not target_for_reset.is_postgres:
+            db = settings_for_reset.resolved_db_path()
+            if db.exists():
+                db.unlink()
+            for suffix in ("-wal", "-shm"):
+                side = db.with_name(db.name + suffix)
+                if side.exists():
+                    side.unlink()
+            ws = settings_for_reset.workspace_dir
+            if ws.exists():
+                shutil.rmtree(ws, ignore_errors=True)
+            print(f"e2e reset: removed {db}")
+
+    from polyopus.platform.db.connection import connect_runtime
 
     settings = load_settings()
+    target = settings.resolved_database_target()
     try:
-        migrations = discover(MIGRATIONS_DIR)
-        conn = connect(settings.resolved_db_path())
+        migrations = discover(MIGRATIONS_DIR, dialect=target.dialect)
+        conn = connect_runtime(target)
         try:
             pending(conn, migrations)  # validate gaps / unknown applied versions
             applied = apply(conn, migrations)
@@ -335,7 +357,7 @@ def cmd_serve(args: argparse.Namespace) -> int:
 
 
 def cmd_worker(args: argparse.Namespace) -> int:
-    from polyopus.platform.db.migrator import connect
+    from polyopus.platform.db.connection import connect_runtime
     from polyopus.platform.db.worker_lease import is_active
     from polyopus.workers.worker_loops import (
         LoopSelectionError,
@@ -345,8 +367,8 @@ def cmd_worker(args: argparse.Namespace) -> int:
     if _migrate_and_seed() != 0:
         return 1
     settings = load_settings()
-    db_path = settings.resolved_db_path
-    check_conn = connect(db_path())
+    target_factory = settings.resolved_database_target
+    check_conn = connect_runtime(target_factory())
     try:
         if is_active(check_conn, "serve_embedded"):
             print(
@@ -359,7 +381,7 @@ def cmd_worker(args: argparse.Namespace) -> int:
     concurrency = max(1, min(32, int(getattr(args, "concurrency", 1) or 1)))
     try:
         running = start_loops(
-            db_path,
+            target_factory,
             mode="standalone",
             concurrency=concurrency,
             once=args.once,
@@ -369,8 +391,12 @@ def cmd_worker(args: argparse.Namespace) -> int:
     except LoopSelectionError as exc:
         print(f"worker: {exc}", file=sys.stderr)
         return 2
+    target = target_factory()
+    target_label = (
+        target.describe() if hasattr(target, "describe") else str(target)
+    )
     print(
-        f"worker: polling on {db_path()} (turn workers: {concurrency})"
+        f"worker: polling on {target_label} (turn workers: {concurrency})"
     )
     print("worker: enabled loops: " + ", ".join(running.enabled))
     if running.disabled:
@@ -407,7 +433,7 @@ def cmd_worker(args: argparse.Namespace) -> int:
                 break
     finally:
         report = shutdown_workers(
-            db_path(),
+            target_factory(),
             stop=running.stop,
             threads=crew,
             reason="signal" if shutdown_requested.is_set() else "worker_exit",

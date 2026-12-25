@@ -225,3 +225,35 @@ def test_pg_concurrent_event_append_never_hits_unique_conflict(pg_dsn: str) -> N
         check.commit()
     finally:
         check.close()
+
+
+def test_pg_runtime_api_readyz_and_login(pg_dsn: str, tmp_path: Path) -> None:
+    from fastapi.testclient import TestClient
+
+    from polyopus.api.app import create_app
+    from polyopus.config import Settings
+    from polyopus.platform.db.seed import ensure_admin
+
+    setup = open_connection(pg_dsn)
+    try:
+        migrator.apply(setup, migrator.discover(MIGRATIONS, dialect="postgresql"))
+        ensure_admin(setup, password="pg-runtime-pw")
+    finally:
+        setup.close()
+    settings = Settings(
+        env="test",
+        db_driver="postgresql",
+        database_url=pg_dsn,
+        secret_key="pg-runtime-secret",
+        data_dir=tmp_path / "data",
+        workspace_dir=tmp_path / "workspace",
+        embedded_worker=False,
+    )
+    with TestClient(create_app(settings)) as client:
+        ready = client.get("/readyz")
+        assert ready.status_code == 200, ready.text
+        assert ready.json()["status"] == "ready"
+        login = client.post("/api/v1/auth/login", json={
+            "username": "admin", "password": "pg-runtime-pw",
+        })
+        assert login.status_code == 200, login.text

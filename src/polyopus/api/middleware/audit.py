@@ -8,7 +8,7 @@ from fastapi import Request
 from starlette.concurrency import run_in_threadpool
 
 from polyopus.domains.audit import service as audit
-from polyopus.platform.db.migrator import connect
+from polyopus.platform.db.connection import connect_settings
 
 
 def trace_id_of(request: Request) -> str | None:
@@ -46,7 +46,7 @@ async def audit_security_event(
         detail.update(extra)
 
     def write() -> None:
-        conn = connect(settings.resolved_db_path())
+        conn = connect_settings(settings)
         try:
             audit.record(
                 conn,

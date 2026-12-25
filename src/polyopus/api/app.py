@@ -118,11 +118,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # new work. A missing/legacy schema is tolerated here; the CLI migrate
         # step owns schema creation.
         try:
-            from polyopus.platform.db.migrator import connect
+            from polyopus.platform.db.connection import connect_runtime
             from polyopus.platform.events.store import EventStore
             from polyopus.workers.recovery import recover_expired
 
-            startup_conn = connect(effective.resolved_db_path())
+            startup_conn = connect_runtime(effective.resolved_database_target())
             try:
                 recover_expired(
                     startup_conn, EventStore(startup_conn), owner="startup"
@@ -168,7 +168,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         running: RunningLoops | None = None
         if effective.embedded_worker:
             running = start_embedded_loops(
-                effective.resolved_db_path,
+                effective.resolved_database_target,
                 concurrency=max(1, min(32, int(
                     getattr(effective, "turn_worker_concurrency", 1) or 1
                 ))),
@@ -180,7 +180,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             from polyopus.workers.shutdown import shutdown_workers
 
             shutdown_workers(
-                effective.resolved_db_path(),
+                effective.resolved_database_target(),
                 stop=running.stop if running is not None else None,
                 threads=list(running.threads) if running is not None else None,
                 reason="serve_shutdown",
@@ -353,7 +353,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         from polyopus.platform.db import migrator as m
 
         try:
-            conn = m.connect(effective.resolved_db_path())
+            from polyopus.platform.db.connection import connect_settings
+
+            conn = connect_settings(effective)
             try:
                 row = conn.execute(
                     "SELECT COALESCE(MAX(version), 0) FROM schema_migrations"

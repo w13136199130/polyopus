@@ -167,7 +167,7 @@ def run_jobs_loop(
     queues: tuple[str, ...] | None = None,
     on_tick: Callable[[sqlite3.Connection], None] | None = None,
 ) -> int:
-    from polyopus.platform.db.migrator import connect
+    from polyopus.platform.db.connection import connect_runtime
 
     batches = 0
     conn: sqlite3.Connection | None = None
@@ -178,7 +178,7 @@ def run_jobs_loop(
         ):
             try:
                 if conn is None:
-                    conn = connect(db_path_factory())
+                    conn = connect_runtime(db_path_factory())
                     runtime = register_builtin_handlers(
                         JobRuntime(conn, owner=owner)
                     )
