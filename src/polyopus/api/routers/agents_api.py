@@ -12,6 +12,7 @@ from polyopus.api.deps import get_db, get_store, require_permission
 from polyopus.domains.agents import bundle as agent_bundle
 from polyopus.domains.agents import config_transfer, service
 from polyopus.domains.agents import files as files_service
+from polyopus.domains.agents import templates as templates_service
 from polyopus.domains.capabilities import explain as capability_explain
 from polyopus.domains.capabilities import resolver as capability_resolver
 from polyopus.domains.channels import service as channel_service
@@ -24,6 +25,7 @@ from polyopus.platform.errors import AppError
 from polyopus.platform.events.store import EventStore
 
 router = APIRouter(prefix="/agents", tags=["agents"])
+experts_router = APIRouter(prefix="/experts", tags=["agents"])
 
 
 def _agent_row(
@@ -70,6 +72,20 @@ class AgentCreateBody(BaseModel):
 class AgentBundleImportBody(BaseModel):
     bundle: dict[str, Any]
     name: str | None = Field(default=None, max_length=100)
+
+
+class AgentFromTemplateRequest(BaseModel):
+    template_id: str = Field(
+        min_length=1, max_length=120,
+        validation_alias=AliasChoices("templateId", "template_id"),
+    )
+    name: str | None = Field(default=None, max_length=100)
+    description: str | None = None
+    model: str | None = None
+    storage_backend_id: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("storageBackendId", "storage_backend_id"),
+    )
 
 
 class AgentPatchBody(BaseModel):
@@ -207,9 +223,20 @@ def list_agents(
     )
     return {
         "items": _decorate_storage_many(items, request, user, conn),
-        "templates": list(service.BUILTIN_TEMPLATES),
+        "templates": templates_service.list_templates(conn),
         "tiers": list(agent_bundle.CAPABILITY_TIERS),
     }
+
+
+@experts_router.get("/templates")
+def list_expert_templates(
+    q: str = Query(default=""),
+    tag: str = Query(default=""),
+    _user: User = Depends(require_permission("agent:read")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    """Persisted expert template library, filterable by text and tag."""
+    return {"items": templates_service.list_templates(conn, q=q, tag=tag)}
 
 
 @router.post("", status_code=201)
@@ -223,6 +250,23 @@ def create_agent(
         conn, tenant_id=user.tenant_id, created_by=user.user_id,
         name=body.name, description=body.description, model=body.model,
         system_prompt=body.system_prompt,
+        storage_backend_id=body.storage_backend_id,
+        workspace_root=request.app.state.settings.workspace_dir,
+    ), request, user, conn)
+
+
+@router.post("/from-template", status_code=201)
+def create_agent_from_template(
+    body: AgentFromTemplateRequest,
+    request: Request,
+    user: User = Depends(require_permission("agent:write")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    """Create a draft expert copied from one template row (G-EXP-01)."""
+    return _decorate_storage(templates_service.create_agent_from_template(
+        conn, tenant_id=user.tenant_id, created_by=user.user_id,
+        template_id=body.template_id, name=body.name,
+        description=body.description, model=body.model,
         storage_backend_id=body.storage_backend_id,
         workspace_root=request.app.state.settings.workspace_dir,
     ), request, user, conn)

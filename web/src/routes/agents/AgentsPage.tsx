@@ -499,6 +499,16 @@ export function AgentsPage() {
                     </div>
                     <p>{template.description}</p>
                     <pre className={styles.templatePrompt}>{template.systemPrompt}</pre>
+                    {template.quickPrompts?.length ? (
+                      <p className={styles.templateMeta}>
+                        快捷提示：{template.quickPrompts.join(" / ")}
+                      </p>
+                    ) : null}
+                    {template.requiredTools?.length ? (
+                      <p className={styles.templateMeta}>
+                        所需工具：{template.requiredTools.join("、")}
+                      </p>
+                    ) : null}
                     <div className={styles.templateFoot}>
                       <span>{template.tags.join(" · ")}</span>
                       <Button

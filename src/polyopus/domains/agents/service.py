@@ -33,6 +33,9 @@ BUILTIN_TEMPLATES: tuple[dict[str, Any], ...] = (
         "emoji": "🤖",
         "tier": "basic",
         "tags": ["通用", "写作"],
+        "version": "1.0.0",
+        "quickPrompts": ["帮我整理会议纪要", "写一封简洁的邮件"],
+        "requiredTools": ["fs.read"],
     },
     {
         "id": "engineer",
@@ -43,6 +46,9 @@ BUILTIN_TEMPLATES: tuple[dict[str, Any], ...] = (
         "emoji": "🛠️",
         "tier": "standard",
         "tags": ["工程", "代码"],
+        "version": "1.0.0",
+        "quickPrompts": ["看看这个报错怎么修", "给这个函数补测试"],
+        "requiredTools": ["fs.read", "fs.edit", "shell.exec"],
     },
     {
         "id": "analyst",
@@ -53,6 +59,9 @@ BUILTIN_TEMPLATES: tuple[dict[str, Any], ...] = (
         "emoji": "📊",
         "tier": "standard",
         "tags": ["数据", "分析"],
+        "version": "1.0.0",
+        "quickPrompts": ["分析最近 7 天用量", "对比两个版本的指标"],
+        "requiredTools": ["fs.read", "knowledge.search"],
     },
     {
         "id": "writer",
@@ -63,6 +72,9 @@ BUILTIN_TEMPLATES: tuple[dict[str, Any], ...] = (
         "emoji": "📝",
         "tier": "basic",
         "tags": ["写作", "文档"],
+        "version": "1.0.0",
+        "quickPrompts": ["把材料写成周报", "润色这段文字"],
+        "requiredTools": ["fs.read", "fs.write"],
     },
     {
         "id": "ops",
@@ -73,6 +85,9 @@ BUILTIN_TEMPLATES: tuple[dict[str, Any], ...] = (
         "emoji": "🚦",
         "tier": "standard",
         "tags": ["运维", "排障"],
+        "version": "1.0.0",
+        "quickPrompts": ["列出最近失败的任务", "给出回滚步骤"],
+        "requiredTools": ["fs.read", "shell.exec", "web.search"],
     },
     {
         "id": "researcher",
@@ -83,6 +98,9 @@ BUILTIN_TEMPLATES: tuple[dict[str, Any], ...] = (
         "emoji": "🔬",
         "tier": "standard",
         "tags": ["研究", "分析"],
+        "version": "1.0.0",
+        "quickPrompts": ["查资料并给出处", "对比三个方案的优缺点"],
+        "requiredTools": ["web.search", "web.fetch", "knowledge.search"],
     },
 )
 

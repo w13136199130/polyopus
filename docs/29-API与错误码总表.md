@@ -451,6 +451,8 @@
 | GET | `/agents` | 列表（含模板与能力档） |
 | POST | `/agents` | 创建 |
 | POST | `/agents/import-bundle` | 从单专家 bundle 导入并发布 |
+| POST | `/agents/from-template` | 从模板创建草稿专家：`{templateId,name?,description?,model?,storageBackendId?}`；复制模板提示词/描述/模型；模板不存在 404 `EXPERT_TEMPLATE_NOT_FOUND` |
+| GET | `/experts/templates` | 专家模板库（持久化 `expert_templates`，支持 `q`/`tag` 过滤；含 `quickPrompts/requiredTools/version/source`） |
 | GET | `/agents/{id}/bundle` | 导出单专家 bundle（不含密钥/通道/记忆） |
 | GET | `/agents/{id}` | 详情 |
 | PATCH | `/agents/{id}` | 更新草稿 |

@@ -134,6 +134,7 @@ import type {
   AgentCreateBody,
   AgentFileRenameBody,
   AgentFileWriteBody,
+  AgentFromTemplateRequest,
   AgentPatchBody,
   AgentRollbackBody,
   AgentTestBody,
@@ -1492,6 +1493,18 @@ export const agents = {
     "POST /api/v1/agents",
     (body: AgentCreateBody) =>
       callOpenApi("POST /api/v1/agents", { body }),
+  ),
+  templates: opRoute(
+    "GET /api/v1/experts/templates",
+    (params?: { q?: string; tag?: string }) =>
+      callOpenApi("GET /api/v1/experts/templates", {
+        query: params,
+      }),
+  ),
+  fromTemplate: opRoute(
+    "POST /api/v1/agents/from-template",
+    (body: AgentFromTemplateRequest) =>
+      callOpenApi("POST /api/v1/agents/from-template", { body }),
   ),
   exportBundle: opRoute(
     "GET /api/v1/agents/{agent_id}/bundle",

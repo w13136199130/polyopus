@@ -199,6 +199,17 @@ MODELS: tuple[Model, ...] = (
         f("systemPrompt", "str"), f("model", "str"),
         f("emoji", "str"), f("tags", "arr:str"),
         f("tier", "str", required=False),
+        f("version", "str", required=False),
+        f("source", "str", required=False),
+        f("quickPrompts", "arr:str", required=False),
+        f("requiredTools", "arr:str", required=False),
+    )),
+    Model("AgentTemplateList", (f("items", "arr:obj:AgentTemplate"),)),
+    Model("AgentFromTemplateRequest", (
+        f("templateId", "str"), f("name", "str", required=False),
+        f("description", "str", required=False),
+        f("model", "str", required=False),
+        f("storageBackendId", "str", required=False),
     )),
     Model("CapabilityTier", (
         f("id", "str"), f("name", "str"), f("description", "str"),
@@ -1440,6 +1451,13 @@ OPS: tuple[Op, ...] = (
     Op("POST", "/agents/import-bundle", "importAgentBundle",
        "Create an expert from a portable bundle", "agents",
        "AgentBundleImportResult", body="AgentBundleImportRequest"),
+    Op("POST", "/agents/from-template", "createAgentFromTemplate",
+       "Create a draft expert copied from an expert template", "agents",
+       "Agent", body="AgentFromTemplateRequest"),
+    Op("GET", "/experts/templates", "listExpertTemplates",
+       "List the persisted expert template library", "agents",
+       "AgentTemplateList",
+       params=(Param("q", "query", "str"), Param("tag", "query", "str"))),
     Op("GET", "/agents/{agentId}/subagents/upgrades", "listSubagentUpgrades",
        "List catalog subagents with a newer upstream definition", "agents",
        "SubagentList", params=(Param("agentId", "path", "str", required=True),)),
@@ -2725,7 +2743,7 @@ def assert_valid_name(name: str, where: str) -> None:
 
 
 def validate_spec() -> None:
-    assert len(MODELS) == 341, len(MODELS)
+    assert len(MODELS) == 343, len(MODELS)
     names = {m.name for m in MODELS}
     for m in MODELS:
         assert_valid_name(m.name, "model name")

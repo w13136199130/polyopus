@@ -25,6 +25,7 @@ export interface AgentFileDeleteResponse { name: string; ok: boolean }
 export interface AgentFileListResponse { agentId: string; items: Array<AgentFile> }
 export interface AgentFileRenameBody { to: string }
 export interface AgentFileWriteBody { content: string }
+export interface AgentFromTemplateRequest { description?: string | null; model?: string | null; name?: string | null; storageBackendId?: string | null; templateId: string }
 export interface AgentListResponse { items: Array<AgentRow>; templates: Array<AgentTemplate>; tiers?: Array<CapabilityTier> }
 export interface AgentMarketInfo { name?: string; packId?: string; slug?: string; source?: string }
 export interface AgentPatchBody { avatar?: string | null; color?: string | null; description?: string | null; knowledge?: Array<string> | null; mbti?: string | null; model?: string | null; name?: string | null; status?: string | null; storageBackendId?: string | null; systemPrompt?: string | null; tagline?: string | null; visibility?: string | null }
@@ -33,7 +34,8 @@ export interface AgentRow { agentId: string; avatar?: string; color?: string; cr
 export interface AgentSkillBinding { description: string; emoji: string; enabled: boolean; name: string; packId: string; packName: string; path: string; skillId: string }
 export interface AgentSkillBindingListResponse { items: Array<AgentSkillBinding> }
 export interface AgentSkillItemBody { enabled?: boolean; skillId: string }
-export interface AgentTemplate { description: string; emoji: string; id: string; model: string; name: string; systemPrompt: string; tags: Array<string>; tier?: string }
+export interface AgentTemplate { description: string; emoji: string; id: string; model: string; name: string; quickPrompts?: Array<string>; requiredTools?: Array<string>; source?: string; systemPrompt: string; tags: Array<string>; tier?: string; version?: string }
+export interface AgentTemplateList { items: Array<AgentTemplate> }
 export interface AgentTestBody { message: string }
 export interface AgentTestResponse { status: string; threadId: string; turnId: string }
 export interface AgentToolBody { config?: Record<string, unknown> | null; enabled?: boolean; toolKey: string }
@@ -341,6 +343,7 @@ export const OPENAPI_ROUTES = {
   "GET /api/v1/cron-jobs/{job_id}/runs": "cron_job_runs_api_v1_cron_jobs__job_id__runs_get",
   "GET /api/v1/delegations": "list_delegations_api_v1_delegations_get",
   "GET /api/v1/expert-market": "list_expert_market_api_v1_expert_market_get",
+  "GET /api/v1/experts/templates": "list_expert_templates_api_v1_experts_templates_get",
   "GET /api/v1/groups": "list_groups_api_v1_groups_get",
   "GET /api/v1/groups/access-summary": "group_access_summary_api_v1_groups_access_summary_get",
   "GET /api/v1/groups/options": "group_options_api_v1_groups_options_get",
@@ -477,6 +480,7 @@ export const OPENAPI_ROUTES = {
   "POST /api/v1/admin/storage/backends": "create_backend_api_v1_admin_storage_backends_post",
   "POST /api/v1/admin/storage/backends/{backend_id}/probe": "probe_backend_api_v1_admin_storage_backends__backend_id__probe_post",
   "POST /api/v1/agents": "create_agent_api_v1_agents_post",
+  "POST /api/v1/agents/from-template": "create_agent_from_template_api_v1_agents_from_template_post",
   "POST /api/v1/agents/import-bundle": "import_agent_bundle_api_v1_agents_import_bundle_post",
   "POST /api/v1/agents/{agent_id}/config/copy": "copy_agent_config_api_v1_agents__agent_id__config_copy_post",
   "POST /api/v1/agents/{agent_id}/config/reset": "reset_agent_config_api_v1_agents__agent_id__config_reset_post",
@@ -1899,6 +1903,20 @@ export interface OpenApiOperations {
     response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
+    "422": HTTPValidationError;
+    };
+  };
+  "GET /api/v1/experts/templates": {
+    operationId: "list_expert_templates_api_v1_experts_templates_get";
+    method: "GET";
+    path: "/api/v1/experts/templates";
+    parameters: {
+      path: Record<string, never>;
+      query: { q?: string; tag?: string };
+    };
+    response: AgentTemplateList;
+    responses: {
+    "200": AgentTemplateList;
     "422": HTTPValidationError;
     };
   };
@@ -3822,6 +3840,21 @@ export interface OpenApiOperations {
     method: "POST";
     path: "/api/v1/agents";
   requestBody: AgentCreateBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: AgentRow;
+    responses: {
+    "201": AgentRow;
+    "422": HTTPValidationError;
+    };
+  };
+  "POST /api/v1/agents/from-template": {
+    operationId: "create_agent_from_template_api_v1_agents_from_template_post";
+    method: "POST";
+    path: "/api/v1/agents/from-template";
+  requestBody: AgentFromTemplateRequest;
     parameters: {
       path: Record<string, never>;
       query: Record<string, never>;

@@ -1,6 +1,9 @@
 import { useEffect, useState } from "react";
 import { Button, Drawer, useToast } from "@/components/ui";
-import { useCreateAgent } from "@/features/agents/api";
+import {
+  useCreateAgent,
+  useCreateAgentFromTemplate,
+} from "@/features/agents/api";
 import type { AgentRow, AgentTemplate } from "@/lib/api/wire";
 import styles from "./AgentsPage.module.css";
 
@@ -23,6 +26,7 @@ export function AgentCreateDrawer({
   onCreated,
 }: AgentCreateDrawerProps) {
   const createAgent = useCreateAgent();
+  const createFromTemplate = useCreateAgentFromTemplate();
   const toast = useToast();
   const [template, setTemplate] = useState("");
   const [name, setName] = useState("");
@@ -43,13 +47,12 @@ export function AgentCreateDrawer({
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     try {
-      const selected = templates.find((item) => item.id === template);
-      const created = await createAgent.mutateAsync({
-        name: name.trim(),
-        description: selected?.description,
-        model: selected?.model,
-        systemPrompt: selected?.systemPrompt,
-      });
+      const created = template
+        ? await createFromTemplate.mutateAsync({
+          templateId: template,
+          name: name.trim(),
+        })
+        : await createAgent.mutateAsync({ name: name.trim() });
       onCreated(created);
       onOpenChange(false);
     } catch (err) {
@@ -70,7 +73,7 @@ export function AgentCreateDrawer({
             type="submit"
             form="agent-create-form"
             data-testid="agent-create"
-            loading={createAgent.isPending}
+            loading={createAgent.isPending || createFromTemplate.isPending}
             disabled={!canWrite || !name.trim()}
           >
             创建专家

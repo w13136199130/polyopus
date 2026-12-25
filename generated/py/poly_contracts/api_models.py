@@ -319,6 +319,22 @@ class AgentTemplate(BaseModel):
     emoji: str
     tags: list[str]
     tier: str | None = None
+    version: str | None = None
+    source: str | None = None
+    quickPrompts: list[str] | None = None
+    requiredTools: list[str] | None = None
+
+class AgentTemplateList(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    items: list[AgentTemplate]
+
+class AgentFromTemplateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    templateId: str
+    name: str | None = None
+    description: str | None = None
+    model: str | None = None
+    storageBackendId: str | None = None
 
 class CapabilityTier(BaseModel):
     model_config = ConfigDict(extra="forbid")

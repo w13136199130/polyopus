@@ -117,7 +117,7 @@
 
 | ID | 缺口 | 影响位置 | 补齐动作 |
 |---|---|---|---|
-| G-EXP-01 | 专家模板库、从模板创建（01 B3/B4） | agents 域、`/agents` 模板 Tab、DB | 补 `expert_templates` 表与 `/experts*`、`/agents/from-template`；补 EXP-009..011 |
+| G-EXP-01 | ~~专家模板库、从模板创建（01 B3/B4）~~ → 已补：`0114_expert_templates.sql` 持久化 `expert_templates` 表（`source=builtin` 启动/读取刷新，导入行不被覆盖）；`GET /experts/templates` 支持 `q`/`tag` 过滤并返回 `quickPrompts/requiredTools/version/source`；`POST /agents/from-template` 服务端复制模板提示词/描述/模型创建草稿，未知模板 404 `EXPERT_TEMPLATE_NOT_FOUND`；前端模板卡展示快捷提示与所需工具，新建抽屉改为按模板调用服务端接口 | `domains/agents/templates.py`、`api/routers/agents_api.py`、`web/src/routes/agents/AgentCreateDrawer.tsx` | `28`、`29`、`31`、`35`、`44`、`54`；`tests/integration/test_expert_templates_gexp01.py` |
 | G-EXP-02 | Agent 导入/导出 `.poly`（01 B11 🆕） | agents 域、CLI | 补 `/agents/{id}/export\|import`、包格式与签名 |
 | G-EXP-03 | Agent 级预算/配额 | billing/quota、专家抽屉 | 复用 `quota_limits`，补 `/agents/{id}/budget` 与 UI |
 | G-CHAT-01 | ~~Slash 命令（01 C11 ✅）~~ → 已补：`GET /slash/commands` 服务端命令注册表（new/plan/ask/act/export/help，含 usage/title/description/action/mode，zh-CN/en 本地化与 `Accept-Language`/locale 回退）；前端 Composer `/` 菜单与 `/help` 全部由注册表生成，模式命令驱动会话 mode，导出/新建复用现有动作 | `domains/conversations/slash.py`、`api/routers/chat_assist_api.py`、`web/src/features/chat/components/Composer.tsx` | `28`、`29`、`35`、`44`、`54`；`tests/integration/test_chat_gchat01_gchat02.py` |

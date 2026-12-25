@@ -659,6 +659,66 @@
         "title": "AgentFileWriteBody",
         "type": "object"
       },
+      "AgentFromTemplateRequest": {
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "storageBackendId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storagebackendid"
+          },
+          "templateId": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Templateid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "templateId"
+        ],
+        "title": "AgentFromTemplateRequest",
+        "type": "object"
+      },
       "AgentListResponse": {
         "properties": {
           "items": {
@@ -1068,6 +1128,21 @@
           "name": {
             "type": "string"
           },
+          "quickPrompts": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "requiredTools": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "source": {
+            "type": "string"
+          },
           "systemPrompt": {
             "type": "string"
           },
@@ -1079,6 +1154,9 @@
           },
           "tier": {
             "type": "string"
+          },
+          "version": {
+            "type": "string"
           }
         },
         "required": [
@@ -1089,6 +1167,20 @@
           "model",
           "emoji",
           "tags"
+        ],
+        "type": "object"
+      },
+      "AgentTemplateList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AgentTemplate"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
         ],
         "type": "object"
       },
@@ -12670,6 +12762,48 @@
         ]
       }
     },
+    "/api/v1/agents/from-template": {
+      "post": {
+        "description": "Create a draft expert copied from one template row (G-EXP-01).",
+        "operationId": "create_agent_from_template_api_v1_agents_from_template_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentFromTemplateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentRow"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Agent From Template",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
     "/api/v1/agents/import-bundle": {
       "post": {
         "operationId": "import_agent_bundle_api_v1_agents_import_bundle_post",
@@ -17023,6 +17157,60 @@
         "summary": "Install Expert Agent",
         "tags": [
           "skills"
+        ]
+      }
+    },
+    "/api/v1/experts/templates": {
+      "get": {
+        "description": "Persisted expert template library, filterable by text and tag.",
+        "operationId": "list_expert_templates_api_v1_experts_templates_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "tag",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Tag",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentTemplateList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Expert Templates",
+        "tags": [
+          "agents"
         ]
       }
     },

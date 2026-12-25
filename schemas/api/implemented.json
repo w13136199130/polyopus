@@ -1,5 +1,5 @@
 {
-  "count": 365,
+  "count": 367,
   "ops": [
     {
       "method": "DELETE",
@@ -368,6 +368,10 @@
     {
       "method": "GET",
       "path": "/api/v1/expert-market"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/experts/templates"
     },
     {
       "method": "GET",
@@ -912,6 +916,10 @@
     {
       "method": "POST",
       "path": "/api/v1/agents"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/agents/from-template"
     },
     {
       "method": "POST",

@@ -239,7 +239,12 @@ _model("AgentTemplate", {
     "id": _str(), "name": _str(), "description": _str(),
     "systemPrompt": _str(), "model": _str(), "emoji": _str(),
     "tags": _arr(_str()), "tier": _str(),
+    "version": _str(), "source": _str(),
+    "quickPrompts": _arr(_str()), "requiredTools": _arr(_str()),
 }, ("id", "name", "description", "systemPrompt", "model", "emoji", "tags"))
+_model("AgentTemplateList", {
+    "items": _arr(_ref("AgentTemplate")),
+}, ("items",))
 
 _model("CapabilityTier", {
     "id": _str(), "name": _str(), "description": _str(), "tools": _str(),
@@ -673,6 +678,8 @@ RESPONSES: dict[tuple[str, str], str] = {
 
     ("GET", "/api/v1/agents"): "AgentListResponse",
     ("POST", "/api/v1/agents"): "AgentRow",
+    ("POST", "/api/v1/agents/from-template"): "AgentRow",
+    ("GET", "/api/v1/experts/templates"): "AgentTemplateList",
     ("GET", "/api/v1/agents/{agent_id}/bundle"): "AgentBundle",
     ("POST", "/api/v1/agents/import-bundle"): "AgentBundleImportResult",
     ("PATCH", "/api/v1/agents/{agent_id}"): "AgentRow",

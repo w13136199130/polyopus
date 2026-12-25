@@ -9,7 +9,6 @@
     "cloud_ops": "Cloud host operation log is planned for v1.1",
     "config_versions": "Config version registry endpoint is not implemented",
     "control_sessions": "Remote terminal/browser control is planned for v1.1",
-    "expert_templates": "Expert templates live in built-in code/catalog, not a table",
     "idempotency_keys": "Idempotency currently relies on message/trigger unique keys",
     "instances": "Multi-instance heartbeat registry is planned; worker_leases covers local loops",
     "role_permissions": "RBAC permissions live in roles.permissions_json today",

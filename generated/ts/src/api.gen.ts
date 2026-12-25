@@ -304,6 +304,22 @@ export interface AgentTemplate {
   emoji: string;
   tags: string[];
   tier?: string;
+  version?: string;
+  source?: string;
+  quickPrompts?: string[];
+  requiredTools?: string[];
+}
+
+export interface AgentTemplateList {
+  items: AgentTemplate[];
+}
+
+export interface AgentFromTemplateRequest {
+  templateId: string;
+  name?: string;
+  description?: string;
+  model?: string;
+  storageBackendId?: string;
 }
 
 export interface CapabilityTier {
