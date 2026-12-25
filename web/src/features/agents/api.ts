@@ -45,7 +45,7 @@ export function useImportAgentBundle() {
     mutationFn: (input: {
       bundle: Parameters<typeof agents.importBundle>[0];
       name?: string;
-    }) => agents.importBundle(input.bundle, input.name),
+    }) => agents.importPoly(input.bundle, input.name),
     onSuccess: invalidate,
   });
 }

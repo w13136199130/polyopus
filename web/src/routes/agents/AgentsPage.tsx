@@ -48,6 +48,13 @@ type Scope = "all" | "local" | "cloud" | "shared";
 type View = "card" | "table";
 
 function messageOf(error: unknown): string {
+  if (error && typeof error === "object" && "details" in error) {
+    const details = (error as { details?: Record<string, unknown> }).details;
+    const missing = details?.missing;
+    if (Array.isArray(missing) && missing.length > 0) {
+      return `缺少依赖：${missing.join("、")}`;
+    }
+  }
   return error instanceof Error ? error.message : "操作失败";
 }
 
@@ -340,12 +347,12 @@ export function AgentsPage() {
                     loading={importBundle.isPending}
                     onClick={() => importFileRef.current?.click()}
                   >
-                    导入配置
+                    导入 .poly
                   </Button>
                   <input
                     ref={importFileRef}
                     type="file"
-                    accept="application/json,.json"
+                    accept="application/json,.json,.poly"
                     hidden
                     onChange={(event) => void importFromFile(event)}
                   />

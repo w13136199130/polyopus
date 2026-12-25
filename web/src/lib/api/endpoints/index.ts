@@ -1514,6 +1514,24 @@ export const agents = {
         query: versionId ? { versionId } : undefined,
       }),
   ),
+  exportPoly: opRoute(
+    "GET /api/v1/agents/{agent_id}/export",
+    (agentId: string, versionId?: string) =>
+      callOpenApi("GET /api/v1/agents/{agent_id}/export", {
+        path: { agent_id: agentId },
+        query: versionId ? { versionId } : undefined,
+      }),
+  ),
+  importPoly: opRoute(
+    "POST /api/v1/agents/import",
+    (bundle: AgentBundle, name?: string) => {
+      const body: AgentBundleImportBody = {
+        bundle: bundle as unknown as Record<string, unknown>,
+        ...(name !== undefined ? { name } : {}),
+      };
+      return callOpenApi("POST /api/v1/agents/import", { body });
+    },
+  ),
   importBundle: opRoute(
     "POST /api/v1/agents/import-bundle",
     (bundle: AgentBundle, name?: string) => {

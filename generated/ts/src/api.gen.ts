@@ -346,6 +346,7 @@ export interface AgentBundle {
   manifest: Record<string, unknown>;
   source?: Record<string, unknown>;
   external?: string[];
+  dependencies?: Record<string, unknown>;
 }
 
 export interface AgentBundleImportRequest {

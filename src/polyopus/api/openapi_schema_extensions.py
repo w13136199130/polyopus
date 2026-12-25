@@ -265,6 +265,7 @@ _model("AgentBundleAgent", {
 _model("AgentBundle", {
     "format": _str(), "version": _int(), "agent": _ref("AgentBundleAgent"),
     "manifest": _json(), "source": _json(), "external": _arr(_str()),
+    "dependencies": _json(),
 }, ("format", "version", "agent", "manifest"))
 
 _model("AgentBundleImportResult", {
@@ -679,6 +680,8 @@ RESPONSES: dict[tuple[str, str], str] = {
     ("GET", "/api/v1/agents"): "AgentListResponse",
     ("POST", "/api/v1/agents"): "AgentRow",
     ("POST", "/api/v1/agents/from-template"): "AgentRow",
+    ("POST", "/api/v1/agents/import"): "AgentBundleImportResult",
+    ("GET", "/api/v1/agents/{agent_id}/export"): "AgentBundle",
     ("GET", "/api/v1/experts/templates"): "AgentTemplateList",
     ("GET", "/api/v1/agents/{agent_id}/bundle"): "AgentBundle",
     ("POST", "/api/v1/agents/import-bundle"): "AgentBundleImportResult",

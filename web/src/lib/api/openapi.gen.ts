@@ -4,7 +4,7 @@
 export interface AcceptInviteBody { display_name?: string | null; password: string; token: string }
 export interface AddBudgetBody { additionalCostMicros?: number; additionalTokens?: number }
 export interface AgentBindingsBody { items?: Array<AgentSkillItemBody>; skillIds?: Array<string> }
-export interface AgentBundle { agent: AgentBundleAgent; external?: Array<string>; format: string; manifest: Record<string, unknown>; source?: Record<string, unknown>; version: number }
+export interface AgentBundle { agent: AgentBundleAgent; dependencies?: Record<string, unknown>; external?: Array<string>; format: string; manifest: Record<string, unknown>; source?: Record<string, unknown>; version: number }
 export interface AgentBundleAgent { description?: string; mbti?: string; model?: string; name: string; systemPrompt?: string }
 export interface AgentBundleImportBody { bundle: Record<string, unknown>; name?: string | null }
 export interface AgentBundleImportResult { agentId: string; capabilitiesHash: string; hashMatched: boolean; name: string; sourceHash: string; versionId?: string | null; warnings: Array<string> }
@@ -317,6 +317,7 @@ export const OPENAPI_ROUTES = {
   "GET /api/v1/agents/{agent_id}/channels": "list_agent_channels_api_v1_agents__agent_id__channels_get",
   "GET /api/v1/agents/{agent_id}/effective": "get_agent_effective_api_v1_agents__agent_id__effective_get",
   "GET /api/v1/agents/{agent_id}/explain": "explain_agent_capability_api_v1_agents__agent_id__explain_get",
+  "GET /api/v1/agents/{agent_id}/export": "export_agent_poly_api_v1_agents__agent_id__export_get",
   "GET /api/v1/agents/{agent_id}/files": "list_agent_files_api_v1_agents__agent_id__files_get",
   "GET /api/v1/agents/{agent_id}/files/{name}": "get_agent_file_api_v1_agents__agent_id__files__name__get",
   "GET /api/v1/agents/{agent_id}/publish-diff": "get_publish_diff_api_v1_agents__agent_id__publish_diff_get",
@@ -481,6 +482,7 @@ export const OPENAPI_ROUTES = {
   "POST /api/v1/admin/storage/backends/{backend_id}/probe": "probe_backend_api_v1_admin_storage_backends__backend_id__probe_post",
   "POST /api/v1/agents": "create_agent_api_v1_agents_post",
   "POST /api/v1/agents/from-template": "create_agent_from_template_api_v1_agents_from_template_post",
+  "POST /api/v1/agents/import": "import_agent_poly_api_v1_agents_import_post",
   "POST /api/v1/agents/import-bundle": "import_agent_bundle_api_v1_agents_import_bundle_post",
   "POST /api/v1/agents/{agent_id}/config/copy": "copy_agent_config_api_v1_agents__agent_id__config_copy_post",
   "POST /api/v1/agents/{agent_id}/config/reset": "reset_agent_config_api_v1_agents__agent_id__config_reset_post",
@@ -1543,6 +1545,20 @@ export interface OpenApiOperations {
     response: AgentExplain;
     responses: {
     "200": AgentExplain;
+    "422": HTTPValidationError;
+    };
+  };
+  "GET /api/v1/agents/{agent_id}/export": {
+    operationId: "export_agent_poly_api_v1_agents__agent_id__export_get";
+    method: "GET";
+    path: "/api/v1/agents/{agent_id}/export";
+    parameters: {
+      path: { agent_id: string };
+      query: { versionId?: string | null };
+    };
+    response: AgentBundle;
+    responses: {
+    "200": AgentBundle;
     "422": HTTPValidationError;
     };
   };
@@ -3862,6 +3878,21 @@ export interface OpenApiOperations {
     response: AgentRow;
     responses: {
     "201": AgentRow;
+    "422": HTTPValidationError;
+    };
+  };
+  "POST /api/v1/agents/import": {
+    operationId: "import_agent_poly_api_v1_agents_import_post";
+    method: "POST";
+    path: "/api/v1/agents/import";
+  requestBody: AgentBundleImportBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: AgentBundleImportResult;
+    responses: {
+    "201": AgentBundleImportResult;
     "422": HTTPValidationError;
     };
   };

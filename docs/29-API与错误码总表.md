@@ -451,6 +451,8 @@
 | GET | `/agents` | 列表（含模板与能力档） |
 | POST | `/agents` | 创建 |
 | POST | `/agents/import-bundle` | 从单专家 bundle 导入并发布 |
+| POST | `/agents/import` | 导入 `.poly` 专家包（同 bundle 信封，`{bundle,name?}`），缺失依赖返回 400 `VALIDATION_FAILED` + `details.missing`，写 `agent.import` 审计 |
+| GET | `/agents/{id}/export` | 下载 `.poly` 专家包（`application/vnd.polyopus.expert+json` 附件，含 `dependencies` 清单，`Cache-Control: no-store`，写 `agent.export` 审计；`versionId` 可选） |
 | POST | `/agents/from-template` | 从模板创建草稿专家：`{templateId,name?,description?,model?,storageBackendId?}`；复制模板提示词/描述/模型；模板不存在 404 `EXPERT_TEMPLATE_NOT_FOUND` |
 | GET | `/experts/templates` | 专家模板库（持久化 `expert_templates`，支持 `q`/`tag` 过滤；含 `quickPrompts/requiredTools/version/source`） |
 | GET | `/agents/{id}/bundle` | 导出单专家 bundle（不含密钥/通道/记忆） |

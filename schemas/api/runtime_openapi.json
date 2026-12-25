@@ -77,6 +77,10 @@
           "agent": {
             "$ref": "#/components/schemas/AgentBundleAgent"
           },
+          "dependencies": {
+            "additionalProperties": true,
+            "type": "object"
+          },
           "external": {
             "items": {
               "type": "string"
@@ -12804,6 +12808,48 @@
         ]
       }
     },
+    "/api/v1/agents/import": {
+      "post": {
+        "description": "Import a ``.poly`` package and publish it (G-EXP-02).",
+        "operationId": "import_agent_poly_api_v1_agents_import_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentBundleImportBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentBundleImportResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Import Agent Poly",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
     "/api/v1/agents/import-bundle": {
       "post": {
         "operationId": "import_agent_bundle_api_v1_agents_import_bundle_post",
@@ -13401,6 +13447,65 @@
           }
         },
         "summary": "Explain Agent Capability",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
+    "/api/v1/agents/{agent_id}/export": {
+      "get": {
+        "description": "Download one expert as a ``.poly`` package (G-EXP-02).",
+        "operationId": "export_agent_poly_api_v1_agents__agent_id__export_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "versionId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Versionid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentBundle"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Export Agent Poly",
         "tags": [
           "agents"
         ]

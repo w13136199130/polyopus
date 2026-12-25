@@ -1,5 +1,5 @@
 {
-  "count": 367,
+  "count": 369,
   "ops": [
     {
       "method": "DELETE",
@@ -264,6 +264,10 @@
     {
       "method": "GET",
       "path": "/api/v1/agents/{agent_id}/explain"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/agents/{agent_id}/export"
     },
     {
       "method": "GET",
@@ -920,6 +924,10 @@
     {
       "method": "POST",
       "path": "/api/v1/agents/from-template"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/agents/import"
     },
     {
       "method": "POST",

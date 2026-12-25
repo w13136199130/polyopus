@@ -53,6 +53,9 @@
   "T-EXP-06": [
     "tests/integration/test_tools.py"
   ],
+  "T-EXP-10": [
+    "tests/integration/test_agent_poly_gexp02.py"
+  ],
   "T-EXP-11": [
     "tests/integration/test_expert_templates_gexp01.py"
   ],

@@ -172,17 +172,17 @@ export function AgentEditDrawer({
   async function exportBundle() {
     if (!agent) return;
     try {
-      const data = await agentsApi.exportBundle(agent.agentId);
+      const data = await agentsApi.exportPoly(agent.agentId);
       const blob = new Blob([JSON.stringify(data, null, 2)], {
         type: "application/json",
       });
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement("a");
       anchor.href = url;
-      anchor.download = `${agent.name || agent.agentId}.bundle.json`;
+      anchor.download = `${agent.name || agent.agentId}.poly`;
       anchor.click();
       URL.revokeObjectURL(url);
-      onNotice("已导出专家配置（不含密钥/通道/记忆）");
+      onNotice("已导出专家配置 .poly（不含密钥/通道/记忆）");
     } catch (err) {
       onError(err instanceof Error ? err.message : "导出失败");
     }

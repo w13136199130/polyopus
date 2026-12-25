@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import json
+import re
 from sqlite3 import Connection, Row
 from typing import Any
+from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import AliasChoices, BaseModel, Field
 
 from polyopus.api.deps import get_db, get_store, require_permission
@@ -13,6 +16,7 @@ from polyopus.domains.agents import bundle as agent_bundle
 from polyopus.domains.agents import config_transfer, service
 from polyopus.domains.agents import files as files_service
 from polyopus.domains.agents import templates as templates_service
+from polyopus.domains.audit import service as audit
 from polyopus.domains.capabilities import explain as capability_explain
 from polyopus.domains.capabilities import resolver as capability_resolver
 from polyopus.domains.channels import service as channel_service
@@ -299,6 +303,65 @@ def import_agent_bundle(
         created_by=user.user_id, name=body.name, by=user.user_id,
         workspace_root=request.app.state.settings.workspace_dir,
     )
+
+
+@router.get("/{agent_id}/export")
+def export_agent_poly(
+    agent_id: str,
+    request: Request,
+    version_id: str | None = Query(default=None, alias="versionId"),
+    user: User = Depends(readable_agent),
+    conn: Connection = Depends(get_db),
+) -> Response:
+    """Download one expert as a ``.poly`` package (G-EXP-02)."""
+    bundle = agent_bundle.export_bundle(
+        conn, tenant_id=user.tenant_id, agent_id=agent_id,
+        version_id=version_id,
+        workspace_root=request.app.state.settings.workspace_dir,
+    )
+    body = json.dumps(bundle, ensure_ascii=False, indent=2)
+    audit.record(
+        conn, tenant_id=user.tenant_id, action="agent.export", result="ok",
+        actor_id=user.user_id, resource_type="agent", resource_id=agent_id,
+        detail={"filename": "poly", "bytes": len(body)},
+    )
+    conn.commit()
+    raw_name = str(bundle["agent"]["name"] or agent_id)
+    safe = re.sub(r"[^A-Za-z0-9_.-]+", "_", raw_name).strip("._") or agent_id
+    return Response(
+        content=body,
+        media_type="application/vnd.polyopus.expert+json",
+        headers={
+            "Content-Disposition": (
+                f'attachment; filename="{safe}.poly"; '
+                f"filename*=UTF-8''{quote(raw_name + '.poly')}"
+            ),
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+@router.post("/import", status_code=201)
+def import_agent_poly(
+    body: AgentBundleImportBody,
+    request: Request,
+    user: User = Depends(require_permission("agent:write")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    """Import a ``.poly`` package and publish it (G-EXP-02)."""
+    result = agent_bundle.import_bundle(
+        conn, tenant_id=user.tenant_id, bundle=body.bundle,
+        created_by=user.user_id, name=body.name, by=user.user_id,
+        workspace_root=request.app.state.settings.workspace_dir,
+    )
+    audit.record(
+        conn, tenant_id=user.tenant_id, action="agent.import", result="ok",
+        actor_id=user.user_id, resource_type="agent",
+        resource_id=str(result["agentId"]),
+        detail={"hashMatched": bool(result["hashMatched"])},
+    )
+    conn.commit()
+    return result
 
 
 @router.get("/{agent_id}")

@@ -361,6 +361,7 @@ class AgentBundle(BaseModel):
     manifest: dict[str, Any]
     source: dict[str, Any] | None = None
     external: list[str] | None = None
+    dependencies: dict[str, Any] | None = None
 
 class AgentBundleImportRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")

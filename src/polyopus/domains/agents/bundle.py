@@ -127,6 +127,18 @@ def export_bundle(
         },
         "manifest": manifest,
         "external": list(EXTERNAL_KEYS),
+        "dependencies": dependencies_of(manifest),
+    }
+
+
+def dependencies_of(manifest: Mapping[str, Any]) -> dict[str, list[str]]:
+    """Reference ids an importer must resolve before the bundle is usable."""
+    return {
+        "tools": _ids(manifest, "tools"),
+        "skills": _ids(manifest, "skills"),
+        "knowledge": _ids(manifest, "knowledge"),
+        "connectors": _ids(manifest, "connectors"),
+        "channels": _ids(manifest, "channels"),
     }
 
 
@@ -241,11 +253,16 @@ def _validate_refs(
         "channels": missing_channels,
     }
     if any(problems.values()):
+        missing = sorted(
+            f"{kind}:{item}"
+            for kind, items in problems.items() for item in items
+        )
         raise AppError(
             "VALIDATION_FAILED",
             details={
                 "field": "references",
                 "unknown": {key: value for key, value in problems.items() if value},
+                "missing": missing,
             },
         )
 
@@ -427,5 +444,5 @@ def import_bundle(
 
 __all__ = [
     "BUNDLE_FORMAT", "BUNDLE_VERSION", "CAPABILITY_TIERS", "EXTERNAL_KEYS",
-    "export_bundle", "import_bundle",
+    "dependencies_of", "export_bundle", "import_bundle",
 ]
