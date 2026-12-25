@@ -459,3 +459,83 @@ def test_reload_reverifies_signature_and_fails_closed(
     }
     assert tools["plugin.unit-convert.convert"]["enabledGlobal"] is False
     client.delete("/api/v1/plugins/unit-convert")
+
+
+def test_plugin_ui_entry_and_sibling_assets_are_served_safely(
+    env: tuple[TestClient, str],
+) -> None:
+    client, secret = env
+
+    def package(ui_entry: str | None) -> str:
+        manifest = {
+            "id": "ui-demo",
+            "name": "UI Demo",
+            "version": "1.0.0",
+            "apiVersion": "2.0",
+            "permissions": ["tools:call"],
+            "runtime": {
+                "transport": "stdio", "command": sys.executable,
+                "args": ["server.py"], "cwd": ".", "timeoutSeconds": 15,
+            },
+            "tools": ["echo"],
+        }
+        if ui_entry is not None:
+            manifest["ui"] = ui_entry
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("package/manifest.json", json.dumps(manifest))
+            archive.writestr("package/server.py", _ZIP_SERVER)
+            archive.writestr("package/ui/index.html", "<h1>plugin ui</h1>")
+            archive.writestr("package/ui/card.js", "export default () => 'card';")
+            archive.writestr("package/secret.json", '{"private": true}')
+        return base64.b64encode(buffer.getvalue()).decode("ascii")
+
+    bad = client.post("/api/v1/plugins/install-zip", json={
+        "filename": "ui-demo.zip", "contentBase64": package("ui/missing.js"),
+        "signature": plugins.sign_manifest({
+            "id": "ui-demo", "name": "UI Demo", "version": "1.0.0",
+            "apiVersion": "2.0", "permissions": ["tools:call"],
+            "runtime": {
+                "transport": "stdio", "command": sys.executable,
+                "args": ["server.py"], "cwd": ".", "timeoutSeconds": 15,
+            },
+            "tools": ["echo"], "ui": "ui/missing.js",
+        }, secret),
+    })
+    assert bad.status_code == 400, bad.text
+    assert bad.json()["error"]["details"]["reason"] == "ui_entry_missing"
+
+    manifest = {
+        "id": "ui-demo", "name": "UI Demo", "version": "1.0.0",
+        "apiVersion": "2.0", "permissions": ["tools:call"],
+        "runtime": {
+            "transport": "stdio", "command": sys.executable,
+            "args": ["server.py"], "cwd": ".", "timeoutSeconds": 15,
+        },
+        "tools": ["echo"], "ui": "ui/index.html",
+    }
+    installed = client.post("/api/v1/plugins/install-zip", json={
+        "filename": "ui-demo.zip", "contentBase64": package("ui/index.html"),
+        "signature": plugins.sign_manifest(manifest, secret),
+    })
+    assert installed.status_code == 200, installed.text
+
+    entry = client.get("/api/v1/plugins/ui-demo/ui")
+    assert entry.status_code == 200, entry.text
+    assert entry.headers["content-type"].startswith("text/html")
+    assert "<h1>plugin ui</h1>" in entry.text
+    assert entry.headers["x-content-type-options"] == "nosniff"
+
+    sibling = client.get("/api/v1/plugins/ui-demo/ui/card.js")
+    assert sibling.status_code == 200, sibling.text
+    assert sibling.headers["content-type"].startswith("application/javascript")
+    assert "export default" in sibling.text
+
+    # Path traversal and non-allowlisted files never leave the package UI.
+    traversal = client.get("/api/v1/plugins/ui-demo/ui/..%2Fsecret.json")
+    assert traversal.status_code in (400, 404)
+    unsupported = client.get("/api/v1/plugins/ui-demo/ui/secret.json")
+    assert unsupported.status_code == 404
+
+    client.cookies.clear()
+    assert client.get("/api/v1/plugins/ui-demo/ui").status_code == 401

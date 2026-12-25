@@ -21410,6 +21410,107 @@
         ]
       }
     },
+    "/api/v1/plugins/{plugin_id}/ui": {
+      "get": {
+        "description": "Serve the installed plugin's manifest UI entry and sibling assets.",
+        "operationId": "get_plugin_ui_asset_api_v1_plugins__plugin_id__ui_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plugin_id",
+            "required": true,
+            "schema": {
+              "title": "Plugin Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "asset_path",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Asset Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Plugin Ui Asset",
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/v1/plugins/{plugin_id}/ui/{asset_path}": {
+      "get": {
+        "description": "Serve the installed plugin's manifest UI entry and sibling assets.",
+        "operationId": "get_plugin_ui_asset_api_v1_plugins__plugin_id__ui__asset_path__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plugin_id",
+            "required": true,
+            "schema": {
+              "title": "Plugin Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "asset_path",
+            "required": true,
+            "schema": {
+              "title": "Asset Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Plugin Ui Asset",
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
     "/api/v1/proactive/events": {
       "get": {
         "operationId": "list_events_api_v1_proactive_events_get",

@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -47,6 +48,9 @@ def implemented_ops() -> list[dict[str, str]]:
             return  # static/SPA fallback are not API ops
         if method in ("HEAD", "OPTIONS"):
             return
+        # Starlette route paths retain converters ({asset_path:path}) while
+        # OpenAPI renders the parameter name only; keep both sets comparable.
+        path = re.sub(r"\{([^}:]+):[^}]+\}", r"{\1}", path)
         ops.add((method, path))
 
     def walk(routes: list, prefix: str) -> None:

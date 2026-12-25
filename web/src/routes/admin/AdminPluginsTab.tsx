@@ -718,7 +718,16 @@ export function AdminPluginsTab({
                 <div>
                   <dt>前端 UI</dt>
                   <dd className={styles.mono}>
-                    {selectedPlugin.ui || "暂无 UI"}
+                    {selectedPlugin.ui ? (
+                      <a
+                        href={`/api/v1/plugins/${encodeURIComponent(selectedPlugin.pluginId)}/ui`}
+                        target="_blank"
+                        rel="noreferrer"
+                        data-testid="admin-plugin-ui-link"
+                      >
+                        {selectedPlugin.ui} ↗
+                      </a>
+                    ) : "暂无 UI"}
                   </dd>
                 </div>
                 <div>

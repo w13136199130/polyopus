@@ -24,6 +24,7 @@ from polyopus.domains.plugins import (
     revocations,
     runtime,
     trust,
+    ui_assets,
 )
 from polyopus.domains.plugins.archive import (
     MAX_ZIP_BYTES as MAX_ZIP_BYTES,
@@ -203,6 +204,11 @@ def install_plugin(
     public_key = keys.get(signer, "")
     plugin_id = _check_plugin_id(str(manifest["id"]))
     _validate_install_runtime_paths(manifest, plugin_id, plugins_dir)
+    package_root = _package_dir(plugins_dir, plugin_id)
+    if package_root is not None and package_root.is_dir():
+        ui_assets.validate_ui_manifest(manifest, package_root=package_root)
+    else:
+        ui_assets.validate_ui_manifest(manifest)
     version = str(manifest["version"])
     major = str(manifest["apiVersion"]).split(".")[0]
     revoked = revocations.find_revocation(conn, tenant_id, plugin_id, version)

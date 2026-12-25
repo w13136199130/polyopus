@@ -389,6 +389,8 @@ export const OPENAPI_ROUTES = {
   "GET /api/v1/outbox": "list_outbox_api_v1_outbox_get",
   "GET /api/v1/plugins": "list_plugins_api_v1_plugins_get",
   "GET /api/v1/plugins/market": "list_market_api_v1_plugins_market_get",
+  "GET /api/v1/plugins/{plugin_id}/ui": "get_plugin_ui_asset_api_v1_plugins__plugin_id__ui_get",
+  "GET /api/v1/plugins/{plugin_id}/ui/{asset_path}": "get_plugin_ui_asset_api_v1_plugins__plugin_id__ui__asset_path__get",
   "GET /api/v1/proactive/events": "list_events_api_v1_proactive_events_get",
   "GET /api/v1/proactive/settings": "get_settings_api_v1_proactive_settings_get",
   "GET /api/v1/resource-grants": "list_resource_grants_api_v1_resource_grants_get",
@@ -2403,6 +2405,34 @@ export interface OpenApiOperations {
     response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
+    };
+  };
+  "GET /api/v1/plugins/{plugin_id}/ui": {
+    operationId: "get_plugin_ui_asset_api_v1_plugins__plugin_id__ui_get";
+    method: "GET";
+    path: "/api/v1/plugins/{plugin_id}/ui";
+    parameters: {
+      path: { plugin_id: string };
+      query: { asset_path?: string };
+    };
+    response: unknown;
+    responses: {
+    "200": unknown;
+    "422": HTTPValidationError;
+    };
+  };
+  "GET /api/v1/plugins/{plugin_id}/ui/{asset_path}": {
+    operationId: "get_plugin_ui_asset_api_v1_plugins__plugin_id__ui__asset_path__get";
+    method: "GET";
+    path: "/api/v1/plugins/{plugin_id}/ui/{asset_path}";
+    parameters: {
+      path: { asset_path: string; plugin_id: string };
+      query: Record<string, never>;
+    };
+    response: unknown;
+    responses: {
+    "200": unknown;
+    "422": HTTPValidationError;
     };
   };
   "GET /api/v1/proactive/events": {

@@ -15,7 +15,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from polyopus.domains.plugins import permissions, runtime, trust
+from polyopus.domains.plugins import permissions, runtime, trust, ui_assets
 from polyopus.domains.plugins.manifest import (
     RUNTIME_API_MAJOR,
     _canonical,
@@ -148,6 +148,7 @@ def validate_plugin_package(
             if not rel_raw:
                 continue
             files.append(_safe_zip_rel(rel_raw))
+        ui_assets.validate_ui_manifest(manifest, available_files=files)
         transport = str(runtime_cfg.get("transport") or "stdio")
         if transport == "wasm":
             module_raw = str(
@@ -296,6 +297,7 @@ def install_zip_plugin(
                 )
         temp_dir = Path(tempfile.mkdtemp(dir=root, prefix=f".tmp-{plugin_id}-"))
         try:
+            written: list[str] = []
             for info in infos:
                 raw_name = info.filename.replace("\\", "/")
                 if "__MACOSX/" in raw_name or raw_name.startswith("."):
@@ -314,6 +316,8 @@ def install_zip_plugin(
                     )
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(archive.read(info))
+                written.append(rel)
+            ui_assets.validate_ui_manifest(manifest, available_files=written)
             manifest = dict(manifest)
             manifest["source"] = "zip"
             manifest["packagePath"] = str(final)

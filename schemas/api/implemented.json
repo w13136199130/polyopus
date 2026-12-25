@@ -1,5 +1,5 @@
 {
-  "count": 374,
+  "count": 376,
   "ops": [
     {
       "method": "DELETE",
@@ -508,6 +508,14 @@
     {
       "method": "GET",
       "path": "/api/v1/plugins/market"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/plugins/{plugin_id}/ui"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/plugins/{plugin_id}/ui/{asset_path}"
     },
     {
       "method": "GET",

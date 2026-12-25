@@ -2,16 +2,17 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from sqlite3 import Connection
 from typing import Any
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import AliasChoices, BaseModel, Field
 
 from polyopus.api.deps import get_db, require_permission
 from polyopus.domains.identity.service import User
-from polyopus.domains.plugins import service
+from polyopus.domains.plugins import service, ui_assets
 from polyopus.platform.errors import AppError
 
 router = APIRouter(prefix="/plugins", tags=["plugins"])
@@ -75,6 +76,44 @@ def list_market(
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     return service.list_market_plugins(conn, tenant_id=user.tenant_id)
+
+
+@router.get("/{plugin_id}/ui")
+@router.get("/{plugin_id}/ui/{asset_path:path}")
+def get_plugin_ui_asset(
+    plugin_id: str,
+    request: Request,
+    asset_path: str = "",
+    user: User = Depends(require_permission("extension:read")),
+    conn: Connection = Depends(get_db),
+) -> Response:
+    """Serve the installed plugin's manifest UI entry and sibling assets."""
+    row = conn.execute(
+        "SELECT manifest_json FROM plugins WHERE tenant_id = ? AND plugin_id = ?",
+        (user.tenant_id, plugin_id),
+    ).fetchone()
+    if row is None:
+        raise AppError("NOT_FOUND", details={"pluginId": plugin_id})
+    try:
+        manifest = json.loads(str(row["manifest_json"] or "{}"))
+    except ValueError:
+        manifest = {}
+    manifest = manifest if isinstance(manifest, dict) else {}
+    raw_package = str(manifest.get("packagePath") or "").strip()
+    package_root = Path(raw_package) if raw_package else _plugins_dir(request) / plugin_id
+    if not package_root.is_dir():
+        package_root = _plugins_dir(request) / plugin_id
+    content, media_type = ui_assets.read_ui_asset(
+        manifest, package_root, asset_path=asset_path or None,
+    )
+    return Response(
+        content=content,
+        media_type=media_type,
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 @router.post("/market/validate")
