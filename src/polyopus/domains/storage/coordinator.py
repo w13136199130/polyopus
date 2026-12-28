@@ -361,6 +361,16 @@ def create_forward_run(
     options: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Validate options, persist a queued run + steps, and enqueue the job."""
+    runtime_target = settings.resolved_database_target()
+    if str(getattr(runtime_target, "dialect", "sqlite")) == "postgresql":
+        raise AppError(
+            "CONFLICT",
+            message=(
+                "当前已运行 PostgreSQL，无法再次从 SQLite 执行完整热迁移；"
+                "如需重新迁移，请先回滚到 SQLite。"
+            ),
+            details={"reason": "already_postgresql"},
+        )
     raw = dict(options or {})
     target = str(
         raw.get("targetDatabaseUrl") or raw.get("databaseUrl") or "",
@@ -846,6 +856,16 @@ def run_forward_migration(
     try:
         # 1. preflight
         def do_preflight() -> dict[str, Any]:
+            runtime_target = settings.resolved_database_target()
+            if str(getattr(runtime_target, "dialect", "sqlite")) == "postgresql":
+                raise AppError(
+                    "CONFLICT",
+                    message=(
+                        "当前已运行 PostgreSQL，无法再次从 SQLite 执行完整热迁移；"
+                        "如需重新迁移，请先回滚到 SQLite。"
+                    ),
+                    details={"reason": "already_postgresql"},
+                )
             if not source_path.is_file():
                 raise AppError(
                     "NOT_FOUND", details={"reason": "source_db_missing"},
@@ -941,7 +961,8 @@ def run_forward_migration(
                         )
                         cancelled()
                 report = dual_run.sync_to_target(
-                    source, target, tables=tables, progress=on_table,
+                    source, target, tables=tables,
+                    replace=True, progress=on_table,
                 )
                 return {
                     "totalRows": report["totalRows"],

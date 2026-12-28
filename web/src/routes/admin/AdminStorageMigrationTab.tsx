@@ -200,6 +200,7 @@ export function AdminStorageMigrationTab({
     || currentRollback?.status === "running";
   const trashRows = trashQuery.data?.items ?? [];
   const database = snapshot?.database;
+  const runtimeIsPostgres = database?.driver === "postgresql";
   const defaultBackend = backends.find((item) => item.isDefault) ?? null;
   const rollbackTargetValue = database?.sqlitePath || snapshot?.db.path || "";
 
@@ -256,6 +257,10 @@ export function AdminStorageMigrationTab({
   }
 
   async function startForwardMigration() {
+    if (runtimeIsPostgres) {
+      onError(ct("当前已运行 PostgreSQL，无法再次从 SQLite 执行完整热迁移；如需重新迁移，请先回滚到 SQLite。"));
+      return;
+    }
     if (!targetDatabaseUrl.trim()) {
       onError(ct("请填写目标 PostgreSQL 连接串"));
       return;
@@ -669,6 +674,14 @@ export function AdminStorageMigrationTab({
             <h2>{ct("完整热迁移")}</h2>
             <p>{ct("按步骤执行数据库前向迁移、最终写屏障、文件 outbox 追平、文件/引用校验与原子配置切换。")}</p>
           </div>
+          {runtimeIsPostgres ? (
+            <div
+              className={`${styles.alert} ${styles.alertWarn}`}
+              data-testid="storage-coordinator-already-postgresql"
+            >
+              {ct("当前已运行 PostgreSQL，无法再次从 SQLite 执行完整热迁移；如需重新迁移，请先回滚到 SQLite。")}
+            </div>
+          ) : null}
           <label className={styles.field}>
             <span>{ct("目标 PostgreSQL 连接串")}</span>
             <input
@@ -676,7 +689,7 @@ export function AdminStorageMigrationTab({
               type="text"
               autoComplete="off"
               value={targetDatabaseUrl}
-              disabled={runActive}
+              disabled={runActive || runtimeIsPostgres}
               placeholder="postgresql://user:pass@127.0.0.1:5432/polyopus"
               onChange={(event) => setTargetDatabaseUrl(event.target.value)}
             />
@@ -692,7 +705,7 @@ export function AdminStorageMigrationTab({
                 type="checkbox"
                 data-testid="storage-coordinator-apply-switch"
                 checked={applySwitch}
-                disabled={runActive}
+                disabled={runActive || runtimeIsPostgres}
                 onChange={(event) => setApplySwitch(event.target.checked)}
               />
               <span>{ct("校验通过后原子切换 config.json")}</span>
@@ -710,7 +723,7 @@ export function AdminStorageMigrationTab({
               size="sm"
               data-testid="storage-coordinator-start"
               loading={startMigrationRun.isPending}
-              disabled={runActive}
+              disabled={runActive || runtimeIsPostgres}
               onClick={() => void startForwardMigration()}
             >
               {ct("开始完整迁移")}

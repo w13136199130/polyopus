@@ -168,6 +168,45 @@ def test_pg_notify_publishes_only_on_postgres() -> None:
     assert pg_notify(conn, "th_1") is False
 
 
+def test_list_tables_skips_fts_and_replace_clears_target(tmp_path: Path) -> None:
+    source_path, source = _db(tmp_path, "fts-source.db")
+    target_path, target = _db(tmp_path, "fts-target.db")
+    try:
+        source.execute(
+            'CREATE VIRTUAL TABLE "kb_chunks_fts_kb_x" USING fts5(content)',
+        )
+        now = 1000
+        source.execute(
+            "INSERT INTO tenants (tenant_id, name, status, plan, created_at,"
+            " updated_at) VALUES ('t1', '租户一', 'active', 'free', ?, ?)",
+            (now, now),
+        )
+        target.execute(
+            "INSERT INTO tenants (tenant_id, name, status, plan, created_at,"
+            " updated_at) VALUES ('stale', '旧租户', 'active', 'free', ?, ?)",
+            (now, now),
+        )
+        source.commit()
+        target.commit()
+        tables = dual_run.list_tables(source)
+        assert "kb_chunks_fts_kb_x" not in tables
+        assert not any(name.startswith("kb_chunks_fts_kb_x_") for name in tables)
+        report = dual_run.sync_to_target(
+            source, target, tables=["tenants"], replace=True,
+        )
+        assert report["tables"]["tenants"]["inserted"] >= 1
+        rows = [
+            str(row[0]) for row in target.execute(
+                "SELECT tenant_id FROM tenants",
+            ).fetchall()
+        ]
+        assert "t1" in rows
+        assert "stale" not in rows
+    finally:
+        source.close()
+        target.close()
+
+
 def test_dual_run_compare_shadow_sync_and_rollback_drill(
     tmp_path: Path,
 ) -> None:

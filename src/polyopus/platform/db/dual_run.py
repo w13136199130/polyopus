@@ -14,8 +14,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 import sqlite3
+import struct
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -41,6 +43,10 @@ def _ident(name: str) -> str:
     return name
 
 
+def _quote_ident(name: str) -> str:
+    return f'"{_ident(name)}"'
+
+
 def _row_dict(row: Any) -> dict[str, Any]:
     if isinstance(row, dict):
         return dict(row)
@@ -64,11 +70,23 @@ def list_tables(conn: Any) -> list[str]:
             not in EXCLUDED_TABLES
         ]
     rows = conn.execute(
-        "SELECT name FROM sqlite_master WHERE type='table'"
+        "SELECT name, sql FROM sqlite_master WHERE type='table'"
         " AND name NOT LIKE 'sqlite_%' ORDER BY name"
     ).fetchall()
-    return [str(_row_dict(row)["name"]) for row in rows
-            if str(_row_dict(row)["name"]) not in EXCLUDED_TABLES]
+    entries = [
+        (str(_row_dict(row)["name"]), str(_row_dict(row).get("sql") or ""))
+        for row in rows
+    ]
+    virtual = {
+        name for name, sql in entries
+        if sql.lstrip().upper().startswith("CREATE VIRTUAL TABLE")
+    }
+    return [
+        name for name, _sql in entries
+        if name not in EXCLUDED_TABLES
+        and name not in virtual
+        and not any(name.startswith(f"{table}_") for table in virtual)
+    ]
 
 
 def _primary_key(conn: Any, table: str) -> list[str]:
@@ -102,8 +120,28 @@ def _rows(conn: Any, table: str) -> list[dict[str, Any]]:
     return [_row_dict(row) for row in rows]
 
 
+def _normalise_value(value: Any) -> Any:
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            return value
+        try:
+            # PostgreSQL REAL columns are float32 while SQLite stores float64;
+            # compare at float32 precision so cross-dialect copies are stable.
+            return struct.unpack("f", struct.pack("f", value))[0]
+        except (OverflowError, struct.error):
+            return value
+    if isinstance(value, dict):
+        return {key: _normalise_value(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_normalise_value(item) for item in value]
+    return value
+
+
 def _canonical(row: dict[str, Any]) -> str:
-    return json.dumps(row, ensure_ascii=False, sort_keys=True, default=str)
+    return json.dumps(
+        _normalise_value(row),
+        ensure_ascii=False, sort_keys=True, default=str,
+    )
 
 
 def _pk_key(row: dict[str, Any], pk: list[str]) -> str:
@@ -265,7 +303,29 @@ def shadow_read(
 
 def _fk_dependencies(conn: Any, table: str) -> list[str]:
     if dialect_of_connection(conn) == POSTGRESQL:
-        return []
+        constraints = pg_information_schema_table("table_constraints")
+        column_usage = pg_information_schema_table("constraint_column_usage")
+        try:
+            rows = conn.execute(
+                "SELECT DISTINCT ccu.table_name AS table_name"
+                f" FROM {constraints} tc"
+                f" JOIN {column_usage} ccu"
+                "   ON ccu.constraint_name = tc.constraint_name"
+                "  AND ccu.constraint_schema = tc.constraint_schema"
+                " WHERE tc.constraint_type = 'FOREIGN KEY'"
+                "   AND tc.table_schema = current_schema()"
+                "   AND tc.table_name = ?",
+                (table,),
+            ).fetchall()
+        except Exception:  # noqa: BLE001
+            return []
+        deps: list[str] = []
+        for row in rows:
+            item = _row_dict(row)
+            ref = str(item.get("table_name") or "")
+            if ref and ref not in deps and ref != table:
+                deps.append(ref)
+        return deps
     try:
         rows = conn.execute(f"PRAGMA foreign_key_list({_ident(table)})").fetchall()
     except Exception:  # noqa: BLE001
@@ -307,14 +367,25 @@ def sync_to_target(
     *,
     tables: list[str] | None = None,
     dry_run: bool = False,
+    replace: bool = False,
     progress: Callable[[str, dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
-    """Copy/refresh source rows into the shadow target (idempotent upsert)."""
+    """Copy/refresh source rows into the shadow target (idempotent upsert).
+
+    ``replace`` clears the selected target tables first, which is used for the
+    initial baseline copy so target seed rows with different auto-increment
+    ids cannot conflict with source unique constraints.
+    """
     selected = _ordered_tables(source, tables or list_tables(source))
     target_known = set(list_tables(target))
+    is_pg_target = dialect_of_connection(target) == POSTGRESQL
     stats: dict[str, Any] = {}
     total = 0
     with transaction(target):
+        if replace and not dry_run:
+            present = [table for table in selected if table in target_known]
+            for table in reversed(_ordered_tables(target, present)):
+                target.execute(f"DELETE FROM {_quote_ident(table)}")
         for table in selected:
             _ident(table)
             if table not in target_known:
@@ -322,7 +393,7 @@ def sync_to_target(
                 continue
             source_rows = _rows(source, table)
             pk = _primary_key(source, table)
-            existing_target = _rows(target, table)
+            existing_target = [] if (replace and not dry_run) else _rows(target, table)
             target_keys = {_pk_key(row, pk): row for row in existing_target} if pk else {}
             inserted = updated = skipped = 0
             for row in source_rows:
@@ -335,10 +406,10 @@ def sync_to_target(
                         updated += 1
                         if not dry_run:
                             where = " AND ".join(
-                                f"{_ident(col)} = ?" for col in pk
+                                f"{_quote_ident(col)} = ?" for col in pk
                             )
                             target.execute(
-                                f"DELETE FROM {table} WHERE {where}",
+                                f"DELETE FROM {_quote_ident(table)} WHERE {where}",
                                 tuple(row.get(col) for col in pk),
                             )
                     else:
@@ -347,18 +418,29 @@ def sync_to_target(
                     inserted += 1
                 if dry_run:
                     continue
-                columns = [_ident(name) for name in row.keys()]
+                columns = [_quote_ident(name) for name in row.keys()]
                 placeholders = ", ".join("?" for _ in columns)
                 values = tuple(row[name] for name in row.keys())
+                insert_sql = (
+                    f"INSERT INTO {_quote_ident(table)} ({', '.join(columns)})"
+                    f" VALUES ({placeholders})"
+                )
+                if not pk and is_pg_target:
+                    insert_sql += " ON CONFLICT DO NOTHING"
                 try:
-                    target.execute(
-                        f"INSERT INTO {table} ({', '.join(columns)})"
-                        f" VALUES ({placeholders})",
-                        values,
-                    )
+                    result = target.execute(insert_sql, values)
                 except sqlite3.IntegrityError:
-                    # Duplicate rows in PK-less tables are already present.
+                    if is_pg_target or pk:
+                        raise
+                    # Duplicate rows in PK-less SQLite tables are already present.
                     skipped += 1
+                else:
+                    if (
+                        not pk and is_pg_target
+                        and getattr(result, "rowcount", 1) == 0
+                    ):
+                        inserted -= 1
+                        skipped += 1
             stats[table] = {
                 "sourceRows": len(source_rows),
                 "inserted": inserted,

@@ -323,6 +323,7 @@ export const ADMIN_OPS_EN: Record<string, string> = {
   "这里只读展示当前运行的数据库和默认文件存储；数据库连接配置请前往「数据配置」，文件存储配置请前往「支持存储类型」。": "Read-only view of the active database and default file storage; configure database connections under Data configuration and file storage under Supported storage types.",
   "当前运行数据库": "Active database",
   "当前实际运行数据库": "Actually running database",
+  "当前已运行 PostgreSQL，无法再次从 SQLite 执行完整热迁移；如需重新迁移，请先回滚到 SQLite。": "PostgreSQL is already running; full hot migration from SQLite cannot be started again. Roll back to SQLite first to re-run migration.",
   "待重启生效": "Restart pending",
   "配置已保存，重启服务后生效": "Configuration saved; restart the service to apply",
   "当前默认存储": "Default storage",

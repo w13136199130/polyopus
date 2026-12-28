@@ -680,6 +680,37 @@ def test_recover_migration_state_stale_barrier_and_commit_marker(
     conn.close()
 
 
+def test_forward_migration_rejected_when_runtime_is_postgresql(
+    tmp_path: Path,
+) -> None:
+    db = tmp_path / "pg-runtime.db"
+    conn = m.connect(db)
+    m.apply(conn, m.discover(MIGRATIONS))
+    settings = Settings(
+        env="dev",
+        db_path=db,
+        data_dir=tmp_path / "data",
+        workspace_dir=tmp_path / "workspace",
+        secret_key="pg-runtime-secret",
+        database_url="postgresql://u:p@127.0.0.1:5432/polyopus",
+    )
+    with pytest.raises(AppError) as exc:
+        coordinator.create_forward_run(
+            conn,
+            tenant_id="default",
+            user_id="admin",
+            settings=settings,
+            options={
+                "targetDatabaseUrl": "postgresql://u:p@127.0.0.1:5432/polyopus",
+                "categories": ["attachments"],
+            },
+        )
+    assert exc.value.code == "CONFLICT"
+    assert exc.value.details.get("reason") == "already_postgresql"
+    assert conn.execute("SELECT COUNT(*) FROM migration_runs").fetchone()[0] == 0
+    conn.close()
+
+
 def test_rollback_rebuilds_knowledge_derived_indexes(tmp_path: Path) -> None:
     db = tmp_path / "kb-rollback.db"
     conn = m.connect(db)
