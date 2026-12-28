@@ -237,13 +237,21 @@ export function AdminAppConfigSection({
                         <section className={styles.configSection}>
                           <div className={styles.configSectionHead}>
                             <b>{ct("数据库")}</b>
-                            <p>{ct("控制面数据库。修改连接后必须重启，且不会自动迁移已有数据。")}</p>
+                            <p>{ct("控制面数据库。SQLite 与 PostgreSQL 是两套独立连接配置；修改连接后必须重启，且保存配置本身不会迁移已有数据。")}</p>
                           </div>
                           <div className={styles.configGrid}>
                             <label className={styles.field}>
                               <span>{ct("数据库类型")}</span>
-                              <select value={cfg.database.driver} disabled>
+                              <select
+                                data-testid="app-config-database-driver"
+                                value={cfg.database.driver}
+                                disabled={!canWrite}
+                                onChange={(event) => patchDatabase({
+                                  driver: event.target.value,
+                                })}
+                              >
                                 <option value="sqlite">SQLite</option>
+                                <option value="postgresql">PostgreSQL</option>
                               </select>
                             </label>
                             <label className={styles.field}>
@@ -260,6 +268,21 @@ export function AdminAppConfigSection({
                                 {ct("相对路径基于服务工作目录；当前生效路径：{path}", {
                                   path: configDatabasePath,
                                 })}
+                              </p>
+                            </label>
+                            <label className={styles.field}>
+                              <span>{ct("PostgreSQL 连接串")}</span>
+                              <input
+                                data-testid="app-config-postgres-url"
+                                value={cfg.database.url ?? ""}
+                                disabled={!canWrite}
+                                placeholder="postgresql://user:pass@127.0.0.1:5432/polyopus"
+                                onChange={(event) => patchDatabase({
+                                  url: event.target.value,
+                                })}
+                              />
+                              <p className={styles.hint}>
+                                {ct("仅保存 PostgreSQL 连接配置；SQLite 与 PostgreSQL 之间的数据切换请使用「存储 → 完整热迁移」或「回滚到 SQLite + 本地目录」，切换后重启生效。")}
                               </p>
                             </label>
                           </div>

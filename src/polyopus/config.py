@@ -440,7 +440,9 @@ def normalize_app_config(
         "enable_api_docs": normalized["enable_api_docs"],
         "db_path": Path(sqlite_path),
         "db_driver": driver,
-        "database_url": database_url,
+        # Keep both connection profiles in config.json, but only apply the
+        # PostgreSQL URL when the selected driver is PostgreSQL.
+        "database_url": database_url if driver == "postgresql" else "",
         "tls_enabled": normalized["tls"]["enabled"],
         "tls_acme_staging": normalized["tls"]["acme_staging"],
         "tls_mode": normalized["tls"]["mode"],

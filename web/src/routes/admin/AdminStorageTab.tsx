@@ -190,8 +190,8 @@ const STORAGE_TYPES: StorageTypePreset[] = [
     kind: null, initial: "O", tone: "icon3",
   },
   {
-    key: "postgres", name: "PostgreSQL", badge: "数据库", badgeTone: "badgeNeutral",
-    description: "将 PostgreSQL 表用作结构化存储后端，支持 Schema 隔离；多个专家可共享同一实例。",
+    key: "postgres", name: "PostgreSQL 工作区存储", badge: "工作区存储", badgeTone: "badgeNeutral",
+    description: "将 PostgreSQL 用作专家工作区文件后端（当前尚未接入）；运行数据库的 PostgreSQL 连接请在「应用设置 → 应用配置 → 数据库」中配置。",
     kind: null, initial: "P", tone: "icon1",
   },
   {
@@ -811,6 +811,36 @@ export function AdminStorageTab({
 
           <section
             className={styles.migrationPanel}
+            data-testid="storage-runtime-database-panel"
+          >
+            <div className={styles.storageTypesHead}>
+              <h2>{ct("运行数据库")}</h2>
+              <p>{ct("应用数据库与文件存储是两套独立配置；此处显示当前运行数据库，连接与驱动切换在「应用设置 → 应用配置」中修改。")}</p>
+            </div>
+            <div className={styles.migrationCategories}>
+              <div className={styles.migrationCategoryRow}>
+                <b>{ct("当前数据库")}</b>
+                <span>
+                  {data?.database?.driver === "postgresql" ? "PostgreSQL" : "SQLite"}
+                </span>
+              </div>
+              <div className={styles.migrationCategoryRow}>
+                <b>{ct("SQLite 文件")}</b>
+                <span>{data?.database?.sqlitePath || data?.db.path || "—"}</span>
+              </div>
+              <div className={styles.migrationCategoryRow}>
+                <b>{ct("PostgreSQL 连接")}</b>
+                <span>
+                  {data?.database?.postgresConfigured
+                    ? (data.database.postgresUrlMasked || "—")
+                    : ct("未配置")}
+                </span>
+              </div>
+            </div>
+          </section>
+
+          <section
+            className={styles.migrationPanel}
             data-testid="storage-migration-panel"
           >
             <div className={styles.storageTypesHead}>
@@ -1282,6 +1312,7 @@ export function AdminStorageTab({
 
           <div className={`${styles.alert} ${styles.alertInfo}`}>
             {data?.note}
+            {" "}{ct("数据库连接（SQLite / PostgreSQL）与文件存储分开配置；运行数据库切换请使用完整热迁移或回滚。")}
             {" "}{ct("删除后端只会移除绑定，不会删除本地目录或对象桶；被专家引用时禁止删除。 S3/OSS 通过 S3 兼容 endpoint 接入，凭证加密保存且只写不读。")}
           </div>
         </>

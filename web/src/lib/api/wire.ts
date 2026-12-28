@@ -1515,6 +1515,7 @@ export interface AppConfigFile {
   database: {
     driver: string;
     sqlite_path: string;
+    url: string;
   };
   tls: {
     enabled: boolean;
