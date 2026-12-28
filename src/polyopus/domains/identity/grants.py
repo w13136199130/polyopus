@@ -120,7 +120,7 @@ def group_options(
 ) -> list[dict[str, str]]:
     rows = conn.execute(
         "SELECT group_id, name FROM groups WHERE tenant_id = ?"
-        " ORDER BY name COLLATE NOCASE, id",
+        " ORDER BY LOWER(name), id",
         (tenant_id,),
     ).fetchall()
     return [
@@ -136,7 +136,7 @@ def principal_options(
     users = conn.execute(
         "SELECT user_id, username, display_name FROM users"
         " WHERE tenant_id = ? AND deleted_at IS NULL AND status = 'active'"
-        " ORDER BY username COLLATE NOCASE, id",
+        " ORDER BY LOWER(username), id",
         (tenant_id,),
     ).fetchall()
     return {
@@ -177,7 +177,7 @@ def list_for_resource(
           FROM resource_grants g
          WHERE g.tenant_id = ? AND g.resource_type = ?
            AND g.resource_key = ? AND g.permission = 'view'
-         ORDER BY g.principal_type, principal_name COLLATE NOCASE, g.id
+         ORDER BY g.principal_type, LOWER(principal_name), g.id
         """,
         (tenant_id, _check_type(resource_type), resource_key),
     ).fetchall()
@@ -476,7 +476,7 @@ def group_access_summary(
     now = _now()
     group_rows = conn.execute(
         "SELECT group_id, name, description FROM groups"
-        " WHERE tenant_id = ? ORDER BY name COLLATE NOCASE, id",
+        " WHERE tenant_id = ? ORDER BY LOWER(name), id",
         (tenant_id,),
     ).fetchall()
     member_rows = conn.execute(
@@ -486,7 +486,7 @@ def group_access_summary(
         " JOIN users u ON u.user_id = gm.user_id"
         " WHERE gr.tenant_id = ? AND u.tenant_id = ?"
         "   AND u.deleted_at IS NULL AND u.status = 'active'"
-        " ORDER BY u.username COLLATE NOCASE, u.id",
+        " ORDER BY LOWER(u.username), u.id",
         (tenant_id, tenant_id),
     ).fetchall()
     members: dict[str, list[dict[str, str]]] = {}

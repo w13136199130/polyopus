@@ -858,11 +858,9 @@ def subject_for_actor(
     ).fetchone()
     if row is not None and row[0]:
         return str(row[0])
-    has_table = conn.execute(
-        "SELECT 1 FROM sqlite_master WHERE type = 'table'"
-        " AND name = 'source_actors'",
-    ).fetchone()
-    if has_table is None:
+    from polyopus.platform.db.dialect import table_exists
+
+    if not table_exists(conn, "source_actors"):
         return None
     row = conn.execute(
         "SELECT a.linked_user_id FROM source_actors a JOIN users u"

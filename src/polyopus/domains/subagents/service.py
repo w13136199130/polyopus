@@ -188,7 +188,7 @@ def list_subagents(
     get_agent(conn, tenant_id=tenant_id, agent_id=agent_id)
     rows = conn.execute(
         "SELECT * FROM subagents WHERE tenant_id = ? AND agent_id = ?"
-        " ORDER BY name COLLATE NOCASE, id LIMIT 500",
+        " ORDER BY LOWER(name), id LIMIT 500",
         (tenant_id, agent_id),
     ).fetchall()
     return [_view(row) for row in rows]
@@ -430,7 +430,7 @@ def upgradable_subagents(
     get_agent(conn, tenant_id=tenant_id, agent_id=agent_id)
     rows = conn.execute(
         "SELECT * FROM subagents WHERE tenant_id = ? AND agent_id = ?"
-        " AND catalog_id IS NOT NULL ORDER BY name COLLATE NOCASE, id",
+        " AND catalog_id IS NOT NULL ORDER BY LOWER(name), id",
         (tenant_id, agent_id),
     ).fetchall()
     return [
@@ -517,9 +517,9 @@ def ensure_default_subagent(
     by: str = "system",
 ) -> None:
     """Create the built-in 通用子智能体 once; never resurrect a deleted one."""
-    if conn.execute(
-        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'subagents'",
-    ).fetchone() is None:
+    from polyopus.platform.db.dialect import table_exists
+
+    if not table_exists(conn, "subagents"):
         return  # pre-0046 schema (migration tests); 0047 backfills instead
     existing = conn.execute(
         "SELECT 1 FROM subagents WHERE tenant_id = ? AND agent_id = ?"

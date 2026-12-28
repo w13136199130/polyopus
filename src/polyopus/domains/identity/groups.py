@@ -122,7 +122,7 @@ def list_members(
         "SELECT u.user_id, u.username, u.display_name, u.email, u.status"
         " FROM group_members gm JOIN users u ON u.user_id = gm.user_id"
         " WHERE gm.group_id = ? AND u.tenant_id = ? AND u.deleted_at IS NULL"
-        " ORDER BY u.username COLLATE NOCASE, u.id",
+        " ORDER BY LOWER(u.username), u.id",
         (group_id, tenant_id),
     ).fetchall()
     return [

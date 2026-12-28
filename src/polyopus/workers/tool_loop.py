@@ -637,10 +637,20 @@ def _record_success(
         )
     conn.execute(
         """
-        INSERT OR REPLACE INTO steps
+        INSERT INTO steps
           (tenant_id, step_id, run_id, idx, kind, status, input_json,
            output_json, started_at, finished_at)
         VALUES (?, ?, ?, ?, 'tool', 'completed', ?, ?, ?, ?)
+        ON CONFLICT(step_id) DO UPDATE SET
+          tenant_id = excluded.tenant_id,
+          run_id = excluded.run_id,
+          idx = excluded.idx,
+          kind = excluded.kind,
+          status = excluded.status,
+          input_json = excluded.input_json,
+          output_json = excluded.output_json,
+          started_at = excluded.started_at,
+          finished_at = excluded.finished_at
         """,
         (tenant_id, runs_svc.tool_step_id(run_id, tool_round, call_id), run_id,
          runs_svc.next_tool_step_idx(conn, run_id),
@@ -713,10 +723,20 @@ def _record_failure(
         )
     conn.execute(
         """
-        INSERT OR REPLACE INTO steps
+        INSERT INTO steps
           (tenant_id, step_id, run_id, idx, kind, status, input_json,
            output_json, started_at, finished_at)
         VALUES (?, ?, ?, ?, 'tool', 'failed', ?, ?, ?, ?)
+        ON CONFLICT(step_id) DO UPDATE SET
+          tenant_id = excluded.tenant_id,
+          run_id = excluded.run_id,
+          idx = excluded.idx,
+          kind = excluded.kind,
+          status = excluded.status,
+          input_json = excluded.input_json,
+          output_json = excluded.output_json,
+          started_at = excluded.started_at,
+          finished_at = excluded.finished_at
         """,
         (tenant_id, runs_svc.tool_step_id(run_id, tool_round, call_id), run_id,
          runs_svc.next_tool_step_idx(conn, run_id),

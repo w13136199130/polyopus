@@ -12,6 +12,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 SQLITE = "sqlite"
 POSTGRESQL = "postgresql"
@@ -257,6 +258,56 @@ def split_statements(sql: str) -> list[str]:
     return out
 
 
+def table_exists(conn: Any, name: str) -> bool:
+    """Dialect-neutral table existence probe for runtime compatibility paths."""
+    if dialect_of_connection(conn) == POSTGRESQL:
+        ref = pg_information_schema_table("tables")
+        row = conn.execute(
+            f"SELECT 1 FROM {ref}"
+            " WHERE table_schema = current_schema() AND table_name = ?",
+            (name,),
+        ).fetchone()
+    else:
+        row = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+            (name,),
+        ).fetchone()
+    return row is not None
+
+
+def list_tables(conn: Any) -> list[str]:
+    """List user tables in the current schema (excluding SQLite internals)."""
+    if dialect_of_connection(conn) == POSTGRESQL:
+        ref = pg_information_schema_table("tables")
+        rows = conn.execute(
+            f"SELECT table_name FROM {ref}"
+            " WHERE table_schema = current_schema()"
+            " AND table_type = 'BASE TABLE' ORDER BY table_name",
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table'"
+            " AND name NOT LIKE 'sqlite_%' ORDER BY name",
+        ).fetchall()
+    return [str(row[0]) for row in rows]
+
+
+def table_columns(conn: Any, table: str) -> list[str]:
+    """Return column names for one table on SQLite or PostgreSQL."""
+    if dialect_of_connection(conn) == POSTGRESQL:
+        ref = pg_information_schema_table("columns")
+        rows = conn.execute(
+            f"SELECT column_name FROM {ref}"
+            " WHERE table_schema = current_schema() AND table_name = ?"
+            " ORDER BY ordinal_position",
+            (table,),
+        ).fetchall()
+        return [str(row[0]) for row in rows]
+    quoted = table.replace('"', '""')
+    rows = conn.execute(f'PRAGMA table_info("{quoted}")').fetchall()
+    return [str(row[1]) for row in rows]
+
+
 __all__ = [
     "POSTGRESQL",
     "SQLITE",
@@ -266,10 +317,13 @@ __all__ = [
     "dialect_of_connection",
     "dialect_of_dsn",
     "json_extract_sql",
+    "list_tables",
     "normalize_dialect",
     "now_epoch_sql",
     "parse_database_target",
     "pg_information_schema_table",
     "split_statements",
+    "table_columns",
+    "table_exists",
     "translate_sql",
 ]

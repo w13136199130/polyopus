@@ -22,7 +22,7 @@ from polyopus.domains.conversations import compaction, context_usage, service
 from polyopus.domains.conversations import context as context_svc
 from polyopus.domains.conversations import export as export_svc
 from polyopus.domains.identity.service import User
-from polyopus.platform.db.migrator import connect_readonly
+from polyopus.platform.db.connection import connect_runtime
 from polyopus.platform.events.store import EventStore
 
 router = APIRouter(prefix="/threads", tags=["threads"])
@@ -566,7 +566,7 @@ def replay_events(
         conn, tenant_id=user.tenant_id, thread_id=thread_id,
         user_id=user.user_id, write=False,
     )
-    db_path = request.app.state.settings.resolved_db_path()
+    target = request.app.state.settings.resolved_database_target()
     stream_conn: Connection | None = None
 
     def _read_batch(cursor_value: int) -> list[dict[str, Any]]:
@@ -593,7 +593,7 @@ def replay_events(
         # P1-01: DB I/O happens in a worker thread; in-process EventBus
         # notifications wake followers immediately, with a bounded 0.5s poll
         # for cross-process writers.
-        stream_conn = await asyncio.to_thread(connect_readonly, db_path)
+        stream_conn = await asyncio.to_thread(connect_runtime, target, readonly=True)
         from polyopus.platform.events.bus import bus
         from polyopus.platform.observability import metrics
 

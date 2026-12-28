@@ -217,7 +217,7 @@ def list_backends(
         "SELECT backend_id, name, kind, config_json, secret_enc, status,"
         " is_default, created_at, updated_at FROM storage_backends"
         " WHERE tenant_id = ?"
-        " ORDER BY is_default DESC, name COLLATE NOCASE LIMIT 500",
+        " ORDER BY is_default DESC, LOWER(name) LIMIT 500",
         (tenant_id,),
     ).fetchall()
     return [_view(row) for row in rows]

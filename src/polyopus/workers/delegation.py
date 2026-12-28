@@ -1121,10 +1121,20 @@ async def _execute_delegation(
         ok = False
     conn.execute(
         """
-        INSERT OR REPLACE INTO steps
+        INSERT INTO steps
           (tenant_id, step_id, run_id, idx, kind, status, input_json,
            output_json, started_at, finished_at)
         VALUES (?, ?, ?, ?, 'tool', ?, ?, ?, ?, ?)
+        ON CONFLICT(step_id) DO UPDATE SET
+          tenant_id = excluded.tenant_id,
+          run_id = excluded.run_id,
+          idx = excluded.idx,
+          kind = excluded.kind,
+          status = excluded.status,
+          input_json = excluded.input_json,
+          output_json = excluded.output_json,
+          started_at = excluded.started_at,
+          finished_at = excluded.finished_at
         """,
         (tenant_id,
          runs_svc.tool_step_id(run_id, tool_round, call_id, delegation=True),

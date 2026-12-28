@@ -164,7 +164,7 @@ def _runtime_tools(
                 "SELECT subagent_id, name, COALESCE(description, '') AS description"
                 " FROM subagents WHERE tenant_id = ? AND agent_id = ?"
                 f" AND enabled = 1 AND subagent_id IN ({marks})"
-                " ORDER BY name COLLATE NOCASE",
+                " ORDER BY LOWER(name)",
                 (tenant_id, agent_id, *wanted),
             ).fetchall()
             live = {str(row["subagent_id"]): row for row in rows}

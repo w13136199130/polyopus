@@ -132,15 +132,25 @@ def run_assignment(
         heartbeat_stop.set()
 
 
-def _db_file(conn: sqlite3.Connection) -> str:
+def _db_target(conn: sqlite3.Connection) -> Any:
+    """Return the SQLite path or PostgreSQL DSN for a heartbeat connection."""
+    from polyopus.platform.db.dialect import POSTGRESQL, dialect_of_connection
+
+    if dialect_of_connection(conn) == POSTGRESQL:
+        dsn = str(getattr(conn, "dsn", "") or "")
+        if not dsn:
+            from polyopus.config import load_settings
+
+            dsn = str(load_settings().database_url or "")
+        return dsn
     try:
         rows = conn.execute("PRAGMA database_list").fetchall()
     except sqlite3.Error:
-        return ""
+        return None
     for row in rows:
         if len(row) >= 3 and str(row[1]) == "main" and row[2]:
-            return str(Path(str(row[2])).resolve())
-    return ""
+            return Path(str(row[2])).resolve()
+    return None
 
 
 ASSIGNMENT_HEARTBEAT_SECONDS = 15.0
@@ -154,16 +164,16 @@ def _start_assignment_heartbeat(
         ASSIGNMENT_HEARTBEAT_SECONDS if interval is None else interval
     )
     stop = threading.Event()
-    path = _db_file(conn)
-    if not path:
+    target = _db_target(conn)
+    if not target:
         return stop
 
     def beat() -> None:
-        from polyopus.platform.db.migrator import connect
+        from polyopus.platform.db.connection import open_connection
 
-        hconn: sqlite3.Connection | None = None
+        hconn: Any = None
         try:
-            hconn = connect(Path(path))
+            hconn = open_connection(target)
             while not stop.wait(max(0.05, float(interval_value))):
                 try:
                     cur = hconn.execute(
@@ -174,7 +184,7 @@ def _start_assignment_heartbeat(
                     hconn.commit()
                     if cur.rowcount == 0:
                         return
-                except sqlite3.Error:
+                except Exception:  # noqa: BLE001 - heartbeat is best effort
                     pass
         finally:
             if hconn is not None:

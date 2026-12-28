@@ -230,10 +230,20 @@ def _write_row(
     now = _now()
     conn.execute(
         """
-        INSERT OR REPLACE INTO steps
+        INSERT INTO steps
           (tenant_id, step_id, run_id, idx, kind, status, input_json,
            output_json, started_at, finished_at)
         VALUES (?, ?, ?, ?, ?, 'completed', ?, ?, ?, ?)
+        ON CONFLICT(step_id) DO UPDATE SET
+          tenant_id = excluded.tenant_id,
+          run_id = excluded.run_id,
+          idx = excluded.idx,
+          kind = excluded.kind,
+          status = excluded.status,
+          input_json = excluded.input_json,
+          output_json = excluded.output_json,
+          started_at = excluded.started_at,
+          finished_at = excluded.finished_at
         """,
         (tenant_id, step_id, run_id, idx, kind, input_json, encoded, now, now),
     )

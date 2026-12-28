@@ -652,16 +652,11 @@ def _tenant_data(conn: sqlite3.Connection, tenant_id: str) -> dict[str, list[dic
 
 
 def _tenant_tables(conn: sqlite3.Connection) -> list[str]:
-    names = [
-        str(row[0]) for row in conn.execute(
-            "SELECT name FROM sqlite_master WHERE type = 'table' "
-            "AND name NOT LIKE 'sqlite_%'"
-        ).fetchall()
-    ]
+    from polyopus.platform.db.dialect import list_tables, table_columns
+
     out: list[str] = []
-    for name in names:
-        cols = conn.execute(f'PRAGMA table_info("{name}")').fetchall()
-        if any(str(col[1]) == "tenant_id" for col in cols):
+    for name in list_tables(conn):
+        if "tenant_id" in table_columns(conn, name):
             out.append(name)
     return out
 
@@ -775,11 +770,11 @@ def _purge_tenant(
         conn.execute(
             f"DELETE FROM knowledge_acl WHERE kb_id IN ({place})", kb_ids,
         )
+        from polyopus.platform.db.dialect import list_tables
+
         existing = {
-            str(row[0]) for row in conn.execute(
-                "SELECT name FROM sqlite_master WHERE type = 'table'"
-                " AND (name LIKE 'kb_chunks_fts_%' OR name LIKE 'kb_vec_%')"
-            ).fetchall()
+            name for name in list_tables(conn)
+            if name.startswith("kb_chunks_fts_") or name.startswith("kb_vec_")
         }
         for kb_id in kb_ids:
             for table in (

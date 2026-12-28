@@ -119,10 +119,17 @@ def _user_view(
     }
 
 
+def _role_aggregate(conn: sqlite3.Connection) -> str:
+    from polyopus.platform.db.dialect import POSTGRESQL, dialect_of_connection
+
+    return "string_agg" if dialect_of_connection(conn) == POSTGRESQL else "group_concat"
+
+
 def list_users(conn: sqlite3.Connection, tenant_id: str) -> list[dict[str, Any]]:
+    agg = _role_aggregate(conn)
     rows = conn.execute(
-        """
-        SELECT u.*, group_concat(r.name, ',') AS roles,
+        f"""
+        SELECT u.*, {agg}(r.name, ',') AS roles,
                (SELECT COUNT(*) FROM agents a
                  WHERE a.tenant_id = u.tenant_id AND a.created_by = u.user_id
                    AND a.deleted_at IS NULL) AS agent_count,
@@ -141,9 +148,10 @@ def list_users(conn: sqlite3.Connection, tenant_id: str) -> list[dict[str, Any]]
 
 
 def _get_user(conn: sqlite3.Connection, tenant_id: str, user_id: str) -> sqlite3.Row:
+    agg = _role_aggregate(conn)
     row = conn.execute(
-        """
-        SELECT u.*, group_concat(r.name, ',') AS roles,
+        f"""
+        SELECT u.*, {agg}(r.name, ',') AS roles,
                (SELECT COUNT(*) FROM agents a
                  WHERE a.tenant_id = u.tenant_id AND a.created_by = u.user_id
                    AND a.deleted_at IS NULL) AS agent_count,

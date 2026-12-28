@@ -91,7 +91,7 @@ def list_env_vars(
 ) -> list[dict[str, Any]]:
     rows = conn.execute(
         "SELECT name, value_enc, is_secret, created_at, updated_at"
-        " FROM app_env_vars WHERE tenant_id = ? ORDER BY name COLLATE NOCASE LIMIT 500",
+        " FROM app_env_vars WHERE tenant_id = ? ORDER BY LOWER(name) LIMIT 500",
         (tenant_id,),
     ).fetchall()
     out: list[dict[str, Any]] = []
