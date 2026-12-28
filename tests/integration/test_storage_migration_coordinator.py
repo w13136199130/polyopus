@@ -14,12 +14,14 @@ import pytest
 
 from polyopus.config import Settings
 from polyopus.domains.conversations import attachments as attachments_svc
+from polyopus.domains.knowledge import catalog as knowledge_catalog
 from polyopus.domains.plugins import package_storage
 from polyopus.domains.storage import (
     barrier,
     coordinator,
     outbox,
     references,
+    rollback,
     trash,
 )
 from polyopus.domains.storage import (
@@ -675,4 +677,35 @@ def test_recover_migration_state_stale_barrier_and_commit_marker(
         "SELECT * FROM migration_commit_markers WHERE run_id = ?", (run_id,),
     ).fetchone()
     assert marker_row is not None
+    conn.close()
+
+
+def test_rollback_rebuilds_knowledge_derived_indexes(tmp_path: Path) -> None:
+    db = tmp_path / "kb-rollback.db"
+    conn = m.connect(db)
+    m.apply(conn, m.discover(MIGRATIONS))
+    kb_id = knowledge_catalog.create_kb(
+        conn, "rollback-kb", created_by="u1",
+    )
+    knowledge_catalog.ingest_markdown(
+        conn, kb_id, "doc.md", "# Heading\nhello rollback world",
+        tenant_id="default",
+    )
+    conn.execute(
+        "UPDATE knowledge_chunks SET embedding_json = ? WHERE kb_id = ?",
+        (json.dumps([0.1, 0.2]), kb_id),
+    )
+    conn.execute(
+        "UPDATE knowledge_bases SET embedding_dim = 2 WHERE kb_id = ?",
+        (kb_id,),
+    )
+    conn.commit()
+    warnings = rollback._rebuild_knowledge_indexes(conn)
+    assert warnings == []
+    tables = {
+        str(row[0]) for row in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table'",
+        ).fetchall()
+    }
+    assert f"kb_chunks_fts_{kb_id}" in tables
     conn.close()

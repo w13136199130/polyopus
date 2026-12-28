@@ -888,6 +888,14 @@ export function useStartStorageMigrationRun() {
   });
 }
 
+export function useStartStorageRollback() {
+  const invalidate = useInvalidateMigrationRuns();
+  return useMutation({
+    mutationFn: adminStorage.startRollback,
+    onSuccess: (run) => invalidate(run.runId),
+  });
+}
+
 export function useCancelStorageMigrationRun() {
   const invalidate = useInvalidateMigrationRuns();
   return useMutation({

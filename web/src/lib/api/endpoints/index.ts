@@ -88,6 +88,7 @@ import type {
   TriggerDebugRow,
   ChannelMessageDebugRow,
   SourceView,
+  MigrationRollbackStart,
   MigrationRun,
   MigrationRunStart,
   StorageBackendCreate,
@@ -2290,6 +2291,11 @@ export const adminStorage = {
   startMigrationRun: op("POST", "/admin/storage/migration-runs", (
     body: MigrationRunStart,
   ) => apiFetch<MigrationRun>("/admin/storage/migration-runs", {
+    method: "POST", body: JSON.stringify(body),
+  })),
+  startRollback: op("POST", "/admin/storage/migration-runs/rollback", (
+    body: MigrationRollbackStart,
+  ) => apiFetch<MigrationRun>("/admin/storage/migration-runs/rollback", {
     method: "POST", body: JSON.stringify(body),
   })),
   getMigrationRun: op("GET", "/admin/storage/migration-runs/{run_id}", (

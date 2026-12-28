@@ -356,6 +356,14 @@ PREFLIGHT
 4. 运行全功能 smoke（登录/会话、聊天流、知识库、技能、任务、文件、管理端、后台 worker）。
 5. 验证通过后保留 PG 快照和 S3 只读副本用于重新前进；验证失败则恢复新栈，禁止半切换。
 
+#### 5.3.1 当前已落地（R2 回滚闭环）
+
+- 回滚协调器：`domains/storage/rollback.py` 复用统一 `jobs` 队列（`migration.coordinator`，`mode=rollback`）与 `migration_runs/migration_steps` 进度表，顺序执行：回滚前检查（容量/磁盘/源库版本）→ 开启回滚写屏障并排空 worker → 文件反向同步 S3→本地 → 反向 outbox 追平 → 文件与引用校验 → 获取 PG 快照 → 构建临时 SQLite → PG→SQLite 反向迁移并重建知识库派生索引 → 数据库一致性校验（源快照签名、integrity_check、foreign_key_check）→ 备份旧 SQLite、原子替换目标文件、写 rollback marker 并切回 `config.json` → 解除屏障。
+- 回滚保护：旧 SQLite 文件通过 SQLite backup API 保存为 `*.pre-rollback-<run_id>.bak`；目标 SQLite 在临时候选文件完成校验后才替换；写入源 PG 和目标 SQLite 的 `migration_commit_markers` 记录 `state='rolled_back'`；切配置失败时保留屏障并由启动恢复修复配置；删除/墓碑文件进入本地回收区。
+- 管理入口：`POST /api/v1/admin/storage/migration-runs/rollback` 创建回滚任务，复用 `GET /api/v1/admin/storage/migration-runs[/{run_id}]` 与 `POST .../cancel`；管理端「存储」页新增「回滚到 SQLite + 本地目录」面板，展示 11 个步骤进度、取消和目标路径。
+- 已验证：`tests/integration/test_pg_rollback.py` 在真实 PostgreSQL + Fake S3 上完成 PG→SQLite、S3→本地、旧 SQLite 备份、rollback marker、config 切回及崩溃恢复修复；`test_storage_backends.py` 覆盖回滚 API 入队与源 DSN 脱敏；CI PG16/PG18 矩阵已纳入回滚测试。
+- 说明：当前回滚为同步全量复制（屏障内停机窗口与数据量成正比）；后续可增加反向 changelog 持续复制以缩短停机，或分片/限速断点续传。
+
 ### 5.4 R2 的 RPO、停机与增强
 
 - **RPO**：反向屏障开始后不再接受写请求；屏障前所有已确认写入都在 PG 中并被导出，理论上 RPO=0（相对反向快照）。

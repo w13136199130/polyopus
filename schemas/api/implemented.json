@@ -1,5 +1,5 @@
 {
-  "count": 390,
+  "count": 391,
   "ops": [
     {
       "method": "DELETE",
@@ -968,6 +968,10 @@
     {
       "method": "POST",
       "path": "/api/v1/admin/storage/migration-runs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/admin/storage/migration-runs/rollback"
     },
     {
       "method": "POST",

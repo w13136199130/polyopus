@@ -107,7 +107,30 @@ def _public_options(row: Any) -> dict[str, Any]:
         raw = {}
     if not isinstance(raw, dict):
         raw = {}
+    kind = str(raw.get("kind") or "sqlite_to_pg")
+    if kind == "pg_to_sqlite":
+        return {
+            "kind": kind,
+            "sourceSqlitePath": str(raw.get("targetSqlitePath") or ""),
+            "targetSqlitePath": str(raw.get("targetSqlitePath") or ""),
+            "sourceDatabaseUrlMasked": str(
+                raw.get("sourceDatabaseUrlMasked") or "",
+            ),
+            "targetDatabaseUrlMasked": str(
+                raw.get("targetSqlitePath") or "",
+            ),
+            "fileDirection": str(raw.get("fileDirection") or "s3_to_local"),
+            "categories": list(raw.get("categories") or migrate.CATEGORIES),
+            "delete": bool(raw.get("delete", True)),
+            "applySwitch": bool(raw.get("applySwitch", True)),
+            "configPath": str(raw.get("configPath") or ""),
+            "tables": raw.get("tables"),
+            "drainTimeoutSeconds": float(
+                raw.get("drainTimeoutSeconds") or 15.0
+            ),
+        }
     return {
+        "kind": kind,
         "sourceSqlitePath": str(raw.get("sourceSqlitePath") or ""),
         "targetDatabaseUrlMasked": str(
             raw.get("targetDatabaseUrlMasked") or "",
@@ -129,6 +152,48 @@ def _options_for_run(row: Any, settings: Settings) -> dict[str, Any]:
         raw = {}
     if not isinstance(raw, dict):
         raw = {}
+    kind = str(raw.get("kind") or "sqlite_to_pg")
+    if kind == "pg_to_sqlite":
+        source_pg = str(raw.get("sourceDatabaseUrl") or "")
+        if not source_pg and raw.get("sourceDatabaseUrlEnc"):
+            try:
+                source_pg = secretbox.decrypt(
+                    str(raw["sourceDatabaseUrlEnc"]),
+                    settings.secret_key,
+                    purpose="migration",
+                )
+            except Exception as exc:  # noqa: BLE001
+                raise AppError(
+                    "INTERNAL_ERROR",
+                    details={"reason": "source_url_decrypt_failed"},
+                ) from exc
+        target_sqlite = str(
+            raw.get("targetSqlitePath")
+            or raw.get("sourceSqlitePath")
+            or settings.resolved_db_path()
+        )
+        return {
+            "kind": kind,
+            "sourceDatabaseUrl": source_pg,
+            "sourceDatabaseUrlMasked": str(
+                raw.get("sourceDatabaseUrlMasked") or _mask_target(source_pg),
+            ),
+            "targetSqlitePath": target_sqlite,
+            "sourceSqlitePath": target_sqlite,
+            "targetDatabaseUrl": target_sqlite,
+            "targetDatabaseUrlMasked": target_sqlite,
+            "fileDirection": "s3_to_local",
+            "categories": list(raw.get("categories") or migrate.CATEGORIES),
+            "delete": bool(raw.get("delete", True)),
+            "applySwitch": bool(raw.get("applySwitch", True)),
+            "configPath": str(
+                raw.get("configPath") or resolved_config_path(settings),
+            ),
+            "tables": raw.get("tables"),
+            "drainTimeoutSeconds": float(
+                raw.get("drainTimeoutSeconds") or 15.0
+            ),
+        }
     target = str(raw.get("targetDatabaseUrl") or "")
     if not target and raw.get("targetDatabaseUrlEnc"):
         try:
@@ -143,6 +208,7 @@ def _options_for_run(row: Any, settings: Settings) -> dict[str, Any]:
                 details={"reason": "target_url_decrypt_failed"},
             ) from exc
     return {
+        "kind": kind,
         "sourceSqlitePath": str(
             raw.get("sourceSqlitePath") or settings.resolved_db_path(),
         ),
@@ -213,13 +279,14 @@ def _write_commit_marker(
     schema_version: int,
     source_snapshot: str,
     target_masked: str,
+    state: str = "committed",
 ) -> dict[str, Any]:
     now = _now()
     conn.execute(
         "INSERT INTO migration_commit_markers"
         " (run_id, tenant_id, switch_id, epoch, schema_version,"
         "  source_snapshot, target, state, committed_at)"
-        " VALUES (?, ?, ?, ?, ?, ?, ?, 'committed', ?)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
         " ON CONFLICT(run_id) DO UPDATE SET"
         " tenant_id = excluded.tenant_id, switch_id = excluded.switch_id,"
         " epoch = excluded.epoch, schema_version = excluded.schema_version,"
@@ -228,7 +295,8 @@ def _write_commit_marker(
         " committed_at = excluded.committed_at",
         (
             run_id, tenant_id, switch_id, int(epoch), int(schema_version),
-            source_snapshot[:300], str(target_masked or "")[:300], now,
+            source_snapshot[:300], str(target_masked or "")[:300],
+            str(state or "committed")[:40], now,
         ),
     )
     _commit(conn)
@@ -240,7 +308,7 @@ def _write_commit_marker(
         "schemaVersion": int(schema_version),
         "sourceSnapshot": source_snapshot,
         "target": target_masked,
-        "state": "committed",
+        "state": str(state or "committed"),
         "committedAt": now,
     }
 
@@ -710,6 +778,7 @@ def run_forward_migration(
     drain_timeout = float(options.get("drainTimeoutSeconds") or 15.0)
     summary: dict[str, Any] = {}
     barrier_opened = False
+    commit_marker_written = False
 
     def cancelled() -> None:
         if check_cancelled is not None:
@@ -1123,6 +1192,7 @@ def run_forward_migration(
         # 9. commit marker + atomic config cutover
         if apply_switch:
             def do_cutover() -> dict[str, Any]:
+                nonlocal commit_marker_written
                 cancelled()
                 switch_id = "sw_" + secrets.token_hex(12)
                 epoch_row = conn.execute(
@@ -1168,6 +1238,7 @@ def run_forward_migration(
                     raise
                 finally:
                     target_conn.close()
+                commit_marker_written = True
                 raw = dual_run.switch_config_to_target(
                     config_path, target=target_url,
                     source_sqlite_path=source_path,
@@ -1211,7 +1282,7 @@ def run_forward_migration(
         run_step("barrier_release", do_release, "恢复文件写入")
         _update_run(conn, run_id, status="done", summary=summary, current_step="")
     except JobCancelled:
-        if barrier_opened:
+        if barrier_opened and not commit_marker_written:
             barrier.release_barrier(conn, run_id=run_id)
         _update_run(
             conn, run_id, status="cancelled", error="cancelled",
@@ -1219,7 +1290,7 @@ def run_forward_migration(
         )
         raise
     except Exception as exc:  # noqa: BLE001 - record failure + release barrier
-        if barrier_opened:
+        if barrier_opened and not commit_marker_written:
             try:
                 barrier.release_barrier(conn, run_id=run_id)
                 _update_step(
@@ -1230,8 +1301,14 @@ def run_forward_migration(
                 )
             except Exception:  # noqa: BLE001
                 pass
+        error_text = str(exc)
+        if commit_marker_written:
+            error_text = (
+                "commit marker written but cutover did not complete; "
+                "restart to recover config: " + error_text
+            )
         _update_run(
-            conn, run_id, status="failed", error=str(exc),
+            conn, run_id, status="failed", error=error_text,
             finished=True, current_step="",
         )
         raise

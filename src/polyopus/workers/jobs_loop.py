@@ -151,7 +151,7 @@ def _migration_coordinator_handler(
     ctx: JobContext, payload: dict[str, Any],
 ) -> dict[str, Any]:
     from polyopus.config import load_settings
-    from polyopus.domains.storage import coordinator
+    from polyopus.domains.storage import coordinator, rollback
 
     run_id = str(payload.get("runId") or payload.get("run_id") or "")
     if not run_id:
@@ -160,12 +160,27 @@ def _migration_coordinator_handler(
             details={"field": "payload.runId", "reason": "required"},
         )
     settings = load_settings()
-    ctx.update_result({"phase": "running", "runId": run_id})
-    result = coordinator.run_forward_migration(
-        ctx.conn, run_id, settings, check_cancelled=ctx.check_cancelled,
-    )
+    mode = str(payload.get("mode") or "")
+    if not mode:
+        row = ctx.conn.execute(
+            "SELECT kind FROM migration_runs WHERE run_id = ?", (run_id,),
+        ).fetchone()
+        if row is not None and str(row["kind"]) == "pg_to_sqlite":
+            mode = "rollback"
+    ctx.update_result({
+        "phase": "running", "runId": run_id, "mode": mode or "forward",
+    })
+    if mode == "rollback":
+        result = rollback.run_rollback_migration(
+            ctx.conn, run_id, settings, check_cancelled=ctx.check_cancelled,
+        )
+    else:
+        result = coordinator.run_forward_migration(
+            ctx.conn, run_id, settings, check_cancelled=ctx.check_cancelled,
+        )
     ctx.update_result({
         "phase": "done", "runId": run_id, "status": result["status"],
+        "mode": mode or "forward",
     })
     return {"runId": run_id, "status": result["status"]}
 

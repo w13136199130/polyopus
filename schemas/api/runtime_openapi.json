@@ -6668,6 +6668,83 @@
         "title": "RollbackBody",
         "type": "object"
       },
+      "RollbackMigrationBody": {
+        "properties": {
+          "applySwitch": {
+            "default": true,
+            "title": "Applyswitch",
+            "type": "boolean"
+          },
+          "categories": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Categories"
+          },
+          "configPath": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Configpath"
+          },
+          "delete": {
+            "default": true,
+            "title": "Delete",
+            "type": "boolean"
+          },
+          "sourceDatabaseUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sourcedatabaseurl"
+          },
+          "tables": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tables"
+          },
+          "targetSqlitePath": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Targetsqlitepath"
+          }
+        },
+        "title": "RollbackMigrationBody",
+        "type": "object"
+      },
       "RunListResponse": {
         "properties": {
           "items": {
@@ -13286,6 +13363,49 @@
           }
         },
         "summary": "Start Forward Migration",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/storage/migration-runs/rollback": {
+      "post": {
+        "operationId": "start_rollback_migration_api_v1_admin_storage_migration_runs_rollback_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RollbackMigrationBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Start Rollback Migration Api V1 Admin Storage Migration Runs Rollback Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Start Rollback Migration",
         "tags": [
           "admin"
         ]

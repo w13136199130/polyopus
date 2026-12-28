@@ -600,3 +600,34 @@ def test_write_barrier_blocks_api_mutations(client: TestClient) -> None:
         "/api/v1/workspace/folder", json={"path": "allowed-after-barrier"},
     )
     assert allowed.status_code == 201, allowed.text
+
+
+def test_rollback_run_api_masks_source_and_queues(
+    client: TestClient,
+) -> None:
+    settings = client.app.state.settings
+    target = str(settings.resolved_db_path()) + ".rollback-target"
+    started = client.post(
+        "/api/v1/admin/storage/migration-runs/rollback",
+        json={
+            "sourceDatabaseUrl": "postgresql://u:rollbacksecret@localhost/db",
+            "targetSqlitePath": target,
+            "applySwitch": True,
+            "categories": ["attachments", "workspace"],
+        },
+    )
+    assert started.status_code == 202, started.text
+    assert "rollbacksecret" not in started.text
+    run = started.json()
+    assert run["kind"] == "pg_to_sqlite"
+    assert run["status"] == "queued"
+    assert run["options"]["targetSqlitePath"] == target
+    assert run["options"]["sourceDatabaseUrlMasked"] == (
+        "postgresql://u:***@localhost/db"
+    )
+    assert len(run["steps"]) == 11
+    cancelled = client.post(
+        f"/api/v1/admin/storage/migration-runs/{run['runId']}/cancel"
+    )
+    assert cancelled.status_code == 200, cancelled.text
+    assert cancelled.json()["status"] == "cancelled"

@@ -189,6 +189,7 @@ export interface RefreshBody { refresh_token?: string | null }
 export interface RoleCreateBody { allowedBackendTypes?: Array<string> | null; description?: string | null; maxAgents?: number | null; monthlyTokenLimit?: number | null; name: string; permissions: Array<string>; storageRoots?: Array<string> | null }
 export interface RoleUpdateBody { allowedBackendTypes?: Array<string> | null; description?: string | null; maxAgents?: number | null; monthlyTokenLimit?: number | null; name?: string | null; permissions?: Array<string> | null; storageRoots?: Array<string> | null }
 export interface RollbackBody { version: number }
+export interface RollbackMigrationBody { applySwitch?: boolean; categories?: Array<string> | null; configPath?: string | null; "delete"?: boolean; sourceDatabaseUrl?: string | null; tables?: Array<string> | null; targetSqlitePath?: string | null }
 export interface RunListResponse { items: Array<RunRow>; nextCursor?: string | null }
 export interface RunRow { attempt: number; endedAt?: number | null; id: string; startedAt?: number | null; status: string; turnId: string }
 export interface SearchBody { mode?: "auto" | "lexical" | "dense" | "hybrid"; query: string; rerank?: boolean | null; topK?: number }
@@ -507,6 +508,7 @@ export const OPENAPI_ROUTES = {
   "POST /api/v1/admin/storage/backends/{backend_id}/default": "set_default_backend_api_v1_admin_storage_backends__backend_id__default_post",
   "POST /api/v1/admin/storage/backends/{backend_id}/probe": "probe_backend_api_v1_admin_storage_backends__backend_id__probe_post",
   "POST /api/v1/admin/storage/migration-runs": "start_forward_migration_api_v1_admin_storage_migration_runs_post",
+  "POST /api/v1/admin/storage/migration-runs/rollback": "start_rollback_migration_api_v1_admin_storage_migration_runs_rollback_post",
   "POST /api/v1/admin/storage/migration-runs/{run_id}/cancel": "cancel_forward_migration_api_v1_admin_storage_migration_runs__run_id__cancel_post",
   "POST /api/v1/admin/storage/migrations": "start_storage_migration_api_v1_admin_storage_migrations_post",
   "POST /api/v1/admin/storage/migrations/{job_id}/cancel": "cancel_storage_migration_api_v1_admin_storage_migrations__job_id__cancel_post",
@@ -4055,6 +4057,21 @@ export interface OpenApiOperations {
     method: "POST";
     path: "/api/v1/admin/storage/migration-runs";
   requestBody: ForwardMigrationBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
+    responses: {
+    "202": Record<string, unknown>;
+    "422": HTTPValidationError;
+    };
+  };
+  "POST /api/v1/admin/storage/migration-runs/rollback": {
+    operationId: "start_rollback_migration_api_v1_admin_storage_migration_runs_rollback_post";
+    method: "POST";
+    path: "/api/v1/admin/storage/migration-runs/rollback";
+  requestBody: RollbackMigrationBody;
     parameters: {
       path: Record<string, never>;
       query: Record<string, never>;

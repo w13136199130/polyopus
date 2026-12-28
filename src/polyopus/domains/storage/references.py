@@ -199,11 +199,13 @@ def validate_file_references(
         " JOIN threads t ON t.thread_id = a.thread_id"
         "  AND t.tenant_id = a.tenant_id"
         " WHERE a.tenant_id = ? AND a.kind = 'file'"
-        "   AND a.ref NOT LIKE 'attachment://%'"
-        "   AND a.ref NOT LIKE 'http://%'"
-        "   AND a.ref NOT LIKE 'https://%'"
-        "   AND a.ref NOT LIKE 's3://%'",
-        (tenant_id,),
+        "   AND a.ref NOT LIKE ?"
+        "   AND a.ref NOT LIKE ?"
+        "   AND a.ref NOT LIKE ?"
+        "   AND a.ref NOT LIKE ?",
+        (
+            tenant_id, "attachment://%", "http://%", "https://%", "s3://%",
+        ),
     ).fetchall():
         ref = str(row["ref"] or "").replace("\\", "/").strip().strip("/")
         if not ref:

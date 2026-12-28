@@ -16,6 +16,7 @@ from polyopus.api.deps import get_db, require_permission
 from polyopus.domains.identity.service import User
 from polyopus.domains.storage import coordinator as storage_coordinator
 from polyopus.domains.storage import migrate as storage_migrate
+from polyopus.domains.storage import rollback as storage_rollback
 from polyopus.domains.storage import service as storage_service
 from polyopus.domains.storage import trash as storage_trash
 
@@ -158,6 +159,32 @@ class ForwardMigrationBody(BaseModel):
     )
     categories: list[str] | None = None
     delete: bool = False
+    config_path: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("configPath", "config_path"),
+    )
+    tables: list[str] | None = None
+
+
+class RollbackMigrationBody(BaseModel):
+    source_database_url: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "sourceDatabaseUrl", "source_database_url",
+        ),
+    )
+    target_sqlite_path: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "targetSqlitePath", "target_sqlite_path",
+        ),
+    )
+    apply_switch: bool = Field(
+        default=True,
+        validation_alias=AliasChoices("applySwitch", "apply_switch"),
+    )
+    categories: list[str] | None = None
+    delete: bool = True
     config_path: str | None = Field(
         default=None,
         validation_alias=AliasChoices("configPath", "config_path"),
@@ -369,6 +396,31 @@ def start_forward_migration(
             "targetDatabaseUrl": body.target_database_url,
             "applySwitch": body.apply_switch,
             "fileDirection": body.file_direction,
+            "categories": body.categories,
+            "delete": body.delete,
+            "configPath": body.config_path,
+            "tables": body.tables,
+        },
+    )
+
+
+@router.post("/migration-runs/rollback", status_code=202)
+def start_rollback_migration(
+    body: RollbackMigrationBody,
+    request: Request,
+    user: User = Depends(require_permission("admin:write")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    settings = request.app.state.settings
+    return storage_rollback.create_rollback_run(
+        conn,
+        tenant_id=user.tenant_id,
+        user_id=user.user_id,
+        settings=settings,
+        options={
+            "sourceDatabaseUrl": body.source_database_url,
+            "targetSqlitePath": body.target_sqlite_path,
+            "applySwitch": body.apply_switch,
             "categories": body.categories,
             "delete": body.delete,
             "configPath": body.config_path,

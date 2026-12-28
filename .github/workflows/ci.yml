@@ -266,7 +266,8 @@ jobs:
             tests/integration/test_pg_async_tool.py \
             tests/integration/test_pg_agents.py \
             tests/integration/test_pg_coordinator.py \
-            tests/integration/test_pg_multi_instance.py -q
+            tests/integration/test_pg_multi_instance.py \
+            tests/integration/test_pg_rollback.py -q
 
   # Compatibility matrix: PG16 remains the minimum baseline; PG18 is the
   # current major target. Keep both green before raising production defaults.
@@ -316,7 +317,8 @@ jobs:
             tests/integration/test_pg_async_tool.py \
             tests/integration/test_pg_agents.py \
             tests/integration/test_pg_coordinator.py \
-            tests/integration/test_pg_multi_instance.py -q
+            tests/integration/test_pg_multi_instance.py \
+            tests/integration/test_pg_rollback.py -q
 
   # P3-11: mutation score on critical modules + changed-line coverage.
   quality:

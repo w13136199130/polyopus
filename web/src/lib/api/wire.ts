@@ -767,8 +767,11 @@ export type MigrationStepStatus =
   | "cancelled";
 
 export interface MigrationRunOptions {
+  kind?: "sqlite_to_pg" | "pg_to_sqlite";
   sourceSqlitePath: string;
   targetDatabaseUrlMasked: string;
+  sourceDatabaseUrlMasked?: string;
+  targetSqlitePath?: string;
   fileDirection: StorageMigrationDirection;
   categories: StorageMigrationCategory[];
   delete: boolean;
@@ -811,6 +814,16 @@ export interface MigrationRunStart {
   targetDatabaseUrl: string;
   applySwitch?: boolean;
   fileDirection?: StorageMigrationDirection;
+  categories?: StorageMigrationCategory[];
+  delete?: boolean;
+  configPath?: string;
+  tables?: string[];
+}
+
+export interface MigrationRollbackStart {
+  sourceDatabaseUrl?: string;
+  targetSqlitePath?: string;
+  applySwitch?: boolean;
   categories?: StorageMigrationCategory[];
   delete?: boolean;
   configPath?: string;

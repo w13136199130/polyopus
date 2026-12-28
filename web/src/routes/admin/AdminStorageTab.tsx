@@ -14,6 +14,7 @@ import {
   useSetDefaultStorageBackend,
   useStartStorageMigration,
   useStartStorageMigrationRun,
+  useStartStorageRollback,
   useStorageBackends,
   useStorageMigration,
   useStorageMigrationRun,
@@ -286,12 +287,18 @@ export function AdminStorageTab({
   const migrationRuns = useStorageMigrationRuns();
   const startMigrationRun = useStartStorageMigrationRun();
   const cancelMigrationRun = useCancelStorageMigrationRun();
+  const startRollback = useStartStorageRollback();
   const trashQuery = useStorageTrash();
   const restoreTrash = useRestoreStorageTrash();
   const purgeTrash = usePurgeStorageTrash();
   const [targetDatabaseUrl, setTargetDatabaseUrl] = useState("");
   const [applySwitch, setApplySwitch] = useState(false);
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
+  const [targetSqlitePath, setTargetSqlitePath] = useState("");
+  const [rollbackApplySwitch, setRollbackApplySwitch] = useState(true);
+  const [activeRollbackRunId, setActiveRollbackRunId] = useState<string | null>(
+    null,
+  );
   const [sub, setSub] = useState<StorageSubTab>("mine");
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<StorageBackendRow | null>(null);
@@ -328,14 +335,26 @@ export function AdminStorageTab({
   const progressPercent = Math.max(
     0, Math.min(100, currentJob?.progress?.percent ?? 0),
   );
-  const latestRun = migrationRuns.data?.items[0] ?? null;
+  const runItems = migrationRuns.data?.items ?? [];
+  const latestRun = runItems.find((run) => run.kind !== "pg_to_sqlite") ?? null;
   const observedRunId = activeRunId ?? latestRun?.runId ?? null;
   const runQuery = useStorageMigrationRun(observedRunId);
   const currentRun = runQuery.data
-    ?? migrationRuns.data?.items.find((run) => run.runId === observedRunId)
+    ?? runItems.find((run) => run.runId === observedRunId)
     ?? latestRun;
   const runActive = currentRun?.status === "queued"
     || currentRun?.status === "running";
+  const latestRollbackRun = runItems.find(
+    (run) => run.kind === "pg_to_sqlite",
+  ) ?? null;
+  const observedRollbackRunId = activeRollbackRunId
+    ?? latestRollbackRun?.runId ?? null;
+  const rollbackRunQuery = useStorageMigrationRun(observedRollbackRunId);
+  const currentRollback = rollbackRunQuery.data
+    ?? runItems.find((run) => run.runId === observedRollbackRunId)
+    ?? latestRollbackRun;
+  const rollbackActive = currentRollback?.status === "queued"
+    || currentRollback?.status === "running";
   const trashRows = trashQuery.data?.items ?? [];
 
   useEffect(() => {
@@ -538,6 +557,37 @@ export function AdminStorageTab({
     try {
       const run = await cancelMigrationRun.mutateAsync(currentRun.runId);
       setActiveRunId(run.runId);
+      onNotice(ct("已取消文件迁移任务"));
+    } catch (error) {
+      onError(messageOf(error));
+    }
+  }
+
+  async function startRollbackMigration() {
+    if (migrationCategories.length === 0) {
+      onError(ct("请至少选择一个文件类别"));
+      return;
+    }
+    try {
+      const run = await startRollback.mutateAsync({
+        targetSqlitePath: targetSqlitePath.trim() || undefined,
+        applySwitch: rollbackApplySwitch,
+        categories: migrationCategories,
+        delete: true,
+      });
+      setActiveRollbackRunId(run.runId);
+      setTargetSqlitePath("");
+      onNotice(ct("已提交回滚任务"));
+    } catch (error) {
+      onError(messageOf(error));
+    }
+  }
+
+  async function cancelRollbackMigration() {
+    if (!currentRollback) return;
+    try {
+      const run = await cancelMigrationRun.mutateAsync(currentRollback.runId);
+      setActiveRollbackRunId(run.runId);
       onNotice(ct("已取消文件迁移任务"));
     } catch (error) {
       onError(messageOf(error));
@@ -1028,6 +1078,122 @@ export function AdminStorageTab({
                       key={step.stepKey}
                       className={styles.coordinatorStep}
                       data-testid={`storage-coordinator-step-${step.stepKey}`}
+                    >
+                      <div className={styles.coordinatorStepHead}>
+                        <span>{step.seq}. {ct(step.title)}</span>
+                        <span className={`${styles.badge} ${migrationStepTone(step.status)}`}>
+                          {migrationStepStatusLabel(step.status)}
+                        </span>
+                      </div>
+                      {step.status === "running" ? (
+                        <div className={styles.migrationBar}>
+                          <span style={{
+                            width: `${Math.max(0, Math.min(100, step.progress * 100))}%`,
+                          }} />
+                        </div>
+                      ) : null}
+                      {step.message ? (
+                        <span className={styles.migrationMuted}>{step.message}</span>
+                      ) : null}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+          </section>
+
+          <section
+            className={styles.migrationPanel}
+            data-testid="storage-rollback-panel"
+          >
+            <div className={styles.storageTypesHead}>
+              <h2>{ct("回滚到 SQLite + 本地目录")}</h2>
+              <p>{ct("在写屏障内从 PostgreSQL 与对象存储反向迁移到 SQLite 和本地默认目录，校验通过后备份旧 SQLite 并切回配置。")}</p>
+            </div>
+            <label className={styles.field}>
+              <span>{ct("目标 SQLite 文件路径（留空使用当前配置路径）")}</span>
+              <input
+                data-testid="storage-rollback-target"
+                value={targetSqlitePath}
+                disabled={rollbackActive}
+                placeholder="data/polyopus.db"
+                onChange={(event) => setTargetSqlitePath(event.target.value)}
+              />
+            </label>
+            <div className={styles.migrationOptions}>
+              <label className={styles.migrationCheck}>
+                <input
+                  type="checkbox"
+                  data-testid="storage-rollback-apply-switch"
+                  checked={rollbackApplySwitch}
+                  disabled={rollbackActive}
+                  onChange={(event) => setRollbackApplySwitch(event.target.checked)}
+                />
+                <span>{ct("校验通过后切换 config.json 到 SQLite")}</span>
+              </label>
+              <span className={styles.migrationHint}>
+                {ct("回滚会先暂停写入并等待 worker 排空；旧 SQLite 会保留为备份。")}
+              </span>
+            </div>
+            <div className={styles.migrationActions}>
+              <span className={styles.migrationHint}>
+                {ct("使用上方选择的文件类别；回滚方向固定为对象存储 → 本地。")}
+              </span>
+              <span className={styles.spacer} />
+              <Button
+                size="sm"
+                data-testid="storage-rollback-start"
+                loading={startRollback.isPending}
+                disabled={rollbackActive}
+                onClick={() => void startRollbackMigration()}
+              >
+                {ct("开始回滚")}
+              </Button>
+            </div>
+            {currentRollback ? (
+              <div
+                className={styles.migrationStatus}
+                data-testid="storage-rollback-status"
+              >
+                <div className={styles.migrationStatusHead}>
+                  <b>{ct("最近回滚")}</b>
+                  <span className={`${styles.badge} ${migrationTone(
+                    currentRollback.status === "queued" ? "pending"
+                      : currentRollback.status === "running" ? "running"
+                        : currentRollback.status === "done" ? "done"
+                          : currentRollback.status === "cancelled" ? "cancelled"
+                            : "failed",
+                  )}`}>
+                    {migrationRunStatusLabel(currentRollback.status)}
+                  </span>
+                  <span className={styles.migrationMuted}>
+                    {currentRollback.options.targetSqlitePath
+                      || currentRollback.options.targetDatabaseUrlMasked}
+                  </span>
+                  <span className={styles.spacer} />
+                  {rollbackActive ? (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      data-testid="storage-rollback-cancel"
+                      loading={cancelMigrationRun.isPending}
+                      onClick={() => void cancelRollbackMigration()}
+                    >
+                      {ct("取消任务")}
+                    </Button>
+                  ) : null}
+                </div>
+                {currentRollback.error ? (
+                  <p className={styles.migrationError}>
+                    {ct("错误：{error}", { error: currentRollback.error })}
+                  </p>
+                ) : null}
+                <div className={styles.coordinatorSteps}>
+                  {currentRollback.steps.map((step) => (
+                    <div
+                      key={step.stepKey}
+                      className={styles.coordinatorStep}
+                      data-testid={`storage-rollback-step-${step.stepKey}`}
                     >
                       <div className={styles.coordinatorStepHead}>
                         <span>{step.seq}. {ct(step.title)}</span>
