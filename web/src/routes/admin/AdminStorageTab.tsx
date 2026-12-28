@@ -123,11 +123,6 @@ const STORAGE_TYPES: StorageTypePreset[] = [
     kind: null, initial: "O", tone: "icon3",
   },
   {
-    key: "postgres", name: "PostgreSQL 工作区存储", badge: "工作区存储", badgeTone: "badgeNeutral",
-    description: "将 PostgreSQL 用作专家工作区文件后端（当前尚未接入）；运行数据库的 PostgreSQL 连接请在「应用设置 → 应用配置 → 数据库」中配置。",
-    kind: null, initial: "P", tone: "icon1",
-  },
-  {
     key: "s3-custom", name: "自定义（S3 兼容）", badge: "对象存储", badgeTone: "badgeBlue",
     description: "任意 S3 兼容服务，如 MinIO、Ceph、Cloudflare R2；需自行填写 Endpoint 与访问密钥。",
     kind: "s3", initial: "S", tone: "icon2",

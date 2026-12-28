@@ -1,12 +1,15 @@
 /** Admin storage migrations: file sync, full hot migration, rollback, recycle area. */
 
 import { useEffect, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { Button, Tabs } from "@/components/ui";
 import {
+  useAdminApp,
   useCancelStorageMigration,
   useCancelStorageMigrationRun,
   usePurgeStorageTrash,
   useRestoreStorageTrash,
+  useSaveAppConfig,
   useStartStorageMigration,
   useStartStorageMigrationRun,
   useStartStorageRollback,
@@ -128,6 +131,10 @@ export function AdminStorageMigrationTab({
   onError: (message: string) => void;
 }) {
   const ct = useAdminOpsT();
+  const queryClient = useQueryClient();
+  const appQuery = useAdminApp();
+  const saveAppConfig = useSaveAppConfig();
+  const rawConfig = appQuery.data?.config.raw;
   const migrations = useStorageMigrations();
   const startMigration = useStartStorageMigration();
   const cancelMigration = useCancelStorageMigration();
@@ -140,6 +147,10 @@ export function AdminStorageMigrationTab({
   const purgeTrash = usePurgeStorageTrash();
 
   const [sub, setSub] = useState<MigrationSubTab>("files");
+  const [dbDriver, setDbDriver] = useState("sqlite");
+  const [dbSqlitePath, setDbSqlitePath] = useState("");
+  const [dbPostgresUrl, setDbPostgresUrl] = useState("");
+  const [dbDraftReady, setDbDraftReady] = useState(false);
   const [migrationDirection, setMigrationDirection] = useState<StorageMigrationDirection>(
     "local_to_s3",
   );
@@ -203,6 +214,15 @@ export function AdminStorageMigrationTab({
     setTargetDatabaseUrl(database.postgresUrl || "");
     setTargetUrlInitialized(true);
   }, [database, targetUrlInitialized]);
+
+  useEffect(() => {
+    if (dbDraftReady || !rawConfig) return;
+    const cfg = rawConfig.database;
+    setDbDriver(String(cfg?.driver || "sqlite"));
+    setDbSqlitePath(String(cfg?.sqlite_path || ""));
+    setDbPostgresUrl(String(cfg?.url || ""));
+    setDbDraftReady(true);
+  }, [rawConfig, dbDraftReady]);
 
   function migrationCategoryLabel(key: StorageMigrationCategory): string {
     const item = STORAGE_MIGRATION_CATEGORIES.find((entry) => entry.key === key);
@@ -338,6 +358,24 @@ export function AdminStorageMigrationTab({
     }
   }
 
+  async function saveDatabaseConfig() {
+    if (!rawConfig) return;
+    try {
+      await saveAppConfig.mutateAsync({
+        ...rawConfig,
+        database: {
+          driver: dbDriver,
+          sqlite_path: dbSqlitePath.trim(),
+          url: dbPostgresUrl.trim(),
+        },
+      });
+      await queryClient.invalidateQueries({ queryKey: ["admin-storage"] });
+      onNotice(ct("已保存数据库连接配置，重启服务后生效"));
+    } catch (error) {
+      onError(messageOf(error));
+    }
+  }
+
   function renderRunStatus(run: MigrationRun, mode: "forward" | "rollback") {
     const percent = runPercent(run);
     const active = mode === "forward" ? runActive : rollbackActive;
@@ -436,25 +474,61 @@ export function AdminStorageMigrationTab({
       >
         <div className={styles.storageTypesHead}>
           <h2>{ct("运行数据库")}</h2>
-          <p>{ct("应用数据库与文件存储是两套独立配置；此处显示当前运行数据库，连接与驱动切换在「应用设置 → 应用配置」中修改。")}</p>
+          <p>{ct("应用数据库与文件存储是两套独立配置；SQLite 与 PostgreSQL 连接配置可同时保留，按需选择当前运行数据库。")}</p>
         </div>
-        <div className={styles.migrationCategories}>
-          <div className={styles.migrationCategoryRow}>
-            <b>{ct("当前数据库")}</b>
-            <span>{database?.driver === "postgresql" ? "PostgreSQL" : "SQLite"}</span>
-          </div>
-          <div className={styles.migrationCategoryRow}>
-            <b>{ct("SQLite 文件")}</b>
-            <span>{database?.sqlitePath || snapshot?.db.path || "—"}</span>
-          </div>
-          <div className={styles.migrationCategoryRow}>
-            <b>{ct("PostgreSQL 连接")}</b>
-            <span>
-              {database?.postgresConfigured
-                ? (database.postgresUrlMasked || "—")
-                : ct("未配置")}
-            </span>
-          </div>
+        <span className={styles.migrationMuted}>
+          {ct("当前运行数据库：{driver}", {
+            driver: database?.driver === "postgresql" ? "PostgreSQL" : "SQLite",
+          })}
+        </span>
+        <div className={styles.migrationGrid}>
+          <label className={styles.field}>
+            <span>{ct("数据库类型")}</span>
+            <select
+              data-testid="storage-database-driver"
+              value={dbDriver}
+              disabled={!rawConfig || saveAppConfig.isPending}
+              onChange={(event) => setDbDriver(event.target.value)}
+            >
+              <option value="sqlite">SQLite</option>
+              <option value="postgresql">PostgreSQL</option>
+            </select>
+          </label>
+          <label className={styles.field}>
+            <span>{ct("SQLite 文件")}</span>
+            <input
+              data-testid="storage-database-sqlite"
+              value={dbSqlitePath}
+              disabled={!rawConfig || saveAppConfig.isPending}
+              placeholder={database?.sqlitePath || snapshot?.db.path || "data/polyopus.db"}
+              onChange={(event) => setDbSqlitePath(event.target.value)}
+            />
+          </label>
+        </div>
+        <label className={styles.field}>
+          <span>{ct("PostgreSQL 连接串")}</span>
+          <input
+            data-testid="storage-database-postgres"
+            value={dbPostgresUrl}
+            disabled={!rawConfig || saveAppConfig.isPending}
+            placeholder="postgresql://user:pass@127.0.0.1:5432/polyopus"
+            onChange={(event) => setDbPostgresUrl(event.target.value)}
+          />
+        </label>
+        <div className={styles.migrationActions}>
+          <span className={styles.migrationHint}>
+            {ct("保存只修改连接配置；SQLite 与 PostgreSQL 之间的数据切换请使用「完整热迁移」或「回滚到 SQLite」，保存后需重启服务生效。")}
+          </span>
+          <span className={styles.spacer} />
+          <Button
+            size="sm"
+            data-testid="storage-database-save"
+            loading={saveAppConfig.isPending}
+            disabled={!rawConfig || !dbDraftReady || saveAppConfig.isPending}
+            onClick={() => void saveDatabaseConfig()}
+          >
+            {ct("保存数据库配置")}
+          </Button>
         </div>
       </section>
 
