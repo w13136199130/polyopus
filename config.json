@@ -1,0 +1,33 @@
+{
+  "bind_host": "127.0.0.1",
+  "port": 8000,
+  "log_level": "info",
+  "max_upload_mb": 10,
+  "cors_origins": [],
+  "access_token_ttl_seconds": 28800,
+  "session_ttl_seconds": 2592000,
+  "approval_ttl_seconds": 600,
+  "audit_retention_days": 365,
+  "daily_cost_budget_micros": 0,
+  "skill_prompt_mode": "index",
+  "login_max_attempts": 5,
+  "login_lockout_seconds": 900,
+  "enable_dashboard": true,
+  "enable_api_docs": false,
+  "database": {
+    "driver": "postgresql",
+    "sqlite_path": "data\\polyopus.db",
+    "url": "postgresql://postgres:postgres@127.0.0.1:5432/polyopus_dev"
+  },
+  "tls": {
+    "enabled": false,
+    "acme_staging": false,
+    "mode": "",
+    "http_port": 80,
+    "cert_file": "",
+    "key_file": "",
+    "issued_at": "",
+    "expires_at": "",
+    "domains": []
+  }
+}

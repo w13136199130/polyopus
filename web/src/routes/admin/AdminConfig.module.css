@@ -4133,19 +4133,32 @@ pre.detail {
   word-break: break-all;
 }
 
-/* Max 6 cards per row for storage type and database configuration galleries */
+/* Fixed 6-column card grid: incomplete rows keep column width instead of stretching */
 .storageTypeGrid,
 .dataConfigGrid {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 12px;
 }
 
 .storageTypeGrid > *,
 .dataConfigGrid > * {
-  flex: 1 1 calc((100% - 60px) / 6);
-  min-width: 230px;
+  min-width: 0;
   max-width: 100%;
+}
+
+@media (max-width: 1400px) {
+  .storageTypeGrid,
+  .dataConfigGrid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 760px) {
+  .storageTypeGrid,
+  .dataConfigGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .storageTypeCard {
