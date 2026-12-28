@@ -292,6 +292,7 @@ export function AdminStorageTab({
   const restoreTrash = useRestoreStorageTrash();
   const purgeTrash = usePurgeStorageTrash();
   const [targetDatabaseUrl, setTargetDatabaseUrl] = useState("");
+  const [targetUrlInitialized, setTargetUrlInitialized] = useState(false);
   const [applySwitch, setApplySwitch] = useState(false);
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
   const [targetSqlitePath, setTargetSqlitePath] = useState("");
@@ -356,10 +357,18 @@ export function AdminStorageTab({
   const rollbackActive = currentRollback?.status === "queued"
     || currentRollback?.status === "running";
   const trashRows = trashQuery.data?.items ?? [];
+  const rollbackTargetDefault = data?.database?.sqlitePath || data?.db.path || "";
+  const rollbackTargetValue = targetSqlitePath || rollbackTargetDefault;
 
   useEffect(() => {
     setShowSecret(false);
   }, [creating, editing]);
+
+  useEffect(() => {
+    if (targetUrlInitialized || !data?.database) return;
+    setTargetDatabaseUrl(data.database.postgresUrl || "");
+    setTargetUrlInitialized(true);
+  }, [data, targetUrlInitialized]);
 
   function set<K extends keyof FormState>(key: K, value: FormState[K]) {
     setForm((current) => ({ ...current, [key]: value }));
@@ -538,14 +547,13 @@ export function AdminStorageTab({
     }
     try {
       const run = await startMigrationRun.mutateAsync({
-        targetDatabaseUrl: targetDatabaseUrl.trim(),
+        targetDatabaseUrl: targetDatabaseUrl.trim() || undefined,
         applySwitch,
         fileDirection: migrationDirection,
         categories: migrationCategories,
         delete: migrationDelete,
       });
       setActiveRunId(run.runId);
-      setTargetDatabaseUrl("");
       onNotice(ct("已提交完整迁移任务"));
     } catch (error) {
       onError(messageOf(error));
@@ -570,13 +578,13 @@ export function AdminStorageTab({
     }
     try {
       const run = await startRollback.mutateAsync({
-        targetSqlitePath: targetSqlitePath.trim() || undefined,
+        targetSqlitePath: targetSqlitePath.trim()
+          || rollbackTargetDefault || undefined,
         applySwitch: rollbackApplySwitch,
         categories: migrationCategories,
         delete: true,
       });
       setActiveRollbackRunId(run.runId);
-      setTargetSqlitePath("");
       onNotice(ct("已提交回滚任务"));
     } catch (error) {
       onError(messageOf(error));
@@ -997,7 +1005,7 @@ export function AdminStorageTab({
               <span>{ct("目标 PostgreSQL 连接串")}</span>
               <input
                 data-testid="storage-coordinator-target"
-                type="password"
+                type="text"
                 autoComplete="off"
                 value={targetDatabaseUrl}
                 disabled={runActive}
@@ -1005,6 +1013,11 @@ export function AdminStorageTab({
                 onChange={(event) => setTargetDatabaseUrl(event.target.value)}
               />
             </label>
+            {data?.database && !data.database.postgresConfigured ? (
+              <span className={styles.migrationHint}>
+                {ct("当前配置中未发现 PostgreSQL 连接串，请先配置或手动填写目标连接串。")}
+              </span>
+            ) : null}
             <div className={styles.migrationOptions}>
               <label className={styles.migrationCheck}>
                 <input
@@ -1114,7 +1127,7 @@ export function AdminStorageTab({
               <span>{ct("目标 SQLite 文件路径（留空使用当前配置路径）")}</span>
               <input
                 data-testid="storage-rollback-target"
-                value={targetSqlitePath}
+                value={rollbackTargetValue}
                 disabled={rollbackActive}
                 placeholder="data/polyopus.db"
                 onChange={(event) => setTargetSqlitePath(event.target.value)}

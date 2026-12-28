@@ -19,6 +19,7 @@ from polyopus.domains.storage import migrate as storage_migrate
 from polyopus.domains.storage import rollback as storage_rollback
 from polyopus.domains.storage import service as storage_service
 from polyopus.domains.storage import trash as storage_trash
+from polyopus.platform.db.dialect import POSTGRESQL, dialect_of_dsn
 
 router = APIRouter(prefix="/admin/storage", tags=["admin"])
 
@@ -28,6 +29,35 @@ _SNAPSHOT_CACHE: dict[
     str, tuple[float, tuple[int, int, int, int, int, int, int]]
 ] = {}
 _SNAPSHOT_LOCK = threading.Lock()
+
+
+def _mask_dsn(url: str) -> str:
+    text = str(url or "")
+    if "://" not in text or "@" not in text:
+        return text
+    scheme, rest = text.split("://", 1)
+    credentials, host = rest.rsplit("@", 1)
+    user = credentials.split(":", 1)[0]
+    return f"{scheme}://{user}:***@{host}"
+
+
+def _configured_postgres_url(settings: Any) -> str:
+    url = str(getattr(settings, "database_url", "") or "").strip()
+    if url and dialect_of_dsn(url) == POSTGRESQL:
+        return url
+    try:
+        from polyopus.config import current_app_config
+
+        config = current_app_config(settings)
+        database = config.get("database") if isinstance(config, dict) else {}
+        candidate = str(
+            (database or {}).get("url") or ""
+        ).strip() if isinstance(database, dict) else ""
+        if candidate and dialect_of_dsn(candidate) == POSTGRESQL:
+            return candidate
+    except Exception:  # noqa: BLE001 - snapshot must still render
+        pass
+    return ""
 
 
 def _tree_size(
@@ -143,8 +173,8 @@ class StorageMigrationBody(BaseModel):
 
 
 class ForwardMigrationBody(BaseModel):
-    target_database_url: str = Field(
-        min_length=1,
+    target_database_url: str | None = Field(
+        default=None,
         validation_alias=AliasChoices(
             "targetDatabaseUrl", "target_database_url",
         ),
@@ -210,8 +240,17 @@ def storage_snapshot(
         db_path=db_path, data_dir=data_dir,
         workspace=workspace, backup_dir=backup_dir,
     )
+    runtime_target = settings.resolved_database_target()
+    pg_url = _configured_postgres_url(settings)
     return {
         "db": {"path": str(db_path), "bytes": db_bytes},
+        "database": {
+            "driver": str(getattr(runtime_target, "dialect", "sqlite")),
+            "sqlitePath": str(db_path),
+            "postgresConfigured": bool(pg_url),
+            "postgresUrl": pg_url,
+            "postgresUrlMasked": _mask_dsn(pg_url) if pg_url else "",
+        },
         "data": {"path": str(data_dir), "bytes": data_bytes, "files": data_files},
         "workspace": {
             "path": str(workspace), "bytes": workspace_bytes,

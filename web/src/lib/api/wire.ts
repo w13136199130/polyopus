@@ -602,6 +602,13 @@ export interface ModelServicesResponse {
 
 export interface StorageSnapshot {
   db: { path: string; bytes: number };
+  database?: {
+    driver: string;
+    sqlitePath: string;
+    postgresConfigured: boolean;
+    postgresUrl: string;
+    postgresUrlMasked: string;
+  };
   data: { path: string; bytes: number; files: number };
   workspace: { path: string; bytes: number; files: number };
   backups: { path: string; bytes: number; files: number };
@@ -811,7 +818,7 @@ export interface MigrationRun {
 }
 
 export interface MigrationRunStart {
-  targetDatabaseUrl: string;
+  targetDatabaseUrl?: string;
   applySwitch?: boolean;
   fileDirection?: StorageMigrationDirection;
   categories?: StorageMigrationCategory[];

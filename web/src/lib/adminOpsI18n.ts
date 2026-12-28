@@ -235,6 +235,7 @@ export const ADMIN_OPS_EN: Record<string, string> = {
   "按步骤执行数据库前向迁移、最终写屏障、文件 outbox 追平、文件/引用校验与原子配置切换。": "Run database forward migration, the final write barrier, file outbox catch-up, file/reference verification and atomic config cutover in ordered steps.",
   "目标 PostgreSQL 连接串": "Target PostgreSQL connection string",
   "请填写目标 PostgreSQL 连接串": "Enter the target PostgreSQL connection string",
+  "当前配置中未发现 PostgreSQL 连接串，请先配置或手动填写目标连接串。": "No PostgreSQL connection string is configured; configure one or enter the target manually.",
   "校验通过后原子切换 config.json": "Atomically switch config.json after verification passes",
   "不勾选时只执行迁移与校验，不改变当前运行配置。": "When unchecked, only migrate and verify without changing the running configuration.",
   "使用上方选择的方向与文件类别；完整迁移默认在最终屏障内追平数据库与文件。": "Uses the direction and file categories selected above; full migration catches up database and files inside the final barrier.",

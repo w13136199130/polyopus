@@ -21,7 +21,11 @@ from polyopus.domains.audit import service as audit
 from polyopus.domains.storage import barrier, migrate, references
 from polyopus.platform.db import dual_run, migrator
 from polyopus.platform.db.connection import open_connection
-from polyopus.platform.db.dialect import dialect_of_connection
+from polyopus.platform.db.dialect import (
+    POSTGRESQL,
+    dialect_of_connection,
+    dialect_of_dsn,
+)
 from polyopus.platform.errors import AppError
 from polyopus.platform.jobs import JobCancelled, JobRuntime, db_now
 from polyopus.platform.security import secretbox
@@ -361,6 +365,23 @@ def create_forward_run(
     target = str(
         raw.get("targetDatabaseUrl") or raw.get("databaseUrl") or "",
     ).strip()
+    if not target:
+        candidate = str(settings.database_url or "").strip()
+        if not candidate:
+            try:
+                from polyopus.config import current_app_config
+
+                config = current_app_config(settings)
+                database = (
+                    config.get("database") if isinstance(config, dict) else {}
+                )
+                candidate = str(
+                    (database or {}).get("url") or ""
+                ).strip() if isinstance(database, dict) else ""
+            except Exception:  # noqa: BLE001
+                candidate = ""
+        if candidate and dialect_of_dsn(candidate) == POSTGRESQL:
+            target = candidate
     if not target:
         raise AppError(
             "VALIDATION_FAILED",

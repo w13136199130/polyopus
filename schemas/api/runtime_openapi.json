@@ -3619,14 +3619,17 @@
             "title": "Tables"
           },
           "targetDatabaseUrl": {
-            "minLength": 1,
-            "title": "Targetdatabaseurl",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Targetdatabaseurl"
           }
         },
-        "required": [
-          "targetDatabaseUrl"
-        ],
         "title": "ForwardMigrationBody",
         "type": "object"
       },
