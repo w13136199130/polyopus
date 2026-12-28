@@ -117,15 +117,8 @@ def _db_path_of(conn: sqlite3.Connection) -> Path:
 
 def _backup_tick(ctx: Any, _payload: dict[str, Any]) -> dict[str, Any]:
     from polyopus.config import load_settings
-    from polyopus.platform.db.connection import (
-        runtime_target_of,
-        sqlite_path_of_target,
-    )
     from polyopus.workers import backup_loop
 
-    sqlite_db = sqlite_path_of_target(runtime_target_of(ctx.conn))
-    if sqlite_db is None:
-        return {"work": 0, "skipped": "postgresql_backup_unsupported"}
     settings = load_settings()
     created = backup_loop.maybe_run(
         ctx.conn,

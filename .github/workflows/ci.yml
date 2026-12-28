@@ -247,12 +247,23 @@ jobs:
       - name: Sync dependencies
         run: uv sync --frozen
 
+      - name: Install PostgreSQL 16 client tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y postgresql-client-16
+
       - name: PostgreSQL integration suite (migrations, tx, SKIP LOCKED, events)
         env:
           POLY_TEST_PG_DSN: postgresql://postgres:postgres@localhost:5432/polyopus
         run: |
           uv run --with "psycopg[binary]" python -m pytest \
-            tests/integration/test_pg_integration.py -q
+            tests/integration/test_pg_integration.py \
+            tests/integration/test_pg_search.py \
+            tests/integration/test_pg_keyring.py \
+            tests/integration/test_pg_backup.py \
+            tests/integration/test_pg_async_tool.py -q
 
   # Compatibility matrix: PG16 remains the minimum baseline; PG18 is the
   # current major target. Keep both green before raising production defaults.
@@ -283,12 +294,23 @@ jobs:
       - name: Sync dependencies
         run: uv sync --frozen
 
+      - name: Install PostgreSQL 18 client tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y postgresql-client-18
+
       - name: PostgreSQL 18 integration suite (migrations, tx, SKIP LOCKED, events)
         env:
           POLY_TEST_PG_DSN: postgresql://postgres:postgres@localhost:5432/polyopus
         run: |
           uv run --with "psycopg[binary]" python -m pytest \
-            tests/integration/test_pg_integration.py -q
+            tests/integration/test_pg_integration.py \
+            tests/integration/test_pg_search.py \
+            tests/integration/test_pg_keyring.py \
+            tests/integration/test_pg_backup.py \
+            tests/integration/test_pg_async_tool.py -q
 
   # P3-11: mutation score on critical modules + changed-line coverage.
   quality:

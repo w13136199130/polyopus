@@ -29,6 +29,20 @@ COLUMN_TARGETS: tuple[tuple[str, str, str], ...] = (
     ("secrets", "previous_ciphertext", "secret"),
 )
 
+# Explicit row keys: PostgreSQL has no implicit rowid; app_env_vars uses a
+# composite primary key.
+_TABLE_KEYS: dict[str, tuple[str, ...]] = {
+    "providers": ("id",),
+    "model_services": ("id",),
+    "connector_instances": ("id",),
+    "connector_oauth_states": ("id",),
+    "channels": ("id",),
+    "user_mfa": ("id",),
+    "storage_backends": ("id",),
+    "app_env_vars": ("tenant_id", "name"),
+    "secrets": ("id",),
+}
+
 
 def _rotate_app_settings(
     conn: sqlite3.Connection, keyring: secretbox.Keyring, *, dry_run: bool,
@@ -94,9 +108,12 @@ def rotate_database_secrets(
     def run() -> None:
         nonlocal scanned, rotated, skipped
         for table, column, purpose in COLUMN_TARGETS:
+            keys = _TABLE_KEYS.get(table, ("id",))
+            key_select = ", ".join(keys)
+            key_where = " AND ".join(f"{key} = ?" for key in keys)
             try:
                 rows = conn.execute(
-                    f"SELECT rowid AS _rid, {column} AS value FROM {table}"
+                    f"SELECT {key_select}, {column} AS value FROM {table}"
                     f" WHERE {column} IS NOT NULL AND {column} != ''",
                 ).fetchall()
             except sqlite3.OperationalError:
@@ -120,18 +137,11 @@ def rotate_database_secrets(
                 rotated += 1
                 if dry_run:
                     continue
-                if table == "secrets" and column == "ciphertext":
-                    # keep row version/rotated_at metadata untouched; just
-                    # make sure the envelope matches the active key version.
-                    conn.execute(
-                        f"UPDATE {table} SET {column} = ? WHERE rowid = ?",
-                        (new_token, row["_rid"]),
-                    )
-                else:
-                    conn.execute(
-                        f"UPDATE {table} SET {column} = ? WHERE rowid = ?",
-                        (new_token, row["_rid"]),
-                    )
+                params = [new_token, *(row[key] for key in keys)]
+                conn.execute(
+                    f"UPDATE {table} SET {column} = ? WHERE {key_where}",
+                    params,
+                )
                 del plain
         a_scanned, a_rotated, a_skipped, a_errors = _rotate_app_settings(
             conn, keyring, dry_run=dry_run,

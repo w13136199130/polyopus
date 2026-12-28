@@ -18,12 +18,14 @@ from polyopus.domains.knowledge.chunking import (
     TOP_K,
     _match_expression,
     ensure_index,
+    pg_match_expression,
 )
 from polyopus.domains.knowledge.embedding import (
     _embed_and_store_rows,
     _embedding_service,
     _sync_vector_index,
 )
+from polyopus.platform.db.dialect import POSTGRESQL, dialect_of_connection
 from polyopus.platform.errors import AppError
 
 QUERY_EMBED_CACHE_SIZE = 128
@@ -97,6 +99,8 @@ def _vector_search(
     if kb_row is None:
         raise AppError("NOT_FOUND", details={"kbId": kb_id})
     expected_dim = kb_row["embedding_dim"]
+    backend = vector_index.backend_info(conn)
+    backend_engine = str(backend.get("engine") or "sqlite-vec")
 
     def _key(active: Any) -> tuple[str, str, str, str]:
         return (
@@ -154,7 +158,7 @@ def _vector_search(
     if chunk_count == 0:
         return {
             "status": "abstain", "mode": "embedding", "embedding": info,
-            "vectorBackend": "sqlite-vec",
+            "vectorBackend": backend_engine,
             "hits": [], "reason": "知识库中没有可检索的文档切片",
         }
 
@@ -197,7 +201,6 @@ def _vector_search(
                 },
             )
 
-    backend = vector_index.backend_info(conn)
     if not backend.get("available"):
         raise AppError(
             "KB_PREREQUISITES_FAILED",
@@ -235,14 +238,14 @@ def _vector_search(
     if not scored:
         return {
             "status": "abstain", "mode": "embedding", "embedding": info,
-            "vectorBackend": "sqlite-vec",
+            "vectorBackend": backend_engine,
             "hits": [], "reason": "向量检索没有命中高于阈值的片段",
         }
     return {
         "status": "ok",
         "mode": "embedding",
         "embedding": info,
-        "vectorBackend": "sqlite-vec",
+        "vectorBackend": backend_engine,
         "hits": [
             {
                 "chunkId": row["chunk_id"],
@@ -264,26 +267,47 @@ def _lexical_search(
 ) -> dict[str, Any]:
     kb_info = {"kbId": kb_id, "name": str(kb["name"])}
     table = ensure_index(conn, kb_id)
-    rows = conn.execute(
-        f"""
-        SELECT c.chunk_id, c.doc_id, c.idx, c.content, c.heading_path,
-               c.char_start, c.char_end, d.filename,
-               bm25("{table}") AS score
-        FROM "{table}" f
-        JOIN knowledge_chunks c ON c.id = f.rowid
-        JOIN knowledge_docs d ON d.doc_id = c.doc_id AND d.deleted_at IS NULL
-        WHERE "{table}" MATCH ?
-        ORDER BY score LIMIT ?
-        """,
-        (_match_expression(query), top_k),
-    ).fetchall()
+    is_pg = dialect_of_connection(conn) == POSTGRESQL
+    if is_pg:
+        match_query = pg_match_expression(query)
+        if not match_query:
+            rows = []
+        else:
+            rows = conn.execute(
+                """
+                SELECT c.chunk_id, c.doc_id, c.idx, c.content, c.heading_path,
+                       c.char_start, c.char_end, d.filename,
+                       -ts_rank(to_tsvector('simple', COALESCE(c.tsv, '')), q) AS score
+                FROM knowledge_chunks c
+                JOIN knowledge_docs d ON d.doc_id = c.doc_id AND d.deleted_at IS NULL
+                CROSS JOIN to_tsquery('simple', ?) q
+                WHERE c.tenant_id = ? AND c.kb_id = ?
+                  AND to_tsvector('simple', COALESCE(c.tsv, '')) @@ q
+                ORDER BY score LIMIT ?
+                """,
+                (match_query, str(kb["tenant_id"]), kb_id, top_k),
+            ).fetchall()
+    else:
+        rows = conn.execute(
+            f"""
+            SELECT c.chunk_id, c.doc_id, c.idx, c.content, c.heading_path,
+                   c.char_start, c.char_end, d.filename,
+                   bm25("{table}") AS score
+            FROM "{table}" f
+            JOIN knowledge_chunks c ON c.id = f.rowid
+            JOIN knowledge_docs d ON d.doc_id = c.doc_id AND d.deleted_at IS NULL
+            WHERE "{table}" MATCH ?
+            ORDER BY score LIMIT ?
+            """,
+            (_match_expression(query), top_k),
+        ).fetchall()
 
     if not rows:
         return {
             "status": "abstain", "mode": "lexical", "kb": kb_info,
             "hits": [], "reason": "知识库中没有找到依据",
         }
-    if float(rows[0]["score"]) > ABSTAIN_BM25:
+    if not is_pg and float(rows[0]["score"]) > ABSTAIN_BM25:
         # Tiny corpora can produce near-zero BM25 magnitudes even when most
         # query terms match, so a weak score only abstains when term coverage
         # in the top chunk is also low.
@@ -355,6 +379,8 @@ def retrieval_capabilities(
     strategy = runtime.embedding_strategy(service) if service is not None else None
     semantic = bool(service is not None and runtime.embedding_semantic(service))
     backend = vector_index.backend_info(conn)
+    backend_engine = str(backend.get("engine") or "sqlite-vec")
+    is_pg = dialect_of_connection(conn) == POSTGRESQL
     checks: list[dict[str, Any]] = [
         {
             "id": "feature_enabled",
@@ -378,7 +404,7 @@ def retrieval_capabilities(
     checks.append({
         "id": "vector_backend",
         "ok": bool(backend.get("available")),
-        "detail": backend.get("detail") or "sqlite-vec",
+        "detail": backend.get("detail") or backend_engine,
     })
     prerequisites_ok = all(bool(check["ok"]) for check in checks)
     failed = [str(check["id"]) for check in checks if not check["ok"]]
@@ -388,15 +414,15 @@ def retrieval_capabilities(
     )
     non_semantic = configured and strategy == "local-hash"
     dense_note = (
-        "本地 token 哈希向量（local-hash，非语义）· sqlite-vec"
+        f"本地 token 哈希向量（local-hash，非语义）· {backend_engine}"
         if non_semantic else
-        "embedding 向量检索（语义）· sqlite-vec" if configured else
+        f"embedding 向量检索（语义）· {backend_engine}" if configured else
         "需要先在模型配置中启用 embedding 服务"
     )
     hybrid_note = (
-        "BM25 + 本地哈希向量 RRF（local-hash，非语义）· sqlite-vec"
+        f"BM25 + 本地哈希向量 RRF（local-hash，非语义）· {backend_engine}"
         if non_semantic else
-        "BM25 + 语义向量 RRF 融合 · sqlite-vec" if configured else
+        f"BM25 + 语义向量 RRF 融合 · {backend_engine}" if configured else
         "需要先在模型配置中启用 embedding 服务"
     )
     modes = (
@@ -414,7 +440,7 @@ def retrieval_capabilities(
         "embeddingProvider": service.name if service is not None else None,
         "embeddingModel": service.model if service is not None else None,
         "vectorBackend": {
-            "engine": backend.get("engine", "sqlite-vec"),
+            "engine": backend_engine,
             "available": bool(backend.get("available")),
             "version": backend.get("version"),
             "detail": backend.get("detail"),
@@ -422,7 +448,10 @@ def retrieval_capabilities(
         "modes": modes,
         "defaultMode": "lexical",
         "notes": {
-            "lexical": "FTS5 / BM25 关键词检索",
+            "lexical": (
+                "PostgreSQL tsvector / GIN 关键词检索"
+                if is_pg else "FTS5 / BM25 关键词检索"
+            ),
             "dense": dense_note,
             "hybrid": hybrid_note,
         },

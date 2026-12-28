@@ -18,7 +18,7 @@ from polyopus.domains.knowledge.chunking import (
     TARGET_MAX_TOKENS,
     TARGET_MIN_TOKENS,
     chunk_markdown,
-    ensure_index,
+    drop_index,
     estimate_tokens,
 )
 from polyopus.domains.knowledge.embedding import (
@@ -209,8 +209,7 @@ def delete_kb(
         " WHERE tenant_id = ? AND kb_id = ?", (now, now, tenant_id, kb_id),
     )
     conn.commit()
-    table = ensure_index(conn, kb_id)
-    conn.execute(f'DROP TABLE IF EXISTS "{table}"')
+    drop_index(conn, kb_id)
     conn.execute(
         "DELETE FROM knowledge_embedding_jobs WHERE tenant_id = ? AND kb_id = ?",
         (tenant_id, kb_id),

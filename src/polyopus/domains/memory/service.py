@@ -23,6 +23,7 @@ from collections import OrderedDict
 from dataclasses import dataclass
 from typing import Any
 
+from polyopus.platform.db.dialect import POSTGRESQL, dialect_of_connection
 from polyopus.platform.errors import AppError
 
 from .atoms import (
@@ -675,10 +676,27 @@ def _trigram_terms(query: str, limit: int = 16) -> list[str]:
 
 
 def _ensure_memory_fts(conn: sqlite3.Connection) -> bool:
-    """Create the derived FTS5 trigram index + sync triggers once (SQLite)."""
-    from polyopus.platform.db.dialect import SQLITE, dialect_of_connection
+    """Create the derived lexical index (FTS5 on SQLite, pg_trgm on PG)."""
+    from polyopus.platform.db.dialect import SQLITE
 
-    if dialect_of_connection(conn) != SQLITE:
+    dialect = dialect_of_connection(conn)
+    if dialect == POSTGRESQL:
+        if getattr(conn, "in_transaction", False):
+            return False
+        try:
+            conn.execute("CREATE EXTENSION IF NOT EXISTS pg_trgm")
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_memory_atoms_text_trgm"
+                " ON memory_atoms USING GIN (text gin_trgm_ops)"
+            )
+            conn.commit()
+        except Exception:  # noqa: BLE001 - optional accelerator; LIKE still works
+            try:
+                conn.rollback()
+            except Exception:  # noqa: BLE001
+                pass
+        return False
+    if dialect != SQLITE:
         return False
     triggers = (
         "memory_atoms_fts_ai", "memory_atoms_fts_ad", "memory_atoms_fts_au",
@@ -815,7 +833,8 @@ def _recall_candidates(
     if fts_rows is not None:
         add(fts_rows)
     elif terms:
-        clauses = " OR ".join("m.text LIKE ?" for _ in terms)
+        like_op = "ILIKE" if dialect_of_connection(conn) == POSTGRESQL else "LIKE"
+        clauses = " OR ".join(f"m.text {like_op} ?" for _ in terms)
         like_values = [f"%{term}%" for term in terms]
         add(list(conn.execute(
             "SELECT m.* FROM memory_atoms m WHERE " + where

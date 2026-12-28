@@ -10,14 +10,19 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import os
+import secrets
 import shutil
 import sqlite3
+import subprocess
 import tarfile
 import tempfile
 import time
 from pathlib import Path
 from typing import Any, cast
+from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
+from polyopus.platform.db.dialect import POSTGRESQL, dialect_of_connection
 from polyopus.platform.errors import AppError
 from polyopus.platform.security import secretbox
 
@@ -43,6 +48,192 @@ def _secret(secret_key: secretbox.SecretKey | None) -> secretbox.SecretKey:
     from polyopus.config import load_settings
 
     return load_settings().secret_key
+
+
+def _is_pg(conn: Any) -> bool:
+    return dialect_of_connection(conn) == POSTGRESQL
+
+
+def _pg_tool(name: str) -> str:
+    """Resolve pg_dump/pg_restore from explicit config, PATH, or Windows install."""
+    override = os.environ.get("POLY_PG_BIN") or os.environ.get("PG_BIN") or ""
+    candidates: list[Path] = []
+    if override:
+        candidates.append(Path(override) / name)
+    found = shutil.which(name)
+    if found:
+        candidates.append(Path(found))
+    if os.name == "nt":
+        program_files = Path(os.environ.get("ProgramFiles", r"C:\Program Files"))
+        root = program_files / "PostgreSQL"
+        if root.is_dir():
+            for version_dir in sorted(root.iterdir(), reverse=True):
+                candidates.append(version_dir / "bin" / f"{name}.exe")
+    for candidate in candidates:
+        if candidate.is_file():
+            return str(candidate)
+    return ""
+
+
+def _pg_safe_dsn(dsn: str) -> tuple[str, dict[str, str]]:
+    """Return a DSN without the password plus env additions for libpq tools."""
+    if "://" not in dsn:
+        return dsn, {}
+    parsed = urlsplit(dsn)
+    env: dict[str, str] = {}
+    if parsed.password:
+        env["PGPASSWORD"] = unquote(parsed.password)
+    userinfo = ""
+    if parsed.username:
+        userinfo = quote(unquote(parsed.username), safe="") + "@"
+    host = parsed.hostname or ""
+    if host and ":" in host and not host.startswith("["):
+        host = f"[{host}]"
+    if parsed.port:
+        host = f"{host}:{parsed.port}"
+    safe = urlunsplit((
+        parsed.scheme, userinfo + host, parsed.path, parsed.query, "",
+    ))
+    return safe, env
+
+
+def _pg_dsn_for_database(dsn: str, database: str) -> str:
+    if "://" not in dsn:
+        return dsn
+    parsed = urlsplit(dsn)
+    return urlunsplit((
+        parsed.scheme, parsed.netloc, "/" + quote(database), parsed.query, "",
+    ))
+
+
+def _pg_dsn(conn: Any) -> str:
+    dsn = str(getattr(conn, "dsn", "") or "")
+    if dsn:
+        return dsn
+    from polyopus.config import load_settings
+
+    return str(load_settings().database_url or "")
+
+
+def _pg_dump(conn: Any, dest: Path) -> None:
+    tool = _pg_tool("pg_dump")
+    if not tool:
+        raise AppError(
+            "BACKUP_FAILED",
+            details={"reason": "pg_dump_not_found", "tool": "pg_dump"},
+        )
+    safe_dsn, extra_env = _pg_safe_dsn(_pg_dsn(conn))
+    env = {**os.environ, **extra_env}
+    result = subprocess.run(
+        [
+            tool, "--format=custom", "--no-owner", "--no-privileges",
+            "--dbname", safe_dsn, "--file", str(dest),
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=600,
+        check=False,
+    )
+    if result.returncode != 0:
+        raise AppError(
+            "BACKUP_FAILED",
+            details={
+                "reason": "pg_dump_failed",
+                "stderr": (result.stderr or "")[-500:],
+            },
+        )
+
+
+def _pg_restore(dump: Path, target_dsn: str) -> None:
+    tool = _pg_tool("pg_restore")
+    if not tool:
+        raise AppError(
+            "BACKUP_FAILED",
+            details={"reason": "pg_restore_not_found", "tool": "pg_restore"},
+        )
+    safe_dsn, extra_env = _pg_safe_dsn(target_dsn)
+    env = {**os.environ, **extra_env}
+    result = subprocess.run(
+        [
+            tool, "--no-owner", "--no-privileges", "--exit-on-error",
+            "--dbname", safe_dsn, str(dump),
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=600,
+        check=False,
+    )
+    if result.returncode != 0:
+        raise AppError(
+            "BACKUP_FAILED",
+            details={
+                "reason": "pg_restore_failed",
+                "stderr": (result.stderr or "")[-500:],
+            },
+        )
+
+
+def _pg_schema_version(conn: Any) -> int:
+    try:
+        row = conn.execute(
+            "SELECT COALESCE(MAX(version), 0) FROM schema_migrations",
+        ).fetchone()
+    except Exception as exc:  # noqa: BLE001 - early/broken backup metadata
+        raise AppError(
+            "BACKUP_FAILED",
+            details={"reason": "schema_version_unreadable", "error": str(exc)[:200]},
+        ) from exc
+    return int(row[0] or 0) if row is not None else 0
+
+
+def _verify_pg_dump(conn: Any, dump: Path) -> dict[str, Any]:
+    """Restore a dump into a temporary database and verify schema/tables."""
+    from polyopus.platform.db.connection import open_connection
+
+    base_dsn = _pg_dsn(conn)
+    if not base_dsn:
+        raise AppError(
+            "BACKUP_FAILED",
+            details={"reason": "postgres_dsn_missing"},
+        )
+    temp_db = "poly_restore_" + secrets.token_hex(6)
+    admin = open_connection(base_dsn)
+    temp = None
+    try:
+        admin.execute(f'CREATE DATABASE "{temp_db}" ENCODING \'UTF8\'')
+        target_dsn = _pg_dsn_for_database(base_dsn, temp_db)
+        _pg_restore(dump, target_dsn)
+        temp = open_connection(target_dsn)
+        version = _pg_schema_version(temp)
+        expected = _expected_schema_version()
+        if version != expected:
+            raise AppError(
+                "VALIDATION_FAILED",
+                details={
+                    "reason": "schema_version_mismatch",
+                    "expected": expected,
+                    "actual": version,
+                },
+            )
+        tables = int(temp.execute(
+            "SELECT count(*) FROM information_schema.tables"
+            " WHERE table_schema = 'public' AND table_type = 'BASE TABLE'",
+        ).fetchone()[0])
+        return {
+            "integrity": "ok",
+            "schemaVersion": version,
+            "tables": tables,
+        }
+    finally:
+        if temp is not None:
+            temp.close()
+        try:
+            admin.execute(f'DROP DATABASE IF EXISTS "{temp_db}" WITH (FORCE)')
+        except Exception:  # noqa: BLE001 - cleanup best effort
+            pass
+        admin.close()
 
 
 def _write_encrypted(
@@ -188,28 +379,41 @@ def _create_backup_impl(
     )
     conn.commit()
     try:
-        try:
-            conn.execute("PRAGMA wal_checkpoint(FULL)")
-        except sqlite3.Error:
-            pass
+        is_pg = _is_pg(conn)
+        if not is_pg:
+            try:
+                conn.execute("PRAGMA wal_checkpoint(FULL)")
+            except sqlite3.Error:
+                pass
         with tempfile.TemporaryDirectory(prefix="polyopus-backup-") as tmp:
             tmp_root = Path(tmp)
-            snapshot = tmp_root / "db.sqlite"
-            target = sqlite3.connect(str(snapshot))
-            try:
-                conn.backup(target)
-            finally:
-                target.close()
-            schema_version = int(
-                conn.execute("PRAGMA user_version").fetchone()[0]
-            )
+            if is_pg:
+                snapshot = tmp_root / "db.pgdump"
+                _pg_dump(conn, snapshot)
+                schema_version = _pg_schema_version(conn)
+                db_file = "db.pgdump.enc"
+                db_engine = "postgresql"
+                db_format = "pg_dump-custom"
+            else:
+                snapshot = tmp_root / "db.sqlite"
+                target = sqlite3.connect(str(snapshot))
+                try:
+                    conn.backup(target)
+                finally:
+                    target.close()
+                schema_version = int(
+                    conn.execute("PRAGMA user_version").fetchone()[0]
+                )
+                db_file = "db.sqlite.enc"
+                db_engine = "sqlite"
+                db_format = "sqlite-backup"
             db_sha = _sha256(snapshot)
             db_blob = secretbox.encrypt_bytes(
                 snapshot.read_bytes(), key, purpose="backup",
             )
-            (root / "db.sqlite.enc").write_bytes(db_blob)
+            (root / db_file).write_bytes(db_blob)
             cipher_sha = {"db": hashlib.sha256(db_blob).hexdigest()}
-            files = {"db": "db.sqlite.enc"}
+            files = {"db": db_file}
             artifacts_count = 0
             if wanted["artifacts"]:
                 rows = conn.execute("SELECT * FROM artifacts").fetchall()
@@ -238,6 +442,8 @@ def _create_backup_impl(
                 "schemaVersion": schema_version,
                 "includes": wanted,
                 "dbSha256": db_sha,
+                "dbEngine": db_engine,
+                "dbFormat": db_format,
                 "workspaceSha256": workspace_sha,
                 "artifactsCount": artifacts_count,
                 "createdAt": _now(),
@@ -509,6 +715,18 @@ def _restore_backup_impl(
     and schema-checked before the live DB is touched. A pre-restore safety
     snapshot is restored automatically if the post-restore check fails.
     """
+    if _is_pg(conn):
+        raise AppError(
+            "VALIDATION_FAILED",
+            details={
+                "reason": "pg_restore_requires_new_database",
+                "hint": (
+                    "Use run_restore_drill for verification, or restore the "
+                    "backup to a new database and switch the DSN during a "
+                    "maintenance cutover."
+                ),
+            },
+        )
     row: sqlite3.Row | None
     try:
         row = _get(conn, backup_id)
@@ -802,9 +1020,10 @@ def run_auto(
 
 
 def _prune_auto(conn: sqlite3.Connection, data_dir: Path, keep: int) -> None:
+    tail = "OFFSET ?" if _is_pg(conn) else "LIMIT -1 OFFSET ?"
     rows = conn.execute(
         "SELECT backup_id FROM backups WHERE tenant_id = ? AND auto = 1 "
-        "AND status != 'creating' ORDER BY id DESC LIMIT -1 OFFSET ?",
+        f"AND status != 'creating' ORDER BY id DESC {tail}",
         (SYSTEM, max(0, keep)),
     ).fetchall()
     for row in rows:
@@ -902,6 +1121,7 @@ def run_restore_drill(
         manifest = json.loads(row["manifest_json"] or "{}")
         expected_checksum = str(row["checksum"])
         key = _secret(secret_key)
+        is_pg_backup = str(manifest.get("dbEngine") or "").lower() == "postgresql"
         encryption = manifest.get("encryption")
         encryption = encryption if isinstance(encryption, dict) else {}
         enc_files = encryption.get("files")
@@ -920,7 +1140,7 @@ def run_restore_drill(
                     raise AppError(
                         "VALIDATION_FAILED", details={"reason": "checksum_mismatch"},
                     )
-                snapshot = tmp_root / "db.sqlite"
+                snapshot = tmp_root / ("db.pgdump" if is_pg_backup else "db.sqlite")
                 snapshot.write_bytes(_read_encrypted(enc_path, key))
             else:
                 snapshot = root / "db.sqlite"
@@ -932,40 +1152,47 @@ def run_restore_drill(
                     "VALIDATION_FAILED",
                     details={"reason": "checksum_mismatch"},
                 )
-            source = sqlite3.connect(str(snapshot))
-            try:
+            pg_tables = 0
+            if is_pg_backup:
+                pg_info = _verify_pg_dump(conn, snapshot)
+                version = int(pg_info["schemaVersion"])
+                integrity = str(pg_info["integrity"])
+                pg_tables = int(pg_info.get("tables", 0))
+            else:
+                source = sqlite3.connect(str(snapshot))
                 try:
-                    version = int(
-                        source.execute("PRAGMA user_version").fetchone()[0]
+                    try:
+                        version = int(
+                            source.execute("PRAGMA user_version").fetchone()[0]
+                        )
+                        integrity = str(
+                            source.execute("PRAGMA integrity_check").fetchone()[0]
+                        ).lower()
+                    except sqlite3.DatabaseError as exc:
+                        raise AppError(
+                            "VALIDATION_FAILED",
+                            details={
+                                "reason": "restore_integrity_failed",
+                                "integrity": str(exc)[:200],
+                            },
+                        ) from exc
+                finally:
+                    source.close()
+                if integrity != "ok":
+                    raise AppError(
+                        "VALIDATION_FAILED",
+                        details={"reason": "restore_integrity_failed",
+                                 "integrity": integrity[:200]},
                     )
-                    integrity = str(
-                        source.execute("PRAGMA integrity_check").fetchone()[0]
-                    ).lower()
-                except sqlite3.DatabaseError as exc:
+                expected_version = _expected_schema_version()
+                if version != expected_version:
                     raise AppError(
                         "VALIDATION_FAILED",
                         details={
-                            "reason": "restore_integrity_failed",
-                            "integrity": str(exc)[:200],
+                            "reason": "schema_version_mismatch",
+                            "expected": expected_version, "actual": version,
                         },
-                    ) from exc
-            finally:
-                source.close()
-            if integrity != "ok":
-                raise AppError(
-                    "VALIDATION_FAILED",
-                    details={"reason": "restore_integrity_failed",
-                             "integrity": integrity[:200]},
-                )
-            expected_version = _expected_schema_version()
-            if version != expected_version:
-                raise AppError(
-                    "VALIDATION_FAILED",
-                    details={
-                        "reason": "schema_version_mismatch",
-                        "expected": expected_version, "actual": version,
-                    },
-                )
+                    )
             workspace_files = 0
             includes = manifest.get("includes")
             includes = includes if isinstance(includes, dict) else {}
@@ -1012,8 +1239,10 @@ def run_restore_drill(
                         1 for line in art_text.splitlines() if line.strip()
                     )
             detail = {
+                "engine": "postgresql" if is_pg_backup else "sqlite",
                 "integrity": integrity,
                 "schemaVersion": version,
+                "tables": pg_tables,
                 "workspaceFiles": workspace_files,
                 "artifactsChecked": artifacts_checked,
             }

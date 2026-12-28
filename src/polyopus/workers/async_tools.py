@@ -172,7 +172,8 @@ def active_job_count() -> int:
     return async_control.active_async_count()
 
 
-def _db_path(conn: sqlite3.Connection) -> Path:
+def _db_path(conn: sqlite3.Connection) -> Path | str:
+    """Return the runtime target (SQLite path or PostgreSQL DSN)."""
     from polyopus.platform.db.dialect import (
         POSTGRESQL,
         dialect_of_connection,
@@ -180,14 +181,18 @@ def _db_path(conn: sqlite3.Connection) -> Path:
 
     dialect = dialect_of_connection(conn)
     if dialect == POSTGRESQL:
-        raise AppError(
-            "SERVICE_UNAVAILABLE",
-            message="异步工具当前仅支持 SQLite 后端",
-            details={
-                "reason": "ASYNC_TOOL_UNSUPPORTED",
-                "backend": "postgresql",
-            },
-        )
+        dsn = str(getattr(conn, "dsn", "") or "")
+        if not dsn:
+            raise AppError(
+                "SERVICE_UNAVAILABLE",
+                message="异步工具需要 PostgreSQL 连接 DSN",
+                details={
+                    "reason": "ASYNC_TOOL_UNSUPPORTED",
+                    "backend": "postgresql",
+                    "detail": "missing_dsn",
+                },
+            )
+        return dsn
     row = conn.execute("PRAGMA database_list").fetchone()
     raw = str(row[2]) if row is not None else ""
     if not raw or raw == ":memory:":
@@ -753,16 +758,17 @@ def register_tool_handler(runtime: Any) -> None:
     ))
 
 
-def _drain_tool_jobs(db_path: Path, *, max_jobs: int = 100) -> None:
+def _drain_tool_jobs(db_path: Path | str, *, max_jobs: int = 100) -> None:
     """Local dispatcher kick: claim tool.call jobs through JobRuntime.
 
     Production workers (embedded/standalone) poll the same queue; this kick
     only ensures tests and single-process callers progress without waiting
     for a worker tick. Leases make the duplicate consumer harmless.
     """
+    from polyopus.platform.db.connection import open_connection
     from polyopus.platform.jobs import JobRuntime
 
-    conn = migrator.connect(db_path)
+    conn = open_connection(db_path)
     try:
         runtime = JobRuntime(
             conn, owner=f"{_EXECUTOR_ID}:{threading.get_ident()}",

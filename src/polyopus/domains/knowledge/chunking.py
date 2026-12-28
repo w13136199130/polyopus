@@ -6,6 +6,8 @@ import re
 import sqlite3
 from dataclasses import dataclass
 
+from polyopus.platform.db.dialect import POSTGRESQL, dialect_of_connection
+
 TENANT = "default"
 
 # docs/13 §3.2.1 CJK estimation: ~1.6 chars per token for Chinese
@@ -52,6 +54,12 @@ def _match_expression(query: str) -> str:
     """OR-joined quoted terms: recall over AND (FTS5 default is implicit AND)."""
     terms = _bigram_tokens(query).split()
     return " OR ".join(f'"{t}"' for t in terms[:16])
+
+
+def pg_match_expression(query: str) -> str:
+    """PostgreSQL to_tsquery expression from the same CJK-aware bigrams."""
+    terms = _bigram_tokens(query).split()[:16]
+    return " | ".join("'" + term.replace("'", "''") + "'" for term in terms)
 
 
 # ---- token estimation (docs/13 §3.2.1) ---------------------------------------
@@ -146,6 +154,16 @@ def chunk_markdown(markdown: str) -> list[Chunk]:
 
 def ensure_index(conn: sqlite3.Connection, kb_id: str) -> str:
     table = fts_table(kb_id)
+    if dialect_of_connection(conn) == POSTGRESQL:
+        # PostgreSQL uses the knowledge_chunks.tsv column + expression GIN
+        # index; no per-KB virtual table is needed.
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_knowledge_chunks_tsv_gin"
+            " ON knowledge_chunks USING GIN"
+            " (to_tsvector('simple', COALESCE(tsv, '')))"
+        )
+        conn.commit()
+        return table
     conn.execute(
         f"""
         CREATE VIRTUAL TABLE IF NOT EXISTS "{table}"
@@ -156,7 +174,32 @@ def ensure_index(conn: sqlite3.Connection, kb_id: str) -> str:
     return table
 
 
+def drop_index(conn: sqlite3.Connection, kb_id: str) -> None:
+    """Drop/clear the derived lexical index for one KB."""
+    if dialect_of_connection(conn) == POSTGRESQL:
+        # Keep the shared GIN index; clear this KB's token cache.
+        conn.execute(
+            "UPDATE knowledge_chunks SET tsv = NULL WHERE kb_id = ?", (kb_id,),
+        )
+        conn.commit()
+        return
+    table = fts_table(kb_id)
+    conn.execute(f'DROP TABLE IF EXISTS "{table}"')
+    conn.commit()
+
+
 def _reindex_lexical(conn: sqlite3.Connection, kb_id: str) -> None:
+    if dialect_of_connection(conn) == POSTGRESQL:
+        ensure_index(conn, kb_id)
+        rows = conn.execute(
+            "SELECT id, content FROM knowledge_chunks WHERE kb_id = ?", (kb_id,),
+        ).fetchall()
+        conn.executemany(
+            "UPDATE knowledge_chunks SET tsv = ? WHERE id = ?",
+            [(_bigram_tokens(str(row["content"])), int(row["id"])) for row in rows],
+        )
+        conn.commit()
+        return
     table = ensure_index(conn, kb_id)
     conn.execute(f'DELETE FROM "{table}" WHERE kb_id = ?', (kb_id,))
     for row in conn.execute(
