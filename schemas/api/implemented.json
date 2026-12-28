@@ -1,5 +1,5 @@
 {
-  "count": 391,
+  "count": 392,
   "ops": [
     {
       "method": "DELETE",
@@ -984,6 +984,10 @@
     {
       "method": "POST",
       "path": "/api/v1/admin/storage/migrations/{job_id}/cancel"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/admin/storage/trash/purge-all"
     },
     {
       "method": "POST",

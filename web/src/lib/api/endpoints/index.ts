@@ -2313,6 +2313,17 @@ export const adminStorage = {
   )),
   listTrash: op("GET", "/admin/storage/trash", () =>
     apiFetch<{ items: StorageTrashRow[] }>("/admin/storage/trash")),
+  purgeAllTrash: op("POST", "/admin/storage/trash/purge-all", (body: {
+    category?: string;
+    search?: string;
+  }) => apiFetch<{
+    purged: number;
+    failed: number;
+    errors?: Array<{ trashId: string; key: string; error: string }>;
+  }>("/admin/storage/trash/purge-all", {
+    method: "POST",
+    body: JSON.stringify(body),
+  })),
   restoreTrash: op("POST", "/admin/storage/trash/{trash_id}/restore", (
     trashId: string,
   ) => apiFetch<StorageTrashRow>(

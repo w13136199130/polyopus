@@ -9239,6 +9239,34 @@
         "title": "TranscribeBody",
         "type": "object"
       },
+      "TrashPurgeAllBody": {
+        "properties": {
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "search": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Search"
+          }
+        },
+        "title": "TrashPurgeAllBody",
+        "type": "object"
+      },
       "TurnActionResponse": {
         "properties": {
           "eventSeq": {
@@ -13039,6 +13067,18 @@
     "/api/v1/admin/storage": {
       "get": {
         "operationId": "storage_snapshot_api_v1_admin_storage_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "sizes",
+            "required": false,
+            "schema": {
+              "default": true,
+              "title": "Sizes",
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -13051,6 +13091,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "summary": "Storage Snapshot",
@@ -13672,6 +13722,49 @@
           }
         },
         "summary": "List Storage Trash",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/storage/trash/purge-all": {
+      "post": {
+        "operationId": "purge_all_storage_trash_api_v1_admin_storage_trash_purge_all_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrashPurgeAllBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Purge All Storage Trash Api V1 Admin Storage Trash Purge All Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Purge All Storage Trash",
         "tags": [
           "admin"
         ]

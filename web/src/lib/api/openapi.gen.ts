@@ -253,6 +253,7 @@ export interface TopicPatchBody { summary?: string | null; title?: string | null
 export interface TopicRebuildBody { agentId?: string | null }
 export interface TraceEvent { payload: Record<string, unknown>; runId?: string | null; seq: number; ts: number; turnId?: string | null; type: string }
 export interface TranscribeBody { audioBase64: string; contentType?: string; filename?: string; model?: string | null }
+export interface TrashPurgeAllBody { category?: string | null; search?: string | null }
 export interface TurnActionResponse { eventSeq?: number; status: string; turnId: string }
 export interface UpdateMeBody { displayName?: string | null; notificationPrefs?: Record<string, boolean> | null }
 export interface UpdateQuotaBody { limit: number }
@@ -512,6 +513,7 @@ export const OPENAPI_ROUTES = {
   "POST /api/v1/admin/storage/migration-runs/{run_id}/cancel": "cancel_forward_migration_api_v1_admin_storage_migration_runs__run_id__cancel_post",
   "POST /api/v1/admin/storage/migrations": "start_storage_migration_api_v1_admin_storage_migrations_post",
   "POST /api/v1/admin/storage/migrations/{job_id}/cancel": "cancel_storage_migration_api_v1_admin_storage_migrations__job_id__cancel_post",
+  "POST /api/v1/admin/storage/trash/purge-all": "purge_all_storage_trash_api_v1_admin_storage_trash_purge_all_post",
   "POST /api/v1/admin/storage/trash/{trash_id}/purge": "purge_storage_trash_api_v1_admin_storage_trash__trash_id__purge_post",
   "POST /api/v1/admin/storage/trash/{trash_id}/restore": "restore_storage_trash_api_v1_admin_storage_trash__trash_id__restore_post",
   "POST /api/v1/agents": "create_agent_api_v1_agents_post",
@@ -1495,11 +1497,12 @@ export interface OpenApiOperations {
     path: "/api/v1/admin/storage";
     parameters: {
       path: Record<string, never>;
-      query: Record<string, never>;
+      query: { sizes?: boolean };
     };
     response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
+    "422": HTTPValidationError;
     };
   };
   "GET /api/v1/admin/storage/backends": {
@@ -4117,6 +4120,21 @@ export interface OpenApiOperations {
     path: "/api/v1/admin/storage/migrations/{job_id}/cancel";
     parameters: {
       path: { job_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
+    responses: {
+    "200": Record<string, unknown>;
+    "422": HTTPValidationError;
+    };
+  };
+  "POST /api/v1/admin/storage/trash/purge-all": {
+    operationId: "purge_all_storage_trash_api_v1_admin_storage_trash_purge_all_post";
+    method: "POST";
+    path: "/api/v1/admin/storage/trash/purge-all";
+  requestBody: TrashPurgeAllBody;
+    parameters: {
+      path: Record<string, never>;
       query: Record<string, never>;
     };
     response: Record<string, unknown>;

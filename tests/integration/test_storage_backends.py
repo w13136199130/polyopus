@@ -573,6 +573,49 @@ def test_forward_migration_run_api_masks_target_and_cancels(
     assert trash.json()["items"] == []
 
 
+def test_trash_purge_all_filters_and_clears(client: TestClient) -> None:
+    settings = client.app.state.settings
+    conn = m.connect(settings.db_path)
+    try:
+        now = 1_700_000_000
+        conn.execute(
+            "INSERT INTO storage_trash (trash_id, tenant_id, category, key,"
+            " trash_key, store_kind, reason, size, created_at)"
+            " VALUES ('tr_keep', 'default', 'attachments', 'keep.txt',"
+            " 'default/attachments/tr_keep/keep.txt', 'local', 'migration_delete',"
+            " 4, ?)",
+            (now,),
+        )
+        for index in range(2):
+            conn.execute(
+                "INSERT INTO storage_trash (trash_id, tenant_id, category, key,"
+                " trash_key, store_kind, reason, size, created_at)"
+                " VALUES (?, 'default', 'workspace', ?, ?, 'local',"
+                " 'migration_delete', 3, ?)",
+                (
+                    f"tr_ws_{index}", f"generated-{index}.txt",
+                    f"default/workspace/tr_ws_{index}/generated-{index}.txt",
+                    now,
+                ),
+            )
+        conn.commit()
+    finally:
+        conn.close()
+    filtered = client.post("/api/v1/admin/storage/trash/purge-all", json={
+        "category": "workspace",
+        "search": "generated",
+    })
+    assert filtered.status_code == 200, filtered.text
+    assert filtered.json()["purged"] == 2
+    assert filtered.json()["failed"] == 0
+    remaining = client.get("/api/v1/admin/storage/trash").json()["items"]
+    assert [item["trashId"] for item in remaining] == ["tr_keep"]
+    cleared = client.post("/api/v1/admin/storage/trash/purge-all", json={})
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json()["purged"] == 1
+    assert client.get("/api/v1/admin/storage/trash").json()["items"] == []
+
+
 def test_write_barrier_blocks_api_mutations(client: TestClient) -> None:
     from polyopus.domains.storage import barrier
 

@@ -16,6 +16,7 @@ from typing import Any
 from polyopus.config import Settings
 from polyopus.domains.storage import layout, objects
 from polyopus.domains.storage import service as storage_service
+from polyopus.platform.db.tx import transaction
 from polyopus.platform.errors import AppError
 from polyopus.platform.storage import (
     BlobStorage,
@@ -279,10 +280,89 @@ def purge_trash(
     return _view(updated)
 
 
+def purge_trash_bulk(
+    conn: sqlite3.Connection,
+    *,
+    tenant_id: str,
+    settings: Settings,
+    category: str | None = None,
+    search: str = "",
+    client: Any | None = None,
+) -> dict[str, Any]:
+    """Permanently purge all active trash rows matching the filter."""
+    if category and category not in layout.CATEGORIES:
+        raise AppError("VALIDATION_FAILED", details={"field": "category"})
+    sql = (
+        "SELECT * FROM storage_trash WHERE tenant_id = ?"
+        " AND restored_at IS NULL AND purged_at IS NULL"
+    )
+    params: list[Any] = [tenant_id]
+    if category:
+        sql += " AND category = ?"
+        params.append(category)
+    query = search.strip().lower()
+    if query:
+        like = f"%{query}%"
+        sql += (
+            " AND (LOWER(key) LIKE ? OR LOWER(trash_id) LIKE ?"
+            " OR LOWER(reason) LIKE ?)"
+        )
+        params.extend([like, like, like])
+    rows = conn.execute(sql, tuple(params)).fetchall()
+    data_dir = Path(settings.data_dir).expanduser().resolve()
+    stores: dict[tuple[str, str], BlobStorage] = {}
+    purged_ids: list[str] = []
+    errors: list[dict[str, str]] = []
+    for row in rows:
+        item = _view(row)
+        store_kind = item["storeKind"]
+        backend_id = item["backendId"] if store_kind == "s3" else ""
+        cache_key = (store_kind, backend_id)
+        try:
+            store = stores.get(cache_key)
+            if store is None:
+                if store_kind == "s3":
+                    backend = _backend_row(
+                        conn, tenant_id=tenant_id, backend_id=backend_id,
+                    )
+                    store = _s3_from_backend(
+                        backend, settings=settings, category=None,
+                        client=client, trash=True,
+                    )
+                else:
+                    store = LocalBlobStorage(data_dir / "storage-trash")
+                stores[cache_key] = store
+            store.delete(str(row["trash_key"]))
+            purged_ids.append(str(row["trash_id"]))
+        except Exception as exc:  # noqa: BLE001 - continue per object
+            errors.append({
+                "trashId": item["trashId"],
+                "key": item["key"],
+                "error": str(exc)[:200],
+            })
+    if purged_ids:
+        now = _now()
+        with transaction(conn):
+            for offset in range(0, len(purged_ids), 400):
+                chunk = purged_ids[offset:offset + 400]
+                placeholders = ", ".join("?" for _ in chunk)
+                conn.execute(
+                    "UPDATE storage_trash SET purged_at = ?"
+                    f" WHERE tenant_id = ? AND trash_id IN ({placeholders})",
+                    (now, tenant_id, *chunk),
+                )
+    return {
+        "purged": len(purged_ids),
+        "failed": len(errors),
+        "errors": errors[:10],
+    }
+
+
 __all__ = [
     "TRASH_PREFIX",
     "list_trash",
     "move_key_to_trash",
     "purge_trash",
+    "purge_trash_bulk",
     "restore_trash",
 ]

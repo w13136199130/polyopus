@@ -196,6 +196,11 @@ class ForwardMigrationBody(BaseModel):
     tables: list[str] | None = None
 
 
+class TrashPurgeAllBody(BaseModel):
+    category: str | None = None
+    search: str | None = None
+
+
 class RollbackMigrationBody(BaseModel):
     source_database_url: str | None = Field(
         default=None,
@@ -554,6 +559,22 @@ def list_storage_trash(
             conn, tenant_id=user.tenant_id,
         )
     }
+
+
+@router.post("/trash/purge-all")
+def purge_all_storage_trash(
+    body: TrashPurgeAllBody,
+    request: Request,
+    user: User = Depends(require_permission("admin:write")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    return storage_trash.purge_trash_bulk(
+        conn,
+        tenant_id=user.tenant_id,
+        settings=request.app.state.settings,
+        category=body.category,
+        search=body.search or "",
+    )
 
 
 @router.post("/trash/{trash_id}/restore")

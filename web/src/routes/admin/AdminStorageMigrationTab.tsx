@@ -6,6 +6,7 @@ import { Button, Tabs } from "@/components/ui";
 import {
   useCancelStorageMigration,
   useCancelStorageMigrationRun,
+  usePurgeAllStorageTrash,
   usePurgeStorageTrash,
   useRestoreStorageTrash,
   useStartStorageMigration,
@@ -42,6 +43,38 @@ const STORAGE_MIGRATION_CATEGORIES: Array<{
   { key: "plugins", label: "插件包与 UI" },
   { key: "workspace", label: "工作区文件" },
 ];
+
+function allMigrationCategories(): StorageMigrationCategory[] {
+  return STORAGE_MIGRATION_CATEGORIES.map((item) => item.key);
+}
+
+function normalizeMigrationCategories(
+  values: readonly string[] | null | undefined,
+): StorageMigrationCategory[] {
+  if (!values) return allMigrationCategories();
+  const selected = STORAGE_MIGRATION_CATEGORIES
+    .map((item) => item.key)
+    .filter((key) => values.includes(key));
+  return selected.length > 0 ? selected : allMigrationCategories();
+}
+
+function toggleCategoryIn(
+  current: StorageMigrationCategory[],
+  key: StorageMigrationCategory,
+): StorageMigrationCategory[] {
+  if (current.includes(key)) {
+    return current.filter((item) => item !== key);
+  }
+  return STORAGE_MIGRATION_CATEGORIES
+    .map((item) => item.key)
+    .filter((item) => item === key || current.includes(item));
+}
+
+function normalizeDirection(
+  value: string | undefined,
+): StorageMigrationDirection {
+  return value === "s3_to_local" ? "s3_to_local" : "local_to_s3";
+}
 
 const TRASH_PAGE_SIZE = 20;
 
@@ -225,21 +258,32 @@ export function AdminStorageMigrationTab({
   const trashQuery = useStorageTrash(sub === "trash");
   const restoreTrash = useRestoreStorageTrash();
   const purgeTrash = usePurgeStorageTrash();
+  const purgeAllTrash = usePurgeAllStorageTrash();
 
-  const [migrationDirection, setMigrationDirection] = useState<StorageMigrationDirection>(
+  const [fileDirection, setFileDirection] = useState<StorageMigrationDirection>(
     "local_to_s3",
   );
-  const [migrationCategories, setMigrationCategories] = useState<
+  const [fileCategories, setFileCategories] = useState<
     StorageMigrationCategory[]
-  >(() => STORAGE_MIGRATION_CATEGORIES.map((item) => item.key));
-  const [migrationDelete, setMigrationDelete] = useState(false);
-  const [migrationDryRun, setMigrationDryRun] = useState(false);
+  >(allMigrationCategories);
+  const [fileDelete, setFileDelete] = useState(false);
+  const [fileDryRun, setFileDryRun] = useState(false);
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
-  const [targetDatabaseUrl, setTargetDatabaseUrl] = useState("");
+  const [forwardTargetUrl, setForwardTargetUrl] = useState("");
   const [targetUrlInitialized, setTargetUrlInitialized] = useState(false);
-  const [applySwitch, setApplySwitch] = useState(false);
+  const [forwardApplySwitch, setForwardApplySwitch] = useState(false);
+  const [forwardDirection, setForwardDirection] = useState<StorageMigrationDirection>(
+    "local_to_s3",
+  );
+  const [forwardCategories, setForwardCategories] = useState<
+    StorageMigrationCategory[]
+  >(allMigrationCategories);
+  const [forwardDelete, setForwardDelete] = useState(false);
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
   const [rollbackApplySwitch, setRollbackApplySwitch] = useState(true);
+  const [rollbackCategories, setRollbackCategories] = useState<
+    StorageMigrationCategory[]
+  >(allMigrationCategories);
   const [activeRollbackRunId, setActiveRollbackRunId] = useState<string | null>(
     null,
   );
@@ -249,6 +293,9 @@ export function AdminStorageMigrationTab({
   const [trashSearch, setTrashSearch] = useState("");
   const [trashPage, setTrashPage] = useState(1);
   const statusRef = useRef<Record<string, string>>({});
+  const fileFormHydratedRef = useRef<string>("");
+  const forwardFormHydratedRef = useRef<string>("");
+  const rollbackFormHydratedRef = useRef<string>("");
 
   const latestJob = migrations.data?.items[0] ?? null;
   const observedJobId = activeJobId ?? latestJob?.jobId ?? null;
@@ -259,9 +306,11 @@ export function AdminStorageMigrationTab({
   const migrationRunning = currentJob?.status === "pending"
     || currentJob?.status === "running";
   const currentSummary = currentJob?.summary ?? null;
-  const progressPercent = Math.max(
-    0, Math.min(100, currentJob?.progress?.percent ?? 0),
-  );
+  const progressPercent = currentJob?.status === "done"
+    ? 100
+    : Math.max(
+      0, Math.min(100, currentJob?.progress?.percent ?? 0),
+    );
 
   const runItems = migrationRuns.data?.items ?? [];
   const latestRun = runItems.find((run) => run.kind !== "pg_to_sqlite") ?? null;
@@ -328,9 +377,43 @@ export function AdminStorageMigrationTab({
 
   useEffect(() => {
     if (targetUrlInitialized || !database) return;
-    setTargetDatabaseUrl(database.postgresUrl || "");
+    setForwardTargetUrl(database.postgresUrl || "");
     setTargetUrlInitialized(true);
   }, [database, targetUrlInitialized]);
+
+  useEffect(() => {
+    if (!latestJob || fileFormHydratedRef.current === latestJob.jobId) return;
+    fileFormHydratedRef.current = latestJob.jobId;
+    setFileDirection(normalizeDirection(latestJob.direction));
+    setFileCategories(normalizeMigrationCategories(latestJob.categories));
+    setFileDelete(Boolean(latestJob.delete));
+    setFileDryRun(Boolean(latestJob.dryRun));
+  }, [latestJob]);
+
+  useEffect(() => {
+    if (!latestRun || forwardFormHydratedRef.current === latestRun.runId) return;
+    forwardFormHydratedRef.current = latestRun.runId;
+    setForwardApplySwitch(Boolean(latestRun.options.applySwitch));
+    setForwardDirection(normalizeDirection(latestRun.options.fileDirection));
+    setForwardCategories(
+      normalizeMigrationCategories(latestRun.options.categories),
+    );
+    setForwardDelete(Boolean(latestRun.options.delete));
+  }, [latestRun]);
+
+  useEffect(() => {
+    if (
+      !latestRollbackRun
+      || rollbackFormHydratedRef.current === latestRollbackRun.runId
+    ) {
+      return;
+    }
+    rollbackFormHydratedRef.current = latestRollbackRun.runId;
+    setRollbackApplySwitch(Boolean(latestRollbackRun.options.applySwitch));
+    setRollbackCategories(
+      normalizeMigrationCategories(latestRollbackRun.options.categories),
+    );
+  }, [latestRollbackRun]);
 
   useEffect(() => {
     setTrashPage(1);
@@ -428,27 +511,17 @@ export function AdminStorageMigrationTab({
     return item ? ct(item.label) : key;
   }
 
-  function toggleMigrationCategory(key: StorageMigrationCategory) {
-    setMigrationCategories((current) => (
-      current.includes(key)
-        ? current.filter((item) => item !== key)
-        : STORAGE_MIGRATION_CATEGORIES
-          .map((item) => item.key)
-          .filter((item) => item === key || current.includes(item))
-    ));
-  }
-
   async function startFileMigration() {
-    if (migrationCategories.length === 0) {
+    if (fileCategories.length === 0) {
       onError(ct("请至少选择一个文件类别"));
       return;
     }
     try {
       const job = await startMigration.mutateAsync({
-        direction: migrationDirection,
-        categories: migrationCategories,
-        delete: migrationDelete,
-        dryRun: migrationDryRun,
+        direction: fileDirection,
+        categories: fileCategories,
+        delete: fileDelete,
+        dryRun: fileDryRun,
       });
       setActiveJobId(job.jobId);
       onNotice(ct("已提交文件迁移任务"));
@@ -473,21 +546,21 @@ export function AdminStorageMigrationTab({
       onError(ct("当前已运行 PostgreSQL，无法再次从 SQLite 执行完整热迁移；如需重新迁移，请先回滚到 SQLite。"));
       return;
     }
-    if (!targetDatabaseUrl.trim()) {
+    if (!forwardTargetUrl.trim()) {
       onError(ct("请填写目标 PostgreSQL 连接串"));
       return;
     }
-    if (migrationCategories.length === 0) {
+    if (forwardCategories.length === 0) {
       onError(ct("请至少选择一个文件类别"));
       return;
     }
     try {
       const run = await startMigrationRun.mutateAsync({
-        targetDatabaseUrl: targetDatabaseUrl.trim() || undefined,
-        applySwitch,
-        fileDirection: migrationDirection,
-        categories: migrationCategories,
-        delete: migrationDelete,
+        targetDatabaseUrl: forwardTargetUrl.trim() || undefined,
+        applySwitch: forwardApplySwitch,
+        fileDirection: forwardDirection,
+        categories: forwardCategories,
+        delete: forwardDelete,
       });
       setActiveRunId(run.runId);
       onNotice(ct("已提交完整迁移任务"));
@@ -508,7 +581,7 @@ export function AdminStorageMigrationTab({
   }
 
   async function startRollbackMigration() {
-    if (migrationCategories.length === 0) {
+    if (rollbackCategories.length === 0) {
       onError(ct("请至少选择一个文件类别"));
       return;
     }
@@ -516,7 +589,7 @@ export function AdminStorageMigrationTab({
       const run = await startRollback.mutateAsync({
         targetSqlitePath: rollbackTargetValue || undefined,
         applySwitch: rollbackApplySwitch,
-        categories: migrationCategories,
+        categories: rollbackCategories,
         delete: true,
       });
       setActiveRollbackRunId(run.runId);
@@ -555,6 +628,36 @@ export function AdminStorageMigrationTab({
     try {
       await purgeTrash.mutateAsync(row.trashId);
       onNotice(ct("已永久清理回收区文件 {key}", { key: row.key }));
+    } catch (error) {
+      onError(messageOf(error));
+    }
+  }
+
+  async function purgeFilteredTrash() {
+    const count = filteredTrashRows.length;
+    if (count === 0) return;
+    const size = filteredTrashRows.reduce(
+      (total, row) => total + Math.max(0, row.size || 0), 0,
+    );
+    if (!window.confirm(ct(
+      "确定永久清理当前筛选的 {count} 个回收区对象（{size}）？此操作不可恢复。",
+      { count, size: bytes(size) },
+    ))) {
+      return;
+    }
+    try {
+      const result = await purgeAllTrash.mutateAsync({
+        category: trashCategory === "all" ? undefined : trashCategory,
+        search: trashSearch.trim() || undefined,
+      });
+      onNotice(ct("已永久清理 {count} 个回收区对象", {
+        count: result.purged,
+      }));
+      if (result.failed > 0) {
+        onError(ct("有 {count} 个回收区对象清理失败", {
+          count: result.failed,
+        }));
+      }
     } catch (error) {
       onError(messageOf(error));
     }
@@ -820,15 +923,18 @@ export function AdminStorageMigrationTab({
               <span>{ct("迁移方向")}</span>
               <select
                 data-testid="storage-migration-direction"
-                value={migrationDirection}
+                value={fileDirection}
                 disabled={migrationRunning}
-                onChange={(event) => setMigrationDirection(
-                  event.target.value as StorageMigrationDirection,
+                onChange={(event) => setFileDirection(
+                  normalizeDirection(event.target.value),
                 )}
               >
                 <option value="local_to_s3">{ct("本地 → 对象存储")}</option>
                 <option value="s3_to_local">{ct("对象存储 → 本地")}</option>
               </select>
+              <p className={styles.hint}>
+                {ct("本地 → 对象存储：上传到当前默认的 MinIO/S3；对象存储 → 本地：下载回本地目录。")}
+              </p>
             </label>
             <div className={styles.field}>
               <span>{ct("文件类别")}</span>
@@ -838,36 +944,47 @@ export function AdminStorageMigrationTab({
                     <input
                       type="checkbox"
                       data-testid={`storage-migration-category-${item.key}`}
-                      checked={migrationCategories.includes(item.key)}
+                      checked={fileCategories.includes(item.key)}
                       disabled={migrationRunning}
-                      onChange={() => toggleMigrationCategory(item.key)}
+                      onChange={() => setFileCategories((current) => (
+                        toggleCategoryIn(current, item.key)
+                      ))}
                     />
                     <span>{ct(item.label)}</span>
                   </label>
                 ))}
               </div>
+              <p className={styles.hint}>
+                {ct("只处理勾选的类别；至少保留一个类别。")}
+              </p>
             </div>
           </div>
-          <div className={styles.migrationOptions}>
-            <label className={styles.migrationCheck}>
+          <div className={styles.migrationOptionList}>
+            <label className={styles.migrationOption}>
               <input
                 type="checkbox"
                 data-testid="storage-migration-delete"
-                checked={migrationDelete}
+                checked={fileDelete}
                 disabled={migrationRunning}
-                onChange={(event) => setMigrationDelete(event.target.checked)}
+                onChange={(event) => setFileDelete(event.target.checked)}
               />
-              <span>{ct("同时同步删除（使用墓碑记录）")}</span>
+              <span>
+                <b>{ct("同步删除目标端多余文件")}</b>
+                <small>{ct("源端不存在的文件会从目标端移入删除对象回收区，不会物理删除。")}</small>
+              </span>
             </label>
-            <label className={styles.migrationCheck}>
+            <label className={styles.migrationOption}>
               <input
                 type="checkbox"
                 data-testid="storage-migration-dry-run"
-                checked={migrationDryRun}
+                checked={fileDryRun}
                 disabled={migrationRunning}
-                onChange={(event) => setMigrationDryRun(event.target.checked)}
+                onChange={(event) => setFileDryRun(event.target.checked)}
               />
-              <span>{ct("仅预演，不写入目标存储")}</span>
+              <span>
+                <b>{ct("仅预演，不写入或删除任何文件")}</b>
+                <small>{ct("只扫描并统计计划复制/删除的数量，不修改目标存储。")}</small>
+              </span>
             </label>
           </div>
           <div className={styles.migrationActions}>
@@ -979,7 +1096,7 @@ export function AdminStorageMigrationTab({
                 <div className={styles.migrationSummary}>
                   <p>
                     {currentSummary.ok
-                      ? ct("迁移并校验完成")
+                      ? ct("分类结果")
                       : ct("迁移未通过校验")}
                   </p>
                   <div className={styles.migrationCategories}>
@@ -1045,35 +1162,92 @@ export function AdminStorageMigrationTab({
               data-testid="storage-coordinator-target"
               type="text"
               autoComplete="off"
-              value={targetDatabaseUrl}
+              value={forwardTargetUrl}
               disabled={runActive || runtimeIsPostgres}
               placeholder="postgresql://user:pass@127.0.0.1:5432/polyopus"
-              onChange={(event) => setTargetDatabaseUrl(event.target.value)}
+              onChange={(event) => setForwardTargetUrl(event.target.value)}
             />
+            <p className={styles.hint}>
+              {ct("默认填入「数据配置」中保存的 PostgreSQL 连接串，可按需修改。")}
+            </p>
           </label>
           {database && !database.postgresConfigured ? (
             <span className={styles.migrationHint}>
               {ct("当前配置中未发现 PostgreSQL 连接串，请先配置或手动填写目标连接串。")}
             </span>
           ) : null}
-          <div className={styles.migrationOptions}>
-            <label className={styles.migrationCheck}>
+          <div className={styles.migrationGrid}>
+            <label className={styles.field}>
+              <span>{ct("文件迁移方向")}</span>
+              <select
+                data-testid="storage-coordinator-direction"
+                value={forwardDirection}
+                disabled={runActive || runtimeIsPostgres}
+                onChange={(event) => setForwardDirection(
+                  normalizeDirection(event.target.value),
+                )}
+              >
+                <option value="local_to_s3">{ct("本地 → 对象存储")}</option>
+                <option value="s3_to_local">{ct("对象存储 → 本地")}</option>
+              </select>
+              <p className={styles.hint}>
+                {ct("完整热迁移同时迁移数据库和所选类别的文件。")}
+              </p>
+            </label>
+            <div className={styles.field}>
+              <span>{ct("文件类别")}</span>
+              <div className={styles.migrationChecks}>
+                {STORAGE_MIGRATION_CATEGORIES.map((item) => (
+                  <label key={item.key} className={styles.migrationCheck}>
+                    <input
+                      type="checkbox"
+                      data-testid={`storage-coordinator-category-${item.key}`}
+                      checked={forwardCategories.includes(item.key)}
+                      disabled={runActive || runtimeIsPostgres}
+                      onChange={() => setForwardCategories((current) => (
+                        toggleCategoryIn(current, item.key)
+                      ))}
+                    />
+                    <span>{ct(item.label)}</span>
+                  </label>
+                ))}
+              </div>
+              <p className={styles.hint}>
+                {ct("至少保留一个类别；默认与最近一次完整迁移一致。")}
+              </p>
+            </div>
+          </div>
+          <div className={styles.migrationOptionList}>
+            <label className={styles.migrationOption}>
               <input
                 type="checkbox"
                 data-testid="storage-coordinator-apply-switch"
-                checked={applySwitch}
+                checked={forwardApplySwitch}
                 disabled={runActive || runtimeIsPostgres}
-                onChange={(event) => setApplySwitch(event.target.checked)}
+                onChange={(event) => setForwardApplySwitch(event.target.checked)}
               />
-              <span>{ct("校验通过后原子切换 config.json")}</span>
+              <span>
+                <b>{ct("迁移校验通过后自动切换运行配置")}</b>
+                <small>{ct("勾选后会把 config.json 切换到目标 PostgreSQL；不勾选只执行迁移与校验。切换后需重启服务生效。")}</small>
+              </span>
             </label>
-            <span className={styles.migrationHint}>
-              {ct("不勾选时只执行迁移与校验，不改变当前运行配置。")}
-            </span>
+            <label className={styles.migrationOption}>
+              <input
+                type="checkbox"
+                data-testid="storage-coordinator-delete"
+                checked={forwardDelete}
+                disabled={runActive || runtimeIsPostgres}
+                onChange={(event) => setForwardDelete(event.target.checked)}
+              />
+              <span>
+                <b>{ct("同步删除目标端多余文件")}</b>
+                <small>{ct("源端不存在的文件会从目标端移入删除对象回收区，不会物理删除。")}</small>
+              </span>
+            </label>
           </div>
           <div className={styles.migrationActions}>
             <span className={styles.migrationHint}>
-              {ct("使用上方选择的方向与文件类别；完整迁移默认在最终屏障内追平数据库与文件。")}
+              {ct("完整迁移会在最终写屏障内追平数据库与文件；文件选项使用本页勾选的配置。")}
             </span>
             <span className={styles.spacer} />
             <Button
@@ -1111,8 +1285,30 @@ export function AdminStorageMigrationTab({
               {ct("SQLite 是默认单机数据库且仅作为回滚目标；回滚前会备份已有 SQLite 文件。")}
             </p>
           </label>
-          <div className={styles.migrationOptions}>
-            <label className={styles.migrationCheck}>
+          <div className={styles.field}>
+            <span>{ct("回滚文件类别")}</span>
+            <div className={styles.migrationChecks}>
+              {STORAGE_MIGRATION_CATEGORIES.map((item) => (
+                <label key={item.key} className={styles.migrationCheck}>
+                  <input
+                    type="checkbox"
+                    data-testid={`storage-rollback-category-${item.key}`}
+                    checked={rollbackCategories.includes(item.key)}
+                    disabled={rollbackActive}
+                    onChange={() => setRollbackCategories((current) => (
+                      toggleCategoryIn(current, item.key)
+                    ))}
+                  />
+                  <span>{ct(item.label)}</span>
+                </label>
+              ))}
+            </div>
+            <p className={styles.hint}>
+              {ct("回滚方向固定为对象存储 → 本地；只处理勾选的类别，至少保留一个。")}
+            </p>
+          </div>
+          <div className={styles.migrationOptionList}>
+            <label className={styles.migrationOption}>
               <input
                 type="checkbox"
                 data-testid="storage-rollback-apply-switch"
@@ -1120,15 +1316,20 @@ export function AdminStorageMigrationTab({
                 disabled={rollbackActive}
                 onChange={(event) => setRollbackApplySwitch(event.target.checked)}
               />
-              <span>{ct("校验通过后切换 config.json 到 SQLite")}</span>
+              <span>
+                <b>{ct("校验通过后自动切换运行配置到 SQLite")}</b>
+                <small>{ct("勾选后会把 config.json 切换回 SQLite；不勾选只执行回滚与校验。切换后需重启服务生效。")}</small>
+              </span>
             </label>
-            <span className={styles.migrationHint}>
-              {ct("回滚会先暂停写入并等待 worker 排空；旧 SQLite 会保留为备份。")}
-            </span>
+          </div>
+          <div className={styles.migrationHint}>
+            {ct("回滚会先暂停写入并等待 worker 排空；旧 SQLite 会保留为备份。")}
+            {" "}
+            {ct("本地存在但对象存储中不存在的文件会移入删除对象回收区，不会物理删除。")}
           </div>
           <div className={styles.migrationActions}>
             <span className={styles.migrationHint}>
-              {ct("使用上方选择的文件类别；回滚方向固定为对象存储 → 本地。")}
+              {ct("回滚方向固定为对象存储 → 本地；文件类别使用本页勾选的配置。")}
             </span>
             <span className={styles.spacer} />
             <Button
@@ -1161,6 +1362,25 @@ export function AdminStorageMigrationTab({
             >
               {ct("刷新")}
             </Button>
+            {trashRows.length > 0 ? (
+              <Button
+                size="sm"
+                variant="ghost"
+                className={styles.danger}
+                data-testid="storage-trash-purge-all"
+                loading={purgeAllTrash.isPending}
+                disabled={filteredTrashRows.length === 0}
+                onClick={() => void purgeFilteredTrash()}
+              >
+                {trashCategory !== "all" || trashSearch.trim()
+                  ? ct("一键清理筛选结果（{count}）", {
+                    count: filteredTrashRows.length,
+                  })
+                  : ct("一键清理全部（{count}）", {
+                    count: trashRows.length,
+                  })}
+              </Button>
+            ) : null}
           </div>
           {trashQuery.isLoading ? (
             <p className={styles.migrationMuted}>{ct("加载回收区…")}</p>

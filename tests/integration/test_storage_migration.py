@@ -240,6 +240,7 @@ def test_migration_job_lifecycle(
         conn, tenant_id="default", job_id=str(job["jobId"]),
     )
     assert done["status"] == "done"
+    assert done["progress"]["percent"] == 100.0
     assert done["summary"]["ok"] is True
     assert done["summary"]["categories"]["attachments"]["copied"] == 1
     assert (

@@ -80,9 +80,19 @@ def _storage_migrate_handler(
     delete = bool(payload.get("delete"))
     dry_run = bool(payload.get("dryRun"))
     last_emit = 0.0
+    last_progress: dict[str, Any] = {
+        "category": chosen[0],
+        "index": 0,
+        "total": 0,
+        "key": "",
+        "action": "scan",
+        "bytesDone": 0,
+        "bytesTotal": 0,
+        "percent": 0,
+    }
 
     def on_progress(category: str, item: Any) -> None:
-        nonlocal last_emit
+        nonlocal last_emit, last_progress
         if item.index == 1 or item.index % 25 == 0 or item.index == item.total:
             ctx.check_cancelled()
             ctx.heartbeat()
@@ -99,33 +109,25 @@ def _storage_migrate_handler(
                 * 100 / len(chosen),
                 1,
             )
+            last_progress = {
+                "category": category,
+                "index": item.index,
+                "total": item.total,
+                "key": item.key,
+                "action": item.action,
+                "bytesDone": item.bytes_done,
+                "bytesTotal": item.bytes_total,
+                "percent": percent,
+            }
             ctx.update_result({
                 "phase": "running",
-                "progress": {
-                    "category": category,
-                    "index": item.index,
-                    "total": item.total,
-                    "key": item.key,
-                    "action": item.action,
-                    "bytesDone": item.bytes_done,
-                    "bytesTotal": item.bytes_total,
-                    "percent": percent,
-                },
+                "progress": last_progress,
             })
             last_emit = now
 
     ctx.update_result({
         "phase": "running",
-        "progress": {
-            "category": chosen[0],
-            "index": 0,
-            "total": 0,
-            "key": "",
-            "action": "scan",
-            "bytesDone": 0,
-            "bytesTotal": 0,
-            "percent": 0,
-        },
+        "progress": last_progress,
     })
     result = storage_migrate.migrate_files(
         ctx.conn,
@@ -139,12 +141,25 @@ def _storage_migrate_handler(
     )
     summary = storage_migrate.result_view(result)
     if not summary["ok"]:
-        ctx.update_result({"phase": "failed", "summary": summary})
+        ctx.update_result({
+            "phase": "failed",
+            "summary": summary,
+            "progress": {**last_progress, "action": "failed"},
+        })
         raise AppError(
             "STORAGE_IO_FAILED",
             details={"reason": "migration_failed_or_unverified"},
         )
-    return {"phase": "done", "summary": summary}
+    return {
+        "phase": "done",
+        "summary": summary,
+        "progress": {
+            **last_progress,
+            "key": "",
+            "action": "done",
+            "percent": 100.0,
+        },
+    }
 
 
 def _migration_coordinator_handler(

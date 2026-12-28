@@ -935,6 +935,14 @@ export function usePurgeStorageTrash() {
   });
 }
 
+export function usePurgeAllStorageTrash() {
+  const invalidate = useInvalidateStorageTrash();
+  return useMutation({
+    mutationFn: adminStorage.purgeAllTrash,
+    onSuccess: invalidate,
+  });
+}
+
 export function useStorageOptions() {
   return useQuery({
     queryKey: adminConfigKeys.storageOptions,
