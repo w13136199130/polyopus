@@ -10,7 +10,7 @@ CREATE TABLE memory_atoms (
   agent_id      TEXT NOT NULL,
   kind          TEXT NOT NULL,             -- fact|preference|episode|profile|skill
   text          TEXT NOT NULL,
-  embedding     BLOB,                      -- PG 用 vector(1024)
+  embedding     BYTEA,                      -- PG 用 vector(1024)
   confidence    REAL NOT NULL,
   status        TEXT NOT NULL,             -- active|retired|pending_review
   valid_from    INTEGER,

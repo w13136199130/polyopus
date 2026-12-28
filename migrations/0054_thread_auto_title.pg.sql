@@ -3,7 +3,7 @@
 UPDATE threads
 SET title = (
   SELECT substr(
-    trim(replace(replace(m.content, char(13), ' '), char(10), ' ')),
+    trim(replace(replace(m.content, chr(13), ' '), chr(10), ' ')),
     1, 30
   )
   FROM messages m

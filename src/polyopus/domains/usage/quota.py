@@ -137,9 +137,9 @@ def _upsert(
         """
         INSERT INTO quota_limits
           (quota_id, tenant_id, scope, scope_id, subject_id, metric,
-           limit_value, window, updated_at)
+           limit_value, "window", updated_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(tenant_id, scope, scope_id, subject_id, metric, window)
+        ON CONFLICT(tenant_id, scope, scope_id, subject_id, metric, "window")
         DO UPDATE SET
           limit_value = excluded.limit_value,
           updated_at = excluded.updated_at
@@ -272,7 +272,7 @@ def list_limits(
     offset: int = 0,
 ) -> list[dict[str, Any]]:
     sql = (
-        "SELECT quota_id, scope, scope_id, subject_id, metric, limit_value, window"
+        "SELECT quota_id, scope, scope_id, subject_id, metric, limit_value, \"window\""
         " FROM quota_limits WHERE tenant_id = ?"
     )
     params: list[object] = [tenant_id]
@@ -489,7 +489,7 @@ def _matrix_limit_rows(
 ) -> dict[tuple[str, str], dict[str, tuple[int, str]]]:
     """Configured user_agent limits keyed by (user, agent), one per metric."""
     rows = conn.execute(
-        "SELECT subject_id, scope_id, metric, limit_value, window"
+        "SELECT subject_id, scope_id, metric, limit_value, \"window\""
         " FROM quota_limits WHERE tenant_id = ? AND scope = 'user_agent'"
         " ORDER BY id",
         (tenant_id,),
@@ -887,7 +887,7 @@ def agent_budget(
     ts = now or int(time.time())
     rows = conn.execute(
         "SELECT * FROM quota_limits WHERE tenant_id = ? AND scope = 'agent'"
-        " AND scope_id = ? AND subject_id = '' ORDER BY metric, window, id",
+        " AND scope_id = ? AND subject_id = '' ORDER BY metric, \"window\", id",
         (tenant_id, agent_id),
     ).fetchall()
     limits: list[dict[str, Any]] = []

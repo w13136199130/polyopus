@@ -239,6 +239,10 @@ def _apply_postgres(
                 )
             continue
         try:
+            # PostgreSQL connections run autocommit=True for runtime queries;
+            # wrap each migration explicitly so a failed DDL statement does not
+            # leave a partially applied migration behind.
+            conn.execute("BEGIN")
             for statement in split_statements(migration.sql):
                 conn.execute(statement)
             conn.execute(
@@ -249,6 +253,11 @@ def _apply_postgres(
             if hasattr(conn, "commit"):
                 conn.commit()
         except MigratorError:
+            if hasattr(conn, "rollback"):
+                try:
+                    conn.rollback()
+                except Exception:  # noqa: BLE001
+                    pass
             raise
         except Exception as exc:  # noqa: BLE001 - normalized migration error
             if hasattr(conn, "rollback"):

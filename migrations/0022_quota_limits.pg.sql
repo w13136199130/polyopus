@@ -8,7 +8,7 @@ CREATE TABLE quota_limits (
   scope_id      TEXT NOT NULL,
   metric        TEXT NOT NULL,
   limit_value   INTEGER NOT NULL,
-  window        TEXT NOT NULL,
+  "window"        TEXT NOT NULL,
   updated_at    INTEGER NOT NULL,
-  UNIQUE (tenant_id, scope, scope_id, metric, window)
+  UNIQUE (tenant_id, scope, scope_id, metric, "window")
 );

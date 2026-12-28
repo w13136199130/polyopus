@@ -10,17 +10,17 @@ CREATE TABLE quota_limits_new (
   subject_id    TEXT NOT NULL DEFAULT '',   -- user id; only for user_agent
   metric        TEXT NOT NULL,              -- tokens|cost|requests
   limit_value   INTEGER NOT NULL,
-  window        TEXT NOT NULL,              -- day|month|absolute
+  "window"        TEXT NOT NULL,              -- day|month|absolute
   updated_at    INTEGER NOT NULL,
-  UNIQUE (tenant_id, scope, scope_id, subject_id, metric, window)
+  UNIQUE (tenant_id, scope, scope_id, subject_id, metric, "window")
 );
 
 INSERT INTO quota_limits_new (
   id, quota_id, tenant_id, scope, scope_id, subject_id, metric,
-  limit_value, window, updated_at
+  limit_value, "window", updated_at
 )
 SELECT id, quota_id, tenant_id, scope, scope_id, '', metric,
-       limit_value, window, updated_at
+       limit_value, "window", updated_at
 FROM quota_limits;
 
 DROP TABLE quota_limits;
