@@ -571,6 +571,9 @@ export function AdminStorageTab({
               {ct("＋ 添加存储后端")}
             </Button>
           </div>
+          <div className={`${styles.alert} ${styles.alertInfo}`}>
+            {ct("这里配置文件/工作区存储类型；运行数据库（SQLite / PostgreSQL）连接配置请前往「迁移与回滚」顶部，或「应用设置 → 应用配置 → 数据库」。")}
+          </div>
           <div className={styles.storageTypeGrid}>
             {STORAGE_TYPES.map((item) => {
               const supported = item.kind !== null;
