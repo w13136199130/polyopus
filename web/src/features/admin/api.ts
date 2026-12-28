@@ -904,10 +904,11 @@ export function useCancelStorageMigrationRun() {
   });
 }
 
-export function useStorageTrash() {
+export function useStorageTrash(enabled = true) {
   return useQuery({
     queryKey: adminConfigKeys.storageTrash,
     queryFn: adminStorage.listTrash,
+    enabled,
   });
 }
 

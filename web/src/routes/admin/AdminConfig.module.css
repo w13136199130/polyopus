@@ -3885,18 +3885,29 @@ pre.detail {
 }
 
 .migrationBar {
-  height: 6px;
+  height: 8px;
   overflow: hidden;
   border-radius: 999px;
   background: var(--surface-3);
+  box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.08);
 }
 
 .migrationBar > span {
   display: block;
   height: 100%;
   border-radius: inherit;
-  background: var(--primary);
-  transition: width 0.25s ease;
+  background: linear-gradient(90deg, var(--primary), var(--primary-hover));
+  transition: width 0.35s ease;
+}
+
+.migrationBarActive > span {
+  background-size: 180% 100%;
+  animation: migrationFlow 1.8s linear infinite;
+}
+
+@keyframes migrationFlow {
+  0% { background-position: 180% 0; }
+  100% { background-position: -180% 0; }
 }
 
 .migrationError {
@@ -4228,4 +4239,524 @@ pre.detail {
 .dataConfigDetailRow > b {
   color: var(--text);
   font-size: 12.5px;
+}
+
+/* Migration run cards, timeline, completion banners and trash workspace */
+.migrationRunCard {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-2);
+}
+
+.migrationRunCardActive {
+  border-color: var(--primary-border);
+  box-shadow: 0 0 0 3px var(--primary-soft);
+}
+
+.migrationRunHead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.migrationRunTitle {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.migrationRunTitle b {
+  color: var(--text);
+  font-size: 12.5px;
+}
+
+.migrationRunTarget {
+  min-width: 0;
+  color: var(--text-3);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.migrationRunActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.migrationLive {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--primary);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.migrationLiveDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--primary);
+  box-shadow: 0 0 0 4px var(--primary-soft);
+  animation: migrationPulse 1.6s ease-in-out infinite;
+}
+
+@keyframes migrationPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.4; }
+}
+
+.migrationProgressHero {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.migrationProgressMeta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  color: var(--text-2);
+  font-size: 11.5px;
+}
+
+.migrationBackgroundHint {
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: var(--primary-soft);
+  color: var(--text-2);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.migrationResultBanner {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 11px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.migrationResultSuccess {
+  border-color: var(--green-border);
+  background: var(--green-soft);
+}
+
+.migrationResultFailed {
+  border-color: var(--red-border);
+  background: var(--red-soft);
+}
+
+.migrationResultNeutral {
+  border-color: var(--line);
+  background: var(--surface-3);
+}
+
+.migrationResultIcon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.migrationResultSuccess .migrationResultIcon {
+  color: var(--green);
+}
+
+.migrationResultFailed .migrationResultIcon {
+  color: var(--red);
+}
+
+.migrationResultBody {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.migrationResultBody > b {
+  color: var(--text);
+  font-size: 12px;
+}
+
+.migrationResultBody > p {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 11.5px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.migrationMetrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.migrationMetric {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 3px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  font-size: 10.5px;
+  color: var(--text-3);
+}
+
+.migrationMetric b {
+  color: var(--text);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.migrationTimeline {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.migrationStep {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 9px 11px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+  transition: background 0.15s ease;
+}
+
+.migrationStep:last-child {
+  border-bottom: 0;
+}
+
+.migrationStepActive {
+  background: var(--primary-soft);
+}
+
+.migrationStepFailed {
+  background: var(--red-soft);
+}
+
+.migrationStepDot {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  margin-top: 1px;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--text-3);
+  font-size: 10.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.migrationStepDotDone {
+  border-color: var(--green-border);
+  background: var(--green-soft);
+  color: var(--green);
+}
+
+.migrationStepDotFailed {
+  border-color: var(--red-border);
+  background: var(--red-soft);
+  color: var(--red);
+}
+
+.migrationStepDotRunning {
+  border-color: var(--primary-border);
+  background: var(--primary);
+  color: #fff;
+}
+
+.migrationStepDotPending {
+  color: var(--text-4);
+}
+
+.migrationStepBody {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  flex: 1;
+}
+
+.migrationStepTop {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-height: 22px;
+}
+
+.migrationStepTitle {
+  color: var(--text);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.migrationStepPercent {
+  margin-left: auto;
+  color: var(--text-2);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.migrationStepBar {
+  height: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--surface-3);
+}
+
+.migrationStepBar > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--primary);
+  transition: width 0.3s ease;
+}
+
+.migrationStepMessage {
+  color: var(--text-3);
+  font-size: 11px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+/* Delete-object recycle area */
+.trashEmpty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 28px 16px;
+  border: 1px dashed var(--line);
+  border-radius: 10px;
+  background: var(--surface-2);
+  text-align: center;
+}
+
+.trashEmpty b {
+  color: var(--text);
+  font-size: 12.5px;
+}
+
+.trashEmpty p {
+  margin: 0;
+  color: var(--text-3);
+  font-size: 11.5px;
+}
+
+.trashSummary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.trashSummaryCard,
+.trashSummaryChip {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 106px;
+  padding: 8px 11px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface-2);
+  text-align: left;
+  color: var(--text-3);
+  font-size: 10.5px;
+}
+
+.trashSummaryCard b,
+.trashSummaryChip b {
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.trashSummaryChip {
+  cursor: pointer;
+  font: inherit;
+  font-size: 10.5px;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.trashSummaryChip:hover {
+  border-color: var(--primary-border);
+}
+
+.trashSummaryChipActive {
+  border-color: var(--primary-border);
+  background: var(--primary-soft);
+}
+
+.trashToolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.trashToolbar input,
+.trashToolbar select {
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+}
+
+.trashToolbar input {
+  flex: 1 1 260px;
+  min-width: 180px;
+  max-width: 440px;
+}
+
+.trashToolbar select {
+  min-width: 140px;
+}
+
+.trashTable {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.trashTableHead,
+.trashRow {
+  display: grid;
+  grid-template-columns: minmax(220px, 1fr) 96px 84px 78px 142px 148px;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 11px;
+}
+
+.trashTableHead {
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--line);
+  color: var(--text-3);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.trashRow {
+  border-bottom: 1px solid var(--line);
+  font-size: 11.5px;
+}
+
+.trashRow:last-child {
+  border-bottom: 0;
+}
+
+.trashRow:hover {
+  background: var(--surface-2);
+}
+
+.trashKeyCell {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.trashKey {
+  color: var(--text);
+  font-size: 11.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.trashKeyMeta {
+  color: var(--text-4);
+  font-size: 10px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.trashSize {
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.trashTime {
+  color: var(--text-3);
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.trashActions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  justify-content: flex-end;
+  white-space: nowrap;
+}
+
+.trashPager {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+@media (max-width: 1180px) {
+  .trashTableHead {
+    display: none;
+  }
+  .trashRow {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .trashRow > :not(.trashKeyCell):not(.trashActions) {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .migrationBarActive > span,
+  .migrationLiveDot {
+    animation: none;
+  }
 }

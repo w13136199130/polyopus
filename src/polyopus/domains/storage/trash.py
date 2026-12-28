@@ -199,14 +199,14 @@ def _stores_for_row(
 
 def list_trash(
     conn: sqlite3.Connection, *,
-    tenant_id: str, include_closed: bool = False, limit: int = 100,
+    tenant_id: str, include_closed: bool = False, limit: int = 10_000,
 ) -> list[dict[str, Any]]:
     sql = "SELECT * FROM storage_trash WHERE tenant_id = ?"
     if not include_closed:
         sql += " AND restored_at IS NULL AND purged_at IS NULL"
     sql += " ORDER BY id DESC LIMIT ?"
     rows = conn.execute(
-        sql, (tenant_id, max(1, min(int(limit), 500))),
+        sql, (tenant_id, max(1, min(int(limit), 10_000))),
     ).fetchall()
     return [_view(row) for row in rows]
 
