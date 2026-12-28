@@ -4132,3 +4132,56 @@ pre.detail {
   overflow-wrap: anywhere;
   word-break: break-all;
 }
+
+/* Max 6 cards per row for storage type and database configuration galleries */
+.storageTypeGrid,
+.dataConfigGrid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.storageTypeGrid > *,
+.dataConfigGrid > * {
+  flex: 1 1 calc((100% - 60px) / 6);
+  min-width: 230px;
+  max-width: 100%;
+}
+
+.storageTypeCard {
+  text-align: left;
+  font: inherit;
+  color: inherit;
+}
+
+.storageTypeActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 4px;
+  flex-wrap: wrap;
+}
+
+.dataConfigDetailList {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.dataConfigDetailRow {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.dataConfigDetailRow > span {
+  color: var(--text-3);
+  font-size: 11px;
+}
+
+.dataConfigDetailRow > b {
+  color: var(--text);
+  font-size: 12.5px;
+}

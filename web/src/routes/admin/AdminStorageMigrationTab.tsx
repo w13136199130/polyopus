@@ -159,7 +159,6 @@ export function AdminStorageMigrationTab({
   const [targetUrlInitialized, setTargetUrlInitialized] = useState(false);
   const [applySwitch, setApplySwitch] = useState(false);
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
-  const [targetSqlitePath, setTargetSqlitePath] = useState("");
   const [rollbackApplySwitch, setRollbackApplySwitch] = useState(true);
   const [activeRollbackRunId, setActiveRollbackRunId] = useState<string | null>(
     null,
@@ -202,8 +201,7 @@ export function AdminStorageMigrationTab({
   const trashRows = trashQuery.data?.items ?? [];
   const database = snapshot?.database;
   const defaultBackend = backends.find((item) => item.isDefault) ?? null;
-  const rollbackTargetDefault = database?.sqlitePath || snapshot?.db.path || "";
-  const rollbackTargetValue = targetSqlitePath || rollbackTargetDefault;
+  const rollbackTargetValue = database?.sqlitePath || snapshot?.db.path || "";
 
   useEffect(() => {
     if (targetUrlInitialized || !database) return;
@@ -299,8 +297,7 @@ export function AdminStorageMigrationTab({
     }
     try {
       const run = await startRollback.mutateAsync({
-        targetSqlitePath: targetSqlitePath.trim()
-          || rollbackTargetDefault || undefined,
+        targetSqlitePath: rollbackTargetValue || undefined,
         applySwitch: rollbackApplySwitch,
         categories: migrationCategories,
         delete: true,
@@ -740,14 +737,16 @@ export function AdminStorageMigrationTab({
             <p>{ct("在写屏障内从 PostgreSQL 与对象存储反向迁移到 SQLite 和本地默认目录，校验通过后备份旧 SQLite 并切回配置。")}</p>
           </div>
           <label className={styles.field}>
-            <span>{ct("目标 SQLite 文件路径（留空使用当前配置路径）")}</span>
+            <span>{ct("SQLite 回滚目标（默认固定路径，不支持调整）")}</span>
             <input
               data-testid="storage-rollback-target"
               value={rollbackTargetValue}
-              disabled={rollbackActive}
               placeholder="data/polyopus.db"
-              onChange={(event) => setTargetSqlitePath(event.target.value)}
+              readOnly
             />
+            <p className={styles.hint}>
+              {ct("SQLite 是默认单机数据库且仅作为回滚目标；回滚前会备份已有 SQLite 文件。")}
+            </p>
           </label>
           <div className={styles.migrationOptions}>
             <label className={styles.migrationCheck}>

@@ -237,7 +237,7 @@ export function AdminAppConfigSection({
                         <section className={styles.configSection}>
                           <div className={styles.configSectionHead}>
                             <b>{ct("数据库")}</b>
-                            <p>{ct("控制面数据库。SQLite 与 PostgreSQL 是两套独立连接配置；修改连接后必须重启，且保存配置本身不会迁移已有数据。")}</p>
+                            <p>{ct("控制面数据库。SQLite 是默认单机数据库且仅作为回滚目标，不支持调整；PostgreSQL 连接串可在此保存，切换运行数据库请使用「存储 → 迁移与回滚」。")}</p>
                           </div>
                           <div className={styles.configGrid}>
                             <label className={styles.field}>
@@ -245,27 +245,25 @@ export function AdminAppConfigSection({
                               <select
                                 data-testid="app-config-database-driver"
                                 value={cfg.database.driver}
-                                disabled={!canWrite}
-                                onChange={(event) => patchDatabase({
-                                  driver: event.target.value,
-                                })}
+                                disabled
                               >
                                 <option value="sqlite">SQLite</option>
                                 <option value="postgresql">PostgreSQL</option>
                               </select>
+                              <p className={styles.hint}>
+                                {ct("当前运行数据库由完整热迁移或回滚切换，不支持在此手动调整。")}
+                              </p>
                             </label>
                             <label className={styles.field}>
                               <span>{ct("SQLite 文件")}</span>
                               <input
                                 data-testid="app-config-sqlite-path"
                                 value={cfg.database.sqlite_path}
-                                disabled={!canWrite}
-                                onChange={(event) => patchDatabase({
-                                  sqlite_path: event.target.value,
-                                })}
+                                readOnly
+                                disabled
                               />
                               <p className={styles.hint}>
-                                {ct("相对路径基于服务工作目录；当前生效路径：{path}", {
+                                {ct("SQLite 路径固定且不支持调整；当前生效路径：{path}", {
                                   path: configDatabasePath,
                                 })}
                               </p>

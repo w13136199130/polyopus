@@ -1,4 +1,4 @@
-/** Admin data configuration: SQLite and PostgreSQL runtime database profiles. */
+/** Admin data configuration: SQLite (read-only default) and PostgreSQL profiles. */
 
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -69,26 +69,41 @@ export function AdminStorageDataConfigTab({
     || snapshot?.database?.postgresUrlMasked || "";
   const restartRequired = Boolean(snapshot?.database?.restartRequired);
   const [editing, setEditing] = useState<DbKind | null>(null);
-  const [sqliteDraft, setSqliteDraft] = useState("");
+  const [viewing, setViewing] = useState<DbKind | null>(null);
   const [postgresDraft, setPostgresDraft] = useState("");
+  const postgresDirty = editing === "postgresql"
+    && postgresDraft.trim() !== configuredPostgres;
 
-  function openEdit(kind: DbKind) {
-    if (!rawConfig) return;
-    if (kind === "sqlite") setSqliteDraft(configuredSqlite);
-    else setPostgresDraft(configuredPostgres);
-    setEditing(kind);
+  function openDetails(kind: DbKind) {
+    setViewing(kind);
   }
 
-  async function saveProfile() {
-    if (!rawConfig || !editing) return;
+  function openPostgresEdit() {
+    if (!rawConfig) return;
+    setPostgresDraft(configuredPostgres);
+    setEditing("postgresql");
+  }
+
+  function closePostgresEdit(force = false) {
+    if (!force && postgresDirty) {
+      if (!window.confirm(ct("有未保存的更改，确定放弃吗？"))) return;
+    }
+    setEditing(null);
+  }
+
+  async function savePostgresProfile() {
+    if (!rawConfig) return;
     try {
-      const database = { ...rawConfig.database };
-      if (editing === "sqlite") database.sqlite_path = sqliteDraft.trim();
-      else database.url = postgresDraft.trim();
-      await saveAppConfig.mutateAsync({ ...rawConfig, database });
+      await saveAppConfig.mutateAsync({
+        ...rawConfig,
+        database: {
+          ...rawConfig.database,
+          url: postgresDraft.trim(),
+        },
+      });
       await queryClient.invalidateQueries({ queryKey: ["admin-storage"] });
       onNotice(ct("已保存数据库连接配置，重启服务后生效"));
-      setEditing(null);
+      closePostgresEdit(true);
     } catch (error) {
       onError(messageOf(error));
     }
@@ -112,13 +127,20 @@ export function AdminStorageDataConfigTab({
   const runtimeDetail = runtimeDriver === "postgresql"
     ? (runtimePostgres || "—")
     : (runtimeSqlitePath || "—");
+  const detailTitle = viewing === "postgresql"
+    ? ct("PostgreSQL 运行数据库详情")
+    : ct("SQLite 运行数据库详情");
+  const detailStatus = viewing === "postgresql" ? postgresStatus : sqliteStatus;
+  const detailValue = viewing === "postgresql"
+    ? (postgresConfigured ? maskDsn(configuredPostgres) : ct("尚未配置连接串"))
+    : (configuredSqlite || "—");
 
   return (
     <>
       <section className={styles.storageTypesSection}>
         <div className={styles.storageTypesHead}>
           <h2>{ct("数据配置")}</h2>
-          <p>{ct("运行数据库是 SQLite 或 PostgreSQL；两套连接配置可同时保留。切换当前运行数据库请使用「迁移与回滚」中的完整热迁移或回滚。")}</p>
+          <p>{ct("SQLite 是默认单机数据库且仅作为回滚目标，不可调整；PostgreSQL 连接配置可编辑。切换当前运行数据库请使用「迁移与回滚」。")}</p>
         </div>
 
         <div
@@ -147,6 +169,15 @@ export function AdminStorageDataConfigTab({
               runtimeDriver === "sqlite" ? styles.dataConfigCardActive : ""
             }`}
             data-testid="data-config-card-sqlite"
+            role="button"
+            tabIndex={0}
+            onClick={() => openDetails("sqlite")}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                openDetails("sqlite");
+              }
+            }}
           >
             <div className={styles.dataConfigHead}>
               <span className={`${styles.providerLogo} ${styles.icon3}`}>S</span>
@@ -163,25 +194,29 @@ export function AdminStorageDataConfigTab({
               </div>
             </div>
             <p className={styles.dataConfigDesc}>
-              {ct("单文件本地数据库，默认用于单机部署；数据文件路径可单独配置。")}
+              {ct("单文件本地数据库，默认用于单机部署，同时作为回滚目标；路径固定，不支持调整。")}
             </p>
-            <code className={styles.dataConfigValue}>{configuredSqlite || "—"}</code>
             <div className={styles.dataConfigFoot}>
               <Button
                 size="sm"
                 variant="outline"
-                data-testid="data-config-sqlite-edit"
-                disabled={!rawConfig}
-                onClick={() => openEdit("sqlite")}
+                data-testid="data-config-sqlite-details"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  openDetails("sqlite");
+                }}
               >
-                {ct("配置 SQLite")}
+                {ct("查看详情")}
               </Button>
               <span className={styles.spacer} />
               {runtimeDriver === "postgresql" ? (
                 <Button
                   size="sm"
                   data-testid="data-config-sqlite-switch"
-                  onClick={() => onOpenMigration("rollback")}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onOpenMigration("rollback");
+                  }}
                 >
                   {ct("回滚到 SQLite")}
                 </Button>
@@ -194,6 +229,15 @@ export function AdminStorageDataConfigTab({
               runtimeDriver === "postgresql" ? styles.dataConfigCardActive : ""
             }`}
             data-testid="data-config-card-postgresql"
+            role="button"
+            tabIndex={0}
+            onClick={() => openDetails("postgresql")}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                openDetails("postgresql");
+              }
+            }}
           >
             <div className={styles.dataConfigHead}>
               <span className={`${styles.providerLogo} ${styles.icon1}`}>P</span>
@@ -210,20 +254,29 @@ export function AdminStorageDataConfigTab({
               </div>
             </div>
             <p className={styles.dataConfigDesc}>
-              {ct("PostgreSQL 多实例数据库；填写连接串后可迁移或继续配置连接。")}
+              {ct("PostgreSQL 多实例数据库；可配置连接串，并通过完整热迁移切换为当前运行数据库。")}
             </p>
-            <code className={styles.dataConfigValue}>
-              {postgresConfigured
-                ? maskDsn(configuredPostgres)
-                : ct("尚未配置连接串")}
-            </code>
             <div className={styles.dataConfigFoot}>
+              <Button
+                size="sm"
+                variant="outline"
+                data-testid="data-config-postgresql-details"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  openDetails("postgresql");
+                }}
+              >
+                {ct("查看详情")}
+              </Button>
               <Button
                 size="sm"
                 variant="outline"
                 data-testid="data-config-postgresql-edit"
                 disabled={!rawConfig}
-                onClick={() => openEdit("postgresql")}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  openPostgresEdit();
+                }}
               >
                 {ct("配置 PostgreSQL")}
               </Button>
@@ -233,7 +286,10 @@ export function AdminStorageDataConfigTab({
                   size="sm"
                   data-testid="data-config-postgresql-switch"
                   disabled={!postgresConfigured}
-                  onClick={() => onOpenMigration("full")}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onOpenMigration("full");
+                  }}
                 >
                   {ct("迁移到 PostgreSQL")}
                 </Button>
@@ -244,57 +300,89 @@ export function AdminStorageDataConfigTab({
       </section>
 
       <Dialog
-        open={editing !== null}
+        open={viewing !== null}
         onOpenChange={(open) => {
-          if (!open) setEditing(null);
+          if (!open) setViewing(null);
         }}
-        title={editing === "postgresql"
-          ? ct("配置 PostgreSQL 数据库")
-          : ct("配置 SQLite 数据库")}
+        title={detailTitle}
+        description={ct("当前数据库配置与运行状态详情。")}
+        width={560}
+        footer={(
+          <>
+            <Button variant="secondary" onClick={() => setViewing(null)}>
+              {ct("关闭")}
+            </Button>
+            {viewing === "postgresql" ? (
+              <Button
+                onClick={() => {
+                  const target = viewing;
+                  setViewing(null);
+                  if (target === "postgresql") openPostgresEdit();
+                }}
+              >
+                {ct("配置 PostgreSQL")}
+              </Button>
+            ) : null}
+          </>
+        )}
+      >
+        <div className={styles.dataConfigDetailList}>
+          <div className={styles.dataConfigDetailRow}>
+            <span>{ct("数据库类型")}</span>
+            <b>{viewing === "postgresql" ? "PostgreSQL" : "SQLite"}</b>
+          </div>
+          <div className={styles.dataConfigDetailRow}>
+            <span>{ct("状态")}</span>
+            <b>{detailStatus.label}</b>
+          </div>
+          <div className={styles.dataConfigDetailRow}>
+            <span>{viewing === "postgresql"
+              ? ct("PostgreSQL 连接串") : ct("SQLite 文件")}</span>
+            <code className={styles.dataConfigValue}>{detailValue}</code>
+          </div>
+          <p className={styles.dataConfigDesc}>
+            {viewing === "postgresql"
+              ? ct("PostgreSQL 多实例数据库；可配置连接串，并通过完整热迁移切换为当前运行数据库。")
+              : ct("单文件本地数据库，默认用于单机部署，同时作为回滚目标；路径固定，不支持调整。")}
+          </p>
+        </div>
+      </Dialog>
+
+      <Dialog
+        open={editing === "postgresql"}
+        onOpenChange={(open) => {
+          if (!open) closePostgresEdit();
+        }}
+        title={ct("配置 PostgreSQL 数据库")}
         description={ct("保存只修改连接配置，不会迁移已有数据；切换当前运行数据库请使用「迁移与回滚」。保存后需重启服务生效。")}
         width={560}
         footer={(
           <>
-            <Button variant="secondary" onClick={() => setEditing(null)}>
+            <Button variant="secondary" onClick={() => closePostgresEdit()}>
               {ct("取消")}
             </Button>
             <Button
               data-testid="data-config-save"
               loading={saveAppConfig.isPending}
-              onClick={() => void saveProfile()}
+              onClick={() => void savePostgresProfile()}
             >
               {ct("保存")}
             </Button>
           </>
         )}
       >
-        {editing === "postgresql" ? (
-          <label className={styles.field}>
-            <span>{ct("PostgreSQL 连接串")}</span>
-            <input
-              data-testid="data-config-postgresql-url"
-              value={postgresDraft}
-              placeholder="postgresql://user:pass@127.0.0.1:5432/polyopus"
-              onChange={(event) => setPostgresDraft(event.target.value)}
-            />
-            <p className={styles.hint}>
-              {ct("填写完整 PostgreSQL 连接串；未启用的配置也会保留在 config.json 中。")}
-            </p>
-          </label>
-        ) : (
-          <label className={styles.field}>
-            <span>{ct("SQLite 文件")}</span>
-            <input
-              data-testid="data-config-sqlite-path"
-              value={sqliteDraft}
-              placeholder="data/polyopus.db"
-              onChange={(event) => setSqliteDraft(event.target.value)}
-            />
-            <p className={styles.hint}>
-              {ct("相对路径基于服务工作目录；默认 SQLite 文件路径会在这里保留。")}
-            </p>
-          </label>
-        )}
+        <label className={styles.field}>
+          <span>{ct("PostgreSQL 连接串")}</span>
+          <input
+            data-testid="data-config-postgresql-url"
+            value={postgresDraft}
+            placeholder="postgresql://user:pass@127.0.0.1:5432/polyopus"
+            onChange={(event) => setPostgresDraft(event.target.value)}
+          />
+          <p className={styles.hint}>
+            {ct("填写完整 PostgreSQL 连接串；未启用的配置也会保留在 config.json 中。")}
+          </p>
+        </label>
       </Dialog>
     </>
   );

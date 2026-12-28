@@ -228,8 +228,12 @@ test("admin: storage backends and auto-backup settings", async ({ page }) => {
   await page.getByTestId("admin-storage-tab-types").click();
   await expect(page.getByTestId("storage-type-card-cos")).toBeVisible();
   await expect(page.getByTestId("storage-type-card-local")).toBeVisible();
-  await expect(page.getByTestId("storage-type-card-docker")).toBeDisabled();
+  await expect(page.getByTestId("storage-type-card-docker")).toHaveAttribute("aria-disabled", "true");
   await page.getByTestId("storage-type-card-local").click();
+  const detailDialog = page.getByRole("dialog", { name: "本地文件系统" });
+  await expect(detailDialog).toBeVisible();
+  await detailDialog.getByRole("button", { name: "关闭" }).click();
+  await page.getByTestId("storage-type-configure-local").click();
   const presetDialog = page.getByRole("dialog", { name: "添加存储后端" });
   await expect(presetDialog.getByTestId("storage-backend-kind")).toHaveValue("local");
   await expect(presetDialog.getByTestId("storage-backend-name")).toHaveValue("本地文件系统");

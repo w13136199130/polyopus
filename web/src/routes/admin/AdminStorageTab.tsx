@@ -223,6 +223,8 @@ export function AdminStorageTab({
   const [preset, setPreset] = useState<StorageTypePreset | null>(null);
   const [showSecret, setShowSecret] = useState(false);
   const [migrateData, setMigrateData] = useState(true);
+  const [detailType, setDetailType] = useState<StorageTypePreset | null>(null);
+  const initialFormRef = useRef<string>("");
   const editorRef = useRef<HTMLDivElement | null>(null);
 
   const rows = query.data?.items ?? [];
@@ -238,8 +240,13 @@ export function AdminStorageTab({
     setForm((current) => ({ ...current, [key]: value }));
   }
 
+  function beginEditor(next: FormState) {
+    initialFormRef.current = JSON.stringify(next);
+    setForm(next);
+  }
+
   function openCreate() {
-    setForm(formOf(null));
+    beginEditor(formOf(null));
     setPreset(null);
     setEditing(null);
     setMigrateData(true);
@@ -247,7 +254,7 @@ export function AdminStorageTab({
   }
 
   function openEdit(row: StorageBackendRow) {
-    setForm(formOf(row));
+    beginEditor(formOf(row));
     setPreset(null);
     setEditing(row);
     setMigrateData(true);
@@ -260,7 +267,7 @@ export function AdminStorageTab({
       return;
     }
     const base = formOf(null);
-    setForm({
+    beginEditor({
       ...base,
       name: presetItem.key === "s3-custom" ? "" : ct(presetItem.name),
       kind: presetItem.kind,
@@ -271,7 +278,14 @@ export function AdminStorageTab({
     setCreating(true);
   }
 
-  function closeEditor() {
+  function closeEditor(force = false) {
+    if (
+      !force
+      && JSON.stringify(form) !== initialFormRef.current
+      && !window.confirm(ct("有未保存的更改，确定放弃吗？"))
+    ) {
+      return;
+    }
     setCreating(false);
     setEditing(null);
     setPreset(null);
@@ -308,7 +322,7 @@ export function AdminStorageTab({
         onNotice(ct("已添加存储后端 {name}", { name: body.name }));
         setSub("mine");
       }
-      closeEditor();
+      closeEditor(true);
     } catch (error) {
       onError(messageOf(error));
     }
@@ -606,15 +620,22 @@ export function AdminStorageTab({
             {STORAGE_TYPES.map((item) => {
               const supported = item.kind !== null;
               return (
-                <button
+                <article
                   key={item.key}
-                  type="button"
                   className={`${styles.storageTypeCard} ${
                     supported ? "" : styles.storageTypeCardDisabled
                   }`}
                   data-testid={`storage-type-card-${item.key}`}
-                  disabled={!supported}
-                  onClick={() => openType(item)}
+                  role="button"
+                  tabIndex={0}
+                  aria-disabled={!supported}
+                  onClick={() => setDetailType(item)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" || event.key === " ") {
+                      event.preventDefault();
+                      setDetailType(item);
+                    }
+                  }}
                 >
                   <div className={styles.storageTypeCardHead}>
                     <span className={`${styles.providerLogo} ${styles[item.tone]}`}>
@@ -633,15 +654,86 @@ export function AdminStorageTab({
                     ) : null}
                   </div>
                   <p>{ct(item.description)}</p>
-                  <span className={styles.storageTypeAction}>
-                    {supported ? ct("点击配置此存储") : ct("当前版本暂未支持")}
-                  </span>
-                </button>
+                  <div className={styles.storageTypeActions}>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      data-testid={`storage-type-detail-${item.key}`}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        setDetailType(item);
+                      }}
+                    >
+                      {ct("查看详情")}
+                    </Button>
+                    {supported ? (
+                      <Button
+                        size="sm"
+                        data-testid={`storage-type-configure-${item.key}`}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          openType(item);
+                        }}
+                      >
+                        {ct("配置")}
+                      </Button>
+                    ) : null}
+                  </div>
+                </article>
               );
             })}
           </div>
         </section>
       )}
+
+      <Dialog
+        open={detailType !== null}
+        onOpenChange={(open) => {
+          if (!open) setDetailType(null);
+        }}
+        title={detailType ? ct(detailType.name) : ""}
+        description={detailType ? ct(detailType.description) : ""}
+        width={520}
+        footer={(
+          <>
+            <Button variant="secondary" onClick={() => setDetailType(null)}>
+              {ct("关闭")}
+            </Button>
+            {detailType && detailType.kind ? (
+              <Button
+                data-testid="storage-type-detail-configure"
+                onClick={() => {
+                  const target = detailType;
+                  setDetailType(null);
+                  openType(target);
+                }}
+              >
+                {ct("配置")}
+              </Button>
+            ) : null}
+          </>
+        )}
+      >
+        {detailType ? (
+          <div className={styles.dataConfigDetailList}>
+            <div className={styles.dataConfigDetailRow}>
+              <span>{ct("类型")}</span>
+              <b>{ct(detailType.name)}</b>
+            </div>
+            <div className={styles.dataConfigDetailRow}>
+              <span>{ct("分类")}</span>
+              <b>{ct(detailType.badge)}</b>
+            </div>
+            <div className={styles.dataConfigDetailRow}>
+              <span>{ct("状态")}</span>
+              <b>{detailType.kind ? ct("可用") : ct("当前版本暂未支持")}</b>
+            </div>
+            <p className={styles.dataConfigDesc}>
+              {ct(detailType.description)}
+            </p>
+          </div>
+        ) : null}
+      </Dialog>
 
       <Dialog
         open={creating || editing !== null}
@@ -655,7 +747,7 @@ export function AdminStorageTab({
         width={620}
         footer={(
           <>
-            <Button variant="secondary" onClick={closeEditor}>{ct("取消")}</Button>
+            <Button variant="secondary" onClick={() => closeEditor()}>{ct("取消")}</Button>
             <Button
               data-testid="storage-backend-save"
               loading={saving}
