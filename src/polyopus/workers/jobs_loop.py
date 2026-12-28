@@ -22,7 +22,10 @@ from polyopus.platform.telemetry import log as tlog
 logger = tlog.get_logger("polyopus.jobs")
 
 POLL_SECONDS = 0.5
-CORE_QUEUES = ("data_jobs", "knowledge.embed", "tool.call", "storage.migrate")
+CORE_QUEUES = (
+    "data_jobs", "knowledge.embed", "tool.call", "storage.migrate",
+    "migration.coordinator",
+)
 
 
 def _data_jobs_handler(
@@ -144,6 +147,29 @@ def _storage_migrate_handler(
     return {"phase": "done", "summary": summary}
 
 
+def _migration_coordinator_handler(
+    ctx: JobContext, payload: dict[str, Any],
+) -> dict[str, Any]:
+    from polyopus.config import load_settings
+    from polyopus.domains.storage import coordinator
+
+    run_id = str(payload.get("runId") or payload.get("run_id") or "")
+    if not run_id:
+        raise AppError(
+            "VALIDATION_FAILED",
+            details={"field": "payload.runId", "reason": "required"},
+        )
+    settings = load_settings()
+    ctx.update_result({"phase": "running", "runId": run_id})
+    result = coordinator.run_forward_migration(
+        ctx.conn, run_id, settings, check_cancelled=ctx.check_cancelled,
+    )
+    ctx.update_result({
+        "phase": "done", "runId": run_id, "status": result["status"],
+    })
+    return {"runId": run_id, "status": result["status"]}
+
+
 def register_builtin_handlers(runtime: JobRuntime) -> JobRuntime:
     """Register migrated queues on a job runtime (no duplicate wrappers)."""
     from polyopus.workers import async_tools, loop_jobs
@@ -160,6 +186,10 @@ def register_builtin_handlers(runtime: JobRuntime) -> JobRuntime:
     runtime.register(JobHandler(
         "storage.migrate", _storage_migrate_handler, max_attempts=1,
         lease_seconds=300, max_concurrency=1,
+    ))
+    runtime.register(JobHandler(
+        "migration.coordinator", _migration_coordinator_handler,
+        max_attempts=1, lease_seconds=300, max_concurrency=1,
     ))
     loop_jobs.register_periodic_handlers(runtime)
     return runtime

@@ -218,7 +218,13 @@ PREFLIGHT
 - 管理入口：`POST /api/v1/admin/storage/migrations` 通过统一 `jobs` 队列（`storage.migrate`）异步执行，`GET /api/v1/admin/storage/migrations[/{job_id}]` 查询进度与结果，`POST .../cancel` 取消；任务 `result_json` 持久化阶段、当前类别/文件进度和最终校验汇总，管理端「存储」页提供方向、类别、删除传播、预演、进度条和结果展示。
 - CLI：`tools/storage_migrate.py --direction local-to-s3|s3-to-local [--categories ...] [--delete] [--dry-run] --json-out ...`，用于脚本化演练和回滚。
 - 已验证：真实 MinIO 上完成 local→S3→local 四类别往返迁移与 SHA256 校验。
-- 尚未落地（进入完整热迁移前必须补齐）：迁移期间文件变更 outbox/最终增量屏障、分片/限速/断点续传、大文件与权限边界、DB 文件引用完整性校验、删除对象进入回收区而非直接物理删除、以及与前向 DB 迁移协调器联动的统一 job/step 进度界面。
+- 变更 outbox（migration 0116）：`storage_file_outbox` 记录附件 CAS、导出文件、插件包和工作区文件的 upsert/delete 事件；附件上传、导出写入、插件发布/卸载、工作区 API 写入/删除/重命名、工具 `fs.write`/`fs.edit` 均写入 outbox。
+- 最终写屏障：`migration_barriers` 支持租户级最终屏障；屏障开启期间附件、导出、插件、工作区 API/工具写入以及 outbox 写入路径返回 `CONFLICT`，屏障释放后恢复。
+- 删除回收区：`storage_trash` 保存被迁移删除传播或 outbox 删除移出的对象（S3 写入桶根 `_storage-trash`，本地写入 `<data_dir>/storage-trash`），管理端 API 支持列表、恢复和永久清理；`storage_sync` 删除路径不再直接物理删除。
+- DB 文件引用校验：`domains/storage/references.py` 校验 attachments / data_jobs 导出 / plugins 清单与 UI 入口 / workspace file artifacts 在目标存储中均存在。
+- 前向迁移协调器：`domains/storage/coordinator.py` 通过统一 `jobs` 队列（`migration.coordinator`）顺序执行 preflight → 目标库结构 → DB 初始同步 → 文件初始同步 → 开启最终屏障 → DB 最终增量+对比 → 文件 outbox 追平 → 文件与引用校验 → 原子切换 config.json → 解除屏障；运行记录写入 `migration_runs`，每一步写入 `migration_steps`，管理端「存储」页统一展示步骤进度、消息、取消与回收区操作。
+- 已验证：协调器端到端自动化测试使用 SQLite 影子目标 + Fake S3 完成 DB/文件同步、outbox 追平、引用校验、config 原子切换及屏障释放；本地 PostgreSQL 18 真实目标 smoke 也跑通 preflight → schema → 初始/最终 DB 同步 → 文件同步/outbox/引用校验 → 屏障释放；真实 MinIO 往返迁移通过。
+- 尚未落地（进入生产级热迁移前仍需补齐）：迁移期间文件变更 outbox 的跨进程 outbox/双写（当前通过写入路径同步记录 outbox）、分片/限速/断点续传、大文件与权限边界、屏障期间对 SQLite 排他写锁/其他进程写写入的强制隔离（当前已阻断 HTTP API 写请求与文件写入路径，但独立 worker 进程的非文件写入仍需 pause/drain）、切换提交标记/崩溃恢复的完整两阶段协议，以及在 CI PostgreSQL 矩阵中补充协调器自动化演练（当前自动化使用 SQLite 影子目标）。
 
 ### 3.5 原子提交与崩溃恢复
 

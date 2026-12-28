@@ -14,8 +14,10 @@ from pydantic import AliasChoices, BaseModel, Field
 
 from polyopus.api.deps import get_db, require_permission
 from polyopus.domains.identity.service import User
+from polyopus.domains.storage import coordinator as storage_coordinator
 from polyopus.domains.storage import migrate as storage_migrate
 from polyopus.domains.storage import service as storage_service
+from polyopus.domains.storage import trash as storage_trash
 
 router = APIRouter(prefix="/admin/storage", tags=["admin"])
 
@@ -137,6 +139,30 @@ class StorageMigrationBody(BaseModel):
         default=False,
         validation_alias=AliasChoices("dryRun", "dry_run"),
     )
+
+
+class ForwardMigrationBody(BaseModel):
+    target_database_url: str = Field(
+        min_length=1,
+        validation_alias=AliasChoices(
+            "targetDatabaseUrl", "target_database_url",
+        ),
+    )
+    apply_switch: bool = Field(
+        default=False,
+        validation_alias=AliasChoices("applySwitch", "apply_switch"),
+    )
+    file_direction: str = Field(
+        default="local_to_s3",
+        validation_alias=AliasChoices("fileDirection", "file_direction"),
+    )
+    categories: list[str] | None = None
+    delete: bool = False
+    config_path: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("configPath", "config_path"),
+    )
+    tables: list[str] | None = None
 
 
 @router.get("")
@@ -323,4 +349,105 @@ def cancel_storage_migration(
 ) -> dict[str, object]:
     return storage_migrate.cancel_migration_job(
         conn, tenant_id=user.tenant_id, job_id=job_id,
+    )
+
+
+@router.post("/migration-runs", status_code=202)
+def start_forward_migration(
+    body: ForwardMigrationBody,
+    request: Request,
+    user: User = Depends(require_permission("admin:write")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    settings = request.app.state.settings
+    return storage_coordinator.create_forward_run(
+        conn,
+        tenant_id=user.tenant_id,
+        user_id=user.user_id,
+        settings=settings,
+        options={
+            "targetDatabaseUrl": body.target_database_url,
+            "applySwitch": body.apply_switch,
+            "fileDirection": body.file_direction,
+            "categories": body.categories,
+            "delete": body.delete,
+            "configPath": body.config_path,
+            "tables": body.tables,
+        },
+    )
+
+
+@router.get("/migration-runs")
+def list_forward_migrations(
+    user: User = Depends(require_permission("admin:write")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    return {
+        "items": storage_coordinator.list_forward_runs(
+            conn, tenant_id=user.tenant_id,
+        )
+    }
+
+
+@router.get("/migration-runs/{run_id}")
+def get_forward_migration(
+    run_id: str,
+    user: User = Depends(require_permission("admin:write")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    return storage_coordinator.get_forward_run(
+        conn, tenant_id=user.tenant_id, run_id=run_id,
+    )
+
+
+@router.post("/migration-runs/{run_id}/cancel")
+def cancel_forward_migration(
+    run_id: str,
+    user: User = Depends(require_permission("admin:write")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    return storage_coordinator.cancel_forward_run(
+        conn, tenant_id=user.tenant_id, run_id=run_id,
+    )
+
+
+@router.get("/trash")
+def list_storage_trash(
+    user: User = Depends(require_permission("admin:write")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    return {
+        "items": storage_trash.list_trash(
+            conn, tenant_id=user.tenant_id,
+        )
+    }
+
+
+@router.post("/trash/{trash_id}/restore")
+def restore_storage_trash(
+    trash_id: str,
+    request: Request,
+    user: User = Depends(require_permission("admin:write")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    return storage_trash.restore_trash(
+        conn,
+        tenant_id=user.tenant_id,
+        trash_id=trash_id,
+        settings=request.app.state.settings,
+    )
+
+
+@router.post("/trash/{trash_id}/purge")
+def purge_storage_trash(
+    trash_id: str,
+    request: Request,
+    user: User = Depends(require_permission("admin:write")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    return storage_trash.purge_trash(
+        conn,
+        tenant_id=user.tenant_id,
+        trash_id=trash_id,
+        settings=request.app.state.settings,
     )

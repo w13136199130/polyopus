@@ -10,8 +10,9 @@ from typing import Any, cast
 
 from polyopus.config import Settings
 from polyopus.domains.audit import service as audit
-from polyopus.domains.storage import objects
+from polyopus.domains.storage import layout, objects, outbox
 from polyopus.domains.storage import service as storage_service
+from polyopus.domains.storage import trash as storage_trash
 from polyopus.platform.errors import AppError
 from polyopus.platform.jobs import Job, JobRuntime
 from polyopus.platform.storage import LocalBlobStorage, S3BlobStorage
@@ -23,7 +24,7 @@ from polyopus.platform.storage_sync import (
     verify_sync,
 )
 
-CATEGORIES = ("attachments", "exports", "plugins", "workspace")
+CATEGORIES = layout.CATEGORIES
 QUEUE = "storage.migrate"
 DIRECTIONS = ("local_to_s3", "s3_to_local")
 
@@ -61,6 +62,7 @@ def result_view(result: dict[str, Any]) -> dict[str, Any]:
             "failed": sync.failed,
             "bytesCopied": sync.bytes_copied,
             "tombstones": sync.tombstones,
+            "trashIds": list(sync.trash_ids),
             "verified": info["verified"],
             "sourceFiles": verify.source_files if verify is not None else None,
             "targetFiles": verify.target_files if verify is not None else None,
@@ -87,22 +89,13 @@ class CategoryMigration:
 def _local_root(
     category: str, *, data_dir: Path, workspace_dir: Path,
 ) -> Path:
-    if category == "attachments":
-        return data_dir / "attachments"
-    if category == "exports":
-        return data_dir / "exports"
-    if category == "plugins":
-        return data_dir / "plugins"
-    if category == "workspace":
-        return workspace_dir
-    raise AppError("VALIDATION_FAILED", details={"field": "category"})
+    return layout.local_root(
+        category, data_dir=data_dir, workspace_dir=workspace_dir,
+    )
 
 
 def _s3_prefix(category: str, base_prefix: str) -> str:
-    clean = base_prefix.strip("/")
-    if category == "workspace":
-        return clean
-    return f"{clean}/{category}" if clean else category
+    return layout.s3_prefix(category, base_prefix)
 
 
 def _cache_root(
@@ -115,7 +108,7 @@ def _cache_root(
     # write-through-caches, and caching into the reverse-sync target would
     # silently populate it during manifest construction.
     del workspace_dir
-    return data_dir / "storage-cache" / backend_id / category
+    return layout.cache_root(category, data_dir=data_dir, backend_id=backend_id)
 
 
 def _s3_target(
@@ -170,6 +163,61 @@ def _s3_target(
     }
 
 
+def category_stores(
+    conn: sqlite3.Connection,
+    *,
+    tenant_id: str,
+    settings: Settings,
+    category: str,
+    client: Any | None = None,
+) -> tuple[LocalBlobStorage, S3BlobStorage, dict[str, Any]]:
+    """Return ``(local_store, s3_store, target_info)`` for one category."""
+    data_dir = Path(settings.data_dir).expanduser().resolve()
+    workspace_dir = Path(settings.workspace_dir).expanduser().resolve()
+    local = LocalBlobStorage(
+        layout.local_root(
+            category, data_dir=data_dir, workspace_dir=workspace_dir,
+        ),
+    )
+    s3, target_info = _s3_target(
+        conn, tenant_id=tenant_id, settings=settings,
+        category=category, client=client,
+    )
+    return local, s3, target_info
+
+
+def target_store_for_direction(
+    conn: sqlite3.Connection,
+    *,
+    tenant_id: str,
+    settings: Settings,
+    category: str,
+    direction: str | None,
+    client: Any | None = None,
+) -> Any:
+    """Resolve the store that will be authoritative for a category."""
+    local, s3, _ = category_stores(
+        conn, tenant_id=tenant_id, settings=settings,
+        category=category, client=client,
+    )
+    if direction == "local_to_s3":
+        return s3
+    if direction == "s3_to_local":
+        return local
+    row = conn.execute(
+        "SELECT kind, status FROM storage_backends"
+        " WHERE tenant_id = ? AND is_default = 1",
+        (tenant_id,),
+    ).fetchone()
+    if (
+        row is not None
+        and str(row["kind"]) == "s3"
+        and str(row["status"]) == "active"
+    ):
+        return s3
+    return local
+
+
 def migrate_files(
     conn: sqlite3.Connection,
     *,
@@ -185,8 +233,6 @@ def migrate_files(
     """Sync known file categories local->S3 or S3->local and verify each."""
     direction = normalize_direction(direction)
     chosen = normalize_categories(categories)
-    data_dir = Path(settings.data_dir).expanduser().resolve()
-    workspace_dir = Path(settings.workspace_dir).expanduser().resolve()
     out: dict[str, Any] = {
         "direction": direction,
         "delete": delete,
@@ -195,10 +241,7 @@ def migrate_files(
         "categories": {},
     }
     for category in chosen:
-        local = LocalBlobStorage(
-            _local_root(category, data_dir=data_dir, workspace_dir=workspace_dir),
-        )
-        s3, target_info = _s3_target(
+        local, s3, target_info = category_stores(
             conn, tenant_id=tenant_id, settings=settings,
             category=category, client=client,
         )
@@ -210,9 +253,24 @@ def migrate_files(
             if progress is not None else None
         )
         key_prefix = "tenants" if category == "workspace" else ""
+
+        def on_delete(
+            key: str, *, _target: Any = target, _category: str = category,
+        ) -> str | None:
+            moved = storage_trash.move_key_to_trash(
+                conn,
+                tenant_id=tenant_id,
+                category=_category,
+                key=key,
+                target=_target,
+                settings=settings,
+                reason="migration_delete",
+            )
+            return str(moved["trashId"]) if moved is not None else None
+
         sync_result = sync_files(
             source, target, prefix=key_prefix, delete=delete, dry_run=dry_run,
-            progress=callback,
+            progress=callback, on_delete=on_delete if delete else None,
         )
         verify_result = (
             verify_sync(source, target, prefix=key_prefix) if not dry_run else None
@@ -227,6 +285,133 @@ def migrate_files(
             "verified": verified,
         }
     return out
+
+
+def drain_outbox(
+    conn: sqlite3.Connection,
+    *,
+    tenant_id: str,
+    settings: Settings,
+    direction: str,
+    categories: tuple[str, ...] | list[str] | None = None,
+    dry_run: bool = False,
+    client: Any | None = None,
+    progress: Callable[[dict[str, Any]], None] | None = None,
+    processed_by: str = "",
+    limit: int = 1000,
+) -> dict[str, Any]:
+    """Apply pending file-outbox events to the target store.
+
+    Runs while the final barrier is open. Successful events are marked
+    processed; failures stay pending and make the result non-ok.
+    """
+    clean_direction = normalize_direction(direction)
+    chosen = normalize_categories(categories)
+    stores: dict[str, tuple[Any, Any]] = {}
+    for category in chosen:
+        local, s3, _info = category_stores(
+            conn, tenant_id=tenant_id, settings=settings,
+            category=category, client=client,
+        )
+        stores[category] = (
+            (local, s3) if clean_direction == "local_to_s3" else (s3, local)
+        )
+    summary: dict[str, Any] = {
+        "direction": clean_direction,
+        "dryRun": dry_run,
+        "ok": True,
+        "total": 0,
+        "applied": 0,
+        "deleted": 0,
+        "trashed": 0,
+        "failed": 0,
+        "bytes": 0,
+        "errors": [],
+        "trashIds": [],
+        "remaining": 0,
+    }
+    after_id = 0
+    while True:
+        batch = outbox.list_pending(
+            conn, tenant_id=tenant_id, categories=chosen,
+            after_id=after_id, limit=max(1, int(limit)),
+        )
+        if not batch:
+            break
+        after_id = max(int(item["id"]) for item in batch)
+        applied_ids: list[int] = []
+        for event in batch:
+            summary["total"] += 1
+            category = str(event["category"])
+            key = str(event["key"])
+            action = str(event["action"])
+            source, target = stores[category]
+            try:
+                if action == "upsert":
+                    data = source.get(key)
+                    if not dry_run:
+                        target.put(key, data)
+                    summary["applied"] += 1
+                    summary["bytes"] += len(data)
+                elif action == "delete":
+                    if not dry_run and target.exists(key):
+                        moved = storage_trash.move_key_to_trash(
+                            conn,
+                            tenant_id=tenant_id,
+                            category=category,
+                            key=key,
+                            target=target,
+                            settings=settings,
+                            reason="outbox_delete",
+                        )
+                        if moved is not None:
+                            summary["trashed"] += 1
+                            summary["trashIds"].append(str(moved["trashId"]))
+                    summary["deleted"] += 1
+                    summary["applied"] += 1
+                else:
+                    raise AppError(
+                        "VALIDATION_FAILED",
+                        details={"field": "action", "value": action},
+                    )
+                if not dry_run:
+                    applied_ids.append(int(event["id"]))
+                if progress is not None:
+                    progress({
+                        "id": event["id"],
+                        "category": category,
+                        "key": key,
+                        "action": action,
+                        "status": "applied",
+                    })
+            except Exception as exc:  # noqa: BLE001 - per-event failure
+                summary["failed"] += 1
+                if len(summary["errors"]) < 100:
+                    summary["errors"].append({
+                        "id": event["id"],
+                        "category": category,
+                        "key": key,
+                        "action": action,
+                        "error": str(exc)[:300],
+                    })
+                if progress is not None:
+                    progress({
+                        "id": event["id"],
+                        "category": category,
+                        "key": key,
+                        "action": action,
+                        "status": "failed",
+                        "error": str(exc)[:200],
+                    })
+        if applied_ids and not dry_run:
+            outbox.mark_processed(conn, applied_ids, by=processed_by)
+        if len(batch) < max(1, int(limit)):
+            break
+    summary["ok"] = int(summary["failed"]) == 0
+    summary["remaining"] = outbox.pending_count(
+        conn, tenant_id=tenant_id, categories=chosen,
+    )
+    return summary
 
 
 def _require_default_s3(
@@ -383,6 +568,8 @@ __all__ = [
     "QUEUE",
     "CategoryMigration",
     "cancel_migration_job",
+    "category_stores",
+    "drain_outbox",
     "get_migration_job",
     "list_migration_jobs",
     "migrate_files",
@@ -390,4 +577,5 @@ __all__ = [
     "normalize_direction",
     "result_view",
     "start_migration_job",
+    "target_store_for_direction",
 ]

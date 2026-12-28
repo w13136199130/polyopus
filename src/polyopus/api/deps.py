@@ -24,6 +24,28 @@ def get_db(request: Request) -> Iterator[Connection]:
     settings = request.app.state.settings
     conn = connect_settings(settings)
     try:
+        if request.method not in ("GET", "HEAD", "OPTIONS"):
+            path = request.url.path
+            exempt = (
+                path.startswith("/api/v1/auth/")
+                or path.startswith("/api/v1/admin/storage/migration-runs")
+                or (
+                    path.startswith("/api/v1/admin/storage/migrations")
+                    and path.endswith("/cancel")
+                )
+            )
+            if not exempt:
+                from polyopus.domains.storage import barrier
+
+                active = barrier.any_active_barrier(conn)
+                if active is not None:
+                    raise AppError(
+                        "CONFLICT",
+                        details={
+                            "reason": "storage_migration_barrier",
+                            "runId": active["runId"],
+                        },
+                    )
         yield conn
     finally:
         conn.close()

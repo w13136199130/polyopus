@@ -534,3 +534,69 @@ def test_file_migration_job_api_enqueue_and_cancel(
         )
         assert cancelled.status_code == 200, cancelled.text
         assert cancelled.json()["status"] == "cancelled"
+
+
+def test_forward_migration_run_api_masks_target_and_cancels(
+    client: TestClient,
+) -> None:
+    started = client.post("/api/v1/admin/storage/migration-runs", json={
+        "targetDatabaseUrl": "postgresql://u:topsecret@localhost/db",
+        "applySwitch": False,
+        "fileDirection": "local_to_s3",
+        "categories": ["attachments"],
+    })
+    assert started.status_code == 202, started.text
+    assert "topsecret" not in started.text
+    run = started.json()
+    run_id = str(run["runId"])
+    assert run["status"] == "queued"
+    assert run["options"]["targetDatabaseUrlMasked"] == (
+        "postgresql://u:***@localhost/db"
+    )
+    conflict = client.post("/api/v1/admin/storage/migration-runs", json={
+        "targetDatabaseUrl": "postgresql://u:other@localhost/db",
+    })
+    assert conflict.status_code == 409, conflict.text
+    listed = client.get("/api/v1/admin/storage/migration-runs")
+    assert listed.status_code == 200, listed.text
+    assert [item["runId"] for item in listed.json()["items"]] == [run_id]
+    fetched = client.get(f"/api/v1/admin/storage/migration-runs/{run_id}")
+    assert fetched.status_code == 200, fetched.text
+    assert len(fetched.json()["steps"]) == 10
+    cancelled = client.post(
+        f"/api/v1/admin/storage/migration-runs/{run_id}/cancel"
+    )
+    assert cancelled.status_code == 200, cancelled.text
+    assert cancelled.json()["status"] == "cancelled"
+    trash = client.get("/api/v1/admin/storage/trash")
+    assert trash.status_code == 200, trash.text
+    assert trash.json()["items"] == []
+
+
+def test_write_barrier_blocks_api_mutations(client: TestClient) -> None:
+    from polyopus.domains.storage import barrier
+
+    settings = client.app.state.settings
+    conn = m.connect(settings.db_path)
+    try:
+        barrier.open_barrier(
+            conn, run_id="mr_api_barrier", tenant_id="default", reason="test",
+        )
+    finally:
+        conn.close()
+    blocked = client.post(
+        "/api/v1/workspace/folder", json={"path": "blocked-during-barrier"},
+    )
+    assert blocked.status_code == 409, blocked.text
+    assert blocked.json()["error"]["details"]["reason"] == (
+        "storage_migration_barrier"
+    )
+    conn = m.connect(settings.db_path)
+    try:
+        assert barrier.release_barrier(conn, run_id="mr_api_barrier") is True
+    finally:
+        conn.close()
+    allowed = client.post(
+        "/api/v1/workspace/folder", json={"path": "allowed-after-barrier"},
+    )
+    assert allowed.status_code == 201, allowed.text

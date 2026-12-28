@@ -464,12 +464,16 @@ def _invoke_call(
         )
     if workspace is None and internal not in NON_WORKSPACE_TOOLS:
         raise ToolError("TOOL_WORKSPACE", "工作区未配置，无法执行内置工具")
+    if internal in ("fs.write", "fs.edit") and conn is not None:
+        from polyopus.domains.storage import barrier as storage_barrier
+
+        storage_barrier.assert_writes_allowed(conn, tenant_id=tenant_id)
     result = dispatch(
         internal, workspace or Path("."), arguments_json,
         conn=conn, tenant_id=tenant_id, thread_id=thread_id,
     )
     output = result.output
-    if internal == "fs.write":
+    if internal in ("fs.write", "fs.edit"):
         rel_path = str(output.get("path") or "")
         if rel_path:
             assert workspace is not None

@@ -43,6 +43,8 @@ _SQL_WORDS = {
     "select", "where", "set", "values", "from", "join", "into", "update",
     "table", "index", "the", "a", "an", "this", "that", "it", "its",
     "their", "each", "any", "all", "only", "existing", "current",
+    # PostgreSQL catalog views / functions are not application tables.
+    "information_schema", "pg_extension", "pg_tables", "to_tsquery",
 }
 
 

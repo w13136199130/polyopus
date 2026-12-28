@@ -345,6 +345,7 @@ def write_file(
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     workspace = _scope(request, conn, user, body.scope)
+    storage_scope.assert_scope_writes_allowed(conn, tenant_id=user.tenant_id)
     workspace.ensure_ready()
     root = workspace.path
     # Keep the historical 403 for traversal/outside-workspace paths, then
@@ -369,6 +370,10 @@ def write_file(
         if os.path.exists(temp_name):
             os.unlink(temp_name)
     workspace.sync_up(rel)
+    storage_scope.record_scope_change(
+        conn, tenant_id=user.tenant_id, scope=workspace, rel=rel,
+        source="workspace.write",
+    )
     _audit(conn, user, "workspace.write", rel, {"size": len(data)})
     return {
         "path": rel,
@@ -421,6 +426,7 @@ def upload_file(
             "VALIDATION_FAILED", details={"field": "contentBase64"},
         ) from exc
     workspace = _scope(request, conn, user, body.scope)
+    storage_scope.assert_scope_writes_allowed(conn, tenant_id=user.tenant_id)
     workspace.ensure_ready()
     root = workspace.path
     raw_dir = body.target_dir.replace("\\", "/").strip().strip("/")
@@ -441,7 +447,12 @@ def upload_file(
         root, name=body.name, data=data, directory=directory,
         max_bytes=max(1, int(settings.max_upload_mb)) * 1024 * 1024,
     )
-    workspace.sync_up(str(meta["path"]))
+    rel = str(meta["path"])
+    workspace.sync_up(rel)
+    storage_scope.record_scope_change(
+        conn, tenant_id=user.tenant_id, scope=workspace, rel=rel,
+        source="workspace.upload",
+    )
     meta["contentType"] = (
         body.content_type
         or mimetypes.guess_type(body.name)[0]
@@ -462,11 +473,16 @@ def delete_upload(
     if not normalized.startswith(f"{UPLOADS_DIR}/"):
         raise AppError("FORBIDDEN", details={"reason": "not_an_upload"})
     workspace = _scope(request, conn, user, scope)
+    storage_scope.assert_scope_writes_allowed(conn, tenant_id=user.tenant_id)
     workspace.ensure_ready()
     root = workspace.path
     target = _resolve(root, path)
     if not target.is_file():
         raise AppError("NOT_FOUND", details={"reason": "not_a_file"})
+    storage_scope.record_scope_delete_path(
+        conn, tenant_id=user.tenant_id, scope=workspace, target=target,
+        rel=normalized, source="workspace.delete_upload",
+    )
     workspace.delete(normalized)
     target.unlink(missing_ok=True)
     return {"ok": True, "path": path}
@@ -480,6 +496,7 @@ def create_folder(
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     workspace = _scope(request, conn, user, body.scope)
+    storage_scope.assert_scope_writes_allowed(conn, tenant_id=user.tenant_id)
     workspace.ensure_ready()
     root = workspace.path
     target = _mutation_target(root, body.path)
@@ -503,6 +520,7 @@ def rename_entry(
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     workspace = _scope(request, conn, user, body.scope)
+    storage_scope.assert_scope_writes_allowed(conn, tenant_id=user.tenant_id)
     workspace.ensure_ready()
     root = workspace.path
     source_rel = _clean_rel(body.from_path, "fromPath")
@@ -521,10 +539,18 @@ def rename_entry(
     if not target.parent.is_dir():
         raise AppError("NOT_FOUND", details={"reason": "parent_missing"})
     target_rel = target.relative_to(root).as_posix()
+    storage_scope.record_scope_delete_path(
+        conn, tenant_id=user.tenant_id, scope=workspace, target=source,
+        rel=source_rel, source="workspace.rename",
+    )
     if workspace.kind == "s3":
         workspace.rename(source_rel, target_rel)
     else:
         source.rename(target)
+    storage_scope.record_scope_path_upserts(
+        conn, tenant_id=user.tenant_id, scope=workspace, target=target,
+        rel=target_rel, source="workspace.rename",
+    )
     _audit(
         conn, user, "workspace.rename", source_rel,
         {"to": target_rel},
@@ -541,6 +567,7 @@ def delete_entry(
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     workspace = _scope(request, conn, user, scope)
+    storage_scope.assert_scope_writes_allowed(conn, tenant_id=user.tenant_id)
     workspace.ensure_ready()
     root = workspace.path
     rel = _clean_rel(path)
@@ -549,6 +576,10 @@ def delete_entry(
     target = _mutation_target(root, rel)
     if target == root or not target.exists():
         raise AppError("NOT_FOUND", details={"reason": "not_found"})
+    storage_scope.record_scope_delete_path(
+        conn, tenant_id=user.tenant_id, scope=workspace, target=target,
+        rel=rel, source="workspace.delete",
+    )
     if workspace.kind == "s3":
         workspace.delete(rel)
     elif target.is_dir():
@@ -568,6 +599,7 @@ def tidy_root(
 ) -> dict[str, object]:
     """Move loose files in the scope root into outputs/ (refs updated)."""
     workspace = _scope(request, conn, user, scope)
+    storage_scope.assert_scope_writes_allowed(conn, tenant_id=user.tenant_id)
     workspace.ensure_ready()
     root = workspace.path
     output = root / "outputs"
@@ -580,10 +612,18 @@ def tidy_root(
         old_ref = path.name
         new_ref = target.relative_to(root).as_posix()
         size = path.stat().st_size
+        storage_scope.record_scope_delete_path(
+            conn, tenant_id=user.tenant_id, scope=workspace, target=path,
+            rel=old_ref, source="workspace.tidy_root",
+        )
         if workspace.kind == "s3":
             workspace.rename(old_ref, new_ref)
         else:
             os.replace(path, target)
+        storage_scope.record_scope_change(
+            conn, tenant_id=user.tenant_id, scope=workspace, rel=new_ref,
+            source="workspace.tidy_root",
+        )
         agent_scope = scope.startswith("agent:")
         owner_filter = (
             " AND thread_id IN (SELECT thread_id FROM threads"

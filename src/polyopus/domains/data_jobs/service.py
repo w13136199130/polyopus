@@ -8,6 +8,7 @@ The actual work is synchronous per job (the embedded worker calls
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import re
@@ -19,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from polyopus.domains.audit import service as audit
+from polyopus.domains.storage import barrier, outbox
 from polyopus.platform.errors import AppError
 from polyopus.platform.security import pii
 from polyopus.platform.storage import (
@@ -566,6 +568,7 @@ def _write_export(
     *, fmt: str, include_artifacts: bool,
     settings: Any | None = None,
 ) -> str:
+    barrier.assert_writes_allowed(conn, tenant_id=tenant_id)
     store = _export_storage(
         conn, tenant_id=tenant_id, data_dir=data_dir, settings=settings,
     )
@@ -583,7 +586,8 @@ def _write_export(
     manifest_bytes = (
         json.dumps(manifest, ensure_ascii=False, indent=2) + "\n"
     ).encode("utf-8")
-    store.put(_export_key(tenant_id, job_id, "manifest.json"), manifest_bytes)
+    manifest_key = _export_key(tenant_id, job_id, "manifest.json")
+    store.put(manifest_key, manifest_bytes)
     if fmt == "json":
         data_key = _export_key(tenant_id, job_id, "export.json")
         data = (
@@ -603,6 +607,26 @@ def _write_export(
                 ) + "\n")
         data = buffer.getvalue().encode("utf-8")
     store.put(data_key, data)
+    outbox.record_change(
+        conn,
+        tenant_id=tenant_id,
+        category="exports",
+        key=manifest_key,
+        action="upsert",
+        size=len(manifest_bytes),
+        sha256=hashlib.sha256(manifest_bytes).hexdigest(),
+        source="export.write",
+    )
+    outbox.record_change(
+        conn,
+        tenant_id=tenant_id,
+        category="exports",
+        key=data_key,
+        action="upsert",
+        size=len(data),
+        sha256=hashlib.sha256(data).hexdigest(),
+        source="export.write",
+    )
     return _export_ref(store, data_key)
 
 
@@ -700,6 +724,7 @@ def _purge_tenant(
     target = str(scope.get("tenantId") or "")
     if not target:
         raise AppError("VALIDATION_FAILED", details={"tenantId": "required"})
+    barrier.assert_writes_allowed(conn, tenant_id=str(job["tenant_id"]))
     # 1. Export first: nothing is deleted until the evidence file exists.
     tables = _tenant_data(conn, target)
     storage_ref = _write_export(
@@ -739,7 +764,32 @@ def _purge_tenant(
     )
     if isinstance(target_exports, S3BlobStorage):
         for key in target_exports.list(_safe(target)):
+            outbox.record_change(
+                conn, tenant_id=target, category="exports", key=key,
+                action="delete", source="tenant.purge",
+            )
             target_exports.delete(key)
+    export_root = (Path(data_dir) / "exports").resolve()
+    local_exports = export_root / _safe(target)
+    if local_exports.is_dir():
+        for path in sorted(local_exports.rglob("*")):
+            if path.is_file():
+                outbox.record_change(
+                    conn, tenant_id=target, category="exports",
+                    key=path.relative_to(export_root).as_posix(),
+                    action="delete", source="tenant.purge",
+                )
+    if workspace_dir is not None:
+        ws_root = Path(workspace_dir).resolve()
+        tenant_ws = ws_root / "tenants" / target
+        if tenant_ws.is_dir():
+            for path in sorted(tenant_ws.rglob("*")):
+                if path.is_file():
+                    outbox.record_change(
+                        conn, tenant_id=target, category="workspace",
+                        key=path.relative_to(ws_root).as_posix(),
+                        action="delete", source="tenant.purge",
+                    )
     _cleanup_tenant_files(
         data_dir=data_dir, workspace_dir=workspace_dir, tenant_id=target,
         backend_ids=backend_ids,

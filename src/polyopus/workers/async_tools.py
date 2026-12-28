@@ -541,6 +541,10 @@ def _run_tool_job(ctx: Any, payload: dict[str, Any]) -> dict[str, Any]:
             conn.commit()
         if ctx.is_cancelled():
             raise JobCancelled(ctx.job.job_id)
+        if internal in ("fs.write", "fs.edit"):
+            from polyopus.domains.storage import barrier as storage_barrier
+
+            storage_barrier.assert_writes_allowed(conn, tenant_id=tenant_id)
 
         with tempfile.TemporaryDirectory(prefix="polyopus-async-tool-") as tmp:
             tmp_root = Path(tmp)
@@ -681,7 +685,7 @@ def _run_tool_job(ctx: Any, payload: dict[str, Any]) -> dict[str, Any]:
                 raw_output if isinstance(raw_output, dict)
                 else {"value": raw_output}
             )
-            if internal == "fs.write":
+            if internal in ("fs.write", "fs.edit"):
                 rel_path = str(output.get("path") or "")
                 if rel_path:
                     from polyopus.config import load_settings

@@ -40,6 +40,11 @@
     "audit_chain_heads": "Audit hash-chain tip anchor introduced by migration 0104 (LV3-04)",
     "team_runs": "Durable team supervisor runs/plans introduced by migration 0105 (LV4-01)",
     "tool_ledger": "Tool idempotency ledger (intent/result) introduced by migration 0109 (O-13)",
-    "tool_cache": "Shared tool result cache introduced by migration 0115 (G-CAP-02)"
+    "tool_cache": "Shared tool result cache introduced by migration 0115 (G-CAP-02)",
+    "storage_file_outbox": "Durable file-change outbox for hot migration catch-up introduced by migration 0116",
+    "storage_trash": "Recycle/trash metadata for migrated deletion propagation introduced by migration 0116",
+    "migration_barriers": "Final write barrier state for coordinated cutover introduced by migration 0116",
+    "migration_runs": "Unified database+file forward migration runs introduced by migration 0116",
+    "migration_steps": "Persisted step progress for migration runs introduced by migration 0116"
   }
 }

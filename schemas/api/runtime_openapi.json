@@ -3562,6 +3562,74 @@
         "title": "FetchModelsBody",
         "type": "object"
       },
+      "ForwardMigrationBody": {
+        "properties": {
+          "applySwitch": {
+            "default": false,
+            "title": "Applyswitch",
+            "type": "boolean"
+          },
+          "categories": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Categories"
+          },
+          "configPath": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Configpath"
+          },
+          "delete": {
+            "default": false,
+            "title": "Delete",
+            "type": "boolean"
+          },
+          "fileDirection": {
+            "default": "local_to_s3",
+            "title": "Filedirection",
+            "type": "string"
+          },
+          "tables": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tables"
+          },
+          "targetDatabaseUrl": {
+            "minLength": 1,
+            "title": "Targetdatabaseurl",
+            "type": "string"
+          }
+        },
+        "required": [
+          "targetDatabaseUrl"
+        ],
+        "title": "ForwardMigrationBody",
+        "type": "object"
+      },
       "GrantRevokeBody": {
         "properties": {
           "grantIds": {
@@ -13159,6 +13227,158 @@
         ]
       }
     },
+    "/api/v1/admin/storage/migration-runs": {
+      "get": {
+        "operationId": "list_forward_migrations_api_v1_admin_storage_migration_runs_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Forward Migrations Api V1 Admin Storage Migration Runs Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Forward Migrations",
+        "tags": [
+          "admin"
+        ]
+      },
+      "post": {
+        "operationId": "start_forward_migration_api_v1_admin_storage_migration_runs_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ForwardMigrationBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Start Forward Migration Api V1 Admin Storage Migration Runs Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Start Forward Migration",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/storage/migration-runs/{run_id}": {
+      "get": {
+        "operationId": "get_forward_migration_api_v1_admin_storage_migration_runs__run_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Forward Migration Api V1 Admin Storage Migration Runs  Run Id  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Forward Migration",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/storage/migration-runs/{run_id}/cancel": {
+      "post": {
+        "operationId": "cancel_forward_migration_api_v1_admin_storage_migration_runs__run_id__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Cancel Forward Migration Api V1 Admin Storage Migration Runs  Run Id  Cancel Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cancel Forward Migration",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/api/v1/admin/storage/migrations": {
       "get": {
         "operationId": "list_storage_migrations_api_v1_admin_storage_migrations_get",
@@ -13306,6 +13526,117 @@
           }
         },
         "summary": "Cancel Storage Migration",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/storage/trash": {
+      "get": {
+        "operationId": "list_storage_trash_api_v1_admin_storage_trash_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Storage Trash Api V1 Admin Storage Trash Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Storage Trash",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/storage/trash/{trash_id}/purge": {
+      "post": {
+        "operationId": "purge_storage_trash_api_v1_admin_storage_trash__trash_id__purge_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "trash_id",
+            "required": true,
+            "schema": {
+              "title": "Trash Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Purge Storage Trash Api V1 Admin Storage Trash  Trash Id  Purge Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Purge Storage Trash",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/storage/trash/{trash_id}/restore": {
+      "post": {
+        "operationId": "restore_storage_trash_api_v1_admin_storage_trash__trash_id__restore_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "trash_id",
+            "required": true,
+            "schema": {
+              "title": "Trash Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Restore Storage Trash Api V1 Admin Storage Trash  Trash Id  Restore Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Restore Storage Trash",
         "tags": [
           "admin"
         ]

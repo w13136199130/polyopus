@@ -88,6 +88,8 @@ import type {
   TriggerDebugRow,
   ChannelMessageDebugRow,
   SourceView,
+  MigrationRun,
+  MigrationRunStart,
   StorageBackendCreate,
   StorageBackendRow,
   StorageBackendUpdate,
@@ -96,6 +98,7 @@ import type {
   StorageOptionRow,
   StorageProbeResult,
   StorageSnapshot,
+  StorageTrashRow,
   TeamListResponse,
   TeamRow,
   TeamRunResult,
@@ -2280,6 +2283,38 @@ export const adminStorage = {
     jobId: string,
   ) => apiFetch<StorageMigrationJob>(
     `/admin/storage/migrations/${encodeURIComponent(jobId)}/cancel`,
+    { method: "POST" },
+  )),
+  listMigrationRuns: op("GET", "/admin/storage/migration-runs", () =>
+    apiFetch<{ items: MigrationRun[] }>("/admin/storage/migration-runs")),
+  startMigrationRun: op("POST", "/admin/storage/migration-runs", (
+    body: MigrationRunStart,
+  ) => apiFetch<MigrationRun>("/admin/storage/migration-runs", {
+    method: "POST", body: JSON.stringify(body),
+  })),
+  getMigrationRun: op("GET", "/admin/storage/migration-runs/{run_id}", (
+    runId: string,
+  ) => apiFetch<MigrationRun>(
+    `/admin/storage/migration-runs/${encodeURIComponent(runId)}`,
+  )),
+  cancelMigrationRun: op("POST", "/admin/storage/migration-runs/{run_id}/cancel", (
+    runId: string,
+  ) => apiFetch<MigrationRun>(
+    `/admin/storage/migration-runs/${encodeURIComponent(runId)}/cancel`,
+    { method: "POST" },
+  )),
+  listTrash: op("GET", "/admin/storage/trash", () =>
+    apiFetch<{ items: StorageTrashRow[] }>("/admin/storage/trash")),
+  restoreTrash: op("POST", "/admin/storage/trash/{trash_id}/restore", (
+    trashId: string,
+  ) => apiFetch<StorageTrashRow>(
+    `/admin/storage/trash/${encodeURIComponent(trashId)}/restore`,
+    { method: "POST" },
+  )),
+  purgeTrash: op("POST", "/admin/storage/trash/{trash_id}/purge", (
+    trashId: string,
+  ) => apiFetch<StorageTrashRow>(
+    `/admin/storage/trash/${encodeURIComponent(trashId)}/purge`,
     { method: "POST" },
   )),
   backupAuto: op("GET", "/admin/backup/auto", () =>

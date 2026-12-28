@@ -90,6 +90,7 @@ from polyopus.domains.plugins.manifest import (
     sign_manifest as sign_manifest,
 )
 from polyopus.domains.plugins.views import _view as _view
+from polyopus.domains.storage import barrier, outbox
 from polyopus.platform.errors import AppError
 
 TENANT = "default"
@@ -197,6 +198,7 @@ def install_plugin(
     trusted_keys: str | Mapping[str, str] | None = None,
     plugins_dir: Path | None = None,
 ) -> dict[str, Any]:
+    barrier.assert_writes_allowed(conn, tenant_id=tenant_id)
     _validate(manifest)
     keys = trust.trusted_public_keys(secret_key, trusted_keys)
     trust.verify_manifest_signature(manifest, signature, signer, keys)
@@ -631,6 +633,7 @@ def uninstall_plugin(
     conn: sqlite3.Connection, *, tenant_id: str, plugin_id: str,
     plugins_dir: Path | None = None,
 ) -> None:
+    barrier.assert_writes_allowed(conn, tenant_id=tenant_id)
     row = conn.execute(
         "SELECT * FROM plugins WHERE tenant_id = ? AND plugin_id = ?",
         (tenant_id, plugin_id),
@@ -667,6 +670,17 @@ def uninstall_plugin(
     conn.commit()
     package = _package_dir(plugins_dir, plugin_id)
     if package is not None and package.is_dir():
+        for path in sorted(package.rglob("*")):
+            if path.is_file():
+                rel = path.relative_to(package).as_posix()
+                outbox.record_change(
+                    conn,
+                    tenant_id=tenant_id,
+                    category="plugins",
+                    key=f"{plugin_id}/{rel}",
+                    action="delete",
+                    source="plugin.uninstall",
+                )
         shutil.rmtree(package, ignore_errors=True)
 
 
@@ -725,6 +739,7 @@ def install_market_plugin(
     plugins_dir: Path | None = None,
     overwrite: bool = False,
 ) -> dict[str, Any]:
+    barrier.assert_writes_allowed(conn, tenant_id=tenant_id)
     entry = catalog.find_market_plugin(plugin_id)
     if entry is None:
         raise AppError("NOT_FOUND", details={"pluginId": plugin_id})

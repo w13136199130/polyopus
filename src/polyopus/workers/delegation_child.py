@@ -520,6 +520,12 @@ def _execute_child_tool(
     try:
         if workspace is None and internal not in NON_WORKSPACE_TOOLS:
             raise ToolError("TOOL_WORKSPACE", "工作区未配置，无法执行内置工具")
+        if internal in ("fs.write", "fs.edit"):
+            from polyopus.domains.storage import barrier as storage_barrier
+
+            storage_barrier.assert_writes_allowed(
+                conn, tenant_id=state.tenant_id,
+            )
         result = dispatch(
             internal, workspace or Path("."), arguments_json,
             conn=conn, tenant_id=state.tenant_id, thread_id=state.thread_id,
@@ -531,7 +537,7 @@ def _execute_child_tool(
                 {"error": "tool.timeout", "message": "tool abandoned"},
                 ensure_ascii=False,
             )
-        if internal == "fs.write":
+        if internal in ("fs.write", "fs.edit"):
             rel_path = str(output.get("path") or "")
             if rel_path:
                 assert workspace is not None

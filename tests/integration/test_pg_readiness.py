@@ -259,7 +259,7 @@ def test_dual_run_compare_shadow_sync_and_rollback_drill(
         )
         assert ready["ready"] is True
         assert ready["integrityCheck"] == "ok"
-        assert ready["appliedVersion"] == ready["expectedVersion"] == 115
+        assert ready["appliedVersion"] == ready["expectedVersion"] == 116
 
         missing = dual_run.verify_sqlite_rollback(
             tmp_path / "missing.db", migrations_dir=MIGRATIONS,
@@ -300,7 +300,7 @@ def test_dual_run_compare_shadow_sync_and_rollback_drill(
 def test_pg_migration_discovery_and_render() -> None:
     sqlite = migrator.discover(MIGRATIONS)
     pg = migrator.discover(MIGRATIONS, dialect="postgresql")
-    assert len(sqlite) == len(pg) == 115
+    assert len(sqlite) == len(pg) == 116
     assert all(item.path.name.endswith(".pg.sql") for item in pg)
     text = migrator.render(pg)
     assert "CREATE TABLE" in text

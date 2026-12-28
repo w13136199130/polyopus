@@ -359,6 +359,10 @@ export const adminConfigKeys = {
   storageMigrations: ["admin-storage-migrations"] as const,
   storageMigration: (jobId: string) =>
     ["admin-storage-migration", jobId] as const,
+  storageMigrationRuns: ["admin-storage-migration-runs"] as const,
+  storageMigrationRun: (runId: string) =>
+    ["admin-storage-migration-run", runId] as const,
+  storageTrash: ["admin-storage-trash"] as const,
   storageOptions: ["storage-options"] as const,
   backupAuto: ["admin-backup-auto"] as const,
   security: ["admin-security"] as const,
@@ -840,6 +844,85 @@ export function useCancelStorageMigration() {
   return useMutation({
     mutationFn: adminStorage.cancelMigration,
     onSuccess: (job) => invalidate(job.jobId),
+  });
+}
+
+export function useStorageMigrationRuns() {
+  return useQuery({
+    queryKey: adminConfigKeys.storageMigrationRuns,
+    queryFn: adminStorage.listMigrationRuns,
+  });
+}
+
+export function useStorageMigrationRun(runId: string | null) {
+  return useQuery({
+    queryKey: adminConfigKeys.storageMigrationRun(runId ?? ""),
+    queryFn: () => adminStorage.getMigrationRun(runId as string),
+    enabled: Boolean(runId),
+    refetchInterval: (query) => {
+      const status = query.state.data?.status;
+      return status === "queued" || status === "running" ? 1_000 : false;
+    },
+  });
+}
+
+function useInvalidateMigrationRuns() {
+  const client = useQueryClient();
+  return (runId?: string) => {
+    void client.invalidateQueries({
+      queryKey: adminConfigKeys.storageMigrationRuns,
+    });
+    if (runId) {
+      void client.invalidateQueries({
+        queryKey: adminConfigKeys.storageMigrationRun(runId),
+      });
+    }
+  };
+}
+
+export function useStartStorageMigrationRun() {
+  const invalidate = useInvalidateMigrationRuns();
+  return useMutation({
+    mutationFn: adminStorage.startMigrationRun,
+    onSuccess: (run) => invalidate(run.runId),
+  });
+}
+
+export function useCancelStorageMigrationRun() {
+  const invalidate = useInvalidateMigrationRuns();
+  return useMutation({
+    mutationFn: adminStorage.cancelMigrationRun,
+    onSuccess: (run) => invalidate(run.runId),
+  });
+}
+
+export function useStorageTrash() {
+  return useQuery({
+    queryKey: adminConfigKeys.storageTrash,
+    queryFn: adminStorage.listTrash,
+  });
+}
+
+function useInvalidateStorageTrash() {
+  const client = useQueryClient();
+  return () => void client.invalidateQueries({
+    queryKey: adminConfigKeys.storageTrash,
+  });
+}
+
+export function useRestoreStorageTrash() {
+  const invalidate = useInvalidateStorageTrash();
+  return useMutation({
+    mutationFn: adminStorage.restoreTrash,
+    onSuccess: invalidate,
+  });
+}
+
+export function usePurgeStorageTrash() {
+  const invalidate = useInvalidateStorageTrash();
+  return useMutation({
+    mutationFn: adminStorage.purgeTrash,
+    onSuccess: invalidate,
   });
 }
 

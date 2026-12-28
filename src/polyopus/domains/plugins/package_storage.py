@@ -8,11 +8,13 @@ materialize them into its own local plugin cache on demand.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 from pathlib import Path
 from typing import Any
 
+from polyopus.domains.storage import barrier, outbox
 from polyopus.platform.errors import AppError
 from polyopus.platform.storage import S3BlobStorage
 
@@ -83,25 +85,45 @@ def publish_plugin_package(
     plugins_dir: Path | str,
     settings: Any | None = None,
 ) -> int:
-    """Upload a local plugin package to the default S3 backend when configured."""
-    store = _s3_storage(
-        conn, tenant_id=tenant_id, plugins_dir=plugins_dir, settings=settings,
-    )
-    if store is None:
-        return 0
+    """Mirror a local plugin package to S3 (when active) and record changes."""
+    barrier.assert_writes_allowed(conn, tenant_id=tenant_id)
     root = Path(plugins_dir).expanduser().resolve() / plugin_id
     files = _package_files(root)
     if not files:
         return 0
+    store = _s3_storage(
+        conn, tenant_id=tenant_id, plugins_dir=plugins_dir, settings=settings,
+    )
     uploaded: set[str] = set()
     for rel, path in files:
         key = f"{plugin_id}/{rel}"
-        store.put(key, path.read_bytes())
+        data = path.read_bytes()
+        if store is not None:
+            store.put(key, data)
+        outbox.record_change(
+            conn,
+            tenant_id=tenant_id,
+            category="plugins",
+            key=key,
+            action="upsert",
+            size=len(data),
+            sha256=hashlib.sha256(data).hexdigest(),
+            source="plugin.publish",
+        )
         uploaded.add(key)
-    # Overwrite semantics: old files from a previous version are removed.
-    for key in store.list(f"{plugin_id}/"):
-        if key not in uploaded:
-            store.delete(key)
+    if store is not None:
+        # Overwrite semantics: old files from a previous version are removed.
+        for key in store.list(f"{plugin_id}/"):
+            if key not in uploaded:
+                store.delete(key)
+                outbox.record_change(
+                    conn,
+                    tenant_id=tenant_id,
+                    category="plugins",
+                    key=key,
+                    action="delete",
+                    source="plugin.publish",
+                )
     return len(files)
 
 
@@ -113,14 +135,26 @@ def delete_plugin_package(
     plugins_dir: Path | str,
     settings: Any | None = None,
 ) -> int:
+    barrier.assert_writes_allowed(conn, tenant_id=tenant_id)
     store = _s3_storage(
         conn, tenant_id=tenant_id, plugins_dir=plugins_dir, settings=settings,
     )
-    if store is None:
-        return 0
-    keys = store.list(f"{plugin_id}/")
-    for key in keys:
-        store.delete(key)
+    root = Path(plugins_dir).expanduser().resolve() / plugin_id
+    keys = {key for _rel, path in _package_files(root)
+            for key in [f"{plugin_id}/{_rel}"]}
+    if store is not None:
+        keys.update(store.list(f"{plugin_id}/"))
+    for key in sorted(keys):
+        if store is not None:
+            store.delete(key)
+        outbox.record_change(
+            conn,
+            tenant_id=tenant_id,
+            category="plugins",
+            key=key,
+            action="delete",
+            source="plugin.delete",
+        )
     return len(keys)
 
 

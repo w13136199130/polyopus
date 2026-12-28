@@ -17,6 +17,7 @@ import json
 import re
 import sqlite3
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -25,6 +26,7 @@ from polyopus.platform.db.connection import open_connection
 from polyopus.platform.db.dialect import (
     POSTGRESQL,
     dialect_of_connection,
+    dialect_of_dsn,
     pg_information_schema_table,
 )
 from polyopus.platform.db.tx import transaction
@@ -305,6 +307,7 @@ def sync_to_target(
     *,
     tables: list[str] | None = None,
     dry_run: bool = False,
+    progress: Callable[[str, dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
     """Copy/refresh source rows into the shadow target (idempotent upsert)."""
     selected = _ordered_tables(source, tables or list_tables(source))
@@ -363,6 +366,8 @@ def sync_to_target(
                 "skipped": skipped,
             }
             total += len(source_rows)
+            if progress is not None:
+                progress(table, dict(stats[table]))
     return {
         "dryRun": dry_run,
         "tables": stats,
@@ -428,6 +433,33 @@ def rollback_config_to_sqlite(
     return raw
 
 
+def switch_config_to_target(
+    config_path: Path | str,
+    *,
+    target: str,
+    source_sqlite_path: Path | str = "",
+) -> dict[str, Any]:
+    """Atomically point config.json at a PostgreSQL DSN or SQLite path."""
+    from polyopus.config import read_config_file, write_config_file
+
+    path = Path(config_path)
+    raw = read_config_file(path) or {}
+    raw_db = raw.get("database")
+    database: dict[str, Any] = dict(raw_db) if isinstance(raw_db, dict) else {}
+    if dialect_of_dsn(str(target)) == POSTGRESQL:
+        database["driver"] = "postgresql"
+        database["url"] = str(target)
+        if source_sqlite_path:
+            database["sqlite_path"] = str(source_sqlite_path)
+    else:
+        database["driver"] = "sqlite"
+        database["sqlite_path"] = str(target)
+        database["url"] = ""
+    raw["database"] = database
+    write_config_file(path, raw)
+    return raw
+
+
 __all__ = [
     "EXCLUDED_TABLES",
     "TableComparison",
@@ -436,6 +468,7 @@ __all__ = [
     "open_connection",
     "rollback_config_to_sqlite",
     "shadow_read",
+    "switch_config_to_target",
     "sync_to_target",
     "verify_sqlite_rollback",
 ]

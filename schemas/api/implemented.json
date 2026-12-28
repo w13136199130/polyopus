@@ -1,5 +1,5 @@
 {
-  "count": 383,
+  "count": 390,
   "ops": [
     {
       "method": "DELETE",
@@ -247,11 +247,23 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/admin/storage/migration-runs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/admin/storage/migration-runs/{run_id}"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/admin/storage/migrations"
     },
     {
       "method": "GET",
       "path": "/api/v1/admin/storage/migrations/{job_id}"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/admin/storage/trash"
     },
     {
       "method": "GET",
@@ -955,11 +967,27 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/admin/storage/migration-runs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/admin/storage/migration-runs/{run_id}/cancel"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/admin/storage/migrations"
     },
     {
       "method": "POST",
       "path": "/api/v1/admin/storage/migrations/{job_id}/cancel"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/admin/storage/trash/{trash_id}/purge"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/admin/storage/trash/{trash_id}/restore"
     },
     {
       "method": "POST",

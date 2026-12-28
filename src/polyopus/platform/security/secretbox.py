@@ -38,7 +38,7 @@ _FILE_MAGIC = b"POLYBOX1"
 _KID_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 PURPOSES = frozenset({
     "default", "provider", "connector", "channel", "mfa", "storage",
-    "settings", "backup", "secret", "plugin",
+    "settings", "backup", "secret", "plugin", "migration",
 })
 
 

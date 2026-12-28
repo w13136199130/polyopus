@@ -53,6 +53,7 @@ class SyncResult:
     bytes_copied: int = 0
     items: list[SyncItem] = field(default_factory=list)
     tombstones: list[str] = field(default_factory=list)
+    trash_ids: list[str] = field(default_factory=list)
 
     @property
     def ok(self) -> bool:
@@ -161,8 +162,14 @@ def sync_files(
     dry_run: bool = False,
     fail_fast: bool = False,
     progress: Callable[[SyncProgress], None] | None = None,
+    on_delete: Callable[[str], str | None] | None = None,
 ) -> SyncResult:
-    """Copy changed/missing keys and optionally propagate deletions."""
+    """Copy changed/missing keys and optionally propagate deletions.
+
+    ``on_delete`` can move a target object to a recycle area instead of
+    deleting it physically; its optional return value is recorded in
+    ``SyncResult.trash_ids``.
+    """
     items, _entries = plan_sync(
         source, target, prefix=prefix, delete=delete, verify_hash=verify_hash,
     )
@@ -176,7 +183,14 @@ def sync_files(
                 result.skipped += 1
             elif item.action == "delete":
                 if not dry_run:
-                    target.delete(item.key)
+                    if on_delete is not None:
+                        trash_id = on_delete(item.key)
+                        if trash_id:
+                            result.trash_ids.append(trash_id)
+                        else:
+                            target.delete(item.key)
+                    else:
+                        target.delete(item.key)
                 result.deleted += 1
                 result.tombstones.append(item.key)
             elif item.action == "copy":

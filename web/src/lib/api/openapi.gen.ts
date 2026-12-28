@@ -107,6 +107,7 @@ export interface ExpertTemplateBundle { format: string; template: Record<string,
 export interface ExpertTemplateImportRequest { name?: string | null; overwrite?: boolean; template: Record<string, unknown>; templateId?: string | null }
 export interface ExportBody { format?: "jsonl" | "json"; includeArtifacts?: boolean }
 export interface FetchModelsBody { apiKey?: string | null; baseUrl?: string | null; serviceId?: string | null }
+export interface ForwardMigrationBody { applySwitch?: boolean; categories?: Array<string> | null; configPath?: string | null; "delete"?: boolean; fileDirection?: string; tables?: Array<string> | null; targetDatabaseUrl: string }
 export interface GrantRevokeBody { grantIds: Array<string> }
 export interface GrantSetBody { expiresAt?: number | null; groupIds?: Array<string>; resourceKey: string; resourceType: string; userIds?: Array<string>; visibility?: "owner" | "groups" | "all" | null }
 export interface GroupCreateBody { description?: string | null; name: string; userIds?: Array<string> }
@@ -325,8 +326,11 @@ export const OPENAPI_ROUTES = {
   "GET /api/v1/admin/source-actors": "list_source_actors_api_v1_admin_source_actors_get",
   "GET /api/v1/admin/storage": "storage_snapshot_api_v1_admin_storage_get",
   "GET /api/v1/admin/storage/backends": "list_backends_api_v1_admin_storage_backends_get",
+  "GET /api/v1/admin/storage/migration-runs": "list_forward_migrations_api_v1_admin_storage_migration_runs_get",
+  "GET /api/v1/admin/storage/migration-runs/{run_id}": "get_forward_migration_api_v1_admin_storage_migration_runs__run_id__get",
   "GET /api/v1/admin/storage/migrations": "list_storage_migrations_api_v1_admin_storage_migrations_get",
   "GET /api/v1/admin/storage/migrations/{job_id}": "get_storage_migration_api_v1_admin_storage_migrations__job_id__get",
+  "GET /api/v1/admin/storage/trash": "list_storage_trash_api_v1_admin_storage_trash_get",
   "GET /api/v1/agents": "list_agents_api_v1_agents_get",
   "GET /api/v1/agents/{agent_id}": "get_agent_api_v1_agents__agent_id__get",
   "GET /api/v1/agents/{agent_id}/budget": "get_agent_budget_api_v1_agents__agent_id__budget_get",
@@ -502,8 +506,12 @@ export const OPENAPI_ROUTES = {
   "POST /api/v1/admin/storage/backends": "create_backend_api_v1_admin_storage_backends_post",
   "POST /api/v1/admin/storage/backends/{backend_id}/default": "set_default_backend_api_v1_admin_storage_backends__backend_id__default_post",
   "POST /api/v1/admin/storage/backends/{backend_id}/probe": "probe_backend_api_v1_admin_storage_backends__backend_id__probe_post",
+  "POST /api/v1/admin/storage/migration-runs": "start_forward_migration_api_v1_admin_storage_migration_runs_post",
+  "POST /api/v1/admin/storage/migration-runs/{run_id}/cancel": "cancel_forward_migration_api_v1_admin_storage_migration_runs__run_id__cancel_post",
   "POST /api/v1/admin/storage/migrations": "start_storage_migration_api_v1_admin_storage_migrations_post",
   "POST /api/v1/admin/storage/migrations/{job_id}/cancel": "cancel_storage_migration_api_v1_admin_storage_migrations__job_id__cancel_post",
+  "POST /api/v1/admin/storage/trash/{trash_id}/purge": "purge_storage_trash_api_v1_admin_storage_trash__trash_id__purge_post",
+  "POST /api/v1/admin/storage/trash/{trash_id}/restore": "restore_storage_trash_api_v1_admin_storage_trash__trash_id__restore_post",
   "POST /api/v1/agents": "create_agent_api_v1_agents_post",
   "POST /api/v1/agents/from-template": "create_agent_from_template_api_v1_agents_from_template_post",
   "POST /api/v1/agents/import": "import_agent_poly_api_v1_agents_import_post",
@@ -1505,6 +1513,33 @@ export interface OpenApiOperations {
     "200": Record<string, unknown>;
     };
   };
+  "GET /api/v1/admin/storage/migration-runs": {
+    operationId: "list_forward_migrations_api_v1_admin_storage_migration_runs_get";
+    method: "GET";
+    path: "/api/v1/admin/storage/migration-runs";
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
+    responses: {
+    "200": Record<string, unknown>;
+    };
+  };
+  "GET /api/v1/admin/storage/migration-runs/{run_id}": {
+    operationId: "get_forward_migration_api_v1_admin_storage_migration_runs__run_id__get";
+    method: "GET";
+    path: "/api/v1/admin/storage/migration-runs/{run_id}";
+    parameters: {
+      path: { run_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
+    responses: {
+    "200": Record<string, unknown>;
+    "422": HTTPValidationError;
+    };
+  };
   "GET /api/v1/admin/storage/migrations": {
     operationId: "list_storage_migrations_api_v1_admin_storage_migrations_get";
     method: "GET";
@@ -1530,6 +1565,19 @@ export interface OpenApiOperations {
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
+    };
+  };
+  "GET /api/v1/admin/storage/trash": {
+    operationId: "list_storage_trash_api_v1_admin_storage_trash_get";
+    method: "GET";
+    path: "/api/v1/admin/storage/trash";
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
+    responses: {
+    "200": Record<string, unknown>;
     };
   };
   "GET /api/v1/agents": {
@@ -4002,6 +4050,35 @@ export interface OpenApiOperations {
     "422": HTTPValidationError;
     };
   };
+  "POST /api/v1/admin/storage/migration-runs": {
+    operationId: "start_forward_migration_api_v1_admin_storage_migration_runs_post";
+    method: "POST";
+    path: "/api/v1/admin/storage/migration-runs";
+  requestBody: ForwardMigrationBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
+    responses: {
+    "202": Record<string, unknown>;
+    "422": HTTPValidationError;
+    };
+  };
+  "POST /api/v1/admin/storage/migration-runs/{run_id}/cancel": {
+    operationId: "cancel_forward_migration_api_v1_admin_storage_migration_runs__run_id__cancel_post";
+    method: "POST";
+    path: "/api/v1/admin/storage/migration-runs/{run_id}/cancel";
+    parameters: {
+      path: { run_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
+    responses: {
+    "200": Record<string, unknown>;
+    "422": HTTPValidationError;
+    };
+  };
   "POST /api/v1/admin/storage/migrations": {
     operationId: "start_storage_migration_api_v1_admin_storage_migrations_post";
     method: "POST";
@@ -4023,6 +4100,34 @@ export interface OpenApiOperations {
     path: "/api/v1/admin/storage/migrations/{job_id}/cancel";
     parameters: {
       path: { job_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
+    responses: {
+    "200": Record<string, unknown>;
+    "422": HTTPValidationError;
+    };
+  };
+  "POST /api/v1/admin/storage/trash/{trash_id}/purge": {
+    operationId: "purge_storage_trash_api_v1_admin_storage_trash__trash_id__purge_post";
+    method: "POST";
+    path: "/api/v1/admin/storage/trash/{trash_id}/purge";
+    parameters: {
+      path: { trash_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
+    responses: {
+    "200": Record<string, unknown>;
+    "422": HTTPValidationError;
+    };
+  };
+  "POST /api/v1/admin/storage/trash/{trash_id}/restore": {
+    operationId: "restore_storage_trash_api_v1_admin_storage_trash__trash_id__restore_post";
+    method: "POST";
+    path: "/api/v1/admin/storage/trash/{trash_id}/restore";
+    parameters: {
+      path: { trash_id: string };
       query: Record<string, never>;
     };
     response: Record<string, unknown>;

@@ -19,6 +19,7 @@ from io import BytesIO
 from pathlib import Path
 from typing import Any, cast
 
+from polyopus.domains.storage import barrier, outbox
 from polyopus.platform.db.tx import transaction
 from polyopus.platform.errors import AppError
 from polyopus.platform.storage import (
@@ -350,6 +351,7 @@ def create_attachment(
     storage: BlobStorage | None = None,
     settings: Any | None = None,
 ) -> dict[str, Any]:
+    barrier.assert_writes_allowed(conn, tenant_id=tenant_id)
     if len(data) > max_bytes:
         raise AppError(
             "ATTACHMENT_TOO_LARGE",
@@ -378,10 +380,11 @@ def create_attachment(
     )
     sha, storage_key = store_blob(data_dir, data, storage=blob_storage)
     display_key = storage_key
+    display_sha = sha
     display_mime = resolved_mime
     display_size = len(data)
     if image_info.get("display_bytes"):
-        _, display_key = store_blob(
+        display_sha, display_key = store_blob(
             data_dir, bytes(image_info["display_bytes"]), storage=blob_storage,
         )
         display_mime = str(image_info["display_mime"] or resolved_mime)
@@ -423,6 +426,29 @@ def create_attachment(
                 sha, now,
             ),
         )
+        outbox.record_change(
+            conn,
+            tenant_id=tenant_id,
+            category="attachments",
+            key=storage_key,
+            action="upsert",
+            size=len(data),
+            sha256=sha,
+            actor_id=actor_id,
+            source="attachment.create",
+        )
+        if display_key != storage_key:
+            outbox.record_change(
+                conn,
+                tenant_id=tenant_id,
+                category="attachments",
+                key=display_key,
+                action="upsert",
+                size=display_size,
+                sha256=display_sha,
+                actor_id=actor_id,
+                source="attachment.display",
+            )
         from polyopus.domains.audit import service as audit
 
         audit.record(

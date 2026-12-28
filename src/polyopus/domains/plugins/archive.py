@@ -23,6 +23,7 @@ from polyopus.domains.plugins.manifest import (
     _now,
     _validate,
 )
+from polyopus.domains.storage import barrier
 from polyopus.platform.errors import AppError
 
 MAX_ZIP_BYTES = 8_000_000
@@ -217,6 +218,7 @@ def install_zip_plugin(
     signer: str = "local",
     trusted_keys: str | Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
+    barrier.assert_writes_allowed(conn, tenant_id=tenant_id)
     try:
         payload = base64.b64decode(content_base64, validate=True)
     except Exception as exc:  # noqa: BLE001

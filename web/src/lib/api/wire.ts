@@ -707,6 +707,7 @@ export interface StorageMigrationCategorySummary {
   failed: number;
   bytesCopied: number;
   tombstones: string[];
+  trashIds?: string[];
   verified: boolean;
   sourceFiles: number | null;
   targetFiles: number | null;
@@ -749,6 +750,88 @@ export interface StorageMigrationStart {
   categories?: StorageMigrationCategory[];
   delete?: boolean;
   dryRun?: boolean;
+}
+
+export type MigrationRunStatus =
+  | "queued"
+  | "running"
+  | "done"
+  | "failed"
+  | "cancelled";
+export type MigrationStepStatus =
+  | "pending"
+  | "running"
+  | "done"
+  | "failed"
+  | "skipped"
+  | "cancelled";
+
+export interface MigrationRunOptions {
+  sourceSqlitePath: string;
+  targetDatabaseUrlMasked: string;
+  fileDirection: StorageMigrationDirection;
+  categories: StorageMigrationCategory[];
+  delete: boolean;
+  applySwitch: boolean;
+  configPath: string;
+  tables: string[] | null;
+}
+
+export interface MigrationStep {
+  stepKey: string;
+  seq: number;
+  title: string;
+  status: MigrationStepStatus;
+  progress: number;
+  message: string;
+  detail: Record<string, unknown>;
+  startedAt: number | null;
+  finishedAt: number | null;
+  updatedAt: number;
+}
+
+export interface MigrationRun {
+  runId: string;
+  jobId: string;
+  tenantId: string;
+  kind: string;
+  status: MigrationRunStatus;
+  currentStep: string;
+  options: MigrationRunOptions;
+  summary: Record<string, unknown>;
+  error: string | null;
+  createdAt: number;
+  updatedAt: number;
+  startedAt: number | null;
+  finishedAt: number | null;
+  steps: MigrationStep[];
+}
+
+export interface MigrationRunStart {
+  targetDatabaseUrl: string;
+  applySwitch?: boolean;
+  fileDirection?: StorageMigrationDirection;
+  categories?: StorageMigrationCategory[];
+  delete?: boolean;
+  configPath?: string;
+  tables?: string[];
+}
+
+export interface StorageTrashRow {
+  id: number;
+  trashId: string;
+  tenantId: string;
+  category: StorageMigrationCategory;
+  key: string;
+  trashKey: string;
+  storeKind: "local" | "s3";
+  backendId: string;
+  size: number;
+  sha256: string | null;
+  reason: string;
+  createdAt: number;
+  restoredAt: number | null;
+  purgedAt: number | null;
 }
 
 export interface SecurityRule {

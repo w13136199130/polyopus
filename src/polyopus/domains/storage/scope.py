@@ -8,7 +8,7 @@ from pathlib import Path
 
 from polyopus.config import Settings
 from polyopus.domains.agents import workspace as agent_workspace
-from polyopus.domains.storage import objects, service
+from polyopus.domains.storage import barrier, layout, objects, outbox, service
 from polyopus.platform.errors import AppError
 
 
@@ -21,6 +21,7 @@ class WorkspaceScope:
     display_root: str
     remote_root: str | None
     store: objects.LocalStore | objects.S3Store
+    scope_key: str = ""
 
     def ensure_ready(self, *, force: bool = False) -> None:
         self.store.ensure_ready(force=force)
@@ -41,10 +42,109 @@ class WorkspaceScope:
 def _scope_key(
     *, tenant_id: str, user_id: str, agent_id: str | None,
 ) -> str:
-    base = f"tenants/{tenant_id}/users/{user_id}/workspaces"
-    if agent_id:
-        return f"{base}/agents/{agent_id}"
-    return f"{base}/default"
+    return layout.workspace_scope_key(
+        tenant_id=tenant_id, user_id=user_id, agent_id=agent_id,
+    )
+
+
+def record_scope_change(
+    conn: sqlite3.Connection,
+    *,
+    tenant_id: str,
+    scope: WorkspaceScope,
+    rel: str,
+    action: str = "upsert",
+    source: str = "workspace",
+) -> None:
+    clean = str(rel or "").replace("\\", "/").strip().strip("/")
+    if not clean or not scope.scope_key:
+        return
+    outbox.record_change(
+        conn,
+        tenant_id=tenant_id,
+        category="workspace",
+        key=f"{scope.scope_key}/{clean}",
+        action=action,
+        source=source,
+    )
+
+
+def record_scope_delete_path(
+    conn: sqlite3.Connection,
+    *,
+    tenant_id: str,
+    scope: WorkspaceScope,
+    target: Path,
+    rel: str,
+    source: str = "workspace.delete",
+) -> None:
+    """Record delete events for one file or every file under a directory."""
+    clean = str(rel or "").replace("\\", "/").strip().strip("/")
+    if not clean or not scope.scope_key:
+        return
+    if target.is_dir():
+        for path in sorted(target.rglob("*")):
+            if path.is_file():
+                child = path.relative_to(scope.path).as_posix()
+                outbox.record_change(
+                    conn,
+                    tenant_id=tenant_id,
+                    category="workspace",
+                    key=f"{scope.scope_key}/{child}",
+                    action="delete",
+                    source=source,
+                )
+    else:
+        outbox.record_change(
+            conn,
+            tenant_id=tenant_id,
+            category="workspace",
+            key=f"{scope.scope_key}/{clean}",
+            action="delete",
+            source=source,
+        )
+
+
+def record_scope_path_upserts(
+    conn: sqlite3.Connection,
+    *,
+    tenant_id: str,
+    scope: WorkspaceScope,
+    target: Path,
+    rel: str,
+    source: str = "workspace",
+) -> None:
+    """Record upsert events for one file or every file under a directory."""
+    clean = str(rel or "").replace("\\", "/").strip().strip("/")
+    if not clean or not scope.scope_key:
+        return
+    if target.is_dir():
+        for path in sorted(target.rglob("*")):
+            if path.is_file():
+                child = path.relative_to(scope.path).as_posix()
+                outbox.record_change(
+                    conn,
+                    tenant_id=tenant_id,
+                    category="workspace",
+                    key=f"{scope.scope_key}/{child}",
+                    action="upsert",
+                    source=source,
+                )
+    else:
+        outbox.record_change(
+            conn,
+            tenant_id=tenant_id,
+            category="workspace",
+            key=f"{scope.scope_key}/{clean}",
+            action="upsert",
+            source=source,
+        )
+
+
+def assert_scope_writes_allowed(
+    conn: sqlite3.Connection, *, tenant_id: str,
+) -> None:
+    barrier.assert_writes_allowed(conn, tenant_id=tenant_id)
 
 
 def _s3_uri(bucket: str, prefix: str, scope_key: str) -> str:
@@ -99,6 +199,7 @@ def _build_scope(
             store=objects.LocalStore(
                 scope_root=path, display_root=service.root_hint(row),
             ),
+            scope_key=scope_key,
         )
     if kind == "s3":
         bucket = str(config.get("bucket") or "")
@@ -134,6 +235,7 @@ def _build_scope(
                 display_root=service.root_hint(row),
                 backend_id=str(row["backend_id"]),
             ),
+            scope_key=scope_key,
         )
     raise AppError(
         "STORAGE_BACKEND_UNAVAILABLE",
@@ -192,6 +294,9 @@ def _base_scope(
         display_root=str(root),
         remote_root=None,
         store=objects.LocalStore(scope_root=path, display_root=str(root)),
+        scope_key=_scope_key(
+            tenant_id=tenant_id, user_id=user_id, agent_id=agent_id,
+        ),
     )
 
 
@@ -284,9 +389,10 @@ def sync_path_for_thread(
     thread_id: str,
     rel: str,
 ) -> None:
-    """Upload one path after a tool/API write when the expert uses S3."""
+    """Mirror one path to S3 when applicable and append a workspace outbox event."""
     if not rel:
         return
+    assert_scope_writes_allowed(conn, tenant_id=tenant_id)
     row = conn.execute(
         "SELECT owner_id, agent_id FROM threads WHERE tenant_id = ? AND thread_id = ?",
         (tenant_id, thread_id),
@@ -296,38 +402,49 @@ def sync_path_for_thread(
         conn, tenant_id=tenant_id, thread_id=thread_id, owner_id=owner_id,
     )
     agent_id = str(row["agent_id"]) if row and row["agent_id"] else None
+    scope: WorkspaceScope | None = None
     if not agent_id:
-        if not _default_s3_active(conn, tenant_id):
-            return
-        scope = resolve_user_scope(
-            conn, settings=settings, tenant_id=tenant_id,
-            user_id=owner_id,
+        if _default_s3_active(conn, tenant_id):
+            scope = resolve_user_scope(
+                conn, settings=settings, tenant_id=tenant_id,
+                user_id=owner_id,
+            )
+    else:
+        backend_id = service.agent_backend_id(
+            conn, tenant_id=tenant_id, agent_id=agent_id,
         )
+        if not backend_id:
+            if _default_s3_active(conn, tenant_id):
+                scope = resolve_agent_scope(
+                    conn, settings=settings, tenant_id=tenant_id,
+                    user_id=owner_id, agent_id=agent_id,
+                )
+        else:
+            backend = conn.execute(
+                "SELECT kind FROM storage_backends"
+                " WHERE tenant_id = ? AND backend_id = ?",
+                (tenant_id, backend_id),
+            ).fetchone()
+            if backend is not None and str(backend["kind"]) == "s3":
+                scope = resolve_agent_scope(
+                    conn, settings=settings, tenant_id=tenant_id,
+                    user_id=owner_id, agent_id=agent_id,
+                )
+    if scope is not None:
         scope.sync_up(rel)
-        return
-    backend_id = service.agent_backend_id(
-        conn, tenant_id=tenant_id, agent_id=agent_id,
-    )
-    if not backend_id:
-        if not _default_s3_active(conn, tenant_id):
-            return
-        scope = resolve_agent_scope(
-            conn, settings=settings, tenant_id=tenant_id,
-            user_id=owner_id, agent_id=agent_id,
+    clean = str(rel).replace("\\", "/").strip().strip("/")
+    if clean:
+        outbox.record_change(
+            conn,
+            tenant_id=tenant_id,
+            category="workspace",
+            key=layout.workspace_key(
+                tenant_id=tenant_id, user_id=owner_id,
+                agent_id=agent_id, rel=clean,
+            ),
+            action="upsert",
+            source="workspace.tool",
         )
-        scope.sync_up(rel)
-        return
-    backend = conn.execute(
-        "SELECT kind FROM storage_backends WHERE tenant_id = ? AND backend_id = ?",
-        (tenant_id, backend_id),
-    ).fetchone()
-    if backend is None or str(backend["kind"]) != "s3":
-        return
-    scope = resolve_agent_scope(
-        conn, settings=settings, tenant_id=tenant_id,
-        user_id=owner_id, agent_id=agent_id,
-    )
-    scope.sync_up(rel)
 
 
 def auto_roots(
