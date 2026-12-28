@@ -241,12 +241,48 @@ def storage_snapshot(
         workspace=workspace, backup_dir=backup_dir,
     )
     runtime_target = settings.resolved_database_target()
+    runtime_driver = str(getattr(runtime_target, "dialect", "sqlite"))
     pg_url = _configured_postgres_url(settings)
+    configured_driver = runtime_driver
+    configured_sqlite = str(settings.db_path)
+    configured_pg = str(settings.database_url or "")
+    try:
+        from polyopus.config import current_app_config
+
+        config = current_app_config(settings)
+        cfg_db = config.get("database") if isinstance(config, dict) else {}
+        if isinstance(cfg_db, dict):
+            configured_driver = str(cfg_db.get("driver") or configured_driver)
+            configured_sqlite = str(
+                cfg_db.get("sqlite_path") or configured_sqlite,
+            )
+            configured_pg = str(
+                cfg_db.get("url") or configured_pg,
+            )
+    except Exception:  # noqa: BLE001 - snapshot must still render
+        pass
+    runtime_sqlite = str(settings.resolved_db_path())
+    runtime_pg = str(settings.database_url or "") if runtime_driver == "postgresql" else ""
+    restart_required = (
+        configured_driver != runtime_driver
+        or (
+            configured_driver == "postgresql"
+            and configured_pg.strip() != runtime_pg.strip()
+        )
+        or (
+            configured_driver == "sqlite"
+            and configured_sqlite.strip() != str(settings.db_path).strip()
+        )
+    )
     return {
         "db": {"path": str(db_path), "bytes": db_bytes},
         "database": {
-            "driver": str(getattr(runtime_target, "dialect", "sqlite")),
-            "sqlitePath": str(db_path),
+            "driver": runtime_driver,
+            "configuredDriver": configured_driver,
+            "restartRequired": restart_required,
+            "sqlitePath": runtime_sqlite,
+            "configuredSqlitePath": configured_sqlite,
+            "runtimePostgresUrlMasked": _mask_dsn(runtime_pg) if runtime_pg else "",
             "postgresConfigured": bool(pg_url),
             "postgresUrl": pg_url,
             "postgresUrlMasked": _mask_dsn(pg_url) if pg_url else "",

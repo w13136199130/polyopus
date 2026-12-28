@@ -47,8 +47,14 @@ export function AdminStorageDataConfigTab({
   const rawConfig = appQuery.data?.config.raw;
   const runtimeDriver: DbKind = snapshot?.database?.driver === "postgresql"
     ? "postgresql" : "sqlite";
+  const configuredDriver: DbKind = (
+    rawConfig?.database?.driver
+    || snapshot?.database?.configuredDriver
+    || runtimeDriver
+  ) === "postgresql" ? "postgresql" : "sqlite";
   const configuredSqlite = String(
     rawConfig?.database?.sqlite_path
+      || snapshot?.database?.configuredSqlitePath
       || snapshot?.database?.sqlitePath
       || snapshot?.db.path
       || "",
@@ -57,6 +63,11 @@ export function AdminStorageDataConfigTab({
     rawConfig?.database?.url || snapshot?.database?.postgresUrl || "",
   );
   const postgresConfigured = Boolean(configuredPostgres);
+  const runtimeSqlitePath = snapshot?.database?.sqlitePath
+    || snapshot?.db.path || "";
+  const runtimePostgres = snapshot?.database?.runtimePostgresUrlMasked
+    || snapshot?.database?.postgresUrlMasked || "";
+  const restartRequired = Boolean(snapshot?.database?.restartRequired);
   const [editing, setEditing] = useState<DbKind | null>(null);
   const [sqliteDraft, setSqliteDraft] = useState("");
   const [postgresDraft, setPostgresDraft] = useState("");
@@ -83,6 +94,25 @@ export function AdminStorageDataConfigTab({
     }
   }
 
+  function profileStatus(kind: DbKind): { label: string; tone: string } {
+    if (runtimeDriver === kind) {
+      return { label: ct("当前运行"), tone: styles.badgeGreen };
+    }
+    if (configuredDriver === kind && restartRequired) {
+      return { label: ct("待重启生效"), tone: styles.badgeAmber };
+    }
+    const configured = kind === "sqlite" ? Boolean(configuredSqlite) : postgresConfigured;
+    if (configured) return { label: ct("已配置"), tone: styles.badgeBlue };
+    return { label: ct("未配置"), tone: styles.badgeNeutral };
+  }
+
+  const sqliteStatus = profileStatus("sqlite");
+  const postgresStatus = profileStatus("postgresql");
+  const runtimeLabel = runtimeDriver === "postgresql" ? "PostgreSQL" : "SQLite";
+  const runtimeDetail = runtimeDriver === "postgresql"
+    ? (runtimePostgres || "—")
+    : (runtimeSqlitePath || "—");
+
   return (
     <>
       <section className={styles.storageTypesSection}>
@@ -90,29 +120,53 @@ export function AdminStorageDataConfigTab({
           <h2>{ct("数据配置")}</h2>
           <p>{ct("运行数据库是 SQLite 或 PostgreSQL；两套连接配置可同时保留。切换当前运行数据库请使用「迁移与回滚」中的完整热迁移或回滚。")}</p>
         </div>
-        <div className={styles.storageTypeGrid}>
-          <div
-            className={styles.storageTypeCard}
+
+        <div
+          className={`${styles.dataConfigBanner} ${
+            restartRequired ? styles.dataConfigWarn : ""
+          }`}
+          data-testid="data-config-runtime-banner"
+        >
+          <div className={styles.dataConfigBannerMain}>
+            <span className={styles.migrationMuted}>
+              {ct("当前实际运行数据库")}
+            </span>
+            <b>{runtimeLabel}</b>
+            <code>{runtimeDetail}</code>
+          </div>
+          {restartRequired ? (
+            <span className={`${styles.badge} ${styles.badgeAmber}`}>
+              {ct("配置已保存，重启服务后生效")}
+            </span>
+          ) : null}
+        </div>
+
+        <div className={styles.dataConfigGrid}>
+          <article
+            className={`${styles.dataConfigCard} ${
+              runtimeDriver === "sqlite" ? styles.dataConfigCardActive : ""
+            }`}
             data-testid="data-config-card-sqlite"
           >
-            <div className={styles.storageTypeCardHead}>
+            <div className={styles.dataConfigHead}>
               <span className={`${styles.providerLogo} ${styles.icon3}`}>S</span>
-              <div className={styles.storageTypeTitle}>
+              <div className={styles.dataConfigTitle}>
                 <b>{ct("SQLite 运行数据库")}</b>
-                <span className={`${styles.badge} ${styles.badgeGreen}`}>
-                  {ct("默认")}
-                </span>
+                <div className={styles.dataConfigBadges}>
+                  <span className={`${styles.badge} ${styles.badgeGreen}`}>
+                    {ct("默认")}
+                  </span>
+                  <span className={`${styles.badge} ${sqliteStatus.tone}`}>
+                    {sqliteStatus.label}
+                  </span>
+                </div>
               </div>
-              <span className={`${styles.badge} ${
-                runtimeDriver === "sqlite"
-                  ? styles.badgeGreen : styles.badgeNeutral
-              }`}>
-                {runtimeDriver === "sqlite" ? ct("当前运行") : ct("未运行")}
-              </span>
             </div>
-            <p>{ct("单文件本地数据库，默认用于单机部署；数据文件路径可单独配置。")}</p>
-            <code>{configuredSqlite || "—"}</code>
-            <div className={styles.migrationActions}>
+            <p className={styles.dataConfigDesc}>
+              {ct("单文件本地数据库，默认用于单机部署；数据文件路径可单独配置。")}
+            </p>
+            <code className={styles.dataConfigValue}>{configuredSqlite || "—"}</code>
+            <div className={styles.dataConfigFoot}>
               <Button
                 size="sm"
                 variant="outline"
@@ -133,38 +187,37 @@ export function AdminStorageDataConfigTab({
                 </Button>
               ) : null}
             </div>
-          </div>
+          </article>
 
-          <div
-            className={styles.storageTypeCard}
+          <article
+            className={`${styles.dataConfigCard} ${
+              runtimeDriver === "postgresql" ? styles.dataConfigCardActive : ""
+            }`}
             data-testid="data-config-card-postgresql"
           >
-            <div className={styles.storageTypeCardHead}>
+            <div className={styles.dataConfigHead}>
               <span className={`${styles.providerLogo} ${styles.icon1}`}>P</span>
-              <div className={styles.storageTypeTitle}>
+              <div className={styles.dataConfigTitle}>
                 <b>{ct("PostgreSQL 运行数据库")}</b>
-                <span className={`${styles.badge} ${styles.badgeBlue}`}>
-                  {ct("外部数据库")}
-                </span>
+                <div className={styles.dataConfigBadges}>
+                  <span className={`${styles.badge} ${styles.badgeBlue}`}>
+                    {ct("外部数据库")}
+                  </span>
+                  <span className={`${styles.badge} ${postgresStatus.tone}`}>
+                    {postgresStatus.label}
+                  </span>
+                </div>
               </div>
-              <span className={`${styles.badge} ${
-                runtimeDriver === "postgresql"
-                  ? styles.badgeGreen
-                  : postgresConfigured
-                    ? styles.badgeBlue : styles.badgeNeutral
-              }`}>
-                {runtimeDriver === "postgresql"
-                  ? ct("当前运行")
-                  : postgresConfigured ? ct("已配置") : ct("未配置")}
-              </span>
             </div>
-            <p>{ct("PostgreSQL 多实例数据库；填写连接串后可迁移或继续配置连接。")}</p>
-            <code>
+            <p className={styles.dataConfigDesc}>
+              {ct("PostgreSQL 多实例数据库；填写连接串后可迁移或继续配置连接。")}
+            </p>
+            <code className={styles.dataConfigValue}>
               {postgresConfigured
                 ? maskDsn(configuredPostgres)
                 : ct("尚未配置连接串")}
             </code>
-            <div className={styles.migrationActions}>
+            <div className={styles.dataConfigFoot}>
               <Button
                 size="sm"
                 variant="outline"
@@ -186,7 +239,7 @@ export function AdminStorageDataConfigTab({
                 </Button>
               ) : null}
             </div>
-          </div>
+          </article>
         </div>
       </section>
 

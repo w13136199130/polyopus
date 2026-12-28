@@ -452,7 +452,8 @@ export function AdminStorageMigrationTab({
             <span>
               {(database?.driver === "postgresql" ? "PostgreSQL" : "SQLite")
                 + " · " + (database?.driver === "postgresql"
-                  ? (database.postgresUrlMasked || ct("未配置"))
+                  ? (database.runtimePostgresUrlMasked
+                    || database.postgresUrlMasked || ct("未配置"))
                   : (database?.sqlitePath || snapshot?.db.path || "—"))}
             </span>
           </div>

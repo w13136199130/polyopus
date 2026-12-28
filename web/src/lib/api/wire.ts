@@ -604,7 +604,11 @@ export interface StorageSnapshot {
   db: { path: string; bytes: number };
   database?: {
     driver: string;
+    configuredDriver?: string;
+    restartRequired?: boolean;
     sqlitePath: string;
+    configuredSqlitePath?: string;
+    runtimePostgresUrlMasked?: string;
     postgresConfigured: boolean;
     postgresUrl: string;
     postgresUrlMasked: string;

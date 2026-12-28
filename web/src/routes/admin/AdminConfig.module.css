@@ -4012,3 +4012,123 @@ pre.detail {
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
+
+/* Runtime data configuration cards */
+.dataConfigGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(360px, 100%), 1fr));
+  gap: 14px;
+}
+
+.dataConfigCard {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: var(--shadow-1);
+}
+
+.dataConfigCardActive {
+  border-color: var(--primary-border);
+  box-shadow: 0 0 0 1px var(--primary-border) inset;
+}
+
+.dataConfigHead {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+
+.dataConfigTitle {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.dataConfigTitle b {
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.dataConfigBadges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.dataConfigDesc {
+  margin: 0;
+  color: var(--text-3);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+
+.dataConfigValue {
+  display: block;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
+
+.dataConfigFoot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.dataConfigBanner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 11px 14px;
+  border: 1px solid var(--primary-border);
+  border-radius: 11px;
+  background: var(--primary-soft);
+}
+
+.dataConfigWarn {
+  border-color: var(--amber-border);
+  background: var(--amber-soft);
+}
+
+.dataConfigBannerMain {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.dataConfigBannerMain b {
+  color: var(--text);
+  font-size: 12.5px;
+}
+
+.dataConfigBannerMain code {
+  color: var(--text-2);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
