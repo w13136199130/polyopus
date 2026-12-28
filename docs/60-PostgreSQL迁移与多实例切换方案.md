@@ -219,12 +219,13 @@ PREFLIGHT
 - CLI：`tools/storage_migrate.py --direction local-to-s3|s3-to-local [--categories ...] [--delete] [--dry-run] --json-out ...`，用于脚本化演练和回滚。
 - 已验证：真实 MinIO 上完成 local→S3→local 四类别往返迁移与 SHA256 校验。
 - 变更 outbox（migration 0116）：`storage_file_outbox` 记录附件 CAS、导出文件、插件包和工作区文件的 upsert/delete 事件；附件上传、导出写入、插件发布/卸载、工作区 API 写入/删除/重命名、工具 `fs.write`/`fs.edit` 均写入 outbox。
-- 最终写屏障：`migration_barriers` 支持租户级最终屏障；屏障开启期间附件、导出、插件、工作区 API/工具写入以及 outbox 写入路径返回 `CONFLICT`，屏障释放后恢复。
+- 最终写屏障（两阶段）：`migration_barriers` 支持 `pausing` → `open` 两阶段。`pausing` 阶段停止 worker 领取新任务并阻塞 HTTP 写请求，等待账内 `runs/turns/jobs/tool_calls` 排空；排空后 `open` 阶段阻断领域层 attachment/export/plugin/workspace 写入；屏障释放后恢复。`worker_loop`、`jobs_loop`、`loop_jobs` 均检查屏障并暂停新 claim。
 - 删除回收区：`storage_trash` 保存被迁移删除传播或 outbox 删除移出的对象（S3 写入桶根 `_storage-trash`，本地写入 `<data_dir>/storage-trash`），管理端 API 支持列表、恢复和永久清理；`storage_sync` 删除路径不再直接物理删除。
 - DB 文件引用校验：`domains/storage/references.py` 校验 attachments / data_jobs 导出 / plugins 清单与 UI 入口 / workspace file artifacts 在目标存储中均存在。
-- 前向迁移协调器：`domains/storage/coordinator.py` 通过统一 `jobs` 队列（`migration.coordinator`）顺序执行 preflight → 目标库结构 → DB 初始同步 → 文件初始同步 → 开启最终屏障 → DB 最终增量+对比 → 文件 outbox 追平 → 文件与引用校验 → 原子切换 config.json → 解除屏障；运行记录写入 `migration_runs`，每一步写入 `migration_steps`，管理端「存储」页统一展示步骤进度、消息、取消与回收区操作。
-- 已验证：协调器端到端自动化测试使用 SQLite 影子目标 + Fake S3 完成 DB/文件同步、outbox 追平、引用校验、config 原子切换及屏障释放；本地 PostgreSQL 18 真实目标 smoke 也跑通 preflight → schema → 初始/最终 DB 同步 → 文件同步/outbox/引用校验 → 屏障释放；真实 MinIO 往返迁移通过。
-- 尚未落地（进入生产级热迁移前仍需补齐）：迁移期间文件变更 outbox 的跨进程 outbox/双写（当前通过写入路径同步记录 outbox）、分片/限速/断点续传、大文件与权限边界、屏障期间对 SQLite 排他写锁/其他进程写写入的强制隔离（当前已阻断 HTTP API 写请求与文件写入路径，但独立 worker 进程的非文件写入仍需 pause/drain）、切换提交标记/崩溃恢复的完整两阶段协议，以及在 CI PostgreSQL 矩阵中补充协调器自动化演练（当前自动化使用 SQLite 影子目标）。
+- 前向迁移协调器：`domains/storage/coordinator.py` 通过统一 `jobs` 队列（`migration.coordinator`）顺序执行 preflight → 目标库结构 → DB 初始同步 → 文件初始同步 → 开启 pausing 屏障并排空 worker → 激活 open 屏障 → DB 最终增量+对比 → 文件 outbox 追平 → 文件与引用校验 → 写入 commit marker 并原子切换 config.json → 解除屏障；运行记录写入 `migration_runs`，每一步写入 `migration_steps`，管理端「存储」页统一展示步骤进度、消息、取消与回收区操作。
+- 两阶段提交与崩溃恢复（migration 0117）：`migration_commit_markers` 记录 `switch_id/epoch/schema_version/source_snapshot/committed_at`；切配置前同时写入源库与目标库 marker。应用/独立 worker 启动时执行 `coordinator.recover_migration_state`：有效 lease 的 barrier 不动（保护多实例）；过期 barrier 无 marker 则判定旧库仍为权威、失败 run 并释放屏障；有 marker 则把 `config.json` 修复到目标库并保持目标权威；过期 jobs 标记 dead。
+- 已验证：协调器自动化测试覆盖两阶段屏障、worker 暂停、outbox 追平、引用校验、marker 写入/恢复、config 原子切换与屏障释放；新增真实 PostgreSQL 集成测试（`tests/integration/test_pg_coordinator.py`）使用隔离 PG 数据库完成完整协调器流程并校验目标库 marker；新增双实例集成测试（`tests/integration/test_pg_multi_instance.py`）验证两个 app 实例共享 PostgreSQL 会话/数据、共享对象存储附件与工作区读写，以及两实例均启动 PostgreSQL LISTEN/NOTIFY SSE 桥接；真实 MinIO 往返迁移通过。
+- 尚未落地（进入生产级热迁移前仍需补齐）：跨进程文件变更 outbox/双写（当前通过写入路径同步记录 outbox）、分片/限速/断点续传、大文件与权限边界、屏障期间对 SQLite 排他写锁/外部任意进程写入的强制隔离（当前覆盖 HTTP API 与内置 worker 循环，外部脚本直接写 SQLite 不在控制内）、更高并发下的切换压测与主从故障转移演练。
 
 ### 3.5 原子提交与崩溃恢复
 

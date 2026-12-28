@@ -288,6 +288,7 @@ def run_jobs_loop(
     queues: tuple[str, ...] | None = None,
     on_tick: Callable[[sqlite3.Connection], None] | None = None,
 ) -> int:
+    from polyopus.domains.storage import barrier as migration_barrier
     from polyopus.platform.db.connection import connect_runtime
 
     batches = 0
@@ -304,6 +305,9 @@ def run_jobs_loop(
                         JobRuntime(conn, owner=owner)
                     )
                 assert runtime is not None
+                if migration_barrier.any_active_barrier(conn) is not None:
+                    stop.wait(poll_seconds)
+                    continue
                 stats = process_once(
                     conn, runtime=runtime, owner=owner, queues=queues,
                 )

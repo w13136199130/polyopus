@@ -191,6 +191,7 @@ def run_worker_loop(
     Returns how many turns were driven. Failures on one turn are terminalized
     and never kill the loop.
     """
+    from polyopus.domains.storage import barrier as migration_barrier
     from polyopus.platform.db.connection import connect_runtime
 
     exec_id = executor_id or _EXECUTOR_ID
@@ -203,6 +204,9 @@ def run_worker_loop(
             if conn is None:
                 conn = connect_runtime(db_path_factory())
                 last_sweep = None
+            if migration_barrier.any_active_barrier(conn) is not None:
+                stop.wait(poll_seconds)
+                continue
             now_sweep = time.monotonic()
             if last_sweep is None or now_sweep - last_sweep >= sweep_every:
                 _recover_once(conn, exec_id)

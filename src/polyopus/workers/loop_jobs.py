@@ -231,6 +231,7 @@ def run_periodic_job_loop(
     max_work: int | None = None,
 ) -> int:
     """Drive one periodic queue through JobRuntime (no bespoke claim loop)."""
+    from polyopus.domains.storage import barrier as migration_barrier
     from polyopus.platform.db.connection import connect_runtime
     from polyopus.platform.jobs import JobRuntime
 
@@ -248,6 +249,9 @@ def run_periodic_job_loop(
                     runtime = JobRuntime(conn, owner=owner)
                     register_periodic_handlers(runtime, only=(queue,))
                 assert runtime is not None
+                if migration_barrier.any_active_barrier(conn) is not None:
+                    stop.wait(poll_seconds)
+                    continue
                 _ensure_periodic_job(runtime, queue, poll_seconds)
                 outcome = runtime.run_one(queue=queue)
                 if outcome is None:

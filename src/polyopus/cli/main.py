@@ -376,6 +376,25 @@ def cmd_worker(args: argparse.Namespace) -> int:
                 "this database; duplicate loops rely on leases/CAS claims",
                 file=sys.stderr,
             )
+        try:
+            from polyopus.domains.storage import coordinator as migration_coordinator
+
+            recovered = migration_coordinator.recover_migration_state(
+                check_conn, settings,
+            )
+            if any((
+                recovered["released"],
+                recovered["failedRuns"],
+                recovered["repairedConfigs"],
+            )):
+                print(
+                    "migration recovery: "
+                    f"released={len(recovered['released'])} "
+                    f"failed={len(recovered['failedRuns'])} "
+                    f"repaired={len(recovered['repairedConfigs'])}"
+                )
+        except Exception as exc:  # noqa: BLE001 - worker still starts
+            print(f"migration recovery skipped: {exc}", file=sys.stderr)
     finally:
         check_conn.close()
     concurrency = max(1, min(32, int(getattr(args, "concurrency", 1) or 1)))

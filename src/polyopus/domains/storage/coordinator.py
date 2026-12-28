@@ -23,7 +23,7 @@ from polyopus.platform.db import dual_run, migrator
 from polyopus.platform.db.connection import open_connection
 from polyopus.platform.db.dialect import dialect_of_connection
 from polyopus.platform.errors import AppError
-from polyopus.platform.jobs import JobCancelled, JobRuntime
+from polyopus.platform.jobs import JobCancelled, JobRuntime, db_now
 from polyopus.platform.security import secretbox
 from polyopus.platform.storage_sync import verify_sync
 
@@ -118,6 +118,7 @@ def _public_options(row: Any) -> dict[str, Any]:
         "applySwitch": bool(raw.get("applySwitch")),
         "configPath": str(raw.get("configPath") or ""),
         "tables": raw.get("tables"),
+        "drainTimeoutSeconds": float(raw.get("drainTimeoutSeconds") or 15.0),
     }
 
 
@@ -157,6 +158,7 @@ def _options_for_run(row: Any, settings: Settings) -> dict[str, Any]:
             raw.get("configPath") or resolved_config_path(settings),
         ),
         "tables": raw.get("tables"),
+        "drainTimeoutSeconds": float(raw.get("drainTimeoutSeconds") or 15.0),
     }
 
 
@@ -201,6 +203,83 @@ def _run_row(
     return row
 
 
+def _write_commit_marker(
+    conn: sqlite3.Connection,
+    *,
+    run_id: str,
+    tenant_id: str,
+    switch_id: str,
+    epoch: int,
+    schema_version: int,
+    source_snapshot: str,
+    target_masked: str,
+) -> dict[str, Any]:
+    now = _now()
+    conn.execute(
+        "INSERT INTO migration_commit_markers"
+        " (run_id, tenant_id, switch_id, epoch, schema_version,"
+        "  source_snapshot, target, state, committed_at)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, 'committed', ?)"
+        " ON CONFLICT(run_id) DO UPDATE SET"
+        " tenant_id = excluded.tenant_id, switch_id = excluded.switch_id,"
+        " epoch = excluded.epoch, schema_version = excluded.schema_version,"
+        " source_snapshot = excluded.source_snapshot,"
+        " target = excluded.target, state = excluded.state,"
+        " committed_at = excluded.committed_at",
+        (
+            run_id, tenant_id, switch_id, int(epoch), int(schema_version),
+            source_snapshot[:300], str(target_masked or "")[:300], now,
+        ),
+    )
+    _commit(conn)
+    return {
+        "runId": run_id,
+        "tenantId": tenant_id,
+        "switchId": switch_id,
+        "epoch": int(epoch),
+        "schemaVersion": int(schema_version),
+        "sourceSnapshot": source_snapshot,
+        "target": target_masked,
+        "state": "committed",
+        "committedAt": now,
+    }
+
+
+def _delete_commit_marker(conn: sqlite3.Connection, *, run_id: str) -> None:
+    try:
+        conn.execute(
+            "DELETE FROM migration_commit_markers WHERE run_id = ?", (run_id,),
+        )
+        _commit(conn)
+    except Exception:  # noqa: BLE001 - cleanup is best effort
+        pass
+
+
+def _commit_marker(
+    conn: sqlite3.Connection, *, run_id: str,
+) -> dict[str, Any] | None:
+    try:
+        row = conn.execute(
+            "SELECT * FROM migration_commit_markers WHERE run_id = ?",
+            (run_id,),
+        ).fetchone()
+    except Exception:  # noqa: BLE001 - old schema
+        return None
+    if row is None:
+        return None
+    return {
+        "runId": str(row["run_id"]),
+        "tenantId": str(row["tenant_id"]),
+        "switchId": str(row["switch_id"]),
+        "epoch": int(row["epoch"] or 1),
+        "schemaVersion": int(row["schema_version"] or 0),
+        "sourceSnapshot": str(row["source_snapshot"] or ""),
+        "target": str(row["target"] or ""),
+        "state": str(row["state"] or "committed"),
+        "committedAt": int(row["committed_at"]),
+    }
+
+
 def create_forward_run(
     conn: sqlite3.Connection,
     *,
@@ -230,6 +309,15 @@ def create_forward_run(
     config_path = str(
         raw.get("configPath") or resolved_config_path(settings),
     )
+    try:
+        drain_timeout = max(
+            0.1, float(raw.get("drainTimeoutSeconds") or 15.0),
+        )
+    except (TypeError, ValueError) as exc:
+        raise AppError(
+            "VALIDATION_FAILED",
+            details={"field": "drainTimeoutSeconds"},
+        ) from exc
     normalized = {
         "sourceSqlitePath": source_path,
         "targetDatabaseUrlEnc": secretbox.encrypt(
@@ -242,6 +330,7 @@ def create_forward_run(
         "applySwitch": bool(raw.get("applySwitch", False)),
         "configPath": config_path,
         "tables": tables,
+        "drainTimeoutSeconds": drain_timeout,
     }
     active = conn.execute(
         "SELECT run_id FROM migration_runs WHERE tenant_id = ?"
@@ -356,6 +445,144 @@ def cancel_forward_run(
     _commit(conn)
     updated = _run_row(conn, tenant_id=tenant_id, run_id=run_id)
     return _run_view(conn, updated)
+
+
+def recover_migration_state(
+    conn: sqlite3.Connection,
+    settings: Settings,
+    *,
+    config_path: Path | str | None = None,
+) -> dict[str, Any]:
+    """Startup recovery for interrupted runs, stale barriers and commit markers.
+
+    Must run before workers start claiming new work. A barrier whose worker
+    lease is still live (for example another healthy instance owns the run) is
+    left untouched. A stale barrier with a commit marker repairs config.json to
+    the committed target; one without a marker fails the run and releases the
+    barrier so the source database remains authoritative.
+    """
+    report: dict[str, Any] = {
+        "released": [],
+        "failedRuns": [],
+        "recoveredRuns": [],
+        "repairedConfigs": [],
+        "skipped": [],
+        "errors": [],
+    }
+    try:
+        barriers = conn.execute(
+            "SELECT * FROM migration_barriers"
+            " WHERE status IN ('pausing', 'open') ORDER BY id"
+        ).fetchall()
+    except Exception:  # noqa: BLE001 - old schema
+        return report
+    if not barriers:
+        return report
+    try:
+        now = db_now(conn)
+    except Exception:  # noqa: BLE001
+        now = _now()
+    for barrier_row in barriers:
+        run_id = str(barrier_row["run_id"])
+        tenant_id = str(barrier_row["tenant_id"])
+        run_row = conn.execute(
+            "SELECT * FROM migration_runs WHERE run_id = ?", (run_id,),
+        ).fetchone()
+        active = False
+        job_id = str(run_row["job_id"] or "") if run_row is not None else ""
+        if job_id:
+            job_row = conn.execute(
+                "SELECT status, lease_until FROM jobs WHERE job_id = ?",
+                (job_id,),
+            ).fetchone()
+            if (
+                job_row is not None
+                and str(job_row["status"]) == "running"
+                and (
+                    job_row["lease_until"] is None
+                    or int(job_row["lease_until"]) >= now
+                )
+            ):
+                active = True
+        if active:
+            report["skipped"].append(run_id)
+            continue
+        marker = _commit_marker(conn, run_id=run_id)
+        if marker is not None and run_row is not None:
+            try:
+                options = _options_for_run(run_row, settings)
+                path = Path(
+                    config_path
+                    or options.get("configPath")
+                    or resolved_config_path(settings)
+                )
+                dual_run.switch_config_to_target(
+                    path,
+                    target=options["targetDatabaseUrl"],
+                    source_sqlite_path=options["sourceSqlitePath"],
+                )
+                report["repairedConfigs"].append({
+                    "runId": run_id,
+                    "configPath": str(path),
+                    "switchId": marker["switchId"],
+                })
+                _update_run(
+                    conn, run_id, status="done", current_step="",
+                    error="", finished=True,
+                )
+                report["recoveredRuns"].append(run_id)
+            except Exception as exc:  # noqa: BLE001 - report and release barrier
+                report["errors"].append({
+                    "runId": run_id, "error": str(exc)[:300],
+                })
+        else:
+            if run_row is not None:
+                _update_run(
+                    conn, run_id, status="failed", current_step="",
+                    error="interrupted before commit; released barrier on startup",
+                    finished=True,
+                )
+                conn.execute(
+                    "UPDATE migration_steps SET status = 'failed',"
+                    " message = 'interrupted by restart',"
+                    " finished_at = COALESCE(finished_at, ?), updated_at = ?"
+                    " WHERE run_id = ? AND status = 'running'",
+                    (now, now, run_id),
+                )
+                conn.execute(
+                    "UPDATE migration_steps SET status = 'cancelled',"
+                    " message = 'interrupted by restart',"
+                    " finished_at = COALESCE(finished_at, ?), updated_at = ?"
+                    " WHERE run_id = ? AND status = 'pending'",
+                    (now, now, run_id),
+                )
+                _commit(conn)
+                report["failedRuns"].append(run_id)
+        barrier.release_barrier(conn, run_id=run_id)
+        report["released"].append(run_id)
+        if job_id:
+            conn.execute(
+                "UPDATE jobs SET status = 'dead', lease_owner = NULL,"
+                " lease_until = NULL, error_code = 'interrupted',"
+                " error_text = 'migration interrupted by restart',"
+                " finished_at = ?, updated_at = ?"
+                " WHERE job_id = ? AND status = 'running'",
+                (now, now, job_id),
+            )
+            _commit(conn)
+        if tenant_id:
+            audit.record(
+                conn,
+                tenant_id=tenant_id,
+                actor_id="system",
+                action="migration.recovered",
+                result="ok" if marker is not None else "error",
+                resource_type="migration_run",
+                resource_id=run_id,
+                detail=dict(report),
+            )
+            _commit(conn)
+    return report
 
 
 def _update_step(
@@ -480,6 +707,7 @@ def run_forward_migration(
     delete = bool(options["delete"])
     apply_switch = bool(options["applySwitch"])
     config_path = Path(options["configPath"])
+    drain_timeout = float(options.get("drainTimeoutSeconds") or 15.0)
     summary: dict[str, Any] = {}
     barrier_opened = False
 
@@ -697,17 +925,39 @@ def run_forward_migration(
             for name, info in file_initial["categories"].items()
         }
 
-        # 5. open final barrier
+        # 5. pause new work, drain active workers, then fully open the barrier
         def do_barrier_open() -> dict[str, Any]:
             nonlocal barrier_opened
-            opened = barrier.open_barrier(
+            barrier.start_barrier(
                 conn, run_id=run_id, tenant_id=tenant_id,
                 reason="final migration catch-up",
             )
             barrier_opened = True
-            return opened
+            _update_step(
+                conn, run_id, "barrier_open", status="running",
+                progress=0.2, message="draining active workers",
+            )
+            drain = barrier.wait_for_drain(
+                conn,
+                timeout_seconds=drain_timeout,
+                check_cancelled=cancelled,
+            )
+            if not drain["drained"]:
+                raise AppError(
+                    "CONFLICT",
+                    details={
+                        "reason": "workers_not_drained",
+                        "active": drain["active"],
+                        "timeoutSeconds": drain["timeoutSeconds"],
+                    },
+                )
+            opened = barrier.activate_barrier(conn, run_id=run_id)
+            return {"barrier": opened, "drain": drain}
 
-        run_step("barrier_open", do_barrier_open, "暂停文件写入")
+        barrier_detail = run_step(
+            "barrier_open", do_barrier_open, "暂停写入并等待 worker 排空",
+        )
+        summary["barrier"] = barrier_detail.get("drain")
 
         # 6. final DB delta while barrier is open
         def do_db_final() -> dict[str, Any]:
@@ -870,10 +1120,54 @@ def run_forward_migration(
             "ok": verify_detail["references"]["ok"],
         }
 
-        # 9. atomic config cutover
+        # 9. commit marker + atomic config cutover
         if apply_switch:
             def do_cutover() -> dict[str, Any]:
                 cancelled()
+                switch_id = "sw_" + secrets.token_hex(12)
+                epoch_row = conn.execute(
+                    "SELECT COALESCE(MAX(epoch), 0) + 1 AS next_epoch"
+                    " FROM migration_commit_markers WHERE tenant_id = ?",
+                    (tenant_id,),
+                ).fetchone()
+                epoch = int(epoch_row[0] or 1) if epoch_row is not None else 1
+                schema_version = max(
+                    (item.version for item in migrator.discover(
+                        MIGRATIONS_DIR,
+                    )),
+                    default=0,
+                )
+                source_snapshot = (
+                    f"sqlite-v{preflight.get('sourceVersion', 0)}:"
+                    f"{source_path.name}"
+                )
+                marker = _write_commit_marker(
+                    conn,
+                    run_id=run_id,
+                    tenant_id=tenant_id,
+                    switch_id=switch_id,
+                    epoch=epoch,
+                    schema_version=schema_version,
+                    source_snapshot=source_snapshot,
+                    target_masked=options["targetDatabaseUrlMasked"],
+                )
+                target_conn = open_connection(target_url)
+                try:
+                    _write_commit_marker(
+                        target_conn,
+                        run_id=run_id,
+                        tenant_id=tenant_id,
+                        switch_id=switch_id,
+                        epoch=epoch,
+                        schema_version=schema_version,
+                        source_snapshot=source_snapshot,
+                        target_masked=options["targetDatabaseUrlMasked"],
+                    )
+                except Exception:
+                    _delete_commit_marker(conn, run_id=run_id)
+                    raise
+                finally:
+                    target_conn.close()
                 raw = dual_run.switch_config_to_target(
                     config_path, target=target_url,
                     source_sqlite_path=source_path,
@@ -883,10 +1177,21 @@ def run_forward_migration(
                     "configPath": str(config_path),
                     "driver": str(raw["database"]["driver"]),
                     "target": options["targetDatabaseUrlMasked"],
+                    "switchId": marker["switchId"],
+                    "epoch": marker["epoch"],
+                    "schemaVersion": marker["schemaVersion"],
+                    "sourceSnapshot": marker["sourceSnapshot"],
+                    "committedAt": marker["committedAt"],
                 }
 
             cutover = run_step("cutover", do_cutover, "原子切换运行配置")
             summary["cutover"] = cutover
+            summary["commitMarker"] = {
+                "switchId": cutover["switchId"],
+                "epoch": cutover["epoch"],
+                "schemaVersion": cutover["schemaVersion"],
+                "committedAt": cutover["committedAt"],
+            }
         else:
             step_start("cutover", "applySwitch=false")
             step_done(
@@ -941,5 +1246,6 @@ __all__ = [
     "create_forward_run",
     "get_forward_run",
     "list_forward_runs",
+    "recover_migration_state",
     "run_forward_migration",
 ]

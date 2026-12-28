@@ -45,6 +45,7 @@
     "storage_trash": "Recycle/trash metadata for migrated deletion propagation introduced by migration 0116",
     "migration_barriers": "Final write barrier state for coordinated cutover introduced by migration 0116",
     "migration_runs": "Unified database+file forward migration runs introduced by migration 0116",
-    "migration_steps": "Persisted step progress for migration runs introduced by migration 0116"
+    "migration_steps": "Persisted step progress for migration runs introduced by migration 0116",
+    "migration_commit_markers": "Two-phase cutover commit marker for crash recovery introduced by migration 0117"
   }
 }

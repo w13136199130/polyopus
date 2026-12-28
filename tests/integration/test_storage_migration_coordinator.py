@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -27,6 +28,7 @@ from polyopus.domains.storage import (
 from polyopus.platform.db import migrator as m
 from polyopus.platform.db.seed import ensure_admin
 from polyopus.platform.errors import AppError
+from polyopus.platform.jobs import JobRuntime
 from polyopus.platform.security import secretbox
 from polyopus.platform.storage import LocalBlobStorage
 
@@ -425,7 +427,18 @@ def test_forward_migration_coordinator_runs_all_steps(
     assert switched["database"]["driver"] == "sqlite"
     assert switched["database"]["sqlite_path"] == str(target_db)
 
-    # Shadow target received the DB rows and comparison passed.
+    # Commit marker is persisted in both source and target with a switch id.
+    source_marker = conn.execute(
+        "SELECT * FROM migration_commit_markers WHERE run_id = ?",
+        (str(run["runId"]),),
+    ).fetchone()
+    assert source_marker is not None
+    assert str(source_marker["switch_id"]).startswith("sw_")
+    assert result["summary"]["commitMarker"]["switchId"] == str(
+        source_marker["switch_id"]
+    )
+
+    # Shadow target received the DB rows, marker and comparison passed.
     target_conn = m.connect(target_db)
     try:
         assert target_conn.execute(
@@ -438,6 +451,228 @@ def test_forward_migration_coordinator_runs_all_steps(
         assert target_conn.execute(
             "SELECT count(*) FROM artifacts WHERE artifact_id = 'ar_coord'",
         ).fetchone()[0] == 1
+        target_marker = target_conn.execute(
+            "SELECT * FROM migration_commit_markers WHERE run_id = ?",
+            (str(run["runId"]),),
+        ).fetchone()
+        assert target_marker is not None
+        assert str(target_marker["switch_id"]) == str(source_marker["switch_id"])
     finally:
         target_conn.close()
+    conn.close()
+
+
+def test_barrier_two_phase_drain_and_worker_pause(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    conn, settings, _fake = _setup(tmp_path, monkeypatch)
+    data_dir = Path(settings.data_dir)
+    now = int(time.time())
+    runtime = JobRuntime(conn, owner="drain-test")
+    job = runtime.enqueue(
+        "data_jobs", {"jobId": "not-yet"}, tenant_id="default", kind="test",
+    )
+    conn.execute(
+        "UPDATE jobs SET status = 'running', lease_owner = 'dead',"
+        " lease_until = ? WHERE job_id = ?",
+        (now + 60, job.job_id),
+    )
+    conn.commit()
+
+    # Phase 1: new claims pause, domain writes still allowed for draining work.
+    barrier.start_barrier(
+        conn, run_id="mr_phase", tenant_id="default", reason="test",
+    )
+    assert barrier.any_active_barrier(conn)["status"] == "pausing"
+    assert barrier.active_barrier(conn, tenant_id="default") is None
+    created = attachments_svc.create_attachment(
+        conn,
+        tenant_id="default",
+        data=b"during-drain",
+        filename="drain.txt",
+        mime="text/plain",
+        data_dir=data_dir,
+        max_bytes=1000,
+        settings=settings,
+        storage=LocalBlobStorage(data_dir / "attachments"),
+    )
+    assert created["attachmentId"].startswith("af_")
+    drain = barrier.wait_for_drain(
+        conn, timeout_seconds=0.1, poll_seconds=0.02,
+    )
+    assert drain["drained"] is False
+    assert drain["active"]["jobs"] >= 1
+
+    conn.execute(
+        "UPDATE jobs SET status = 'done', finished_at = ? WHERE job_id = ?",
+        (now, job.job_id),
+    )
+    conn.commit()
+    drained = barrier.wait_for_drain(
+        conn, timeout_seconds=1.0, poll_seconds=0.02,
+    )
+    assert drained["drained"] is True
+
+    # Phase 2: fully open barrier blocks domain writes too.
+    opened = barrier.activate_barrier(conn, run_id="mr_phase")
+    assert opened["status"] == "open"
+    assert barrier.active_barrier(conn, tenant_id="default")["status"] == "open"
+    with pytest.raises(AppError) as blocked:
+        attachments_svc.create_attachment(
+            conn,
+            tenant_id="default",
+            data=b"blocked-phase2",
+            filename="blocked.txt",
+            mime="text/plain",
+            data_dir=data_dir,
+            max_bytes=1000,
+            settings=settings,
+            storage=LocalBlobStorage(data_dir / "attachments"),
+        )
+    assert blocked.value.code == "CONFLICT"
+    assert barrier.release_barrier(conn, run_id="mr_phase") is True
+    assert barrier.any_active_barrier(conn) is None
+
+    # jobs_loop does not claim pending work while a barrier is active.
+    barrier.start_barrier(
+        conn, run_id="mr_loop", tenant_id="default", reason="loop test",
+    )
+    pending_job = runtime.enqueue(
+        "data_jobs", {}, tenant_id="default", kind="pause-test",
+        max_attempts=1,
+    )
+    from polyopus.workers import jobs_loop
+
+    stop = threading.Event()
+    thread = threading.Thread(
+        target=jobs_loop.run_jobs_loop,
+        args=(lambda: settings.db_path,),
+        kwargs={
+            "stop": stop,
+            "poll_seconds": 0.05,
+            "max_batches": 1,
+            "queues": ("data_jobs",),
+            "owner": "loop-pause-test",
+        },
+        daemon=True,
+    )
+    thread.start()
+    try:
+        time.sleep(0.25)
+        assert runtime.get_job(pending_job.job_id).status == "pending"
+        barrier.release_barrier(conn, run_id="mr_loop")
+        thread.join(timeout=3.0)
+        assert not thread.is_alive()
+    finally:
+        stop.set()
+        thread.join(timeout=1.0)
+    assert runtime.get_job(pending_job.job_id).status != "pending"
+    conn.close()
+
+
+def test_recover_migration_state_stale_barrier_and_commit_marker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    conn, settings, _fake = _setup(tmp_path, monkeypatch)
+    target_db = tmp_path / "target-recover.db"
+    now = int(time.time())
+
+    # 1) Live worker lease: recovery must leave the barrier alone.
+    live = coordinator.create_forward_run(
+        conn, tenant_id="default", user_id="admin", settings=settings,
+        options={"targetDatabaseUrl": str(target_db), "applySwitch": False},
+    )
+    barrier.start_barrier(
+        conn, run_id=str(live["runId"]), tenant_id="default", reason="live",
+    )
+    conn.execute(
+        "UPDATE jobs SET status = 'running', lease_owner = 'live-worker',"
+        " lease_until = ? WHERE job_id = ?",
+        (now + 60, str(live["jobId"])),
+    )
+    conn.execute(
+        "UPDATE migration_runs SET status = 'running' WHERE run_id = ?",
+        (str(live["runId"]),),
+    )
+    conn.commit()
+    first = coordinator.recover_migration_state(conn, settings)
+    assert str(live["runId"]) in first["skipped"]
+    assert barrier.any_active_barrier(conn) is not None
+
+    # 2) Expired lease without commit marker: fail run + release barrier.
+    conn.execute(
+        "UPDATE jobs SET lease_until = ? WHERE job_id = ?",
+        (now - 1, str(live["jobId"])),
+    )
+    conn.commit()
+    second = coordinator.recover_migration_state(conn, settings)
+    assert str(live["runId"]) in second["failedRuns"]
+    assert str(live["runId"]) in second["released"]
+    assert barrier.any_active_barrier(conn) is None
+    live_row = coordinator.get_forward_run(
+        conn, tenant_id="default", run_id=str(live["runId"]),
+    )
+    assert live_row["status"] == "failed"
+    assert "interrupted" in str(live_row["error"])
+    job_row = JobRuntime(conn).get_job(str(live["jobId"]))
+    assert job_row is not None and job_row.status == "dead"
+
+    # 3) Committed marker + config still old: repair config and keep target.
+    config_path = tmp_path / "recover-config.json"
+    config_path.write_text(json.dumps({
+        "database": {
+            "driver": "sqlite",
+            "sqlite_path": str(settings.resolved_db_path()),
+            "url": "",
+        },
+    }), encoding="utf-8")
+    committed = coordinator.create_forward_run(
+        conn, tenant_id="default", user_id="admin", settings=settings,
+        options={
+            "targetDatabaseUrl": str(target_db),
+            "applySwitch": True,
+            "configPath": str(config_path),
+        },
+    )
+    run_id = str(committed["runId"])
+    marker = coordinator._write_commit_marker(
+        conn,
+        run_id=run_id,
+        tenant_id="default",
+        switch_id="sw_recover_test",
+        epoch=1,
+        schema_version=117,
+        source_snapshot="sqlite-v117",
+        target_masked=str(target_db),
+    )
+    assert marker["switchId"] == "sw_recover_test"
+    barrier.start_barrier(
+        conn, run_id=run_id, tenant_id="default", reason="committed crash",
+    )
+    conn.execute(
+        "UPDATE migration_runs SET status = 'running' WHERE run_id = ?",
+        (run_id,),
+    )
+    conn.execute(
+        "UPDATE jobs SET status = 'running', lease_owner = 'crashed',"
+        " lease_until = ? WHERE job_id = ?",
+        (now - 1, str(committed["jobId"])),
+    )
+    conn.commit()
+    repaired = coordinator.recover_migration_state(conn, settings)
+    assert any(
+        item["runId"] == run_id for item in repaired["repairedConfigs"]
+    )
+    assert run_id in repaired["recoveredRuns"]
+    assert barrier.any_active_barrier(conn) is None
+    switched = json.loads(config_path.read_text(encoding="utf-8"))
+    assert switched["database"]["sqlite_path"] == str(target_db)
+    final = coordinator.get_forward_run(
+        conn, tenant_id="default", run_id=run_id,
+    )
+    assert final["status"] == "done"
+    marker_row = conn.execute(
+        "SELECT * FROM migration_commit_markers WHERE run_id = ?", (run_id,),
+    ).fetchone()
+    assert marker_row is not None
     conn.close()

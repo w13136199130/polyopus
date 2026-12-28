@@ -124,6 +124,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
             startup_conn = connect_runtime(effective.resolved_database_target())
             try:
+                try:
+                    from polyopus.domains.storage import coordinator as migration_coordinator
+
+                    recovered = migration_coordinator.recover_migration_state(
+                        startup_conn, effective,
+                    )
+                    if any((
+                        recovered["released"],
+                        recovered["failedRuns"],
+                        recovered["repairedConfigs"],
+                    )):
+                        tlog.log(logger, 20, "migration.recovered", **recovered)
+                except Exception as exc:  # noqa: BLE001 - serve must start
+                    tlog.log(
+                        logger, 30, "migration.recovery_failed",
+                        error=str(exc),
+                    )
                 recover_expired(
                     startup_conn, EventStore(startup_conn), owner="startup"
                 )
@@ -165,6 +182,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             start_embedded_loops,
         )
 
+        notify_listener = None
+        target = effective.resolved_database_target()
+        if (
+            getattr(target, "is_postgres", False)
+            and getattr(target, "url", "")
+        ):
+            try:
+                from polyopus.platform.events.pg_notify import start_listener
+
+                notify_listener = start_listener(str(target.url))
+                app.state.pg_notify_listener = notify_listener
+            except Exception as exc:  # noqa: BLE001 - SSE poll fallback remains
+                tlog.log(
+                    logger, 30, "pg_notify_listener_start_failed",
+                    error=str(exc),
+                )
         running: RunningLoops | None = None
         if effective.embedded_worker:
             running = start_embedded_loops(
@@ -187,6 +220,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 grace_seconds=effective.shutdown_grace_seconds,
                 join_timeout_seconds=effective.shutdown_join_timeout_seconds,
             )
+            if notify_listener is not None:
+                notify_listener.stop()
 
     app = FastAPI(
         title="PolyOpus",
