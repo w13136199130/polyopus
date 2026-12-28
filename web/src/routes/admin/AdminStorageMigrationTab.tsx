@@ -443,24 +443,18 @@ export function AdminStorageMigrationTab({
           <h2>{ct("当前运行环境")}</h2>
           <p>{ct("这里只读展示当前运行的数据库和默认文件存储；数据库连接配置请前往「数据配置」，文件存储配置请前往「支持存储类型」。")}</p>
         </div>
-        <div className={styles.migrationCategories}>
-          <div className={styles.migrationCategoryRow}>
-            <b>{ct("当前运行数据库")}</b>
-            <span>
-              {(database?.driver === "postgresql" ? "PostgreSQL" : "SQLite")
-                + " · " + (database?.driver === "postgresql"
-                  ? (database.runtimePostgresUrlMasked
-                    || database.postgresUrlMasked || ct("未配置"))
-                  : (database?.sqlitePath || snapshot?.db.path || "—"))}
-            </span>
+        <div className={styles.runtimeSummary}>
+          <div className={styles.runtimeSummaryItem}>
+            <span>{ct("当前运行数据库")}</span>
+            <b>{database?.driver === "postgresql" ? "PostgreSQL" : "SQLite"}</b>
           </div>
-          <div className={styles.migrationCategoryRow}>
-            <b>{ct("当前默认存储")}</b>
-            <span>
+          <div className={styles.runtimeSummaryItem}>
+            <span>{ct("当前默认存储")}</span>
+            <b>
               {defaultBackend
-                ? `${defaultBackend.name} · ${defaultBackend.kind === "s3" ? "S3" : ct("本地目录")} · ${defaultBackend.rootHint || "—"}`
+                ? `${defaultBackend.name} · ${defaultBackend.kind === "s3" ? "S3" : ct("本地目录")}`
                 : ct("未配置")}
-            </span>
+            </b>
           </div>
         </div>
       </section>
