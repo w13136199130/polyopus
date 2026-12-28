@@ -137,3 +137,21 @@ def test_dry_run_and_progress_do_not_mutate_target(tmp_path: Path) -> None:
     assert events == [(1, "a.txt", "copy")]
     text = manifest_json(build_manifest(local))
     assert '"sha256"' in text and '"key": "a.txt"' in text
+
+
+def test_manifest_and_delete_sync_do_not_truncate_large_directories(
+    tmp_path: Path,
+) -> None:
+    source = LocalBlobStorage(tmp_path / "source")
+    target = LocalBlobStorage(tmp_path / "target")
+    for index in range(1005):
+        target.put(f"extras/{index:04d}.txt", b"x")
+    assert len(target.list("extras/")) == 1005
+    assert len(build_manifest(target, prefix="extras/")) == 1005
+
+    deleted = sync_files(source, target, delete=True)
+    assert deleted.ok
+    assert deleted.deleted == 1005
+    report = verify_sync(source, target)
+    assert report.ok
+    assert report.target_files == 0

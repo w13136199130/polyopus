@@ -69,6 +69,11 @@ def result_view(result: dict[str, Any]) -> dict[str, Any]:
             "missing": list(verify.missing) if verify is not None else [],
             "extra": list(verify.extra) if verify is not None else [],
             "changed": list(verify.changed) if verify is not None else [],
+            "errors": [
+                {"key": item.key, "error": item.error}
+                for item in sync.items
+                if item.error
+            ][:10],
         }
     return {
         "direction": result["direction"],

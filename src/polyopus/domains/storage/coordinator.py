@@ -843,10 +843,13 @@ def run_forward_migration(
             step_done(key, status="cancelled", message="cancelled")
             raise
         except Exception as exc:  # noqa: BLE001 - persist failure step
+            error_detail: dict[str, Any] = {"error": str(exc)[:500]}
+            if isinstance(exc, AppError) and exc.details:
+                error_detail["errorDetails"] = dict(exc.details)
             step_done(
                 key, progress=0.0, status="failed",
                 message=str(exc)[:500],
-                detail={"error": str(exc)[:500]},
+                detail=error_detail,
             )
             raise
         step_done(key, detail=detail)

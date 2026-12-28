@@ -71,7 +71,7 @@ class BlobStorage(Protocol):
 
     def delete(self, key: str) -> None: ...
 
-    def list(self, prefix: str = "", *, limit: int = 1000) -> list[str]: ...
+    def list(self, prefix: str = "", *, limit: int | None = None) -> list[str]: ...
 
 
 def _atomic_write(path: Path, data: bytes) -> None:
@@ -144,7 +144,7 @@ class LocalBlobStorage:
         except FileNotFoundError:
             return
 
-    def list(self, prefix: str = "", *, limit: int = 1000) -> list[str]:
+    def list(self, prefix: str = "", *, limit: int | None = None) -> list[str]:
         prefix_clean = prefix.replace("\\", "/").strip("/")
         keys: list[str] = []
         for path in sorted(self.root.rglob("*")):
@@ -154,7 +154,7 @@ class LocalBlobStorage:
             if prefix_clean and not rel.startswith(prefix_clean):
                 continue
             keys.append(rel)
-            if len(keys) >= max(1, int(limit)):
+            if limit is not None and len(keys) >= max(1, int(limit)):
                 break
         return keys
 
@@ -312,7 +312,7 @@ class S3BlobStorage:
             except FileNotFoundError:
                 pass
 
-    def list(self, prefix: str = "", *, limit: int = 1000) -> list[str]:
+    def list(self, prefix: str = "", *, limit: int | None = None) -> list[str]:
         clean_prefix = prefix.replace("\\", "/").strip("/")
         full_prefix = self._object_key(clean_prefix) if clean_prefix else (
             f"{self.prefix}/" if self.prefix else ""
@@ -329,7 +329,7 @@ class S3BlobStorage:
                     if self.prefix and rel.startswith(f"{self.prefix}/"):
                         rel = rel[len(self.prefix) + 1:]
                     keys.append(rel)
-                    if len(keys) >= max(1, int(limit)):
+                    if limit is not None and len(keys) >= max(1, int(limit)):
                         return keys
         except Exception as exc:  # noqa: BLE001
             raise self._fail(exc) from exc

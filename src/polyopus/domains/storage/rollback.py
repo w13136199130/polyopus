@@ -530,10 +530,13 @@ def run_rollback_migration(
             step_done(key, status="cancelled", message="cancelled")
             raise
         except Exception as exc:  # noqa: BLE001
+            error_detail: dict[str, Any] = {"error": str(exc)[:500]}
+            if isinstance(exc, AppError) and exc.details:
+                error_detail["errorDetails"] = dict(exc.details)
             step_done(
                 key, progress=0.0, status="failed",
                 message=str(exc)[:500],
-                detail={"error": str(exc)[:500]},
+                detail=error_detail,
             )
             raise
         step_done(key, detail=detail)
@@ -678,9 +681,24 @@ def run_rollback_migration(
             )
             view = migrate.result_view(result)
             if not view["ok"]:
+                failed = {
+                    name: {
+                        "failed": info["failed"],
+                        "verified": info["verified"],
+                        "missing": len(info["missing"]),
+                        "extra": len(info["extra"]),
+                        "changed": len(info["changed"]),
+                        "errors": info["errors"],
+                    }
+                    for name, info in view["categories"].items()
+                    if not info["verified"] or info["failed"] > 0
+                }
                 raise AppError(
                     "STORAGE_IO_FAILED",
-                    details={"reason": "file_reverse_sync_failed"},
+                    details={
+                        "reason": "file_reverse_sync_failed",
+                        "categories": failed,
+                    },
                 )
             return view
 
