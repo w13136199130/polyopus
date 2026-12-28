@@ -317,7 +317,7 @@ def test_dual_run_compare_shadow_sync_and_rollback_drill(
             config_path, sqlite_path=source_path,
         )
         assert rolled["database"]["driver"] == "sqlite"
-        assert rolled["database"]["url"] == ""
+        assert rolled["database"]["url"] == "postgresql://u:p@localhost/polyopus"
 
         # CLI wrapper works against two SQLite databases
         result = subprocess.run(

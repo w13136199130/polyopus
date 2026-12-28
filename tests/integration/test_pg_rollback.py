@@ -291,7 +291,7 @@ def test_pg_s3_to_sqlite_local_rollback(
         assert switched["custom"] == {"preserve": True}
         assert switched["database"]["driver"] == "sqlite"
         assert switched["database"]["sqlite_path"] == str(target_sqlite)
-        assert switched["database"]["url"] == ""
+        assert switched["database"]["url"] == isolated_pg_dsn
         pg_marker = conn.execute(
             "SELECT state, switch_id FROM migration_commit_markers"
             " WHERE run_id = ?",

@@ -509,7 +509,6 @@ def rollback_config_to_sqlite(
     database: dict[str, Any] = dict(raw_db) if isinstance(raw_db, dict) else {}
     database["driver"] = "sqlite"
     database["sqlite_path"] = str(sqlite_path)
-    database["url"] = ""
     raw["database"] = database
     write_config_file(path, raw)
     return raw
@@ -536,7 +535,6 @@ def switch_config_to_target(
     else:
         database["driver"] = "sqlite"
         database["sqlite_path"] = str(target)
-        database["url"] = ""
     raw["database"] = database
     write_config_file(path, raw)
     return raw
