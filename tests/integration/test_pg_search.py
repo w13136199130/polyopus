@@ -31,6 +31,16 @@ def pg_conn() -> Iterator[object]:
     conn = open_connection(PG_DSN)
     try:
         m.apply(conn, m.discover(MIGRATIONS, dialect="postgresql"))
+        try:
+            # Best effort: exercise pgvector when the server/image provides it;
+            # otherwise vector_index falls back to pg-exact.
+            conn.execute("CREATE EXTENSION IF NOT EXISTS vector")
+            conn.commit()
+        except Exception:  # noqa: BLE001 - optional extension
+            try:
+                conn.rollback()
+            except Exception:  # noqa: BLE001
+                pass
         yield conn
     finally:
         conn.close()
