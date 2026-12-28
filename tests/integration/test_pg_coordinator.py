@@ -243,3 +243,91 @@ def test_forward_coordinator_against_real_postgresql(
     finally:
         pg.close()
     conn.close()
+
+
+def test_full_table_forward_coordinator_closes_target_runtime_state(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, isolated_pg_dsn: str,
+) -> None:
+    db = tmp_path / "full-source.db"
+    conn = m.connect(db)
+    m.apply(conn, m.discover(MIGRATIONS))
+    ensure_admin(conn, password="pw")
+    settings = Settings(
+        env="dev",
+        db_path=db,
+        data_dir=tmp_path / "data",
+        workspace_dir=tmp_path / "workspace",
+        secret_key="pg-full-coord-secret",
+        embedded_worker=False,
+    )
+    fake = FakeS3()
+    monkeypatch.setattr(
+        "polyopus.domains.storage.objects.build_client",
+        lambda *args, **kwargs: fake,
+    )
+    now = int(time.time())
+    secret_enc = secretbox.encrypt(
+        "s3-secret", settings.secret_key, purpose="storage",
+    )
+    conn.execute(
+        "INSERT INTO storage_backends (backend_id, tenant_id, name, kind,"
+        " config_json, secret_enc, status, is_default, created_at, updated_at)"
+        " VALUES ('sb_full_s3', 'default', 'MinIO', 's3', ?, ?, 'active', 1,"
+        " ?, ?)",
+        (
+            json.dumps({
+                "endpoint": "https://s3.example.com",
+                "bucket": "bucket",
+                "prefix": "polyopus",
+                "accessKeyId": "AKIA",
+                "forcePathStyle": True,
+            }),
+            secret_enc, now, now,
+        ),
+    )
+    conn.commit()
+    config_path = tmp_path / "config.json"
+    run = coordinator.create_forward_run(
+        conn,
+        tenant_id="default",
+        user_id="admin",
+        settings=settings,
+        options={
+            "targetDatabaseUrl": isolated_pg_dsn,
+            "applySwitch": True,
+            "configPath": str(config_path),
+            "fileDirection": "local_to_s3",
+            "categories": ["attachments"],
+        },
+    )
+    result = coordinator.run_forward_migration(
+        conn, str(run["runId"]), settings,
+    )
+    assert result["status"] == "done", result
+    assert all(step["status"] == "done" for step in result["steps"])
+    pg = open_connection(isolated_pg_dsn)
+    try:
+        target_run = pg.execute(
+            "SELECT status FROM migration_runs WHERE run_id = ?",
+            (str(run["runId"]),),
+        ).fetchone()
+        assert target_run is not None
+        assert str(target_run["status"]) == "done"
+        open_barriers = pg.execute(
+            "SELECT COUNT(*) AS count FROM migration_barriers"
+            " WHERE status IN ('pausing', 'open')",
+        ).fetchone()
+        assert int(open_barriers["count"]) == 0
+        target_job = pg.execute(
+            "SELECT status, lease_owner FROM jobs WHERE job_id = ?",
+            (str(run["jobId"]),),
+        ).fetchone()
+        assert target_job is not None
+        assert str(target_job["status"]) == "done"
+        assert target_job["lease_owner"] is None
+        assert int(pg.execute(
+            "SELECT COUNT(*) AS count FROM worker_leases",
+        ).fetchone()["count"]) == 0
+    finally:
+        pg.close()
+    conn.close()

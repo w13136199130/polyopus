@@ -53,6 +53,16 @@ def _now() -> int:
     return int(time.time())
 
 
+def _error_message(exc: Exception) -> str:
+    if isinstance(exc, AppError):
+        if exc.message:
+            return f"{exc.code}: {exc.message}"
+        reason = exc.details.get("reason") if exc.details else None
+        if reason:
+            return f"{exc.code}: {reason}"
+    return str(exc)
+
+
 def _commit(conn: Any) -> None:
     try:
         conn.commit()
@@ -259,6 +269,48 @@ def _run_view(conn: sqlite3.Connection, row: Any) -> dict[str, Any]:
         "finishedAt": row["finished_at"],
         "steps": [_view_step(step) for step in steps],
     }
+
+
+def _finalize_target_runtime_state(
+    *,
+    target_url: str,
+    source_path: str | Path,
+    run_id: str,
+    job_id: str,
+) -> None:
+    """Mirror the final migration/barrier/job state into the target DB.
+
+    The final delta runs while the barrier is open and the coordinator job is
+    still active, so the target's copied runtime rows describe an in-flight
+    migration. Close them out before a PostgreSQL-backed instance starts.
+    """
+    source = open_connection(source_path, readonly=True)
+    target = open_connection(target_url)
+    try:
+        source.execute("BEGIN")
+        dual_run.sync_to_target(
+            source,
+            target,
+            tables=[
+                "migration_runs",
+                "migration_steps",
+                "migration_barriers",
+                "migration_commit_markers",
+            ],
+        )
+        target.execute("DELETE FROM worker_leases")
+        if job_id:
+            now = _now()
+            target.execute(
+                "UPDATE jobs SET status = 'done', lease_owner = NULL,"
+                " lease_until = NULL, error_code = '', error_text = '',"
+                " finished_at = COALESCE(finished_at, ?), updated_at = ?"
+                " WHERE job_id = ?",
+                (now, now, job_id),
+            )
+    finally:
+        source.close()
+        target.close()
 
 
 def _run_row(
@@ -941,6 +993,9 @@ def run_forward_migration(
             source = open_connection(source_path, readonly=True)
             target = open_connection(target_url)
             try:
+                # Hold one SQLite read snapshot across sync + verification so
+                # background worker heartbeats cannot split the baseline.
+                source.execute("BEGIN")
                 selected = tables or dual_run.list_tables(source)
                 total_tables = max(1, len(selected))
                 processed = 0
@@ -1078,6 +1133,10 @@ def run_forward_migration(
             source = open_connection(source_path, readonly=True)
             target = open_connection(target_url)
             try:
+                # Freeze one read snapshot for both the final delta and the
+                # drift comparison; coordinator step updates change the live
+                # SQLite rows while this step is running.
+                source.execute("BEGIN")
                 selected = tables or dual_run.list_tables(source)
                 total_tables = max(1, len(selected))
                 processed = 0
@@ -1326,6 +1385,13 @@ def run_forward_migration(
 
         run_step("barrier_release", do_release, "恢复文件写入")
         _update_run(conn, run_id, status="done", summary=summary, current_step="")
+        job_id = str(row["job_id"] or "")
+        _finalize_target_runtime_state(
+            target_url=target_url,
+            source_path=source_path,
+            run_id=run_id,
+            job_id=job_id,
+        )
     except JobCancelled:
         if barrier_opened and not commit_marker_written:
             barrier.release_barrier(conn, run_id=run_id)
@@ -1346,7 +1412,7 @@ def run_forward_migration(
                 )
             except Exception:  # noqa: BLE001
                 pass
-        error_text = str(exc)
+        error_text = _error_message(exc)
         if commit_marker_written:
             error_text = (
                 "commit marker written but cutover did not complete; "

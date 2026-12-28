@@ -1234,7 +1234,7 @@ def run_rollback_migration(
                 )
             except Exception:  # noqa: BLE001
                 pass
-        error_text = str(exc)
+        error_text = coordinator._error_message(exc)
         if commit_marker_written:
             error_text = (
                 "rollback marker written but config cutover did not complete; "
