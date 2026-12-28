@@ -205,7 +205,7 @@ def thread_skill_files(
         """
         SELECT files_json, version FROM agent_versions
         WHERE tenant_id = ? AND agent_id = ?
-          AND (? IS NULL OR CAST(id AS TEXT) = ?)
+          AND (CAST(? AS TEXT) IS NULL OR CAST(id AS TEXT) = CAST(? AS TEXT))
         ORDER BY is_current DESC, version DESC LIMIT 1
         """,
         (tenant_id, agent_id, effective_version, effective_version),
@@ -272,7 +272,7 @@ def agent_context(
         """
         SELECT config_json, files_json, version FROM agent_versions
         WHERE tenant_id = ? AND agent_id = ?
-          AND (? IS NULL OR CAST(id AS TEXT) = ?)
+          AND (CAST(? AS TEXT) IS NULL OR CAST(id AS TEXT) = CAST(? AS TEXT))
         ORDER BY is_current DESC, version DESC LIMIT 1
         """,
         (tenant_id, agent_id, effective_version, effective_version),

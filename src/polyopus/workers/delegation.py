@@ -439,7 +439,7 @@ def _child_resource_briefing(
                 "SELECT text, kind, confidence FROM memory_atoms"
                 " WHERE tenant_id = ? AND status = 'active'"
                 " AND (valid_to IS NULL OR valid_to > ?)"
-                " AND (? IS NULL OR owner_id = ?)"
+                " AND (CAST(? AS TEXT) IS NULL OR owner_id = CAST(? AS TEXT))"
                 " ORDER BY updated_at DESC, id DESC LIMIT 100",
                 (state.tenant_id, int(time.time()), owner_id, owner_id),
             ).fetchall()

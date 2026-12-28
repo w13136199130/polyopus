@@ -589,7 +589,7 @@ def branch_thread(
     rows = conn.execute(
         "SELECT role, content, status, seq, created_at FROM messages "
         "WHERE thread_id = ? AND deleted_at IS NULL "
-        "AND (? IS NULL OR seq <= ?) ORDER BY seq",
+        "AND (CAST(? AS INTEGER) IS NULL OR seq <= CAST(? AS INTEGER)) ORDER BY seq",
         (source.thread_id, limit_seq, limit_seq),
     ).fetchall()
     if rows:
