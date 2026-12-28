@@ -254,6 +254,42 @@ jobs:
           uv run --with "psycopg[binary]" python -m pytest \
             tests/integration/test_pg_integration.py -q
 
+  # Compatibility matrix: PG16 remains the minimum baseline; PG18 is the
+  # current major target. Keep both green before raising production defaults.
+  postgres18:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: polyopus
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Sync dependencies
+        run: uv sync --frozen
+
+      - name: PostgreSQL 18 integration suite (migrations, tx, SKIP LOCKED, events)
+        env:
+          POLY_TEST_PG_DSN: postgresql://postgres:postgres@localhost:5432/polyopus
+        run: |
+          uv run --with "psycopg[binary]" python -m pytest \
+            tests/integration/test_pg_integration.py -q
+
   # P3-11: mutation score on critical modules + changed-line coverage.
   quality:
     runs-on: ubuntu-latest
