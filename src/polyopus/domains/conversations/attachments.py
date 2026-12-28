@@ -9,14 +9,11 @@ written into the workspace ``inbound/`` directory.
 from __future__ import annotations
 
 import base64
-import hashlib
 import json
 import mimetypes
-import os
 import re
 import secrets
 import sqlite3
-import tempfile
 import time
 from io import BytesIO
 from pathlib import Path
@@ -24,6 +21,11 @@ from typing import Any, cast
 
 from polyopus.platform.db.tx import transaction
 from polyopus.platform.errors import AppError
+from polyopus.platform.storage import (
+    BlobStorage,
+    LocalBlobStorage,
+    S3BlobStorage,
+)
 
 ATTACHMENTS_DIR = "attachments"
 MAX_ATTACHMENTS_PER_MESSAGE = 5
@@ -220,30 +222,69 @@ def _root(data_dir: Path | str) -> Path:
     return root
 
 
-def _blob_path(data_dir: Path | str, storage_key: str) -> Path:
-    root = _root(data_dir)
-    target = (root / storage_key).resolve()
-    if not target.is_relative_to(root):
-        raise AppError("NOT_FOUND", details={"reason": "invalid_storage_key"})
-    return target
+def _storage_for(
+    conn: sqlite3.Connection,
+    *,
+    tenant_id: str,
+    data_dir: Path | str,
+    settings: Any | None = None,
+) -> BlobStorage:
+    """Resolve the attachment CAS backend.
+
+    Local default keeps the historical ``<data_dir>/attachments`` layout. If
+    the tenant's default storage backend is S3, attachments use the shared
+    bucket (with the same local cache path for compatibility).
+    """
+    try:
+        row = conn.execute(
+            "SELECT * FROM storage_backends WHERE tenant_id = ? AND is_default = 1",
+            (tenant_id,),
+        ).fetchone()
+    except sqlite3.Error:
+        row = None
+    if row is not None and str(row["kind"]) == "s3" and str(row["status"]) == "active":
+        from polyopus.domains.storage import objects
+        from polyopus.domains.storage import service as storage_service
+
+        config = storage_service.config_of(row)
+        bucket = str(config.get("bucket") or "").strip()
+        if bucket:
+            secret_key = getattr(settings, "secret_key", None)
+            if not secret_key:
+                from polyopus.config import load_settings
+
+                secret_key = load_settings().secret_key
+            client = objects.build_client(
+                config,
+                storage_service.secret_of(row, str(secret_key)),
+            )
+            prefix = str(config.get("prefix") or "").strip("/")
+            remote_prefix = f"{prefix}/{ATTACHMENTS_DIR}" if prefix else ATTACHMENTS_DIR
+            return S3BlobStorage(
+                client=client,
+                bucket=bucket,
+                prefix=remote_prefix,
+                cache_root=_root(data_dir),
+                backend_id=str(row["backend_id"]),
+            )
+    return LocalBlobStorage(_root(data_dir))
 
 
-def store_blob(data_dir: Path | str, data: bytes) -> tuple[str, str]:
+def store_blob(
+    data_dir: Path | str,
+    data: bytes,
+    *,
+    storage: BlobStorage | None = None,
+) -> tuple[str, str]:
     """Write bytes into the CAS (idempotent); returns (sha256, storage_key)."""
+    import hashlib
+
     sha = hashlib.sha256(data).hexdigest()
     storage_key = f"sha256/{sha[:2]}/{sha[2:4]}/{sha}"
-    target = _blob_path(data_dir, storage_key)
-    if target.is_file():
-        return sha, storage_key
-    target.parent.mkdir(parents=True, exist_ok=True)
-    handle, temp_name = tempfile.mkstemp(dir=target.parent, prefix=".tmp-")
-    try:
-        with os.fdopen(handle, "wb") as stream:
-            stream.write(data)
-        os.replace(temp_name, target)
-    finally:
-        if os.path.exists(temp_name):
-            os.unlink(temp_name)
+    blob_storage = storage or LocalBlobStorage(_root(data_dir))
+    if not blob_storage.exists(storage_key):
+        stored = blob_storage.put(storage_key, data)
+        return stored.sha256, stored.key
     return sha, storage_key
 
 
@@ -306,6 +347,8 @@ def create_attachment(
     data_dir: Path | str,
     max_bytes: int,
     actor_id: str | None = None,
+    storage: BlobStorage | None = None,
+    settings: Any | None = None,
 ) -> dict[str, Any]:
     if len(data) > max_bytes:
         raise AppError(
@@ -330,12 +373,17 @@ def create_attachment(
     }
     if is_image:
         image_info = _process_image(data, filename=clean, mime=resolved_mime)
-    sha, storage_key = store_blob(data_dir, data)
+    blob_storage = storage or _storage_for(
+        conn, tenant_id=tenant_id, data_dir=data_dir, settings=settings,
+    )
+    sha, storage_key = store_blob(data_dir, data, storage=blob_storage)
     display_key = storage_key
     display_mime = resolved_mime
     display_size = len(data)
     if image_info.get("display_bytes"):
-        _, display_key = store_blob(data_dir, bytes(image_info["display_bytes"]))
+        _, display_key = store_blob(
+            data_dir, bytes(image_info["display_bytes"]), storage=blob_storage,
+        )
         display_mime = str(image_info["display_mime"] or resolved_mime)
         display_size = len(image_info["display_bytes"])
     attachment_id = "af_" + secrets.token_hex(8)
@@ -433,18 +481,26 @@ def download_path(
     *,
     data_dir: Path | str,
     variant: str = "original",
+    storage: BlobStorage | None = None,
+    settings: Any | None = None,
 ) -> Path:
     key = str(row["storage_key"])
     if variant == "display":
         display_key = str(_row_get(row, "display_storage_key", "") or "")
         if display_key:
             key = display_key
-    target = _blob_path(data_dir, key)
-    if not target.is_file():
-        raise AppError(
-            "NOT_FOUND", details={"reason": "blob_missing"},
-        )
-    return target
+    blob_storage = storage or _storage_for(
+        conn, tenant_id=str(row["tenant_id"]), data_dir=data_dir,
+        settings=settings,
+    )
+    try:
+        return blob_storage.materialize(key)
+    except AppError as exc:
+        if exc.code == "NOT_FOUND":
+            raise AppError(
+                "NOT_FOUND", details={"reason": "blob_missing"},
+            ) from exc
+        raise
 
 
 def ensure_thread_attachments(
@@ -620,6 +676,8 @@ def vision_images(
     data_dir: Path | str,
     max_images: int = 0,
     max_image_bytes: int = 4_000_000,
+    storage: BlobStorage | None = None,
+    settings: Any | None = None,
 ) -> tuple[list[dict[str, str]], list[str]]:
     """Select display images for a vision-capable model (O-20).
 
@@ -660,6 +718,7 @@ def vision_images(
         try:
             target = download_path(
                 conn, row, data_dir=data_dir, variant="display",
+                storage=storage, settings=settings,
             )
             payload = target.read_bytes()
         except (OSError, AppError):

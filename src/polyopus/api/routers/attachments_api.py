@@ -182,6 +182,7 @@ async def upload_attachment(
         data_dir=_data_dir(request),
         max_bytes=max_bytes,
         actor_id=user.user_id,
+        settings=request.app.state.settings,
     )
 
 
@@ -208,6 +209,7 @@ def get_attachment(
     variant = "display" if display else "original"
     target = attachments_svc.download_path(
         conn, row, data_dir=_data_dir(request), variant=variant,
+        settings=request.app.state.settings,
     )
     media_type = str(row["mime"] or "application/octet-stream")
     if display and "display_mime" in row.keys() and row["display_mime"]:
