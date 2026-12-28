@@ -75,6 +75,7 @@ def download_export(
     path = data_jobs.download_path(
         conn, tenant_id=user.tenant_id, job_id=job_id,
         user_id=user.user_id, data_dir=data_dir,
+        settings=request.app.state.settings,
     )
     return FileResponse(
         path, media_type="application/x-ndjson",

@@ -8,6 +8,7 @@ The actual work is synchronous per job (the embedded worker calls
 
 from __future__ import annotations
 
+import io
 import json
 import re
 import secrets
@@ -20,6 +21,11 @@ from typing import Any
 from polyopus.domains.audit import service as audit
 from polyopus.platform.errors import AppError
 from polyopus.platform.security import pii
+from polyopus.platform.storage import (
+    BlobStorage,
+    LocalBlobStorage,
+    S3BlobStorage,
+)
 
 JOB_KINDS = ("export", "delete")
 TENANT_EXPORT_TABLES = (
@@ -272,6 +278,60 @@ def _fail(conn: sqlite3.Connection, job_id: str, error: str) -> None:
     conn.commit()
 
 
+def _export_storage(
+    conn: sqlite3.Connection,
+    *,
+    tenant_id: str,
+    data_dir: Path | str,
+    settings: Any | None = None,
+) -> BlobStorage:
+    """Resolve the export backend; local keeps the historical data/exports layout."""
+    try:
+        row = conn.execute(
+            "SELECT * FROM storage_backends WHERE tenant_id = ? AND is_default = 1",
+            (tenant_id,),
+        ).fetchone()
+    except sqlite3.Error:
+        row = None
+    if row is not None and str(row["kind"]) == "s3" and str(row["status"]) == "active":
+        from polyopus.domains.storage import objects
+        from polyopus.domains.storage import service as storage_service
+
+        config = storage_service.config_of(row)
+        bucket = str(config.get("bucket") or "").strip()
+        if bucket:
+            secret_key = getattr(settings, "secret_key", None)
+            if not secret_key:
+                from polyopus.config import load_settings
+
+                secret_key = load_settings().secret_key
+            client = objects.build_client(
+                config,
+                storage_service.secret_of(row, str(secret_key)),
+            )
+            prefix = str(config.get("prefix") or "").strip("/")
+            remote_prefix = f"{prefix}/exports" if prefix else "exports"
+            return S3BlobStorage(
+                client=client,
+                bucket=bucket,
+                prefix=remote_prefix,
+                cache_root=Path(data_dir) / "exports",
+                backend_id=str(row["backend_id"]),
+            )
+    return LocalBlobStorage(Path(data_dir) / "exports")
+
+
+def _export_key(tenant_id: str, job_id: str, filename: str) -> str:
+    return f"{_safe(tenant_id)}/{_safe(job_id, 'job')}/{filename}"
+
+
+def _export_ref(store: BlobStorage, key: str) -> str:
+    if isinstance(store, S3BlobStorage):
+        remote = f"{store.prefix}/{key}" if store.prefix else key
+        return f"s3://{store.bucket}/{remote}"
+    return str(store.materialize(key))
+
+
 def download_path(
     conn: sqlite3.Connection,
     *,
@@ -279,25 +339,33 @@ def download_path(
     job_id: str,
     user_id: str,
     data_dir: Path,
+    settings: Any | None = None,
 ) -> Path:
-    """Resolve a finished personal export, jailed under data/exports."""
+    """Resolve a finished personal export, jailed under data/exports or S3."""
     job = get_job(conn, tenant_id=tenant_id, job_id=job_id, user_id=user_id)
     if job.get("kind") != "export" or job.get("status") != "ready":
         raise AppError("NOT_FOUND", details={"jobId": job_id})
-    ref = job.get("storageRef")
+    ref = str(job.get("storageRef") or "")
     if not ref:
         raise AppError("NOT_FOUND", details={"jobId": job_id})
-    path = Path(str(ref)).resolve()
+    if ref.startswith("s3://"):
+        store = _export_storage(
+            conn, tenant_id=tenant_id, data_dir=data_dir, settings=settings,
+        )
+        if not isinstance(store, S3BlobStorage):
+            raise AppError("NOT_FOUND", details={"jobId": job_id})
+        object_key = ref[len("s3://"):].partition("/")[2]
+        if store.prefix and object_key.startswith(f"{store.prefix}/"):
+            object_key = object_key[len(store.prefix) + 1:]
+        try:
+            return store.materialize(object_key)
+        except AppError as exc:
+            raise AppError("NOT_FOUND", details={"jobId": job_id}) from exc
+    path = Path(ref).resolve()
     root = (Path(data_dir) / "exports").resolve()
     if not path.is_relative_to(root) or not path.is_file():
         raise AppError("NOT_FOUND", details={"jobId": job_id})
     return path
-
-
-def _job_dir(data_dir: Path, tenant_id: str, job_id: str) -> Path:
-    root = Path(data_dir) / "exports" / _safe(tenant_id) / _safe(job_id, "job")
-    root.mkdir(parents=True, exist_ok=True)
-    return root
 
 
 def _in(values: list[str]) -> str:
@@ -492,10 +560,15 @@ def _user_data(
 
 
 def _write_export(
-    data_dir: Path, tenant_id: str, job_id: str, tables: dict[str, list[dict[str, Any]]],
+    conn: sqlite3.Connection,
+    data_dir: Path, tenant_id: str, job_id: str,
+    tables: dict[str, list[dict[str, Any]]],
     *, fmt: str, include_artifacts: bool,
+    settings: Any | None = None,
 ) -> str:
-    root = _job_dir(data_dir, tenant_id, job_id)
+    store = _export_storage(
+        conn, tenant_id=tenant_id, data_dir=data_dir, settings=settings,
+    )
     counts = {name: len(items) for name, items in tables.items()}
     manifest = {
         "jobId": job_id,
@@ -507,26 +580,30 @@ def _write_export(
         "piiSummary": pii.summarize_pii(tables),
         "createdAt": _now(),
     }
-    (root / "manifest.json").write_text(
-        json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
-    )
+    manifest_bytes = (
+        json.dumps(manifest, ensure_ascii=False, indent=2) + "\n"
+    ).encode("utf-8")
+    store.put(_export_key(tenant_id, job_id, "manifest.json"), manifest_bytes)
     if fmt == "json":
-        path = root / "export.json"
-        path.write_text(
-            json.dumps({"tables": tables, "counts": counts}, ensure_ascii=False,
-                       indent=2) + "\n",
-            encoding="utf-8",
-        )
-        return str(path)
-    path = root / "export.jsonl"
-    with path.open("w", encoding="utf-8") as handle:
+        data_key = _export_key(tenant_id, job_id, "export.json")
+        data = (
+            json.dumps(
+                {"tables": tables, "counts": counts},
+                ensure_ascii=False, indent=2,
+            ) + "\n"
+        ).encode("utf-8")
+    else:
+        data_key = _export_key(tenant_id, job_id, "export.jsonl")
+        buffer = io.StringIO()
         for name, items in tables.items():
             for item in items:
-                handle.write(json.dumps(
+                buffer.write(json.dumps(
                     {"type": name, "data": item}, ensure_ascii=False,
                     separators=(",", ":"),
                 ) + "\n")
-    return str(path)
+        data = buffer.getvalue().encode("utf-8")
+    store.put(data_key, data)
+    return _export_ref(store, data_key)
 
 
 def _export_user(
@@ -545,7 +622,7 @@ def _export_user(
         for name, items in raw.items()
     }
     return _write_export(
-        data_dir, tenant_id, str(job["job_id"]), tables,
+        conn, data_dir, tenant_id, str(job["job_id"]), tables,
         fmt=str(scope.get("format") or "jsonl"),
         include_artifacts=bool(scope.get("includeArtifacts", True)),
     )
@@ -631,7 +708,7 @@ def _purge_tenant(
     # 1. Export first: nothing is deleted until the evidence file exists.
     tables = _tenant_data(conn, target)
     storage_ref = _write_export(
-        data_dir, str(job["tenant_id"]), str(job["job_id"]), tables,
+        conn, data_dir, str(job["tenant_id"]), str(job["job_id"]), tables,
         fmt="jsonl", include_artifacts=True,
     )
     user_ids = [
@@ -662,6 +739,12 @@ def _purge_tenant(
     ]
     # 2. Remove tenant-owned files before touching the database so a failed
     #    cleanup leaves the tenant intact and retryable.
+    target_exports = _export_storage(
+        conn, tenant_id=target, data_dir=data_dir,
+    )
+    if isinstance(target_exports, S3BlobStorage):
+        for key in target_exports.list(_safe(target)):
+            target_exports.delete(key)
     _cleanup_tenant_files(
         data_dir=data_dir, workspace_dir=workspace_dir, tenant_id=target,
         backend_ids=backend_ids,
