@@ -19,3 +19,6 @@ coverage.json
 requirements-audit.txt
 sbom.cdx.json
 /mutation-report.json
+
+# Runtime local configuration
+/config.json
