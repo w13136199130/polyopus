@@ -470,7 +470,6 @@ export function AdminStorageMigrationTab({
           ariaLabel={ct("迁移与回滚")}
           value={sub}
           onChange={onSubChange}
-          variant="segmented"
           items={[
             { key: "files", label: ct("文件迁移"), testId: "storage-migration-tab-files" },
             { key: "full", label: ct("完整热迁移"), testId: "storage-migration-tab-full" },

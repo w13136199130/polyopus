@@ -206,14 +206,14 @@ export function AdminStorageTab({
   onError: (message: string) => void;
 }) {
   const ct = useAdminOpsT();
-  const snapshot = useStorageSnapshot();
+  const [sub, setSub] = useState<StorageSubTab>("mine");
+  const snapshot = useStorageSnapshot(sub === "mine");
   const query = useStorageBackends();
   const create = useCreateStorageBackend();
   const update = useUpdateStorageBackend();
   const remove = useRemoveStorageBackend();
   const probe = useProbeStorageBackend();
   const setDefault = useSetDefaultStorageBackend();
-  const [sub, setSub] = useState<StorageSubTab>("mine");
   const [migrationSub, setMigrationSub] = useState<MigrationSubTab>("files");
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<StorageBackendRow | null>(null);

@@ -2232,8 +2232,10 @@ export const adminModels = {
 };
 
 export const adminStorage = {
-  get: op("GET", "/admin/storage", () =>
-    apiFetch<StorageSnapshot>("/admin/storage")),
+  get: op("GET", "/admin/storage", (includeSizes = true) =>
+    apiFetch<StorageSnapshot>(
+      includeSizes ? "/admin/storage" : "/admin/storage?sizes=false",
+    )),
   listBackends: op("GET", "/admin/storage/backends", () =>
     apiFetch<{ items: StorageBackendRow[] }>("/admin/storage/backends")),
   createBackend: op("POST", "/admin/storage/backends", (body: StorageBackendCreate) =>

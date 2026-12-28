@@ -9,7 +9,7 @@ from pathlib import Path
 from sqlite3 import Connection
 from typing import Any
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request
 from pydantic import AliasChoices, BaseModel, Field
 
 from polyopus.api.deps import get_db, require_permission
@@ -225,6 +225,7 @@ class RollbackMigrationBody(BaseModel):
 @router.get("")
 def storage_snapshot(
     request: Request,
+    include_sizes: bool = Query(True, alias="sizes"),
     _user: User = Depends(require_permission("admin:write")),
 ) -> dict[str, object]:
     settings = request.app.state.settings
@@ -232,14 +233,19 @@ def storage_snapshot(
     data_dir = Path(settings.data_dir)
     workspace = Path(settings.workspace_dir)
     backup_dir = data_dir / "backups"
-    (
-        db_bytes, data_bytes, data_files,
-        workspace_bytes, workspace_files,
-        backup_bytes, backup_files,
-    ) = _storage_sizes(
-        db_path=db_path, data_dir=data_dir,
-        workspace=workspace, backup_dir=backup_dir,
-    )
+    if include_sizes:
+        (
+            db_bytes, data_bytes, data_files,
+            workspace_bytes, workspace_files,
+            backup_bytes, backup_files,
+        ) = _storage_sizes(
+            db_path=db_path, data_dir=data_dir,
+            workspace=workspace, backup_dir=backup_dir,
+        )
+    else:
+        db_bytes = data_bytes = data_files = 0
+        workspace_bytes = workspace_files = 0
+        backup_bytes = backup_files = 0
     runtime_target = settings.resolved_database_target()
     runtime_driver = str(getattr(runtime_target, "dialect", "sqlite"))
     pg_url = _configured_postgres_url(settings)

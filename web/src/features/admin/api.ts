@@ -731,10 +731,10 @@ export function useSaveModelFamilySettings() {
   });
 }
 
-export function useStorageSnapshot() {
+export function useStorageSnapshot(includeSizes = true) {
   return useQuery({
-    queryKey: adminConfigKeys.storage,
-    queryFn: adminStorage.get,
+    queryKey: [...adminConfigKeys.storage, includeSizes ? "sizes" : "runtime"],
+    queryFn: () => adminStorage.get(includeSizes),
     staleTime: 60_000,
   });
 }
