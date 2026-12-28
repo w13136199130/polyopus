@@ -4,39 +4,22 @@ import { useEffect, useRef, useState } from "react";
 import { Button, Dialog, ErrorState, Loading, Tabs } from "@/components/ui";
 import icons from "@/layouts/icons";
 import {
-  useCancelStorageMigration,
-  useCancelStorageMigrationRun,
   useCreateStorageBackend,
   useProbeStorageBackend,
-  usePurgeStorageTrash,
   useRemoveStorageBackend,
-  useRestoreStorageTrash,
   useSetDefaultStorageBackend,
-  useStartStorageMigration,
-  useStartStorageMigrationRun,
-  useStartStorageRollback,
   useStorageBackends,
-  useStorageMigration,
-  useStorageMigrationRun,
-  useStorageMigrationRuns,
-  useStorageMigrations,
   useStorageSnapshot,
-  useStorageTrash,
   useUpdateStorageBackend,
 } from "@/features/admin/api";
 import type {
-  MigrationRunStatus,
-  MigrationStepStatus,
   StorageBackendConfig,
   StorageBackendKind,
   StorageBackendRow,
   StorageBackendStatus,
-  StorageMigrationCategory,
-  StorageMigrationDirection,
-  StorageMigrationStatus,
-  StorageTrashRow,
 } from "@/lib/api/wire";
 import { adminOpsText, useAdminOpsT } from "@/lib/adminOpsI18n";
+import { AdminStorageMigrationTab } from "./AdminStorageMigrationTab";
 import styles from "./AdminConfig.module.css";
 
 function bytes(value: number): string {
@@ -62,56 +45,6 @@ function statusLabel(status: StorageBackendStatus): string {
   return adminOpsText("已停用");
 }
 
-const STORAGE_MIGRATION_CATEGORIES: Array<{
-  key: StorageMigrationCategory;
-  label: string;
-}> = [
-  { key: "attachments", label: "附件" },
-  { key: "exports", label: "导出文件" },
-  { key: "plugins", label: "插件包与 UI" },
-  { key: "workspace", label: "工作区文件" },
-];
-
-function migrationStatusLabel(status: StorageMigrationStatus): string {
-  if (status === "pending") return adminOpsText("排队中");
-  if (status === "running") return adminOpsText("迁移中");
-  if (status === "done") return adminOpsText("已完成");
-  if (status === "cancelled") return adminOpsText("已取消");
-  if (status === "failed") return adminOpsText("失败");
-  return adminOpsText("已终止");
-}
-
-function migrationTone(status: StorageMigrationStatus): string {
-  if (status === "done") return styles.badgeGreen;
-  if (status === "failed" || status === "dead") return styles.badgeRed;
-  if (status === "running" || status === "pending") return styles.badgeBlue;
-  return styles.badgeNeutral;
-}
-
-function migrationRunStatusLabel(status: MigrationRunStatus): string {
-  if (status === "queued") return adminOpsText("排队中");
-  if (status === "running") return adminOpsText("迁移中");
-  if (status === "done") return adminOpsText("已完成");
-  if (status === "failed") return adminOpsText("失败");
-  return adminOpsText("已取消");
-}
-
-function migrationStepStatusLabel(status: MigrationStepStatus): string {
-  if (status === "pending") return adminOpsText("待执行");
-  if (status === "running") return adminOpsText("运行中");
-  if (status === "done") return adminOpsText("已完成");
-  if (status === "failed") return adminOpsText("失败");
-  if (status === "skipped") return adminOpsText("已跳过");
-  return adminOpsText("已取消");
-}
-
-function migrationStepTone(status: MigrationStepStatus): string {
-  if (status === "done") return styles.badgeGreen;
-  if (status === "failed") return styles.badgeRed;
-  if (status === "running") return styles.badgeBlue;
-  return styles.badgeNeutral;
-}
-
 function StorageIcon({ path, size = 16 }: { path: string; size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none"
@@ -122,7 +55,7 @@ function StorageIcon({ path, size = 16 }: { path: string; size?: number }) {
   );
 }
 
-type StorageSubTab = "mine" | "types";
+type StorageSubTab = "mine" | "types" | "migration";
 
 interface StorageTypePreset {
   key: string;
@@ -281,25 +214,6 @@ export function AdminStorageTab({
   const remove = useRemoveStorageBackend();
   const probe = useProbeStorageBackend();
   const setDefault = useSetDefaultStorageBackend();
-  const migrations = useStorageMigrations();
-  const startMigration = useStartStorageMigration();
-  const cancelMigration = useCancelStorageMigration();
-  const migrationRuns = useStorageMigrationRuns();
-  const startMigrationRun = useStartStorageMigrationRun();
-  const cancelMigrationRun = useCancelStorageMigrationRun();
-  const startRollback = useStartStorageRollback();
-  const trashQuery = useStorageTrash();
-  const restoreTrash = useRestoreStorageTrash();
-  const purgeTrash = usePurgeStorageTrash();
-  const [targetDatabaseUrl, setTargetDatabaseUrl] = useState("");
-  const [targetUrlInitialized, setTargetUrlInitialized] = useState(false);
-  const [applySwitch, setApplySwitch] = useState(false);
-  const [activeRunId, setActiveRunId] = useState<string | null>(null);
-  const [targetSqlitePath, setTargetSqlitePath] = useState("");
-  const [rollbackApplySwitch, setRollbackApplySwitch] = useState(true);
-  const [activeRollbackRunId, setActiveRollbackRunId] = useState<string | null>(
-    null,
-  );
   const [sub, setSub] = useState<StorageSubTab>("mine");
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<StorageBackendRow | null>(null);
@@ -309,66 +223,16 @@ export function AdminStorageTab({
   const [preset, setPreset] = useState<StorageTypePreset | null>(null);
   const [showSecret, setShowSecret] = useState(false);
   const [migrateData, setMigrateData] = useState(true);
-  const [migrationDirection, setMigrationDirection] = useState<StorageMigrationDirection>(
-    "local_to_s3",
-  );
-  const [migrationCategories, setMigrationCategories] = useState<
-    StorageMigrationCategory[]
-  >(() => STORAGE_MIGRATION_CATEGORIES.map((item) => item.key));
-  const [migrationDelete, setMigrationDelete] = useState(false);
-  const [migrationDryRun, setMigrationDryRun] = useState(false);
-  const [activeJobId, setActiveJobId] = useState<string | null>(null);
   const editorRef = useRef<HTMLDivElement | null>(null);
 
   const rows = query.data?.items ?? [];
   const data = snapshot.data;
   const saving = create.isPending || update.isPending;
   const pathChanged = locationChanged(editing, form);
-  const latestJob = migrations.data?.items[0] ?? null;
-  const observedJobId = activeJobId ?? latestJob?.jobId ?? null;
-  const migrationQuery = useStorageMigration(observedJobId);
-  const currentJob = migrationQuery.data
-    ?? migrations.data?.items.find((job) => job.jobId === observedJobId)
-    ?? latestJob;
-  const migrationRunning = currentJob?.status === "pending"
-    || currentJob?.status === "running";
-  const currentSummary = currentJob?.summary ?? null;
-  const progressPercent = Math.max(
-    0, Math.min(100, currentJob?.progress?.percent ?? 0),
-  );
-  const runItems = migrationRuns.data?.items ?? [];
-  const latestRun = runItems.find((run) => run.kind !== "pg_to_sqlite") ?? null;
-  const observedRunId = activeRunId ?? latestRun?.runId ?? null;
-  const runQuery = useStorageMigrationRun(observedRunId);
-  const currentRun = runQuery.data
-    ?? runItems.find((run) => run.runId === observedRunId)
-    ?? latestRun;
-  const runActive = currentRun?.status === "queued"
-    || currentRun?.status === "running";
-  const latestRollbackRun = runItems.find(
-    (run) => run.kind === "pg_to_sqlite",
-  ) ?? null;
-  const observedRollbackRunId = activeRollbackRunId
-    ?? latestRollbackRun?.runId ?? null;
-  const rollbackRunQuery = useStorageMigrationRun(observedRollbackRunId);
-  const currentRollback = rollbackRunQuery.data
-    ?? runItems.find((run) => run.runId === observedRollbackRunId)
-    ?? latestRollbackRun;
-  const rollbackActive = currentRollback?.status === "queued"
-    || currentRollback?.status === "running";
-  const trashRows = trashQuery.data?.items ?? [];
-  const rollbackTargetDefault = data?.database?.sqlitePath || data?.db.path || "";
-  const rollbackTargetValue = targetSqlitePath || rollbackTargetDefault;
-
   useEffect(() => {
     setShowSecret(false);
   }, [creating, editing]);
 
-  useEffect(() => {
-    if (targetUrlInitialized || !data?.database) return;
-    setTargetDatabaseUrl(data.database.postgresUrl || "");
-    setTargetUrlInitialized(true);
-  }, [data, targetUrlInitialized]);
 
   function set<K extends keyof FormState>(key: K, value: FormState[K]) {
     setForm((current) => ({ ...current, [key]: value }));
@@ -491,140 +355,6 @@ export function AdminStorageTab({
     }
   }
 
-  function migrationCategoryLabel(key: StorageMigrationCategory): string {
-    const item = STORAGE_MIGRATION_CATEGORIES.find((entry) => entry.key === key);
-    return item ? ct(item.label) : key;
-  }
-
-  function toggleMigrationCategory(key: StorageMigrationCategory) {
-    setMigrationCategories((current) => (
-      current.includes(key)
-        ? current.filter((item) => item !== key)
-        : STORAGE_MIGRATION_CATEGORIES
-          .map((item) => item.key)
-          .filter((item) => item === key || current.includes(item))
-    ));
-  }
-
-  async function startFileMigration() {
-    if (migrationCategories.length === 0) {
-      onError(ct("请至少选择一个文件类别"));
-      return;
-    }
-    try {
-      const job = await startMigration.mutateAsync({
-        direction: migrationDirection,
-        categories: migrationCategories,
-        delete: migrationDelete,
-        dryRun: migrationDryRun,
-      });
-      setActiveJobId(job.jobId);
-      onNotice(ct("已提交文件迁移任务"));
-    } catch (error) {
-      onError(messageOf(error));
-    }
-  }
-
-  async function cancelFileMigration() {
-    if (!currentJob) return;
-    try {
-      const job = await cancelMigration.mutateAsync(currentJob.jobId);
-      setActiveJobId(job.jobId);
-      onNotice(ct("已取消文件迁移任务"));
-    } catch (error) {
-      onError(messageOf(error));
-    }
-  }
-
-  async function startForwardMigration() {
-    if (!targetDatabaseUrl.trim()) {
-      onError(ct("请填写目标 PostgreSQL 连接串"));
-      return;
-    }
-    if (migrationCategories.length === 0) {
-      onError(ct("请至少选择一个文件类别"));
-      return;
-    }
-    try {
-      const run = await startMigrationRun.mutateAsync({
-        targetDatabaseUrl: targetDatabaseUrl.trim() || undefined,
-        applySwitch,
-        fileDirection: migrationDirection,
-        categories: migrationCategories,
-        delete: migrationDelete,
-      });
-      setActiveRunId(run.runId);
-      onNotice(ct("已提交完整迁移任务"));
-    } catch (error) {
-      onError(messageOf(error));
-    }
-  }
-
-  async function cancelForwardMigration() {
-    if (!currentRun) return;
-    try {
-      const run = await cancelMigrationRun.mutateAsync(currentRun.runId);
-      setActiveRunId(run.runId);
-      onNotice(ct("已取消文件迁移任务"));
-    } catch (error) {
-      onError(messageOf(error));
-    }
-  }
-
-  async function startRollbackMigration() {
-    if (migrationCategories.length === 0) {
-      onError(ct("请至少选择一个文件类别"));
-      return;
-    }
-    try {
-      const run = await startRollback.mutateAsync({
-        targetSqlitePath: targetSqlitePath.trim()
-          || rollbackTargetDefault || undefined,
-        applySwitch: rollbackApplySwitch,
-        categories: migrationCategories,
-        delete: true,
-      });
-      setActiveRollbackRunId(run.runId);
-      onNotice(ct("已提交回滚任务"));
-    } catch (error) {
-      onError(messageOf(error));
-    }
-  }
-
-  async function cancelRollbackMigration() {
-    if (!currentRollback) return;
-    try {
-      const run = await cancelMigrationRun.mutateAsync(currentRollback.runId);
-      setActiveRollbackRunId(run.runId);
-      onNotice(ct("已取消文件迁移任务"));
-    } catch (error) {
-      onError(messageOf(error));
-    }
-  }
-
-  async function restoreTrashItem(row: StorageTrashRow) {
-    try {
-      await restoreTrash.mutateAsync(row.trashId);
-      onNotice(ct("已恢复回收区文件 {key}", { key: row.key }));
-    } catch (error) {
-      onError(messageOf(error));
-    }
-  }
-
-  async function purgeTrashItem(row: StorageTrashRow) {
-    if (!window.confirm(ct("确定永久删除回收区文件 {key}？", {
-      key: row.key,
-    }))) {
-      return;
-    }
-    try {
-      await purgeTrash.mutateAsync(row.trashId);
-      onNotice(ct("已永久清理回收区文件 {key}", { key: row.key }));
-    } catch (error) {
-      onError(messageOf(error));
-    }
-  }
-
   const endpointPlaceholder = preset?.endpointHint || "https://oss-cn-hangzhou.aliyuncs.com";
   const regionPlaceholder = preset?.regionHint || "us-east-1";
   const rootPlaceholder = ct(preset?.rootHint || "E:\\polyopus-workspaces");
@@ -658,6 +388,16 @@ export function AdminStorageTab({
                 </span>
               ),
             },
+            {
+              key: "migration",
+              testId: "admin-storage-tab-migration",
+              label: (
+                <span className={styles.storageTabLabel}>
+                  <StorageIcon path={icons.clock} size={14} />
+                  {ct("迁移与回滚")}
+                </span>
+              ),
+            },
           ]}
         />
       </div>
@@ -667,7 +407,7 @@ export function AdminStorageTab({
           <div className={styles.storageToolbar}>
             <div>
               <h2>{ct("我的存储")}</h2>
-              <p>{ct("为专家工作区添加本地目录或对象存储后端；默认工作区始终可用。")}</p>
+              <p>{ct("管理已配置的存储后端并切换默认存储；新增配置请前往「支持存储类型」。")}</p>
             </div>
             <div className={styles.storageToolbarActions}>
               <Button
@@ -679,8 +419,8 @@ export function AdminStorageTab({
               </Button>
               <Button
                 size="sm"
-                data-testid="storage-backend-new"
-                onClick={openCreate}
+                data-testid="storage-goto-types"
+                onClick={() => setSub("types")}
               >
                 {ct("＋ 添加存储后端")}
               </Button>
@@ -809,518 +549,23 @@ export function AdminStorageTab({
             </div>
           )}
 
-          <section
-            className={styles.migrationPanel}
-            data-testid="storage-runtime-database-panel"
-          >
-            <div className={styles.storageTypesHead}>
-              <h2>{ct("运行数据库")}</h2>
-              <p>{ct("应用数据库与文件存储是两套独立配置；此处显示当前运行数据库，连接与驱动切换在「应用设置 → 应用配置」中修改。")}</p>
-            </div>
-            <div className={styles.migrationCategories}>
-              <div className={styles.migrationCategoryRow}>
-                <b>{ct("当前数据库")}</b>
-                <span>
-                  {data?.database?.driver === "postgresql" ? "PostgreSQL" : "SQLite"}
-                </span>
-              </div>
-              <div className={styles.migrationCategoryRow}>
-                <b>{ct("SQLite 文件")}</b>
-                <span>{data?.database?.sqlitePath || data?.db.path || "—"}</span>
-              </div>
-              <div className={styles.migrationCategoryRow}>
-                <b>{ct("PostgreSQL 连接")}</b>
-                <span>
-                  {data?.database?.postgresConfigured
-                    ? (data.database.postgresUrlMasked || "—")
-                    : ct("未配置")}
-                </span>
-              </div>
-            </div>
-          </section>
-
-          <section
-            className={styles.migrationPanel}
-            data-testid="storage-migration-panel"
-          >
-            <div className={styles.storageTypesHead}>
-              <h2>{ct("文件迁移")}</h2>
-              <p>{ct("将本地附件、导出、插件和工作区文件增量迁移到当前默认的 S3 兼容存储，或从对象存储迁回本地。")}</p>
-            </div>
-            <div className={styles.migrationGrid}>
-              <label className={styles.field}>
-                <span>{ct("迁移方向")}</span>
-                <select
-                  data-testid="storage-migration-direction"
-                  value={migrationDirection}
-                  disabled={migrationRunning}
-                  onChange={(event) => setMigrationDirection(
-                    event.target.value as StorageMigrationDirection,
-                  )}
-                >
-                  <option value="local_to_s3">{ct("本地 → 对象存储")}</option>
-                  <option value="s3_to_local">{ct("对象存储 → 本地")}</option>
-                </select>
-              </label>
-              <div className={styles.field}>
-                <span>{ct("文件类别")}</span>
-                <div className={styles.migrationChecks}>
-                  {STORAGE_MIGRATION_CATEGORIES.map((item) => (
-                    <label key={item.key} className={styles.migrationCheck}>
-                      <input
-                        type="checkbox"
-                        data-testid={`storage-migration-category-${item.key}`}
-                        checked={migrationCategories.includes(item.key)}
-                        disabled={migrationRunning}
-                        onChange={() => toggleMigrationCategory(item.key)}
-                      />
-                      <span>{ct(item.label)}</span>
-                    </label>
-                  ))}
-                </div>
-              </div>
-            </div>
-            <div className={styles.migrationOptions}>
-              <label className={styles.migrationCheck}>
-                <input
-                  type="checkbox"
-                  data-testid="storage-migration-delete"
-                  checked={migrationDelete}
-                  disabled={migrationRunning}
-                  onChange={(event) => setMigrationDelete(event.target.checked)}
-                />
-                <span>{ct("同时同步删除（使用墓碑记录）")}</span>
-              </label>
-              <label className={styles.migrationCheck}>
-                <input
-                  type="checkbox"
-                  data-testid="storage-migration-dry-run"
-                  checked={migrationDryRun}
-                  disabled={migrationRunning}
-                  onChange={(event) => setMigrationDryRun(event.target.checked)}
-                />
-                <span>{ct("仅预演，不写入目标存储")}</span>
-              </label>
-            </div>
-            <div className={styles.migrationActions}>
-              <span className={styles.migrationHint}>
-                {ct("迁移使用当前默认的 S3 兼容存储；不会自动切换默认存储。")}
-              </span>
-              <span className={styles.spacer} />
-              <Button
-                size="sm"
-                data-testid="storage-migration-start"
-                loading={startMigration.isPending}
-                disabled={migrationRunning}
-                onClick={() => void startFileMigration()}
-              >
-                {ct("开始迁移")}
-              </Button>
-            </div>
-            {currentJob ? (
-              <div
-                className={styles.migrationStatus}
-                data-testid="storage-migration-status"
-              >
-                <div className={styles.migrationStatusHead}>
-                  <b>{ct("最近任务")}</b>
-                  <span className={`${styles.badge} ${migrationTone(currentJob.status)}`}>
-                    {migrationStatusLabel(currentJob.status)}
-                  </span>
-                  <span className={styles.migrationMuted}>
-                    {currentJob.direction === "local_to_s3"
-                      ? ct("本地 → 对象存储")
-                      : ct("对象存储 → 本地")}
-                    {currentJob.dryRun ? ` · ${ct("预演")}` : ""}
-                  </span>
-                  <span className={styles.spacer} />
-                  {migrationRunning ? (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      data-testid="storage-migration-cancel"
-                      loading={cancelMigration.isPending}
-                      onClick={() => void cancelFileMigration()}
-                    >
-                      {ct("取消任务")}
-                    </Button>
-                  ) : null}
-                </div>
-                {migrationRunning ? (
-                  <>
-                    {currentJob.progress && currentJob.progress.total > 0 ? (
-                      <div
-                        className={styles.migrationBar}
-                        role="progressbar"
-                        aria-label={ct("迁移进度")}
-                        aria-valuemin={0}
-                        aria-valuemax={100}
-                        aria-valuenow={progressPercent}
-                      >
-                        <span style={{ width: `${progressPercent}%` }} />
-                      </div>
-                    ) : null}
-                    <p className={styles.migrationMuted}>
-                      {currentJob.progress && currentJob.progress.total > 0
-                        ? ct("正在处理 {category}：{index}/{total} · {key}", {
-                          category: migrationCategoryLabel(currentJob.progress.category),
-                          index: currentJob.progress.index,
-                          total: currentJob.progress.total,
-                          key: currentJob.progress.key,
-                        })
-                        : ct("正在扫描文件…")}
-                    </p>
-                  </>
-                ) : null}
-                {currentJob.error ? (
-                  <p className={styles.migrationError}>
-                    {ct("错误：{error}", { error: currentJob.error })}
-                  </p>
-                ) : null}
-                {currentSummary ? (
-                  <div className={styles.migrationSummary}>
-                    <p>
-                      {currentSummary.ok
-                        ? ct("迁移并校验完成")
-                        : ct("迁移未通过校验")}
-                    </p>
-                    <div className={styles.migrationCategories}>
-                      {STORAGE_MIGRATION_CATEGORIES.map((item) => {
-                        const info = currentSummary.categories[item.key];
-                        if (!info) return null;
-                        const diffCount = info.missing.length
-                          + info.extra.length + info.changed.length;
-                        return (
-                          <div key={item.key} className={styles.migrationCategoryRow}>
-                            <b>{ct(item.label)}</b>
-                            <span>
-                              {ct("复制 {copied} · 跳过 {skipped} · 删除 {deleted} · 失败 {failed}", {
-                                copied: info.copied,
-                                skipped: info.skipped,
-                                deleted: info.deleted,
-                                failed: info.failed,
-                              })}
-                            </span>
-                            <span>
-                              {info.verified ? ct("校验通过") : ct("校验失败")}
-                            </span>
-                            {diffCount > 0 ? (
-                              <span>
-                                {ct("差异：缺失 {missing} · 多余 {extra} · 不一致 {changed}", {
-                                  missing: info.missing.length,
-                                  extra: info.extra.length,
-                                  changed: info.changed.length,
-                                })}
-                              </span>
-                            ) : null}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                ) : null}
-              </div>
-            ) : null}
-          </section>
-
-          <section
-            className={styles.migrationPanel}
-            data-testid="storage-coordinator-panel"
-          >
-            <div className={styles.storageTypesHead}>
-              <h2>{ct("完整热迁移")}</h2>
-              <p>{ct("按步骤执行数据库前向迁移、最终写屏障、文件 outbox 追平、文件/引用校验与原子配置切换。")}</p>
-            </div>
-            <label className={styles.field}>
-              <span>{ct("目标 PostgreSQL 连接串")}</span>
-              <input
-                data-testid="storage-coordinator-target"
-                type="text"
-                autoComplete="off"
-                value={targetDatabaseUrl}
-                disabled={runActive}
-                placeholder="postgresql://user:pass@127.0.0.1:5432/polyopus"
-                onChange={(event) => setTargetDatabaseUrl(event.target.value)}
-              />
-            </label>
-            {data?.database && !data.database.postgresConfigured ? (
-              <span className={styles.migrationHint}>
-                {ct("当前配置中未发现 PostgreSQL 连接串，请先配置或手动填写目标连接串。")}
-              </span>
-            ) : null}
-            <div className={styles.migrationOptions}>
-              <label className={styles.migrationCheck}>
-                <input
-                  type="checkbox"
-                  data-testid="storage-coordinator-apply-switch"
-                  checked={applySwitch}
-                  disabled={runActive}
-                  onChange={(event) => setApplySwitch(event.target.checked)}
-                />
-                <span>{ct("校验通过后原子切换 config.json")}</span>
-              </label>
-              <span className={styles.migrationHint}>
-                {ct("不勾选时只执行迁移与校验，不改变当前运行配置。")}
-              </span>
-            </div>
-            <div className={styles.migrationActions}>
-              <span className={styles.migrationHint}>
-                {ct("使用上方选择的方向与文件类别；完整迁移默认在最终屏障内追平数据库与文件。")}
-              </span>
-              <span className={styles.spacer} />
-              <Button
-                size="sm"
-                data-testid="storage-coordinator-start"
-                loading={startMigrationRun.isPending}
-                disabled={runActive}
-                onClick={() => void startForwardMigration()}
-              >
-                {ct("开始完整迁移")}
-              </Button>
-            </div>
-            {currentRun ? (
-              <div
-                className={styles.migrationStatus}
-                data-testid="storage-coordinator-status"
-              >
-                <div className={styles.migrationStatusHead}>
-                  <b>{ct("最近迁移")}</b>
-                  <span className={`${styles.badge} ${migrationTone(
-                    currentRun.status === "queued" ? "pending"
-                      : currentRun.status === "running" ? "running"
-                        : currentRun.status === "done" ? "done"
-                          : currentRun.status === "cancelled" ? "cancelled"
-                            : "failed",
-                  )}`}>
-                    {migrationRunStatusLabel(currentRun.status)}
-                  </span>
-                  <span className={styles.migrationMuted}>
-                    {currentRun.options.targetDatabaseUrlMasked}
-                  </span>
-                  <span className={styles.spacer} />
-                  {runActive ? (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      data-testid="storage-coordinator-cancel"
-                      loading={cancelMigrationRun.isPending}
-                      onClick={() => void cancelForwardMigration()}
-                    >
-                      {ct("取消任务")}
-                    </Button>
-                  ) : null}
-                </div>
-                {currentRun.error ? (
-                  <p className={styles.migrationError}>
-                    {ct("错误：{error}", { error: currentRun.error })}
-                  </p>
-                ) : null}
-                <div className={styles.coordinatorSteps}>
-                  {currentRun.steps.map((step) => (
-                    <div
-                      key={step.stepKey}
-                      className={styles.coordinatorStep}
-                      data-testid={`storage-coordinator-step-${step.stepKey}`}
-                    >
-                      <div className={styles.coordinatorStepHead}>
-                        <span>{step.seq}. {ct(step.title)}</span>
-                        <span className={`${styles.badge} ${migrationStepTone(step.status)}`}>
-                          {migrationStepStatusLabel(step.status)}
-                        </span>
-                      </div>
-                      {step.status === "running" ? (
-                        <div className={styles.migrationBar}>
-                          <span style={{
-                            width: `${Math.max(0, Math.min(100, step.progress * 100))}%`,
-                          }} />
-                        </div>
-                      ) : null}
-                      {step.message ? (
-                        <span className={styles.migrationMuted}>{step.message}</span>
-                      ) : null}
-                    </div>
-                  ))}
-                </div>
-              </div>
-            ) : null}
-          </section>
-
-          <section
-            className={styles.migrationPanel}
-            data-testid="storage-rollback-panel"
-          >
-            <div className={styles.storageTypesHead}>
-              <h2>{ct("回滚到 SQLite + 本地目录")}</h2>
-              <p>{ct("在写屏障内从 PostgreSQL 与对象存储反向迁移到 SQLite 和本地默认目录，校验通过后备份旧 SQLite 并切回配置。")}</p>
-            </div>
-            <label className={styles.field}>
-              <span>{ct("目标 SQLite 文件路径（留空使用当前配置路径）")}</span>
-              <input
-                data-testid="storage-rollback-target"
-                value={rollbackTargetValue}
-                disabled={rollbackActive}
-                placeholder="data/polyopus.db"
-                onChange={(event) => setTargetSqlitePath(event.target.value)}
-              />
-            </label>
-            <div className={styles.migrationOptions}>
-              <label className={styles.migrationCheck}>
-                <input
-                  type="checkbox"
-                  data-testid="storage-rollback-apply-switch"
-                  checked={rollbackApplySwitch}
-                  disabled={rollbackActive}
-                  onChange={(event) => setRollbackApplySwitch(event.target.checked)}
-                />
-                <span>{ct("校验通过后切换 config.json 到 SQLite")}</span>
-              </label>
-              <span className={styles.migrationHint}>
-                {ct("回滚会先暂停写入并等待 worker 排空；旧 SQLite 会保留为备份。")}
-              </span>
-            </div>
-            <div className={styles.migrationActions}>
-              <span className={styles.migrationHint}>
-                {ct("使用上方选择的文件类别；回滚方向固定为对象存储 → 本地。")}
-              </span>
-              <span className={styles.spacer} />
-              <Button
-                size="sm"
-                data-testid="storage-rollback-start"
-                loading={startRollback.isPending}
-                disabled={rollbackActive}
-                onClick={() => void startRollbackMigration()}
-              >
-                {ct("开始回滚")}
-              </Button>
-            </div>
-            {currentRollback ? (
-              <div
-                className={styles.migrationStatus}
-                data-testid="storage-rollback-status"
-              >
-                <div className={styles.migrationStatusHead}>
-                  <b>{ct("最近回滚")}</b>
-                  <span className={`${styles.badge} ${migrationTone(
-                    currentRollback.status === "queued" ? "pending"
-                      : currentRollback.status === "running" ? "running"
-                        : currentRollback.status === "done" ? "done"
-                          : currentRollback.status === "cancelled" ? "cancelled"
-                            : "failed",
-                  )}`}>
-                    {migrationRunStatusLabel(currentRollback.status)}
-                  </span>
-                  <span className={styles.migrationMuted}>
-                    {currentRollback.options.targetSqlitePath
-                      || currentRollback.options.targetDatabaseUrlMasked}
-                  </span>
-                  <span className={styles.spacer} />
-                  {rollbackActive ? (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      data-testid="storage-rollback-cancel"
-                      loading={cancelMigrationRun.isPending}
-                      onClick={() => void cancelRollbackMigration()}
-                    >
-                      {ct("取消任务")}
-                    </Button>
-                  ) : null}
-                </div>
-                {currentRollback.error ? (
-                  <p className={styles.migrationError}>
-                    {ct("错误：{error}", { error: currentRollback.error })}
-                  </p>
-                ) : null}
-                <div className={styles.coordinatorSteps}>
-                  {currentRollback.steps.map((step) => (
-                    <div
-                      key={step.stepKey}
-                      className={styles.coordinatorStep}
-                      data-testid={`storage-rollback-step-${step.stepKey}`}
-                    >
-                      <div className={styles.coordinatorStepHead}>
-                        <span>{step.seq}. {ct(step.title)}</span>
-                        <span className={`${styles.badge} ${migrationStepTone(step.status)}`}>
-                          {migrationStepStatusLabel(step.status)}
-                        </span>
-                      </div>
-                      {step.status === "running" ? (
-                        <div className={styles.migrationBar}>
-                          <span style={{
-                            width: `${Math.max(0, Math.min(100, step.progress * 100))}%`,
-                          }} />
-                        </div>
-                      ) : null}
-                      {step.message ? (
-                        <span className={styles.migrationMuted}>{step.message}</span>
-                      ) : null}
-                    </div>
-                  ))}
-                </div>
-              </div>
-            ) : null}
-          </section>
-
-          <section
-            className={styles.migrationPanel}
-            data-testid="storage-trash-panel"
-          >
-            <div className={styles.storageTypesHead}>
-              <h2>{ct("删除对象回收区")}</h2>
-              <p>{ct("迁移删除传播与 outbox 删除会先移入回收区；可恢复或永久清理。")}</p>
-            </div>
-            {trashQuery.isLoading ? (
-              <p className={styles.migrationMuted}>{ct("加载回收区…")}</p>
-            ) : trashQuery.isError ? (
-              <p className={styles.migrationError}>{ct("回收区加载失败")}</p>
-            ) : trashRows.length === 0 ? (
-              <p className={styles.migrationMuted}>{ct("回收区为空")}</p>
-            ) : (
-              <div className={styles.coordinatorSteps}>
-                {trashRows.map((row) => (
-                  <div key={row.trashId} className={styles.coordinatorStep}>
-                    <div className={styles.coordinatorStepHead}>
-                      <b>{migrationCategoryLabel(row.category)}</b>
-                      <span className={styles.migrationMuted}>{bytes(row.size)}</span>
-                      <span className={styles.spacer} />
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        data-testid="storage-trash-restore"
-                        loading={restoreTrash.isPending}
-                        onClick={() => void restoreTrashItem(row)}
-                      >
-                        {ct("恢复")}
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className={styles.danger}
-                        data-testid="storage-trash-purge"
-                        loading={purgeTrash.isPending}
-                        onClick={() => void purgeTrashItem(row)}
-                      >
-                        {ct("永久清理")}
-                      </Button>
-                    </div>
-                    <span className={styles.migrationMuted}>{row.key}</span>
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
-
           <div className={`${styles.alert} ${styles.alertInfo}`}>
             {data?.note}
             {" "}{ct("数据库连接（SQLite / PostgreSQL）与文件存储分开配置；运行数据库切换请使用完整热迁移或回滚。")}
             {" "}{ct("删除后端只会移除绑定，不会删除本地目录或对象桶；被专家引用时禁止删除。 S3/OSS 通过 S3 兼容 endpoint 接入，凭证加密保存且只写不读。")}
           </div>
         </>
+      ) : sub === "migration" ? (
+        <AdminStorageMigrationTab
+          snapshot={snapshot.data}
+          onNotice={onNotice}
+          onError={onError}
+        />
       ) : (
         <section className={styles.storageTypesSection}>
           <div className={styles.storageTypesHead}>
             <h2>{ct("支持存储类型")}</h2>
-            <p>{ct("选择一种存储类型添加后端；标有「尚未接入」的类型会在后续版本提供。")}</p>
+            <p>{ct("选择一种存储类型完成配置；添加后可在「我的存储」中查看和切换默认存储。")}</p>
             <span className={styles.spacer} />
             <Button
               size="sm"

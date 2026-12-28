@@ -331,6 +331,14 @@ def cmd_serve(args: argparse.Namespace) -> int:
 
     from polyopus.platform.telemetry import log as tlog
 
+    settings = load_settings()
+    port = args.port if args.port is not None else settings.port
+    if not 1 <= int(port) <= 65535:
+        print(
+            f"serve: port must be between 1 and 65535 (got {port})",
+            file=sys.stderr,
+        )
+        return 2
     if _migrate_and_seed() != 0:
         return 1
     settings = load_settings()
@@ -342,7 +350,6 @@ def cmd_serve(args: argparse.Namespace) -> int:
 
         os.environ["POLY_EMBEDDED_WORKER"] = "false"
     host = args.host or settings.bind_host
-    port = args.port if args.port is not None else settings.port
     ssl_certfile = settings.tls_cert_file if settings.tls_enabled else ""
     ssl_keyfile = settings.tls_key_file if settings.tls_enabled else ""
     uvicorn.run(
