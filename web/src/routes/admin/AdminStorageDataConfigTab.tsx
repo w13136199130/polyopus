@@ -1,0 +1,248 @@
+/** Admin data configuration: SQLite and PostgreSQL runtime database profiles. */
+
+import { useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { Button, Dialog } from "@/components/ui";
+import {
+  useAdminApp,
+  useSaveAppConfig,
+} from "@/features/admin/api";
+import type { StorageSnapshot } from "@/lib/api/wire";
+import { adminOpsText, useAdminOpsT } from "@/lib/adminOpsI18n";
+import styles from "./AdminConfig.module.css";
+
+type DbKind = "sqlite" | "postgresql";
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : adminOpsText("操作失败");
+}
+
+function maskDsn(url: string): string {
+  if (!url || !url.includes("://") || !url.includes("@")) return url;
+  const index = url.indexOf("://");
+  const scheme = url.slice(0, index);
+  const rest = url.slice(index + 3);
+  const at = rest.lastIndexOf("@");
+  const credentials = rest.slice(0, at);
+  const host = rest.slice(at + 1);
+  const user = credentials.split(":", 1)[0];
+  return `${scheme}://${user}:***@${host}`;
+}
+
+export function AdminStorageDataConfigTab({
+  snapshot,
+  onOpenMigration,
+  onNotice,
+  onError,
+}: {
+  snapshot?: StorageSnapshot;
+  onOpenMigration: (sub: "full" | "rollback") => void;
+  onNotice: (message: string) => void;
+  onError: (message: string) => void;
+}) {
+  const ct = useAdminOpsT();
+  const queryClient = useQueryClient();
+  const appQuery = useAdminApp();
+  const saveAppConfig = useSaveAppConfig();
+  const rawConfig = appQuery.data?.config.raw;
+  const runtimeDriver: DbKind = snapshot?.database?.driver === "postgresql"
+    ? "postgresql" : "sqlite";
+  const configuredSqlite = String(
+    rawConfig?.database?.sqlite_path
+      || snapshot?.database?.sqlitePath
+      || snapshot?.db.path
+      || "",
+  );
+  const configuredPostgres = String(
+    rawConfig?.database?.url || snapshot?.database?.postgresUrl || "",
+  );
+  const postgresConfigured = Boolean(configuredPostgres);
+  const [editing, setEditing] = useState<DbKind | null>(null);
+  const [sqliteDraft, setSqliteDraft] = useState("");
+  const [postgresDraft, setPostgresDraft] = useState("");
+
+  function openEdit(kind: DbKind) {
+    if (!rawConfig) return;
+    if (kind === "sqlite") setSqliteDraft(configuredSqlite);
+    else setPostgresDraft(configuredPostgres);
+    setEditing(kind);
+  }
+
+  async function saveProfile() {
+    if (!rawConfig || !editing) return;
+    try {
+      const database = { ...rawConfig.database };
+      if (editing === "sqlite") database.sqlite_path = sqliteDraft.trim();
+      else database.url = postgresDraft.trim();
+      await saveAppConfig.mutateAsync({ ...rawConfig, database });
+      await queryClient.invalidateQueries({ queryKey: ["admin-storage"] });
+      onNotice(ct("已保存数据库连接配置，重启服务后生效"));
+      setEditing(null);
+    } catch (error) {
+      onError(messageOf(error));
+    }
+  }
+
+  return (
+    <>
+      <section className={styles.storageTypesSection}>
+        <div className={styles.storageTypesHead}>
+          <h2>{ct("数据配置")}</h2>
+          <p>{ct("运行数据库是 SQLite 或 PostgreSQL；两套连接配置可同时保留。切换当前运行数据库请使用「迁移与回滚」中的完整热迁移或回滚。")}</p>
+        </div>
+        <div className={styles.storageTypeGrid}>
+          <div
+            className={styles.storageTypeCard}
+            data-testid="data-config-card-sqlite"
+          >
+            <div className={styles.storageTypeCardHead}>
+              <span className={`${styles.providerLogo} ${styles.icon3}`}>S</span>
+              <div className={styles.storageTypeTitle}>
+                <b>{ct("SQLite 运行数据库")}</b>
+                <span className={`${styles.badge} ${styles.badgeGreen}`}>
+                  {ct("默认")}
+                </span>
+              </div>
+              <span className={`${styles.badge} ${
+                runtimeDriver === "sqlite"
+                  ? styles.badgeGreen : styles.badgeNeutral
+              }`}>
+                {runtimeDriver === "sqlite" ? ct("当前运行") : ct("未运行")}
+              </span>
+            </div>
+            <p>{ct("单文件本地数据库，默认用于单机部署；数据文件路径可单独配置。")}</p>
+            <code>{configuredSqlite || "—"}</code>
+            <div className={styles.migrationActions}>
+              <Button
+                size="sm"
+                variant="outline"
+                data-testid="data-config-sqlite-edit"
+                disabled={!rawConfig}
+                onClick={() => openEdit("sqlite")}
+              >
+                {ct("配置 SQLite")}
+              </Button>
+              <span className={styles.spacer} />
+              {runtimeDriver === "postgresql" ? (
+                <Button
+                  size="sm"
+                  data-testid="data-config-sqlite-switch"
+                  onClick={() => onOpenMigration("rollback")}
+                >
+                  {ct("回滚到 SQLite")}
+                </Button>
+              ) : null}
+            </div>
+          </div>
+
+          <div
+            className={styles.storageTypeCard}
+            data-testid="data-config-card-postgresql"
+          >
+            <div className={styles.storageTypeCardHead}>
+              <span className={`${styles.providerLogo} ${styles.icon1}`}>P</span>
+              <div className={styles.storageTypeTitle}>
+                <b>{ct("PostgreSQL 运行数据库")}</b>
+                <span className={`${styles.badge} ${styles.badgeBlue}`}>
+                  {ct("外部数据库")}
+                </span>
+              </div>
+              <span className={`${styles.badge} ${
+                runtimeDriver === "postgresql"
+                  ? styles.badgeGreen
+                  : postgresConfigured
+                    ? styles.badgeBlue : styles.badgeNeutral
+              }`}>
+                {runtimeDriver === "postgresql"
+                  ? ct("当前运行")
+                  : postgresConfigured ? ct("已配置") : ct("未配置")}
+              </span>
+            </div>
+            <p>{ct("PostgreSQL 多实例数据库；填写连接串后可迁移或继续配置连接。")}</p>
+            <code>
+              {postgresConfigured
+                ? maskDsn(configuredPostgres)
+                : ct("尚未配置连接串")}
+            </code>
+            <div className={styles.migrationActions}>
+              <Button
+                size="sm"
+                variant="outline"
+                data-testid="data-config-postgresql-edit"
+                disabled={!rawConfig}
+                onClick={() => openEdit("postgresql")}
+              >
+                {ct("配置 PostgreSQL")}
+              </Button>
+              <span className={styles.spacer} />
+              {runtimeDriver === "sqlite" ? (
+                <Button
+                  size="sm"
+                  data-testid="data-config-postgresql-switch"
+                  disabled={!postgresConfigured}
+                  onClick={() => onOpenMigration("full")}
+                >
+                  {ct("迁移到 PostgreSQL")}
+                </Button>
+              ) : null}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <Dialog
+        open={editing !== null}
+        onOpenChange={(open) => {
+          if (!open) setEditing(null);
+        }}
+        title={editing === "postgresql"
+          ? ct("配置 PostgreSQL 数据库")
+          : ct("配置 SQLite 数据库")}
+        description={ct("保存只修改连接配置，不会迁移已有数据；切换当前运行数据库请使用「迁移与回滚」。保存后需重启服务生效。")}
+        width={560}
+        footer={(
+          <>
+            <Button variant="secondary" onClick={() => setEditing(null)}>
+              {ct("取消")}
+            </Button>
+            <Button
+              data-testid="data-config-save"
+              loading={saveAppConfig.isPending}
+              onClick={() => void saveProfile()}
+            >
+              {ct("保存")}
+            </Button>
+          </>
+        )}
+      >
+        {editing === "postgresql" ? (
+          <label className={styles.field}>
+            <span>{ct("PostgreSQL 连接串")}</span>
+            <input
+              data-testid="data-config-postgresql-url"
+              value={postgresDraft}
+              placeholder="postgresql://user:pass@127.0.0.1:5432/polyopus"
+              onChange={(event) => setPostgresDraft(event.target.value)}
+            />
+            <p className={styles.hint}>
+              {ct("填写完整 PostgreSQL 连接串；未启用的配置也会保留在 config.json 中。")}
+            </p>
+          </label>
+        ) : (
+          <label className={styles.field}>
+            <span>{ct("SQLite 文件")}</span>
+            <input
+              data-testid="data-config-sqlite-path"
+              value={sqliteDraft}
+              placeholder="data/polyopus.db"
+              onChange={(event) => setSqliteDraft(event.target.value)}
+            />
+            <p className={styles.hint}>
+              {ct("相对路径基于服务工作目录；默认 SQLite 文件路径会在这里保留。")}
+            </p>
+          </label>
+        )}
+      </Dialog>
+    </>
+  );
+}

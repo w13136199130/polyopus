@@ -19,7 +19,11 @@ import type {
   StorageBackendStatus,
 } from "@/lib/api/wire";
 import { adminOpsText, useAdminOpsT } from "@/lib/adminOpsI18n";
-import { AdminStorageMigrationTab } from "./AdminStorageMigrationTab";
+import { AdminStorageDataConfigTab } from "./AdminStorageDataConfigTab";
+import {
+  AdminStorageMigrationTab,
+  type MigrationSubTab,
+} from "./AdminStorageMigrationTab";
 import styles from "./AdminConfig.module.css";
 
 function bytes(value: number): string {
@@ -55,7 +59,7 @@ function StorageIcon({ path, size = 16 }: { path: string; size?: number }) {
   );
 }
 
-type StorageSubTab = "mine" | "types" | "migration";
+type StorageSubTab = "mine" | "types" | "data" | "migration";
 
 interface StorageTypePreset {
   key: string;
@@ -210,6 +214,7 @@ export function AdminStorageTab({
   const probe = useProbeStorageBackend();
   const setDefault = useSetDefaultStorageBackend();
   const [sub, setSub] = useState<StorageSubTab>("mine");
+  const [migrationSub, setMigrationSub] = useState<MigrationSubTab>("files");
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<StorageBackendRow | null>(null);
   const [deleting, setDeleting] = useState<StorageBackendRow | null>(null);
@@ -384,6 +389,16 @@ export function AdminStorageTab({
               ),
             },
             {
+              key: "data",
+              testId: "admin-storage-tab-data",
+              label: (
+                <span className={styles.storageTabLabel}>
+                  <StorageIcon path={icons.database} size={14} />
+                  {ct("数据配置")}
+                </span>
+              ),
+            },
+            {
               key: "migration",
               testId: "admin-storage-tab-migration",
               label: (
@@ -550,9 +565,22 @@ export function AdminStorageTab({
             {" "}{ct("删除后端只会移除绑定，不会删除本地目录或对象桶；被专家引用时禁止删除。 S3/OSS 通过 S3 兼容 endpoint 接入，凭证加密保存且只写不读。")}
           </div>
         </>
+      ) : sub === "data" ? (
+        <AdminStorageDataConfigTab
+          snapshot={snapshot.data}
+          onNotice={onNotice}
+          onError={onError}
+          onOpenMigration={(next) => {
+            setMigrationSub(next);
+            setSub("migration");
+          }}
+        />
       ) : sub === "migration" ? (
         <AdminStorageMigrationTab
           snapshot={snapshot.data}
+          backends={rows}
+          sub={migrationSub}
+          onSubChange={setMigrationSub}
           onNotice={onNotice}
           onError={onError}
         />
@@ -572,7 +600,7 @@ export function AdminStorageTab({
             </Button>
           </div>
           <div className={`${styles.alert} ${styles.alertInfo}`}>
-            {ct("这里配置文件/工作区存储类型；运行数据库（SQLite / PostgreSQL）连接配置请前往「迁移与回滚」顶部，或「应用设置 → 应用配置 → 数据库」。")}
+            {ct("这里配置文件/工作区存储类型；运行数据库（SQLite / PostgreSQL）连接配置请前往「数据配置」。")}
           </div>
           <div className={styles.storageTypeGrid}>
             {STORAGE_TYPES.map((item) => {

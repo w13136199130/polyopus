@@ -1,15 +1,12 @@
 /** Admin storage migrations: file sync, full hot migration, rollback, recycle area. */
 
 import { useEffect, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
 import { Button, Tabs } from "@/components/ui";
 import {
-  useAdminApp,
   useCancelStorageMigration,
   useCancelStorageMigrationRun,
   usePurgeStorageTrash,
   useRestoreStorageTrash,
-  useSaveAppConfig,
   useStartStorageMigration,
   useStartStorageMigrationRun,
   useStartStorageRollback,
@@ -27,12 +24,13 @@ import type {
   StorageMigrationDirection,
   StorageMigrationStatus,
   StorageSnapshot,
+  StorageBackendRow,
   StorageTrashRow,
 } from "@/lib/api/wire";
 import { adminOpsText, useAdminOpsT } from "@/lib/adminOpsI18n";
 import styles from "./AdminConfig.module.css";
 
-type MigrationSubTab = "files" | "full" | "rollback" | "trash";
+export type MigrationSubTab = "files" | "full" | "rollback" | "trash";
 
 const STORAGE_MIGRATION_CATEGORIES: Array<{
   key: StorageMigrationCategory;
@@ -123,18 +121,20 @@ function runActiveStep(run: MigrationRun | null | undefined): string {
 
 export function AdminStorageMigrationTab({
   snapshot,
+  backends,
+  sub,
+  onSubChange,
   onNotice,
   onError,
 }: {
   snapshot?: StorageSnapshot;
+  backends: StorageBackendRow[];
+  sub: MigrationSubTab;
+  onSubChange: (next: MigrationSubTab) => void;
   onNotice: (message: string) => void;
   onError: (message: string) => void;
 }) {
   const ct = useAdminOpsT();
-  const queryClient = useQueryClient();
-  const appQuery = useAdminApp();
-  const saveAppConfig = useSaveAppConfig();
-  const rawConfig = appQuery.data?.config.raw;
   const migrations = useStorageMigrations();
   const startMigration = useStartStorageMigration();
   const cancelMigration = useCancelStorageMigration();
@@ -146,11 +146,6 @@ export function AdminStorageMigrationTab({
   const restoreTrash = useRestoreStorageTrash();
   const purgeTrash = usePurgeStorageTrash();
 
-  const [sub, setSub] = useState<MigrationSubTab>("files");
-  const [dbDriver, setDbDriver] = useState("sqlite");
-  const [dbSqlitePath, setDbSqlitePath] = useState("");
-  const [dbPostgresUrl, setDbPostgresUrl] = useState("");
-  const [dbDraftReady, setDbDraftReady] = useState(false);
   const [migrationDirection, setMigrationDirection] = useState<StorageMigrationDirection>(
     "local_to_s3",
   );
@@ -206,6 +201,7 @@ export function AdminStorageMigrationTab({
     || currentRollback?.status === "running";
   const trashRows = trashQuery.data?.items ?? [];
   const database = snapshot?.database;
+  const defaultBackend = backends.find((item) => item.isDefault) ?? null;
   const rollbackTargetDefault = database?.sqlitePath || snapshot?.db.path || "";
   const rollbackTargetValue = targetSqlitePath || rollbackTargetDefault;
 
@@ -215,14 +211,6 @@ export function AdminStorageMigrationTab({
     setTargetUrlInitialized(true);
   }, [database, targetUrlInitialized]);
 
-  useEffect(() => {
-    if (dbDraftReady || !rawConfig) return;
-    const cfg = rawConfig.database;
-    setDbDriver(String(cfg?.driver || "sqlite"));
-    setDbSqlitePath(String(cfg?.sqlite_path || ""));
-    setDbPostgresUrl(String(cfg?.url || ""));
-    setDbDraftReady(true);
-  }, [rawConfig, dbDraftReady]);
 
   function migrationCategoryLabel(key: StorageMigrationCategory): string {
     const item = STORAGE_MIGRATION_CATEGORIES.find((entry) => entry.key === key);
@@ -358,24 +346,6 @@ export function AdminStorageMigrationTab({
     }
   }
 
-  async function saveDatabaseConfig() {
-    if (!rawConfig) return;
-    try {
-      await saveAppConfig.mutateAsync({
-        ...rawConfig,
-        database: {
-          driver: dbDriver,
-          sqlite_path: dbSqlitePath.trim(),
-          url: dbPostgresUrl.trim(),
-        },
-      });
-      await queryClient.invalidateQueries({ queryKey: ["admin-storage"] });
-      onNotice(ct("已保存数据库连接配置，重启服务后生效"));
-    } catch (error) {
-      onError(messageOf(error));
-    }
-  }
-
   function renderRunStatus(run: MigrationRun, mode: "forward" | "rollback") {
     const percent = runPercent(run);
     const active = mode === "forward" ? runActive : rollbackActive;
@@ -473,62 +443,27 @@ export function AdminStorageMigrationTab({
         data-testid="storage-runtime-database-panel"
       >
         <div className={styles.storageTypesHead}>
-          <h2>{ct("运行数据库")}</h2>
-          <p>{ct("应用数据库与文件存储是两套独立配置；SQLite 与 PostgreSQL 连接配置可同时保留，按需选择当前运行数据库。")}</p>
+          <h2>{ct("当前运行环境")}</h2>
+          <p>{ct("这里只读展示当前运行的数据库和默认文件存储；数据库连接配置请前往「数据配置」，文件存储配置请前往「支持存储类型」。")}</p>
         </div>
-        <span className={styles.migrationMuted}>
-          {ct("当前运行数据库：{driver}", {
-            driver: database?.driver === "postgresql" ? "PostgreSQL" : "SQLite",
-          })}
-        </span>
-        <div className={styles.migrationGrid}>
-          <label className={styles.field}>
-            <span>{ct("数据库类型")}</span>
-            <select
-              data-testid="storage-database-driver"
-              value={dbDriver}
-              disabled={!rawConfig || saveAppConfig.isPending}
-              onChange={(event) => setDbDriver(event.target.value)}
-            >
-              <option value="sqlite">SQLite</option>
-              <option value="postgresql">PostgreSQL</option>
-            </select>
-          </label>
-          <label className={styles.field}>
-            <span>{ct("SQLite 文件")}</span>
-            <input
-              data-testid="storage-database-sqlite"
-              value={dbSqlitePath}
-              disabled={!rawConfig || saveAppConfig.isPending}
-              placeholder={database?.sqlitePath || snapshot?.db.path || "data/polyopus.db"}
-              onChange={(event) => setDbSqlitePath(event.target.value)}
-            />
-          </label>
-        </div>
-        <label className={styles.field}>
-          <span>{ct("PostgreSQL 连接串")}</span>
-          <input
-            data-testid="storage-database-postgres"
-            value={dbPostgresUrl}
-            disabled={!rawConfig || saveAppConfig.isPending}
-            placeholder="postgresql://user:pass@127.0.0.1:5432/polyopus"
-            onChange={(event) => setDbPostgresUrl(event.target.value)}
-          />
-        </label>
-        <div className={styles.migrationActions}>
-          <span className={styles.migrationHint}>
-            {ct("保存只修改连接配置；SQLite 与 PostgreSQL 之间的数据切换请使用「完整热迁移」或「回滚到 SQLite」，保存后需重启服务生效。")}
-          </span>
-          <span className={styles.spacer} />
-          <Button
-            size="sm"
-            data-testid="storage-database-save"
-            loading={saveAppConfig.isPending}
-            disabled={!rawConfig || !dbDraftReady || saveAppConfig.isPending}
-            onClick={() => void saveDatabaseConfig()}
-          >
-            {ct("保存数据库配置")}
-          </Button>
+        <div className={styles.migrationCategories}>
+          <div className={styles.migrationCategoryRow}>
+            <b>{ct("当前运行数据库")}</b>
+            <span>
+              {(database?.driver === "postgresql" ? "PostgreSQL" : "SQLite")
+                + " · " + (database?.driver === "postgresql"
+                  ? (database.postgresUrlMasked || ct("未配置"))
+                  : (database?.sqlitePath || snapshot?.db.path || "—"))}
+            </span>
+          </div>
+          <div className={styles.migrationCategoryRow}>
+            <b>{ct("当前默认存储")}</b>
+            <span>
+              {defaultBackend
+                ? `${defaultBackend.name} · ${defaultBackend.kind === "s3" ? "S3" : ct("本地目录")} · ${defaultBackend.rootHint || "—"}`
+                : ct("未配置")}
+            </span>
+          </div>
         </div>
       </section>
 
@@ -536,7 +471,7 @@ export function AdminStorageMigrationTab({
         <Tabs
           ariaLabel={ct("迁移与回滚")}
           value={sub}
-          onChange={setSub}
+          onChange={onSubChange}
           variant="segmented"
           items={[
             { key: "files", label: ct("文件迁移"), testId: "storage-migration-tab-files" },
