@@ -218,6 +218,7 @@ export interface StepListResponse { items: Array<StepRow>; nextCursor?: string |
 export interface StepRow { endedAt?: number | null; error?: { code: string; message: string } | null; id: string; idx: number; kind: "model" | "tool" | "approval" | "compact" | "delegate"; retryable: boolean; runId: string; startedAt?: number | null; status: "running" | "completed" | "failed" | "skipped"; toolCallId?: string | null; toolKey?: string | null }
 export interface StorageBackendCreateBody { config?: Record<string, unknown>; kind: string; name: string; secretAccessKey?: string | null; status?: string | null }
 export interface StorageBackendPatchBody { config?: Record<string, unknown> | null; kind?: string | null; migrateData?: boolean | null; name?: string | null; secretAccessKey?: string | null; status?: string | null }
+export interface StorageMigrationBody { categories?: Array<string> | null; "delete"?: boolean; direction: string; dryRun?: boolean }
 export interface SubagentCatalog { categories: Array<SubagentCatalogCategory>; items: Array<SubagentCatalogEntry> }
 export interface SubagentCatalogCategory { count: number; key: string; label: string }
 export interface SubagentCatalogEntry { catalogId: string; category: string; color: string; description: string; emoji: string; instructions: string; name: string; slug: string }
@@ -324,6 +325,8 @@ export const OPENAPI_ROUTES = {
   "GET /api/v1/admin/source-actors": "list_source_actors_api_v1_admin_source_actors_get",
   "GET /api/v1/admin/storage": "storage_snapshot_api_v1_admin_storage_get",
   "GET /api/v1/admin/storage/backends": "list_backends_api_v1_admin_storage_backends_get",
+  "GET /api/v1/admin/storage/migrations": "list_storage_migrations_api_v1_admin_storage_migrations_get",
+  "GET /api/v1/admin/storage/migrations/{job_id}": "get_storage_migration_api_v1_admin_storage_migrations__job_id__get",
   "GET /api/v1/agents": "list_agents_api_v1_agents_get",
   "GET /api/v1/agents/{agent_id}": "get_agent_api_v1_agents__agent_id__get",
   "GET /api/v1/agents/{agent_id}/budget": "get_agent_budget_api_v1_agents__agent_id__budget_get",
@@ -497,7 +500,10 @@ export const OPENAPI_ROUTES = {
   "POST /api/v1/admin/security/policy/rollback": "rollback_policy_api_v1_admin_security_policy_rollback_post",
   "POST /api/v1/admin/source-actors": "create_source_actor_api_v1_admin_source_actors_post",
   "POST /api/v1/admin/storage/backends": "create_backend_api_v1_admin_storage_backends_post",
+  "POST /api/v1/admin/storage/backends/{backend_id}/default": "set_default_backend_api_v1_admin_storage_backends__backend_id__default_post",
   "POST /api/v1/admin/storage/backends/{backend_id}/probe": "probe_backend_api_v1_admin_storage_backends__backend_id__probe_post",
+  "POST /api/v1/admin/storage/migrations": "start_storage_migration_api_v1_admin_storage_migrations_post",
+  "POST /api/v1/admin/storage/migrations/{job_id}/cancel": "cancel_storage_migration_api_v1_admin_storage_migrations__job_id__cancel_post",
   "POST /api/v1/agents": "create_agent_api_v1_agents_post",
   "POST /api/v1/agents/from-template": "create_agent_from_template_api_v1_agents_from_template_post",
   "POST /api/v1/agents/import": "import_agent_poly_api_v1_agents_import_post",
@@ -1497,6 +1503,33 @@ export interface OpenApiOperations {
     response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
+    };
+  };
+  "GET /api/v1/admin/storage/migrations": {
+    operationId: "list_storage_migrations_api_v1_admin_storage_migrations_get";
+    method: "GET";
+    path: "/api/v1/admin/storage/migrations";
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
+    responses: {
+    "200": Record<string, unknown>;
+    };
+  };
+  "GET /api/v1/admin/storage/migrations/{job_id}": {
+    operationId: "get_storage_migration_api_v1_admin_storage_migrations__job_id__get";
+    method: "GET";
+    path: "/api/v1/admin/storage/migrations/{job_id}";
+    parameters: {
+      path: { job_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
+    responses: {
+    "200": Record<string, unknown>;
+    "422": HTTPValidationError;
     };
   };
   "GET /api/v1/agents": {
@@ -3941,12 +3974,55 @@ export interface OpenApiOperations {
     "422": HTTPValidationError;
     };
   };
+  "POST /api/v1/admin/storage/backends/{backend_id}/default": {
+    operationId: "set_default_backend_api_v1_admin_storage_backends__backend_id__default_post";
+    method: "POST";
+    path: "/api/v1/admin/storage/backends/{backend_id}/default";
+    parameters: {
+      path: { backend_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
+    responses: {
+    "200": Record<string, unknown>;
+    "422": HTTPValidationError;
+    };
+  };
   "POST /api/v1/admin/storage/backends/{backend_id}/probe": {
     operationId: "probe_backend_api_v1_admin_storage_backends__backend_id__probe_post";
     method: "POST";
     path: "/api/v1/admin/storage/backends/{backend_id}/probe";
     parameters: {
       path: { backend_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
+    responses: {
+    "200": Record<string, unknown>;
+    "422": HTTPValidationError;
+    };
+  };
+  "POST /api/v1/admin/storage/migrations": {
+    operationId: "start_storage_migration_api_v1_admin_storage_migrations_post";
+    method: "POST";
+    path: "/api/v1/admin/storage/migrations";
+  requestBody: StorageMigrationBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
+    responses: {
+    "202": Record<string, unknown>;
+    "422": HTTPValidationError;
+    };
+  };
+  "POST /api/v1/admin/storage/migrations/{job_id}/cancel": {
+    operationId: "cancel_storage_migration_api_v1_admin_storage_migrations__job_id__cancel_post";
+    method: "POST";
+    path: "/api/v1/admin/storage/migrations/{job_id}/cancel";
+    parameters: {
+      path: { job_id: string };
       query: Record<string, never>;
     };
     response: Record<string, unknown>;

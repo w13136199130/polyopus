@@ -444,3 +444,93 @@ def test_s3_prefix_change_copies_objects_when_requested(
 
         client.delete(f"/api/v1/agents/{agent_id}")
         client.delete(f"/api/v1/admin/storage/backends/{backend_id}")
+
+
+def test_set_default_backend_switches_tenant_default(
+    client: TestClient,
+) -> None:
+    fake = FakeS3()
+    with patch(
+        "polyopus.domains.storage.objects.build_client",
+        return_value=fake,
+    ):
+        created = client.post("/api/v1/admin/storage/backends", json={
+            "name": "默认 S3",
+            "kind": "s3",
+            "config": {
+                "endpoint": "https://s3.example.com",
+                "bucket": "bucket",
+                "prefix": "polyopus",
+                "accessKeyId": "AKIA_TEST",
+                "forcePathStyle": True,
+            },
+            "secretAccessKey": "secret",
+        })
+        assert created.status_code == 201, created.text
+        backend_id = created.json()["backendId"]
+        switched = client.post(
+            f"/api/v1/admin/storage/backends/{backend_id}/default"
+        )
+        assert switched.status_code == 200, switched.text
+        body = switched.json()
+        assert body["isDefault"] is True
+        assert body["previousDefaultId"]
+        assert body["note"]
+        rows = _backends(client)
+        defaults = [item for item in rows if item["isDefault"]]
+        assert [item["backendId"] for item in defaults] == [backend_id]
+
+
+def test_file_migration_job_api_enqueue_and_cancel(
+    client: TestClient,
+) -> None:
+    fake = FakeS3()
+    with patch(
+        "polyopus.domains.storage.objects.build_client",
+        return_value=fake,
+    ):
+        created = client.post("/api/v1/admin/storage/backends", json={
+            "name": "迁移 S3",
+            "kind": "s3",
+            "config": {
+                "endpoint": "https://s3.example.com",
+                "bucket": "bucket",
+                "prefix": "polyopus",
+                "accessKeyId": "AKIA_TEST",
+                "forcePathStyle": True,
+            },
+            "secretAccessKey": "secret",
+        })
+        assert created.status_code == 201, created.text
+        backend_id = created.json()["backendId"]
+        switched = client.post(
+            f"/api/v1/admin/storage/backends/{backend_id}/default"
+        )
+        assert switched.status_code == 200, switched.text
+        started = client.post("/api/v1/admin/storage/migrations", json={
+            "direction": "local_to_s3",
+            "categories": ["attachments"],
+            "dryRun": True,
+        })
+        assert started.status_code == 202, started.text
+        job = started.json()
+        job_id = str(job["jobId"])
+        assert job["status"] == "pending"
+        assert job["categories"] == ["attachments"]
+        assert job["dryRun"] is True
+        conflict = client.post("/api/v1/admin/storage/migrations", json={
+            "direction": "local_to_s3",
+            "categories": ["attachments"],
+        })
+        assert conflict.status_code == 409, conflict.text
+        listed = client.get("/api/v1/admin/storage/migrations")
+        assert listed.status_code == 200, listed.text
+        assert [item["jobId"] for item in listed.json()["items"]] == [job_id]
+        fetched = client.get(f"/api/v1/admin/storage/migrations/{job_id}")
+        assert fetched.status_code == 200, fetched.text
+        assert fetched.json()["jobId"] == job_id
+        cancelled = client.post(
+            f"/api/v1/admin/storage/migrations/{job_id}/cancel"
+        )
+        assert cancelled.status_code == 200, cancelled.text
+        assert cancelled.json()["status"] == "cancelled"

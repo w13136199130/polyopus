@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import sqlite3
 import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -21,7 +22,7 @@ from polyopus.platform.telemetry import log as tlog
 logger = tlog.get_logger("polyopus.jobs")
 
 POLL_SECONDS = 0.5
-CORE_QUEUES = ("data_jobs", "knowledge.embed", "tool.call")
+CORE_QUEUES = ("data_jobs", "knowledge.embed", "tool.call", "storage.migrate")
 
 
 def _data_jobs_handler(
@@ -57,6 +58,92 @@ def _knowledge_embed_handler(
     return knowledge_service.handle_embedding_job(ctx, payload)
 
 
+def _storage_migrate_handler(
+    ctx: JobContext, payload: dict[str, Any],
+) -> dict[str, Any]:
+    """Run a local<->S3 file migration with throttled progress snapshots."""
+    from polyopus.config import load_settings
+    from polyopus.domains.storage import migrate as storage_migrate
+
+    settings = load_settings()
+    tenant_id = str(payload.get("tenantId") or ctx.job.tenant_id or "default")
+    direction = str(payload.get("direction") or "")
+    raw_categories = payload.get("categories")
+    categories = (
+        tuple(str(item) for item in raw_categories)
+        if isinstance(raw_categories, list) else None
+    )
+    chosen = storage_migrate.normalize_categories(categories)
+    delete = bool(payload.get("delete"))
+    dry_run = bool(payload.get("dryRun"))
+    last_emit = 0.0
+
+    def on_progress(category: str, item: Any) -> None:
+        nonlocal last_emit
+        if item.index == 1 or item.index % 25 == 0 or item.index == item.total:
+            ctx.check_cancelled()
+            ctx.heartbeat()
+        now = time.monotonic()
+        if (
+            item.index == 1
+            or item.index == item.total
+            or now - last_emit >= 0.4
+        ):
+            pos = chosen.index(category) if category in chosen else 0
+            denom = item.total if item.total > 0 else 1
+            percent = round(
+                (pos + min(item.index, item.total) / denom)
+                * 100 / len(chosen),
+                1,
+            )
+            ctx.update_result({
+                "phase": "running",
+                "progress": {
+                    "category": category,
+                    "index": item.index,
+                    "total": item.total,
+                    "key": item.key,
+                    "action": item.action,
+                    "bytesDone": item.bytes_done,
+                    "bytesTotal": item.bytes_total,
+                    "percent": percent,
+                },
+            })
+            last_emit = now
+
+    ctx.update_result({
+        "phase": "running",
+        "progress": {
+            "category": chosen[0],
+            "index": 0,
+            "total": 0,
+            "key": "",
+            "action": "scan",
+            "bytesDone": 0,
+            "bytesTotal": 0,
+            "percent": 0,
+        },
+    })
+    result = storage_migrate.migrate_files(
+        ctx.conn,
+        tenant_id=tenant_id,
+        settings=settings,
+        direction=direction,
+        categories=chosen,
+        delete=delete,
+        dry_run=dry_run,
+        progress=on_progress,
+    )
+    summary = storage_migrate.result_view(result)
+    if not summary["ok"]:
+        ctx.update_result({"phase": "failed", "summary": summary})
+        raise AppError(
+            "STORAGE_IO_FAILED",
+            details={"reason": "migration_failed_or_unverified"},
+        )
+    return {"phase": "done", "summary": summary}
+
+
 def register_builtin_handlers(runtime: JobRuntime) -> JobRuntime:
     """Register migrated queues on a job runtime (no duplicate wrappers)."""
     from polyopus.workers import async_tools, loop_jobs
@@ -69,6 +156,10 @@ def register_builtin_handlers(runtime: JobRuntime) -> JobRuntime:
     runtime.register(JobHandler(
         "knowledge.embed", _knowledge_embed_handler, max_attempts=3,
         lease_seconds=180, backoff_base=0, backoff_max=0, max_concurrency=1,
+    ))
+    runtime.register(JobHandler(
+        "storage.migrate", _storage_migrate_handler, max_attempts=1,
+        lease_seconds=300, max_concurrency=1,
     ))
     loop_jobs.register_periodic_handlers(runtime)
     return runtime

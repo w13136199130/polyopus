@@ -7947,6 +7947,43 @@
         "title": "StorageBackendPatchBody",
         "type": "object"
       },
+      "StorageMigrationBody": {
+        "properties": {
+          "categories": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Categories"
+          },
+          "delete": {
+            "default": false,
+            "title": "Delete",
+            "type": "boolean"
+          },
+          "direction": {
+            "title": "Direction",
+            "type": "string"
+          },
+          "dryRun": {
+            "default": false,
+            "title": "Dryrun",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "direction"
+        ],
+        "title": "StorageMigrationBody",
+        "type": "object"
+      },
       "SubagentCatalog": {
         "properties": {
           "categories": {
@@ -13034,6 +13071,50 @@
         ]
       }
     },
+    "/api/v1/admin/storage/backends/{backend_id}/default": {
+      "post": {
+        "operationId": "set_default_backend_api_v1_admin_storage_backends__backend_id__default_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "backend_id",
+            "required": true,
+            "schema": {
+              "title": "Backend Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Set Default Backend Api V1 Admin Storage Backends  Backend Id  Default Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Default Backend",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/api/v1/admin/storage/backends/{backend_id}/probe": {
       "post": {
         "operationId": "probe_backend_api_v1_admin_storage_backends__backend_id__probe_post",
@@ -13073,6 +13154,158 @@
           }
         },
         "summary": "Probe Backend",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/storage/migrations": {
+      "get": {
+        "operationId": "list_storage_migrations_api_v1_admin_storage_migrations_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Storage Migrations Api V1 Admin Storage Migrations Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Storage Migrations",
+        "tags": [
+          "admin"
+        ]
+      },
+      "post": {
+        "operationId": "start_storage_migration_api_v1_admin_storage_migrations_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StorageMigrationBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Start Storage Migration Api V1 Admin Storage Migrations Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Start Storage Migration",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/storage/migrations/{job_id}": {
+      "get": {
+        "operationId": "get_storage_migration_api_v1_admin_storage_migrations__job_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Storage Migration Api V1 Admin Storage Migrations  Job Id  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Storage Migration",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/storage/migrations/{job_id}/cancel": {
+      "post": {
+        "operationId": "cancel_storage_migration_api_v1_admin_storage_migrations__job_id__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Cancel Storage Migration Api V1 Admin Storage Migrations  Job Id  Cancel Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cancel Storage Migration",
         "tags": [
           "admin"
         ]

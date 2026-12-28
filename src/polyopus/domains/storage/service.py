@@ -745,3 +745,60 @@ def probe_backend(
         "message": message,
         "status": status,
     }
+
+
+def set_default_backend(
+    conn: sqlite3.Connection, *,
+    tenant_id: str,
+    backend_id: str,
+    secret_key: str,
+) -> dict[str, Any]:
+    """Switch the tenant default backend after a live probe.
+
+    Existing files are NOT copied automatically; new attachments/exports/
+    plugins/default workspaces resolve through the new default. Callers should
+    surface that warning to the admin.
+    """
+    row = get_row(conn, tenant_id=tenant_id, backend_id=backend_id)
+    if bool(row["is_default"]):
+        return get_backend(conn, tenant_id=tenant_id, backend_id=backend_id)
+    status = str(row["status"])
+    if status != "active":
+        raise AppError(
+            "STORAGE_BACKEND_UNAVAILABLE",
+            details={"backendId": backend_id, "reason": status},
+        )
+    config = _parse_config(row)
+    ok, latency, message = probe_config(
+        kind=str(row["kind"]), config=config,
+        secret_access_key=secret_of(row, secret_key),
+    )
+    if not ok:
+        raise AppError(
+            "STORAGE_PROBE_FAILED",
+            details={"reason": "probe_failed", "message": message},
+        )
+    previous = _select_default(conn, tenant_id)
+    previous_id = str(previous["backend_id"]) if previous is not None else ""
+    from polyopus.platform.db.tx import transaction
+
+    now = _now()
+    with transaction(conn):
+        conn.execute(
+            "UPDATE storage_backends SET is_default = 0, updated_at = ?"
+            " WHERE tenant_id = ? AND is_default = 1",
+            (now, tenant_id),
+        )
+        conn.execute(
+            "UPDATE storage_backends SET is_default = 1, updated_at = ?"
+            " WHERE tenant_id = ? AND backend_id = ?",
+            (now, tenant_id, backend_id),
+        )
+    result = get_backend(conn, tenant_id=tenant_id, backend_id=backend_id)
+    result["previousDefaultId"] = previous_id
+    result["probe"] = {"latencyMs": latency, "message": message}
+    result["note"] = (
+        "默认存储已切换；已有文件不会自动迁移。"
+        "已有本地 workspace 需要单独迁移或继续使用原来的专家绑定。"
+    )
+    return result

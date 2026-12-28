@@ -3799,3 +3799,152 @@ pre.detail {
 .storageTypeCard:hover:not(:disabled) .storageTypeAction {
   color: var(--primary);
 }
+
+/* Storage file migration job panel */
+.migrationPanel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--shadow-1);
+}
+
+.migrationGrid {
+  display: grid;
+  grid-template-columns: minmax(190px, 240px) 1fr;
+  gap: 12px;
+  align-items: start;
+}
+
+.migrationChecks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  padding-top: 4px;
+}
+
+.migrationCheck {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-2);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.migrationCheck input {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--primary);
+}
+
+.migrationOptions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+}
+
+.migrationActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.migrationHint,
+.migrationMuted {
+  color: var(--text-3);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.migrationStatus {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-2);
+}
+
+.migrationStatusHead {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.migrationStatusHead b {
+  color: var(--text);
+  font-size: 12px;
+}
+
+.migrationBar {
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--surface-3);
+}
+
+.migrationBar > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--primary);
+  transition: width 0.25s ease;
+}
+
+.migrationError {
+  margin: 0;
+  color: var(--red, #b42318);
+  font-size: 11.5px;
+  line-height: 1.5;
+  word-break: break-word;
+}
+
+.migrationSummary {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.migrationSummary > p {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.migrationCategories {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 8px;
+}
+
+.migrationCategoryRow {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  font-size: 11px;
+  color: var(--text-3);
+}
+
+.migrationCategoryRow b {
+  color: var(--text);
+  font-size: 11.5px;
+}
+
+@media (max-width: 720px) {
+  .migrationGrid {
+    grid-template-columns: 1fr;
+  }
+}

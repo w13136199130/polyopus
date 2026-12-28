@@ -1,5 +1,5 @@
 {
-  "count": 378,
+  "count": 383,
   "ops": [
     {
       "method": "DELETE",
@@ -244,6 +244,14 @@
     {
       "method": "GET",
       "path": "/api/v1/admin/storage/backends"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/admin/storage/migrations"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/admin/storage/migrations/{job_id}"
     },
     {
       "method": "GET",
@@ -939,7 +947,19 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/admin/storage/backends/{backend_id}/default"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/admin/storage/backends/{backend_id}/probe"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/admin/storage/migrations"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/admin/storage/migrations/{job_id}/cancel"
     },
     {
       "method": "POST",

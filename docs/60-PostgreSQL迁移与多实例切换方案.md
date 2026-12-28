@@ -211,6 +211,15 @@ PREFLIGHT
    - 删除：DB 标记删除 → 异步删除对象；失败重试；
    - 定期对账：孤儿对象、悬空 DB 引用。
 
+#### 3.4.1 当前已落地（单机文件迁移闭环）
+
+- 同步引擎：`platform/storage_sync.py` 提供 manifest（key/size/sha256）、增量计划、复制/跳过/删除/墓碑、逐文件校验和进度回调；`verify_sync` 对比两侧 manifest。
+- 类别迁移：`domains/storage/migrate.py` 覆盖 `attachments`、`exports`、`plugins`、`workspace` 四类，支持 `local_to_s3` 与 `s3_to_local` 双向迁移、`delete` 删除传播、`dryRun` 预演和校验结果汇总；迁移缓存写入独立 `storage-cache/<backend_id>/<category>`，避免 S3 读取缓存污染反向目标目录。
+- 管理入口：`POST /api/v1/admin/storage/migrations` 通过统一 `jobs` 队列（`storage.migrate`）异步执行，`GET /api/v1/admin/storage/migrations[/{job_id}]` 查询进度与结果，`POST .../cancel` 取消；任务 `result_json` 持久化阶段、当前类别/文件进度和最终校验汇总，管理端「存储」页提供方向、类别、删除传播、预演、进度条和结果展示。
+- CLI：`tools/storage_migrate.py --direction local-to-s3|s3-to-local [--categories ...] [--delete] [--dry-run] --json-out ...`，用于脚本化演练和回滚。
+- 已验证：真实 MinIO 上完成 local→S3→local 四类别往返迁移与 SHA256 校验。
+- 尚未落地（进入完整热迁移前必须补齐）：迁移期间文件变更 outbox/最终增量屏障、分片/限速/断点续传、大文件与权限边界、DB 文件引用完整性校验、删除对象进入回收区而非直接物理删除、以及与前向 DB 迁移协调器联动的统一 job/step 进度界面。
+
 ### 3.5 原子提交与崩溃恢复
 
 提交协议必须让“PG 是否已成为权威源”可判定：

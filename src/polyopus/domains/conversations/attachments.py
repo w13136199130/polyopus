@@ -496,6 +496,13 @@ def download_path(
     try:
         return blob_storage.materialize(key)
     except AppError as exc:
+        if exc.code == "NOT_FOUND" and isinstance(blob_storage, S3BlobStorage):
+            # Existing local CAS blobs remain readable after switching the
+            # default backend to S3; new uploads go to S3.
+            try:
+                return LocalBlobStorage(_root(data_dir)).materialize(key)
+            except AppError:
+                pass
         if exc.code == "NOT_FOUND":
             raise AppError(
                 "NOT_FOUND", details={"reason": "blob_missing"},

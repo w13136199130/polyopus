@@ -213,6 +213,12 @@ class JobContext:
     def heartbeat(self) -> bool:
         return self.runtime.heartbeat(self.job.job_id, self.owner)
 
+    def update_result(self, result: Any) -> bool:
+        """Persist an in-flight snapshot (progress/summary) for pollers."""
+        return self.runtime.update_result(
+            self.job.job_id, owner=self.owner, result=result,
+        )
+
     def is_cancelled(self) -> bool:
         row = self.conn.execute(
             "SELECT status FROM jobs WHERE job_id = ?", (self.job.job_id,),
@@ -611,6 +617,30 @@ class JobRuntime:
 
             metrics.lease_event("job", "renew_failed")
         return renewed
+
+    def update_result(
+        self,
+        job_id: str,
+        *,
+        owner: str | None = None,
+        result: Any = None,
+        now: int | None = None,
+    ) -> bool:
+        """Persist an in-flight progress/summary snapshot for pollers.
+
+        The lease is owned by ``owner``; terminal transitions still overwrite
+        ``result_json`` via ``complete``/``fail``.
+        """
+        claim_owner = owner or self.owner
+        ts = db_now(self.conn, now)
+        result_json = json.dumps(result, ensure_ascii=False, default=str)
+        cur = self.conn.execute(
+            "UPDATE jobs SET result_json = ?, updated_at = ?"
+            " WHERE job_id = ? AND lease_owner = ? AND status = 'running'",
+            (result_json, ts, job_id, claim_owner),
+        )
+        self.conn.commit()
+        return cur.rowcount == 1
 
     # ---- terminal transitions --------------------------------------------
 

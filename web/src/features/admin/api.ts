@@ -356,6 +356,9 @@ export const adminConfigKeys = {
   providers: ["admin-providers"] as const,
   storage: ["admin-storage"] as const,
   storageBackends: ["admin-storage-backends"] as const,
+  storageMigrations: ["admin-storage-migrations"] as const,
+  storageMigration: (jobId: string) =>
+    ["admin-storage-migration", jobId] as const,
   storageOptions: ["storage-options"] as const,
   backupAuto: ["admin-backup-auto"] as const,
   security: ["admin-security"] as const,
@@ -780,6 +783,63 @@ export function useProbeStorageBackend() {
   return useMutation({
     mutationFn: adminStorage.probeBackend,
     onSuccess: invalidate,
+  });
+}
+
+export function useSetDefaultStorageBackend() {
+  const invalidate = useInvalidateStorage();
+  return useMutation({
+    mutationFn: adminStorage.setDefaultBackend,
+    onSuccess: invalidate,
+  });
+}
+
+export function useStorageMigrations() {
+  return useQuery({
+    queryKey: adminConfigKeys.storageMigrations,
+    queryFn: adminStorage.listMigrations,
+  });
+}
+
+export function useStorageMigration(jobId: string | null) {
+  return useQuery({
+    queryKey: adminConfigKeys.storageMigration(jobId ?? ""),
+    queryFn: () => adminStorage.getMigration(jobId as string),
+    enabled: Boolean(jobId),
+    refetchInterval: (query) => {
+      const status = query.state.data?.status;
+      return status === "pending" || status === "running" ? 1_000 : false;
+    },
+  });
+}
+
+function useInvalidateStorageMigrations() {
+  const client = useQueryClient();
+  return (jobId?: string) => {
+    void client.invalidateQueries({
+      queryKey: adminConfigKeys.storageMigrations,
+    });
+    if (jobId) {
+      void client.invalidateQueries({
+        queryKey: adminConfigKeys.storageMigration(jobId),
+      });
+    }
+  };
+}
+
+export function useStartStorageMigration() {
+  const invalidate = useInvalidateStorageMigrations();
+  return useMutation({
+    mutationFn: adminStorage.startMigration,
+    onSuccess: (job) => invalidate(job.jobId),
+  });
+}
+
+export function useCancelStorageMigration() {
+  const invalidate = useInvalidateStorageMigrations();
+  return useMutation({
+    mutationFn: adminStorage.cancelMigration,
+    onSuccess: (job) => invalidate(job.jobId),
   });
 }
 

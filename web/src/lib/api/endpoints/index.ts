@@ -91,6 +91,8 @@ import type {
   StorageBackendCreate,
   StorageBackendRow,
   StorageBackendUpdate,
+  StorageMigrationJob,
+  StorageMigrationStart,
   StorageOptionRow,
   StorageProbeResult,
   StorageSnapshot,
@@ -2251,6 +2253,33 @@ export const adminStorage = {
     backendId: string,
   ) => apiFetch<StorageProbeResult>(
     `/admin/storage/backends/${encodeURIComponent(backendId)}/probe`,
+    { method: "POST" },
+  )),
+  setDefaultBackend: op("POST", "/admin/storage/backends/{backend_id}/default", (
+    backendId: string,
+  ) => apiFetch<StorageBackendRow & {
+    previousDefaultId?: string;
+    note?: string;
+  }>(
+    `/admin/storage/backends/${encodeURIComponent(backendId)}/default`,
+    { method: "POST" },
+  )),
+  listMigrations: op("GET", "/admin/storage/migrations", () =>
+    apiFetch<{ items: StorageMigrationJob[] }>("/admin/storage/migrations")),
+  startMigration: op("POST", "/admin/storage/migrations", (
+    body: StorageMigrationStart,
+  ) => apiFetch<StorageMigrationJob>("/admin/storage/migrations", {
+    method: "POST", body: JSON.stringify(body),
+  })),
+  getMigration: op("GET", "/admin/storage/migrations/{job_id}", (
+    jobId: string,
+  ) => apiFetch<StorageMigrationJob>(
+    `/admin/storage/migrations/${encodeURIComponent(jobId)}`,
+  )),
+  cancelMigration: op("POST", "/admin/storage/migrations/{job_id}/cancel", (
+    jobId: string,
+  ) => apiFetch<StorageMigrationJob>(
+    `/admin/storage/migrations/${encodeURIComponent(jobId)}/cancel`,
     { method: "POST" },
   )),
   backupAuto: op("GET", "/admin/backup/auto", () =>

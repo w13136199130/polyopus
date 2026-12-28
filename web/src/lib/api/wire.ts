@@ -674,6 +674,83 @@ export interface StorageBackendUpdate extends Partial<StorageBackendCreate> {
   migrateData?: boolean;
 }
 
+export type StorageMigrationCategory =
+  | "attachments"
+  | "exports"
+  | "plugins"
+  | "workspace";
+export type StorageMigrationDirection = "local_to_s3" | "s3_to_local";
+export type StorageMigrationStatus =
+  | "pending"
+  | "running"
+  | "done"
+  | "failed"
+  | "dead"
+  | "cancelled";
+
+export interface StorageMigrationProgress {
+  category: StorageMigrationCategory;
+  index: number;
+  total: number;
+  key: string;
+  action: string;
+  bytesDone: number;
+  bytesTotal: number;
+  percent: number;
+}
+
+export interface StorageMigrationCategorySummary {
+  target: { backendId: string; bucket: string; prefix: string };
+  copied: number;
+  skipped: number;
+  deleted: number;
+  failed: number;
+  bytesCopied: number;
+  tombstones: string[];
+  verified: boolean;
+  sourceFiles: number | null;
+  targetFiles: number | null;
+  missing: string[];
+  extra: string[];
+  changed: string[];
+}
+
+export interface StorageMigrationSummary {
+  direction: StorageMigrationDirection;
+  delete: boolean;
+  dryRun: boolean;
+  ok: boolean;
+  categories: Partial<
+    Record<StorageMigrationCategory, StorageMigrationCategorySummary>
+  >;
+}
+
+export interface StorageMigrationJob {
+  jobId: string;
+  queue: string;
+  status: StorageMigrationStatus;
+  phase: string;
+  direction: StorageMigrationDirection;
+  categories: StorageMigrationCategory[];
+  delete: boolean;
+  dryRun: boolean;
+  progress: StorageMigrationProgress | null;
+  summary: StorageMigrationSummary | null;
+  error: string | null;
+  errorCode: string | null;
+  attempts: number;
+  createdAt: number;
+  updatedAt: number;
+  finishedAt: number | null;
+}
+
+export interface StorageMigrationStart {
+  direction: StorageMigrationDirection;
+  categories?: StorageMigrationCategory[];
+  delete?: boolean;
+  dryRun?: boolean;
+}
+
 export interface SecurityRule {
   rid: string;
   priority: number;

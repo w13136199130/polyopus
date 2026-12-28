@@ -14,6 +14,7 @@ from pydantic import AliasChoices, BaseModel, Field
 
 from polyopus.api.deps import get_db, require_permission
 from polyopus.domains.identity.service import User
+from polyopus.domains.storage import migrate as storage_migrate
 from polyopus.domains.storage import service as storage_service
 
 router = APIRouter(prefix="/admin/storage", tags=["admin"])
@@ -125,6 +126,16 @@ class StorageBackendPatchBody(BaseModel):
     migrate_data: bool | None = Field(
         default=None,
         validation_alias=AliasChoices("migrateData", "migrate_data"),
+    )
+
+
+class StorageMigrationBody(BaseModel):
+    direction: str
+    categories: list[str] | None = None
+    delete: bool = False
+    dry_run: bool = Field(
+        default=False,
+        validation_alias=AliasChoices("dryRun", "dry_run"),
     )
 
 
@@ -244,4 +255,72 @@ def probe_backend(
     return storage_service.probe_backend(
         conn, tenant_id=user.tenant_id, backend_id=backend_id,
         secret_key=settings.secret_key,
+    )
+
+
+@router.post("/backends/{backend_id}/default")
+def set_default_backend(
+    backend_id: str,
+    request: Request,
+    user: User = Depends(require_permission("admin:write")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    settings = request.app.state.settings
+    return storage_service.set_default_backend(
+        conn, tenant_id=user.tenant_id, backend_id=backend_id,
+        secret_key=settings.secret_key,
+    )
+
+
+@router.post("/migrations", status_code=202)
+def start_storage_migration(
+    body: StorageMigrationBody,
+    request: Request,
+    user: User = Depends(require_permission("admin:write")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    settings = request.app.state.settings
+    return storage_migrate.start_migration_job(
+        conn,
+        tenant_id=user.tenant_id,
+        user_id=user.user_id,
+        settings=settings,
+        direction=body.direction,
+        categories=body.categories,
+        delete=body.delete,
+        dry_run=body.dry_run,
+    )
+
+
+@router.get("/migrations")
+def list_storage_migrations(
+    user: User = Depends(require_permission("admin:write")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    return {
+        "items": storage_migrate.list_migration_jobs(
+            conn, tenant_id=user.tenant_id,
+        )
+    }
+
+
+@router.get("/migrations/{job_id}")
+def get_storage_migration(
+    job_id: str,
+    user: User = Depends(require_permission("admin:write")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    return storage_migrate.get_migration_job(
+        conn, tenant_id=user.tenant_id, job_id=job_id,
+    )
+
+
+@router.post("/migrations/{job_id}/cancel")
+def cancel_storage_migration(
+    job_id: str,
+    user: User = Depends(require_permission("admin:write")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    return storage_migrate.cancel_migration_job(
+        conn, tenant_id=user.tenant_id, job_id=job_id,
     )
