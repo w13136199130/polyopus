@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from pathlib import Path
 from sqlite3 import Connection
 from typing import Any
@@ -12,7 +13,7 @@ from pydantic import AliasChoices, BaseModel, Field
 
 from polyopus.api.deps import get_db, require_permission
 from polyopus.domains.identity.service import User
-from polyopus.domains.plugins import service, ui_assets
+from polyopus.domains.plugins import package_storage, service, ui_assets
 from polyopus.platform.errors import AppError
 
 router = APIRouter(prefix="/plugins", tags=["plugins"])
@@ -62,6 +63,30 @@ def _plugins_dir(request: Request) -> Path:
     return Path(request.app.state.settings.data_dir).expanduser().resolve() / "plugins"
 
 
+def _publish_installed(
+    request: Request, conn: Connection, user: User,
+    result: Mapping[str, object],
+) -> dict[str, object]:
+    """Mirror installed plugin packages when the tenant default backend is S3."""
+    ids: set[str] = set()
+    if result.get("pluginId"):
+        ids.add(str(result["pluginId"]))
+    items = result.get("items")
+    if isinstance(items, list):
+        for item in items:
+            if isinstance(item, dict) and item.get("pluginId"):
+                ids.add(str(item["pluginId"]))
+    for plugin_id in ids:
+        package_storage.publish_plugin_package(
+            conn,
+            tenant_id=user.tenant_id,
+            plugin_id=plugin_id,
+            plugins_dir=_plugins_dir(request),
+            settings=request.app.state.settings,
+        )
+    return dict(result)
+
+
 @router.get("")
 def list_plugins(
     user: User = Depends(require_permission("extension:read")),
@@ -103,6 +128,15 @@ def get_plugin_ui_asset(
     package_root = Path(raw_package) if raw_package else _plugins_dir(request) / plugin_id
     if not package_root.is_dir():
         package_root = _plugins_dir(request) / plugin_id
+    package_root = package_storage.ensure_plugin_package(
+        conn,
+        tenant_id=user.tenant_id,
+        plugin_id=plugin_id,
+        manifest=manifest,
+        package_root=package_root,
+        plugins_dir=_plugins_dir(request),
+        settings=request.app.state.settings,
+    )
     content, media_type = ui_assets.read_ui_asset(
         manifest, package_root, asset_path=asset_path or None,
     )
@@ -140,11 +174,12 @@ def install_market_plugin(
     user: User = Depends(require_permission("admin:write")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
-    return service.install_market_plugin(
+    result = service.install_market_plugin(
         conn, tenant_id=user.tenant_id, plugin_id=plugin_id,
         secret_key=_secret(request), plugins_dir=_plugins_dir(request),
         overwrite=overwrite,
     )
+    return _publish_installed(request, conn, user, result)
 
 
 @router.post("/reload")
@@ -168,7 +203,7 @@ def install_zip_plugin(
     user: User = Depends(require_permission("admin:write")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
-    return service.install_zip_plugin(
+    result = service.install_zip_plugin(
         conn, tenant_id=user.tenant_id,
         content_base64=body.content_base64,
         secret_key=_secret(request),
@@ -178,6 +213,7 @@ def install_zip_plugin(
         signer=body.signer,
         trusted_keys=_trusted_keys(request),
     )
+    return _publish_installed(request, conn, user, result)
 
 
 @router.post("/examples/install")
@@ -186,12 +222,13 @@ def install_examples(
     user: User = Depends(require_permission("admin:write")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
-    return {
+    result = {
         "items": service.install_examples(
             conn, tenant_id=user.tenant_id, secret_key=_secret(request),
             plugins_dir=_plugins_dir(request),
         )
     }
+    return _publish_installed(request, conn, user, result)
 
 
 @router.post("/examples/install-runtime")
@@ -200,9 +237,10 @@ def install_runtime_example(
     user: User = Depends(require_permission("admin:write")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
-    return service.install_runtime_example(
+    result = service.install_runtime_example(
         conn, tenant_id=user.tenant_id, secret_key=_secret(request),
     )
+    return _publish_installed(request, conn, user, result)
 
 
 @router.post("/{plugin_id}/install")
@@ -216,12 +254,13 @@ def install_plugin(
     manifest = dict(body.manifest)
     if str(manifest.get("id") or "") != plugin_id:
         manifest["id"] = plugin_id
-    return service.install_plugin(
+    result = service.install_plugin(
         conn, tenant_id=user.tenant_id, manifest=manifest,
         signature=body.signature, secret_key=_secret(request),
         signer=body.signer, trusted_keys=_trusted_keys(request),
         plugins_dir=_plugins_dir(request),
     )
+    return _publish_installed(request, conn, user, result)
 
 
 @router.patch("/{plugin_id}")
@@ -266,5 +305,12 @@ def uninstall_plugin(
     service.uninstall_plugin(
         conn, tenant_id=user.tenant_id, plugin_id=plugin_id,
         plugins_dir=_plugins_dir(request),
+    )
+    package_storage.delete_plugin_package(
+        conn,
+        tenant_id=user.tenant_id,
+        plugin_id=plugin_id,
+        plugins_dir=_plugins_dir(request),
+        settings=request.app.state.settings,
     )
     return {"ok": True, "pluginId": plugin_id}

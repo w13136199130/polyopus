@@ -562,6 +562,42 @@ def _audit_call(
         pass
 
 
+def _materialize_manifest_package(
+    conn: sqlite3.Connection,
+    *,
+    tenant_id: str,
+    plugin_id: str,
+    manifest: dict[str, Any],
+) -> dict[str, Any]:
+    """Ensure a packaged runtime plugin is available on this instance."""
+    runtime = runtime_of(manifest)
+    if runtime is None:
+        return manifest
+    transport = str(runtime.get("transport") or "stdio")
+    if transport == "http":
+        return manifest
+    package_path = str(manifest.get("packagePath") or "").strip()
+    if not package_path:
+        return manifest
+    from polyopus.config import load_settings
+    from polyopus.domains.plugins import package_storage
+
+    settings = load_settings()
+    plugins_dir = Path(settings.data_dir).expanduser().resolve() / "plugins"
+    root = package_storage.ensure_plugin_package(
+        conn,
+        tenant_id=tenant_id,
+        plugin_id=plugin_id,
+        manifest=manifest,
+        package_root=Path(package_path),
+        plugins_dir=plugins_dir,
+        settings=settings,
+    )
+    updated = dict(manifest)
+    updated["packagePath"] = str(root)
+    return updated
+
+
 def call_tool(
     conn: sqlite3.Connection,
     *,
@@ -637,6 +673,9 @@ def call_tool(
             )
         isolation = resolve_isolation(
             plugin_id, manifest, signer=signer, raise_on_block=True,
+        )
+        manifest = _materialize_manifest_package(
+            conn, tenant_id=tenant_id, plugin_id=plugin_id, manifest=manifest,
         )
         extra_env: dict[str, str] = {}
         if perms is not None and (perms.env_all or perms.env_names):

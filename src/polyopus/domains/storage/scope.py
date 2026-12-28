@@ -195,6 +195,19 @@ def _base_scope(
     )
 
 
+def _default_s3_active(conn: sqlite3.Connection, tenant_id: str) -> bool:
+    row = conn.execute(
+        "SELECT kind, status FROM storage_backends"
+        " WHERE tenant_id = ? AND is_default = 1",
+        (tenant_id,),
+    ).fetchone()
+    return (
+        row is not None
+        and str(row["kind"]) == "s3"
+        and str(row["status"]) == "active"
+    )
+
+
 def _thread_workspace_owner(
     conn: sqlite3.Connection, *, tenant_id: str, thread_id: str, owner_id: str,
 ) -> str:
@@ -237,6 +250,11 @@ def scope_for_thread(
     )
     agent_id = str(row["agent_id"]) if row and row["agent_id"] else None
     if not agent_id:
+        if _default_s3_active(conn, tenant_id):
+            return resolve_user_scope(
+                conn, settings=settings, tenant_id=tenant_id,
+                user_id=owner_id,
+            )
         return _base_scope(
             base=base, tenant_id=tenant_id, user_id=owner_id, agent_id=None,
         )
@@ -244,6 +262,11 @@ def scope_for_thread(
         conn, tenant_id=tenant_id, agent_id=agent_id,
     )
     if not backend_id:
+        if _default_s3_active(conn, tenant_id):
+            return resolve_agent_scope(
+                conn, settings=settings, tenant_id=tenant_id,
+                user_id=owner_id, agent_id=agent_id,
+            )
         return _base_scope(
             base=base, tenant_id=tenant_id, user_id=owner_id, agent_id=agent_id,
         )
@@ -274,11 +297,25 @@ def sync_path_for_thread(
     )
     agent_id = str(row["agent_id"]) if row and row["agent_id"] else None
     if not agent_id:
+        if not _default_s3_active(conn, tenant_id):
+            return
+        scope = resolve_user_scope(
+            conn, settings=settings, tenant_id=tenant_id,
+            user_id=owner_id,
+        )
+        scope.sync_up(rel)
         return
     backend_id = service.agent_backend_id(
         conn, tenant_id=tenant_id, agent_id=agent_id,
     )
     if not backend_id:
+        if not _default_s3_active(conn, tenant_id):
+            return
+        scope = resolve_agent_scope(
+            conn, settings=settings, tenant_id=tenant_id,
+            user_id=owner_id, agent_id=agent_id,
+        )
+        scope.sync_up(rel)
         return
     backend = conn.execute(
         "SELECT kind FROM storage_backends WHERE tenant_id = ? AND backend_id = ?",
