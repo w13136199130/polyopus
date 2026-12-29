@@ -161,23 +161,25 @@ def list_for_resource(
 ) -> list[dict[str, Any]]:
     rows = conn.execute(
         """
-        SELECT g.*,
-               CASE g.principal_type
-                 WHEN 'user' THEN COALESCE(
-                   (SELECT COALESCE(u.display_name, u.username) FROM users u
-                     WHERE u.tenant_id = g.tenant_id AND u.user_id = g.principal_id),
-                   g.principal_id
-                 )
-                 ELSE COALESCE(
-                   (SELECT gr.name FROM groups gr
-                     WHERE gr.tenant_id = g.tenant_id AND gr.group_id = g.principal_id),
-                   g.principal_id
-                 )
-               END AS principal_name
-          FROM resource_grants g
-         WHERE g.tenant_id = ? AND g.resource_type = ?
-           AND g.resource_key = ? AND g.permission = 'view'
-         ORDER BY g.principal_type, LOWER(principal_name), g.id
+        SELECT * FROM (
+          SELECT g.*,
+                 CASE g.principal_type
+                   WHEN 'user' THEN COALESCE(
+                     (SELECT COALESCE(u.display_name, u.username) FROM users u
+                       WHERE u.tenant_id = g.tenant_id AND u.user_id = g.principal_id),
+                     g.principal_id
+                   )
+                   ELSE COALESCE(
+                     (SELECT gr.name FROM groups gr
+                       WHERE gr.tenant_id = g.tenant_id AND gr.group_id = g.principal_id),
+                     g.principal_id
+                   )
+                 END AS principal_name
+            FROM resource_grants g
+           WHERE g.tenant_id = ? AND g.resource_type = ?
+             AND g.resource_key = ? AND g.permission = 'view'
+        ) grant_rows
+         ORDER BY principal_type, LOWER(principal_name), id
         """,
         (tenant_id, _check_type(resource_type), resource_key),
     ).fetchall()
