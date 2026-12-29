@@ -230,12 +230,22 @@ def context_usage(
         {"name": "input", "tokens": used, "budget": budget},
         {"name": "output", "tokens": reserve, "budget": reserve},
     ]
+    try:
+        snapshot_row = conn.execute(
+            "SELECT COUNT(*) FROM context_snapshots"
+            " WHERE tenant_id = ? AND thread_id = ?",
+            (tenant_id, thread_id),
+        ).fetchone()
+        snapshot_count = int(snapshot_row[0] or 0) if snapshot_row is not None else 0
+    except Exception:  # noqa: BLE001 - older schemas may lack snapshots
+        snapshot_count = 0
     return {
         "threadId": thread_id,
         "window": window,
         "used": used,
         "segments": segments,
         "compactedAt": snapshot["createdAt"] if snapshot else None,
+        "snapshotCount": snapshot_count,
     }
 
 

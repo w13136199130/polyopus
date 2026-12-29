@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import tempfile
@@ -553,6 +554,51 @@ def seal_config_database_url(
         next_db["url"] = ""
     sealed["database"] = next_db
     return sealed
+
+
+def deployment_fingerprint(settings: Settings) -> str:
+    """Stable fingerprint of settings that must match across instances."""
+    from polyopus.platform.security import secretbox
+
+    target = settings.resolved_database_target()
+    keyring = secretbox.Keyring.from_settings(settings)
+    url = str(getattr(target, "url", "") or "")
+    target_hash = hashlib.sha256(url.encode("utf-8")).hexdigest() if url else ""
+    payload = {
+        "env": settings.env,
+        "databaseDialect": target.dialect,
+        "databaseTargetHash": target_hash,
+        "sqlitePath": (
+            str(settings.resolved_db_path())
+            if target.dialect == "sqlite" else ""
+        ),
+        "secretKeyId": keyring.active.kid,
+        "secretKeyVersion": keyring.active.version,
+        "publicBaseUrl": settings.public_base_url,
+        "skillPromptMode": settings.skill_prompt_mode,
+        "skillMarketMode": settings.skill_market_mode,
+        "capabilityShadow": bool(settings.capability_shadow_enabled),
+        "capabilitySnapshotRead": bool(settings.capability_snapshot_read),
+    }
+    encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True)
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()[:16]
+
+
+def deployment_diagnostics(settings: Settings) -> dict[str, Any]:
+    """Non-secret deployment fingerprints and runtime target summary."""
+    from polyopus.platform.security import secretbox
+
+    target = settings.resolved_database_target()
+    keyring = secretbox.Keyring.from_settings(settings)
+    return {
+        "databaseDriver": target.dialect,
+        "databaseTarget": target.describe(),
+        "keyId": keyring.active.kid,
+        "keyVersion": keyring.active.version,
+        "configFingerprint": deployment_fingerprint(settings),
+        "configPath": str(resolved_config_path(settings)),
+        "configExists": resolved_config_path(settings).is_file(),
+    }
 
 
 def current_app_config(

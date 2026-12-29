@@ -61,18 +61,29 @@ def _check_sqlite() -> tuple[str, str]:
     return CHECK_OK, f"SQLite {version} (FTS5 available)"
 
 
-def _check_migrations(db_path: Path) -> tuple[str, str]:
+def _check_database(settings: object) -> tuple[str, str]:
+    from polyopus.platform.db.connection import connect_runtime
+
     if not MIGRATIONS_DIR.is_dir():
-        return CHECK_WARN, "migrations/ not found (M0-06..M0-10 pending)"
+        return CHECK_WARN, "migrations/ not found"
     try:
-        migrations = discover(MIGRATIONS_DIR)
-    except MigratorError as exc:
-        return CHECK_FAIL, f"{exc.code}: {exc.message}"
+        target = settings.resolved_database_target()  # type: ignore[attr-defined]
+        dialect = _target_dialect(target)
+        migrations = discover(MIGRATIONS_DIR, dialect=dialect)
+    except Exception as exc:  # noqa: BLE001
+        return CHECK_FAIL, f"database target error: {exc}"
     if not migrations:
-        return CHECK_WARN, "migrations/ is empty (M0-08 pending)"
-    if not db_path.exists():
-        return CHECK_WARN, f"{len(migrations)} migration(s) pending; database not created"
-    conn = connect(db_path)
+        return CHECK_WARN, "migrations/ is empty"
+    if dialect == "sqlite":
+        db_path = settings.resolved_db_path()  # type: ignore[attr-defined]
+        if not db_path.exists():
+            return CHECK_WARN, (
+                f"{len(migrations)} migration(s) pending; database not created"
+            )
+    try:
+        conn = connect_runtime(target)
+    except Exception as exc:  # noqa: BLE001
+        return CHECK_FAIL, f"database connection failed: {str(exc)[:200]}"
     try:
         pend = pending(conn, migrations)
     except MigratorError as exc:
@@ -81,7 +92,70 @@ def _check_migrations(db_path: Path) -> tuple[str, str]:
         conn.close()
     if pend:
         return CHECK_WARN, f"{len(pend)} pending of {len(migrations)}; run poly migrate"
-    return CHECK_OK, f"{len(migrations)} migration(s) applied; db {db_path}"
+    return CHECK_OK, (
+        f"{dialect}: {len(migrations)} migration(s) applied;"
+        f" target {target.describe()}"
+    )
+
+
+def _check_storage(settings: object) -> tuple[str, str]:
+    from polyopus.platform.db.connection import connect_runtime
+    from polyopus.platform.db.dialect import dialect_of_connection
+
+    try:
+        target = settings.resolved_database_target()  # type: ignore[attr-defined]
+        conn = connect_runtime(target)
+    except Exception as exc:  # noqa: BLE001
+        return CHECK_WARN, f"cannot inspect storage backends: {str(exc)[:160]}"
+    try:
+        if dialect_of_connection(conn) == "sqlite":
+            exists = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table'"
+                " AND name='storage_backends'",
+            ).fetchone()
+            if exists is None:
+                return CHECK_WARN, "storage_backends table not migrated yet"
+        rows = conn.execute(
+            "SELECT name, kind, status, is_default, secret_enc"
+            " FROM storage_backends WHERE tenant_id = 'default'"
+            " ORDER BY is_default DESC",
+        ).fetchall()
+    except Exception as exc:  # noqa: BLE001
+        return CHECK_WARN, f"storage backend check failed: {str(exc)[:160]}"
+    finally:
+        conn.close()
+    if not rows:
+        return CHECK_WARN, "no storage backend configured for tenant default"
+    default = next((row for row in rows if int(row["is_default"]) == 1), None)
+    if default is None:
+        return CHECK_WARN, "no default storage backend configured"
+    kind = str(default["kind"])
+    status = str(default["status"])
+    if status != "active":
+        return CHECK_FAIL, f"default storage {default['name']} is {status}"
+    if kind == "s3" and not str(default["secret_enc"] or ""):
+        return CHECK_FAIL, f"S3 backend {default['name']} has no secret configured"
+    return CHECK_OK, (
+        f"default storage: {default['name']} ({kind}, {status});"
+        f" {len(rows)} backend(s)"
+    )
+
+
+def _check_deployment(settings: object) -> tuple[str, str]:
+    from polyopus.config import deployment_diagnostics
+
+    try:
+        info = deployment_diagnostics(settings)  # type: ignore[arg-type]
+    except Exception as exc:  # noqa: BLE001
+        return CHECK_FAIL, f"deployment fingerprint failed: {exc}"
+    status = CHECK_OK
+    detail = (
+        f"fingerprint {info['configFingerprint']} · key {info['keyId']}"
+        f" v{info['keyVersion']} · db {info['databaseDriver']}"
+    )
+    if not info["configExists"]:
+        detail += " · config.json absent (env defaults)"
+    return status, detail
 
 
 def _check_clock() -> tuple[str, str]:
@@ -91,11 +165,17 @@ def _check_clock() -> tuple[str, str]:
 
 def _check_model(settings: object) -> tuple[str, str]:
     from polyopus.domains.agents import Registry
-    from polyopus.platform.db.migrator import connect
+    from polyopus.platform.db.connection import connect_runtime
 
-    db_path = settings.resolved_db_path()  # type: ignore[attr-defined]
-    conn = connect(db_path) if db_path.exists() else None
+    conn = None
     try:
+        target = settings.resolved_database_target()  # type: ignore[attr-defined]
+        if _target_dialect(target) != "postgresql":
+            db_path = settings.resolved_db_path()  # type: ignore[attr-defined]
+            if not db_path.exists():
+                target = None
+        if target is not None:
+            conn = connect_runtime(target)
         registry = Registry(
             conn,
             env_base_url=settings.model_base_url,  # type: ignore[attr-defined]
@@ -103,6 +183,8 @@ def _check_model(settings: object) -> tuple[str, str]:
             env_model=settings.model_name,  # type: ignore[attr-defined]
         )
         return registry.probe()
+    except Exception as exc:  # noqa: BLE001
+        return CHECK_WARN, f"model probe unavailable: {str(exc)[:160]}"
     finally:
         if conn is not None:
             conn.close()
@@ -110,12 +192,13 @@ def _check_model(settings: object) -> tuple[str, str]:
 
 def cmd_doctor(_: argparse.Namespace) -> int:
     settings = load_settings()
-    db_path = settings.resolved_db_path()
     checks = [
         ("python", _check_python()),
+        ("config", _check_deployment(settings)),
         ("data-dir", _check_data_dir(settings.data_dir)),
         ("sqlite", _check_sqlite()),
-        ("migrations", _check_migrations(db_path)),
+        ("database", _check_database(settings)),
+        ("storage", _check_storage(settings)),
         ("clock", _check_clock()),
         ("model", _check_model(settings)),
     ]

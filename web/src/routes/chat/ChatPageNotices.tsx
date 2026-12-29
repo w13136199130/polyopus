@@ -10,6 +10,42 @@ import type { StreamError, TurnStatus } from "@/features/chat/streamStore";
 import { useChatT } from "@/lib/chatI18n";
 import styles from "./ChatPage.module.css";
 
+function errorGuidance(code?: string): {
+  hint: string;
+  configureModel?: boolean;
+} | null {
+  if (!code) return null;
+  const normalized = code.toUpperCase();
+  if (
+    normalized.includes("MODEL_NOT_CONFIGURED")
+    || normalized.includes("MODEL_UNAVAILABLE")
+    || normalized.includes("PROVIDER")
+  ) {
+    return {
+      hint: "请先在管理端配置可用模型，再重试。",
+      configureModel: true,
+    };
+  }
+  if (
+    normalized.includes("RATE_LIMIT")
+    || normalized.includes("TOO_MANY")
+    || normalized.includes("QUOTA")
+  ) {
+    return { hint: "请求过于频繁或额度受限，请稍后重试。" };
+  }
+  if (normalized.includes("STREAM_ERROR")) {
+    return { hint: "连接中断，可点击重试继续接收。" };
+  }
+  if (
+    normalized.includes("UNAUTHORIZED")
+    || normalized.includes("SESSION")
+    || normalized.includes("TOKEN")
+  ) {
+    return { hint: "登录状态已失效，请重新登录后再试。" };
+  }
+  return null;
+}
+
 interface ChatColumnTopNoticesProps {
   reconnecting: boolean;
   threadReadOnly: boolean;
@@ -28,6 +64,7 @@ export function ChatColumnTopNotices({
   onRetryStream,
 }: ChatColumnTopNoticesProps) {
   const ct = useChatT();
+  const guidance = errorGuidance(streamError?.code);
   return (
     <>
       {streamError ? (
@@ -42,7 +79,15 @@ export function ChatColumnTopNotices({
               {streamError.message}
               {streamError.code ? `（${streamError.code}）` : ""}
             </span>
+            {guidance ? (
+              <span data-testid="stream-error-guidance">
+                {ct(guidance.hint)}
+              </span>
+            ) : null}
           </span>
+          {guidance?.configureModel ? (
+            <Link to="/admin?tab=models">{ct("配置模型")}</Link>
+          ) : null}
           {streamError.retryable && onRetryStream ? (
             <Button
               size="sm"

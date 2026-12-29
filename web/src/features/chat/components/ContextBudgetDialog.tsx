@@ -133,6 +133,9 @@ export function ContextBudgetDialog({
                 {ct("上次压缩：{time}", {
                   time: new Date(usage.compactedAt * 1000).toLocaleString(getLocale()),
                 })}
+                {typeof usage.snapshotCount === "number"
+                  ? ` · ${ct("历史压缩 {n} 次", { n: usage.snapshotCount })}`
+                  : ""}
               </p>
             ) : (
               <p className={styles.meta}>{ct("尚未压缩过历史上下文")}</p>

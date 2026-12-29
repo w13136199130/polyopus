@@ -185,6 +185,7 @@ _model("ContextSegment", {
 _model("ContextUsage", {
     "threadId": _str(), "window": _int(), "used": _int(),
     "segments": _arr(_ref("ContextSegment")), "compactedAt": _nint(),
+    "snapshotCount": _int(),
 }, ("threadId", "window", "used", "segments"))
 _model("CompactResult", {
     "beforeTokens": _int(), "afterTokens": _int(), "strategy": _str(),

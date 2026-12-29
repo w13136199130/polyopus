@@ -87,7 +87,7 @@ export interface ConnectorToolListResponse { items: Array<ConnectorToolRow> }
 export interface ConnectorToolRow { description: string; enabled?: boolean; inputSchema: Record<string, unknown>; server: string; toolKey: string; toolName: string; wireName: string }
 export interface ContextSegment { budget: number; name: ContextSegmentName; tokens: number }
 export type ContextSegmentName = "system" | "tools" | "skills" | "memory" | "knowledge" | "summary" | "recent" | "input" | "output";
-export interface ContextUsage { compactedAt?: number | null; segments: Array<ContextSegment>; threadId: string; used: number; window: number }
+export interface ContextUsage { compactedAt?: number | null; segments: Array<ContextSegment>; snapshotCount?: number; threadId: string; used: number; window: number }
 export interface CreateCronBody { name: string; schedule: string; text?: string; timezone?: string }
 export interface CreateInviteBody { email: string; expires_in_hours?: number; role?: string }
 export interface CreateKeyBody { expires_in_seconds?: number | null; name: string; scopes?: Array<string> }

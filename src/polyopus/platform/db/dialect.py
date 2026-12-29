@@ -68,7 +68,7 @@ class DatabaseTarget:
 
     def describe(self) -> str:
         if self.is_postgres:
-            return f"postgresql://{self.url and self._masked()}"
+            return self._masked()
         return f"sqlite:{self.sqlite_path}"
 
     def _masked(self) -> str:

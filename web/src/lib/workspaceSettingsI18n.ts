@@ -257,6 +257,18 @@ export const WORKSPACE_SETTINGS_EN: Record<string, string> = {
   "未配置可用模型": "No model configured",
   "仅管理员可见": "Visible to admins only",
   "{n} 天": "{n} days",
+  "部署指纹": "Deployment fingerprint",
+  "运行数据库": "Runtime database",
+  "多实例一致性": "Multi-instance consistency",
+  "多实例部署时各实例部署指纹与密钥指纹必须一致；不一致会导致配置行为差异或密钥无法解密。": "In a multi-instance deployment, every instance must have the same deployment and secret-key fingerprints; mismatches cause behavior drift or failed secret decryption.",
+  "记忆召回": "Memory recall",
+  "探针命中 {pct}": "Probe hit rate {pct}",
+  "记忆质量": "Memory quality",
+  "活跃 {active} / 总计 {total} · 冲突 {conflict} · 过期 {stale} · 污染 {pollution}": "Active {active} / total {total} · conflicts {conflict} · stale {stale} · polluted {pollution}",
+  "暂无数据": "No data",
+  "知识检索": "Knowledge retrieval",
+  "embedding 未配置": "embedding not configured",
+  "向量后端不可用": "vector backend unavailable",
 
   // Dev Kit page
   "V05-06 组件陈列页：Playwright 在 1280/1024 下断言无横向溢出并截图。":

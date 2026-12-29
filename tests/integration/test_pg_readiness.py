@@ -16,6 +16,8 @@ import pytest
 from polyopus.config import (
     Settings,
     app_config_json,
+    deployment_diagnostics,
+    deployment_fingerprint,
     normalize_app_config,
     open_config_database_url,
     read_config_database_url,
@@ -158,6 +160,33 @@ def test_database_url_is_sealed_in_config_and_can_be_reopened() -> None:
     opened = open_config_database_url(sealed, "settings-key")
     assert opened["database"]["url"] == url
     assert "url_enc" not in opened["database"]
+
+
+def test_deployment_fingerprint_detects_instance_drift() -> None:
+    base = Settings(
+        secret_key="deployment-key-one",
+        database_url="postgresql://postgres:pw@127.0.0.1:5432/polyopus",
+    )
+    same = Settings(
+        secret_key="deployment-key-one",
+        database_url="postgresql://postgres:pw@127.0.0.1:5432/polyopus",
+    )
+    other_key = Settings(
+        secret_key="deployment-key-two",
+        database_url="postgresql://postgres:pw@127.0.0.1:5432/polyopus",
+    )
+    other_db = Settings(
+        secret_key="deployment-key-one",
+        database_url="postgresql://postgres:pw@127.0.0.1:5432/other",
+    )
+    assert deployment_fingerprint(base) == deployment_fingerprint(same)
+    assert deployment_fingerprint(base) != deployment_fingerprint(other_key)
+    assert deployment_fingerprint(base) != deployment_fingerprint(other_db)
+    diagnostics = deployment_diagnostics(base)
+    assert diagnostics["databaseDriver"] == "postgresql"
+    assert "***" in diagnostics["databaseTarget"]
+    assert "pw@" not in diagnostics["databaseTarget"]
+    assert diagnostics["keyId"].startswith("k_")
 
 
 def test_postgres_connection_fails_clearly_without_driver() -> None:

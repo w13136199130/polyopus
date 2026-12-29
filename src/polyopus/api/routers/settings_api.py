@@ -53,13 +53,66 @@ def get_settings(
         "readOnly": True,
     }
     if admin:
+        from polyopus.config import deployment_diagnostics
+        from polyopus.domains.knowledge import retrieval as knowledge_retrieval
+        from polyopus.domains.memory import service as memory_service
+
         payload.update({
             "dataDir": str(settings.data_dir),
             "workspaceDir": str(settings.workspace_dir),
             "publicBaseUrl": settings.public_base_url,
             "auditRetentionDays": settings.audit_retention_days,
             "dailyCostBudgetMicros": settings.daily_cost_budget_micros,
+            "deployment": deployment_diagnostics(settings),
         })
+        try:
+            memory_caps = memory_service.retrieval_capabilities(
+                conn, tenant_id=user.tenant_id,
+            )
+            knowledge_caps = knowledge_retrieval.retrieval_capabilities(
+                conn, tenant_id=user.tenant_id, settings=settings,
+            )
+            quality = memory_service.quality_metrics(conn, user.tenant_id)
+            payload["retrieval"] = {
+                "memory": {
+                    "mode": memory_caps.get("mode"),
+                    "label": memory_caps.get("label"),
+                    "description": memory_caps.get("description"),
+                    "scoring": memory_caps.get("scoring"),
+                    "rerank": memory_caps.get("rerank"),
+                },
+                "knowledge": {
+                    "defaultMode": knowledge_caps.get("defaultMode"),
+                    "modes": knowledge_caps.get("modes"),
+                    "embeddingConfigured": knowledge_caps.get(
+                        "embeddingConfigured",
+                    ),
+                    "embeddingStrategy": knowledge_caps.get(
+                        "embeddingStrategy",
+                    ),
+                    "embeddingSemantic": knowledge_caps.get(
+                        "embeddingSemantic",
+                    ),
+                    "vectorBackend": knowledge_caps.get("vectorBackend"),
+                    "rerank": knowledge_caps.get("rerank"),
+                    "ocr": knowledge_caps.get("ocr"),
+                },
+            }
+            payload["memoryQuality"] = {
+                "total": quality.get("total"),
+                "active": quality.get("active"),
+                "conflictCount": quality.get("conflictCount"),
+                "conflictRate": quality.get("conflictRate"),
+                "staleCount": quality.get("staleCount"),
+                "staleRate": quality.get("staleRate"),
+                "pollutionCount": quality.get("pollutionCount"),
+                "pollutionRate": quality.get("pollutionRate"),
+                "probe": quality.get("probe"),
+                "probeVersion": quality.get("probeVersion"),
+            }
+        except Exception:  # noqa: BLE001 - diagnostics must not fail settings
+            payload["retrieval"] = None
+            payload["memoryQuality"] = None
     else:
         # Members may see model/version, not instance paths or budgets.
         payload.update({
@@ -68,5 +121,8 @@ def get_settings(
             "publicBaseUrl": None,
             "auditRetentionDays": None,
             "dailyCostBudgetMicros": None,
+            "deployment": None,
+            "retrieval": None,
+            "memoryQuality": None,
         })
     return payload

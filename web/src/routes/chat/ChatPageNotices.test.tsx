@@ -47,4 +47,18 @@ describe("ChatColumnTopNotices D-16 stream errors", () => {
     expect(screen.getByTestId("stream-error")).toHaveTextContent("本轮生成失败");
     expect(screen.queryByTestId("stream-error-retry")).toBeNull();
   });
+
+  it("shows actionable guidance and model config link for model errors", () => {
+    renderNotices({
+      streamStatus: "failed",
+      streamError: {
+        code: "MODEL_NOT_CONFIGURED",
+        message: "模型未配置",
+        retryable: false,
+      },
+    });
+    const banner = screen.getByTestId("stream-error");
+    expect(banner).toHaveTextContent("请先在管理端配置可用模型，再重试。");
+    expect(banner).toHaveTextContent("配置模型");
+  });
 });

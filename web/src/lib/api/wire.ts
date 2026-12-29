@@ -1457,6 +1457,51 @@ export interface AdminSettings {
   auditRetentionDays: number | null;
   dailyCostBudgetMicros: number | null;
   readOnly: boolean;
+  deployment?: {
+    databaseDriver: string;
+    databaseTarget: string;
+    keyId: string;
+    keyVersion: number;
+    configFingerprint: string;
+    configPath: string;
+    configExists: boolean;
+  } | null;
+  retrieval?: {
+    memory?: {
+      mode?: string | null;
+      label?: string | null;
+      description?: string | null;
+      scoring?: string | null;
+      rerank?: Record<string, unknown> | null;
+    } | null;
+    knowledge?: {
+      defaultMode?: string | null;
+      modes?: string[] | null;
+      embeddingConfigured?: boolean | null;
+      embeddingStrategy?: string | null;
+      embeddingSemantic?: boolean | null;
+      vectorBackend?: {
+        engine?: string;
+        available?: boolean;
+        version?: string | null;
+        detail?: string | null;
+      } | null;
+      rerank?: Record<string, unknown> | null;
+      ocr?: Record<string, unknown> | null;
+    } | null;
+  } | null;
+  memoryQuality?: {
+    total?: number;
+    active?: number;
+    conflictCount?: number;
+    conflictRate?: number;
+    staleCount?: number;
+    staleRate?: number;
+    pollutionCount?: number;
+    pollutionRate?: number;
+    probe?: { total: number; hits: number; hitRate: number } | null;
+    probeVersion?: string;
+  } | null;
 }
 
 export interface AppEnvVarRow {

@@ -783,6 +783,68 @@ export function SettingsPage() {
                       ? ct("仅管理员可见")
                       : ct("{n} 天", { n: settings.auditRetentionDays })}
                   </dd>
+                  {settings.deployment ? (
+                    <>
+                      <dt>{ct("部署指纹")}</dt>
+                      <dd className={styles.mono}>
+                        {settings.deployment.configFingerprint}
+                        {" · "}
+                        {settings.deployment.keyId} v{settings.deployment.keyVersion}
+                        {" · "}
+                        {settings.deployment.databaseDriver}
+                      </dd>
+                      <dt>{ct("运行数据库")}</dt>
+                      <dd className={styles.mono}>
+                        {settings.deployment.databaseTarget}
+                      </dd>
+                      <dt>{ct("多实例一致性")}</dt>
+                      <dd>
+                        {ct("多实例部署时各实例部署指纹与密钥指纹必须一致；不一致会导致配置行为差异或密钥无法解密。")}
+                      </dd>
+                    </>
+                  ) : null}
+                  {settings.retrieval ? (
+                    <>
+                      <dt>{ct("记忆召回")}</dt>
+                      <dd>
+                        {settings.retrieval.memory?.label
+                          ?? settings.retrieval.memory?.mode
+                          ?? ct("未配置")}
+                        {settings.memoryQuality?.probe
+                          ? ` · ${ct("探针命中 {pct}", {
+                            pct: `${Math.round(settings.memoryQuality.probe.hitRate * 100)}%`,
+                          })}`
+                          : ""}
+                      </dd>
+                      <dt>{ct("记忆质量")}</dt>
+                      <dd>
+                        {settings.memoryQuality
+                          ? ct(
+                            "活跃 {active} / 总计 {total} · 冲突 {conflict} · 过期 {stale} · 污染 {pollution}",
+                            {
+                              active: settings.memoryQuality.active ?? 0,
+                              total: settings.memoryQuality.total ?? 0,
+                              conflict: settings.memoryQuality.conflictCount ?? 0,
+                              stale: settings.memoryQuality.staleCount ?? 0,
+                              pollution: settings.memoryQuality.pollutionCount ?? 0,
+                            },
+                          )
+                          : ct("暂无数据")}
+                      </dd>
+                      <dt>{ct("知识检索")}</dt>
+                      <dd>
+                        {(settings.retrieval.knowledge?.modes ?? ["lexical"]).join(" / ")}
+                        {" · "}
+                        {settings.retrieval.knowledge?.embeddingStrategy
+                          ?? ct("embedding 未配置")}
+                        {" · "}
+                        {settings.retrieval.knowledge?.vectorBackend?.engine ?? "—"}
+                        {settings.retrieval.knowledge?.vectorBackend?.available === false
+                          ? ` (${ct("向量后端不可用")})`
+                          : ""}
+                      </dd>
+                    </>
+                  ) : null}
                 </dl>
               ) : null}
             </section>
