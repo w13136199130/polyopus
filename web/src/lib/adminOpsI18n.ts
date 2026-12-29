@@ -514,6 +514,8 @@ export const ADMIN_OPS_EN: Record<string, string> = {
   "直接退出会丢失本次修改。可以保存后再退出，或放弃本次更改。": "Leaving now discards this edit. Save and exit, or discard your changes.",
   "PostgreSQL 连接配置尚未保存": "PostgreSQL connection profile is not saved",
   "直接退出会丢失本次输入。可以保存后再退出，或放弃本次更改。": "Leaving now discards this input. Save and exit, or discard your changes.",
+  "退出会丢失本次修改；可保存后再退出，或放弃更改。": "Leaving discards this edit; save and exit, or discard changes.",
+  "退出会丢失本次输入；可保存后再退出，或放弃更改。": "Leaving discards this input; save and exit, or discard changes.",
 
   // AdminSecurityTab
   "工具审批": "Tool approval",

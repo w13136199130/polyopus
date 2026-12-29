@@ -216,11 +216,19 @@
 .dialogFooter {
   display: flex;
   flex-shrink: 0;
+  align-items: center;
   justify-content: flex-end;
   gap: var(--space-2);
   padding: var(--space-3) var(--space-5);
   border-top: 1px solid var(--line);
   background: var(--surface);
+}
+
+.dialogFooterPlain {
+  padding-top: 4px;
+  padding-bottom: var(--space-5);
+  border-top: 0;
+  background: transparent;
 }
 
 @media (max-width: 720px) {

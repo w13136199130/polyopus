@@ -371,25 +371,27 @@ export function AdminStorageDataConfigTab({
           if (!open) setLeavePromptOpen(false);
         }}
         title={ct("有未保存的更改")}
-        width={480}
+        width={430}
+        footerVariant="plain"
         footer={(
           <>
             <Button
-              variant="ghost"
-              className={styles.danger}
-              data-testid="data-config-discard"
-              onClick={() => closePostgresEdit(true)}
-            >
-              {ct("放弃更改")}
-            </Button>
-            <span className={styles.spacer} />
-            <Button
+              size="sm"
               variant="secondary"
               onClick={() => setLeavePromptOpen(false)}
             >
               {ct("继续编辑")}
             </Button>
             <Button
+              size="sm"
+              variant="secondary"
+              data-testid="data-config-discard"
+              onClick={() => closePostgresEdit(true)}
+            >
+              {ct("放弃更改")}
+            </Button>
+            <Button
+              size="sm"
               data-testid="data-config-save-and-close"
               loading={saveAppConfig.isPending}
               onClick={() => {
@@ -408,7 +410,7 @@ export function AdminStorageDataConfigTab({
           <div className={styles.unsavedPromptBody}>
             <b>{ct("PostgreSQL 连接配置尚未保存")}</b>
             <p>
-              {ct("直接退出会丢失本次输入。可以保存后再退出，或放弃本次更改。")}
+              {ct("退出会丢失本次输入；可保存后再退出，或放弃更改。")}
             </p>
           </div>
         </div>

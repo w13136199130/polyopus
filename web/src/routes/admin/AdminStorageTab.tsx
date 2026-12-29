@@ -1144,25 +1144,27 @@ export function AdminStorageTab({
           if (!open) setLeavePromptOpen(false);
         }}
         title={ct("有未保存的更改")}
-        width={480}
+        width={430}
+        footerVariant="plain"
         footer={(
           <>
             <Button
-              variant="ghost"
-              className={styles.danger}
-              data-testid="storage-backend-discard"
-              onClick={() => closeEditor()}
-            >
-              {ct("放弃更改")}
-            </Button>
-            <span className={styles.spacer} />
-            <Button
+              size="sm"
               variant="secondary"
               onClick={() => setLeavePromptOpen(false)}
             >
               {ct("继续编辑")}
             </Button>
             <Button
+              size="sm"
+              variant="secondary"
+              data-testid="storage-backend-discard"
+              onClick={() => closeEditor()}
+            >
+              {ct("放弃更改")}
+            </Button>
+            <Button
+              size="sm"
               data-testid="storage-backend-save-and-close"
               loading={saving}
               onClick={() => {
@@ -1181,7 +1183,7 @@ export function AdminStorageTab({
           <div className={styles.unsavedPromptBody}>
             <b>{ct("当前存储后端配置尚未保存")}</b>
             <p>
-              {ct("直接退出会丢失本次修改。可以保存后再退出，或放弃本次更改。")}
+              {ct("退出会丢失本次修改；可保存后再退出，或放弃更改。")}
             </p>
           </div>
         </div>

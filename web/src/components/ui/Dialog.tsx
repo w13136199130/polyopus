@@ -15,6 +15,8 @@ export interface DialogProps {
   width?: number;
   /** `top` keeps compact confirms near the header instead of mid-screen. */
   align?: "center" | "top";
+  /** `plain` removes the footer divider for compact confirmation dialogs. */
+  footerVariant?: "default" | "plain";
 }
 
 /**
@@ -30,6 +32,7 @@ export function Dialog({
   footer,
   width = 480,
   align = "center",
+  footerVariant = "default",
 }: DialogProps) {
   const t = useSharedUiT();
   return (
@@ -56,7 +59,13 @@ export function Dialog({
             </RadixDialog.Description>
           ) : null}
           <div className={styles.dialogBody}>{children}</div>
-          {footer ? <div className={styles.dialogFooter}>{footer}</div> : null}
+          {footer ? (
+            <div className={`${styles.dialogFooter} ${
+              footerVariant === "plain" ? styles.dialogFooterPlain : ""
+            }`}>
+              {footer}
+            </div>
+          ) : null}
         </RadixDialog.Content>
       </RadixDialog.Portal>
     </RadixDialog.Root>
