@@ -287,6 +287,11 @@ def test_full_table_forward_coordinator_closes_target_runtime_state(
             secret_enc, now, now,
         ),
     )
+    conn.execute(
+        "INSERT INTO threads (tenant_id, thread_id, owner_id, created_at,"
+        " updated_at) VALUES ('default', 'th_seq_source', 'u1', ?, ?)",
+        (now, now),
+    )
     conn.commit()
     config_path = tmp_path / "config.json"
     run = coordinator.create_forward_run(
@@ -330,6 +335,18 @@ def test_full_table_forward_coordinator_closes_target_runtime_state(
         assert int(pg.execute(
             "SELECT COUNT(*) AS count FROM worker_leases",
         ).fetchone()["count"]) == 0
+        # Identity/serial sequences must advance past explicitly copied ids.
+        pg.execute(
+            "INSERT INTO threads (tenant_id, thread_id, owner_id, created_at,"
+            " updated_at) VALUES (?, ?, ?, ?, ?)",
+            ("default", "th_seq_after", "u1", now, now),
+        )
+        inserted = pg.execute(
+            "SELECT id FROM threads WHERE thread_id = ?",
+            ("th_seq_after",),
+        ).fetchone()
+        assert inserted is not None
+        assert int(inserted["id"]) > 1
     finally:
         pg.close()
     conn.close()

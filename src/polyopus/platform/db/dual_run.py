@@ -19,7 +19,7 @@ import re
 import sqlite3
 import struct
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -361,6 +361,53 @@ def _ordered_tables(conn: Any, tables: list[str]) -> list[str]:
     return ordered
 
 
+def sync_pg_sequences(
+    conn: Any, *, tables: Iterable[str] | None = None,
+) -> int:
+    """Advance PostgreSQL identity/serial sequences past copied explicit ids."""
+    if dialect_of_connection(conn) != POSTGRESQL:
+        return 0
+    columns = pg_information_schema_table("columns")
+    rows = conn.execute(
+        "SELECT c.table_name AS table_name, c.column_name AS column_name,"
+        " pg_get_serial_sequence("
+        "   format('%I.%I', c.table_schema, c.table_name), c.column_name"
+        " ) AS sequence_name"
+        f" FROM {columns} c"
+        " WHERE c.table_schema = current_schema()"
+        "   AND (c.is_identity = 'YES'"
+        "        OR c.column_default LIKE 'nextval(%')"
+    ).fetchall()
+    wanted = {str(table) for table in tables} if tables is not None else None
+    advanced = 0
+    for row in rows:
+        item = _row_dict(row)
+        table = str(item.get("table_name") or "")
+        column = str(item.get("column_name") or "")
+        sequence = str(item.get("sequence_name") or "")
+        if not table or not column or not sequence:
+            continue
+        if wanted is not None and table not in wanted:
+            continue
+        result = conn.execute(
+            f"SELECT MAX({_quote_ident(column)}) AS max_value"
+            f" FROM {_quote_ident(table)}",
+        ).fetchone()
+        value = _row_dict(result).get("max_value") if result is not None else None
+        if value is None:
+            conn.execute(
+                "SELECT setval(CAST(? AS regclass), 1, false)",
+                (sequence,),
+            )
+        else:
+            conn.execute(
+                "SELECT setval(CAST(? AS regclass), ?, true)",
+                (sequence, int(value)),
+            )
+        advanced += 1
+    return advanced
+
+
 def sync_to_target(
     source: Any,
     target: Any,
@@ -450,6 +497,8 @@ def sync_to_target(
             total += len(source_rows)
             if progress is not None:
                 progress(table, dict(stats[table]))
+        if is_pg_target and not dry_run:
+            sync_pg_sequences(target, tables=selected)
     return {
         "dryRun": dry_run,
         "tables": stats,
@@ -566,6 +615,7 @@ __all__ = [
     "rollback_config_to_sqlite",
     "shadow_read",
     "switch_config_to_target",
+    "sync_pg_sequences",
     "sync_to_target",
     "verify_sqlite_rollback",
 ]
