@@ -28,7 +28,7 @@ jobs:
         run: uv sync --frozen
 
       - name: Install Node 22 + pnpm
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
       - run: corepack enable
@@ -86,7 +86,7 @@ jobs:
           uvx pip-audit --requirement requirements-audit.txt --strict
 
       - name: Install Node 22 + pnpm
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
       - run: corepack enable
@@ -199,7 +199,7 @@ jobs:
           uv run python scripts/restore_drill.py --offsite > /dev/null
 
       - name: Install Node 22 + pnpm
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
       - run: corepack enable
