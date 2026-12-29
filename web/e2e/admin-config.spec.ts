@@ -232,8 +232,7 @@ test("admin: storage backends and auto-backup settings", async ({ page }) => {
   await page.getByTestId("storage-type-card-local").click();
   const detailDialog = page.getByRole("dialog", { name: "本地文件系统" });
   await expect(detailDialog).toBeVisible();
-  await detailDialog.getByRole("button", { name: "关闭" }).click();
-  await page.getByTestId("storage-type-configure-local").click();
+  await detailDialog.getByTestId("storage-type-detail-add").click();
   const presetDialog = page.getByRole("dialog", { name: "添加存储后端" });
   await expect(presetDialog.getByTestId("storage-backend-kind")).toHaveValue("local");
   await expect(presetDialog.getByTestId("storage-backend-name")).toHaveValue("本地文件系统");

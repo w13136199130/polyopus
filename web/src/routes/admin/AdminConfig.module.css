@@ -4266,6 +4266,47 @@ pre.detail {
   flex-wrap: wrap;
 }
 
+.storageDetail {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.storageDetailGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 12px;
+}
+
+.storageDetailItem {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+
+.storageDetailWide {
+  grid-column: 1 / -1;
+}
+
+.storageDetailItem > span {
+  color: var(--text-3);
+  font-size: 10.5px;
+}
+
+.storageDetailItem > b,
+.storageDetailItem > code {
+  color: var(--text);
+  font-size: 11.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
 .dataConfigDetailList {
   display: flex;
   flex-direction: column;

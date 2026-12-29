@@ -79,6 +79,7 @@ export function AdminStorageDataConfigTab({
   const restartRequired = Boolean(snapshot?.database?.restartRequired);
   const [editing, setEditing] = useState<DbKind | null>(null);
   const [viewing, setViewing] = useState<DbKind | null>(null);
+  const [leavePromptOpen, setLeavePromptOpen] = useState(false);
   const [postgresDraft, setPostgresDraft] = useState("");
   const postgresDirty = editing === "postgresql"
     && postgresDraft.trim() !== "";
@@ -91,17 +92,20 @@ export function AdminStorageDataConfigTab({
     if (!rawConfig) return;
     setPostgresDraft("");
     setEditing("postgresql");
+    setLeavePromptOpen(false);
   }
 
   function closePostgresEdit(force = false) {
     if (!force && postgresDirty) {
-      if (!window.confirm(ct("有未保存的更改，确定放弃吗？"))) return;
+      setLeavePromptOpen(true);
+      return;
     }
     setEditing(null);
+    setLeavePromptOpen(false);
   }
 
   async function savePostgresProfile() {
-    if (!rawConfig) return;
+    if (!rawConfig) return false;
     try {
       await saveAppConfig.mutateAsync({
         ...rawConfig,
@@ -113,8 +117,10 @@ export function AdminStorageDataConfigTab({
       await queryClient.invalidateQueries({ queryKey: ["admin-storage"] });
       onNotice(ct("已保存数据库连接配置，重启服务后生效"));
       closePostgresEdit(true);
+      return true;
     } catch (error) {
       onError(messageOf(error));
+      return false;
     }
   }
 
@@ -357,6 +363,44 @@ export function AdminStorageDataConfigTab({
               : ct("单文件本地数据库，默认用于单机部署，同时作为回滚目标；路径固定，不支持调整。")}
           </p>
         </div>
+      </Dialog>
+
+      <Dialog
+        open={leavePromptOpen}
+        onOpenChange={(open) => {
+          if (!open) setLeavePromptOpen(false);
+        }}
+        title={ct("有未保存的更改")}
+        description={ct("PostgreSQL 连接配置尚未保存，是否保存后再退出？")}
+        width={460}
+        footer={(
+          <>
+            <Button
+              variant="ghost"
+              onClick={() => setLeavePromptOpen(false)}
+            >
+              {ct("继续编辑")}
+            </Button>
+            <Button
+              variant="secondary"
+              data-testid="data-config-discard"
+              onClick={() => closePostgresEdit(true)}
+            >
+              {ct("放弃更改")}
+            </Button>
+            <Button
+              data-testid="data-config-save-and-close"
+              loading={saveAppConfig.isPending}
+              onClick={() => void savePostgresProfile()}
+            >
+              {ct("保存并退出")}
+            </Button>
+          </>
+        )}
+      >
+        <p className={styles.dataConfigDesc}>
+          {ct("选择“保存并退出”会保存新的连接串；选择“放弃更改”将丢失本次输入。")}
+        </p>
       </Dialog>
 
       <Dialog

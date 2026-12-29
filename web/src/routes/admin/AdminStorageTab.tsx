@@ -199,6 +199,51 @@ function locationChanged(
     || normalizePrefix(editing.config.prefix ?? "") !== normalizePrefix(form.prefix);
 }
 
+const S3_PROVIDER_HOST_HINTS: Record<string, string[]> = {
+  cos: ["myqcloud.com"],
+  s3: ["amazonaws.com"],
+  oss: ["aliyuncs.com"],
+  obs: ["myhuaweicloud.com"],
+  tos: ["volces.com"],
+};
+
+function backendHost(backend: StorageBackendRow): string {
+  const endpoint = String(backend.config.endpoint ?? "").trim();
+  if (!endpoint) return "";
+  try {
+    return new URL(
+      endpoint.includes("://") ? endpoint : `https://${endpoint}`,
+    ).hostname.toLowerCase();
+  } catch {
+    return endpoint.toLowerCase();
+  }
+}
+
+function backendMatchesPreset(
+  preset: StorageTypePreset, backend: StorageBackendRow,
+): boolean {
+  if (preset.kind !== backend.kind) return false;
+  if (preset.kind === "local") return true;
+  const host = backendHost(backend);
+  if (preset.key === "s3-custom") {
+    return !Object.values(S3_PROVIDER_HOST_HINTS).some((needles) => (
+      needles.some((needle) => host.includes(needle))
+    ));
+  }
+  return (S3_PROVIDER_HOST_HINTS[preset.key] ?? [])
+    .some((needle) => host.includes(needle));
+}
+
+function probeTime(value: unknown): string {
+  const epoch = Number(value || 0);
+  if (!Number.isFinite(epoch) || epoch <= 0) return "—";
+  try {
+    return new Date(epoch * 1000).toLocaleString();
+  } catch {
+    return "—";
+  }
+}
+
 export function AdminStorageTab({
   onNotice, onError,
 }: {
@@ -224,6 +269,7 @@ export function AdminStorageTab({
   const [showSecret, setShowSecret] = useState(false);
   const [migrateData, setMigrateData] = useState(true);
   const [detailType, setDetailType] = useState<StorageTypePreset | null>(null);
+  const [leavePromptOpen, setLeavePromptOpen] = useState(false);
   const initialFormRef = useRef<string>("");
   const editorRef = useRef<HTMLDivElement | null>(null);
 
@@ -231,6 +277,14 @@ export function AdminStorageTab({
   const data = snapshot.data;
   const saving = create.isPending || update.isPending;
   const pathChanged = locationChanged(editing, form);
+  const backendForPreset = (
+    item: StorageTypePreset | null,
+  ): StorageBackendRow | null => {
+    if (!item) return null;
+    const matches = rows.filter((row) => backendMatchesPreset(item, row));
+    return matches.find((row) => row.isDefault) ?? matches[0] ?? null;
+  };
+  const detailBackend = backendForPreset(detailType);
   useEffect(() => {
     setShowSecret(false);
   }, [creating, editing]);
@@ -278,20 +332,35 @@ export function AdminStorageTab({
     setCreating(true);
   }
 
-  function closeEditor(force = false) {
-    if (
-      !force
-      && JSON.stringify(form) !== initialFormRef.current
-      && !window.confirm(ct("有未保存的更改，确定放弃吗？"))
-    ) {
-      return;
-    }
+  function closeEditor() {
     setCreating(false);
     setEditing(null);
     setPreset(null);
+    setLeavePromptOpen(false);
   }
 
-  async function save() {
+  function requestCloseEditor() {
+    if (JSON.stringify(form) !== initialFormRef.current) {
+      setLeavePromptOpen(true);
+      return;
+    }
+    closeEditor();
+  }
+
+  function configurePreset(presetItem: StorageTypePreset) {
+    if (!presetItem.kind) {
+      openType(presetItem);
+      return;
+    }
+    const existing = backendForPreset(presetItem);
+    if (existing) {
+      openEdit(existing);
+    } else {
+      openType(presetItem);
+    }
+  }
+
+  async function save(): Promise<boolean> {
     const body = {
       name: form.name.trim(),
       kind: form.kind,
@@ -322,9 +391,11 @@ export function AdminStorageTab({
         onNotice(ct("已添加存储后端 {name}", { name: body.name }));
         setSub("mine");
       }
-      closeEditor(true);
+      closeEditor();
+      return true;
     } catch (error) {
       onError(messageOf(error));
+      return false;
     }
   }
 
@@ -651,6 +722,10 @@ export function AdminStorageTab({
                       <span className={`${styles.badge} ${styles.badgeNeutral}`}>
                         {ct("尚未接入")}
                       </span>
+                    ) : backendForPreset(item) ? (
+                      <span className={`${styles.badge} ${styles.badgeGreen}`}>
+                        {ct("已配置")}
+                      </span>
                     ) : null}
                   </div>
                   <p>{ct(item.description)}</p>
@@ -672,10 +747,10 @@ export function AdminStorageTab({
                         data-testid={`storage-type-configure-${item.key}`}
                         onClick={(event) => {
                           event.stopPropagation();
-                          openType(item);
+                          configurePreset(item);
                         }}
                       >
-                        {ct("配置")}
+                        {backendForPreset(item) ? ct("编辑配置") : ct("配置")}
                       </Button>
                     ) : null}
                   </div>
@@ -693,7 +768,7 @@ export function AdminStorageTab({
         }}
         title={detailType ? ct(detailType.name) : ""}
         description={detailType ? ct(detailType.description) : ""}
-        width={520}
+        width={620}
         footer={(
           <>
             <Button variant="secondary" onClick={() => setDetailType(null)}>
@@ -701,36 +776,173 @@ export function AdminStorageTab({
             </Button>
             {detailType && detailType.kind ? (
               <Button
-                data-testid="storage-type-detail-configure"
+                variant="outline"
+                data-testid="storage-type-detail-add"
                 onClick={() => {
                   const target = detailType;
                   setDetailType(null);
                   openType(target);
                 }}
               >
-                {ct("配置")}
+                {ct("添加新配置")}
+              </Button>
+            ) : null}
+            {detailType && detailType.kind ? (
+              <Button
+                data-testid="storage-type-detail-configure"
+                onClick={() => {
+                  const target = detailType;
+                  setDetailType(null);
+                  configurePreset(target);
+                }}
+              >
+                {detailBackend ? ct("编辑现有配置") : ct("配置")}
               </Button>
             ) : null}
           </>
         )}
       >
         {detailType ? (
-          <div className={styles.dataConfigDetailList}>
-            <div className={styles.dataConfigDetailRow}>
-              <span>{ct("类型")}</span>
-              <b>{ct(detailType.name)}</b>
+          <div className={styles.storageDetail}>
+            <div className={styles.dataConfigDetailList}>
+              <div className={styles.dataConfigDetailRow}>
+                <span>{ct("类型")}</span>
+                <b>{ct(detailType.name)}</b>
+              </div>
+              <div className={styles.dataConfigDetailRow}>
+                <span>{ct("分类")}</span>
+                <b>{ct(detailType.badge)}</b>
+              </div>
+              <div className={styles.dataConfigDetailRow}>
+                <span>{ct("状态")}</span>
+                <b>{detailType.kind ? ct("可用") : ct("当前版本暂未支持")}</b>
+              </div>
             </div>
-            <div className={styles.dataConfigDetailRow}>
-              <span>{ct("分类")}</span>
-              <b>{ct(detailType.badge)}</b>
-            </div>
-            <div className={styles.dataConfigDetailRow}>
-              <span>{ct("状态")}</span>
-              <b>{detailType.kind ? ct("可用") : ct("当前版本暂未支持")}</b>
-            </div>
-            <p className={styles.dataConfigDesc}>
-              {ct(detailType.description)}
-            </p>
+            {detailBackend ? (
+              <>
+                <div className={styles.drawerDivider}>
+                  <span>{ct("已配置后端")}</span>
+                </div>
+                <div className={styles.storageDetailGrid}>
+                  <div className={styles.storageDetailItem}>
+                    <span>{ct("名称")}</span>
+                    <b>{detailBackend.name}</b>
+                  </div>
+                  <div className={styles.storageDetailItem}>
+                    <span>{ct("后端 ID")}</span>
+                    <code>{detailBackend.backendId}</code>
+                  </div>
+                  <div className={styles.storageDetailItem}>
+                    <span>{ct("状态")}</span>
+                    <b>{statusLabel(detailBackend.status)}</b>
+                  </div>
+                  <div className={styles.storageDetailItem}>
+                    <span>{ct("默认存储")}</span>
+                    <b>{detailBackend.isDefault ? ct("是") : ct("否")}</b>
+                  </div>
+                  {detailBackend.kind === "local" ? (
+                    <div className={`${styles.storageDetailItem} ${styles.storageDetailWide}`}>
+                      <span>{ct("根目录")}</span>
+                      <code>{detailBackend.config.rootDir || "—"}</code>
+                    </div>
+                  ) : (
+                    <>
+                      <div className={`${styles.storageDetailItem} ${styles.storageDetailWide}`}>
+                        <span>Endpoint</span>
+                        <code>{detailBackend.config.endpoint || "—"}</code>
+                      </div>
+                      <div className={styles.storageDetailItem}>
+                        <span>Region</span>
+                        <b>{detailBackend.config.region || "—"}</b>
+                      </div>
+                      <div className={styles.storageDetailItem}>
+                        <span>Bucket</span>
+                        <b>{detailBackend.config.bucket || "—"}</b>
+                      </div>
+                      <div className={styles.storageDetailItem}>
+                        <span>{ct("前缀")}</span>
+                        <b>{detailBackend.config.prefix || "—"}</b>
+                      </div>
+                      <div className={styles.storageDetailItem}>
+                        <span>Access Key ID</span>
+                        <b>{detailBackend.config.accessKeyId || "—"}</b>
+                      </div>
+                      <div className={styles.storageDetailItem}>
+                        <span>Secret Access Key</span>
+                        <b>
+                          {detailBackend.hasSecret
+                            ? ct("已加密保存（不显示）")
+                            : ct("未设置")}
+                        </b>
+                      </div>
+                      <div className={styles.storageDetailItem}>
+                        <span>{ct("寻址方式")}</span>
+                        <b>
+                          {detailBackend.config.forcePathStyle === false
+                            ? "Virtual-hosted style"
+                            : "Path style"}
+                        </b>
+                      </div>
+                    </>
+                  )}
+                  <div className={styles.storageDetailItem}>
+                    <span>{ct("最近探测")}</span>
+                    <b>{probeTime(detailBackend.config.lastProbeAt)}</b>
+                  </div>
+                </div>
+                {detailBackend.config.lastError ? (
+                  <p className={styles.migrationError}>
+                    {ct("最近错误：{error}", {
+                      error: detailBackend.config.lastError,
+                    })}
+                  </p>
+                ) : null}
+              </>
+            ) : (
+              <>
+                <div className={styles.drawerDivider}>
+                  <span>{ct("配置项")}</span>
+                </div>
+                <div className={styles.storageDetailGrid}>
+                  {detailType.kind === "local" ? (
+                    <div className={`${styles.storageDetailItem} ${styles.storageDetailWide}`}>
+                      <span>{ct("根目录（绝对路径）")}</span>
+                      <b>{ct("目录不存在会自动创建；实例进程需要读写权限。")}</b>
+                    </div>
+                  ) : (
+                    <>
+                      <div className={styles.storageDetailItem}>
+                        <span>Endpoint</span>
+                        <b>{detailType.endpointHint || ct("按服务商填写或留空")}</b>
+                      </div>
+                      <div className={styles.storageDetailItem}>
+                        <span>Region</span>
+                        <b>{detailType.regionHint || "—"}</b>
+                      </div>
+                      <div className={styles.storageDetailItem}>
+                        <span>Bucket</span>
+                        <b>{ct("必填")}</b>
+                      </div>
+                      <div className={styles.storageDetailItem}>
+                        <span>{ct("前缀")}</span>
+                        <b>{ct("可选，用于区分目录")}</b>
+                      </div>
+                      <div className={styles.storageDetailItem}>
+                        <span>Access Key ID</span>
+                        <b>{ct("必填")}</b>
+                      </div>
+                      <div className={styles.storageDetailItem}>
+                        <span>Secret Access Key</span>
+                        <b>{ct("必填，加密保存且不显示")}</b>
+                      </div>
+                    </>
+                  )}
+                </div>
+                <p className={styles.dataConfigDesc}>
+                  {ct("尚未配置该类型的存储后端，点击下方按钮填写配置。")}
+                </p>
+              </>
+            )}
           </div>
         ) : null}
       </Dialog>
@@ -738,7 +950,7 @@ export function AdminStorageTab({
       <Dialog
         open={creating || editing !== null}
         onOpenChange={(open) => {
-          if (!open) closeEditor();
+          if (!open) requestCloseEditor();
         }}
         title={editing ? ct("编辑存储后端") : ct("添加存储后端")}
         description={preset
@@ -747,7 +959,7 @@ export function AdminStorageTab({
         width={620}
         footer={(
           <>
-            <Button variant="secondary" onClick={() => closeEditor()}>{ct("取消")}</Button>
+            <Button variant="secondary" onClick={() => requestCloseEditor()}>{ct("取消")}</Button>
             <Button
               data-testid="storage-backend-save"
               loading={saving}
@@ -924,6 +1136,44 @@ export function AdminStorageTab({
             </select>
           </label>
         </div>
+      </Dialog>
+
+      <Dialog
+        open={leavePromptOpen}
+        onOpenChange={(open) => {
+          if (!open) setLeavePromptOpen(false);
+        }}
+        title={ct("有未保存的更改")}
+        description={ct("当前存储后端配置尚未保存，是否保存后再退出？")}
+        width={460}
+        footer={(
+          <>
+            <Button
+              variant="ghost"
+              onClick={() => setLeavePromptOpen(false)}
+            >
+              {ct("继续编辑")}
+            </Button>
+            <Button
+              variant="secondary"
+              data-testid="storage-backend-discard"
+              onClick={() => closeEditor()}
+            >
+              {ct("放弃更改")}
+            </Button>
+            <Button
+              data-testid="storage-backend-save-and-close"
+              loading={saving}
+              onClick={() => void save()}
+            >
+              {ct("保存并退出")}
+            </Button>
+          </>
+        )}
+      >
+        <p className={styles.dataConfigDesc}>
+          {ct("选择“保存并退出”会先校验并保存当前配置；选择“放弃更改”将丢失本次修改。")}
+        </p>
       </Dialog>
 
       <Dialog
