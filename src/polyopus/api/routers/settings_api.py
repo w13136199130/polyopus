@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from sqlite3 import Connection
+
 from fastapi import APIRouter, Depends, Request
 
 from polyopus import __version__
@@ -16,11 +18,11 @@ router = APIRouter(prefix="/admin/settings", tags=["admin"])
 def get_settings(
     request: Request,
     user: User = Depends(require_permission("settings:read")),
-    conn: object = Depends(get_db),
+    conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     settings = request.app.state.settings
     admin = "*" in user.permissions
-    row = conn.execute(  # type: ignore[attr-defined]
+    row = conn.execute(
         """
         SELECT m.name, p.api_key_enc
         FROM models m JOIN providers p ON p.provider_id = m.provider_id

@@ -15,7 +15,7 @@ import { defineConfig } from "@playwright/test";
  * Browsers: default channel "msedge" (no download on Windows dev boxes);
  * CI sets PW_CHANNEL=chrome (GH runners ship Chrome, not Edge).
  */
-const API_PORT = 8901;
+const API_PORT = Number(process.env.PW_API_PORT ?? 8901);
 
 interface ServerConfig {
   command: string;
@@ -31,7 +31,7 @@ const SERVER_BLOCKS: ServerConfig[] = [
     // --no-sync: a locally running `poly serve` locks the venv scripts and
     // uv's re-install step would fail before the server even starts
     command:
-      "uv run --no-sync python -m polyopus serve --port 8901 --host 127.0.0.1",
+      `uv run --no-sync python -m polyopus serve --port ${API_PORT} --host 127.0.0.1`,
     url: `http://127.0.0.1:${API_PORT}/healthz`,
     cwd: "..",
     reuseExistingServer: !process.env.CI,
@@ -41,6 +41,7 @@ const SERVER_BLOCKS: ServerConfig[] = [
       // embedded FakeModel server, so pin test mode + a strong local key.
       POLY_ENV: "test",
       POLY_SECRET_KEY: "e2e-only-secret-key-32-bytes-minimum",
+      POLY_CONFIG_FILE: join(tmpdir(), "polyopus-e2e-config.json"),
       POLY_DB_PATH: "data/e2e-chat.db",
       POLY_WORKSPACE_DIR: "data/e2e-chat-ws",
       POLY_ADMIN_PASSWORD: "chat-e2e",
@@ -84,7 +85,8 @@ const SERVER_BLOCKS: ServerConfig[] = [
       POLY_API_TARGET: `http://127.0.0.1:${API_PORT}`,
       // esbuild's optimizer child can be blocked from writing inside the
       // workspace by AV/sandbox; keep the dev cache in the OS temp dir.
-      POLY_VITE_CACHE: join(tmpdir(), "polyopus-vite-e2e"),
+      POLY_VITE_CACHE:
+        process.env.POLY_VITE_CACHE || join(tmpdir(), "polyopus-vite-e2e"),
     },
   },
 ];

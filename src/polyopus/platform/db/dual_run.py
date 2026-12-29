@@ -302,6 +302,7 @@ def shadow_read(
 
 
 def _fk_dependencies(conn: Any, table: str) -> list[str]:
+    deps: list[str] = []
     if dialect_of_connection(conn) == POSTGRESQL:
         constraints = pg_information_schema_table("table_constraints")
         column_usage = pg_information_schema_table("constraint_column_usage")
@@ -319,7 +320,6 @@ def _fk_dependencies(conn: Any, table: str) -> list[str]:
             ).fetchall()
         except Exception:  # noqa: BLE001
             return []
-        deps: list[str] = []
         for row in rows:
             item = _row_dict(row)
             ref = str(item.get("table_name") or "")
@@ -330,7 +330,6 @@ def _fk_dependencies(conn: Any, table: str) -> list[str]:
         rows = conn.execute(f"PRAGMA foreign_key_list({_ident(table)})").fetchall()
     except Exception:  # noqa: BLE001
         return []
-    deps: list[str] = []
     for row in rows:
         item = _row_dict(row)
         ref = str(item.get("table") or "")

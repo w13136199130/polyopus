@@ -325,7 +325,11 @@ def list_packs(
     packs = [
         _pack_view(workspace_root, tenant_id, path)
         for path in sorted(root.iterdir())
-        if path.is_dir() and _ID.match(path.name)
+        if (
+            path.is_dir()
+            and _ID.match(path.name)
+            and (path / "pack.json").is_file()
+        )
     ]
     if viewer_id is None:
         return packs

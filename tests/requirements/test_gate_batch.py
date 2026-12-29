@@ -100,6 +100,8 @@ def test_business_tables_carry_tenant_id(env: tuple[Path, TestClient]) -> None:
         "plugin_signatures",
         # global worker-loop lease registry (P1-03): keyed by logical loop name
         "worker_leases",
+        # migration_steps: tenancy flows through migration_runs.run_id
+        "migration_steps",
     }
     missing = []
     for table in tables:

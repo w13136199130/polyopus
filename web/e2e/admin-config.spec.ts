@@ -238,6 +238,7 @@ test("admin: storage backends and auto-backup settings", async ({ page }) => {
   await expect(presetDialog.getByTestId("storage-backend-name")).toHaveValue("本地文件系统");
   await presetDialog.getByRole("button", { name: "取消" }).click();
   await page.getByTestId("admin-storage-tab-mine").click();
+  await page.getByTestId("storage-goto-types").click();
 
   const name = `E2E 本地 ${Date.now()}`;
   const root = join(tmpdir(), "polyopus-e2e-storage", String(Date.now()));

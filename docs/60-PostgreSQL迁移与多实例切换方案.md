@@ -1,6 +1,6 @@
 # 60 · PostgreSQL 迁移、多实例与可回滚切换方案
 
-> 状态：**规划稿（2026-12-25）**。当前实现仍以 `docs/21-数据存储与切换.md`、`docs/17-容量与部署模型.md` 和 D-20 为基线；本文描述目标方案、约束与实施步骤，落地后逐项回填证据，不得把本文当作“已实现”声明。
+> 状态：**已落地并持续回填（2026-12-29 更新）**。单机 SQLite ↔ PostgreSQL（含文件 Local ↔ S3/MinIO）的正向完整热迁移、写屏障/outbox 追平、引用校验、回滚（R2）、进度 UI、真实 PG/MinIO 验收与合并前门禁均已实现；多实例规模化部署（主从、生产压测、实例注册/共享配置）仍按 §12.8 分阶段推进。实现细节与剩余边界见 §14，不得把本文规划项当作全部已实现。
 >
 > 适用范围：PolyOpus 从 SQLite 单机迁移到 PostgreSQL（单实例 / 主从高可用 / 多实例），以及迁移失败或上线后回滚到 SQLite + 默认本地文件目录。
 
@@ -691,3 +691,41 @@ PREFLIGHT
 4. **M1/M2/M3 选择与回滚窗口签字**，以及 S3/MinIO 选型。
 
 **2026-12-28 进展补记：** 已修复真实 PG 迁移链的首批阻塞，包括 `0009` BLOB→BYTEA、`0022/0061` 的 `window` 保留字、`0054` `char()`→`chr()`、`0060` `json_valid`/`WHERE 0`、`0108` 空字符串默认值，以及 PG 迁移按事务包裹（避免失败后半迁移）。在全新库上，`tests/integration/test_pg_integration.py` 在 PostgreSQL 16.16 与 18.7 上均 4/4 通过；`generate_pg_migrations.py --check` 通过。剩余硬阻塞仍为 FTS5/sqlite-vec 的 PG 适配、PG 备份恢复、keyring `rowid`、async tool PG 兼容/降级，以及更完整的 PG 运行时与并发压测。
+
+---
+
+## 14. 实现回填（2026-12-29）
+
+### 14.1 已落地能力
+
+- **完整热迁移协调器**（`domains/storage/coordinator.py`）
+  - 10 个持久化步骤：preflight / 目标库结构 / 数据库初始同步 / 文件初始同步 / 开启最终写屏障 / 数据库最终增量 / outbox 追平 / 文件与引用校验 / 原子切换配置 / 解除写屏障
+  - SQLite 读事务快照保证同步与校验一致；跨库复制兼容 FTS 影子表排除、外键顺序、保留字引用、SQLite/float32 精度差异
+  - 复制完成后同步 PostgreSQL identity/serial 序列，避免切流后新增数据主键冲突
+  - 目标库迁移任务、写屏障、租约、迁移记录在切换后自动收尾，不会残留活动写屏障或“运行中”任务
+- **R2 回滚协调器**（`domains/storage/rollback.py`）
+  - 写屏障内 S3 → 本地反向同步、outbox 追平、文件/引用校验、PG 快照、临时 SQLite 构建、反向复制、行数/摘要校验、配置切换
+  - 旧 SQLite 自动备份为 `polyopus.db.pre-rollback-<runId>.bak`
+  - 回滚后保留 PostgreSQL 连接串配置（加密保存），并重建 SQLite 知识派生索引
+- **文件存储抽象与安全**
+  - 四类文件：`attachments`、`exports`、`plugins`、`workspace`（工作区含技能包，且已按 `tenant/user/agent` 区分）
+  - S3/MinIO 兼容存储、内容寻址附件、插件包镜像、删除对象回收区与一键清理
+  - 文件迁移方向按当前默认存储限制：当前本地只允许本地 → 对象存储；当前对象存储只允许对象存储 → 本地
+  - 文件清单不再在 1000 条处截断
+- **配置与密钥**
+  - `config.json` 的 PostgreSQL 连接串使用 `secretbox`（purpose=`settings`）加密为 `url_enc`，配置文件只保留脱敏 `url`；启动/保存/迁移切换均可解密与回退
+  - 迁移任务内部的目标/源 PG URL 使用 purpose=`migration` 加密保存，接口只返回脱敏值
+  - S3/MinIO `secretAccessKey` 保持加密只写；endpoint/bucket/prefix/accessKeyId 作为非敏感路由元数据明文展示
+  - 多实例需保持相同 `POLY_SECRET_KEY`/keyring、数据库目标与共享存储配置；`poly doctor` 与管理端系统设置展示部署指纹和密钥指纹
+- **运行诊断与门禁**
+  - `poly doctor` 按当前运行目标（SQLite/PostgreSQL）检查数据库、迁移、默认存储、部署指纹与模型
+  - CI PG16/PG18 job 增加真实 PostgreSQL 运行时核心 API 冒烟（59 个接口 + 授权/分组/工作区写入）
+  - 真实 PostgreSQL `pg_dump` 自定义格式备份、加密、隔离库 `pg_restore` 校验和自动备份演练通过
+  - 真实 PG + MinIO 隔离环境完成 SQLite → PG + S3 → 模拟切后写入 → 回滚 SQLite + 本地的闭环验收
+
+### 14.2 当前保留边界
+
+- `data/backups/` 备份目录、`data/storage-cache/`、`data/storage-trash/` 不在文件迁移/回滚范围；备份目录请使用备份页或 `backup_s3_*` 异地备份配置处理
+- PostgreSQL 备份依赖本机 `pg_dump/pg_restore`，恢复必须指向新数据库；页面一键恢复适用于 SQLite 备份
+- 文件迁移/完整热迁移/回滚界面会明确提示以上范围边界
+- 多实例生产仍需：共享 PostgreSQL + 共享 S3/MinIO + 一致密钥/部署指纹 + 明确 API/worker 分离拓扑；M2 主从与 M3 规模压测/实例注册仍按后续阶段推进

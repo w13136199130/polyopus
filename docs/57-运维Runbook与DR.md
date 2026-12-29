@@ -25,7 +25,7 @@ pnpm --dir web install --frozen-lockfile
 uv run poly migrate --check
 uv run poly migrate
 
-# 环境自检（Python/SQLite FTS5/data dir/migrations/clock/model）
+# 环境自检（Python/部署指纹与密钥指纹/数据库连接与迁移/默认存储/SQLite/模型）
 uv run poly doctor
 
 # 启动（嵌入式 worker）
@@ -41,7 +41,10 @@ uv run python scripts/smoke_startup.py
 ```
 
 - 生产环境必须设置强 `POLY_SECRET_KEY`，禁止 `POLY_ALLOW_FAKE_MODEL=1`；`validate_runtime_settings` 会 fail-fast。
-- 单机默认 SQLite（WAL）；需要横向扩展时按 `docs/54` LV2-02 先执行 `poly db compare/shadow/verify` 再切 PostgreSQL。
+- 单机默认 SQLite（WAL）；需要横向扩展时先在「存储 → 迁移与回滚」执行完整热迁移，再按 `docs/60` 配置共享 PostgreSQL/MinIO 与独立 worker。
+- 多实例要求所有实例使用相同的 `POLY_SECRET_KEY`/keyring、数据库目标、默认存储与部署指纹；用 `poly doctor` 和「设置 → 系统（只读）」核对部署指纹与密钥指纹，必须一致。
+- `config.json` 中的 PostgreSQL 连接串以 `url_enc` 加密保存，界面与接口仅显示脱敏地址；丢失或更换 `POLY_SECRET_KEY` 会导致密文无法解密，变更密钥前先按 §5 配置 keyring。
+- 文件迁移/回滚范围仅包含附件、导出、插件、工作区；`data/backups`、`storage-cache`、`storage-trash` 不在迁移范围内，备份目录请使用独立备份流程。
 - 每次发布后确认 `/metrics` 中的 `poly_slo_*`、`poly_backup_rto_seconds` 与告警规则正常。
 
 ## 3. 升级与回滚
@@ -76,7 +79,8 @@ uv run python scripts/upgrade_drill.py \
 
 ## 4. 备份、异地复制与恢复演练
 
-- 本地备份：SQLite backup API 一致性快照 + workspace tar.gz + artifacts JSONL，文件使用 AES-256-GCM 加密（`POLYBOX1` 信封，keyring 由 `POLY_SECRET_KEY` 派生），记录 `dbSha256`、加密文件 checksum、schema version。
+- 本地备份：SQLite 使用 backup API 一致性快照，PostgreSQL 使用本机 `pg_dump --format=custom`（`db.pgdump.enc`）；workspace tar.gz + artifacts JSONL，文件使用 AES-256-GCM 加密（`POLYBOX1` 信封，keyring 由 `POLY_SECRET_KEY` 派生），记录 checksum、schema version。
+- PostgreSQL 恢复必须恢复到新数据库（`pg_restore`）；恢复演练会自动创建临时库校验 schema/表/完整性，页面上传与一键恢复仅适用于 SQLite 备份。
 - 自动备份：`PUT /api/v1/admin/backup/auto` 或 CLI `poly backup --auto`；worker `backup_auto` 循环执行。
 - 异地/对象存储：
   - 目录：`POLY_BACKUP_OFFSITE_DIR=/mnt/dr-backups` 或 `poly backup --offsite-dir <dir>`

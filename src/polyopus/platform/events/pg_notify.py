@@ -98,8 +98,10 @@ class PgNotifyListener:
 
     def _run(self) -> None:
         try:
-            import psycopg  # type: ignore[import-not-found]
-            from psycopg.rows import dict_row  # type: ignore[import-not-found]
+            import importlib
+
+            psycopg = importlib.import_module("psycopg")
+            dict_row = importlib.import_module("psycopg.rows").dict_row
 
             conn = psycopg.connect(
                 self.dsn, autocommit=True, row_factory=dict_row,

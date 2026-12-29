@@ -221,6 +221,7 @@ def _spawn_serve(db: Path, tmp: Path, port: int, workers: bool) -> subprocess.Po
 
     env = {
         **{k: v for k, v in os.environ.items() if not k.startswith("POLY_")},
+        "POLY_CONFIG_FILE": str(tmp / "config.json"),
         "POLY_DB_PATH": str(db),
         "POLY_WORKSPACE_DIR": str(tmp / "ws"),
         "POLY_ADMIN_PASSWORD": "restart-pass",

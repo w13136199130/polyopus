@@ -118,6 +118,7 @@ def run_smoke(*, timeout: float = 60.0) -> dict[str, Any]:
         env["PYTHONPATH"] = os.pathsep.join(pythonpath)
         env.update({
             "POLY_ENV": "dev",
+            "POLY_CONFIG_FILE": str(temp / "config.json"),
             "POLY_DB_PATH": str(db_path),
             "POLY_DATA_DIR": str(data_dir),
             "POLY_WORKSPACE_DIR": str(workspace),
