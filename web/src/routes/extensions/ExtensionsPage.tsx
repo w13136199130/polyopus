@@ -1,12 +1,13 @@
 /** Compatibility route `/extensions`: plugin management reuses the admin console,
  * plus the global tool registry and per-expert tool bindings. */
+import { apiErrorMessage } from "@/lib/api/client";
 
 import { useEffect, useState } from "react";
 import { Navigate, useSearchParams } from "react-router";
 import { Button, Empty, ErrorState, Loading, Switch, Tabs, useToastFeedback } from "@/components/ui";
 import { PageShell } from "@/layouts/PageShell";
 import { useT } from "@/lib/i18n";
-import { connectivityText, useConnectivityT } from "@/lib/connectivityI18n";
+import { useConnectivityT } from "@/lib/connectivityI18n";
 import { useCan } from "@/lib/auth/permissions";
 import type { AgentToolBinding } from "@/lib/api/wire";
 import { useAgents } from "@/features/agents/api";
@@ -22,7 +23,7 @@ import styles from "./ExtensionsPage.module.css";
 type Tab = "plugins" | "tools" | "agent";
 
 function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : connectivityText("操作失败");
+  return apiErrorMessage(error);
 }
 
 function AgentToolsPanel({ onNotice }: { onNotice: (message: string) => void }) {

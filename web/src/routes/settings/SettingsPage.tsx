@@ -4,6 +4,7 @@
  * security (MFA, step-up, API keys). Server-owned instance settings stay
  * read-only at the bottom of the account tab.
  */
+import { apiErrorMessage } from "@/lib/api/client";
 
 import { useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
@@ -11,7 +12,7 @@ import { Button, Empty, ErrorState, Loading, Tabs, useToastFeedback } from "@/co
 import { PageShell } from "@/layouts/PageShell";
 import { useT } from "@/lib/i18n";
 import {
-  useWorkspaceSettingsT, workspaceSettingsText,
+  useWorkspaceSettingsT,
 } from "@/lib/workspaceSettingsI18n";
 import { useSession } from "@/lib/auth/session";
 import {
@@ -57,7 +58,7 @@ const NOTIFY_ITEMS: Array<[string, string, string]> = [
 ];
 
 function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : workspaceSettingsText("操作失败");
+  return apiErrorMessage(error);
 }
 
 function notifyKey(key: string): string {

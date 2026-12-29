@@ -3,13 +3,14 @@
 import { useState } from "react";
 import { Button, ErrorState, Loading, Switch } from "@/components/ui";
 import type { ModelServiceFamily, ModelServiceRow } from "@/lib/api/wire";
+import { apiErrorMessage } from "@/lib/api/client";
 import { adminModelsText, useAdminModelsT } from "@/lib/adminModelsI18n";
 import { getLocale } from "@/lib/i18n";
 import { useUpdateModelService } from "@/features/admin/api";
 import styles from "./AdminConfig.module.css";
 
 export function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : adminModelsText("操作失败");
+  return apiErrorMessage(error);
 }
 
 const KIND_LABEL: Record<string, string> = {

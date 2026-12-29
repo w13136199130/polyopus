@@ -1,4 +1,5 @@
 /** Admin storage: Octop-style storage management with backend gallery and backend CRUD. */
+import { apiErrorMessage } from "@/lib/api/client";
 
 import { useEffect, useRef, useState } from "react";
 import { Button, Dialog, ErrorState, Loading, Tabs } from "@/components/ui";
@@ -34,7 +35,7 @@ function bytes(value: number): string {
 }
 
 function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : adminOpsText("操作失败");
+  return apiErrorMessage(error);
 }
 
 function statusTone(status: StorageBackendStatus): string {

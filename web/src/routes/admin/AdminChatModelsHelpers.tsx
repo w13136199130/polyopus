@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Switch } from "@/components/ui";
 import icons from "@/layouts/icons";
+import { apiErrorMessage } from "@/lib/api/client";
 import { adminModelsText, useAdminModelsT } from "@/lib/adminModelsI18n";
 import type {
   ProviderModelCaps,
@@ -12,7 +13,7 @@ import type {
 import styles from "./AdminConfig.module.css";
 
 export function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : adminModelsText("操作失败");
+  return apiErrorMessage(error);
 }
 
 export function kindLabel(kind: string): string {

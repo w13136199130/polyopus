@@ -1,5 +1,5 @@
+import { apiErrorMessage } from "@/lib/api/client";
 import type { HttpsCheckResult } from "@/lib/api/wire";
-import { adminOpsText } from "@/lib/adminOpsI18n";
 import styles from "./AdminApp.module.css";
 
 export type SubTab =
@@ -54,7 +54,7 @@ export function SvgIcon({ path, size = 15 }: { path: string; size?: number }) {
 }
 
 export function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : adminOpsText("操作失败");
+  return apiErrorMessage(error);
 }
 
 export const CAPTCHA_OPTIONS: Array<[string, string]> = [

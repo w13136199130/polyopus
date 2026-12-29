@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ApiError,
   UNAUTHORIZED_EVENT,
+  apiErrorMessage,
   apiFetch,
   errorIntent,
   newTraceId,
@@ -146,6 +147,31 @@ describe("errorIntent mapping (docs/49 §7.3)", () => {
   ];
   it.each(cases)("%s %s -> %s", (status, code, intent) => {
     expect(errorIntent(new ApiError(status, code, ""))).toBe(intent);
+  });
+});
+
+describe("apiErrorMessage", () => {
+  it("keeps server messages and appends structured validation reasons", () => {
+    expect(apiErrorMessage(new ApiError(
+      400, "VALIDATION_FAILED", "Validation failed", undefined, {
+        reason: "targetDatabaseUrl",
+      },
+    ))).toBe("Validation failed: targetDatabaseUrl");
+  });
+
+  it("uses code and reason when the server sent only a bare code", () => {
+    expect(apiErrorMessage(new ApiError(
+      409, "CONFLICT", "CONFLICT", undefined, {
+        reason: "direction_unavailable",
+      },
+    ))).toBe("CONFLICT: direction_unavailable");
+  });
+
+  it("adds trace ids to server failures and falls back for unknown errors", () => {
+    expect(apiErrorMessage(new ApiError(
+      500, "INTERNAL_ERROR", "boom", "tr_123",
+    ))).toBe("boom [tr_123]");
+    expect(apiErrorMessage("oops", "fallback")).toBe("fallback");
   });
 });
 

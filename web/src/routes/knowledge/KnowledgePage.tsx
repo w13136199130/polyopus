@@ -2,13 +2,14 @@
  * 知识库 (docs/52 §9): 左库卡片列 + 右文档面板；文档默认卡片视图，
  * 设置与编辑都改成右侧抽屉，检索测试保留为 PolyOpus 自有 Tab。
  */
+import { apiErrorMessage } from "@/lib/api/client";
 
 import { useDeferredValue, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button, Empty, Tabs, useToastFeedback } from "@/components/ui";
 import { PageShell } from "@/layouts/PageShell";
 import { useT } from "@/lib/i18n";
-import { knowledgeText, useKnowledgeT } from "@/lib/knowledgeI18n";
+import { useKnowledgeT } from "@/lib/knowledgeI18n";
 import { useCan } from "@/lib/auth/permissions";
 import { useSession } from "@/lib/auth/session";
 import { knowledge } from "@/lib/api/endpoints";
@@ -49,7 +50,7 @@ function bytesToBase64(bytes: Uint8Array): string {
 }
 
 function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : knowledgeText("操作失败");
+  return apiErrorMessage(error);
 }
 
 function downloadJson(name: string, value: unknown) {

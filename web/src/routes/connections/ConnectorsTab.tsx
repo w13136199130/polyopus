@@ -3,6 +3,7 @@
  * instances as a card grid, a category-filtered built-in catalog, and custom
  * MCP servers with visual / JSON editing. Credentials stay write-only.
  */
+import { apiErrorMessage } from "@/lib/api/client";
 
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router";
@@ -98,7 +99,7 @@ function Glyph({ name, size = 22 }: { name: keyof typeof paths; size?: number })
 }
 
 function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : connectivityText("操作失败");
+  return apiErrorMessage(error);
 }
 
 function initials(name: string): string {

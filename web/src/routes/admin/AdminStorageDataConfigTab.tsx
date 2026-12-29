@@ -1,4 +1,5 @@
 /** Admin data configuration: SQLite (read-only default) and PostgreSQL profiles. */
+import { apiErrorMessage } from "@/lib/api/client";
 
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -8,13 +9,13 @@ import {
   useSaveAppConfig,
 } from "@/features/admin/api";
 import type { StorageSnapshot } from "@/lib/api/wire";
-import { adminOpsText, useAdminOpsT } from "@/lib/adminOpsI18n";
+import { useAdminOpsT } from "@/lib/adminOpsI18n";
 import styles from "./AdminConfig.module.css";
 
 type DbKind = "sqlite" | "postgresql";
 
 function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : adminOpsText("操作失败");
+  return apiErrorMessage(error);
 }
 
 function maskDsn(url: string): string {

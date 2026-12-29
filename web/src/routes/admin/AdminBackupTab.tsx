@@ -1,4 +1,5 @@
 /** Admin → 应用设置 / 备份与恢复: snapshots, upload, auto-backup and jobs. */
+import { apiErrorMessage } from "@/lib/api/client";
 
 import { useEffect, useRef, useState } from "react";
 import {
@@ -21,7 +22,7 @@ import {
 import styles from "./AdminApp.module.css";
 
 function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : adminOpsText("操作失败");
+  return apiErrorMessage(error);
 }
 
 function statusBadge(status: string): string {
@@ -220,6 +221,15 @@ export function AdminBackupTab({
           <p>{ct("系统备份保存在以下目录，可下载或一键恢复。")}</p>
           {backupDir ? <p className={styles.mono}>{backupDir}</p> : null}
         </div>
+      </div>
+
+      <div className={styles.warnBanner} data-testid="backup-boundary-note">
+        <span className={styles.infoBannerIcon}>
+          <SvgIcon path={ICON_INFO} size={14} />
+        </span>
+        <span>
+          {ct("文件迁移只同步附件、导出、插件和工作区，data/backups 备份目录不会随迁移自动上传。PostgreSQL 备份使用 pg_dump，恢复必须恢复到新数据库；本页上传与一键恢复适用于 SQLite 备份。异地备份通过 backup_s3_* 部署配置启用。")}
+        </span>
       </div>
 
       <div className={styles.toolbar}>

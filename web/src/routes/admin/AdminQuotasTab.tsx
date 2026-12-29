@@ -1,4 +1,5 @@
 /** Admin → quotas: rule list plus the CAP-22b user × expert matrix. */
+import { apiErrorMessage } from "@/lib/api/client";
 
 import { useRef, useState } from "react";
 import { Button, Empty, ErrorState, Loading } from "@/components/ui";
@@ -16,7 +17,7 @@ import {
 import styles from "./AdminConfig.module.css";
 
 function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : adminUsersText("操作失败");
+  return apiErrorMessage(error);
 }
 
 function keyOf(userId: string, agentId: string): string {

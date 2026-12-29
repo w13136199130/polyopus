@@ -3,11 +3,12 @@
  * sources; the secret is rendered once, immediately after creation, and is
  * never read back from the API.
  */
+import { apiErrorMessage } from "@/lib/api/client";
 
 import { useState } from "react";
 import { Button, Dialog, Drawer, Empty, ErrorState, Loading, useToastFeedback } from "@/components/ui";
 import { getLocale } from "@/lib/i18n";
-import { connectivityText, useConnectivityT } from "@/lib/connectivityI18n";
+import { useConnectivityT } from "@/lib/connectivityI18n";
 import { useCan } from "@/lib/auth/permissions";
 import { useSession } from "@/lib/auth/session";
 import { GroupGrantPicker } from "@/features/grants/GroupGrantPicker";
@@ -27,7 +28,7 @@ import type { SourceView } from "@/lib/api/wire";
 import styles from "./SourcesTab.module.css";
 
 function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : connectivityText("操作失败");
+  return apiErrorMessage(error);
 }
 
 function fmtTime(ts: number | null): string {

@@ -1,4 +1,5 @@
 /** Admin → 安全防护: Octop-style security tabs backed by real settings. */
+import { apiErrorMessage } from "@/lib/api/client";
 
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
@@ -40,7 +41,7 @@ const RULE_ACTION_LABELS: Record<string, string> = {
 };
 
 function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : adminOpsText("操作失败");
+  return apiErrorMessage(error);
 }
 
 function toolLabel(

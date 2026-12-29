@@ -1,4 +1,5 @@
 /** Admin → 角色管理: role templates with permission picker. */
+import { apiErrorMessage } from "@/lib/api/client";
 
 import { useMemo, useState } from "react";
 import {
@@ -28,7 +29,7 @@ import {
 import styles from "./AdminUsers.module.css";
 
 function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : adminUsersText("操作失败");
+  return apiErrorMessage(error);
 }
 
 function RoleAvatar({ name }: { name: string }) {

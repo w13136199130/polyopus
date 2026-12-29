@@ -1,4 +1,5 @@
 /** Admin → 用户分组: groups organise members; resource grants ship later. */
+import { apiErrorMessage } from "@/lib/api/client";
 
 import { useMemo, useState } from "react";
 import {
@@ -19,13 +20,13 @@ import {
 } from "@/features/admin/api";
 import { useGroupAccessSummary, useRevokeGrants } from "@/features/grants/api";
 import type { GroupRow } from "@/lib/api/wire";
-import { adminUsersText, useAdminUsersT } from "@/lib/adminUsersI18n";
+import { useAdminUsersT } from "@/lib/adminUsersI18n";
 import { UserAvatar } from "./UserAvatar";
 import { formatDateTime, roleLabel } from "./userMeta";
 import styles from "./AdminUsers.module.css";
 
 function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : adminUsersText("操作失败");
+  return apiErrorMessage(error);
 }
 
 function GroupAvatar({ name }: { name: string }) {

@@ -1,8 +1,9 @@
 /** Admin storage migrations: file sync, full hot migration, rollback, recycle area. */
+import { apiErrorMessage } from "@/lib/api/client";
 
 import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Button, Tabs } from "@/components/ui";
+import { Button, Dialog, Tabs } from "@/components/ui";
 import {
   useCancelStorageMigration,
   useCancelStorageMigrationRun,
@@ -155,7 +156,7 @@ function runMetrics(run: MigrationRun, mode: "forward" | "rollback") {
 }
 
 function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : adminOpsText("操作失败");
+  return apiErrorMessage(error);
 }
 
 function migrationStatusLabel(status: StorageMigrationStatus): string {
@@ -292,6 +293,10 @@ export function AdminStorageMigrationTab({
   >("all");
   const [trashSearch, setTrashSearch] = useState("");
   const [trashPage, setTrashPage] = useState(1);
+  const [purgeRowTarget, setPurgeRowTarget] = useState<StorageTrashRow | null>(
+    null,
+  );
+  const [purgeFilteredOpen, setPurgeFilteredOpen] = useState(false);
   const statusRef = useRef<Record<string, string>>({});
   const fileFormHydratedRef = useRef<string>("");
   const forwardFormHydratedRef = useRef<string>("");
@@ -636,32 +641,27 @@ export function AdminStorageMigrationTab({
     }
   }
 
-  async function purgeTrashItem(row: StorageTrashRow) {
-    if (!window.confirm(ct("确定永久删除回收区文件 {key}？", {
-      key: row.key,
-    }))) {
-      return;
-    }
+  async function purgeTrashItem() {
+    if (!purgeRowTarget) return;
     try {
-      await purgeTrash.mutateAsync(row.trashId);
-      onNotice(ct("已永久清理回收区文件 {key}", { key: row.key }));
+      await purgeTrash.mutateAsync(purgeRowTarget.trashId);
+      onNotice(ct("已永久清理回收区文件 {key}", {
+        key: purgeRowTarget.key,
+      }));
+      setPurgeRowTarget(null);
     } catch (error) {
       onError(messageOf(error));
     }
   }
 
+  function askPurgeFilteredTrash() {
+    if (filteredTrashRows.length === 0) return;
+    setPurgeFilteredOpen(true);
+  }
+
   async function purgeFilteredTrash() {
     const count = filteredTrashRows.length;
     if (count === 0) return;
-    const size = filteredTrashRows.reduce(
-      (total, row) => total + Math.max(0, row.size || 0), 0,
-    );
-    if (!window.confirm(ct(
-      "确定永久清理当前筛选的 {count} 个回收区对象（{size}）？此操作不可恢复。",
-      { count, size: bytes(size) },
-    ))) {
-      return;
-    }
     try {
       const result = await purgeAllTrash.mutateAsync({
         category: trashCategory === "all" ? undefined : trashCategory,
@@ -675,6 +675,7 @@ export function AdminStorageMigrationTab({
           count: result.failed,
         }));
       }
+      setPurgeFilteredOpen(false);
     } catch (error) {
       onError(messageOf(error));
     }
@@ -935,6 +936,12 @@ export function AdminStorageMigrationTab({
             <h2>{ct("文件迁移")}</h2>
             <p>{ct("将本地附件、导出、插件和工作区文件增量迁移到当前默认的 S3 兼容存储，或从对象存储迁回本地。")}</p>
           </div>
+          <div
+            className={`${styles.alert} ${styles.alertInfo}`}
+            data-testid="storage-migration-boundary-note"
+          >
+            {ct("迁移范围仅包含附件、导出文件、插件包和工作区文件；data/backups 备份目录、storage-cache 缓存和 storage-trash 回收区不在此次迁移中。")}
+          </div>
           <div className={styles.migrationGrid}>
             <label className={styles.field}>
               <span>{ct("迁移方向")}</span>
@@ -1180,6 +1187,9 @@ export function AdminStorageMigrationTab({
             <h2>{ct("完整热迁移")}</h2>
             <p>{ct("按步骤执行数据库前向迁移、最终写屏障、文件 outbox 追平、文件/引用校验与原子配置切换。")}</p>
           </div>
+          <div className={`${styles.alert} ${styles.alertInfo}`}>
+            {ct("完整热迁移会同步数据库和所选类别文件；data/backups 备份目录不包含在内，请单独执行备份或配置异地备份。")}
+          </div>
           {runtimeIsPostgres ? (
             <div
               className={`${styles.alert} ${styles.alertWarn}`}
@@ -1309,6 +1319,9 @@ export function AdminStorageMigrationTab({
             <h2>{ct("回滚到 SQLite + 本地目录")}</h2>
             <p>{ct("在写屏障内从 PostgreSQL 与对象存储反向迁移到 SQLite 和本地默认目录，校验通过后备份旧 SQLite 并切回配置。")}</p>
           </div>
+          <div className={`${styles.alert} ${styles.alertInfo}`}>
+            {ct("回滚会恢复数据库、所选文件类别和配置；data/backups 备份目录与缓存不在回滚范围内。")}
+          </div>
           <label className={styles.field}>
             <span>{ct("SQLite 回滚目标（默认固定路径，不支持调整）")}</span>
             <input
@@ -1406,7 +1419,7 @@ export function AdminStorageMigrationTab({
                 data-testid="storage-trash-purge-all"
                 loading={purgeAllTrash.isPending}
                 disabled={filteredTrashRows.length === 0}
-                onClick={() => void purgeFilteredTrash()}
+                onClick={askPurgeFilteredTrash}
               >
                 {trashCategory !== "all" || trashSearch.trim()
                   ? ct("一键清理筛选结果（{count}）", {
@@ -1550,7 +1563,7 @@ export function AdminStorageMigrationTab({
                             className={styles.danger}
                             data-testid="storage-trash-purge"
                             loading={purgeTrash.isPending}
-                            onClick={() => void purgeTrashItem(row)}
+                            onClick={() => setPurgeRowTarget(row)}
                           >
                             {ct("永久清理")}
                           </Button>
@@ -1591,6 +1604,90 @@ export function AdminStorageMigrationTab({
           )}
         </section>
       ) : null}
+
+      <Dialog
+        open={purgeRowTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) setPurgeRowTarget(null);
+        }}
+        title={ct("永久清理回收区对象")}
+        width={430}
+        footerVariant="plain"
+        footer={(
+          <>
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => setPurgeRowTarget(null)}
+            >
+              {ct("取消")}
+            </Button>
+            <Button
+              size="sm"
+              variant="danger"
+              loading={purgeTrash.isPending}
+              onClick={() => void purgeTrashItem()}
+            >
+              {ct("永久清理")}
+            </Button>
+          </>
+        )}
+      >
+        <div className={styles.unsavedPrompt}>
+          <span className={styles.unsavedPromptIcon}>!</span>
+          <div className={styles.unsavedPromptBody}>
+            <b>
+              {ct("确定永久删除回收区文件 {key}？", {
+                key: purgeRowTarget?.key ?? "",
+              })}
+            </b>
+            <p>{ct("此操作不可恢复。")}</p>
+          </div>
+        </div>
+      </Dialog>
+
+      <Dialog
+        open={purgeFilteredOpen}
+        onOpenChange={(open) => {
+          if (!open) setPurgeFilteredOpen(false);
+        }}
+        title={ct("一键清理回收区对象")}
+        width={430}
+        footerVariant="plain"
+        footer={(
+          <>
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => setPurgeFilteredOpen(false)}
+            >
+              {ct("取消")}
+            </Button>
+            <Button
+              size="sm"
+              variant="danger"
+              loading={purgeAllTrash.isPending}
+              onClick={() => void purgeFilteredTrash()}
+            >
+              {ct("永久清理")}
+            </Button>
+          </>
+        )}
+      >
+        <div className={styles.unsavedPrompt}>
+          <span className={styles.unsavedPromptIcon}>!</span>
+          <div className={styles.unsavedPromptBody}>
+            <b>
+              {ct("确定永久清理当前筛选的 {count} 个回收区对象（{size}）？此操作不可恢复。", {
+                count: filteredTrashRows.length,
+                size: bytes(filteredTrashRows.reduce(
+                  (total, row) => total + Math.max(0, row.size || 0), 0,
+                )),
+              })}
+            </b>
+          </div>
+        </div>
+      </Dialog>
     </div>
   );
 }

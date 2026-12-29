@@ -1,12 +1,13 @@
 /** Shared helpers and small view pieces for the admin plugins tab. */
 
+import { apiErrorMessage } from "@/lib/api/client";
 import type { PluginRow } from "@/lib/api/wire";
 import { adminOpsText } from "@/lib/adminOpsI18n";
 import { getLocale } from "@/lib/i18n";
 import styles from "./AdminPlugins.module.css";
 
 export function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : adminOpsText("操作失败");
+  return apiErrorMessage(error);
 }
 
 export function Icon({ path, size = 16 }: { path: string; size?: number }) {

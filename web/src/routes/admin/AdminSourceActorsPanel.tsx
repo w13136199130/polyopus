@@ -1,4 +1,5 @@
 /** Admin → 用户管理 · 外部身份: source_actors mapping management (D-01). */
+import { apiErrorMessage } from "@/lib/api/client";
 
 import { useMemo, useState } from "react";
 import {
@@ -40,7 +41,7 @@ const EMPTY_FORM: ActorForm = {
 };
 
 function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : adminUsersText("操作失败");
+  return apiErrorMessage(error);
 }
 
 function statusLabel(status: string): string {

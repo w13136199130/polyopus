@@ -1,3 +1,4 @@
+import { apiErrorMessage } from "@/lib/api/client";
 import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button, Dialog, Drawer } from "@/components/ui";
@@ -50,7 +51,7 @@ const CREDENTIALS: Record<string, Array<[key: string, label: string, secret?: bo
 };
 
 function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : connectivityText("操作失败");
+  return apiErrorMessage(error);
 }
 
 function authText(value: string): string {

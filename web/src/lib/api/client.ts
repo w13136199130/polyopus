@@ -136,6 +136,39 @@ export type ErrorIntent =
   | "rate-limit" // 429: cooldown
   | "server"; // 5xx / unknown: retryable ErrorState + traceId
 
+/**
+ * Human-readable message for toasts/error states. Keeps the server message,
+ * adds structured validation/conflict reasons when the server only sent a
+ * generic code, and exposes the trace id for 5xx troubleshooting.
+ */
+export function apiErrorMessage(error: unknown, fallback = "操作失败"): string {
+  if (error instanceof ApiError) {
+    const message = error.message && error.message !== error.code
+      ? error.message
+      : "";
+    const reason = typeof error.details?.reason === "string"
+      ? error.details.reason.trim()
+      : "";
+    let text = message || reason || error.code || fallback;
+    if (!message && reason && error.code) {
+      text = `${error.code}: ${reason}`;
+    } else if (
+      message
+      && error.code === "VALIDATION_FAILED"
+      && reason
+      && !message.includes(reason)
+    ) {
+      text = `${message}: ${reason}`;
+    }
+    if (error.traceId && error.status >= 500) {
+      text = `${text} [${error.traceId}]`;
+    }
+    return text;
+  }
+  if (error instanceof Error && error.message) return error.message;
+  return fallback;
+}
+
 export function errorIntent(error: ApiError): ErrorIntent {
   switch (error.status) {
     case 401:

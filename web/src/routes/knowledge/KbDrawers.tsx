@@ -1,13 +1,14 @@
+import { apiErrorMessage } from "@/lib/api/client";
 import { useEffect, useState } from "react";
 import { Button, Drawer, Switch, useToast } from "@/components/ui";
 import { GroupGrantPicker } from "@/features/grants/GroupGrantPicker";
 import type { KnowledgeBaseRow } from "@/lib/api/wire";
 import { getLocale } from "@/lib/i18n";
-import { knowledgeText, useKnowledgeT } from "@/lib/knowledgeI18n";
+import { useKnowledgeT } from "@/lib/knowledgeI18n";
 import styles from "./KbDrawers.module.css";
 
 function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : knowledgeText("操作失败");
+  return apiErrorMessage(error);
 }
 
 export function CreateKbDrawer({

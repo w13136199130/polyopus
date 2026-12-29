@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Switch } from "@/components/ui";
 import icons, { type IconName } from "@/layouts/icons";
+import { apiErrorMessage } from "@/lib/api/client";
 import type { QuotaRow, RoleRow } from "@/lib/api/wire";
 import { adminUsersText, useAdminUsersT } from "@/lib/adminUsersI18n";
 import { AVATAR_PRESETS } from "./userMeta";
@@ -54,7 +55,7 @@ export const EMPTY_NEW_USER: NewUserForm = {
 };
 
 export function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : adminUsersText("操作失败");
+  return apiErrorMessage(error);
 }
 
 export function rolePermissions(role: string, roles: RoleRow[]): string[] {
