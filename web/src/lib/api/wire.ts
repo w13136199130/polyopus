@@ -1520,6 +1520,8 @@ export interface AppConfigFile {
     driver: string;
     sqlite_path: string;
     url: string;
+    urlConfigured?: boolean;
+    urlMasked?: string;
   };
   tls: {
     enabled: boolean;

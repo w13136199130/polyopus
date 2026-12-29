@@ -280,7 +280,7 @@ export function AdminAppConfigSection({
                                 })}
                               />
                               <p className={styles.hint}>
-                                {ct("仅保存 PostgreSQL 连接配置；SQLite 与 PostgreSQL 之间的数据切换请使用「存储 → 完整热迁移」或「回滚到 SQLite + 本地目录」，切换后重启生效。")}
+                                {ct("连接串会加密保存在 config.json 中并脱敏显示；修改时输入完整连接串。SQLite 与 PostgreSQL 之间的数据切换请使用「存储 → 完整热迁移」或「回滚到 SQLite + 本地目录」，切换后重启生效。")}
                               </p>
                             </label>
                           </div>

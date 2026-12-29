@@ -185,7 +185,7 @@ def test_migration_job_lifecycle(
     conn.execute(
         "INSERT INTO storage_backends (backend_id, tenant_id, name, kind,"
         " config_json, secret_enc, status, is_default, created_at, updated_at)"
-        " VALUES ('sb_job', 'default', 'MinIO', 's3', ?, ?, 'active', 1,"
+        " VALUES ('sb_job', 'default', 'MinIO', 's3', ?, ?, 'active', 0,"
         " ?, ?)",
         (
             json.dumps({
@@ -251,6 +251,26 @@ def test_migration_job_lifecycle(
     )
     assert [item["jobId"] for item in listed] == [job["jobId"]]
 
+    # Current default is local, so S3 -> local cannot be selected.
+    with pytest.raises(AppError) as reverse_blocked:
+        storage_migrate.start_migration_job(
+            conn, tenant_id="default", user_id="u1", settings=settings,
+            direction="s3_to_local", categories=["attachments"], dry_run=True,
+        )
+    assert reverse_blocked.value.code == "CONFLICT"
+    assert reverse_blocked.value.details["reason"] == "direction_unavailable"
+
+    conn.execute(
+        "UPDATE storage_backends SET is_default = 1 WHERE backend_id = 'sb_job'",
+    )
+    conn.commit()
+    # Current default is now S3, so local -> S3 is blocked instead.
+    with pytest.raises(AppError) as forward_blocked:
+        storage_migrate.start_migration_job(
+            conn, tenant_id="default", user_id="u1", settings=settings,
+            direction="local_to_s3", categories=["attachments"], dry_run=True,
+        )
+    assert forward_blocked.value.code == "CONFLICT"
     pending = storage_migrate.start_migration_job(
         conn, tenant_id="default", user_id="u1", settings=settings,
         direction="s3_to_local", categories=["attachments"], dry_run=True,

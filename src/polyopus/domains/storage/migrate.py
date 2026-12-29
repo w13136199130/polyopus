@@ -6,7 +6,7 @@ import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 from polyopus.config import Settings
 from polyopus.domains.audit import service as audit
@@ -116,6 +116,75 @@ def _cache_root(
     return layout.cache_root(category, data_dir=data_dir, backend_id=backend_id)
 
 
+def _active_s3_backend(
+    conn: sqlite3.Connection, *, tenant_id: str,
+) -> Any | None:
+    """Prefer the default S3 backend, else the newest active S3 backend."""
+    return conn.execute(
+        "SELECT * FROM storage_backends WHERE tenant_id = ?"
+        " AND kind = 's3' AND status = 'active'"
+        " ORDER BY CASE WHEN is_default = 1 THEN 0 ELSE 1 END,"
+        " updated_at DESC, id DESC LIMIT 1",
+        (tenant_id,),
+    ).fetchone()
+
+
+def current_storage_kind(
+    conn: sqlite3.Connection, *, tenant_id: str,
+) -> str:
+    row = conn.execute(
+        "SELECT kind, status FROM storage_backends"
+        " WHERE tenant_id = ? AND is_default = 1",
+        (tenant_id,),
+    ).fetchone()
+    if (
+        row is not None
+        and str(row["kind"]) == "s3"
+        and str(row["status"]) == "active"
+    ):
+        return "s3"
+    return "local"
+
+
+def validate_migration_direction(
+    conn: sqlite3.Connection, *, tenant_id: str, direction: str,
+) -> str:
+    clean = normalize_direction(direction)
+    current = current_storage_kind(conn, tenant_id=tenant_id)
+    if current == "s3" and clean == "local_to_s3":
+        raise AppError(
+            "CONFLICT",
+            message=(
+                "当前默认存储已是对象存储，无法再次执行「本地 → 对象存储」；"
+                "请使用「对象存储 → 本地」。"
+            ),
+            details={
+                "reason": "direction_unavailable",
+                "direction": clean,
+                "currentStorage": current,
+            },
+        )
+    if current == "local" and clean == "s3_to_local":
+        raise AppError(
+            "CONFLICT",
+            message=(
+                "当前默认存储为本地目录，无法执行「对象存储 → 本地」；"
+                "请先配置并切换到对象存储，或使用「本地 → 对象存储」。"
+            ),
+            details={
+                "reason": "direction_unavailable",
+                "direction": clean,
+                "currentStorage": current,
+            },
+        )
+    if _active_s3_backend(conn, tenant_id=tenant_id) is None:
+        raise AppError(
+            "STORAGE_BACKEND_UNAVAILABLE",
+            details={"reason": "default_not_s3", "tenantId": tenant_id},
+        )
+    return clean
+
+
 def _s3_target(
     conn: sqlite3.Connection,
     *,
@@ -124,19 +193,11 @@ def _s3_target(
     category: str,
     client: Any | None = None,
 ) -> tuple[S3BlobStorage, dict[str, Any]]:
-    row = conn.execute(
-        "SELECT * FROM storage_backends WHERE tenant_id = ? AND is_default = 1",
-        (tenant_id,),
-    ).fetchone()
-    if row is None or str(row["kind"]) != "s3":
+    row = _active_s3_backend(conn, tenant_id=tenant_id)
+    if row is None:
         raise AppError(
             "STORAGE_BACKEND_UNAVAILABLE",
             details={"reason": "default_not_s3", "tenantId": tenant_id},
-        )
-    if str(row["status"]) != "active":
-        raise AppError(
-            "STORAGE_BACKEND_UNAVAILABLE",
-            details={"reason": str(row["status"]), "tenantId": tenant_id},
         )
     config = storage_service.config_of(row)
     bucket = str(config.get("bucket") or "").strip()
@@ -419,26 +480,6 @@ def drain_outbox(
     return summary
 
 
-def _require_default_s3(
-    conn: sqlite3.Connection, *, tenant_id: str,
-) -> sqlite3.Row:
-    row = conn.execute(
-        "SELECT * FROM storage_backends WHERE tenant_id = ? AND is_default = 1",
-        (tenant_id,),
-    ).fetchone()
-    if row is None or str(row["kind"]) != "s3":
-        raise AppError(
-            "STORAGE_BACKEND_UNAVAILABLE",
-            details={"reason": "default_not_s3", "tenantId": tenant_id},
-        )
-    if str(row["status"]) != "active":
-        raise AppError(
-            "STORAGE_BACKEND_UNAVAILABLE",
-            details={"reason": str(row["status"]), "tenantId": tenant_id},
-        )
-    return cast(sqlite3.Row, row)
-
-
 def _job_view(job: Job) -> dict[str, Any]:
     payload = job.payload if isinstance(job.payload, dict) else {}
     raw = job.result if isinstance(job.result, dict) else {}
@@ -482,9 +523,10 @@ def start_migration_job(
 ) -> dict[str, Any]:
     """Queue a local<->S3 file migration through the durable job runtime."""
     del settings  # target paths are resolved by the worker from its settings
-    clean_direction = normalize_direction(direction)
+    clean_direction = validate_migration_direction(
+        conn, tenant_id=tenant_id, direction=direction,
+    )
     chosen = normalize_categories(categories)
-    _require_default_s3(conn, tenant_id=tenant_id)
     runtime = JobRuntime(conn)
     active = conn.execute(
         "SELECT job_id FROM jobs WHERE tenant_id = ? AND queue = ?"

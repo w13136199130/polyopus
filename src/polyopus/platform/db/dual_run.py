@@ -498,10 +498,17 @@ def verify_sqlite_rollback(
 
 
 def rollback_config_to_sqlite(
-    config_path: Path | str, *, sqlite_path: Path | str,
+    config_path: Path | str,
+    *,
+    sqlite_path: Path | str,
+    secret_key: str = "",
 ) -> dict[str, Any]:
     """Point config.json back at SQLite (explicit rollback action)."""
-    from polyopus.config import read_config_file, write_config_file
+    from polyopus.config import (
+        read_config_file,
+        seal_config_database_url,
+        write_config_file,
+    )
 
     path = Path(config_path)
     raw = read_config_file(path) or {}
@@ -510,6 +517,8 @@ def rollback_config_to_sqlite(
     database["driver"] = "sqlite"
     database["sqlite_path"] = str(sqlite_path)
     raw["database"] = database
+    if secret_key:
+        raw = seal_config_database_url(raw, secret_key)
     write_config_file(path, raw)
     return raw
 
@@ -519,9 +528,14 @@ def switch_config_to_target(
     *,
     target: str,
     source_sqlite_path: Path | str = "",
+    secret_key: str = "",
 ) -> dict[str, Any]:
     """Atomically point config.json at a PostgreSQL DSN or SQLite path."""
-    from polyopus.config import read_config_file, write_config_file
+    from polyopus.config import (
+        read_config_file,
+        seal_config_database_url,
+        write_config_file,
+    )
 
     path = Path(config_path)
     raw = read_config_file(path) or {}
@@ -530,12 +544,15 @@ def switch_config_to_target(
     if dialect_of_dsn(str(target)) == POSTGRESQL:
         database["driver"] = "postgresql"
         database["url"] = str(target)
+        database.pop("url_enc", None)
         if source_sqlite_path:
             database["sqlite_path"] = str(source_sqlite_path)
     else:
         database["driver"] = "sqlite"
         database["sqlite_path"] = str(target)
     raw["database"] = database
+    if secret_key:
+        raw = seal_config_database_url(raw, secret_key)
     write_config_file(path, raw)
     return raw
 

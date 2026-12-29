@@ -725,6 +725,7 @@ def cmd_db(args: argparse.Namespace) -> int:
             if verify["ready"] and args.config:
                 changed = dual_run.rollback_config_to_sqlite(
                     args.config, sqlite_path=args.sqlite,
+                    secret_key=str(load_settings().secret_key),
                 )
             result = {
                 "verify": verify, "configUpdated": changed is not None,

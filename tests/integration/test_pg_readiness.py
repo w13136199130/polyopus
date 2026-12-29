@@ -13,7 +13,14 @@ from typing import Any
 
 import pytest
 
-from polyopus.config import Settings, app_config_json, normalize_app_config
+from polyopus.config import (
+    Settings,
+    app_config_json,
+    normalize_app_config,
+    open_config_database_url,
+    read_config_database_url,
+    seal_config_database_url,
+)
 from polyopus.platform.db import dual_run, migrator
 from polyopus.platform.db.connection import (
     DatabaseConnectionError,
@@ -130,6 +137,27 @@ def test_database_url_config_and_target_resolution(tmp_path: Path) -> None:
         Settings(db_driver="postgresql", database_url="").resolved_database_target()
     with pytest.raises(RuntimeError):
         Settings(db_driver="mysql").resolved_database_target()
+
+
+def test_database_url_is_sealed_in_config_and_can_be_reopened() -> None:
+    url = "postgresql://postgres:s3cret-pass@127.0.0.1:5432/polyopus"
+    raw = app_config_json(Settings())
+    raw["database"] = {
+        "driver": "postgresql",
+        "sqlite_path": "data/polyopus.db",
+        "url": url,
+    }
+    sealed = seal_config_database_url(raw, "settings-key")
+    encoded = json.dumps(sealed)
+    assert "s3cret-pass" not in encoded
+    assert sealed["database"]["url"] == (
+        "postgresql://postgres:***@127.0.0.1:5432/polyopus"
+    )
+    assert "url_enc" in sealed["database"]
+    assert read_config_database_url(sealed, "settings-key") == url
+    opened = open_config_database_url(sealed, "settings-key")
+    assert opened["database"]["url"] == url
+    assert "url_enc" not in opened["database"]
 
 
 def test_postgres_connection_fails_clearly_without_driver() -> None:

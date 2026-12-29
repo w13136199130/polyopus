@@ -295,7 +295,9 @@ def storage_snapshot(
             "configuredSqlitePath": configured_sqlite,
             "runtimePostgresUrlMasked": _mask_dsn(runtime_pg) if runtime_pg else "",
             "postgresConfigured": bool(pg_url),
-            "postgresUrl": pg_url,
+            # Never expose credentials to the browser; the backend resolves
+            # the saved connection when a migration target is left blank.
+            "postgresUrl": "",
             "postgresUrlMasked": _mask_dsn(pg_url) if pg_url else "",
         },
         "data": {"path": str(data_dir), "bytes": data_bytes, "files": data_files},

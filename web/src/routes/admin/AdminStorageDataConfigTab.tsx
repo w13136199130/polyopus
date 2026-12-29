@@ -62,7 +62,16 @@ export function AdminStorageDataConfigTab({
   const configuredPostgres = String(
     rawConfig?.database?.url || snapshot?.database?.postgresUrl || "",
   );
-  const postgresConfigured = Boolean(configuredPostgres);
+  const configuredPostgresMasked = String(
+    rawConfig?.database?.urlMasked
+      || snapshot?.database?.postgresUrlMasked
+      || (configuredPostgres ? maskDsn(configuredPostgres) : ""),
+  );
+  const postgresConfigured = Boolean(
+    rawConfig?.database?.urlConfigured
+      ?? configuredPostgres
+      ?? snapshot?.database?.postgresConfigured,
+  );
   const runtimeSqlitePath = snapshot?.database?.sqlitePath
     || snapshot?.db.path || "";
   const runtimePostgres = snapshot?.database?.runtimePostgresUrlMasked
@@ -72,7 +81,7 @@ export function AdminStorageDataConfigTab({
   const [viewing, setViewing] = useState<DbKind | null>(null);
   const [postgresDraft, setPostgresDraft] = useState("");
   const postgresDirty = editing === "postgresql"
-    && postgresDraft.trim() !== configuredPostgres;
+    && postgresDraft.trim() !== "";
 
   function openDetails(kind: DbKind) {
     setViewing(kind);
@@ -80,7 +89,7 @@ export function AdminStorageDataConfigTab({
 
   function openPostgresEdit() {
     if (!rawConfig) return;
-    setPostgresDraft(configuredPostgres);
+    setPostgresDraft("");
     setEditing("postgresql");
   }
 
@@ -132,7 +141,9 @@ export function AdminStorageDataConfigTab({
     : ct("SQLite 运行数据库详情");
   const detailStatus = viewing === "postgresql" ? postgresStatus : sqliteStatus;
   const detailValue = viewing === "postgresql"
-    ? (postgresConfigured ? maskDsn(configuredPostgres) : ct("尚未配置连接串"))
+    ? (postgresConfigured
+      ? (configuredPostgresMasked || "postgresql://***")
+      : ct("尚未配置连接串"))
     : (configuredSqlite || "—");
 
   return (
@@ -354,7 +365,7 @@ export function AdminStorageDataConfigTab({
           if (!open) closePostgresEdit();
         }}
         title={ct("配置 PostgreSQL 数据库")}
-        description={ct("保存只修改连接配置，不会迁移已有数据；切换当前运行数据库请使用「迁移与回滚」。保存后需重启服务生效。")}
+        description={ct("保存只修改连接配置，不会迁移已有数据；连接串会加密保存在 config.json 中，界面仅脱敏显示。切换当前运行数据库请使用「迁移与回滚」，保存后需重启服务生效。")}
         width={560}
         footer={(
           <>
@@ -375,12 +386,14 @@ export function AdminStorageDataConfigTab({
           <span>{ct("PostgreSQL 连接串")}</span>
           <input
             data-testid="data-config-postgresql-url"
+            type="password"
+            autoComplete="off"
             value={postgresDraft}
-            placeholder="postgresql://user:pass@127.0.0.1:5432/polyopus"
+            placeholder={configuredPostgresMasked || "postgresql://user:pass@127.0.0.1:5432/polyopus"}
             onChange={(event) => setPostgresDraft(event.target.value)}
           />
           <p className={styles.hint}>
-            {ct("填写完整 PostgreSQL 连接串；未启用的配置也会保留在 config.json 中。")}
+            {ct("连接串已加密保存并脱敏显示；留空保持已保存连接串不变，填写完整连接串将覆盖保存。")}
           </p>
         </label>
       </Dialog>

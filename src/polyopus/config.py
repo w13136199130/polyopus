@@ -480,12 +480,90 @@ def write_config_file(path: Path, config: dict[str, Any]) -> None:
             os.unlink(temp_name)
 
 
-def current_app_config(settings: Settings) -> dict[str, Any]:
+def mask_database_url(url: str) -> str:
+    text = str(url or "")
+    if "://" not in text or "@" not in text:
+        return text
+    scheme, rest = text.split("://", 1)
+    credentials, host = rest.rsplit("@", 1)
+    user = credentials.split(":", 1)[0]
+    return f"{scheme}://{user}:***@{host}"
+
+
+def is_masked_database_url(url: str) -> bool:
+    return ":***@" in str(url or "")
+
+
+def read_config_database_url(raw: dict[str, Any] | None, secret_key: str) -> str:
+    """Return the plaintext PostgreSQL URL from a config.json object."""
+    if not isinstance(raw, dict):
+        return ""
+    database = raw.get("database")
+    if not isinstance(database, dict):
+        return ""
+    sealed = str(database.get("url_enc") or "").strip()
+    if sealed:
+        from polyopus.platform.security import secretbox
+
+        try:
+            return secretbox.decrypt(sealed, secret_key, purpose="settings")
+        except Exception:  # noqa: BLE001 - corrupt/rotated token stays unusable
+            return ""
+    url = str(database.get("url") or "").strip()
+    return "" if is_masked_database_url(url) else url
+
+
+def open_config_database_url(
+    raw: dict[str, Any], secret_key: str,
+) -> dict[str, Any]:
+    """Decrypt url_enc into database.url for Settings normalization."""
+    database = raw.get("database")
+    if not isinstance(database, dict) or not database.get("url_enc"):
+        return raw
+    opened = dict(raw)
+    next_db = dict(database)
+    next_db["url"] = read_config_database_url(raw, secret_key)
+    next_db.pop("url_enc", None)
+    opened["database"] = next_db
+    return opened
+
+
+def seal_config_database_url(
+    config: dict[str, Any], secret_key: str,
+) -> dict[str, Any]:
+    """Encrypt database.url at rest and keep only a masked display copy."""
+    from polyopus.platform.security import secretbox
+
+    sealed = dict(config)
+    database = sealed.get("database")
+    if not isinstance(database, dict):
+        return sealed
+    next_db = dict(database)
+    url = str(next_db.get("url") or "").strip()
+    existing_sealed = str(next_db.get("url_enc") or "").strip()
+    if url and not is_masked_database_url(url):
+        next_db["url_enc"] = secretbox.encrypt(
+            url, secret_key, purpose="settings",
+        )
+        next_db["url"] = mask_database_url(url)
+    elif url and is_masked_database_url(url) and existing_sealed:
+        next_db["url_enc"] = existing_sealed
+    else:
+        next_db.pop("url_enc", None)
+        next_db["url"] = ""
+    sealed["database"] = next_db
+    return sealed
+
+
+def current_app_config(
+    settings: Settings, *, mask_secrets: bool = False,
+) -> dict[str, Any]:
     """Displayed config: defaults from current settings overlaid by config.json."""
     base = app_config_json(settings)
     raw = read_config_file(resolved_config_path(settings))
     if raw is None:
         return base
+    raw = open_config_database_url(raw, settings.secret_key)
     normalized, _updates = normalize_app_config(
         {**base, **raw, "database": {**base["database"], **raw.get("database", {})}
          if isinstance(raw.get("database"), dict) else base["database"],
@@ -493,6 +571,13 @@ def current_app_config(settings: Settings) -> dict[str, Any]:
          if isinstance(raw.get("tls"), dict) else base["tls"]},
         base=settings,
     )
+    if mask_secrets and isinstance(normalized.get("database"), dict):
+        next_db = dict(normalized["database"])
+        url = str(next_db.get("url") or "")
+        next_db["url"] = mask_database_url(url) if url else ""
+        next_db["urlConfigured"] = bool(url)
+        next_db["urlMasked"] = mask_database_url(url) if url else ""
+        normalized = {**normalized, "database": next_db}
     return normalized
 
 
@@ -504,11 +589,12 @@ def _configure_secretbox(settings: Settings) -> Settings:
 
 
 def load_settings() -> Settings:
-    base = Settings()
+    base = _configure_secretbox(Settings())
     path = resolved_config_path(base)
     raw = read_config_file(path)
     if raw is None:
-        return _configure_secretbox(base)
+        return base
+    raw = open_config_database_url(raw, base.secret_key)
     try:
         _normalized, updates = normalize_app_config(raw, base=base)
     except ValueError as exc:

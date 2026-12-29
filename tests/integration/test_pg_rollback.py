@@ -16,7 +16,7 @@ from typing import Any
 
 import pytest
 
-from polyopus.config import Settings
+from polyopus.config import Settings, read_config_database_url
 from polyopus.domains.conversations import attachments as attachments_svc
 from polyopus.domains.storage import barrier, coordinator, outbox, rollback
 from polyopus.platform.db import migrator as m
@@ -291,7 +291,10 @@ def test_pg_s3_to_sqlite_local_rollback(
         assert switched["custom"] == {"preserve": True}
         assert switched["database"]["driver"] == "sqlite"
         assert switched["database"]["sqlite_path"] == str(target_sqlite)
-        assert switched["database"]["url"] == isolated_pg_dsn
+        assert switched["database"]["url"] != isolated_pg_dsn
+        assert read_config_database_url(switched, settings.secret_key) == (
+            isolated_pg_dsn
+        )
         pg_marker = conn.execute(
             "SELECT state, switch_id FROM migration_commit_markers"
             " WHERE run_id = ?",

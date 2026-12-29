@@ -671,6 +671,7 @@ def recover_migration_state(
                     path,
                     target=options["targetDatabaseUrl"],
                     source_sqlite_path=options["sourceSqlitePath"],
+                    secret_key=str(settings.secret_key),
                 )
                 report["repairedConfigs"].append({
                     "runId": run_id,
@@ -1346,6 +1347,7 @@ def run_forward_migration(
                 raw = dual_run.switch_config_to_target(
                     config_path, target=target_url,
                     source_sqlite_path=source_path,
+                    secret_key=str(settings.secret_key),
                 )
                 return {
                     "applied": True,

@@ -13,8 +13,12 @@ from polyopus import __version__
 from polyopus.api.deps import get_db, require_permission
 from polyopus.config import (
     current_app_config,
+    is_masked_database_url,
     normalize_app_config,
+    read_config_database_url,
+    read_config_file,
     resolved_config_path,
+    seal_config_database_url,
     write_config_file,
 )
 from polyopus.domains.app_settings import service
@@ -104,7 +108,7 @@ def _snapshot(request: Request, user: User, conn: Connection) -> dict[str, objec
     settings = request.app.state.settings
     app_snapshot = service.snapshot(conn, tenant_id=user.tenant_id)
     config_path = resolved_config_path(settings)
-    config_raw = current_app_config(settings)
+    config_raw = current_app_config(settings, mask_secrets=True)
     return {
         **app_snapshot,
         "envVars": service.list_env_vars(
@@ -175,15 +179,27 @@ def save_app_config(
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     settings = request.app.state.settings
+    config_path = resolved_config_path(settings)
+    incoming = dict(body.config)
+    database = incoming.get("database")
+    if isinstance(database, dict):
+        next_db = dict(database)
+        candidate = str(next_db.get("url") or "").strip()
+        if not candidate or is_masked_database_url(candidate):
+            next_db["url"] = read_config_database_url(
+                read_config_file(config_path), settings.secret_key,
+            )
+        next_db.pop("url_enc", None)
+        incoming["database"] = next_db
     try:
-        normalized, _updates = normalize_app_config(body.config, base=settings)
+        normalized, _updates = normalize_app_config(incoming, base=settings)
     except ValueError as exc:
         raise AppError(
             "VALIDATION_FAILED",
             details={"field": "config", "reason": str(exc)},
         ) from exc
-    config_path = resolved_config_path(settings)
-    write_config_file(config_path, normalized)
+    sealed = seal_config_database_url(normalized, settings.secret_key)
+    write_config_file(config_path, sealed)
     _record(conn, user, "app.config.update", config_path.name, {
         "bindHost": normalized["bind_host"],
         "port": normalized["port"],

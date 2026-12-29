@@ -3903,6 +3903,13 @@ pre.detail {
   line-height: 1.5;
 }
 
+.migrationWarning {
+  margin: 0;
+  color: var(--amber);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
 .migrationStatus {
   display: flex;
   flex-direction: column;

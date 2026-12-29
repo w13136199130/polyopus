@@ -1152,6 +1152,7 @@ def run_rollback_migration(
                 raw = dual_run.switch_config_to_target(
                     config_path, target=str(target_path),
                     source_sqlite_path=str(target_path),
+                    secret_key=str(settings.secret_key),
                 )
                 return {
                     "applied": True,

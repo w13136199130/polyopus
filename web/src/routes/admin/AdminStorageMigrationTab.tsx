@@ -337,6 +337,19 @@ export function AdminStorageMigrationTab({
   const database = snapshot?.database;
   const runtimeIsPostgres = database?.driver === "postgresql";
   const defaultBackend = backends.find((item) => item.isDefault) ?? null;
+  const currentStorageKind: "local" | "s3" = defaultBackend?.kind === "s3"
+    ? "s3" : "local";
+  const hasActiveS3Backend = backends.some(
+    (item) => item.kind === "s3" && item.status === "active",
+  );
+  const fileDirectionUnavailable = fileDirection === "s3_to_local"
+    ? currentStorageKind !== "s3"
+    : (currentStorageKind === "s3" || !hasActiveS3Backend);
+  const fileDirectionUnavailableReason = fileDirection === "s3_to_local"
+    ? ct("当前默认存储是本地目录，无法执行「对象存储 → 本地」；请选择「本地 → 对象存储」。")
+    : currentStorageKind === "s3"
+      ? ct("当前默认存储已是对象存储，无法再次执行「本地 → 对象存储」；请选择「对象存储 → 本地」。")
+      : ct("尚未配置可用的 S3 对象存储后端，无法执行「本地 → 对象存储」。");
   const rollbackTargetValue = database?.sqlitePath || snapshot?.db.path || "";
 
   const trashTotalSize = trashRows.reduce(
@@ -512,6 +525,10 @@ export function AdminStorageMigrationTab({
   }
 
   async function startFileMigration() {
+    if (fileDirectionUnavailable) {
+      onError(fileDirectionUnavailableReason);
+      return;
+    }
     if (fileCategories.length === 0) {
       onError(ct("请至少选择一个文件类别"));
       return;
@@ -546,7 +563,7 @@ export function AdminStorageMigrationTab({
       onError(ct("当前已运行 PostgreSQL，无法再次从 SQLite 执行完整热迁移；如需重新迁移，请先回滚到 SQLite。"));
       return;
     }
-    if (!forwardTargetUrl.trim()) {
+    if (!forwardTargetUrl.trim() && !database?.postgresConfigured) {
       onError(ct("请填写目标 PostgreSQL 连接串"));
       return;
     }
@@ -929,12 +946,27 @@ export function AdminStorageMigrationTab({
                   normalizeDirection(event.target.value),
                 )}
               >
-                <option value="local_to_s3">{ct("本地 → 对象存储")}</option>
-                <option value="s3_to_local">{ct("对象存储 → 本地")}</option>
+                <option
+                  value="local_to_s3"
+                  disabled={currentStorageKind === "s3" || !hasActiveS3Backend}
+                >
+                  {ct("本地 → 对象存储")}
+                </option>
+                <option
+                  value="s3_to_local"
+                  disabled={currentStorageKind !== "s3"}
+                >
+                  {ct("对象存储 → 本地")}
+                </option>
               </select>
               <p className={styles.hint}>
                 {ct("本地 → 对象存储：上传到当前默认的 MinIO/S3；对象存储 → 本地：下载回本地目录。")}
               </p>
+              {fileDirectionUnavailable ? (
+                <p className={styles.migrationWarning}>
+                  {fileDirectionUnavailableReason}
+                </p>
+              ) : null}
             </label>
             <div className={styles.field}>
               <span>{ct("文件类别")}</span>
@@ -996,7 +1028,7 @@ export function AdminStorageMigrationTab({
               size="sm"
               data-testid="storage-migration-start"
               loading={startMigration.isPending}
-              disabled={migrationRunning}
+              disabled={migrationRunning || fileDirectionUnavailable}
               onClick={() => void startFileMigration()}
             >
               {ct("开始迁移")}
@@ -1160,15 +1192,19 @@ export function AdminStorageMigrationTab({
             <span>{ct("目标 PostgreSQL 连接串")}</span>
             <input
               data-testid="storage-coordinator-target"
-              type="text"
-              autoComplete="off"
+              type="password"
+              autoComplete="new-password"
               value={forwardTargetUrl}
               disabled={runActive || runtimeIsPostgres}
-              placeholder="postgresql://user:pass@127.0.0.1:5432/polyopus"
+              placeholder={database?.postgresConfigured
+                ? ct("已保存：{url}（留空沿用）", {
+                  url: database.postgresUrlMasked || "postgresql://***",
+                })
+                : "postgresql://user:pass@127.0.0.1:5432/polyopus"}
               onChange={(event) => setForwardTargetUrl(event.target.value)}
             />
             <p className={styles.hint}>
-              {ct("默认填入「数据配置」中保存的 PostgreSQL 连接串，可按需修改。")}
+              {ct("连接串已加密保存并脱敏显示；留空使用「数据配置」中已保存的连接串，填写新值则覆盖本次目标。")}
             </p>
           </label>
           {database && !database.postgresConfigured ? (

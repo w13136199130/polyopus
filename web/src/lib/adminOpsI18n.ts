@@ -475,6 +475,14 @@ export const ADMIN_OPS_EN: Record<string, string> = {
   "至少保留一个类别；默认与最近一次完整迁移一致。": "Keep at least one category; defaults match the latest full migration.",
   "迁移校验通过后自动切换运行配置": "Automatically switch runtime config after verification",
   "默认填入「数据配置」中保存的 PostgreSQL 连接串，可按需修改。": "Prefilled from the PostgreSQL connection string saved in Data configuration; editable.",
+  "当前默认存储是本地目录，无法执行「对象存储 → 本地」；请选择「本地 → 对象存储」。": "The current default storage is a local directory; S3 → local is unavailable. Choose Local → object storage instead.",
+  "当前默认存储已是对象存储，无法再次执行「本地 → 对象存储」；请选择「对象存储 → 本地」。": "The current default storage is already object storage; Local → S3 cannot be run again. Choose S3 → local instead.",
+  "尚未配置可用的 S3 对象存储后端，无法执行「本地 → 对象存储」。": "No active S3-compatible backend is configured; Local → object storage is unavailable.",
+  "已保存：{url}（留空沿用）": "Saved: {url} (leave blank to reuse)",
+  "连接串已加密保存并脱敏显示；留空使用「数据配置」中已保存的连接串，填写新值则覆盖本次目标。": "The connection string is encrypted and masked; leave blank to use the saved string from Data configuration, or enter a new one to override this target.",
+  "保存只修改连接配置，不会迁移已有数据；连接串会加密保存在 config.json 中，界面仅脱敏显示。切换当前运行数据库请使用「迁移与回滚」，保存后需重启服务生效。": "Saving only updates the connection profile and does not migrate data; the connection string is encrypted in config.json and masked in the UI. Use Migrations & rollback to switch the active database; restart the service after saving.",
+  "连接串已加密保存并脱敏显示；留空保持已保存连接串不变，填写完整连接串将覆盖保存。": "The connection string is encrypted and masked; leave blank to keep the saved string, or enter a full string to replace it.",
+  "连接串会加密保存在 config.json 中并脱敏显示；修改时输入完整连接串。SQLite 与 PostgreSQL 之间的数据切换请使用「存储 → 完整热迁移」或「回滚到 SQLite + 本地目录」，切换后重启生效。": "The connection string is encrypted in config.json and masked in the UI; enter a full string when changing it. Use Storage → Migrations & rollback to switch databases; restart after switching.",
 
   // AdminSecurityTab
   "工具审批": "Tool approval",

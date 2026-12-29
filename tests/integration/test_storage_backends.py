@@ -503,10 +503,8 @@ def test_file_migration_job_api_enqueue_and_cancel(
         })
         assert created.status_code == 201, created.text
         backend_id = created.json()["backendId"]
-        switched = client.post(
-            f"/api/v1/admin/storage/backends/{backend_id}/default"
-        )
-        assert switched.status_code == 200, switched.text
+        # Default storage is still local, so local -> S3 is the valid
+        # direction even when the S3 backend is not the current default.
         started = client.post("/api/v1/admin/storage/migrations", json={
             "direction": "local_to_s3",
             "categories": ["attachments"],
@@ -534,6 +532,27 @@ def test_file_migration_job_api_enqueue_and_cancel(
         )
         assert cancelled.status_code == 200, cancelled.text
         assert cancelled.json()["status"] == "cancelled"
+
+        switched = client.post(
+            f"/api/v1/admin/storage/backends/{backend_id}/default"
+        )
+        assert switched.status_code == 200, switched.text
+        blocked = client.post("/api/v1/admin/storage/migrations", json={
+            "direction": "local_to_s3",
+            "categories": ["attachments"],
+        })
+        assert blocked.status_code == 409, blocked.text
+        assert blocked.json()["error"]["details"]["reason"] == "direction_unavailable"
+        reverse = client.post("/api/v1/admin/storage/migrations", json={
+            "direction": "s3_to_local",
+            "categories": ["attachments"],
+            "dryRun": True,
+        })
+        assert reverse.status_code == 202, reverse.text
+        cancel_reverse = client.post(
+            f"/api/v1/admin/storage/migrations/{reverse.json()['jobId']}/cancel"
+        )
+        assert cancel_reverse.status_code == 200, cancel_reverse.text
 
 
 def test_forward_migration_run_api_masks_target_and_cancels(
