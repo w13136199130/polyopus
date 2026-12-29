@@ -510,6 +510,10 @@ export const ADMIN_OPS_EN: Record<string, string> = {
   "选择“保存并退出”会先校验并保存当前配置；选择“放弃更改”将丢失本次修改。": "Save and close validates and saves the current configuration; Discard changes loses this edit.",
   "PostgreSQL 连接配置尚未保存，是否保存后再退出？": "The PostgreSQL connection profile is not saved. Save before leaving?",
   "选择“保存并退出”会保存新的连接串；选择“放弃更改”将丢失本次输入。": "Save and close saves the new connection string; Discard changes loses this input.",
+  "当前存储后端配置尚未保存": "Storage backend configuration is not saved",
+  "直接退出会丢失本次修改。可以保存后再退出，或放弃本次更改。": "Leaving now discards this edit. Save and exit, or discard your changes.",
+  "PostgreSQL 连接配置尚未保存": "PostgreSQL connection profile is not saved",
+  "直接退出会丢失本次输入。可以保存后再退出，或放弃本次更改。": "Leaving now discards this input. Save and exit, or discard your changes.",
 
   // AdminSecurityTab
   "工具审批": "Tool approval",

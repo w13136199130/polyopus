@@ -371,40 +371,51 @@ export function AdminStorageDataConfigTab({
           if (!open) setLeavePromptOpen(false);
         }}
         title={ct("有未保存的更改")}
-        description={ct("PostgreSQL 连接配置尚未保存，是否保存后再退出？")}
-        width={460}
+        width={480}
         footer={(
           <>
             <Button
               variant="ghost"
-              onClick={() => setLeavePromptOpen(false)}
-            >
-              {ct("继续编辑")}
-            </Button>
-            <Button
-              variant="secondary"
+              className={styles.danger}
               data-testid="data-config-discard"
               onClick={() => closePostgresEdit(true)}
             >
               {ct("放弃更改")}
             </Button>
+            <span className={styles.spacer} />
+            <Button
+              variant="secondary"
+              onClick={() => setLeavePromptOpen(false)}
+            >
+              {ct("继续编辑")}
+            </Button>
             <Button
               data-testid="data-config-save-and-close"
               loading={saveAppConfig.isPending}
-              onClick={() => void savePostgresProfile()}
+              onClick={() => {
+                void savePostgresProfile().then((saved) => {
+                  if (!saved) setLeavePromptOpen(false);
+                });
+              }}
             >
               {ct("保存并退出")}
             </Button>
           </>
         )}
       >
-        <p className={styles.dataConfigDesc}>
-          {ct("选择“保存并退出”会保存新的连接串；选择“放弃更改”将丢失本次输入。")}
-        </p>
+        <div className={styles.unsavedPrompt}>
+          <span className={styles.unsavedPromptIcon}>!</span>
+          <div className={styles.unsavedPromptBody}>
+            <b>{ct("PostgreSQL 连接配置尚未保存")}</b>
+            <p>
+              {ct("直接退出会丢失本次输入。可以保存后再退出，或放弃本次更改。")}
+            </p>
+          </div>
+        </div>
       </Dialog>
 
       <Dialog
-        open={editing === "postgresql"}
+        open={editing === "postgresql" && !leavePromptOpen}
         onOpenChange={(open) => {
           if (!open) closePostgresEdit();
         }}

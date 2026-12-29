@@ -948,7 +948,7 @@ export function AdminStorageTab({
       </Dialog>
 
       <Dialog
-        open={creating || editing !== null}
+        open={(creating || editing !== null) && !leavePromptOpen}
         onOpenChange={(open) => {
           if (!open) requestCloseEditor();
         }}
@@ -1144,36 +1144,47 @@ export function AdminStorageTab({
           if (!open) setLeavePromptOpen(false);
         }}
         title={ct("有未保存的更改")}
-        description={ct("当前存储后端配置尚未保存，是否保存后再退出？")}
-        width={460}
+        width={480}
         footer={(
           <>
             <Button
               variant="ghost"
-              onClick={() => setLeavePromptOpen(false)}
-            >
-              {ct("继续编辑")}
-            </Button>
-            <Button
-              variant="secondary"
+              className={styles.danger}
               data-testid="storage-backend-discard"
               onClick={() => closeEditor()}
             >
               {ct("放弃更改")}
             </Button>
+            <span className={styles.spacer} />
+            <Button
+              variant="secondary"
+              onClick={() => setLeavePromptOpen(false)}
+            >
+              {ct("继续编辑")}
+            </Button>
             <Button
               data-testid="storage-backend-save-and-close"
               loading={saving}
-              onClick={() => void save()}
+              onClick={() => {
+                void save().then((saved) => {
+                  if (!saved) setLeavePromptOpen(false);
+                });
+              }}
             >
               {ct("保存并退出")}
             </Button>
           </>
         )}
       >
-        <p className={styles.dataConfigDesc}>
-          {ct("选择“保存并退出”会先校验并保存当前配置；选择“放弃更改”将丢失本次修改。")}
-        </p>
+        <div className={styles.unsavedPrompt}>
+          <span className={styles.unsavedPromptIcon}>!</span>
+          <div className={styles.unsavedPromptBody}>
+            <b>{ct("当前存储后端配置尚未保存")}</b>
+            <p>
+              {ct("直接退出会丢失本次修改。可以保存后再退出，或放弃本次更改。")}
+            </p>
+          </div>
+        </div>
       </Dialog>
 
       <Dialog
