@@ -1,5 +1,5 @@
 {
-  "count": 419,
+  "count": 421,
   "ops": [
     {
       "method": "DELETE",
@@ -584,6 +584,10 @@
     {
       "method": "GET",
       "path": "/api/v1/reports/extractions/{run_id}/result"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/reports/extractions/{run_id}/review"
     },
     {
       "method": "GET",
@@ -1388,6 +1392,10 @@
     {
       "method": "POST",
       "path": "/api/v1/reports/documents/{report_id}/extractions"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/reports/extractions/{run_id}/review"
     },
     {
       "method": "POST",

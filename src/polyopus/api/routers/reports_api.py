@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from sqlite3 import Connection
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import FileResponse
@@ -32,6 +32,16 @@ class ExtractionCreateBody(BaseModel):
     retry_of: str | None = Field(
         default=None, validation_alias=AliasChoices("retryOf", "retry_of"),
     )
+
+
+class ReportReviewBody(BaseModel):
+    field_key: str = Field(
+        min_length=1, max_length=1000,
+        validation_alias=AliasChoices("fieldKey", "field_key"),
+    )
+    action: Literal["accept", "not_applicable", "correct", "resolve_conflict"]
+    value: str | None = Field(default=None, max_length=4000)
+    note: str = Field(default="", max_length=4000)
 
 
 def _settings(request: Request) -> Any:
@@ -182,6 +192,41 @@ def get_extraction_result(
 ) -> dict[str, object]:
     return service.extraction_result(
         conn, tenant_id=user.tenant_id, run_id=run_id, user_id=user.user_id,
+    )
+
+
+@router.get("/extractions/{run_id}/review")
+def get_extraction_review(
+    run_id: str,
+    user: User = Depends(require_permission("knowledge:read")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    return service.review_view(
+        conn, tenant_id=user.tenant_id, run_id=run_id,
+        user_id=user.user_id,
+    )
+
+
+@router.post("/extractions/{run_id}/review")
+def review_extraction(
+    run_id: str,
+    body: ReportReviewBody,
+    request: Request,
+    user: User = Depends(require_permission("knowledge:write")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    settings = _settings(request)
+    return service.apply_review(
+        conn,
+        tenant_id=user.tenant_id,
+        run_id=run_id,
+        user_id=user.user_id,
+        field_key=body.field_key,
+        action=body.action,
+        value=body.value,
+        note=body.note,
+        data_dir=Path(settings.data_dir),
+        settings=settings,
     )
 
 

@@ -86,9 +86,14 @@ def _iter_fields(result: dict[str, Any]) -> list[tuple[str, str, dict[str, Any]]
                             out.append((str(code), title, item))
     # Deterministic risk conclusions may only use verified report fields.
     # unverified/conflict values remain visible in the result for review.
+    usable = {
+        "verified", "accepted", "corrected", "resolved",
+    }
     return [
         entry for entry in out
-        if str(entry[2].get("校验状态") or "") == "verified"
+        if str(
+            entry[2].get("status") or entry[2].get("校验状态") or "",
+        ) in usable
     ]
 
 

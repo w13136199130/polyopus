@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 from typing import Any, cast
 
-from polyopus.domains.reports import extractor, parser, render, template
+from polyopus.domains.reports import extractor, parser, render, review, template
 from polyopus.domains.reports.storage import report_key, report_storage
 from polyopus.platform.db.tx import transaction
 from polyopus.platform.errors import AppError
@@ -93,6 +93,7 @@ def _run_summary(row: Any) -> dict[str, Any]:
         "retryOf": str(parsed_params.get("retryOf") or "") or None,
         "groupStatuses": parsed(data.get("group_status_json"), []),
         "coverage": parsed(data.get("coverage_json"), {}),
+        "review": parsed(data.get("review_json"), {}),
         "errorCode": str(data.get("error_code") or ""),
         "errorText": str(data.get("error_text") or ""),
         "createdAt": int(data.get("created_at") or 0),
@@ -909,6 +910,218 @@ def run_extraction_job(ctx: Any, payload: dict[str, Any]) -> dict[str, Any]:
             finished=True,
         )
         raise
+
+
+def _review_edits(
+    conn: sqlite3.Connection, tenant_id: str, run_id: str,
+) -> list[dict[str, Any]]:
+    rows = conn.execute(
+        "SELECT edit_id, field_key, field_name, action, value, note,"
+        " actor_id, before_json, after_json, created_at"
+        " FROM report_review_edits"
+        " WHERE tenant_id = ? AND run_id = ? ORDER BY id DESC LIMIT 500",
+        (tenant_id, run_id),
+    ).fetchall()
+    out: list[dict[str, Any]] = []
+    for row in rows:
+        data = _row(row)
+        out.append({
+            "editId": str(data.get("edit_id") or ""),
+            "fieldKey": str(data.get("field_key") or ""),
+            "fieldName": str(data.get("field_name") or ""),
+            "action": str(data.get("action") or ""),
+            "value": data.get("value"),
+            "note": str(data.get("note") or ""),
+            "actorId": str(data.get("actor_id") or ""),
+            "before": json.loads(str(data.get("before_json") or "{}")),
+            "after": json.loads(str(data.get("after_json") or "{}")),
+            "createdAt": int(data.get("created_at") or 0),
+        })
+    return out
+
+
+def review_view(
+    conn: sqlite3.Connection,
+    *,
+    tenant_id: str,
+    run_id: str,
+    user_id: str | None = None,
+) -> dict[str, Any]:
+    sql = (
+        "SELECT * FROM report_extraction_runs"
+        " WHERE tenant_id = ? AND run_id = ?"
+    )
+    params: list[Any] = [tenant_id, run_id]
+    if user_id:
+        sql += " AND created_by = ?"
+        params.append(user_id)
+    row = conn.execute(sql, tuple(params)).fetchone()
+    if row is None:
+        raise AppError("NOT_FOUND", details={"runId": run_id})
+    data = _row(row)
+    raw = str(data.get("result_json") or "")
+    if not raw:
+        raise AppError("NOT_FOUND", details={"runId": run_id, "reason": "not_ready"})
+    try:
+        result = json.loads(raw)
+    except ValueError as exc:
+        raise AppError("NOT_FOUND", details={"runId": run_id, "reason": "not_ready"}) from exc
+    if not isinstance(result, dict):
+        raise AppError("NOT_FOUND", details={"runId": run_id, "reason": "not_ready"})
+    try:
+        summary = json.loads(str(data.get("review_json") or "{}"))
+    except ValueError:
+        summary = {}
+    return {
+        "runId": run_id,
+        "review": summary if isinstance(summary, dict) else {},
+        "fields": review.list_fields(result),
+        "edits": _review_edits(conn, tenant_id, run_id),
+        "result": result,
+    }
+
+
+def apply_review(
+    conn: sqlite3.Connection,
+    *,
+    tenant_id: str,
+    run_id: str,
+    user_id: str,
+    field_key: str,
+    action: str,
+    value: str | None = None,
+    note: str = "",
+    data_dir: Path | str,
+    settings: Any | None = None,
+) -> dict[str, Any]:
+    row = conn.execute(
+        "SELECT * FROM report_extraction_runs"
+        " WHERE tenant_id = ? AND run_id = ? AND created_by = ?",
+        (tenant_id, run_id, user_id),
+    ).fetchone()
+    if row is None:
+        raise AppError("NOT_FOUND", details={"runId": run_id})
+    data = _row(row)
+    if str(data.get("status") or "") not in ("done", "partial", "failed"):
+        raise AppError(
+            "VALIDATION_FAILED",
+            details={"field": "runId", "reason": "not_reviewable"},
+        )
+    try:
+        result = json.loads(str(data.get("result_json") or "{}"))
+    except ValueError as exc:
+        raise AppError(
+            "VALIDATION_FAILED",
+            details={"field": "runId", "reason": "no_result"},
+        ) from exc
+    if not isinstance(result, dict):
+        raise AppError(
+            "VALIDATION_FAILED",
+            details={"field": "runId", "reason": "no_result"},
+        )
+    field = review.resolve_field(result, field_key)
+    now = _now()
+    before, after = review.apply_action(
+        field, action=action, value=value, actor_id=user_id,
+        note=note, now=now,
+    )
+    result_json = json.dumps(result, ensure_ascii=False, indent=2)
+    report_row = conn.execute(
+        "SELECT filename FROM report_documents"
+        " WHERE tenant_id = ? AND report_id = ?",
+        (tenant_id, str(data.get("report_id") or "")),
+    ).fetchone()
+    filename = (
+        str(report_row["filename"]) if report_row is not None else ""
+    )
+    if filename and isinstance(result.get("报告信息"), dict):
+        result["报告信息"]["文件名"] = filename
+        result_json = json.dumps(result, ensure_ascii=False, indent=2)
+
+    stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    storage = report_storage(
+        conn, tenant_id=tenant_id, data_dir=data_dir, settings=settings,
+    )
+    md_key = str(data.get("markdown_key") or "") or report_key(
+        tenant_id, str(data.get("report_id") or ""), f"{run_id}/result.md",
+    )
+    docx_key = str(data.get("docx_key") or "") or report_key(
+        tenant_id, str(data.get("report_id") or ""), f"{run_id}/result.docx",
+    )
+    json_key = str(data.get("json_key") or "") or report_key(
+        tenant_id, str(data.get("report_id") or ""), f"{run_id}/result.json",
+    )
+    storage.put(
+        md_key,
+        render.render_markdown(result, generated_at=stamp).encode("utf-8"),
+    )
+    storage.put(docx_key, render.render_docx(result, generated_at=stamp))
+    storage.put(json_key, result_json.encode("utf-8"))
+
+    count = int(conn.execute(
+        "SELECT COUNT(*) FROM report_review_edits"
+        " WHERE tenant_id = ? AND run_id = ?",
+        (tenant_id, run_id),
+    ).fetchone()[0] or 0) + 1
+    summary = {
+        "status": "reviewed",
+        "editCount": count,
+        "lastAction": action,
+        "lastActor": user_id,
+        "lastAt": now,
+        "lastField": str(before.get("字段名") or ""),
+    }
+    edit_id = "re_" + secrets.token_hex(8)
+    with transaction(conn):
+        conn.execute(
+            "INSERT INTO report_review_edits"
+            " (tenant_id, edit_id, run_id, report_id, field_key, field_name,"
+            "  action, value, note, actor_id, before_json, after_json,"
+            "  created_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                tenant_id, edit_id, run_id, str(data.get("report_id") or ""),
+                field_key, str(before.get("字段名") or ""), action, value,
+                str(note or ""), user_id,
+                json.dumps(before, ensure_ascii=False),
+                json.dumps(after, ensure_ascii=False), now,
+            ),
+        )
+        conn.execute(
+            "UPDATE report_extraction_runs SET result_json = ?,"
+            " markdown_key = ?, docx_key = ?, json_key = ?,"
+            " review_json = ?, updated_at = ?"
+            " WHERE tenant_id = ? AND run_id = ?",
+            (
+                result_json, md_key, docx_key, json_key,
+                json.dumps(summary, ensure_ascii=False), now,
+                tenant_id, run_id,
+            ),
+        )
+    from polyopus.domains.audit import service as audit_service
+
+    audit_service.record(
+        conn,
+        action="report.review",
+        result="ok",
+        tenant_id=tenant_id,
+        actor_id=user_id,
+        resource_type="report",
+        resource_id=str(data.get("report_id") or ""),
+        detail={
+            "runId": run_id,
+            "editId": edit_id,
+            "fieldKey": field_key,
+            "fieldName": str(before.get("字段名") or ""),
+            "reviewAction": action,
+            "note": str(note or ""),
+            "beforeValue": str(before.get("值") or ""),
+            "afterValue": str(after.get("值") or ""),
+        },
+    )
+    return review_view(
+        conn, tenant_id=tenant_id, run_id=run_id, user_id=user_id,
+    )
 
 
 def latest_for_attachment(

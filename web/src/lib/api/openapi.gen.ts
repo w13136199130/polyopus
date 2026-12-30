@@ -195,6 +195,7 @@ export interface ReassignBody { executor?: "builtin" | "codex" | "claude_code" |
 export interface ReauthBody { mfa_code?: string | null; password: string }
 export interface RefreshBody { refresh_token?: string | null }
 export interface RefreshResponse { expiresIn: number }
+export interface ReportReviewBody { action: "accept" | "not_applicable" | "correct" | "resolve_conflict"; fieldKey: string; note?: string; value?: string | null }
 export interface RoleCreateBody { allowedBackendTypes?: Array<string> | null; description?: string | null; maxAgents?: number | null; monthlyTokenLimit?: number | null; name: string; permissions: Array<string>; storageRoots?: Array<string> | null }
 export interface RoleUpdateBody { allowedBackendTypes?: Array<string> | null; description?: string | null; maxAgents?: number | null; monthlyTokenLimit?: number | null; name?: string | null; permissions?: Array<string> | null; storageRoots?: Array<string> | null }
 export interface RollbackBody { version: number }
@@ -425,6 +426,7 @@ export const OPENAPI_ROUTES = {
   "GET /api/v1/reports/extractions/{run_id}": "get_extraction_api_v1_reports_extractions__run_id__get",
   "GET /api/v1/reports/extractions/{run_id}/download": "download_extraction_api_v1_reports_extractions__run_id__download_get",
   "GET /api/v1/reports/extractions/{run_id}/result": "get_extraction_result_api_v1_reports_extractions__run_id__result_get",
+  "GET /api/v1/reports/extractions/{run_id}/review": "get_extraction_review_api_v1_reports_extractions__run_id__review_get",
   "GET /api/v1/reports/templates": "list_templates_api_v1_reports_templates_get",
   "GET /api/v1/resource-grants": "list_resource_grants_api_v1_resource_grants_get",
   "GET /api/v1/resource-grants/access": "get_resource_access_api_v1_resource_grants_access_get",
@@ -626,6 +628,7 @@ export const OPENAPI_ROUTES = {
   "POST /api/v1/proactive/run": "run_now_api_v1_proactive_run_post",
   "POST /api/v1/reports/documents": "upload_document_api_v1_reports_documents_post",
   "POST /api/v1/reports/documents/{report_id}/extractions": "start_extraction_api_v1_reports_documents__report_id__extractions_post",
+  "POST /api/v1/reports/extractions/{run_id}/review": "review_extraction_api_v1_reports_extractions__run_id__review_post",
   "POST /api/v1/resource-grants/revoke": "revoke_resource_grants_api_v1_resource_grants_revoke_post",
   "POST /api/v1/roles": "create_role_api_v1_roles_post",
   "POST /api/v1/runs/{run_id}/steps/{step_id}/retry": "retry_run_step_api_v1_runs__run_id__steps__step_id__retry_post",
@@ -2721,6 +2724,20 @@ export interface OpenApiOperations {
     operationId: "get_extraction_result_api_v1_reports_extractions__run_id__result_get";
     method: "GET";
     path: "/api/v1/reports/extractions/{run_id}/result";
+    parameters: {
+      path: { run_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
+    responses: {
+    "200": Record<string, unknown>;
+    "422": HTTPValidationError;
+    };
+  };
+  "GET /api/v1/reports/extractions/{run_id}/review": {
+    operationId: "get_extraction_review_api_v1_reports_extractions__run_id__review_get";
+    method: "GET";
+    path: "/api/v1/reports/extractions/{run_id}/review";
     parameters: {
       path: { run_id: string };
       query: Record<string, never>;
@@ -5622,6 +5639,21 @@ export interface OpenApiOperations {
     response: Record<string, unknown>;
     responses: {
     "202": Record<string, unknown>;
+    "422": HTTPValidationError;
+    };
+  };
+  "POST /api/v1/reports/extractions/{run_id}/review": {
+    operationId: "review_extraction_api_v1_reports_extractions__run_id__review_post";
+    method: "POST";
+    path: "/api/v1/reports/extractions/{run_id}/review";
+  requestBody: ReportReviewBody;
+    parameters: {
+      path: { run_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
+    responses: {
+    "200": Record<string, unknown>;
     "422": HTTPValidationError;
     };
   };

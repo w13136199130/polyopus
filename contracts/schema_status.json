@@ -55,6 +55,7 @@
     "plan_tasks": "Persisted plan tasks and real turn/run links introduced by migration 0126 (P1-02)",
     "plan_executions": "Per-revision confirmed plan executions introduced by migration 0126 (P1-02)",
     "orchestration_decisions": "Queryable auto-dispatch decisions introduced by migration 0128 (P1-04)",
-    "tool_evidence": "Bounded cross-turn tool evidence introduced by migration 0130 (P1-07)"
+    "tool_evidence": "Bounded cross-turn tool evidence introduced by migration 0130 (P1-07)",
+    "report_review_edits": "Human report-review field revisions introduced by migration 0134 (P1-09)"
   }
 }
