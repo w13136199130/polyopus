@@ -95,6 +95,9 @@ def post_turn(
     quota_user_id: str | None = None,
     mode: str = "act",
     attachments: list[str] | None = None,
+    plan_id: str | None = None,
+    plan_revision: int | None = None,
+    plan_task_id: str | None = None,
 ) -> tuple[str, str]:
     """Append a user message + queued turn. Returns (turn_id, message_id).
 
@@ -312,11 +315,13 @@ def post_turn(
                 """
                 INSERT INTO turns
                   (tenant_id, turn_id, thread_id, agent_version_id, user_message_id,
-                   status, mode, seq, ticket_id, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                   status, mode, seq, ticket_id, created_at, updated_at,
+                   plan_id, plan_revision, plan_task_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (tenant_id, turn_id, thread_id, turn_agent_version_id, message_id,
-                 status, mode, turn_seq, ticket_id, now, now),
+                 status, mode, turn_seq, ticket_id, now, now,
+                 plan_id, plan_revision, plan_task_id),
             )
             conn.execute(
                 "UPDATE threads SET last_message_at = ?, updated_at = ? WHERE thread_id = ?",
@@ -359,12 +364,18 @@ def post_turn(
     }
     if attachment_ids:
         queued_payload["attachments"] = attachment_ids
+    if plan_id:
+        queued_payload["plan_id"] = plan_id
+        queued_payload["plan_revision"] = plan_revision
+        queued_payload["plan_task_id"] = plan_task_id
     store.append(
         thread_id,
         "turn.queued",
         queued_payload,
         tenant_id=tenant_id,
         turn_id=turn_id,
+        plan_id=plan_id,
+        task_id=plan_task_id,
     )
     return turn_id, message_id
 

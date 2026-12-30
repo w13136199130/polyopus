@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from polyopus.domains.audit import service as audit
+from polyopus.domains.plans.tools import execute_plan_submit
 from polyopus.kernel.tools import (
     AGENT_LIST_SPEC,
     ASYNC_RESULT_SPEC,
@@ -32,6 +33,7 @@ from polyopus.kernel.tools import (
     MEMORY_GET_SPEC,
     MEMORY_SAVE_SPEC,
     MEMORY_SEARCH_SPEC,
+    PLAN_SUBMIT_TOOL,
     POLICY_SPECS,
     REPORT_EXTRACT_SPEC,
     REPORT_RESULT_SPEC,
@@ -1106,6 +1108,7 @@ register_domain_handler(CRON_RUN_NOW_SPEC.name, execute_cron_run_now)
 register_domain_handler(AGENT_LIST_SPEC.name, execute_agent_list)
 register_domain_handler(REPORT_EXTRACT_SPEC.name, execute_report_extract)
 register_domain_handler(REPORT_RESULT_SPEC.name, execute_report_result)
+register_domain_handler(PLAN_SUBMIT_TOOL, execute_plan_submit)
 
 
 def _now() -> int:

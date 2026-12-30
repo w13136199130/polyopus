@@ -336,8 +336,14 @@ action: 过去时（事实）：started / delta / completed / failed / queued / 
 | `strategy` | `enum(summary\|truncate\|evict)` | ● | |
 
 **`plan.updated`**
-| `steps` | `array<Step>` | ● | `{id, title, status, note}` |
-| `status` | `enum(draft\|active\|done\|cancelled)` | ● | |
+| `planId` | `id(pl_)` | ● | 计划 ID；同时写入事件 `plan_id` 列 |
+| `revision` | `int` | ● | 计划 revision，确认与执行都绑定此值 |
+| `status` | `enum(pending_confirmation\|confirmed\|executing\|completed\|failed\|cancelled\|superseded)` | ● | 当前 revision 状态 |
+| `planStatus` | `string` | ● | plans.current_revision 对应状态 |
+| `title` / `summary` | `string` | ○ | 计划标题与目标 |
+| `executionId` | `id(px_)` | ○ | 当前执行的 execution ID |
+| `taskId` | `string` | ○ | 发生变化的计划任务；同时写入事件 `task_id` 列 |
+| `tasks` | `array<PlanTask>` | ● | `taskId/status/deps/assignee/acceptance/budget/expectedArtifacts/turnId/runId/result/error/usage/artifacts`；status 为 `pending\|running\|done\|failed\|skipped\|needs_approval` |
 
 **`artifact.created` / `artifact.updated`**
 | `artifact_id` | `id(art_)` | ● | |

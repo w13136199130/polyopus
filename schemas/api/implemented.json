@@ -1,5 +1,5 @@
 {
-  "count": 410,
+  "count": 416,
   "ops": [
     {
       "method": "DELETE",
@@ -531,6 +531,10 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/plans/{plan_id}"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/plugins"
     },
     {
@@ -708,6 +712,10 @@
     {
       "method": "GET",
       "path": "/api/v1/threads/{thread_id}/messages"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/threads/{thread_id}/plans"
     },
     {
       "method": "GET",
@@ -1323,6 +1331,18 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/plans/{plan_id}/cancel"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/plans/{plan_id}/execute"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/plans/{plan_id}/revisions"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/plugins/examples/install"
     },
     {
@@ -1448,6 +1468,10 @@
     {
       "method": "POST",
       "path": "/api/v1/threads/{thread_id}/compact"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/threads/{thread_id}/plans"
     },
     {
       "method": "POST",

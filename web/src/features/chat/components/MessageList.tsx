@@ -58,7 +58,7 @@ interface Props {
   ) => void;
   /** Ask/Plan cards: skip clarification or execute the plan in Act mode. */
   onModeAction?: (
-    action: "skip_ask" | "execute_plan" | "create_ticket" | "answer_ask",
+    action: "skip_ask" | "create_ticket" | "answer_ask",
     payload?: string,
   ) => void;
   /** turnId → ticketId persisted in thread settings. */
@@ -635,7 +635,7 @@ function ModeCard({
   mode: "ask" | "plan";
   content: string;
   onAction?: (
-    action: "skip_ask" | "execute_plan" | "create_ticket",
+    action: "skip_ask" | "create_ticket",
     payload?: string,
   ) => void;
 }) {
@@ -649,7 +649,7 @@ function ModeCard({
         <b>{mode === "plan" ? ct("计划已生成") : ct("需要先澄清")}</b>
         <span>
           {mode === "plan"
-            ? ct("Plan 模式只输出计划，未执行工具或修改工作区。")
+            ? ct("Plan 模式仅用只读工具收集证据；请在计划卡确认 plan_id 与 revision 后执行。")
             : ct("Ask 模式先向你确认需求，未执行工具；可直接在输入框补充。")}
         </span>
       </div>
@@ -663,17 +663,16 @@ function ModeCard({
           {ct("转为任务")}
         </button>
       ) : null}
-      <button
-        type="button"
-        className={styles.modeAction}
-        data-testid={mode === "plan" ? "mode-execute" : "mode-skip"}
-        onClick={() => onAction?.(
-          mode === "plan" ? "execute_plan" : "skip_ask",
-          content,
-        )}
-      >
-        {mode === "plan" ? ct("执行计划") : ct("跳过并执行")}
-      </button>
+      {mode === "plan" ? null : (
+        <button
+          type="button"
+          className={styles.modeAction}
+          data-testid="mode-skip"
+          onClick={() => onAction?.("skip_ask", content)}
+        >
+          {ct("跳过并执行")}
+        </button>
+      )}
     </div>
   );
 }
@@ -858,7 +857,7 @@ const AssistantRow = memo(function AssistantRow({
   turnActive?: boolean;
   latestTurnId?: string | null;
   onModeAction?: (
-    action: "skip_ask" | "execute_plan" | "create_ticket" | "answer_ask",
+    action: "skip_ask" | "create_ticket" | "answer_ask",
     payload?: string,
   ) => void;
   taskCard?: {

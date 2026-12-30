@@ -22,6 +22,7 @@ import {
   saveInflight,
 } from "./inflight-cache";
 import { chatKeys } from "./api";
+import { planKeys } from "@/features/plans/api";
 import { threads as threadsApi } from "@/lib/api/endpoints";
 import { chatText } from "@/lib/chatI18n";
 
@@ -113,6 +114,13 @@ export function useChatStream(
       }
       if (frame.type === "approval.requested" || frame.type === "approval.resolved") {
         void client.invalidateQueries({ queryKey: chatKeys.attentions });
+      }
+      if (frame.type === "plan.updated") {
+        void client.invalidateQueries({ queryKey: planKeys.all });
+        const planId = frame.payload?.planId;
+        if (typeof planId === "string") {
+          void client.invalidateQueries({ queryKey: planKeys.detail(planId) });
+        }
       }
     });
     const offGap = transport.onGap(() => {

@@ -49,6 +49,10 @@
     "migration_steps": "Persisted step progress for migration runs introduced by migration 0116",
     "migration_commit_markers": "Two-phase cutover commit marker for crash recovery introduced by migration 0117",
     "report_documents": "Flood-impact report source files and parse metadata introduced by migration 0118",
-    "report_extraction_runs": "Asynchronous report extraction jobs and output keys introduced by migration 0118"
+    "report_extraction_runs": "Asynchronous report extraction jobs and output keys introduced by migration 0118",
+    "plans": "Revisioned structured plans introduced by migration 0126 (P1-02)",
+    "plan_revisions": "Immutable per-revision plan snapshots introduced by migration 0126 (P1-02)",
+    "plan_tasks": "Persisted plan tasks and real turn/run links introduced by migration 0126 (P1-02)",
+    "plan_executions": "Per-revision confirmed plan executions introduced by migration 0126 (P1-02)"
   }
 }

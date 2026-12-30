@@ -317,7 +317,8 @@ def _fetch_main_rows(
         " r.started_at, r.finished_at, r.version AS run_version,"
         " t.thread_id, t.status AS turn_status, t.mode, t.model,"
         " t.agent_version_id, t.updated_at AS turn_updated_at,"
-        " t.finished_at AS turn_finished_at"
+        " t.finished_at AS turn_finished_at, t.plan_id, t.plan_task_id,"
+        " t.plan_revision"
         " FROM runs r JOIN turns t"
         " ON t.tenant_id = r.tenant_id AND t.turn_id = r.turn_id"
         " WHERE r.tenant_id = ?"
@@ -452,8 +453,8 @@ def _main_view(
         "threadId": str(row["thread_id"]),
         "turnId": str(row["turn_id"]),
         "teamId": None,
-        "taskId": None,
-        "planId": None,
+        "taskId": row["plan_task_id"] or None,
+        "planId": row["plan_id"] or None,
         "model": model or None,
         "usage": usage,
         "result": None,
@@ -465,6 +466,7 @@ def _main_view(
         "attempt": int(row["attempt"]),
         "turnStatus": turn_status,
         "mode": str(row["mode"]),
+        "planRevision": row["plan_revision"],
     }
 
 

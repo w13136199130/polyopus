@@ -533,6 +533,7 @@ def _invoke_call(
         allowed_kb_ids=prepared.get("allowed_kb_ids"),
         memory_owner_ids=prepared.get("memory_owner_ids"),
         memory_enabled=bool(prepared.get("memory_enabled", True)),
+        turn_id=turn_id, run_id=run_id,
     )
     output = result.output
     if internal in ("fs.write", "fs.edit"):

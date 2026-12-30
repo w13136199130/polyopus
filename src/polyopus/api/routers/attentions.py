@@ -124,6 +124,14 @@ def _resolve_and_resume(
         conn, store, turn_id, decision=actual,
         config=engine.EngineConfig(workspace=workspace, workspace_scoped=True),
     )
+    try:
+        from polyopus.domains.plans import service as plan_service
+
+        plan_service.advance_after_turn(
+            conn, store, tenant_id=user.tenant_id, turn_id=turn_id,
+        )
+    except Exception:  # noqa: BLE001 - plan sync must not break approval
+        pass
     # 交互还原 (prototype task-q): an approval answered on a TICKET turn must
     # also close the ticket — the resume path never re-enters the assignment
     # tail, so without this the ticket parks in `attention` orphaned.

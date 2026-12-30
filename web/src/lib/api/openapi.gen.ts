@@ -176,6 +176,10 @@ export interface PatchCronBody { enabled?: boolean | null; name?: string | null;
 export interface PatchThreadBody { pinned?: boolean | null; settings?: Record<string, unknown> | null; status?: "active" | "archived" | null; title?: string | null }
 export interface Personality { mbti?: string | null }
 export interface PersonalityBody { mbti?: string | null }
+export interface PlanCancelBody { revision?: number | null }
+export interface PlanExecuteBody { revision: number }
+export interface PlanPayloadBody { budget?: Record<string, unknown>; sourceTurnId?: string | null; summary?: string; tasks?: Array<Record<string, unknown>>; title?: string }
+export interface PlanReviseBody { baseRevision: number; budget?: Record<string, unknown>; sourceTurnId?: string | null; summary?: string; tasks?: Array<Record<string, unknown>>; title?: string }
 export interface PluginPatchBody { enabled?: boolean | null; reason?: string; revoked?: boolean | null; version?: string }
 export interface PolicyBody { rules: Array<Record<string, unknown>> }
 export interface PostTurnBody { attachmentIds?: Array<string> | null; attachments?: Array<string>; clientMessageId?: string | null; content?: string; mode?: "act" | "ask" | "plan" }
@@ -407,6 +411,7 @@ export const OPENAPI_ROUTES = {
   "GET /api/v1/models": "list_models_api_v1_models_get",
   "GET /api/v1/notifications": "list_notifications_api_v1_notifications_get",
   "GET /api/v1/outbox": "list_outbox_api_v1_outbox_get",
+  "GET /api/v1/plans/{plan_id}": "get_plan_api_v1_plans__plan_id__get",
   "GET /api/v1/plugins": "list_plugins_api_v1_plugins_get",
   "GET /api/v1/plugins/market": "list_market_api_v1_plugins_market_get",
   "GET /api/v1/plugins/{plugin_id}/ui": "get_plugin_ui_asset_api_v1_plugins__plugin_id__ui_get",
@@ -452,6 +457,7 @@ export const OPENAPI_ROUTES = {
   "GET /api/v1/threads/{thread_id}/events": "replay_events_api_v1_threads__thread_id__events_get",
   "GET /api/v1/threads/{thread_id}/export": "export_thread_api_v1_threads__thread_id__export_get",
   "GET /api/v1/threads/{thread_id}/messages": "list_messages_api_v1_threads__thread_id__messages_get",
+  "GET /api/v1/threads/{thread_id}/plans": "list_thread_plans_api_v1_threads__thread_id__plans_get",
   "GET /api/v1/threads/{thread_id}/trace": "thread_trace_api_v1_threads__thread_id__trace_get",
   "GET /api/v1/tickets": "list_tickets_api_v1_tickets_get",
   "GET /api/v1/tickets/counts": "ticket_counts_api_v1_tickets_counts_get",
@@ -605,6 +611,9 @@ export const OPENAPI_ROUTES = {
   "POST /api/v1/memories/{memory_id}/resolve": "resolve_memory_conflict_api_v1_memories__memory_id__resolve_post",
   "POST /api/v1/notifications/read-all": "mark_all_read_api_v1_notifications_read_all_post",
   "POST /api/v1/notifications/{notification_id}/read": "mark_read_api_v1_notifications__notification_id__read_post",
+  "POST /api/v1/plans/{plan_id}/cancel": "cancel_plan_api_v1_plans__plan_id__cancel_post",
+  "POST /api/v1/plans/{plan_id}/execute": "execute_plan_api_v1_plans__plan_id__execute_post",
+  "POST /api/v1/plans/{plan_id}/revisions": "revise_plan_api_v1_plans__plan_id__revisions_post",
   "POST /api/v1/plugins/examples/install": "install_examples_api_v1_plugins_examples_install_post",
   "POST /api/v1/plugins/examples/install-runtime": "install_runtime_example_api_v1_plugins_examples_install_runtime_post",
   "POST /api/v1/plugins/install-zip": "install_zip_plugin_api_v1_plugins_install_zip_post",
@@ -637,6 +646,7 @@ export const OPENAPI_ROUTES = {
   "POST /api/v1/threads/bulk": "bulk_threads_api_v1_threads_bulk_post",
   "POST /api/v1/threads/{thread_id}/branch": "branch_thread_api_v1_threads__thread_id__branch_post",
   "POST /api/v1/threads/{thread_id}/compact": "compact_thread_api_v1_threads__thread_id__compact_post",
+  "POST /api/v1/threads/{thread_id}/plans": "create_thread_plan_api_v1_threads__thread_id__plans_post",
   "POST /api/v1/threads/{thread_id}/read": "mark_thread_read_api_v1_threads__thread_id__read_post",
   "POST /api/v1/threads/{thread_id}/turns": "post_turn_api_v1_threads__thread_id__turns_post",
   "POST /api/v1/threads/{thread_id}/turns/{turn_id}/edit": "edit_turn_api_v1_threads__thread_id__turns__turn_id__edit_post",
@@ -2524,6 +2534,20 @@ export interface OpenApiOperations {
     "422": HTTPValidationError;
     };
   };
+  "GET /api/v1/plans/{plan_id}": {
+    operationId: "get_plan_api_v1_plans__plan_id__get";
+    method: "GET";
+    path: "/api/v1/plans/{plan_id}";
+    parameters: {
+      path: { plan_id: string };
+      query: { revision?: number | null };
+    };
+    response: Record<string, unknown>;
+    responses: {
+    "200": Record<string, unknown>;
+    "422": HTTPValidationError;
+    };
+  };
   "GET /api/v1/plugins": {
     operationId: "list_plugins_api_v1_plugins_get";
     method: "GET";
@@ -3142,6 +3166,20 @@ export interface OpenApiOperations {
     response: MessageListResponse;
     responses: {
     "200": MessageListResponse;
+    "422": HTTPValidationError;
+    };
+  };
+  "GET /api/v1/threads/{thread_id}/plans": {
+    operationId: "list_thread_plans_api_v1_threads__thread_id__plans_get";
+    method: "GET";
+    path: "/api/v1/threads/{thread_id}/plans";
+    parameters: {
+      path: { thread_id: string };
+      query: { cursor?: string | null; limit?: number };
+    };
+    response: Record<string, unknown>;
+    responses: {
+    "200": Record<string, unknown>;
     "422": HTTPValidationError;
     };
   };
@@ -5370,6 +5408,51 @@ export interface OpenApiOperations {
     "422": HTTPValidationError;
     };
   };
+  "POST /api/v1/plans/{plan_id}/cancel": {
+    operationId: "cancel_plan_api_v1_plans__plan_id__cancel_post";
+    method: "POST";
+    path: "/api/v1/plans/{plan_id}/cancel";
+  requestBody: PlanCancelBody;
+    parameters: {
+      path: { plan_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
+    responses: {
+    "200": Record<string, unknown>;
+    "422": HTTPValidationError;
+    };
+  };
+  "POST /api/v1/plans/{plan_id}/execute": {
+    operationId: "execute_plan_api_v1_plans__plan_id__execute_post";
+    method: "POST";
+    path: "/api/v1/plans/{plan_id}/execute";
+  requestBody: PlanExecuteBody;
+    parameters: {
+      path: { plan_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
+    responses: {
+    "200": Record<string, unknown>;
+    "422": HTTPValidationError;
+    };
+  };
+  "POST /api/v1/plans/{plan_id}/revisions": {
+    operationId: "revise_plan_api_v1_plans__plan_id__revisions_post";
+    method: "POST";
+    path: "/api/v1/plans/{plan_id}/revisions";
+  requestBody: PlanReviseBody;
+    parameters: {
+      path: { plan_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
+    responses: {
+    "201": Record<string, unknown>;
+    "422": HTTPValidationError;
+    };
+  };
   "POST /api/v1/plugins/examples/install": {
     operationId: "install_examples_api_v1_plugins_examples_install_post";
     method: "POST";
@@ -5834,6 +5917,21 @@ export interface OpenApiOperations {
     response: CompactResult;
     responses: {
     "200": CompactResult;
+    "422": HTTPValidationError;
+    };
+  };
+  "POST /api/v1/threads/{thread_id}/plans": {
+    operationId: "create_thread_plan_api_v1_threads__thread_id__plans_post";
+    method: "POST";
+    path: "/api/v1/threads/{thread_id}/plans";
+  requestBody: PlanPayloadBody;
+    parameters: {
+      path: { thread_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
+    responses: {
+    "201": Record<string, unknown>;
     "422": HTTPValidationError;
     };
   };

@@ -67,6 +67,7 @@ import {
 import { Dock } from "@/features/chat/components/Dock";
 import { TraceExplorer } from "@/features/chat/components/TraceExplorer";
 import { MessageList } from "@/features/chat/components/MessageList";
+import { PlanCard } from "@/features/plans/PlanCard";
 import { ThreadManageDialog } from "@/features/chat/components/ThreadManageDialog";
 import { ThreadRail } from "@/features/chat/components/ThreadRail";
 import { WorkspacePage } from "@/routes/workspace/WorkspacePage";
@@ -733,6 +734,9 @@ export function ChatPage() {
               streamError={snapshot.error}
               onRetryStream={retry}
             />
+            {threadId ? (
+              <PlanCard threadId={threadId} readOnly={threadReadOnly || !canWrite} />
+            ) : null}
 
             {threadId && messagesQuery.isLoading ? (
               <PageLoading label={ct("载入消息…")} />
@@ -782,10 +786,7 @@ export function ChatPage() {
                 approvals={approvals}
                 approvalBusy={answerMutation.isPending}
                 onModeAction={threadReadOnly ? undefined : (action, payload) => {
-                  if (action === "execute_plan") {
-                    patchSession({ mode: "act" });
-                    void handleSend(ct("请执行上面的计划。"), "act");
-                  } else if (action === "skip_ask") {
+                  if (action === "skip_ask") {
                     patchSession({ mode: "act" });
                     void handleSend(ct("跳过澄清，按你的理解直接执行。"), "act");
                   } else if (action === "answer_ask") {

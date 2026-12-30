@@ -1,4 +1,4 @@
-"""Ask/Plan turns: mode persists, tools are withheld and prompts differ."""
+"""Ask/Plan turns: mode persists, plan keeps only read-only tools, prompts differ."""
 
 from __future__ import annotations
 
@@ -71,7 +71,7 @@ class CaptureMode:
         yield FinishDelta(reason="stop")
 
 
-def test_engine_plan_prompt_has_no_tools(
+def test_engine_plan_prompt_has_readonly_tools_and_plan_submit(
     env: tuple[sqlite3.Connection, EventStore, str],
 ) -> None:
     conn, store, thread_id = env
@@ -89,8 +89,17 @@ def test_engine_plan_prompt_has_no_tools(
     ))
     assert result == "completed"
     request = gateway.seen[0]
-    assert request.tools == ()
+    from polyopus.kernel.tools import PLAN_READ_ONLY_TOOLS, PLAN_SUBMIT_TOOL
+
+    names = {tool.name for tool in request.tools}
+    assert PLAN_SUBMIT_TOOL in names
+    assert names - {PLAN_SUBMIT_TOOL} <= PLAN_READ_ONLY_TOOLS
+    assert not names & {
+        "fs.write", "fs.edit", "web.search", "web.fetch", "memory.save",
+        "cron.create", "report.extract", "subagent.delegate",
+    }
     assert "Plan 模式" in request.messages[0].content
+    assert "plan.submit" in request.messages[0].content
     assert conn.execute("SELECT count(*) FROM approvals").fetchone()[0] == 0
 
 

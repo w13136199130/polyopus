@@ -490,15 +490,19 @@ async def _run_turn(
     tool_access = tools_svc.tool_enablement(
         conn, tenant_id=tenant_id, agent_id=quota_agent,
     )
-    runtime_tools = {} if mode != "act" else _runtime_tools(
-        conn, tenant_id=tenant_id,
-        workspace=cfg.workspace, agent_id=quota_agent, session=session,
-        allowed_tools=snapshot.tools,
-        allowed_subagents=snapshot.subagents,
-        subagent_specs=snapshot.subagent_specs,
-        allowed_skills=frozenset(agent_ctx.skills),
-        tool_access=tool_access,
-    )
+    if mode in ("act", "plan"):
+        runtime_tools = _runtime_tools(
+            conn, tenant_id=tenant_id,
+            workspace=cfg.workspace, agent_id=quota_agent, session=session,
+            allowed_tools=snapshot.tools,
+            allowed_subagents=snapshot.subagents,
+            subagent_specs=snapshot.subagent_specs,
+            allowed_skills=frozenset(agent_ctx.skills),
+            tool_access=tool_access,
+            mode=mode,
+        )
+    else:
+        runtime_tools = {}
     decision_ctx, runtime_tools = _decision_filter_runtime(
         conn, tenant_id=tenant_id, thread_id=thread_id,
         query=user_content, agent_ctx=agent_ctx, runtime_tools=runtime_tools,

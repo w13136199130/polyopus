@@ -37,6 +37,7 @@ from polyopus.kernel.tools.memory_tools import (
     MEMORY_SAVE_SPEC,
     MEMORY_SEARCH_SPEC,
 )
+from polyopus.kernel.tools.plan_tools import PLAN_SUBMIT_SPEC, PLAN_SUBMIT_TOOL
 from polyopus.kernel.tools.policy import (
     Decision,
     PolicyEngine,
@@ -104,6 +105,7 @@ WIRE_NAMES = {
     "report_extract": REPORT_EXTRACT_SPEC.name,
     "report_result": REPORT_RESULT_SPEC.name,
     SUBAGENT_WIRE: SUBAGENT_TOOL,
+    "plan_submit": PLAN_SUBMIT_SPEC.name,
 }
 
 # gateway specs (model-visible) keyed by internal name
@@ -134,6 +136,7 @@ GATEWAY_SPECS = {
     SKILL_READ_TOOL: SKILL_READ_SPEC,
     REPORT_EXTRACT_SPEC.name: REPORT_EXTRACT_SPEC,
     REPORT_RESULT_SPEC.name: REPORT_RESULT_SPEC,
+    PLAN_SUBMIT_SPEC.name: PLAN_SUBMIT_SPEC,
 }
 
 # Tools backed by domain services/database or safe egress rather than the
@@ -156,6 +159,7 @@ NON_WORKSPACE_TOOLS = frozenset({
     AGENT_LIST_SPEC.name,
     REPORT_EXTRACT_SPEC.name,
     REPORT_RESULT_SPEC.name,
+    PLAN_SUBMIT_TOOL,
 })
 
 # policy specs keyed by internal name (docs/09 §8.2 capability matrix).
@@ -201,7 +205,31 @@ POLICY_SPECS = {
     # Delegation itself is read-only: the child only gets fs.read. It is only
     # advertised when the thread selected at least one published subagent.
     SUBAGENT_TOOL: ToolPolicySpec(SUBAGENT_TOOL, "low", False),
+    PLAN_SUBMIT_TOOL: ToolPolicySpec(
+        PLAN_SUBMIT_TOOL, "low", False, source="plan",
+    ),
 }
+
+# P1-02: Plan mode may call read-only tools for evidence.  External egress
+# (web.*), writes, paid tools, delegation and anything with side effects stay
+# out; plan.submit is the only sanctioned plan-object write.
+PLAN_READ_ONLY_TOOLS = frozenset({
+    ARTIFACT_READ_SPEC.name,
+    ASYNC_RESULT_SPEC.name,
+    FS_LIST_SPEC.name,
+    FS_READ_SPEC.name,
+    FS_GLOB_SPEC.name,
+    FS_GREP_SPEC.name,
+    TIME_NOW_SPEC.name,
+    MEMORY_SEARCH_SPEC.name,
+    MEMORY_GET_SPEC.name,
+    KNOWLEDGE_SEARCH_SPEC.name,
+    CRON_LIST_SPEC.name,
+    CRON_GET_SPEC.name,
+    AGENT_LIST_SPEC.name,
+    REPORT_RESULT_SPEC.name,
+    SKILL_READ_TOOL,
+})
 
 
 def internal_name(wire_name: str) -> str:
@@ -223,6 +251,8 @@ def dispatch(
     allowed_kb_ids: Sequence[str] | None = None,
     memory_owner_ids: Sequence[str] | None = None,
     memory_enabled: bool = True,
+    turn_id: str | None = None,
+    run_id: str | None = None,
 ) -> ToolResult:
     """Execute one builtin tool by internal name (policy is checked by callers)."""
     handler = _DOMAIN_HANDLERS.get(internal)
@@ -233,6 +263,7 @@ def dispatch(
             user_id=user_id, allowed_kb_ids=allowed_kb_ids,
             memory_owner_ids=memory_owner_ids,
             memory_enabled=memory_enabled,
+            turn_id=turn_id, run_id=run_id,
         )
     if internal == ARTIFACT_READ_SPEC.name:
         return execute_artifact_read(
@@ -296,6 +327,9 @@ __all__ = [
     "GATEWAY_SPECS",
     "NON_WORKSPACE_TOOLS",
     "POLICY_SPECS",
+    "PLAN_READ_ONLY_TOOLS",
+    "PLAN_SUBMIT_SPEC",
+    "PLAN_SUBMIT_TOOL",
     "PolicyEngine",
     "Rule",
     "SUBAGENT_SPEC",

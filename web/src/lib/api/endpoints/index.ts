@@ -161,6 +161,10 @@ import type {
   OAuthStartBody,
   OpenApiImportBody,
   PatchThreadBody,
+  PlanCancelBody,
+  PlanExecuteBody,
+  PlanPayloadBody,
+  PlanReviseBody,
   PostTurnBody,
   SearchBody,
   SteerBody,
@@ -451,6 +455,58 @@ export const runs = {
     (runId: string, stepId: string) =>
       callOpenApi("POST /api/v1/runs/{run_id}/steps/{step_id}/retry", {
         path: { run_id: runId, step_id: stepId },
+      }),
+  ),
+};
+
+/** P1-02: structured, revisioned plans and confirmation-driven execution. */
+export const plans = {
+  list: opRoute(
+    "GET /api/v1/threads/{thread_id}/plans",
+    (threadId: string, cursor?: string) =>
+      callOpenApi("GET /api/v1/threads/{thread_id}/plans", {
+        path: { thread_id: threadId },
+        query: cursor ? { cursor } : undefined,
+      }),
+  ),
+  get: opRoute(
+    "GET /api/v1/plans/{plan_id}",
+    (planId: string, revision?: number) =>
+      callOpenApi("GET /api/v1/plans/{plan_id}", {
+        path: { plan_id: planId },
+        query: revision ? { revision } : undefined,
+      }),
+  ),
+  create: opRoute(
+    "POST /api/v1/threads/{thread_id}/plans",
+    (threadId: string, body: PlanPayloadBody) =>
+      callOpenApi("POST /api/v1/threads/{thread_id}/plans", {
+        path: { thread_id: threadId },
+        body,
+      }),
+  ),
+  revise: opRoute(
+    "POST /api/v1/plans/{plan_id}/revisions",
+    (planId: string, body: PlanReviseBody) =>
+      callOpenApi("POST /api/v1/plans/{plan_id}/revisions", {
+        path: { plan_id: planId },
+        body,
+      }),
+  ),
+  execute: opRoute(
+    "POST /api/v1/plans/{plan_id}/execute",
+    (planId: string, revision: number) =>
+      callOpenApi("POST /api/v1/plans/{plan_id}/execute", {
+        path: { plan_id: planId },
+        body: { revision } satisfies PlanExecuteBody,
+      }),
+  ),
+  cancel: opRoute(
+    "POST /api/v1/plans/{plan_id}/cancel",
+    (planId: string, revision?: number) =>
+      callOpenApi("POST /api/v1/plans/{plan_id}/cancel", {
+        path: { plan_id: planId },
+        body: (revision ? { revision } : {}) satisfies PlanCancelBody,
       }),
   ),
 };

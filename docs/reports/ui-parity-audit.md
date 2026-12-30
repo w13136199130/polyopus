@@ -326,9 +326,9 @@ Ask/Plan、技能包、渠道、云端协同、ACP、远程桌面、团队、云
 | 项 | 状态 | 说明 |
 |---|---|---|
 | 全局 ⌘K / Ctrl+K | DONE | AppShell 挂载命令面板：搜索/键盘上下/Enter，覆盖对话、任务、专家、知识、连接、扩展、自动化、用量、通知、设置、管理、新建对话；按权限过滤 |
-| Ask/Plan 模式 | DONE | Composer 模式菜单（Act/Ask/Plan），会话级持久化；turn 携带 mode；Ask/Plan 不广告/不执行工具 |
+| Ask/Plan 模式 | DONE | Composer 模式菜单（Act/Ask/Plan），会话级持久化；turn 携带 mode；Ask 不广告/不执行工具；Plan 仅只读工具 + `plan.submit`（P1-02） |
 | 模式提示词 | DONE | 后端按 mode 追加系统指令：Ask 先澄清、Plan 只给计划；引擎事件 `turn.started.mode` 进入 trace |
-| 模式卡 | DONE | 消息流渲染 Ask/Plan 卡；Plan「执行计划」/「转为任务」、Ask「跳过并执行」都会切回 Act；Plan 转任务直接 `POST /tickets` 并跳转任务详情 |
+| 模式卡 | DONE | 消息流渲染 Ask 卡与结构化 `PlanCard`；Plan 执行/修改/取消走 `plans` API（`plan_id+revision`），不再切回 Act 发送自然语言；Plan 转任务直接 `POST /tickets` 并跳转任务详情；Ask「跳过并执行」切回 Act |
 | 结构化 Ask | DONE | 解析模型输出的 `{"questions":[...]}` JSON 块，渲染选项/补充输入/提交回答；普通代码块不会被误解析 |
 | `/plan` 命令 | DONE | 不再只插文案，直接切换 Plan 模式 |
 

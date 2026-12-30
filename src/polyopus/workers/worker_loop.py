@@ -144,7 +144,7 @@ def process_one(
 
     try:
         with tracing.span("turn.run", turn_id=turn_id):
-            return asyncio.run(
+            result = asyncio.run(
                 engine.run_turn(
                     conn, EventStore(conn), turn_id,
                     owner=owner or _EXECUTOR_ID,
@@ -153,6 +153,8 @@ def process_one(
                     ),
                 )
             )
+            _advance_plan_after_turn(conn, turn_id)
+            return result
     except lease.LeaseLost as exc:
         # Another worker owns this run now; do not fail its turn.
         tlog.log(logger, 30, "turn.lease_lost", turn_id=turn_id, error=str(exc))
@@ -166,13 +168,32 @@ def process_one(
             conn, EventStore(conn), turn_id,
             code=exc.normalized_code(), message=exc.message or str(exc),
         )
+        _advance_plan_after_turn(conn, turn_id)
         return "failed"
     except Exception as exc:  # noqa: BLE001 - one failed turn must not kill loop
         fail_turn(
             conn, EventStore(conn), turn_id,
             code="INTERNAL_ERROR", message=str(exc),
         )
+        _advance_plan_after_turn(conn, turn_id)
         return "failed"
+
+
+def _advance_plan_after_turn(conn: Connection, turn_id: str) -> None:
+    """P1-02: a finished plan task turn advances its plan execution."""
+    try:
+        from polyopus.domains.plans import service as plan_service
+
+        row = conn.execute(
+            "SELECT tenant_id FROM turns WHERE turn_id = ?", (turn_id,),
+        ).fetchone()
+        if row is None:
+            return
+        plan_service.advance_after_turn(
+            conn, EventStore(conn), tenant_id=str(row[0]), turn_id=turn_id,
+        )
+    except Exception as exc:  # noqa: BLE001 - a plan advance must not kill a turn
+        tlog.log(logger, 30, "plan_advance_failed", turn_id=turn_id, error=str(exc))
 
 
 def _recover_once(
@@ -188,6 +209,12 @@ def _recover_once(
         )
     except Exception as exc:  # noqa: BLE001 - recovery must not crash the loop
         tlog.log(logger, 30, "worker_recovery_failed", error=str(exc))
+    try:
+        from polyopus.domains.plans import service as plan_service
+
+        plan_service.advance_active_executions(conn, EventStore(conn))
+    except Exception as exc:  # noqa: BLE001 - plan sweep must not crash the loop
+        tlog.log(logger, 30, "plan_advance_failed", error=str(exc))
 
 
 def run_worker_loop(

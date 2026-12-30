@@ -18,6 +18,8 @@ from polyopus.kernel.models import gateway as gateway_types
 from polyopus.kernel.tools import (
     GATEWAY_SPECS,
     NON_WORKSPACE_TOOLS,
+    PLAN_READ_ONLY_TOOLS,
+    PLAN_SUBMIT_TOOL,
     POLICY_SPECS,
     SKILL_READ_TOOL,
     SUBAGENT_TOOL,
@@ -61,6 +63,7 @@ def _runtime_tools(
     subagent_specs: Mapping[str, Mapping[str, object]] | None = None,
     allowed_skills: frozenset[str] | None = None,
     tool_access: Any = None,
+    mode: str = "act",
 ) -> dict[str, _RuntimeTool]:
     """Builtin + enabled MCP tools for this turn.
 
@@ -81,6 +84,16 @@ def _runtime_tools(
     for key, spec in GATEWAY_SPECS.items():
         if key == "demo.sleep" and not demo_enabled:
             continue
+        if mode == "plan":
+            if key == PLAN_SUBMIT_TOOL:
+                # The plan-mode turn must be able to hand its structured plan
+                # to the server even for snapshots published before the tool
+                # existed (same rule as skill.read progressive disclosure).
+                if tool_access.globally_enabled(key):
+                    out[key] = _RuntimeTool(key, spec, POLICY_SPECS[key])
+                continue
+            if key not in PLAN_READ_ONLY_TOOLS:
+                continue
         if key == SKILL_READ_TOOL:
             # Progressive disclosure: expose skill.read whenever the turn has
             # an allowlisted skill index, even for snapshots published before
@@ -96,6 +109,10 @@ def _runtime_tools(
         elif not tool_access.enabled(key):
             continue
         out[key] = _RuntimeTool(key, spec, POLICY_SPECS[key])
+    if mode == "plan":
+        # Plan mode never exposes MCP/plugin/delegation tools: those can write,
+        # spend money or leave the workspace.
+        return out
     selected = session.get("connectorIds")
     try:
         bindings = tool_catalog.bindings(
