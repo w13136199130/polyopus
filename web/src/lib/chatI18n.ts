@@ -222,6 +222,7 @@ export const CHAT_EN: Record<string, string> = {
   "处理中…": "Working…",
   "最多添加 {n} 个附件": "At most {n} attachments",
   "{name} 超过 10MB，未加入": "{name} exceeds 10MB and was skipped",
+  "{name} 超过 {mb}MB，未加入": "{name} exceeds {mb}MB and was skipped",
   "{name} 上传失败": "{name} upload failed",
   "已切换到 {label} 模式：{description}。": "Switched to {label} mode: {description}.",
   "可用命令：{list}。输入 @ 可引用专家、知识库或文件。":
@@ -239,6 +240,7 @@ export const CHAT_EN: Record<string, string> = {
   "回复，或输入 / 命令、@ 文件…": "Reply, or type / for commands, @ for files…",
   "消息输入框": "Message input",
   "添加附件（≤10MB；上传到附件 CAS）": "Attach files (≤10MB; stored in attachment CAS)",
+  "添加附件（≤{mb}MB；上传到附件 CAS）": "Attach files (≤{mb}MB; stored in attachment CAS)",
   "添加附件": "Attach files",
   "提及专家、知识库或文件": "Mention experts, knowledge or files",
   "提及": "Mention",

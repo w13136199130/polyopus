@@ -121,7 +121,7 @@ export function AdminAppConfigSection({
                                   max_upload_mb: Number(event.target.value) || 0,
                                 })}
                               />
-                              <p className={styles.hint}>{ct("聊天附件、工作区上传和知识库文档的单次上传上限。")}</p>
+                              <p className={styles.hint}>{ct("聊天附件和工作区上传的单次上限；知识库文档解析上限固定为 10 MB。")}</p>
                             </label>
                           </div>
                           <label className={styles.field}>

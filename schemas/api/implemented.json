@@ -1,5 +1,5 @@
 {
-  "count": 392,
+  "count": 403,
   "ops": [
     {
       "method": "DELETE",
@@ -548,6 +548,38 @@
     {
       "method": "GET",
       "path": "/api/v1/proactive/settings"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/reports/documents"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/reports/documents/{report_id}"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/reports/documents/{report_id}/source"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/reports/extractions"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/reports/extractions/{run_id}"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/reports/extractions/{run_id}/download"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/reports/extractions/{run_id}/result"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/reports/templates"
     },
     {
       "method": "GET",
@@ -1295,6 +1327,14 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/reports/documents"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/reports/documents/{report_id}/extractions"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/resource-grants/revoke"
     },
     {
@@ -1484,6 +1524,10 @@
     {
       "method": "POST",
       "path": "/api/v1/workspace/uploads"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/workspace/uploads/multipart"
     },
     {
       "method": "PUT",

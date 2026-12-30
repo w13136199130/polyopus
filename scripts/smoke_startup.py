@@ -104,7 +104,9 @@ def run_smoke(*, timeout: float = 60.0) -> dict[str, Any]:
     port = _free_port()
     base = f"http://127.0.0.1:{port}"
     checks: list[str] = []
-    with tempfile.TemporaryDirectory(prefix="polyopus-startup-smoke-") as tmp:
+    with tempfile.TemporaryDirectory(
+        prefix="polyopus-startup-smoke-", ignore_cleanup_errors=True,
+    ) as tmp:
         temp = Path(tmp)
         db_path = temp / "smoke.db"
         workspace = temp / "workspace"

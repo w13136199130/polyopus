@@ -461,6 +461,75 @@ def upload_file(
     return meta
 
 
+@router.post("/uploads/multipart", status_code=201)
+async def upload_file_multipart(
+    request: Request,
+    user: User = Depends(require_permission("chat:write")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    """Streaming multipart workspace upload for large files."""
+    from polyopus.api.upload_stream import read_multipart_upload
+
+    settings = (
+        request.app.state.request_settings
+        if hasattr(request.app.state, "request_settings")
+        else request.app.state.settings
+    )
+    max_bytes = max(1, int(settings.max_upload_mb)) * 1024 * 1024
+    incoming = await read_multipart_upload(
+        request,
+        max_bytes=max_bytes,
+        temp_dir=Path(settings.data_dir) / "tmp",
+        too_large_code="PAYLOAD_TOO_LARGE",
+    )
+    try:
+        scope_name = str(incoming.fields.get("scope") or "user").strip() or "user"
+        raw_target = incoming.fields.get("targetDir")
+        if raw_target is None:
+            raw_target = incoming.fields.get("target_dir")
+        if raw_target is None:
+            raw_target = UPLOADS_DIR
+        raw_dir = str(raw_target).replace("\\", "/").strip().strip("/")
+        name = str(
+            incoming.fields.get("name") or incoming.filename or ""
+        ).strip()
+        workspace = _scope(request, conn, user, scope_name)
+        storage_scope.assert_scope_writes_allowed(conn, tenant_id=user.tenant_id)
+        workspace.ensure_ready()
+        root = workspace.path
+        if raw_dir:
+            directory = _mutation_target(root, raw_dir, "targetDir")
+            if not directory.is_dir():
+                raise AppError(
+                    "NOT_FOUND", details={"reason": "not_a_directory"},
+                )
+        else:
+            directory = root
+        meta = agent_workspace.save_upload_file(
+            root, name=name, source_path=incoming.path, directory=directory,
+            max_bytes=max_bytes,
+        )
+        rel = str(meta["path"])
+        workspace.sync_up(rel)
+        storage_scope.record_scope_change(
+            conn, tenant_id=user.tenant_id, scope=workspace, rel=rel,
+            source="workspace.upload",
+        )
+        content_type = (
+            incoming.fields.get("contentType")
+            or incoming.fields.get("content_type")
+            or incoming.content_type
+        )
+        meta["contentType"] = (
+            content_type
+            or mimetypes.guess_type(name)[0]
+            or "application/octet-stream"
+        )
+        return meta
+    finally:
+        incoming.cleanup()
+
+
 @router.delete("/uploads")
 def delete_upload(
     request: Request,

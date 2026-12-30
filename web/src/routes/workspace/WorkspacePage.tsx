@@ -21,7 +21,7 @@ import styles from "./WorkspacePage.module.css";
 import {
   MANAGED_ROOTS, SOURCE_LABELS, displayName, findEntry, flatFiles, formatSize,
   iconsFor, isManagedRoot, joinPath, labelOf, leafName, modifiedLabel,
-  parentPath, readBase64, sorted, topLevel, useEscapeToClose, type Props,
+  parentPath, sorted, topLevel, useEscapeToClose, type Props,
 } from "./workspacePageHelpers";
 
 
@@ -220,9 +220,7 @@ export function WorkspacePage({
     setUploading(true);
     toast.clear();
     try {
-      await workspace.upload(
-        scope, file.name, await readBase64(file), file.type, dirPath,
-      );
+      await workspace.uploadFile(scope, file, dirPath);
       await treeQuery.refetch();
       setExpanded((prev) => new Set(prev).add(dirPath));
       toast.success(ct("已上传 {name} 到 {dir}", {

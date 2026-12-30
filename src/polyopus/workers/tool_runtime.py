@@ -19,6 +19,8 @@ from polyopus.kernel.tools import (
     GATEWAY_SPECS,
     NON_WORKSPACE_TOOLS,
     POLICY_SPECS,
+    REPORT_EXTRACT_SPEC,
+    REPORT_RESULT_SPEC,
     SKILL_READ_TOOL,
     SUBAGENT_TOOL,
     Decision,
@@ -86,6 +88,12 @@ def _runtime_tools(
             # an allowlisted skill index, even for snapshots published before
             # the tool existed. The global kill switch still applies.
             if allowed_skills and tool_access.globally_enabled(key):
+                out[key] = _RuntimeTool(key, spec, POLICY_SPECS[key])
+            continue
+        if key in (REPORT_EXTRACT_SPEC.name, REPORT_RESULT_SPEC.name):
+            # New built-in report tools stay available to existing experts
+            # without requiring a capability snapshot republish.
+            if tool_access.globally_enabled(key):
                 out[key] = _RuntimeTool(key, spec, POLICY_SPECS[key])
             continue
         if workspace is None and key not in NON_WORKSPACE_TOOLS:

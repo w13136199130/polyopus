@@ -46,6 +46,8 @@
     "migration_barriers": "Final write barrier state for coordinated cutover introduced by migration 0116",
     "migration_runs": "Unified database+file forward migration runs introduced by migration 0116",
     "migration_steps": "Persisted step progress for migration runs introduced by migration 0116",
-    "migration_commit_markers": "Two-phase cutover commit marker for crash recovery introduced by migration 0117"
+    "migration_commit_markers": "Two-phase cutover commit marker for crash recovery introduced by migration 0117",
+    "report_documents": "Flood-impact report source files and parse metadata introduced by migration 0118",
+    "report_extraction_runs": "Asynchronous report extraction jobs and output keys introduced by migration 0118"
   }
 }

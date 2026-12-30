@@ -465,10 +465,11 @@ export const chatAssist = {
 export const attachments = {
   upload: opRoute(
     "POST /api/v1/attachments",
-    (file: File, threadId?: string | null) => {
+    (file: File, threadId?: string | null, scope?: string) => {
       const form = new FormData();
       form.append("file", file, file.name);
       if (threadId) form.append("threadId", threadId);
+      if (scope) form.append("scope", scope);
       return callOpenApi("POST /api/v1/attachments", { form });
     },
   ),
@@ -2111,6 +2112,17 @@ export const workspace = {
       name, contentBase64, contentType, targetDir, scope,
     }),
   })),
+  uploadFile: opRoute(
+    "POST /api/v1/workspace/uploads/multipart",
+    (scope: string, file: File, targetDir: string = "") => {
+      const form = new FormData();
+      form.append("file", file, file.name);
+      form.append("scope", scope);
+      form.append("targetDir", targetDir);
+      if (file.type) form.append("contentType", file.type);
+      return callOpenApi("POST /api/v1/workspace/uploads/multipart", { form });
+    },
+  ),
   createFolder: op("POST", "/workspace/folder", (
     scope: string, path: string,
   ) => apiFetch<WorkspaceEntry>("/workspace/folder", {

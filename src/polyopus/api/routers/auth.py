@@ -218,6 +218,7 @@ def login(
         "refreshToken": refresh,
         "expiresIn": settings.access_ttl_seconds,
         "user": _user_payload(user),
+        "limits": {"maxUploadMb": int(settings.max_upload_mb)},
     }
 
 
@@ -339,15 +340,21 @@ def mfa_disable(
 
 @router.get("/me")
 def me(
+    request: Request,
     user: User = Depends(current_user),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
-    return {"user": {**_user_payload(user), "mfaEnabled": mfa.is_enabled(conn, user)}}
+    settings = request.app.state.settings
+    return {
+        "user": {**_user_payload(user), "mfaEnabled": mfa.is_enabled(conn, user)},
+        "limits": {"maxUploadMb": int(settings.max_upload_mb)},
+    }
 
 
 @router.patch("/me")
 def update_me(
     body: UpdateMeBody,
+    request: Request,
     user: User = Depends(current_user),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
@@ -375,6 +382,7 @@ def update_me(
          user.tenant_id, user.user_id),
     )
     conn.commit()
+    settings = request.app.state.settings
     return {
         "user": {
             **_user_payload(user),
@@ -382,6 +390,7 @@ def update_me(
             "notificationPrefs": preferences.get("notifications", {}),
             "mfaEnabled": mfa.is_enabled(conn, user),
         },
+        "limits": {"maxUploadMb": int(settings.max_upload_mb)},
     }
 
 

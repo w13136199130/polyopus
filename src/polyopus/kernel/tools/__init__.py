@@ -45,6 +45,10 @@ from polyopus.kernel.tools.policy import (
     ToolRuntime,
     default_rules,
 )
+from polyopus.kernel.tools.reports import (
+    REPORT_EXTRACT_SPEC,
+    REPORT_RESULT_SPEC,
+)
 from polyopus.kernel.tools.skill_read import SKILL_READ_SPEC, SKILL_READ_TOOL
 from polyopus.kernel.tools.subagent import (
     SUBAGENT_SPEC,
@@ -97,6 +101,8 @@ WIRE_NAMES = {
     "skill_read": SKILL_READ_TOOL,
     "artifact_read": ARTIFACT_READ_SPEC.name,
     "async_result": ASYNC_RESULT_SPEC.name,
+    "report_extract": REPORT_EXTRACT_SPEC.name,
+    "report_result": REPORT_RESULT_SPEC.name,
     SUBAGENT_WIRE: SUBAGENT_TOOL,
 }
 
@@ -126,6 +132,8 @@ GATEWAY_SPECS = {
     CRON_RUN_NOW_SPEC.name: CRON_RUN_NOW_SPEC,
     AGENT_LIST_SPEC.name: AGENT_LIST_SPEC,
     SKILL_READ_TOOL: SKILL_READ_SPEC,
+    REPORT_EXTRACT_SPEC.name: REPORT_EXTRACT_SPEC,
+    REPORT_RESULT_SPEC.name: REPORT_RESULT_SPEC,
 }
 
 # Tools backed by domain services/database or safe egress rather than the
@@ -146,6 +154,8 @@ NON_WORKSPACE_TOOLS = frozenset({
     CRON_DELETE_SPEC.name,
     CRON_RUN_NOW_SPEC.name,
     AGENT_LIST_SPEC.name,
+    REPORT_EXTRACT_SPEC.name,
+    REPORT_RESULT_SPEC.name,
 })
 
 # policy specs keyed by internal name (docs/09 §8.2 capability matrix).
@@ -181,6 +191,12 @@ POLICY_SPECS = {
     CRON_DELETE_SPEC.name: ToolPolicySpec(CRON_DELETE_SPEC.name, "high", True),
     CRON_RUN_NOW_SPEC.name: ToolPolicySpec(CRON_RUN_NOW_SPEC.name, "high", True),
     AGENT_LIST_SPEC.name: ToolPolicySpec(AGENT_LIST_SPEC.name, "low", False),
+    REPORT_EXTRACT_SPEC.name: ToolPolicySpec(
+        REPORT_EXTRACT_SPEC.name, "low", False
+    ),
+    REPORT_RESULT_SPEC.name: ToolPolicySpec(
+        REPORT_RESULT_SPEC.name, "low", False
+    ),
     SKILL_READ_TOOL: ToolPolicySpec(SKILL_READ_TOOL, "low", False, source="skill"),
     # Delegation itself is read-only: the child only gets fs.read. It is only
     # advertised when the thread selected at least one published subagent.
@@ -266,6 +282,8 @@ __all__ = [
     "WEB_FETCH_SPEC",
     "WEB_SEARCH_SPEC",
     "KNOWLEDGE_SEARCH_SPEC",
+    "REPORT_EXTRACT_SPEC",
+    "REPORT_RESULT_SPEC",
     "MEMORY_GET_SPEC",
     "MEMORY_SAVE_SPEC",
     "MEMORY_SEARCH_SPEC",

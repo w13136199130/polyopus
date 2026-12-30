@@ -117,6 +117,29 @@ def test_s3_blob_roundtrip_cache_and_delete(tmp_path: Path) -> None:
     assert not (tmp_path / "cache" / key).exists()
 
 
+def test_put_file_streams_local_and_s3(tmp_path: Path) -> None:
+    source = tmp_path / "source.bin"
+    payload = b"streamed-blob" * 100_000
+    source.write_bytes(payload)
+    expected_sha = hashlib.sha256(payload).hexdigest()
+
+    local = LocalBlobStorage(tmp_path / "local")
+    stored_local = local.put_file("a/source.bin", source)
+    assert stored_local.sha256 == expected_sha
+    assert stored_local.size == len(payload)
+    assert local.get("a/source.bin") == payload
+
+    client = FakeS3()
+    s3 = S3BlobStorage(
+        client=client, bucket="bucket", prefix="polyopus",
+        cache_root=tmp_path / "cache", backend_id="sb_test",
+    )
+    stored_s3 = s3.put_file("a/source.bin", source)
+    assert stored_s3.sha256 == expected_sha
+    assert client.objects["polyopus/a/source.bin"] == payload
+    assert (tmp_path / "cache" / "a" / "source.bin").read_bytes() == payload
+
+
 def test_s3_blob_missing_maps_not_found(tmp_path: Path) -> None:
     store = S3BlobStorage(
         client=FakeS3(), bucket="bucket", prefix="p",

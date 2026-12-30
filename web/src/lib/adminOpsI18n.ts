@@ -709,6 +709,7 @@ export const ADMIN_OPS_EN: Record<string, string> = {
   "日志级别": "Log level",
   "上传上限 (MiB)": "Upload limit (MiB)",
   "聊天附件、工作区上传和知识库文档的单次上传上限。": "Per-upload limit for chat attachments, workspace uploads and knowledge documents.",
+  "聊天附件和工作区上传的单次上限；知识库文档解析上限固定为 10 MB。": "Per-upload limit for chat attachments and workspace uploads; knowledge document parsing is capped at 10 MB.",
   "CORS 来源": "CORS origins",
   "每行一个来源，例如 https://example.com。留空表示不额外放行。": "One origin per line, e.g. https://example.com. Leave empty to allow no extra origins.",
   "访问与特性": "Access and features",

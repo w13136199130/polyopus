@@ -5,8 +5,8 @@ from __future__ import annotations
 import base64
 import binascii
 import json
-from email.parser import BytesParser
-from email.policy import default as email_policy
+import os
+import tempfile
 from pathlib import Path
 from sqlite3 import Connection
 from typing import Any
@@ -41,51 +41,7 @@ def _thread_of(
     return value.strip() if value and value.strip() else None
 
 
-def _parse_multipart(
-    content_type: str, raw: bytes,
-) -> tuple[dict[str, str], tuple[str, str, str, bytes]]:
-    message = BytesParser(policy=email_policy).parsebytes(
-        b"Content-Type: " + content_type.encode("latin-1")
-        + b"\r\nMIME-Version: 1.0\r\n\r\n" + raw
-    )
-    if not message.is_multipart():
-        raise AppError(
-            "VALIDATION_FAILED", details={"field": "file", "reason": "multipart"},
-        )
-    fields: dict[str, str] = {}
-    files: list[tuple[str, str, str, bytes]] = []
-    for part in message.iter_parts():
-        disposition = part.get_content_disposition()
-        if disposition != "form-data":
-            continue
-        name = str(part.get_param("name", header="content-disposition") or "")
-        filename = part.get_filename()
-        raw_part = part.get_payload(decode=True)
-        payload = raw_part if isinstance(raw_part, bytes) else b""
-        if filename is not None:
-            files.append((
-                name,
-                str(filename),
-                str(part.get_content_type() or "application/octet-stream"),
-                payload,
-            ))
-        elif name:
-            try:
-                fields[name] = payload.decode("utf-8")
-            except UnicodeDecodeError:
-                fields[name] = ""
-    if not files:
-        raise AppError(
-            "VALIDATION_FAILED", details={"field": "file", "reason": "required"},
-        )
-    preferred = next(
-        (item for item in files if item[0] in ("file", "attachment", "document", "upload")),
-        files[0],
-    )
-    return fields, preferred
-
-
-async def _read_upload(
+async def _read_json_upload(
     request: Request, max_bytes: int,
 ) -> tuple[bytes, str, str | None, str | None, str | None]:
     content_type = request.headers.get("content-type", "")
@@ -100,14 +56,6 @@ async def _read_upload(
             )
     raw = await request.body()
     lower = content_type.lower()
-    if lower.startswith("multipart/form-data"):
-        fields, part = _parse_multipart(content_type, raw)
-        _, filename, part_mime, data = part
-        thread_id = _thread_of(
-            request, fields.get("threadId") or fields.get("thread_id"),
-        )
-        override_name = (fields.get("name") or fields.get("filename") or "").strip()
-        return data, override_name or filename, part_mime, thread_id, None
     if lower.startswith("application/json") or not lower:
         try:
             body: Any = json.loads(raw.decode("utf-8") or "{}")
@@ -159,6 +107,110 @@ async def _read_upload(
     )
 
 
+_MIRROR_SUFFIXES = frozenset({".pdf", ".docx", ".doc", ".md", ".markdown", ".txt"})
+
+
+def _mirror_to_workspace(
+    conn: Connection,
+    *,
+    request: Request,
+    user: User,
+    filename: str,
+    source_path: Path,
+    thread_id: str | None,
+    scope_hint: str = "",
+) -> str:
+    from polyopus.domains.agents import workspace as agent_workspace
+    from polyopus.domains.storage import scope as storage_scope
+
+    suffix = Path(filename).suffix.lower()
+    if suffix not in _MIRROR_SUFFIXES:
+        return ""
+    settings = request.app.state.settings
+    base = Path(settings.workspace_dir).expanduser().resolve()
+    try:
+        clean_scope = str(scope_hint or "").strip()
+        if clean_scope.startswith("agent:"):
+            agent_id = clean_scope.split(":", 1)[1].strip()
+            scope = storage_scope.resolve_agent_scope(
+                conn, settings=settings, tenant_id=user.tenant_id,
+                user_id=user.user_id, agent_id=agent_id,
+            )
+        elif clean_scope == "user" or not thread_id:
+            scope = storage_scope.resolve_user_scope(
+                conn, settings=settings, tenant_id=user.tenant_id,
+                user_id=user.user_id,
+            )
+        else:
+            scope = storage_scope.scope_for_thread(
+                conn, settings=settings, tenant_id=user.tenant_id,
+                thread_id=thread_id, base=base,
+            )
+        scope.ensure_ready()
+        directory = scope.path / "uploads"
+        directory.mkdir(parents=True, exist_ok=True)
+        meta = agent_workspace.save_upload_file(
+            scope.path, name=filename, source_path=source_path,
+            directory=directory,
+            max_bytes=max(1, int(settings.max_upload_mb)) * 1024 * 1024,
+        )
+        rel = str(meta["path"])
+        scope.sync_up(rel)
+        storage_scope.record_scope_change(
+            conn, tenant_id=user.tenant_id, scope=scope, rel=rel,
+            source="chat.attachment",
+        )
+        conn.commit()
+        return rel
+    except Exception:  # noqa: BLE001 - mirroring must not fail chat upload
+        return ""
+
+
+def _attach_report_if_detected(
+    conn: Connection,
+    *,
+    request: Request,
+    user: User,
+    uploaded: dict[str, Any],
+    filename: str,
+    mime: str,
+    source_path: Path,
+    thread_id: str | None,
+) -> dict[str, Any]:
+    from polyopus.domains.reports import detect
+    from polyopus.domains.reports import service as report_service
+
+    if not detect.is_flood_report(filename, mime, source_path=source_path):
+        return uploaded
+    settings = request.app.state.settings
+    try:
+        report = report_service.upload_report(
+            conn,
+            tenant_id=user.tenant_id,
+            user_id=user.user_id,
+            filename=filename,
+            mime=mime,
+            source_path=source_path,
+            data_dir=Path(settings.data_dir),
+            settings=settings,
+            attachment_id=str(uploaded.get("attachmentId") or uploaded.get("id") or ""),
+            thread_id=thread_id or "",
+        )
+        run = report_service.create_extraction(
+            conn,
+            tenant_id=user.tenant_id,
+            report_id=str(report["reportId"]),
+            user_id=user.user_id,
+        )
+        uploaded["reportId"] = report["reportId"]
+        uploaded["reportRunId"] = run["runId"]
+        uploaded["reportStatus"] = run.get("status") or "queued"
+        uploaded["reportTemplateId"] = run.get("templateId") or ""
+    except Exception as exc:  # noqa: BLE001 - attachment upload still succeeds
+        uploaded["reportError"] = str(getattr(exc, "message", exc))[:200]
+    return uploaded
+
+
 @router.post("")
 async def upload_attachment(
     request: Request,
@@ -166,13 +218,70 @@ async def upload_attachment(
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     max_bytes = _upload_limit(request)
-    data, filename, mime, thread_id, _ = await _read_upload(request, max_bytes)
+    settings = request.app.state.settings
+    content_type = request.headers.get("content-type", "")
+    if content_type.lower().startswith("multipart/form-data"):
+        from polyopus.api.upload_stream import read_multipart_upload
+
+        incoming = await read_multipart_upload(
+            request,
+            max_bytes=max_bytes,
+            temp_dir=_data_dir(request) / "tmp",
+            too_large_code="ATTACHMENT_TOO_LARGE",
+        )
+        try:
+            thread_id = _thread_of(
+                request,
+                incoming.fields.get("threadId")
+                or incoming.fields.get("thread_id"),
+            )
+            override_name = (
+                incoming.fields.get("name")
+                or incoming.fields.get("filename")
+                or ""
+            ).strip()
+            if thread_id:
+                conversations.ensure_access(
+                    conn, tenant_id=user.tenant_id, thread_id=thread_id,
+                    user_id=user.user_id, write=True,
+                )
+            filename = override_name or incoming.filename
+            uploaded = attachments_svc.create_attachment(
+                conn,
+                tenant_id=user.tenant_id,
+                source_path=incoming.path,
+                filename=filename,
+                mime=incoming.content_type,
+                thread_id=thread_id,
+                data_dir=_data_dir(request),
+                max_bytes=max_bytes,
+                actor_id=user.user_id,
+                settings=settings,
+            )
+            workspace_path = _mirror_to_workspace(
+                conn, request=request, user=user, filename=filename,
+                source_path=incoming.path, thread_id=thread_id,
+                scope_hint=str(incoming.fields.get("scope") or ""),
+            )
+            if workspace_path:
+                uploaded["workspacePath"] = workspace_path
+            uploaded = _attach_report_if_detected(
+                conn, request=request, user=user, uploaded=uploaded,
+                filename=filename, mime=incoming.content_type or "",
+                source_path=incoming.path, thread_id=thread_id,
+            )
+            return uploaded
+        finally:
+            incoming.cleanup()
+    data, filename, mime, thread_id, _ = await _read_json_upload(
+        request, max_bytes,
+    )
     if thread_id:
         conversations.ensure_access(
             conn, tenant_id=user.tenant_id, thread_id=thread_id,
             user_id=user.user_id, write=True,
         )
-    return attachments_svc.create_attachment(
+    uploaded = attachments_svc.create_attachment(
         conn,
         tenant_id=user.tenant_id,
         data=data,
@@ -182,8 +291,29 @@ async def upload_attachment(
         data_dir=_data_dir(request),
         max_bytes=max_bytes,
         actor_id=user.user_id,
-        settings=request.app.state.settings,
+        settings=settings,
     )
+    temp_dir = _data_dir(request) / "tmp"
+    temp_dir.mkdir(parents=True, exist_ok=True)
+    handle, raw_name = tempfile.mkstemp(prefix="chat-upload-", dir=temp_dir)
+    temp_path = Path(raw_name)
+    try:
+        with os.fdopen(handle, "wb") as stream:
+            stream.write(data)
+        workspace_path = _mirror_to_workspace(
+            conn, request=request, user=user, filename=filename,
+            source_path=temp_path, thread_id=thread_id,
+        )
+        if workspace_path:
+            uploaded["workspacePath"] = workspace_path
+        uploaded = _attach_report_if_detected(
+            conn, request=request, user=user, uploaded=uploaded,
+            filename=filename, mime=mime or "", source_path=temp_path,
+            thread_id=thread_id,
+        )
+    finally:
+        temp_path.unlink(missing_ok=True)
+    return uploaded
 
 
 @router.get("/{attachment_id}")

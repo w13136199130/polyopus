@@ -96,7 +96,7 @@ import styles from "./ChatPage.module.css";
 export function ChatPage() {
   const tr = useT();
   const ct = useChatT();
-  const { user } = useSession();
+  const { user, maxUploadMb } = useSession();
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const { threadId: pathThreadId } = useParams();
@@ -834,6 +834,7 @@ export function ChatPage() {
               onSend={(content, attachmentIds) =>
                 void handleSend(content, undefined, attachmentIds)}
               threadId={threadId}
+              maxUploadMb={maxUploadMb}
               modelLabel={modelLabel}
               models={activeModels}
               modelValue={selectedModel}
@@ -855,6 +856,7 @@ export function ChatPage() {
               mode={mode}
               onModeChange={(next) => patchSession({ mode: next })}
               workspaceScope={workspaceScope}
+              onAttachmentUploaded={() => void workspaceQuery.refetch()}
               mentionFiles={workspaceQuery.data?.items ?? []}
               onNewThread={newThreadFromComposer}
               onExport={exportTranscript}

@@ -45,6 +45,7 @@ uv run python scripts/smoke_startup.py
 - 多实例要求所有实例使用相同的 `POLY_SECRET_KEY`/keyring、数据库目标、默认存储与部署指纹；用 `poly doctor` 和「设置 → 系统（只读）」核对部署指纹与密钥指纹，必须一致。
 - `config.json` 中的 PostgreSQL 连接串以 `url_enc` 加密保存，界面与接口仅显示脱敏地址；丢失或更换 `POLY_SECRET_KEY` 会导致密文无法解密，变更密钥前先按 §5 配置 keyring。
 - 文件迁移/回滚范围仅包含附件、导出、插件、工作区；`data/backups`、`storage-cache`、`storage-trash` 不在迁移范围内，备份目录请使用独立备份流程。
+- 上传限制由 `max_upload_mb`（1–1024 MiB）控制；聊天附件与工作区上传使用流式 multipart 和临时文件，不把大文件整体读入内存。知识库文档解析上限固定为 10 MB。生产反向代理需同步放宽 `client_max_body_size` 与读写超时（建议不小于 `max_upload_mb` 并预留余量）。
 - 每次发布后确认 `/metrics` 中的 `poly_slo_*`、`poly_backup_rto_seconds` 与告警规则正常。
 
 ## 3. 升级与回滚

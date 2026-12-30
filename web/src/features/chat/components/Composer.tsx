@@ -96,10 +96,14 @@ export interface ComposerProps {
   onRemoveQueued?: (index: number) => void;
   /** Active thread id: lets uploads bind to the conversation ACL. */
   threadId?: string | null;
+  /** Server-configured per-file upload limit (MiB); null means unknown. */
+  maxUploadMb?: number | null;
   /** Token usage for the current thread (trace usage.recorded sum). */
   usage?: ChatUsage;
   /** Workspace scope for uploads: `user` or `agent:<id>`. */
   workspaceScope?: string;
+  /** Notify parent after a chat attachment is uploaded (refresh workspace tree). */
+  onAttachmentUploaded?: () => void;
   /** Slash command registry from GET /slash/commands (G-CHAT-01). */
   slashCommands?: SlashCommand[];
   slashCommandsLoading?: boolean;
@@ -111,7 +115,6 @@ export type TextAssistAction = NonNullable<TextAssistRequest["action"]>;
 
 const MAX_HEIGHT = 180;
 const MAX_FILES = 5;
-const MAX_FILE_BYTES = 10_000_000;
 
 const ASSIST_ACTIONS: ReadonlyArray<[TextAssistAction, string, string]> = [
   ["polish", "润色", "润色当前输入"],
@@ -150,8 +153,9 @@ export function Composer({
   approvalPolicy, onApprovalPolicyChange,
   mode, onModeChange,
   mentionFiles = [], onNewThread, onExport, onCompact, onNotice, streaming = false, onStop,
-  queued = [], onQueue, onRemoveQueued, usage, threadId = null,
+  queued = [], onQueue, onRemoveQueued, usage, threadId = null, maxUploadMb = null,
   slashCommands, slashCommandsLoading = false, onTextAssist,
+  workspaceScope = "user", onAttachmentUploaded,
 }: ComposerProps) {
   const ct = useChatT();
   const [value, setValue] = useState("");
@@ -261,15 +265,24 @@ export function Composer({
       return;
     }
     const problems: string[] = [];
+    let reportDetected = false;
+    const maxMb = maxUploadMb ?? 0;
+    const maxBytes = maxMb * 1024 * 1024;
     setUploading((current) => current + picked.length);
     const loaded = await Promise.all(
       picked.map(async (file): Promise<Attachment | null> => {
-        if (file.size > MAX_FILE_BYTES) {
-          problems.push(ct("{name} 超过 10MB，未加入", { name: file.name }));
+        if (maxBytes > 0 && file.size > maxBytes) {
+          problems.push(ct("{name} 超过 {mb}MB，未加入", {
+            name: file.name,
+            mb: maxMb,
+          }));
           return null;
         }
         try {
-          const uploaded = await attachmentsApi.upload(file, threadId);
+          const uploaded = await attachmentsApi.upload(
+            file, threadId, workspaceScope,
+          );
+          if (uploaded.reportRunId) reportDetected = true;
           return {
             id: uploaded.id,
             name: uploaded.name,
@@ -289,7 +302,13 @@ export function Composer({
       }),
     );
     const good = loaded.filter((item): item is Attachment => item !== null);
-    if (good.length) setAttachments((current) => [...current, ...good]);
+    if (good.length) {
+      setAttachments((current) => [...current, ...good]);
+      onAttachmentUploaded?.();
+    }
+    if (reportDetected) {
+      onNotice?.(ct("检测到洪评报告，已自动开始解析和提取；可在对话中询问进度或结果。"));
+    }
     setFileError(problems.length ? problems.join("；") : null);
     if (fileInput.current) fileInput.current.value = "";
   }
@@ -890,7 +909,9 @@ export function Composer({
           <button
             type="button"
             className={styles.iconBtn}
-            title={ct("添加附件（≤10MB；上传到附件 CAS）")}
+            title={maxUploadMb
+              ? ct("添加附件（≤{mb}MB；上传到附件 CAS）", { mb: maxUploadMb })
+              : ct("添加附件")}
             aria-label={ct("添加附件")}
             data-testid="composer-attach"
             onClick={() => fileInput.current?.click()}

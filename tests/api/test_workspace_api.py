@@ -95,6 +95,26 @@ def test_scoped_tree_upload_preview_download_and_delete(client: TestClient) -> N
     assert not (root / path).exists()
 
 
+def test_multipart_upload_streams_file_to_workspace(client: TestClient) -> None:
+    login(client)
+    payload = b"large-stream-" * 200_000
+    uploaded = client.post(
+        "/api/v1/workspace/uploads/multipart",
+        files={"file": ("stream.bin", payload, "application/octet-stream")},
+        data={"scope": "user", "targetDir": ""},
+    )
+    assert uploaded.status_code == 201, uploaded.text
+    meta = uploaded.json()
+    assert meta["size"] == len(payload)
+    assert meta["name"] == "stream.bin"
+    download = client.get(
+        "/api/v1/workspace/download",
+        params={"scope": "user", "path": meta["path"]},
+    )
+    assert download.status_code == 200
+    assert download.content == payload
+
+
 def test_agent_scope_is_isolated_from_user_scope(client: TestClient) -> None:
     login(client)
     agent = client.post("/api/v1/agents", json={"name": "作用域专家"}).json()

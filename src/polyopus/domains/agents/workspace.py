@@ -441,6 +441,42 @@ def save_upload(
     }
 
 
+def save_upload_file(
+    scope: Path, *, name: str, source_path: Path, directory: Path | None = None,
+    max_bytes: int = MAX_UPLOAD_BYTES,
+) -> dict[str, object]:
+    """Stream an existing temporary file into the workspace uploads directory."""
+    source = Path(source_path)
+    size = source.stat().st_size
+    if size > max_bytes:
+        raise AppError(
+            "PAYLOAD_TOO_LARGE", details={"limit": max_bytes},
+        )
+    safe = _safe_upload_name(name)
+    ensure_scope_layout(Path(scope))
+    directory = Path(directory) if directory is not None else upload_dir(Path(scope))
+    directory.mkdir(parents=True, exist_ok=True)
+    stored = f"{secrets.token_hex(4)}-{safe}"
+    target = directory / stored
+    handle, temp_name = tempfile.mkstemp(dir=directory, prefix=".tmp-")
+    try:
+        with os.fdopen(handle, "wb") as out, source.open("rb") as src:
+            while True:
+                chunk = src.read(1024 * 1024)
+                if not chunk:
+                    break
+                out.write(chunk)
+        os.replace(temp_name, target)
+    finally:
+        if os.path.exists(temp_name):
+            os.unlink(temp_name)
+    return {
+        "name": safe,
+        "path": target.relative_to(Path(scope).resolve()).as_posix(),
+        "size": size,
+    }
+
+
 def _move_tree(source: Path, target: Path) -> None:
     """Merge source into target; existing target files win."""
     if not source.is_dir():

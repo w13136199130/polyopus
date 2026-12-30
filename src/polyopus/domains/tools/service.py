@@ -32,6 +32,8 @@ from polyopus.kernel.tools import (
     MEMORY_SAVE_SPEC,
     MEMORY_SEARCH_SPEC,
     POLICY_SPECS,
+    REPORT_EXTRACT_SPEC,
+    REPORT_RESULT_SPEC,
     WEB_FETCH_SPEC,
     ToolError,
     ToolResult,
@@ -734,6 +736,196 @@ def execute_agent_list(
     return ToolResult(ok=True, output={"count": len(items), "items": items})
 
 
+def _report_tool_payload(
+    conn: object, *, tenant_id: str, user_id: str | None, run_id: str,
+) -> dict[str, Any]:
+    from polyopus.domains.reports import service as report_service
+
+    view = report_service.get_extraction(
+        conn, tenant_id=tenant_id, run_id=run_id, user_id=user_id,  # type: ignore[arg-type]
+    )
+    payload: dict[str, Any] = {
+        "runId": view.get("runId"),
+        "reportId": view.get("reportId"),
+        "status": view.get("status"),
+        "stage": view.get("stage"),
+        "progress": view.get("progress"),
+        "files": view.get("files") or [],
+        "defaultFormat": "md",
+        "errorCode": view.get("errorCode") or "",
+        "errorText": view.get("errorText") or "",
+    }
+    if view.get("status") == "done":
+        try:
+            result = report_service.extraction_result(
+                conn, tenant_id=tenant_id, run_id=run_id, user_id=user_id,  # type: ignore[arg-type]
+            )
+        except AppError:
+            result = {}
+        categories = [
+            {"编码": item.get("编码"), "大类名称": item.get("大类名称")}
+            for item in result.get("工程大类") or []
+            if isinstance(item, dict)
+        ]
+        risks = [
+            str(item.get("内容") or "")
+            for item in result.get("风险提示") or []
+            if isinstance(item, dict)
+        ]
+        payload.update({
+            "categories": categories,
+            "riskCount": len(risks),
+            "risks": risks[:12],
+            "summary": (
+                "提取完成，识别大类："
+                + ("、".join(str(item.get("大类名称") or item.get("编码") or "") for item in categories) or "无")
+                + f"；风险提示 {len(risks)} 项。"
+            ),
+        })
+    elif view.get("status") in ("queued", "running"):
+        payload["summary"] = "报告提取任务正在后台执行，请稍后调用 report.result 查询结果。"
+    else:
+        payload["summary"] = "报告提取任务失败或尚未完成。"
+    return payload
+
+
+def execute_report_extract(
+    _root: Path,
+    arguments_json: str,
+    *,
+    conn: object | None = None,
+    tenant_id: str = "default",
+    thread_id: str | None = None,
+    owner_id: str | None = None,
+    agent_id: str | None = None,
+    user_id: str | None = None,
+    **_context: object,
+) -> ToolResult:
+    if conn is None:
+        raise ToolError("TOOL_CONTEXT", "report.extract needs a database connection")
+    args = _parse_tool_args(arguments_json)
+    actor, _agent = _tool_context(
+        conn, tenant_id, thread_id=thread_id, owner_id=owner_id,
+        user_id=user_id, agent_id=agent_id,
+    )
+    report_id = str(args.get("reportId") or args.get("report_id") or "").strip()
+    attachment_id = str(args.get("attachmentId") or args.get("attachment_id") or "").strip()
+    template_id = str(args.get("templateId") or args.get("template_id") or "flood_impact_v1")
+    force = bool(args.get("force"))
+    from polyopus.domains.reports import service as report_service
+
+    if not report_id and attachment_id:
+        row = conn.execute(  # type: ignore[attr-defined]
+            "SELECT report_id FROM report_documents"
+            " WHERE tenant_id = ? AND attachment_id = ?"
+            " ORDER BY id DESC LIMIT 1",
+            (tenant_id, attachment_id),
+        ).fetchone()
+        if row is not None:
+            report_id = str(row["report_id"] or row[0])
+    if not report_id:
+        raise ToolError(
+            "REPORT_NOT_FOUND",
+            "未找到对应洪评报告；请确认在聊天中上传的是 PDF/Word 洪评报告附件",
+        )
+    try:
+        report = report_service.get_report(
+            conn,  # type: ignore[arg-type]
+            tenant_id=tenant_id,
+            report_id=report_id,
+            user_id=actor or None,
+        )
+    except AppError as exc:
+        raise ToolError(exc.normalized_code(), str(exc)) from exc
+    latest = report.get("latestRun")
+    if isinstance(latest, dict):
+        status = str(latest.get("status") or "")
+        run_id = str(latest.get("runId") or "")
+        if run_id and (status in ("queued", "running") or (status == "done" and not force)):
+            return ToolResult(
+                ok=True,
+                output=_report_tool_payload(
+                    conn, tenant_id=tenant_id, user_id=actor or None, run_id=run_id,
+                ),
+            )
+    try:
+        run = report_service.create_extraction(
+            conn,  # type: ignore[arg-type]
+            tenant_id=tenant_id,
+            report_id=report_id,
+            user_id=actor or "system",
+            template_id=template_id,
+        )
+    except AppError as exc:
+        raise ToolError(exc.normalized_code(), str(exc)) from exc
+    return ToolResult(
+        ok=True,
+        output=_report_tool_payload(
+            conn, tenant_id=tenant_id, user_id=actor or None,
+            run_id=str(run["runId"]),
+        ),
+    )
+
+
+def execute_report_result(
+    _root: Path,
+    arguments_json: str,
+    *,
+    conn: object | None = None,
+    tenant_id: str = "default",
+    thread_id: str | None = None,
+    owner_id: str | None = None,
+    agent_id: str | None = None,
+    user_id: str | None = None,
+    **_context: object,
+) -> ToolResult:
+    if conn is None:
+        raise ToolError("TOOL_CONTEXT", "report.result needs a database connection")
+    args = _parse_tool_args(arguments_json)
+    actor, _agent = _tool_context(
+        conn, tenant_id, thread_id=thread_id, owner_id=owner_id,
+        user_id=user_id, agent_id=agent_id,
+    )
+    run_id = str(args.get("runId") or args.get("run_id") or "").strip()
+    report_id = str(args.get("reportId") or args.get("report_id") or "").strip()
+    attachment_id = str(args.get("attachmentId") or args.get("attachment_id") or "").strip()
+    from polyopus.domains.reports import service as report_service
+
+    if not run_id and attachment_id:
+        row = conn.execute(  # type: ignore[attr-defined]
+            "SELECT report_id FROM report_documents"
+            " WHERE tenant_id = ? AND attachment_id = ?"
+            " ORDER BY id DESC LIMIT 1",
+            (tenant_id, attachment_id),
+        ).fetchone()
+        if row is not None:
+            report_id = str(row["report_id"] or row[0])
+    if not run_id and report_id:
+        try:
+            report = report_service.get_report(
+                conn,  # type: ignore[arg-type]
+                tenant_id=tenant_id,
+                report_id=report_id,
+                user_id=actor or None,
+            )
+        except AppError as exc:
+            raise ToolError(exc.normalized_code(), str(exc)) from exc
+        latest = report.get("latestRun")
+        if isinstance(latest, dict):
+            run_id = str(latest.get("runId") or "")
+    if not run_id:
+        return ToolResult(ok=True, output={
+            "status": "none", "summary": "尚未找到报告提取任务。",
+        })
+    try:
+        payload = _report_tool_payload(
+            conn, tenant_id=tenant_id, user_id=actor or None, run_id=run_id,
+        )
+    except AppError as exc:
+        raise ToolError(exc.normalized_code(), str(exc)) from exc
+    return ToolResult(ok=True, output=payload)
+
+
 def execute_async_result(
     _root: Path,
     arguments_json: str,
@@ -799,6 +991,8 @@ register_domain_handler(CRON_UPDATE_SPEC.name, execute_cron_update)
 register_domain_handler(CRON_DELETE_SPEC.name, execute_cron_delete)
 register_domain_handler(CRON_RUN_NOW_SPEC.name, execute_cron_run_now)
 register_domain_handler(AGENT_LIST_SPEC.name, execute_agent_list)
+register_domain_handler(REPORT_EXTRACT_SPEC.name, execute_report_extract)
+register_domain_handler(REPORT_RESULT_SPEC.name, execute_report_result)
 
 
 def _now() -> int:
@@ -844,6 +1038,8 @@ BASELINE_TOOLS = frozenset((
     "cron.update",
     "cron.delete",
     "cron.run_now",
+    "report.extract",
+    "report.result",
 ))
 
 

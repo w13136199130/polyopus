@@ -93,12 +93,17 @@ _model("SessionUser", {
 
 _model("Personality", {"mbti": _nstr()})
 
+_model("UploadLimits", {
+    "maxUploadMb": _int(),
+}, ("maxUploadMb",))
 _model("LoginResponse", {
     "accessToken": _str(), "refreshToken": _str(), "expiresIn": _int(),
-    "user": _ref("SessionUser"),
+    "user": _ref("SessionUser"), "limits": _ref("UploadLimits"),
 }, ("accessToken", "expiresIn", "user"))
 
-_model("AuthMeResponse", {"user": _ref("SessionUser")}, ("user",))
+_model("AuthMeResponse", {
+    "user": _ref("SessionUser"), "limits": _ref("UploadLimits"),
+}, ("user",))
 _model("OkResponse", {"ok": _bool()}, ("ok",))
 
 # ---- threads ----------------------------------------------------------------
@@ -166,6 +171,9 @@ _model("AttachmentInfo", {
     "width": _nint(), "height": _nint(), "resized": _bool(),
     "threadId": _nstr(), "messageId": _nstr(),
     "status": _str(), "artifactId": _str(), "createdAt": _int(),
+    "workspacePath": _nstr(), "reportId": _nstr(),
+    "reportRunId": _nstr(), "reportStatus": _nstr(),
+    "reportTemplateId": _nstr(), "reportError": _nstr(),
 }, ("id", "name", "mime", "size", "createdAt"))
 
 _model("SteerItem", {

@@ -26,6 +26,7 @@ from polyopus.platform.storage import (
     BlobStorage,
     LocalBlobStorage,
     S3BlobStorage,
+    sha256_file,
 )
 
 ATTACHMENTS_DIR = "attachments"
@@ -289,6 +290,23 @@ def store_blob(
     return sha, storage_key
 
 
+def store_blob_file(
+    data_dir: Path | str,
+    source_path: Path,
+    *,
+    storage: BlobStorage | None = None,
+) -> tuple[str, str]:
+    """Stream a file into the CAS (idempotent); returns (sha256, storage_key)."""
+    source = Path(source_path)
+    sha = sha256_file(source)
+    storage_key = f"sha256/{sha[:2]}/{sha[2:4]}/{sha}"
+    blob_storage = storage or LocalBlobStorage(_root(data_dir))
+    if not blob_storage.exists(storage_key):
+        stored = blob_storage.put_file(storage_key, source)
+        return stored.sha256, stored.key
+    return sha, storage_key
+
+
 def _row_get(row: sqlite3.Row, key: str, default: Any = None) -> Any:
     return row[key] if key in row.keys() else default
 
@@ -341,7 +359,8 @@ def create_attachment(
     conn: sqlite3.Connection,
     *,
     tenant_id: str,
-    data: bytes,
+    data: bytes | None = None,
+    source_path: Path | None = None,
     filename: str,
     mime: str | None = None,
     thread_id: str | None = None,
@@ -351,11 +370,14 @@ def create_attachment(
     storage: BlobStorage | None = None,
     settings: Any | None = None,
 ) -> dict[str, Any]:
+    if data is None and source_path is None:
+        raise ValueError("attachment requires data or source_path")
+    size = len(data) if data is not None else Path(source_path).stat().st_size  # type: ignore[arg-type]
     barrier.assert_writes_allowed(conn, tenant_id=tenant_id)
-    if len(data) > max_bytes:
+    if size > max_bytes:
         raise AppError(
             "ATTACHMENT_TOO_LARGE",
-            details={"size": len(data), "limit": max_bytes},
+            details={"size": size, "limit": max_bytes},
         )
     clean = clean_filename(filename)
     resolved_mime = resolve_mime(clean, mime)
@@ -374,15 +396,21 @@ def create_attachment(
         "display_bytes": None, "display_mime": None,
     }
     if is_image:
-        image_info = _process_image(data, filename=clean, mime=resolved_mime)
+        image_bytes = data if data is not None else Path(source_path).read_bytes()  # type: ignore[arg-type]
+        image_info = _process_image(image_bytes, filename=clean, mime=resolved_mime)
     blob_storage = storage or _storage_for(
         conn, tenant_id=tenant_id, data_dir=data_dir, settings=settings,
     )
-    sha, storage_key = store_blob(data_dir, data, storage=blob_storage)
+    if data is not None:
+        sha, storage_key = store_blob(data_dir, data, storage=blob_storage)
+    else:
+        sha, storage_key = store_blob_file(
+            data_dir, Path(source_path), storage=blob_storage,  # type: ignore[arg-type]
+        )
     display_key = storage_key
     display_sha = sha
     display_mime = resolved_mime
-    display_size = len(data)
+    display_size = size
     if image_info.get("display_bytes"):
         display_sha, display_key = store_blob(
             data_dir, bytes(image_info["display_bytes"]), storage=blob_storage,
@@ -407,7 +435,7 @@ def create_attachment(
             " VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, 'ready', ?, ?, ?, ?, ?, ?, ?)",
             (
                 tenant_id, attachment_id, thread_id, actor_id or "", clean,
-                resolved_mime, len(data), sha, storage_key, now,
+                resolved_mime, size, sha, storage_key, now,
                 image_info.get("width"), image_info.get("height"),
                 int(bool(image_info.get("resized"))),
                 display_key if is_image else None,
@@ -422,7 +450,7 @@ def create_attachment(
             " VALUES (?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?)",
             (
                 artifact_id, tenant_id, thread_id, kind,
-                f"attachment://{attachment_id}", resolved_mime, len(data),
+                f"attachment://{attachment_id}", resolved_mime, size,
                 sha, now,
             ),
         )
@@ -432,7 +460,7 @@ def create_attachment(
             category="attachments",
             key=storage_key,
             action="upsert",
-            size=len(data),
+            size=size,
             sha256=sha,
             actor_id=actor_id,
             source="attachment.create",
@@ -462,7 +490,7 @@ def create_attachment(
             detail={
                 "name": clean,
                 "mime": resolved_mime,
-                "size": len(data),
+                "size": size,
                 "sha256": sha,
                 "width": image_info.get("width"),
                 "height": image_info.get("height"),
@@ -568,7 +596,28 @@ def ensure_thread_attachments(
             raise AppError(
                 "NOT_FOUND", details={"attachmentId": attachment_id},
             )
-        out.append(attachment_view(conn, row))
+        view = attachment_view(conn, row)
+        try:
+            report_row = conn.execute(
+                "SELECT report_id FROM report_documents"
+                " WHERE tenant_id = ? AND attachment_id = ?"
+                " ORDER BY id DESC LIMIT 1",
+                (tenant_id, attachment_id),
+            ).fetchone()
+            if report_row is not None:
+                report_id = str(report_row["report_id"] or report_row[0])
+                view["reportId"] = report_id
+                run_row = conn.execute(
+                    "SELECT run_id FROM report_extraction_runs"
+                    " WHERE tenant_id = ? AND report_id = ?"
+                    " ORDER BY id DESC LIMIT 1",
+                    (tenant_id, report_id),
+                ).fetchone()
+                if run_row is not None:
+                    view["reportRunId"] = str(run_row["run_id"] or run_row[0])
+        except sqlite3.Error:
+            pass
+        out.append(view)
     return out
 
 
@@ -606,6 +655,11 @@ def bind_attachments(
                     f"attachment://{attachment_id}",
                 ),
             )
+            conn.execute(
+                "UPDATE report_documents SET thread_id = ?, updated_at = ?"
+                " WHERE tenant_id = ? AND attachment_id = ? AND thread_id = ''",
+                (thread_id, int(time.time()), tenant_id, attachment_id),
+            )
     blocks: list[dict[str, Any]] = []
     for attachment_id, meta in block_meta.items():
         blocks.append({
@@ -624,6 +678,14 @@ def bind_attachments(
             "width": meta.get("width"),
             "height": meta.get("height"),
             "resized": bool(meta.get("resized", False)),
+            **(
+                {"reportId": meta["reportId"]}
+                if meta.get("reportId") else {}
+            ),
+            **(
+                {"reportRunId": meta["reportRunId"]}
+                if meta.get("reportRunId") else {}
+            ),
         })
     return blocks
 
@@ -645,6 +707,11 @@ def _file_block(item: dict[str, Any]) -> dict[str, Any]:
         "width": item.get("width"),
         "height": item.get("height"),
         "resized": bool(item.get("resized", False)),
+        **({"reportId": item["reportId"]} if item.get("reportId") else {}),
+        **(
+            {"reportRunId": item["reportRunId"]}
+            if item.get("reportRunId") else {}
+        ),
     }
 
 
@@ -680,9 +747,18 @@ def render_content(content: str, raw_blocks: object) -> str:
         name = str(block.get("name") or block.get("filename") or "file")
         mime = str(block.get("mime") or "application/octet-stream")
         if aid:
+            extra = ""
+            if block.get("reportId"):
+                extra += f"，reportId={block.get('reportId')}"
+            if block.get("reportRunId"):
+                run_id = str(block.get("reportRunId"))
+                extra += (
+                    f"，autoReportRunId={run_id}，"
+                    f"结果下载 /api/v1/reports/extractions/{run_id}/download?format=md"
+                )
             lines.append(
                 f"- {name}（attachmentId={aid}，mime={mime}，"
-                f"下载 /api/v1/attachments/{aid}）"
+                f"下载 /api/v1/attachments/{aid}{extra}）"
             )
     if not lines:
         return content

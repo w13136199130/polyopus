@@ -48,8 +48,8 @@ export interface AgentVersion { config?: Record<string, unknown>; files?: Record
 export interface AgentVersionListResponse { items: Array<AgentVersion> }
 export interface AnswerBody { answer?: string | null; decision?: string | null }
 export interface AppConfigBody { config: Record<string, unknown> }
-export interface AttachmentInfo { artifactId?: string; attachmentId?: string; createdAt: number; displayAvailable?: boolean; displayMime?: string; displaySize?: number; displayUrl?: string; filename?: string; height?: number | null; id: string; messageId?: string | null; mime: string; name: string; resized?: boolean; sha256?: string; size: number; status?: string; threadId?: string | null; url?: string; width?: number | null }
-export interface AuthMeResponse { user: SessionUser }
+export interface AttachmentInfo { artifactId?: string; attachmentId?: string; createdAt: number; displayAvailable?: boolean; displayMime?: string; displaySize?: number; displayUrl?: string; filename?: string; height?: number | null; id: string; messageId?: string | null; mime: string; name: string; reportError?: string | null; reportId?: string | null; reportRunId?: string | null; reportStatus?: string | null; reportTemplateId?: string | null; resized?: boolean; sha256?: string; size: number; status?: string; threadId?: string | null; url?: string; width?: number | null; workspacePath?: string | null }
+export interface AuthMeResponse { limits?: UploadLimits; user: SessionUser }
 export interface BackupAutoBody { autoEnabled?: boolean | null; includes?: Record<string, unknown> | null; intervalHours?: number | null; retentionCount?: number | null }
 export interface BackupCreateBody { includes?: Record<string, unknown> | null }
 export interface BackupImportBody { contentBase64: string }
@@ -106,6 +106,7 @@ export interface EnvVarPatchBody { secret?: boolean | null; value?: string | nul
 export interface ExpertTemplateBundle { format: string; template: Record<string, unknown>; version: number }
 export interface ExpertTemplateImportRequest { name?: string | null; overwrite?: boolean; template: Record<string, unknown>; templateId?: string | null }
 export interface ExportBody { format?: "jsonl" | "json"; includeArtifacts?: boolean }
+export interface ExtractionCreateBody { model?: string; templateId?: string }
 export interface FetchModelsBody { apiKey?: string | null; baseUrl?: string | null; serviceId?: string | null }
 export interface ForwardMigrationBody { applySwitch?: boolean; categories?: Array<string> | null; configPath?: string | null; "delete"?: boolean; fileDirection?: string; tables?: Array<string> | null; targetDatabaseUrl?: string | null }
 export interface GrantRevokeBody { grantIds: Array<string> }
@@ -143,7 +144,7 @@ export interface KnowledgeSearchKb { kbId: string; name: string }
 export interface KnowledgeSearchResult { aclFiltered?: number; candidateCount?: number; components?: { embedding: number; lexical: number }; embedding?: KnowledgeEmbeddingInfo; fallback?: string; hits: Array<KnowledgeHit>; kb?: KnowledgeSearchKb; latencyMs?: number; mode?: string; reason?: string; status: "ok" | "abstain"; vectorBackend?: string | null }
 export interface KnowledgeVectorBackend { available: boolean; detail?: string | null; engine: string; version?: string | null }
 export interface LoginBody { mfa_code?: string | null; password: string; tenant?: string | null; username: string }
-export interface LoginResponse { accessToken: string; expiresIn: number; refreshToken?: string; user: SessionUser }
+export interface LoginResponse { accessToken: string; expiresIn: number; limits?: UploadLimits; refreshToken?: string; user: SessionUser }
 export interface MediaBody { count?: number; model?: string | null; prompt: string; size?: string | null }
 export interface MemoryCreateBody { agentId?: string | null; confidence?: number; evidence?: Record<string, unknown> | null; kind: "fact" | "preference" | "episode" | "profile" | "skill"; text: string }
 export interface MemoryPatchBody { reason?: string | null; status?: "active" | "retired" | "pending_review" | null; text?: string | null }
@@ -259,6 +260,7 @@ export interface UpdateMeBody { displayName?: string | null; notificationPrefs?:
 export interface UpdateQuotaBody { limit: number }
 export interface UpdateTicketBody { assigneeId?: string | null; content?: string | null; title?: string | null }
 export interface UpdateUserBody { avatar?: string | null; defaultAgentId?: string | null; displayName?: string | null; email?: string | null; maxAgents?: number | null; permissions?: Array<string> | null; roles?: Array<string> | null; status?: "active" | "disabled" | null }
+export interface UploadLimits { maxUploadMb: number }
 export interface ValidationError { ctx?: Record<string, unknown>; input?: unknown; loc: Array<string | number>; msg: string; type: string }
 export interface WorkspaceFolderBody { path: string; scope?: string }
 export interface WorkspaceRenameBody { fromPath: string; scope?: string; toPath: string }
@@ -404,6 +406,14 @@ export const OPENAPI_ROUTES = {
   "GET /api/v1/plugins/{plugin_id}/ui/{asset_path}": "get_plugin_ui_asset_api_v1_plugins__plugin_id__ui__asset_path__get",
   "GET /api/v1/proactive/events": "list_events_api_v1_proactive_events_get",
   "GET /api/v1/proactive/settings": "get_settings_api_v1_proactive_settings_get",
+  "GET /api/v1/reports/documents": "list_documents_api_v1_reports_documents_get",
+  "GET /api/v1/reports/documents/{report_id}": "get_document_api_v1_reports_documents__report_id__get",
+  "GET /api/v1/reports/documents/{report_id}/source": "download_document_api_v1_reports_documents__report_id__source_get",
+  "GET /api/v1/reports/extractions": "list_extractions_api_v1_reports_extractions_get",
+  "GET /api/v1/reports/extractions/{run_id}": "get_extraction_api_v1_reports_extractions__run_id__get",
+  "GET /api/v1/reports/extractions/{run_id}/download": "download_extraction_api_v1_reports_extractions__run_id__download_get",
+  "GET /api/v1/reports/extractions/{run_id}/result": "get_extraction_result_api_v1_reports_extractions__run_id__result_get",
+  "GET /api/v1/reports/templates": "list_templates_api_v1_reports_templates_get",
   "GET /api/v1/resource-grants": "list_resource_grants_api_v1_resource_grants_get",
   "GET /api/v1/resource-grants/access": "get_resource_access_api_v1_resource_grants_access_get",
   "GET /api/v1/resource-grants/principals": "list_principals_api_v1_resource_grants_principals_get",
@@ -590,6 +600,8 @@ export const OPENAPI_ROUTES = {
   "POST /api/v1/plugins/reload": "reload_plugins_api_v1_plugins_reload_post",
   "POST /api/v1/plugins/{plugin_id}/install": "install_plugin_api_v1_plugins__plugin_id__install_post",
   "POST /api/v1/proactive/run": "run_now_api_v1_proactive_run_post",
+  "POST /api/v1/reports/documents": "upload_document_api_v1_reports_documents_post",
+  "POST /api/v1/reports/documents/{report_id}/extractions": "start_extraction_api_v1_reports_documents__report_id__extractions_post",
   "POST /api/v1/resource-grants/revoke": "revoke_resource_grants_api_v1_resource_grants_revoke_post",
   "POST /api/v1/roles": "create_role_api_v1_roles_post",
   "POST /api/v1/runs/{run_id}/steps/{step_id}/retry": "retry_run_step_api_v1_runs__run_id__steps__step_id__retry_post",
@@ -638,6 +650,7 @@ export const OPENAPI_ROUTES = {
   "POST /api/v1/workspace/rename": "rename_entry_api_v1_workspace_rename_post",
   "POST /api/v1/workspace/tidy-root": "tidy_root_api_v1_workspace_tidy_root_post",
   "POST /api/v1/workspace/uploads": "upload_file_api_v1_workspace_uploads_post",
+  "POST /api/v1/workspace/uploads/multipart": "upload_file_multipart_api_v1_workspace_uploads_multipart_post",
   "PUT /api/v1/admin/app/captcha": "save_captcha_api_v1_admin_app_captcha_put",
   "PUT /api/v1/admin/app/config": "save_app_config_api_v1_admin_app_config_put",
   "PUT /api/v1/admin/app/observability": "save_observability_api_v1_admin_app_observability_put",
@@ -2564,6 +2577,117 @@ export interface OpenApiOperations {
     responses: {
     "200": Record<string, unknown>;
     "422": HTTPValidationError;
+    };
+  };
+  "GET /api/v1/reports/documents": {
+    operationId: "list_documents_api_v1_reports_documents_get";
+    method: "GET";
+    path: "/api/v1/reports/documents";
+    parameters: {
+      path: Record<string, never>;
+      query: { limit?: number };
+    };
+    response: Record<string, unknown>;
+    responses: {
+    "200": Record<string, unknown>;
+    "422": HTTPValidationError;
+    };
+  };
+  "GET /api/v1/reports/documents/{report_id}": {
+    operationId: "get_document_api_v1_reports_documents__report_id__get";
+    method: "GET";
+    path: "/api/v1/reports/documents/{report_id}";
+    parameters: {
+      path: { report_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
+    responses: {
+    "200": Record<string, unknown>;
+    "422": HTTPValidationError;
+    };
+  };
+  "GET /api/v1/reports/documents/{report_id}/source": {
+    operationId: "download_document_api_v1_reports_documents__report_id__source_get";
+    method: "GET";
+    path: "/api/v1/reports/documents/{report_id}/source";
+    parameters: {
+      path: { report_id: string };
+      query: Record<string, never>;
+    };
+    response: unknown;
+    responses: {
+    "200": unknown;
+    "422": HTTPValidationError;
+    };
+  };
+  "GET /api/v1/reports/extractions": {
+    operationId: "list_extractions_api_v1_reports_extractions_get";
+    method: "GET";
+    path: "/api/v1/reports/extractions";
+    parameters: {
+      path: Record<string, never>;
+      query: { limit?: number; reportId?: string | null };
+    };
+    response: Record<string, unknown>;
+    responses: {
+    "200": Record<string, unknown>;
+    "422": HTTPValidationError;
+    };
+  };
+  "GET /api/v1/reports/extractions/{run_id}": {
+    operationId: "get_extraction_api_v1_reports_extractions__run_id__get";
+    method: "GET";
+    path: "/api/v1/reports/extractions/{run_id}";
+    parameters: {
+      path: { run_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
+    responses: {
+    "200": Record<string, unknown>;
+    "422": HTTPValidationError;
+    };
+  };
+  "GET /api/v1/reports/extractions/{run_id}/download": {
+    operationId: "download_extraction_api_v1_reports_extractions__run_id__download_get";
+    method: "GET";
+    path: "/api/v1/reports/extractions/{run_id}/download";
+    parameters: {
+      path: { run_id: string };
+      query: { format?: string };
+    };
+    response: unknown;
+    responses: {
+    "200": unknown;
+    "422": HTTPValidationError;
+    };
+  };
+  "GET /api/v1/reports/extractions/{run_id}/result": {
+    operationId: "get_extraction_result_api_v1_reports_extractions__run_id__result_get";
+    method: "GET";
+    path: "/api/v1/reports/extractions/{run_id}/result";
+    parameters: {
+      path: { run_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
+    responses: {
+    "200": Record<string, unknown>;
+    "422": HTTPValidationError;
+    };
+  };
+  "GET /api/v1/reports/templates": {
+    operationId: "list_templates_api_v1_reports_templates_get";
+    method: "GET";
+    path: "/api/v1/reports/templates";
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
+    responses: {
+    "200": Record<string, unknown>;
     };
   };
   "GET /api/v1/resource-grants": {
@@ -5247,6 +5371,34 @@ export interface OpenApiOperations {
     "422": HTTPValidationError;
     };
   };
+  "POST /api/v1/reports/documents": {
+    operationId: "upload_document_api_v1_reports_documents_post";
+    method: "POST";
+    path: "/api/v1/reports/documents";
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
+    responses: {
+    "201": Record<string, unknown>;
+    };
+  };
+  "POST /api/v1/reports/documents/{report_id}/extractions": {
+    operationId: "start_extraction_api_v1_reports_documents__report_id__extractions_post";
+    method: "POST";
+    path: "/api/v1/reports/documents/{report_id}/extractions";
+  requestBody: ExtractionCreateBody;
+    parameters: {
+      path: { report_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
+    responses: {
+    "202": Record<string, unknown>;
+    "422": HTTPValidationError;
+    };
+  };
   "POST /api/v1/resource-grants/revoke": {
     operationId: "revoke_resource_grants_api_v1_resource_grants_revoke_post";
     method: "POST";
@@ -5950,6 +6102,19 @@ export interface OpenApiOperations {
     responses: {
     "201": Record<string, unknown>;
     "422": HTTPValidationError;
+    };
+  };
+  "POST /api/v1/workspace/uploads/multipart": {
+    operationId: "upload_file_multipart_api_v1_workspace_uploads_multipart_post";
+    method: "POST";
+    path: "/api/v1/workspace/uploads/multipart";
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
+    responses: {
+    "201": Record<string, unknown>;
     };
   };
   "PUT /api/v1/admin/app/captcha": {

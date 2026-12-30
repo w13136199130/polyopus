@@ -413,6 +413,33 @@ def test_attachment_too_large(tmp_path: Path) -> None:
         assert response.json()["error"]["code"] == "ATTACHMENT_TOO_LARGE"
 
 
+def test_large_attachment_streams_to_cas(tmp_path: Path) -> None:
+    db = tmp_path / "large-upload.db"
+    conn = m.connect(db)
+    m.apply(conn, m.discover(MIGRATIONS))
+    ensure_admin(conn, password="p")
+    conn.close()
+    settings = Settings(
+        db_path=db, secret_key="s", data_dir=tmp_path / "data",
+        workspace_dir=tmp_path / "ws", max_upload_mb=20,
+        access_ttl_seconds=3600, session_ttl_seconds=86400,
+        embedded_worker=False,
+    )
+    payload = b"large-upload-" * (11 * 1024 * 1024 // len(b"large-upload-")) + b"tail"
+    with TestClient(create_app(settings)) as client:
+        client.post("/api/v1/auth/login", json={"username": "admin", "password": "p"})
+        response = client.post(
+            "/api/v1/attachments",
+            files={"file": ("large.txt", payload, "text/plain")},
+        )
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["size"] == len(payload)
+        download = client.get(body["url"])
+        assert download.status_code == 200
+        assert download.content == payload
+
+
 def test_thread_read_reset_is_idempotent_and_scoped(
     env: tuple[Path, TestClient, Path],
 ) -> None:

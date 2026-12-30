@@ -59,6 +59,8 @@ class BlobStorage(Protocol):
 
     def put(self, key: str, data: bytes) -> StoredBlob: ...
 
+    def put_file(self, key: str, source: Path) -> StoredBlob: ...
+
     def get(self, key: str, *, refresh: bool = False) -> bytes: ...
 
     def materialize(
@@ -86,6 +88,24 @@ def _atomic_write(path: Path, data: bytes) -> None:
             os.unlink(temp_name)
 
 
+def _atomic_copy(source: Path, target: Path) -> tuple[int, str]:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    handle, temp_name = tempfile.mkstemp(dir=target.parent, prefix=".tmp-")
+    digest = hashlib.sha256()
+    size = 0
+    try:
+        with os.fdopen(handle, "wb") as out, source.open("rb") as src:
+            for chunk in iter(lambda: src.read(_READ_CHUNK), b""):
+                out.write(chunk)
+                digest.update(chunk)
+                size += len(chunk)
+        os.replace(temp_name, target)
+        return size, digest.hexdigest()
+    finally:
+        if os.path.exists(temp_name):
+            os.unlink(temp_name)
+
+
 class LocalBlobStorage:
     kind = "local"
 
@@ -106,6 +126,12 @@ class LocalBlobStorage:
         return StoredBlob(
             key=clean, size=len(data), sha256=sha256_bytes(data),
         )
+
+    def put_file(self, key: str, source: Path) -> StoredBlob:
+        clean = clean_key(key)
+        target = self._path(clean)
+        size, digest = _atomic_copy(Path(source), target)
+        return StoredBlob(key=clean, size=size, sha256=digest)
 
     def get(self, key: str, *, refresh: bool = False) -> bytes:
         del refresh
@@ -228,6 +254,35 @@ class S3BlobStorage:
             key=clean,
             size=len(data),
             sha256=sha256_bytes(data),
+            etag=str(etag).strip('"') if etag else None,
+        )
+
+    def put_file(self, key: str, source: Path) -> StoredBlob:
+        clean = clean_key(key)
+        source_path = Path(source)
+        object_key = self._object_key(clean)
+        size = source_path.stat().st_size
+        digest = sha256_file(source_path)
+        try:
+            upload_file = getattr(self.client, "upload_file", None)
+            if callable(upload_file):
+                upload_file(str(source_path), self.bucket, object_key)
+                response: dict[str, Any] = {}
+            else:
+                with source_path.open("rb") as stream:
+                    response = self.client.put_object(
+                        Bucket=self.bucket, Key=object_key, Body=stream,
+                    )
+        except Exception as exc:  # noqa: BLE001 - normalized storage error
+            raise self._fail(exc) from exc
+        cache = self._cache_path(clean)
+        if cache is not None:
+            _atomic_copy(source_path, cache)
+        etag = response.get("ETag") if isinstance(response, dict) else None
+        return StoredBlob(
+            key=clean,
+            size=size,
+            sha256=digest,
             etag=str(etag).strip('"') if etag else None,
         )
 

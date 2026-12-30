@@ -1519,6 +1519,36 @@
           "name": {
             "type": "string"
           },
+          "reportError": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reportId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reportRunId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reportStatus": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reportTemplateId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "resized": {
             "type": "boolean"
           },
@@ -1545,6 +1575,12 @@
               "integer",
               "null"
             ]
+          },
+          "workspacePath": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -1558,6 +1594,9 @@
       },
       "AuthMeResponse": {
         "properties": {
+          "limits": {
+            "$ref": "#/components/schemas/UploadLimits"
+          },
           "user": {
             "$ref": "#/components/schemas/SessionUser"
           }
@@ -3524,6 +3563,22 @@
         "title": "ExportBody",
         "type": "object"
       },
+      "ExtractionCreateBody": {
+        "properties": {
+          "model": {
+            "default": "",
+            "title": "Model",
+            "type": "string"
+          },
+          "templateId": {
+            "default": "flood_impact_v1",
+            "title": "Templateid",
+            "type": "string"
+          }
+        },
+        "title": "ExtractionCreateBody",
+        "type": "object"
+      },
       "FetchModelsBody": {
         "properties": {
           "apiKey": {
@@ -4816,6 +4871,9 @@
           },
           "expiresIn": {
             "type": "integer"
+          },
+          "limits": {
+            "$ref": "#/components/schemas/UploadLimits"
           },
           "refreshToken": {
             "type": "string"
@@ -9485,6 +9543,17 @@
           }
         },
         "title": "UpdateUserBody",
+        "type": "object"
+      },
+      "UploadLimits": {
+        "properties": {
+          "maxUploadMb": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "maxUploadMb"
+        ],
         "type": "object"
       },
       "ValidationError": {
@@ -22634,6 +22703,436 @@
         ]
       }
     },
+    "/api/v1/reports/documents": {
+      "get": {
+        "operationId": "list_documents_api_v1_reports_documents_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Documents Api V1 Reports Documents Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Documents",
+        "tags": [
+          "reports"
+        ]
+      },
+      "post": {
+        "operationId": "upload_document_api_v1_reports_documents_post",
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Upload Document Api V1 Reports Documents Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Upload Document",
+        "tags": [
+          "reports"
+        ]
+      }
+    },
+    "/api/v1/reports/documents/{report_id}": {
+      "get": {
+        "operationId": "get_document_api_v1_reports_documents__report_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "report_id",
+            "required": true,
+            "schema": {
+              "title": "Report Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Document Api V1 Reports Documents  Report Id  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Document",
+        "tags": [
+          "reports"
+        ]
+      }
+    },
+    "/api/v1/reports/documents/{report_id}/extractions": {
+      "post": {
+        "operationId": "start_extraction_api_v1_reports_documents__report_id__extractions_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "report_id",
+            "required": true,
+            "schema": {
+              "title": "Report Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExtractionCreateBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Start Extraction Api V1 Reports Documents  Report Id  Extractions Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Start Extraction",
+        "tags": [
+          "reports"
+        ]
+      }
+    },
+    "/api/v1/reports/documents/{report_id}/source": {
+      "get": {
+        "operationId": "download_document_api_v1_reports_documents__report_id__source_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "report_id",
+            "required": true,
+            "schema": {
+              "title": "Report Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Download Document",
+        "tags": [
+          "reports"
+        ]
+      }
+    },
+    "/api/v1/reports/extractions": {
+      "get": {
+        "operationId": "list_extractions_api_v1_reports_extractions_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "reportId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Reportid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Extractions Api V1 Reports Extractions Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Extractions",
+        "tags": [
+          "reports"
+        ]
+      }
+    },
+    "/api/v1/reports/extractions/{run_id}": {
+      "get": {
+        "operationId": "get_extraction_api_v1_reports_extractions__run_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Extraction Api V1 Reports Extractions  Run Id  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Extraction",
+        "tags": [
+          "reports"
+        ]
+      }
+    },
+    "/api/v1/reports/extractions/{run_id}/download": {
+      "get": {
+        "operationId": "download_extraction_api_v1_reports_extractions__run_id__download_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "default": "md",
+              "title": "Format",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Download Extraction",
+        "tags": [
+          "reports"
+        ]
+      }
+    },
+    "/api/v1/reports/extractions/{run_id}/result": {
+      "get": {
+        "operationId": "get_extraction_result_api_v1_reports_extractions__run_id__result_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Extraction Result Api V1 Reports Extractions  Run Id  Result Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Extraction Result",
+        "tags": [
+          "reports"
+        ]
+      }
+    },
+    "/api/v1/reports/templates": {
+      "get": {
+        "operationId": "list_templates_api_v1_reports_templates_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Templates Api V1 Reports Templates Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Templates",
+        "tags": [
+          "reports"
+        ]
+      }
+    },
     "/api/v1/resource-grants": {
       "get": {
         "operationId": "list_resource_grants_api_v1_resource_grants_get",
@@ -28468,6 +28967,30 @@
           }
         },
         "summary": "Upload File",
+        "tags": [
+          "workspace"
+        ]
+      }
+    },
+    "/api/v1/workspace/uploads/multipart": {
+      "post": {
+        "description": "Streaming multipart workspace upload for large files.",
+        "operationId": "upload_file_multipart_api_v1_workspace_uploads_multipart_post",
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Upload File Multipart Api V1 Workspace Uploads Multipart Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Upload File Multipart",
         "tags": [
           "workspace"
         ]

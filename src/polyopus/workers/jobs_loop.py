@@ -23,8 +23,8 @@ logger = tlog.get_logger("polyopus.jobs")
 
 POLL_SECONDS = 0.5
 CORE_QUEUES = (
-    "data_jobs", "knowledge.embed", "tool.call", "storage.migrate",
-    "migration.coordinator",
+    "data_jobs", "knowledge.embed", "report.extract", "tool.call",
+    "storage.migrate", "migration.coordinator",
 )
 
 
@@ -200,6 +200,14 @@ def _migration_coordinator_handler(
     return {"runId": run_id, "status": result["status"]}
 
 
+def _report_extract_handler(
+    ctx: JobContext, payload: dict[str, Any],
+) -> dict[str, Any]:
+    from polyopus.domains.reports import service as report_service
+
+    return report_service.run_extraction_job(ctx, payload)
+
+
 def register_builtin_handlers(runtime: JobRuntime) -> JobRuntime:
     """Register migrated queues on a job runtime (no duplicate wrappers)."""
     from polyopus.workers import async_tools, loop_jobs
@@ -212,6 +220,10 @@ def register_builtin_handlers(runtime: JobRuntime) -> JobRuntime:
     runtime.register(JobHandler(
         "knowledge.embed", _knowledge_embed_handler, max_attempts=3,
         lease_seconds=180, backoff_base=0, backoff_max=0, max_concurrency=1,
+    ))
+    runtime.register(JobHandler(
+        "report.extract", _report_extract_handler, max_attempts=1,
+        lease_seconds=600, max_concurrency=2,
     ))
     runtime.register(JobHandler(
         "storage.migrate", _storage_migrate_handler, max_attempts=1,
