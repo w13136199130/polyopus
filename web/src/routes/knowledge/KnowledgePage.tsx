@@ -34,6 +34,7 @@ import { KnowledgePanelHeader } from "./KnowledgePanelHeader";
 import { KnowledgeEvalPanel } from "./KnowledgeEvalPanel";
 import { KnowledgeOverlays } from "./KnowledgeOverlays";
 import { RetrievalPanel } from "./RetrievalPanel";
+import { ReportReviewDrawer } from "@/features/reports/ReportReviewDrawer";
 import styles from "./KnowledgePage.module.css";
 
 const SUPPORTED_EXT = /\.(md|markdown|txt|pdf|docx)$/i;
@@ -74,6 +75,7 @@ export function KnowledgePage() {
   const kbsQuery = useKnowledgeBases();
   const [activeKb, setActiveKb] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("docs");
+  const [reviewOpen, setReviewOpen] = useState(false);
 
   const kbs = kbsQuery.data?.items ?? [];
   const retrieval = kbsQuery.data?.retrieval;
@@ -245,15 +247,25 @@ export function KnowledgePage() {
       title={tr("page.knowledge.title")}
       subtitle={tr("page.knowledge.subtitle")}
       actions={
-        <Button
-          size="sm"
-          variant="outline"
-          data-testid="kb-settings-open"
-          disabled={!active}
-          onClick={() => setSettingsOpen(true)}
-        >
-          {tr("page.knowledge.settings")}
-        </Button>
+        <>
+          <Button
+            size="sm"
+            variant="outline"
+            data-testid="report-review-open"
+            onClick={() => setReviewOpen(true)}
+          >
+            {ct("洪评复核")}
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            data-testid="kb-settings-open"
+            disabled={!active}
+            onClick={() => setSettingsOpen(true)}
+          >
+            {tr("page.knowledge.settings")}
+          </Button>
+        </>
       }
     >
       <div className={styles.layout}>
@@ -414,6 +426,11 @@ export function KnowledgePage() {
         onPreviewClose={() => setPreviewId(null)}
         canWrite={canWrite}
         canEditActive={canEditActive}
+      />
+      <ReportReviewDrawer
+        open={reviewOpen}
+        onClose={() => setReviewOpen(false)}
+        canWrite={canWrite}
       />
 
     </PageShell>

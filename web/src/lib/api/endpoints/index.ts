@@ -151,6 +151,7 @@ import type {
   CreateThreadBody,
   DocCreateBody,
   EditTurnBody,
+  ExtractionCreateBody,
   ExpertTemplateImportRequest,
   InstanceCreateBody,
   InstancePatchBody,
@@ -166,6 +167,7 @@ import type {
   PlanPayloadBody,
   PlanReviseBody,
   PostTurnBody,
+  ReportReviewBody,
   SearchBody,
   SteerBody,
   SubagentCreateBody,
@@ -585,6 +587,52 @@ export const attachments = {
       callOpenApi("GET /api/v1/attachments/{attachment_id}", {
         path: { attachment_id: attachmentId },
         query: { meta: true },
+      }),
+  ),
+};
+
+/** Flood-impact report library, extraction recovery and human review. */
+export const reports = {
+  listDocuments: opRoute(
+    "GET /api/v1/reports/documents",
+    (limit: number = 100) =>
+      callOpenApi("GET /api/v1/reports/documents", { query: { limit } }),
+  ),
+  listExtractions: opRoute(
+    "GET /api/v1/reports/extractions",
+    (reportId?: string | null) =>
+      callOpenApi("GET /api/v1/reports/extractions", {
+        query: reportId ? { reportId, limit: 50 } : { limit: 50 },
+      }),
+  ),
+  startExtraction: opRoute(
+    "POST /api/v1/reports/documents/{report_id}/extractions",
+    (reportId: string, body: ExtractionCreateBody = {}) =>
+      callOpenApi("POST /api/v1/reports/documents/{report_id}/extractions", {
+        path: { report_id: reportId },
+        body,
+      }),
+  ),
+  cancelExtraction: opRoute(
+    "POST /api/v1/reports/extractions/{run_id}/cancel",
+    (runId: string) =>
+      callOpenApi("POST /api/v1/reports/extractions/{run_id}/cancel", {
+        path: { run_id: runId },
+      }),
+  ),
+  getReview: opRoute(
+    "GET /api/v1/reports/extractions/{run_id}/review",
+    (runId: string) =>
+      callOpenApi("GET /api/v1/reports/extractions/{run_id}/review", {
+        path: { run_id: runId },
+      }),
+  ),
+  review: opRoute(
+    "POST /api/v1/reports/extractions/{run_id}/review",
+    (runId: string, body: ReportReviewBody) =>
+      callOpenApi("POST /api/v1/reports/extractions/{run_id}/review", {
+        path: { run_id: runId },
+        body,
       }),
   ),
 };
