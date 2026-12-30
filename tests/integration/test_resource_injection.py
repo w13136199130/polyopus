@@ -177,10 +177,20 @@ def test_subagent_briefing_respects_parent_intersection(
         assert "AlphaSkill" in prompt and "ALPHA_SKILL_CONTENT" in prompt
         assert "BetaSkill" not in prompt and "BETA_SKILL_CONTENT" not in prompt
         assert "未授权技能" in prompt and "sk_not_granted" in prompt
-        assert "MINT-42" in prompt  # KB evidence retrieved for the child task
         assert "未授权知识库" in prompt and "kb_not_granted" in prompt
-        assert "zebra 相关记忆" in prompt
-        assert "OTHER-USER-SECRET" not in prompt
+        all_contents = "\n".join(
+            message.content for message in child_model.requests[0].messages
+        )
+        assert "MINT-42" in all_contents  # KB evidence for the child task
+        assert "zebra 相关记忆" in all_contents
+        assert "OTHER-USER-SECRET" not in all_contents
+        untrusted = [
+            message for message in child_model.requests[0].messages
+            if "<untrusted_tool_output" in message.content
+        ]
+        assert untrusted and all(message.role == "user" for message in untrusted)
+        assert any("MINT-42" in message.content for message in untrusted)
+        assert any("zebra 相关记忆" in message.content for message in untrusted)
 
         # Briefing is request-scoped: persisted child history/config stays clean.
         stored = conn.execute(
@@ -191,6 +201,7 @@ def test_subagent_briefing_respects_parent_intersection(
         messages_json = str(stored[0])
         assert "【子智能体资源" not in messages_json
         assert "ALPHA_SKILL_CONTENT" not in messages_json
+        assert "MINT-42" not in messages_json
     finally:
         conn.close()
 

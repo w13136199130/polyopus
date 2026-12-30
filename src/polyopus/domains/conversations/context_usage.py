@@ -73,9 +73,16 @@ def _memory_block(
             str(row["agent_id"]) if row is not None and row["agent_id"]
             else "agent:default"
         )
-        hints = memory_svc.recall(
-            conn, tenant_id, agent_id, query,
-            owner_id=memory_svc.owner_of_thread(conn, thread_id),
+        memory_scope = memory_svc.memory_access(
+            conn, tenant_id=tenant_id, thread_id=thread_id,
+            agent_id=agent_id,
+        )
+        hints = (
+            memory_svc.recall(
+                conn, tenant_id, agent_id, query,
+                owner_ids=memory_scope.owner_ids,
+            )
+            if memory_scope.enabled else []
         )
     except Exception:  # noqa: BLE001 - budget display is best effort
         return ""
@@ -204,6 +211,7 @@ def _manifest_usage(
         "outputReserve": int(manifest.get("outputReserve") or 0),
         "outputLimit": int(manifest.get("outputLimit") or 0),
         "dropped": list(manifest.get("dropped") or []),
+        "skipped": list(manifest.get("skipped") or []),
         "manifest": {
             "manifestId": manifest.get("manifestId"),
             "turnId": manifest.get("turnId"),
@@ -324,6 +332,7 @@ def context_usage(
         "outputReserve": reserve,
         "outputLimit": reserve,
         "dropped": [],
+        "skipped": [],
         "manifest": None,
     }
 

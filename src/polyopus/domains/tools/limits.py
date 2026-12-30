@@ -356,6 +356,7 @@ def cache_key(
     tool_key: str,
     arguments_json: str,
     workspace: Path | None,
+    context: str = "",
 ) -> str:
     try:
         args: object = json.loads(arguments_json or "{}")
@@ -373,6 +374,7 @@ def cache_key(
         "tool": tool_key,
         "args": args,
         "workspace": ws,
+        "context": context,
     }
     canonical = json.dumps(
         payload, sort_keys=True, ensure_ascii=False, default=str,

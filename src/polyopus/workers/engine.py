@@ -524,9 +524,39 @@ async def _run_turn(
         tool.gateway.name: key for key, tool in runtime_tools.items()
     }
 
-    hints = memory_svc.recall(
-        conn, tenant_id, agent_id, user_content,
-        owner_id=memory_svc.owner_of_thread(conn, thread_id),
+    memory_manifest = (
+        snapshot.manifest.get("memory")
+        if snapshot is not None and isinstance(snapshot.manifest, dict)
+        else None
+    )
+    expert_memory_enabled = not (
+        isinstance(memory_manifest, dict)
+        and memory_manifest.get("enabled") is False
+    )
+    memory_scope = memory_svc.memory_access(
+        conn, tenant_id=tenant_id, thread_id=thread_id, agent_id=agent_id,
+        ticket_id=str(turn["ticket_id"]) if turn["ticket_id"] else None,
+        expert_enabled=expert_memory_enabled,
+    )
+    memory_skipped: list[dict[str, object]] = []
+    if memory_scope.enabled:
+        hints = memory_svc.recall(
+            conn, tenant_id, agent_id, user_content,
+            owner_ids=memory_scope.owner_ids,
+        )
+    else:
+        hints = []
+        memory_skipped.append({
+            "name": "memory",
+            "reason": memory_scope.skipped_reason or "disabled",
+        })
+    kb_ceiling_obj = _effective_kb_ids(
+        session, snapshot, conn=conn, tenant_id=tenant_id, thread_id=thread_id,
+    )
+    allowed_kb_ids = (
+        tuple(str(item) for item in kb_ceiling_obj if str(item).strip())
+        if isinstance(kb_ceiling_obj, (list, tuple, set, frozenset))
+        else None
     )
     memory_block = ""
     if hints:
@@ -536,7 +566,10 @@ async def _run_turn(
     # 未选库或未命中时什么也不加，保持旧会话行为不变。
     kb_context, kb_citations = _kb_evidence(
         conn, tenant_id=tenant_id, query=user_content,
-        kb_ids=_effective_kb_ids(session, snapshot),
+        kb_ids=_effective_kb_ids(
+            session, snapshot, conn=conn, tenant_id=tenant_id,
+            thread_id=thread_id,
+        ),
     )
     kb_context = kb_context or ""
     if kb_citations:
@@ -805,6 +838,32 @@ async def _run_turn(
     last_request_base_len = 0
     last_manifest_id = ""
     session_hash = context_manifest_svc.settings_hash(session)
+    active_skill_tools: set[str] | None = None
+
+    def _observe_skill_tools(internal: str, output_json: str) -> None:
+        nonlocal active_skill_tools
+        if internal != "skill.read":
+            return
+        try:
+            parsed = json.loads(output_json)
+        except (TypeError, ValueError):
+            return
+        if isinstance(parsed, dict) and isinstance(parsed.get("output"), dict):
+            parsed = parsed["output"]
+        raw = parsed.get("allowed_tools") if isinstance(parsed, dict) else None
+        if not isinstance(raw, list):
+            return
+        allowed = {
+            internal_name(str(item).strip())
+            for item in raw
+            if str(item).strip()
+        }
+        if not allowed:
+            return
+        active_skill_tools = (
+            allowed if active_skill_tools is None
+            else active_skill_tools & allowed
+        )
 
     def _pause_extra() -> dict[str, Any]:
         tail = (
@@ -825,6 +884,7 @@ async def _run_turn(
                 "settings_hash": session_hash,
                 "capabilities_hash": run_capabilities_hash,
                 "model_hint": model_hint or resolved.model,
+                "skipped": list(memory_skipped),
             },
         }
 
@@ -849,7 +909,18 @@ async def _run_turn(
                 reasoning_cfg = gateway_types.ReasoningConfig(
                     effort=resolved.caps.reasoning_effort,
                 )
-            wire_tools = toolspecs if tools_enabled else ()
+            if tools_enabled:
+                if active_skill_tools is None:
+                    request_tools = toolspecs
+                else:
+                    allowed_keys = set(active_skill_tools) | {"skill.read"}
+                    request_tools = tuple(
+                        tool.gateway for key, tool in runtime_tools.items()
+                        if key in allowed_keys
+                    )
+            else:
+                request_tools = ()
+            wire_tools = request_tools
             wire = context_manifest_svc.prepare_wire(
                 _with_system_briefing(messages, briefing),
                 wire_tools,
@@ -885,6 +956,7 @@ async def _run_turn(
                     context_manifest_svc.dropped_from_stats(context_stats),
                     wire.dropped,
                 ),
+                skipped=memory_skipped,
                 degraded_reason=(
                     "wire_context_over_budget" if wire.over_budget
                     else (
@@ -1010,6 +1082,12 @@ async def _run_turn(
                 decision = Decision("deny", (), "tool_args_invalid")
             elif spec is None:
                 decision = Decision("deny", (), "unknown tool")
+            elif (
+                active_skill_tools is not None
+                and internal != "skill.read"
+                and internal not in active_skill_tools
+            ):
+                decision = Decision("deny", (), "skill_tool_not_allowed")
             else:
                 decision = _security_decision(
                     conn, tenant_id, runtime.check(spec, args),
@@ -1064,6 +1142,7 @@ async def _run_turn(
             _calls: dict[str, gateway_types.ToolCallDelta] = planned_calls,
             _round: int = tool_round,
         ) -> None:
+            _observe_skill_tools(internal, output_json)
             call = _calls.get(call_id)
             if call is not None and tail_start is not None:
                 replay_calls.append(runs_svc.replay_call(
@@ -1105,6 +1184,15 @@ async def _run_turn(
             tool_source = str(entry["tool_source"])
             decision = entry["decision"]
             gateway_spec = runtime_tool.gateway if runtime_tool else None
+            if (
+                active_skill_tools is not None
+                and internal != "skill.read"
+                and internal not in active_skill_tools
+                and decision.effect != "deny"
+            ):
+                decision = Decision(
+                    "deny", decision.matched, "skill_tool_not_allowed",
+                )
 
             if spec is not None and decision.effect == "allow":
                 if internal == SUBAGENT_TOOL:
@@ -1242,6 +1330,9 @@ async def _run_turn(
                             runtime_tool=next_rt,
                             display_name=str(next_entry["tool_label"]),
                             allowed_skills=agent_ctx.skills,
+                            allowed_kb_ids=allowed_kb_ids,
+                            memory_owner_ids=memory_scope.owner_ids,
+                            memory_enabled=memory_scope.enabled,
                             timeout_seconds=cfg.tool_timeout_seconds,
                             obligations=next_entry["decision"].obligations,
                         ))
@@ -1276,6 +1367,9 @@ async def _run_turn(
                     tenant_id=tenant_id, tool_round=tool_round,
                     workspace=cfg.workspace, runtime_tool=runtime_tool,
                     display_name=tool_label, allowed_skills=agent_ctx.skills,
+                    allowed_kb_ids=allowed_kb_ids,
+                    memory_owner_ids=memory_scope.owner_ids,
+                    memory_enabled=memory_scope.enabled,
                     timeout_seconds=cfg.tool_timeout_seconds,
                     obligations=decision.obligations,
                 )
@@ -1332,6 +1426,8 @@ async def _run_turn(
                     code = "tool_not_found"
                 elif decision.reason == "tool_args_invalid":
                     code = "TOOL_ARGS_INVALID"
+                elif decision.reason == "skill_tool_not_allowed":
+                    code = "TOOL_NOT_ALLOWED"
                 elif decision.reason == "duplicate_tool_call":
                     code = "tool_duplicate_call"
                 elif decision.reason == "tool_disabled":

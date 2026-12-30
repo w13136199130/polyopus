@@ -41,6 +41,24 @@ function droppedText(
   }).join(chatText("、"));
 }
 
+const SKIPPED_REASONS: Record<string, string> = {
+  disabled: "已关闭",
+  no_owner: "无归属",
+};
+
+function skippedText(
+  items: Array<{ name: string; reason?: string; count?: number }>,
+): string {
+  return items.map((item) => {
+    const label = chatText(DROPPED_LABELS[item.name] ?? item.name);
+    const count = item.count && item.count > 1 ? ` ×${item.count}` : "";
+    const reason = item.reason
+      ? chatText(SKIPPED_REASONS[item.reason] ?? item.reason)
+      : "";
+    return reason ? `${label}（${reason}）${count}` : `${label}${count}`;
+  }).join(chatText("、"));
+}
+
 function formatTokens(value: number): string {
   if (value >= 1000) return `${(value / 1000).toFixed(1)}k`;
   return String(value);
@@ -206,6 +224,11 @@ export function ContextBudgetDialog({
             {usage.dropped?.length ? (
               <p className={styles.warning} data-testid="chat-context-dropped">
                 {ct("已丢弃：{items}", { items: droppedText(usage.dropped) })}
+              </p>
+            ) : null}
+            {usage.skipped?.length ? (
+              <p className={styles.note} data-testid="chat-context-skipped">
+                {ct("已跳过：{items}", { items: skippedText(usage.skipped) })}
               </p>
             ) : null}
             {manifest ? (

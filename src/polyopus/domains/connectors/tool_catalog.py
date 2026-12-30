@@ -300,11 +300,16 @@ def bindings(
         "SELECT instance_id, default_open, status FROM connector_instances "
         "WHERE tenant_id = ?", (tenant_id,),
     ).fetchall()
-    selected = set(selected_instance_ids or [])
+    selected = (
+        set(selected_instance_ids)
+        if selected_instance_ids is not None else None
+    )
     active = [row for row in rows if str(row["status"]) == "active"]
-    if selected:
+    if selected is not None:
+        # An explicit empty selection disables connectors; it must not fall
+        # back to default-open/all, which would inject unexpected tools.
         ids = {str(row["instance_id"]) for row in active
-               if str(row["instance_id"]) in selected}
+                 if str(row["instance_id"]) in selected}
     else:
         ids = {str(row["instance_id"]) for row in active if row["default_open"]}
         if not ids:

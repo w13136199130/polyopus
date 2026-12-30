@@ -2936,6 +2936,12 @@
             },
             "type": "array"
           },
+          "skipped": {
+            "items": {
+              "$ref": "#/components/schemas/ContextDropItem"
+            },
+            "type": "array"
+          },
           "snapshotCount": {
             "type": "integer"
           },

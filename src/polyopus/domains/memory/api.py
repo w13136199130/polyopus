@@ -13,6 +13,7 @@ import secrets
 import sqlite3
 import time
 from collections import Counter
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
@@ -114,11 +115,20 @@ def list_atoms(
 
 def get_atom(
     conn: sqlite3.Connection, tenant_id: str, atom_id: str,
-    *, owner_id: str | None = None,
+    *, owner_id: str | None = None, owner_ids: Sequence[str] | None = None,
 ) -> dict[str, Any] | None:
     sql = f"SELECT {_ATOM_COLUMNS} FROM memory_atoms WHERE tenant_id = ? AND atom_id = ?"
     params: list[object] = [tenant_id, atom_id]
-    if owner_id:
+    if owner_ids is not None:
+        owners = tuple(dict.fromkeys(
+            str(item) for item in owner_ids if str(item)
+        ))
+        if not owners:
+            return None
+        placeholders = ",".join("?" for _ in owners)
+        sql += f" AND owner_id IN ({placeholders})"
+        params.extend(owners)
+    elif owner_id:
         sql += " AND owner_id = ?"
         params.append(owner_id)
     row = conn.execute(sql, tuple(params)).fetchone()
@@ -259,7 +269,8 @@ def delete_atom(
 
 def search_atoms_with_meta(
     conn: sqlite3.Connection, tenant_id: str, query: str, *,
-    agent_id: str | None = None, owner_id: str | None = None, limit: int = 20,
+    agent_id: str | None = None, owner_id: str | None = None,
+    owner_ids: Sequence[str] | None = None, limit: int = 20,
     rerank: bool | None = None, settings: Any = None,
 ) -> dict[str, Any]:
     """Hybrid/keyword recall search plus optional rerank metadata."""
@@ -289,7 +300,17 @@ def search_atoms_with_meta(
     if agent_id:
         where.append("(agent_id = ? OR agent_id = '*')")
         params.append(agent_id)
-    if owner_id:
+    if owner_ids is not None:
+        owners = tuple(dict.fromkeys(
+            str(item) for item in owner_ids if str(item)
+        ))
+        if not owners:
+            where.append("1 = 0")
+        else:
+            placeholders = ",".join("?" for _ in owners)
+            where.append(f"owner_id IN ({placeholders})")
+            params.extend(owners)
+    elif owner_id:
         where.append("owner_id = ?")
         params.append(owner_id)
     rows = conn.execute(
@@ -338,11 +359,13 @@ def search_atoms_with_meta(
 
 def search_atoms(
     conn: sqlite3.Connection, tenant_id: str, query: str, *,
-    agent_id: str | None = None, owner_id: str | None = None, limit: int = 20,
+    agent_id: str | None = None, owner_id: str | None = None,
+    owner_ids: Sequence[str] | None = None, limit: int = 20,
 ) -> list[dict[str, Any]]:
     """Hybrid/keyword recall search with real, explainable scores (D-05)."""
     result = search_atoms_with_meta(
         conn, tenant_id, query, agent_id=agent_id, owner_id=owner_id,
+        owner_ids=owner_ids,
         limit=limit, rerank=False,
     )
     return cast(list[dict[str, Any]], result["items"])
@@ -598,6 +621,12 @@ def get_settings(
         " AND agent_id = ?",
         (tenant_id, user_id, agent_id),
     ).fetchone()
+    if row is None and agent_id:
+        row = conn.execute(
+            "SELECT * FROM memory_settings WHERE tenant_id = ? AND user_id = ?"
+            " AND agent_id = ''",
+            (tenant_id, user_id),
+        ).fetchone()
     return _settings_view(row)
 
 
@@ -674,6 +703,17 @@ def settings_for_thread(
         }
     user_id = str(row["owner_id"])
     agent_id = str(row["agent_id"])
+    if not user_id or user_id == "system":
+        return {
+            "userId": user_id,
+            "agentId": agent_id,
+            "enabled": False,
+            "captureMode": "turn_end",
+            "idleMinutes": 5,
+            "intervalMinutes": 360,
+            "extractorModel": "",
+            "lastRunAt": None,
+        }
     return {
         "userId": user_id,
         "agentId": agent_id,

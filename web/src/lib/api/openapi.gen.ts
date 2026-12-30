@@ -89,7 +89,7 @@ export interface ContextDropItem { count?: number; name: string; reason: string 
 export interface ContextManifestInfo { createdAt?: number; degradedReason?: string; kind?: string; manifestId: string; messageCount?: number; model?: string; notice?: string; parentManifestId?: string; provider?: string; requestedModel?: string; round?: number; runId?: string; toolsTokens?: number; turnId?: string }
 export interface ContextSegment { budget: number; name: ContextSegmentName; tokens: number }
 export type ContextSegmentName = "system" | "tools" | "skills" | "memory" | "knowledge" | "summary" | "recent" | "input" | "output";
-export interface ContextUsage { compactedAt?: number | null; dropped?: Array<ContextDropItem>; estimated?: boolean; inputBudget?: number; manifest?: ContextManifestInfo | null; outputLimit?: number; outputReserve?: number; segments: Array<ContextSegment>; snapshotCount?: number; source?: "manifest" | "estimate"; threadId: string; used: number; window: number }
+export interface ContextUsage { compactedAt?: number | null; dropped?: Array<ContextDropItem>; estimated?: boolean; inputBudget?: number; manifest?: ContextManifestInfo | null; outputLimit?: number; outputReserve?: number; segments: Array<ContextSegment>; skipped?: Array<ContextDropItem>; snapshotCount?: number; source?: "manifest" | "estimate"; threadId: string; used: number; window: number }
 export interface CreateCronBody { name: string; schedule: string; text?: string; timezone?: string }
 export interface CreateInviteBody { email: string; expires_in_hours?: number; role?: string }
 export interface CreateKeyBody { expires_in_seconds?: number | null; name: string; scopes?: Array<string> }

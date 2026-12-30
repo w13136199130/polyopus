@@ -20,6 +20,7 @@ import sqlite3
 import threading
 import time
 from collections import OrderedDict
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -139,6 +140,18 @@ from .atoms import (
 )
 from .atoms import (
     stage_candidates as stage_candidates,
+)
+from .scope import (
+    MemoryAccess as MemoryAccess,
+)
+from .scope import (
+    memory_access as memory_access,
+)
+from .scope import (
+    memory_enabled_for as memory_enabled_for,
+)
+from .scope import (
+    thread_memory_scopes as thread_memory_scopes,
 )
 
 # ---- read path: explainable hybrid recall (D-05) -----------------------------
@@ -790,6 +803,7 @@ def _recall_candidates(
     query: str,
     *,
     owner_id: str | None = None,
+    owner_ids: Sequence[str] | None = None,
 ) -> list[sqlite3.Row]:
     """Load active recall candidates, bounding work for large atom stores.
 
@@ -803,7 +817,16 @@ def _recall_candidates(
         " AND m.status = 'active' AND (m.valid_to IS NULL OR m.valid_to > ?)"
     )
     params: list[object] = [tenant_id, agent_id, _now()]
-    if owner_id:
+    if owner_ids is not None:
+        owners = tuple(dict.fromkeys(
+            str(item) for item in owner_ids if str(item)
+        ))
+        if not owners:
+            return []
+        placeholders = ",".join("?" for _ in owners)
+        where += f" AND m.owner_id IN ({placeholders})"
+        params.extend(owners)
+    elif owner_id:
         where += " AND m.owner_id = ?"
         params.append(owner_id)
     # Bounded probe instead of count(*): on 100k atoms count(*) scans the
@@ -909,7 +932,8 @@ def rerank_ranked(
 
 def recall(
     conn: sqlite3.Connection, tenant_id: str, agent_id: str, query: str,
-    *, owner_id: str | None = None, top_n: int = RECALL_TOP_N,
+    *, owner_id: str | None = None, owner_ids: Sequence[str] | None = None,
+    top_n: int = RECALL_TOP_N,
     budget_chars: int = RECALL_BUDGET_CHARS,
     budget_tokens: int = RECALL_BUDGET_TOKENS,
     time_budget_ms: float = RECALL_TIME_BUDGET_MS,
@@ -930,7 +954,8 @@ def recall(
         if time_budget_ms and time_budget_ms > 0 else None
     )
     rows = _recall_candidates(
-        conn, tenant_id, agent_id, query, owner_id=owner_id,
+        conn, tenant_id, agent_id, query,
+        owner_id=owner_id, owner_ids=owner_ids,
     )
     ranked = _rank_atoms(conn, tenant_id, query, rows, deadline=deadline)
     if rerank is None:

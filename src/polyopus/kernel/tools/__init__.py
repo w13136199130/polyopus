@@ -1,6 +1,6 @@
 """Kernel tool layer: specs, dispatch, policy gate."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from polyopus.kernel.tools.agent_tools import AGENT_LIST_SPEC
@@ -220,6 +220,9 @@ def dispatch(
     owner_id: str | None = None,
     agent_id: str | None = None,
     user_id: str | None = None,
+    allowed_kb_ids: Sequence[str] | None = None,
+    memory_owner_ids: Sequence[str] | None = None,
+    memory_enabled: bool = True,
 ) -> ToolResult:
     """Execute one builtin tool by internal name (policy is checked by callers)."""
     handler = _DOMAIN_HANDLERS.get(internal)
@@ -227,7 +230,9 @@ def dispatch(
         return handler(
             root, arguments_json, conn=conn, tenant_id=tenant_id,
             thread_id=thread_id, owner_id=owner_id, agent_id=agent_id,
-            user_id=user_id,
+            user_id=user_id, allowed_kb_ids=allowed_kb_ids,
+            memory_owner_ids=memory_owner_ids,
+            memory_enabled=memory_enabled,
         )
     if internal == ARTIFACT_READ_SPEC.name:
         return execute_artifact_read(

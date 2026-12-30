@@ -219,6 +219,7 @@ _model("ContextUsage", {
     "source": _enum("manifest", "estimate"), "estimated": _bool(),
     "inputBudget": _int(), "outputReserve": _int(), "outputLimit": _int(),
     "dropped": _arr(_ref("ContextDropItem")),
+    "skipped": _arr(_ref("ContextDropItem")),
     "manifest": _nref("ContextManifestInfo"),
 }, ("threadId", "window", "used", "segments"))
 _model("CompactResult", {

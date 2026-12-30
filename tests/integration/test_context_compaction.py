@@ -136,9 +136,15 @@ def test_assemble_summary_memory_tail_and_segments() -> None:
     system_contents = [m.content for m in messages if m.role == "system"]
     assert system_contents[0] == "专家提示"
     assert any("历史对话摘要" in content for content in system_contents)
-    assert any("知识依据" in content for content in system_contents)
+    assert not any("知识依据" in content for content in system_contents)
     assert not any("已知记忆" in content for content in system_contents)
-    assert messages[-1].content == "当前问题\n\n已知记忆：偏好简洁"
+    knowledge = [m for m in messages if "知识依据" in m.content]
+    memory = [m for m in messages if "已知记忆" in m.content]
+    assert len(knowledge) == 1 and knowledge[0].role == "user"
+    assert len(memory) == 1 and memory[0].role == "user"
+    assert "<untrusted_tool_output" in knowledge[0].content
+    assert "<untrusted_tool_output" in memory[0].content
+    assert messages[-1].content == "当前问题"
     assert stats.summary_tokens > 0
     assert stats.memory_tokens > 0
     assert stats.tools_tokens == 120

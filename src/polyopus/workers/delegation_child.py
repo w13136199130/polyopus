@@ -320,6 +320,68 @@ def _child_allowed_tools(
     return frozenset(child_tools(parent_tools, profile))
 
 
+def _child_dispatch_context(
+    conn: sqlite3.Connection, state: _ChildState,
+) -> tuple[tuple[str, ...] | None, tuple[str, ...], bool]:
+    """KB ceiling, memory owners and memory switch for child tool calls."""
+    from polyopus.config import load_settings
+    from polyopus.domains.capabilities.subagents import child_knowledge
+    from polyopus.domains.memory import service as memory_svc
+    from polyopus.workers.engine_common import _thread_settings
+    from polyopus.workers.engine_context import _effective_kb_ids
+
+    turn_row = conn.execute(
+        "SELECT agent_version_id FROM turns WHERE turn_id = ?",
+        (state.parent_turn_id,),
+    ).fetchone()
+    version = (
+        str(turn_row[0]) if turn_row is not None and turn_row[0] else None
+    )
+    snapshot = load_snapshot(
+        conn, tenant_id=state.tenant_id, thread_id=state.thread_id,
+        enabled=load_settings().capability_snapshot_read,
+        version_id=version,
+    )
+    thread_row = conn.execute(
+        "SELECT COALESCE(agent_id, 'agent:default') FROM threads"
+        " WHERE thread_id = ?",
+        (state.thread_id,),
+    ).fetchone()
+    thread_agent = (
+        str(thread_row[0]) if thread_row is not None and thread_row[0]
+        else "agent:default"
+    )
+    profile = _child_profile(
+        conn, tenant_id=state.tenant_id, thread_id=state.thread_id,
+        parent_agent_id=thread_agent, child_agent_id=state.agent_id,
+        snapshot=snapshot,
+    )
+    session = _thread_settings(conn, state.thread_id)
+    parent_kb_obj = _effective_kb_ids(
+        session, snapshot, conn=conn, tenant_id=state.tenant_id,
+        thread_id=state.thread_id,
+    )
+    if isinstance(parent_kb_obj, (list, tuple, set, frozenset)):
+        parent_kb: tuple[str, ...] | None = tuple(
+            str(item) for item in parent_kb_obj if str(item).strip()
+        )
+    else:
+        parent_kb = None
+    if parent_kb is None:
+        allowed_kb = profile.knowledge
+    else:
+        allowed_kb = child_knowledge(parent_kb, profile)
+    memory_scope = memory_svc.memory_access(
+        conn, tenant_id=state.tenant_id, thread_id=state.thread_id,
+        agent_id=thread_agent, ticket_id=state.ticket_id,
+    )
+    return (
+        tuple(allowed_kb) if allowed_kb is not None else None,
+        memory_scope.owner_ids,
+        memory_scope.enabled,
+    )
+
+
 def _child_gate(
     conn: sqlite3.Connection,
     *,
@@ -526,10 +588,16 @@ def _execute_child_tool(
             storage_barrier.assert_writes_allowed(
                 conn, tenant_id=state.tenant_id,
             )
+        allowed_kb_ids, memory_owner_ids, memory_enabled = _child_dispatch_context(
+            conn, state,
+        )
         result = dispatch(
             internal, workspace or Path("."), arguments_json,
             conn=conn, tenant_id=state.tenant_id, thread_id=state.thread_id,
             agent_id=state.agent_id,
+            allowed_kb_ids=allowed_kb_ids,
+            memory_owner_ids=memory_owner_ids,
+            memory_enabled=memory_enabled,
         )
         output = result.output
         if cancel_event is not None and cancel_event.is_set():
@@ -731,4 +799,3 @@ def _deny_child_tool(
         tool_round=state.rounds, arguments_json=arguments_json,
         display_name=f"子智能体 · {internal}", source="subagent",
     )
-

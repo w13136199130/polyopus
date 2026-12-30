@@ -35,6 +35,7 @@ function usage(patch: Partial<ContextUsage> = {}): ContextUsage {
       { name: "knowledge", reason: "budget", count: 1 },
       { name: "history", reason: "budget", count: 3 },
     ],
+    skipped: [],
     manifest: {
       manifestId: "cm_1",
       turnId: "tu_1234567890",
@@ -123,5 +124,15 @@ describe("ContextBudgetDialog context provenance", () => {
     );
     expect(screen.queryByTestId("chat-context-manifest-meta")).toBeNull();
     expect(screen.queryByTestId("chat-context-dropped")).toBeNull();
+  });
+
+  it("shows intentionally skipped context such as disabled memory", () => {
+    mockUsage(usage({
+      skipped: [{ name: "memory", reason: "disabled", count: 1 }],
+    }));
+    renderDialog("tu_1234567890");
+    expect(screen.getByTestId("chat-context-skipped")).toHaveTextContent(
+      "已跳过：记忆召回（已关闭）",
+    );
   });
 });

@@ -130,20 +130,82 @@ def _thread_snapshot(
     return snapshot
 
 
+def _visible_kb_ids(
+    conn: sqlite3.Connection,
+    *,
+    tenant_id: str,
+    thread_id: str,
+    kb_ids: list[str],
+) -> list[str]:
+    """Filter a KB list to what this thread's acting users may access."""
+    if not kb_ids:
+        return []
+    from polyopus.domains.knowledge import service as knowledge_service
+    from polyopus.domains.memory.scope import thread_memory_scopes
+
+    scopes = thread_memory_scopes(
+        conn, tenant_id=tenant_id, thread_id=thread_id,
+    )
+    users = [owner for label, owner in scopes if label.startswith("user:")]
+    allowed: list[str] = []
+    for kb_id in kb_ids:
+        visible = False
+        if users:
+            for user_id in users:
+                try:
+                    knowledge_service.ensure_access(
+                        conn, kb_id, tenant_id=tenant_id, user_id=user_id,
+                    )
+                except AppError:
+                    continue
+                visible = True
+                break
+        else:
+            try:
+                row = knowledge_service.get_kb(
+                    conn, kb_id, tenant_id=tenant_id,
+                )
+            except AppError:
+                row = None
+            visible = row is not None and str(row.get("visibility") or "") in (
+                "tenant", "public",
+            )
+        if visible:
+            allowed.append(kb_id)
+    return allowed
+
+
 def _effective_kb_ids(
-    session: dict[str, object], snapshot: CapabilitySnapshot,
+    session: dict[str, object],
+    snapshot: CapabilitySnapshot,
+    *,
+    conn: sqlite3.Connection | None = None,
+    tenant_id: str = "default",
+    thread_id: str | None = None,
 ) -> object:
     """Session key wins but stays inside the expert's allowed KB set (CAP-17)."""
     if "kbIds" in session:
         requested = session.get("kbIds")
-        if snapshot.knowledge and isinstance(requested, list):
-            return [
+        if snapshot.knowledge is not None and isinstance(requested, list):
+            ids: object = [
                 item for item in requested
                 if isinstance(item, str) and item in snapshot.knowledge
             ]
-        return requested
-    if snapshot.knowledge:
-        return sorted(snapshot.knowledge)
+        else:
+            ids = requested
+        if conn is not None and thread_id and isinstance(ids, list):
+            return _visible_kb_ids(
+                conn, tenant_id=tenant_id, thread_id=thread_id,
+                kb_ids=[str(item) for item in ids],
+            )
+        return ids
+    if snapshot.knowledge is not None:
+        ids = sorted(snapshot.knowledge)
+        if conn is not None and thread_id:
+            return _visible_kb_ids(
+                conn, tenant_id=tenant_id, thread_id=thread_id, kb_ids=ids,
+            )
+        return ids
     return session.get("kbIds")
 
 

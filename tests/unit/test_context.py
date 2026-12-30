@@ -108,11 +108,17 @@ def test_assemble_puts_expert_prefix_first_and_keeps_user_last() -> None:
     )
     assert messages[0].role == "system"
     assert messages[0].content == "你是业务专家"
-    assert [m.content for m in messages[-3:-1]] == ["第一问", "第一答"]
-    assert messages[-1].content.startswith("第二问" + "\n\n")
-    assert "已知记忆：部署走 make deploy" in messages[-1].content
+    assert [messages[1].content, messages[2].content] == ["第一问", "第一答"]
+    assert messages[-1].content == "第二问"
+    knowledge = [m for m in messages if "知识依据：发布先灰度" in m.content]
+    memory = [m for m in messages if "已知记忆：部署走 make deploy" in m.content]
+    assert len(knowledge) == 1 and knowledge[0].role == "user"
+    assert len(memory) == 1 and memory[0].role == "user"
+    assert "<untrusted_tool_output" in knowledge[0].content
+    assert "<untrusted_tool_output" in memory[0].content
     assert not any(
-        "已知记忆" in m.content for m in messages if m.role == "system"
+        "已知记忆" in m.content or "知识依据" in m.content
+        for m in messages if m.role == "system"
     )
     assert stats.dropped_history == 0
     assert stats.history_messages == 3
@@ -135,10 +141,13 @@ def test_assemble_drops_knowledge_before_history_and_memory() -> None:
         max_input_tokens=3_000,  # budget = 952 tokens
     )
     assert stats.dropped_knowledge is True
-    assert not any("知识依据" in m.content for m in messages if m.role == "system")
+    assert not any("知识依据" in m.content for m in messages)
     assert messages[-1].content.startswith("继续" * 20)
     assert stats.dropped_memory is False
-    assert "记忆" in messages[-1].content
+    memory_messages = [m for m in messages if "记忆" in m.content]
+    assert memory_messages
+    assert all(m.role == "user" for m in memory_messages)
+    assert "<untrusted_tool_output" in memory_messages[0].content
 
     messages_dropped, dropped = context.assemble(
         system_prompt="专家提示",
@@ -151,6 +160,7 @@ def test_assemble_drops_knowledge_before_history_and_memory() -> None:
     )
     assert dropped.dropped_memory is True
     assert messages_dropped[-1].content == "最新问题"
+    assert not any("记忆" in m.content for m in messages_dropped)
 
 
 def test_assemble_keeps_newest_user_and_reports_drops() -> None:

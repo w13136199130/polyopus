@@ -570,6 +570,7 @@ def ensure_thread_attachments(
     tenant_id: str,
     thread_id: str,
     attachment_ids: list[str],
+    owner_id: str = "",
 ) -> list[dict[str, Any]]:
     """Validate + bind upload ids for one outgoing user message."""
     if not attachment_ids:
@@ -593,6 +594,13 @@ def ensure_thread_attachments(
         )
         bound = str(row["thread_id"] or "")
         if bound and bound != thread_id:
+            raise AppError(
+                "NOT_FOUND", details={"attachmentId": attachment_id},
+            )
+        uploader = str(row["owner_id"] or "")
+        if not bound and uploader != owner_id:
+            # Unbound uploads belong to their uploader until claimed; hide
+            # cross-user existence instead of letting another user bind them.
             raise AppError(
                 "NOT_FOUND", details={"attachmentId": attachment_id},
             )
@@ -629,11 +637,12 @@ def bind_attachments(
     message_id: str,
     turn_id: str | None = None,
     attachment_ids: list[str],
+    owner_id: str = "",
 ) -> list[dict[str, Any]]:
     """Bind validated attachments to a message and return display blocks."""
     rows = ensure_thread_attachments(
         conn, tenant_id=tenant_id, thread_id=thread_id,
-        attachment_ids=attachment_ids,
+        attachment_ids=attachment_ids, owner_id=owner_id,
     )
     if not rows:
         return []

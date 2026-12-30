@@ -27,6 +27,7 @@ from typing import Literal
 from polyopus.domains.agents import persona as mbti_persona
 from polyopus.domains.agents import workspace as agent_workspace
 from polyopus.domains.conversations import context_state, token_budget
+from polyopus.domains.security import ai_guard
 from polyopus.domains.skills import service as skill_service
 from polyopus.kernel.models.gateway import ChatMessage, VisionImage
 
@@ -563,19 +564,24 @@ def assemble(
                 role="system",
                 content=f"{SUMMARY_PREFIX}{summary_block}",
             ))
-        if knowledge_block:
-            messages.append(ChatMessage(role="system", content=knowledge_block))
-        if memory_block and hist:
-            with_memory = list(hist)
-            last = with_memory[-1]
-            content = (
-                f"{last.content}\n\n{memory_block}"
-                if last.content else memory_block
-            )
-            with_memory[-1] = ChatMessage(
-                role=last.role, content=content, images=last.images,
-            )
-            messages.extend(with_memory)
+        if hist:
+            messages.extend(hist[:-1])
+            if knowledge_block:
+                messages.append(ChatMessage(
+                    role="user",
+                    content=ai_guard.wrap_untrusted_tool_output(
+                        knowledge_block, tool_key="knowledge",
+                        source="knowledge",
+                    ),
+                ))
+            if memory_block:
+                messages.append(ChatMessage(
+                    role="user",
+                    content=ai_guard.wrap_untrusted_tool_output(
+                        memory_block, tool_key="memory", source="memory",
+                    ),
+                ))
+            messages.append(hist[-1])
         else:
             messages.extend(hist)
         return messages
@@ -662,9 +668,17 @@ def assemble(
         if skills_block else max(0, int(skills_tokens))
     )
     knowledge_tokens = estimate_tokens(
-        knowledge_block, calibration=calibration,
+        ai_guard.wrap_untrusted_tool_output(
+            knowledge_block, tool_key="knowledge", source="knowledge",
+        ) if knowledge_block else "",
+        calibration=calibration,
     )
-    memory_tokens = estimate_tokens(memory_block, calibration=calibration)
+    memory_tokens = estimate_tokens(
+        ai_guard.wrap_untrusted_tool_output(
+            memory_block, tool_key="memory", source="memory",
+        ) if memory_block else "",
+        calibration=calibration,
+    )
     recent_tokens = token_budget.estimate_messages_tokens(
         hist, calibration=calibration,
     )

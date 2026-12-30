@@ -269,6 +269,7 @@ def post_turn(
                 message_id=message_id,
                 turn_id=turn_id,
                 attachment_ids=attachment_ids,
+                owner_id=owner_id,
             )
             content_json = (
                 json.dumps(attachment_blocks, ensure_ascii=False)

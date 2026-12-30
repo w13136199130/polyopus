@@ -298,6 +298,9 @@ def prepare_call(
     display_name: str | None = None,
     allowed_skills: Iterable[str] | None = None,
     skill_workspace_root: Path | None = None,
+    allowed_kb_ids: Iterable[str] | None = None,
+    memory_owner_ids: Iterable[str] | None = None,
+    memory_enabled: bool = True,
     timeout_seconds: float | None = None,
     obligations: Iterable[str] = (),
 ) -> dict[str, Any]:
@@ -387,6 +390,15 @@ def prepare_call(
         "display_name": display_name,
         "allowed_skills": tuple(allowed_skills) if allowed_skills else None,
         "skill_workspace_root": skill_workspace_root,
+        "allowed_kb_ids": (
+            tuple(str(item) for item in allowed_kb_ids)
+            if allowed_kb_ids is not None else None
+        ),
+        "memory_owner_ids": (
+            tuple(str(item) for item in memory_owner_ids)
+            if memory_owner_ids is not None else None
+        ),
+        "memory_enabled": bool(memory_enabled),
         "timeout_seconds": max(0.05, timeout),
         "now_tool": now_tool,
         "obligations": tuple(str(item) for item in obligations),
@@ -398,12 +410,24 @@ def prepare_call(
         "cache_hit": False,
     }
     if resolved_limits.cacheable:
+        context_key = json.dumps({
+            "kb": (
+                sorted(prepared["allowed_kb_ids"])
+                if prepared["allowed_kb_ids"] is not None else None
+            ),
+            "memoryOwners": (
+                sorted(prepared["memory_owner_ids"])
+                if prepared["memory_owner_ids"] is not None else None
+            ),
+            "memoryEnabled": bool(prepared["memory_enabled"]),
+        }, sort_keys=True, ensure_ascii=False)
         prepared["cache_key"] = tool_limits.cache_key(
             tenant_id=tenant_id,
             thread_id=thread_id,
             tool_key=internal,
             arguments_json=arguments_json,
             workspace=workspace,
+            context=context_key,
         )
     prepared["parallel_safe"] = _is_parallel_readonly(prepared)
     _ledger_intent(conn, prepared)
@@ -471,6 +495,9 @@ def _invoke_call(
     result = dispatch(
         internal, workspace or Path("."), arguments_json,
         conn=conn, tenant_id=tenant_id, thread_id=thread_id,
+        allowed_kb_ids=prepared.get("allowed_kb_ids"),
+        memory_owner_ids=prepared.get("memory_owner_ids"),
+        memory_enabled=bool(prepared.get("memory_enabled", True)),
     )
     output = result.output
     if internal in ("fs.write", "fs.edit"):
@@ -838,6 +865,9 @@ def _execute_call(
     display_name: str | None = None,
     allowed_skills: Iterable[str] | None = None,
     skill_workspace_root: Path | None = None,
+    allowed_kb_ids: Iterable[str] | None = None,
+    memory_owner_ids: Iterable[str] | None = None,
+    memory_enabled: bool = True,
     timeout_seconds: float | None = None,
     obligations: Iterable[str] = (),
 ) -> tuple[str, bool]:
@@ -854,6 +884,9 @@ def _execute_call(
         workspace=workspace, runtime_tool=runtime_tool,
         display_name=display_name, allowed_skills=allowed_skills,
         skill_workspace_root=skill_workspace_root,
+        allowed_kb_ids=allowed_kb_ids,
+        memory_owner_ids=memory_owner_ids,
+        memory_enabled=memory_enabled,
         timeout_seconds=timeout_seconds, obligations=obligations,
     )
     preflight = _preflight_call(conn, store, prepared)

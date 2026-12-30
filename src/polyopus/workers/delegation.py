@@ -364,7 +364,7 @@ def _child_resource_briefing(
     parent_agent_id: str | None,
     workspace: Path | None,
     session: dict[str, object],
-) -> str:
+) -> tuple[str, str]:
     """Build the request-scoped resource briefing for a child agent (O-07).
 
     Effective resources are the intersection of the parent's snapshot and the
@@ -399,6 +399,7 @@ def _child_resource_briefing(
         snapshot=snapshot,
     )
     sections: list[str] = []
+    untrusted_sections: list[str] = []
 
     # Skills: parent agent context skills ∩ child profile.
     parent_skills: tuple[str, ...] = ()
@@ -453,7 +454,10 @@ def _child_resource_briefing(
             )
 
     # Knowledge: parent allowed KBs ∩ child profile, retrieve evidence for task.
-    parent_kb_obj = _effective_kb_ids(session, snapshot)
+    parent_kb_obj = _effective_kb_ids(
+        session, snapshot, conn=conn, tenant_id=state.tenant_id,
+        thread_id=state.thread_id,
+    )
     if isinstance(parent_kb_obj, list):
         parent_kb = [str(item) for item in parent_kb_obj if str(item).strip()]
     elif isinstance(parent_kb_obj, tuple):
@@ -472,7 +476,7 @@ def _child_resource_briefing(
         except Exception:  # noqa: BLE001
             block = None
         if block:
-            sections.append("知识库依据：\n" + str(block)[:3000])
+            untrusted_sections.append("知识库依据：\n" + str(block)[:3000])
     if profile.knowledge is not None:
         denied_kb = [item for item in profile.knowledge if item not in parent_kb]
         if denied_kb:
@@ -485,21 +489,28 @@ def _child_resource_briefing(
     try:
         from polyopus.domains.memory import service as memory_svc
 
-        owner_id = memory_svc.owner_of_thread(conn, state.thread_id)
+        memory_agent = parent_agent_id or _agent_of(conn, state.thread_id)
+        memory_scope = memory_svc.memory_access(
+            conn, tenant_id=state.tenant_id, thread_id=state.thread_id,
+            agent_id=memory_agent, ticket_id=state.ticket_id,
+        )
         hints: list[dict[str, Any]] = []
-        if profile.memory_scope == "parent" and parent_agent_id:
+        if not memory_scope.enabled or not memory_scope.owner_ids:
+            hints = []
+        elif profile.memory_scope == "parent" and parent_agent_id:
             hints = memory_svc.recall(
                 conn, state.tenant_id, parent_agent_id, state.task,
-                owner_id=owner_id,
+                owner_ids=memory_scope.owner_ids,
             )
         else:
+            placeholders = ",".join("?" for _ in memory_scope.owner_ids)
             rows = conn.execute(
                 "SELECT text, kind, confidence FROM memory_atoms"
                 " WHERE tenant_id = ? AND status = 'active'"
                 " AND (valid_to IS NULL OR valid_to > ?)"
-                " AND (CAST(? AS TEXT) IS NULL OR owner_id = CAST(? AS TEXT))"
+                f" AND owner_id IN ({placeholders})"
                 " ORDER BY updated_at DESC, id DESC LIMIT 100",
-                (state.tenant_id, int(time.time()), owner_id, owner_id),
+                (state.tenant_id, int(time.time()), *memory_scope.owner_ids),
             ).fetchall()
             scored = []
             for row in rows:
@@ -519,19 +530,19 @@ def _child_resource_briefing(
                 f"- [{item.get('kind') or 'fact'}] {item.get('text') or ''}"
                 for item in hints
             )
-            sections.append(
+            untrusted_sections.append(
                 f"相关记忆（scope={profile.memory_scope}）：\n"
                 + memory_lines[:2000]
             )
     except Exception:  # noqa: BLE001 - memory recall is best effort
         pass
 
-    if not sections:
-        return ""
-    return (
+    trusted = (
         "【子智能体资源（按能力授权，仅本次模型调用有效）】\n"
         + "\n\n".join(sections)
+        if sections else ""
     )
+    return trusted, "\n\n".join(untrusted_sections)
 
 
 async def _drive_child(
@@ -560,13 +571,13 @@ async def _drive_child(
     timeout = max(0.05, float(cfg.subagent_timeout_seconds))
     deadline = time.monotonic() + timeout
     try:
-        resource_briefing = _child_resource_briefing(
+        trusted_briefing, untrusted_context = _child_resource_briefing(
             conn, state,
             parent_agent_id=parent_agent_id, workspace=workspace,
             session=session,
         )
     except Exception:  # noqa: BLE001 - resource context must not block child
-        resource_briefing = ""
+        trusted_briefing, untrusted_context = "", ""
     final_text = ""
     while True:
         if state.pending:
@@ -637,8 +648,24 @@ async def _drive_child(
         child_input_budget = max(
             512, child_caps.max_input_tokens - child_output_reserve,
         )
+        request_messages = list(_with_system_briefing(
+            state.messages, trusted_briefing,
+        ))
+        if untrusted_context:
+            untrusted_message = gateway_types.ChatMessage(
+                role="user",
+                content=ai_guard.wrap_untrusted_tool_output(
+                    untrusted_context,
+                    tool_key="subagent_resources", source="resource",
+                ),
+            )
+            insert_at = (
+                1 if request_messages
+                and request_messages[0].role == "system" else 0
+            )
+            request_messages.insert(insert_at, untrusted_message)
         wire = context_manifest_svc.prepare_wire(
-            _with_system_briefing(state.messages, resource_briefing),
+            request_messages,
             tools,
             max_input_tokens=child_caps.max_input_tokens,
             output_reserve=child_output_reserve,

@@ -11,6 +11,7 @@ import http.client
 import json
 import sqlite3
 import time
+from collections.abc import Sequence
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
@@ -274,10 +275,14 @@ def execute_memory_search(
     owner_id: str | None = None,
     agent_id: str | None = None,
     user_id: str | None = None,
+    memory_owner_ids: Sequence[str] | None = None,
+    memory_enabled: bool = True,
     **_context: object,
 ) -> ToolResult:
     if conn is None:
         raise ToolError("TOOL_CONTEXT", "memory.search needs a database connection")
+    if not memory_enabled:
+        raise ToolError("TOOL_NOT_ALLOWED", "记忆功能已关闭")
     args = _parse_tool_args(arguments_json)
     query = str(args.get("query") or "").strip()
     if not query:
@@ -290,11 +295,19 @@ def execute_memory_search(
         conn, tenant_id, thread_id=thread_id, owner_id=owner_id,
         user_id=user_id, agent_id=agent_id,
     )
+    if memory_owner_ids is not None:
+        owners = tuple(dict.fromkeys(
+            str(item) for item in memory_owner_ids if str(item)
+        ))
+    else:
+        owners = (owner,) if owner else ()
+    if not owners:
+        return ToolResult(ok=True, output={"query": query, "count": 0, "items": []})
     from polyopus.domains.memory import api as memory_api
 
     try:
         rows = memory_api.search_atoms(
-            conn, tenant_id, query, owner_id=owner or None, limit=limit,  # type: ignore[arg-type]
+            conn, tenant_id, query, owner_ids=owners, limit=limit,  # type: ignore[arg-type]
         )
     except AppError as exc:
         raise ToolError(exc.normalized_code(), str(exc)) from exc
@@ -326,10 +339,14 @@ def execute_memory_get(
     owner_id: str | None = None,
     agent_id: str | None = None,
     user_id: str | None = None,
+    memory_owner_ids: Sequence[str] | None = None,
+    memory_enabled: bool = True,
     **_context: object,
 ) -> ToolResult:
     if conn is None:
         raise ToolError("TOOL_CONTEXT", "memory.get needs a database connection")
+    if not memory_enabled:
+        raise ToolError("TOOL_NOT_ALLOWED", "记忆功能已关闭")
     args = _parse_tool_args(arguments_json)
     atom_id = str(args.get("atom_id") or "").strip()
     if not atom_id:
@@ -338,10 +355,18 @@ def execute_memory_get(
         conn, tenant_id, thread_id=thread_id, owner_id=owner_id,
         user_id=user_id, agent_id=agent_id,
     )
+    if memory_owner_ids is not None:
+        owners = tuple(dict.fromkeys(
+            str(item) for item in memory_owner_ids if str(item)
+        ))
+    else:
+        owners = (owner,) if owner else ()
+    if not owners:
+        raise ToolError("TOOL_NOT_FOUND", "未找到该记忆")
     from polyopus.domains.memory import api as memory_api
 
     atom = memory_api.get_atom(
-        conn, tenant_id, atom_id, owner_id=owner or None,  # type: ignore[arg-type]
+        conn, tenant_id, atom_id, owner_ids=owners,  # type: ignore[arg-type]
     )
     if atom is None:
         raise ToolError("TOOL_NOT_FOUND", "未找到该记忆")
@@ -358,10 +383,14 @@ def execute_memory_save(
     owner_id: str | None = None,
     agent_id: str | None = None,
     user_id: str | None = None,
+    memory_owner_ids: Sequence[str] | None = None,
+    memory_enabled: bool = True,
     **_context: object,
 ) -> ToolResult:
     if conn is None:
         raise ToolError("TOOL_CONTEXT", "memory.save needs a database connection")
+    if not memory_enabled:
+        raise ToolError("TOOL_NOT_ALLOWED", "记忆功能已关闭")
     args = _parse_tool_args(arguments_json)
     text = str(args.get("text") or "").strip()
     if not text:
@@ -375,6 +404,14 @@ def execute_memory_save(
         conn, tenant_id, thread_id=thread_id, owner_id=owner_id,
         user_id=user_id, agent_id=agent_id,
     )
+    if memory_owner_ids is not None:
+        owners = [
+            str(item) for item in memory_owner_ids
+            if str(item) and not str(item).startswith("system:")
+        ]
+        owner = owners[0] if len(owners) == 1 else ""
+    elif owner == "system":
+        owner = ""
     if not owner:
         raise ToolError("TOOL_CONTEXT", "无法确定要保存到哪个用户")
     from polyopus.domains.memory import api as memory_api
@@ -405,6 +442,7 @@ def execute_knowledge_search(
     owner_id: str | None = None,
     agent_id: str | None = None,
     user_id: str | None = None,
+    allowed_kb_ids: Sequence[str] | None = None,
     **_context: object,
 ) -> ToolResult:
     if conn is None:
@@ -419,19 +457,51 @@ def execute_knowledge_search(
         conn, tenant_id, thread_id=thread_id, owner_id=owner_id,
         user_id=user_id, agent_id=agent_id,
     )
+    allowed = (
+        frozenset(str(item) for item in allowed_kb_ids if str(item))
+        if allowed_kb_ids is not None else None
+    )
     from polyopus.domains.knowledge import service as knowledge
 
     try:
         if kb_id:
-            knowledge.ensure_access(
-                conn, kb_id, tenant_id=tenant_id, user_id=owner, write=False,  # type: ignore[arg-type]
-            )
+            if allowed is not None and kb_id not in allowed:
+                raise ToolError(
+                    "KB_FORBIDDEN",
+                    "该知识库不在本轮允许的能力范围内",
+                )
+            if allowed is None or (owner and owner != "system"):
+                knowledge.ensure_access(
+                    conn, kb_id, tenant_id=tenant_id, user_id=owner, write=False,  # type: ignore[arg-type]
+                )
             kb = knowledge.get_kb(conn, kb_id, tenant_id=tenant_id)  # type: ignore[arg-type]
             kbs = [{"kbId": kb_id, "name": kb.get("name") or kb_id}]
         else:
-            kbs = knowledge.list_kbs(
-                conn, tenant_id=tenant_id, viewer_id=owner or None,  # type: ignore[arg-type]
-            )
+            if allowed is not None:
+                candidates = list(allowed)
+                if owner and owner != "system":
+                    visible = {
+                        str(item["kbId"]) for item in knowledge.list_kbs(
+                            conn, tenant_id=tenant_id, viewer_id=owner,  # type: ignore[arg-type]
+                        )
+                    }
+                    candidates = [item for item in candidates if item in visible]
+                kbs = []
+                for candidate in candidates:
+                    try:
+                        kb = knowledge.get_kb(
+                            conn, candidate, tenant_id=tenant_id,  # type: ignore[arg-type]
+                        )
+                    except AppError:
+                        continue
+                    kbs.append({
+                        "kbId": candidate,
+                        "name": kb.get("name") or candidate,
+                    })
+            else:
+                kbs = knowledge.list_kbs(
+                    conn, tenant_id=tenant_id, viewer_id=owner or None,  # type: ignore[arg-type]
+                )
     except AppError as exc:
         raise ToolError(exc.normalized_code(), str(exc)) from exc
     hits: list[dict[str, Any]] = []

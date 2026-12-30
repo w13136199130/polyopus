@@ -13,6 +13,7 @@ import sqlite3
 from dataclasses import replace
 from pathlib import Path
 
+from polyopus.domains import memory as memory_svc
 from polyopus.domains.agents import models as agents_registry
 from polyopus.domains.attention import service as attention_service
 from polyopus.domains.capabilities.manifest import capabilities_hash
@@ -212,6 +213,30 @@ def resume_after_approval(
     if not approval_mismatch and stored_call_id:
         if action.get("call_id") and str(action["call_id"]) != stored_call_id:
             approval_mismatch = True
+    approval_agent_id = _agent_of(conn, thread_id)
+    memory_manifest = (
+        snapshot.manifest.get("memory")
+        if snapshot is not None and isinstance(snapshot.manifest, dict)
+        else None
+    )
+    expert_memory_enabled = not (
+        isinstance(memory_manifest, dict)
+        and memory_manifest.get("enabled") is False
+    )
+    memory_scope = memory_svc.memory_access(
+        conn, tenant_id=tenant_id, thread_id=thread_id,
+        agent_id=approval_agent_id,
+        ticket_id=str(turn["ticket_id"]) if turn["ticket_id"] else None,
+        expert_enabled=expert_memory_enabled,
+    )
+    kb_ceiling_obj = _effective_kb_ids(
+        session, snapshot, conn=conn, tenant_id=tenant_id, thread_id=thread_id,
+    )
+    allowed_kb_ids = (
+        tuple(str(item) for item in kb_ceiling_obj if str(item).strip())
+        if isinstance(kb_ceiling_obj, (list, tuple, set, frozenset))
+        else None
+    )
 
     store.append(
         thread_id,
@@ -485,6 +510,9 @@ def resume_after_approval(
                         tenant_id=tenant_id, tool_round=99,
                         workspace=workspace, runtime_tool=runtime_tool,
                         allowed_skills=agent_ctx.skills,
+                        allowed_kb_ids=allowed_kb_ids,
+                        memory_owner_ids=memory_scope.owner_ids,
+                        memory_enabled=memory_scope.enabled,
                         obligations=verdict.obligations,
                     )
                 execution_ok = bool(_ok)
@@ -533,7 +561,6 @@ def resume_after_approval(
     # the current context happens only to detect memory/KB/settings drift and
     # as an explicit degraded fallback when no pause checkpoint exists.
     from polyopus.config import load_settings
-    from polyopus.domains import memory as memory_svc
     from polyopus.domains.conversations import context_state, token_budget
 
     context_data_dir = Path(load_settings().data_dir)
@@ -541,11 +568,18 @@ def resume_after_approval(
         conn, tenant_id=tenant_id, thread_id=thread_id,
         data_dir=context_data_dir,
     )
-    approval_agent_id = _agent_of(conn, thread_id)
-    memory_hints = memory_svc.recall(
-        conn, tenant_id, approval_agent_id, user_content,
-        owner_id=memory_svc.owner_of_thread(conn, thread_id),
-    )
+    memory_skipped: list[dict[str, object]] = []
+    if memory_scope.enabled:
+        memory_hints = memory_svc.recall(
+            conn, tenant_id, approval_agent_id, user_content,
+            owner_ids=memory_scope.owner_ids,
+        )
+    else:
+        memory_hints = []
+        memory_skipped.append({
+            "name": "memory",
+            "reason": memory_scope.skipped_reason or "disabled",
+        })
     current_memory_block = ""
     if memory_hints:
         lines = "\n".join(
@@ -554,7 +588,10 @@ def resume_after_approval(
         current_memory_block = f"已知记忆（供参考）：\n{lines}"
     current_kb_context, _ = _kb_evidence(
         conn, tenant_id=tenant_id, query=user_content,
-        kb_ids=_effective_kb_ids(session, snapshot),
+        kb_ids=_effective_kb_ids(
+            session, snapshot, conn=conn, tenant_id=tenant_id,
+            thread_id=thread_id,
+        ),
     )
     approval_briefing = _dispatch_briefing(session)
     approval_briefing_tokens = token_budget.estimate_tokens(
@@ -736,6 +773,10 @@ def resume_after_approval(
         dropped=context_manifest_svc.merge_dropped(
             [] if restored else context_manifest_svc.dropped_from_stats(context_stats),
             prepared.dropped,
+        ),
+        skipped=(
+            list(pause_data.get("skipped") or [])
+            if restored else memory_skipped
         ),
         degraded_reason=(
             "wire_context_over_budget" if prepared.over_budget

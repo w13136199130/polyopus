@@ -1,5 +1,11 @@
 """Memory domain (three logical tiers over memory_events + memory_atoms)."""
 
+from polyopus.domains.memory.scope import (
+    MemoryAccess,
+    memory_access,
+    memory_enabled_for,
+    thread_memory_scopes,
+)
 from polyopus.domains.memory.service import (
     capture_raw,
     clear_query_embedding_cache,
@@ -36,4 +42,8 @@ __all__ = [
     "retrieval_capabilities",
     "screen_sensitive",
     "stage_candidates",
+    "MemoryAccess",
+    "memory_access",
+    "memory_enabled_for",
+    "thread_memory_scopes",
 ]

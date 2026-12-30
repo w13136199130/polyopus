@@ -21,6 +21,7 @@ from typing import Any
 from polyopus.domains.conversations import context as context_svc
 from polyopus.domains.conversations import runs as runs_svc
 from polyopus.domains.conversations import token_budget
+from polyopus.domains.security import ai_guard
 from polyopus.kernel.models import gateway as gateway_types
 
 
@@ -67,6 +68,18 @@ def _memory_part(content: str) -> str:
     return ""
 
 
+def _untrusted_kind(message: gateway_types.ChatMessage) -> str:
+    if message.role != "user":
+        return ""
+    head = message.content.split("\n", 1)[0]
+    if not head.startswith(ai_guard.UNTRUSTED_OPEN):
+        return ""
+    for kind in ("knowledge", "memory"):
+        if f'tool="{kind}"' in head:
+            return kind
+    return ""
+
+
 def build_segments(
     messages: tuple[gateway_types.ChatMessage, ...] | list[gateway_types.ChatMessage],
     tools: Any,
@@ -88,18 +101,23 @@ def build_segments(
         if message.role == "system":
             totals[_system_class(message.content)] += tokens
         else:
-            totals["recent"] += tokens
-    for message in reversed(messages):
-        if message.role == "system":
-            continue
-        memory = _memory_part(message.content)
-        if memory:
-            memory_tokens = min(
-                token_budget.estimate_text_tokens(memory), _message_tokens(message),
-            )
-            totals["recent"] = max(0, totals["recent"] - memory_tokens)
-            totals["memory"] += memory_tokens
-            break
+            kind = _untrusted_kind(message)
+            totals[kind if kind else "recent"] += tokens
+    if totals["memory"] == 0:
+        # Backward compatibility for manually assembled messages that still
+        # carry the legacy inline memory marker.
+        for message in reversed(messages):
+            if message.role == "system":
+                continue
+            memory = _memory_part(message.content)
+            if memory:
+                memory_tokens = min(
+                    token_budget.estimate_text_tokens(memory),
+                    _message_tokens(message),
+                )
+                totals["recent"] = max(0, totals["recent"] - memory_tokens)
+                totals["memory"] += memory_tokens
+                break
     tools_tokens = token_budget.estimate_tool_specs_tokens(tools)
     wire_input = sum(totals.values()) + tools_tokens
     budget = max(512, int(input_budget))
@@ -203,8 +221,12 @@ def prepare_wire(
         if index is None:
             break
         removed = msgs.pop(index)
-        _record_drop(dropped, "history")
-        if _memory_part(removed.content):
+        kind = _untrusted_kind(removed)
+        if kind:
+            _record_drop(dropped, kind)
+        else:
+            _record_drop(dropped, "history")
+        if not kind and _memory_part(removed.content):
             _record_drop(dropped, "memory")
 
     # 2. Drop non-leading system blocks (summary/knowledge/skills) if needed.
@@ -330,6 +352,7 @@ def record_manifest(
     parent_manifest_id: str = "",
     notice: str = "",
     dropped: list[dict[str, Any]] | None = None,
+    skipped: list[dict[str, Any]] | None = None,
     degraded_reason: str = "",
     commit: bool = True,
 ) -> dict[str, Any]:
@@ -366,10 +389,10 @@ def record_manifest(
            capabilities_hash, parent_manifest_id, context_hash, request_hash,
            tools_hash, tools_tokens, window_tokens, input_budget,
            output_reserve, output_limit, wire_input_tokens, segments_json,
-           dropped_json, message_refs_json, notice, degraded_reason,
+           dropped_json, skipped_json, message_refs_json, notice, degraded_reason,
            created_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             tenant_id, manifest_id, thread_id, turn_id, run_id, int(round),
@@ -380,6 +403,7 @@ def record_manifest(
             int(output_reserve), int(request.max_output_tokens), wire_input,
             json.dumps(segments, ensure_ascii=False),
             json.dumps(merge_dropped(dropped), ensure_ascii=False),
+            json.dumps(merge_dropped(skipped), ensure_ascii=False),
             json.dumps(message_refs, ensure_ascii=False),
             notice, degraded_reason, now,
         ),
@@ -409,6 +433,7 @@ def record_manifest(
         "wireInputTokens": wire_input,
         "segments": segments,
         "dropped": merge_dropped(dropped),
+        "skipped": merge_dropped(skipped),
         "messageRefs": message_refs,
         "notice": notice,
         "degradedReason": degraded_reason,
@@ -457,6 +482,10 @@ def latest_manifest(
     except ValueError:
         dropped = []
     try:
+        skipped = json.loads(str(row["skipped_json"] or "[]"))
+    except (ValueError, KeyError):
+        skipped = []
+    try:
         refs = json.loads(str(row["message_refs_json"] or "[]"))
     except ValueError:
         refs = []
@@ -483,6 +512,7 @@ def latest_manifest(
         "wireInputTokens": int(row["wire_input_tokens"] or 0),
         "segments": segments if isinstance(segments, list) else [],
         "dropped": dropped if isinstance(dropped, list) else [],
+        "skipped": skipped if isinstance(skipped, list) else [],
         "messageRefs": refs if isinstance(refs, list) else [],
         "notice": str(row["notice"] or ""),
         "degradedReason": str(row["degraded_reason"] or ""),
