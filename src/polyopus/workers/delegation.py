@@ -135,30 +135,45 @@ def _reserve_child_run(
                 "SELECT pg_advisory_xact_lock(hashtext(?))",
                 (f"subagents:{state.tenant_id}",),
             )
-        if parent_limit:
-            active_parent = int(conn.execute(
-                "SELECT COUNT(*) FROM subagent_runs WHERE tenant_id = ?"
-                " AND parent_turn_id = ?"
-                " AND status IN ('running', 'waiting_approval')",
-                (state.tenant_id, state.parent_turn_id),
-            ).fetchone()[0])
-            if active_parent >= parent_limit:
-                raise ToolError(
-                    "SUBAGENT_CONCURRENCY_LIMIT",
-                    f"同一轮最多并行 {parent_limit} 个子智能体，请等待现有子任务结束",
-                )
-        if tenant_limit:
-            active_tenant = int(conn.execute(
-                "SELECT COUNT(*) FROM subagent_runs WHERE tenant_id = ?"
-                " AND status IN ('running', 'waiting_approval')",
-                (state.tenant_id,),
-            ).fetchone()[0])
-            if active_tenant >= tenant_limit:
-                raise ToolError(
-                    "SUBAGENT_CONCURRENCY_LIMIT",
-                    f"租户子智能体并发已达上限（{tenant_limit}），请稍后重试",
-                )
+        _check_child_quota(
+            conn, tenant_id=state.tenant_id,
+            parent_turn_id=state.parent_turn_id,
+            parent_limit=parent_limit, tenant_limit=tenant_limit,
+        )
         _persist_child(conn, state, commit=False)
+
+
+def _check_child_quota(
+    conn: sqlite3.Connection,
+    *,
+    tenant_id: str,
+    parent_turn_id: str,
+    parent_limit: int,
+    tenant_limit: int,
+) -> None:
+    if parent_limit:
+        active_parent = int(conn.execute(
+            "SELECT COUNT(*) FROM subagent_runs WHERE tenant_id = ?"
+            " AND parent_turn_id = ?"
+            " AND status IN ('running', 'waiting_approval')",
+            (tenant_id, parent_turn_id),
+        ).fetchone()[0])
+        if active_parent >= parent_limit:
+            raise ToolError(
+                "SUBAGENT_CONCURRENCY_LIMIT",
+                f"同一轮最多并行 {parent_limit} 个子智能体，请等待现有子任务结束",
+            )
+    if tenant_limit:
+        active_tenant = int(conn.execute(
+            "SELECT COUNT(*) FROM subagent_runs WHERE tenant_id = ?"
+            " AND status IN ('running', 'waiting_approval')",
+            (tenant_id,),
+        ).fetchone()[0])
+        if active_tenant >= tenant_limit:
+            raise ToolError(
+                "SUBAGENT_CONCURRENCY_LIMIT",
+                f"租户子智能体并发已达上限（{tenant_limit}），请稍后重试",
+            )
 
 
 async def _collect_child_round(
@@ -913,6 +928,12 @@ async def _delegate_to_subagent(
     )
     tenant_limit = max(
         0, int(getattr(sub_cfg, "subagent_max_concurrent_per_tenant", 8) or 0),
+    )
+    # Fail fast before resolving the registry; _reserve_child_run repeats
+    # this check atomically in the transaction that inserts the running row.
+    _check_child_quota(
+        conn, tenant_id=tenant_id, parent_turn_id=parent_turn_id,
+        parent_limit=parent_limit, tenant_limit=tenant_limit,
     )
     from polyopus.domains.agents import service as agents_service
     from polyopus.domains.subagents import service as subagents_service
