@@ -35,6 +35,8 @@ class Event:
     tenant_id: str = "default"
     turn_id: str | None = None
     run_id: str | None = None
+    task_id: str | None = None
+    plan_id: str | None = None
     trace_id: str | None = None
 
 
@@ -48,6 +50,8 @@ class EventDraft:
     tenant_id: str = "default"
     turn_id: str | None = None
     run_id: str | None = None
+    task_id: str | None = None
+    plan_id: str | None = None
     trace_id: str | None = None
 
 
@@ -124,7 +128,8 @@ class EventStore:
             )
             params.append((
                 draft.tenant_id, draft.thread_id, seq, draft.turn_id,
-                draft.run_id, draft.type, body, ts, draft.trace_id,
+                draft.run_id, draft.task_id, draft.plan_id, draft.type,
+                body, ts, draft.trace_id,
             ))
             events.append(Event(
                 seq=seq,
@@ -135,13 +140,15 @@ class EventStore:
                 tenant_id=draft.tenant_id,
                 turn_id=draft.turn_id,
                 run_id=draft.run_id,
+                task_id=draft.task_id,
+                plan_id=draft.plan_id,
                 trace_id=draft.trace_id,
             ))
         self._conn.executemany(
             "INSERT INTO events"
-            " (tenant_id, thread_id, seq, turn_id, run_id, type, payload_json,"
-            "  ts, trace_id)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " (tenant_id, thread_id, seq, turn_id, run_id, task_id, plan_id,"
+            "  type, payload_json, ts, trace_id)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             params,
         )
         return events
@@ -155,18 +162,29 @@ class EventStore:
         tenant_id: str = "default",
         turn_id: str | None = None,
         run_id: str | None = None,
+        task_id: str | None = None,
+        plan_id: str | None = None,
         trace_id: str | None = None,
         commit: bool = True,
     ) -> Event:
         if not type_:
             raise ValueError("event type must not be empty")
+        body = payload or {}
+        if run_id is None and body.get("run_id"):
+            run_id = str(body["run_id"])
+        if task_id is None and body.get("task_id"):
+            task_id = str(body["task_id"])
+        if plan_id is None and body.get("plan_id"):
+            plan_id = str(body["plan_id"])
         return self.append_many([EventDraft(
             thread_id=thread_id,
             type=type_,
-            payload=payload or {},
+            payload=body,
             tenant_id=tenant_id,
             turn_id=turn_id,
             run_id=run_id,
+            task_id=task_id,
+            plan_id=plan_id,
             trace_id=trace_id,
         )], commit=commit)[0]
 
@@ -252,6 +270,8 @@ class EventStore:
             tenant_id=str(row["tenant_id"]),
             turn_id=row["turn_id"],
             run_id=row["run_id"],
+            task_id=row["task_id"] if "task_id" in row.keys() else None,
+            plan_id=row["plan_id"] if "plan_id" in row.keys() else None,
             trace_id=row["trace_id"],
         )
 

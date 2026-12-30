@@ -1,5 +1,5 @@
 {
-  "count": 406,
+  "count": 410,
   "ops": [
     {
       "method": "DELETE",
@@ -264,6 +264,10 @@
     {
       "method": "GET",
       "path": "/api/v1/admin/storage/trash"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/agent-runs/{run_id}"
     },
     {
       "method": "GET",
@@ -663,6 +667,10 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/team-runs/{run_id}"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/teams"
     },
     {
@@ -671,7 +679,15 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/teams/{team_id}/runs"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/threads"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/threads/{thread_id}/agent-runs"
     },
     {
       "method": "GET",

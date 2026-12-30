@@ -461,6 +461,44 @@ def thread_trace(
     return {"items": service.list_trace(conn, thread_id=thread_id, limit=limit)}
 
 
+@router.get("/{thread_id}/agent-runs")
+def list_thread_agent_runs(
+    thread_id: str,
+    turn_id: str | None = Query(default=None, alias="turnId"),
+    run_id: str | None = Query(default=None, alias="runId"),
+    kind: str | None = Query(
+        default=None, pattern="^(main|subagent|team|team_member)$",
+    ),
+    state: str | None = Query(
+        default=None,
+        pattern=(
+            "^(pending|running|waiting_approval|waiting_input|completed"
+            "|failed|cancelled)$"
+        ),
+    ),
+    limit: int = Query(default=50, ge=1, le=200),
+    cursor: str | None = Query(default=None),
+    user: User = Depends(require_permission("chat:read")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    """Unified AgentRun projection for one thread (P1-01)."""
+    service.ensure_access(
+        conn, tenant_id=user.tenant_id, thread_id=thread_id,
+        user_id=user.user_id, write=False,
+    )
+    from polyopus.domains.orchestration import agent_runs
+
+    items, next_cursor = agent_runs.list_thread_agent_runs(
+        conn, tenant_id=user.tenant_id, thread_id=thread_id,
+        turn_id=turn_id, run_id=run_id, kind=kind, state=state,
+        limit=limit, cursor=cursor,
+    )
+    return {
+        "items": items,
+        "nextCursor": str(next_cursor) if next_cursor is not None else None,
+    }
+
+
 @router.get("/{thread_id}/messages")
 def list_messages(
     thread_id: str,
@@ -566,7 +604,8 @@ def replay_events(
         if stream_conn is None:
             return []
         rows = stream_conn.execute(
-            "SELECT seq, type, ts, turn_id, payload_json FROM events"
+            "SELECT seq, type, ts, turn_id, run_id, task_id, plan_id,"
+            " payload_json FROM events"
             " WHERE thread_id = ? AND seq > ? ORDER BY seq LIMIT ?",
             (thread_id, cursor_value, SSE_MAX_BATCH),
         ).fetchall()
@@ -576,6 +615,9 @@ def replay_events(
                 "type": str(row["type"]),
                 "ts": int(row["ts"]),
                 "turnId": row["turn_id"],
+                "runId": row["run_id"],
+                "taskId": row["task_id"],
+                "planId": row["plan_id"],
                 "payload": json.loads(str(row["payload_json"] or "{}")),
             }
             for row in rows

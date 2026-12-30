@@ -300,6 +300,7 @@ def resume_after_approval(
             store.append(
                 thread_id, "subagent.failed",
                 {"tool_call_id": str(delegation_row["parent_call_id"]),
+                 "task_id": str(delegation_row["parent_call_id"]),
                  "agent_id": str(delegation_row["agent_id"]),
                  "code": "approval_args_changed",
                  "message": "审批参数在批准后被修改，已拒绝执行"},
@@ -337,6 +338,7 @@ def resume_after_approval(
             store.append(
                 thread_id, "subagent.failed",
                 {"tool_call_id": str(delegation_row["parent_call_id"]),
+                 "task_id": str(delegation_row["parent_call_id"]),
                  "agent_id": str(delegation_row["agent_id"]),
                  "code": code, "message": str(exc)},
                 tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,

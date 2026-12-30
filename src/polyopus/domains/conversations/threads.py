@@ -630,7 +630,8 @@ def list_trace(
     """
     cap = max(1, min(limit, 500))
     event_rows = conn.execute(
-        "SELECT seq, type, ts, turn_id, run_id, payload_json FROM events "
+        "SELECT seq, type, ts, turn_id, run_id, task_id, plan_id,"
+        " payload_json FROM events "
         "WHERE thread_id = ? AND type NOT IN "
         "('message.delta', 'message.reasoning') "
         "ORDER BY seq DESC LIMIT ?",
@@ -648,6 +649,8 @@ def list_trace(
             "ts": int(row["ts"]),
             "turnId": row["turn_id"],
             "runId": row["run_id"],
+            "taskId": row["task_id"],
+            "planId": row["plan_id"],
             "payload": payload if isinstance(payload, dict) else {},
         })
 
@@ -935,5 +938,4 @@ def list_threads(
         )
         for thread in threads
     ]
-
 

@@ -25,6 +25,7 @@ from polyopus.api.routers import (
     admin_source_actors,
     admin_storage_api,
     admin_users,
+    agent_runs_api,
     agents_api,
     attachments_api,
     attentions,
@@ -270,6 +271,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(expert_market_api.router, prefix="/api/v1")
     app.include_router(teams_api.router, prefix="/api/v1")
     app.include_router(delegations_api.router, prefix="/api/v1")
+    app.include_router(agent_runs_api.router, prefix="/api/v1")
     app.include_router(tools_api.router, prefix="/api/v1")
     app.include_router(labels_api.router, prefix="/api/v1")
     app.include_router(knowledge_api.router, prefix="/api/v1")

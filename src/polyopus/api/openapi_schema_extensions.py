@@ -146,7 +146,8 @@ _model("ThreadListResponse", {
 
 _model("TraceEvent", {
     "seq": _int(), "type": _str(), "ts": _int(),
-    "turnId": _nstr(), "runId": _nstr(), "payload": _json(),
+    "turnId": _nstr(), "runId": _nstr(), "taskId": _nstr(),
+    "planId": _nstr(), "payload": _json(),
 }, ("seq", "type", "ts", "payload"))
 
 _model("MessageBlock", {

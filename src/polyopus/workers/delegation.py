@@ -687,6 +687,7 @@ async def _drive_child(
                     "subagent.round",
                     {
                         "tool_call_id": state.parent_call_id,
+                        "task_id": state.parent_call_id,
                         "agent_id": state.agent_id,
                         "agent_name": state.agent_name,
                         "round": state.rounds,
@@ -874,6 +875,7 @@ async def _drive_child(
         "subagent.completed",
         {
             "tool_call_id": state.parent_call_id,
+            "task_id": state.parent_call_id,
             "agent_id": state.agent_id,
             "agent_name": state.agent_name,
             "summary": final_text[:1000],
@@ -1082,6 +1084,7 @@ async def _delegate_to_subagent(
         "subagent.started",
         {
             "tool_call_id": call_id,
+            "task_id": call_id,
             "agent_id": agent_id,
             "subagent_id": agent_id,
             "agent_name": str(subagent["name"]),
@@ -1252,6 +1255,7 @@ async def _execute_delegation(
             "subagent.cancelled",
             {
                 "tool_call_id": call_id,
+                "task_id": call_id,
                 "agent_id": agent_id,
                 "agent_name": str(row[0]) if row is not None else agent_id,
             },
@@ -1289,7 +1293,8 @@ async def _execute_delegation(
         store.append(
             thread_id,
             "subagent.failed",
-            {"tool_call_id": call_id, "agent_id": agent_id,
+            {"tool_call_id": call_id, "task_id": call_id,
+             "agent_id": agent_id,
              "code": code, "message": message},
             tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
         )

@@ -914,7 +914,9 @@ def _finish_delegation(
         )
         base = {
             "delegation_id": str(row["delegation_id"]),
+            "run_id": str(row["delegation_id"]),
             "parent_run_id": str(row["parent_run_id"]),
+            "plan_id": str(row["parent_run_id"]),
             "room_thread_id": room,
             "child_thread_id": child_thread,
             "member_agent_id": str(row["member_agent_id"]),
@@ -953,6 +955,9 @@ def _finish_delegation(
             "delegation.ended",
             {
                 "delegation_id": str(row["delegation_id"]),
+                "run_id": str(row["delegation_id"]),
+                "plan_id": str(row["parent_run_id"]),
+                "task_id": str(row["task_id"] or payload.get("task_id") or ""),
                 "state": state,
                 "reason": reason or state,
                 "speaker": speaker,

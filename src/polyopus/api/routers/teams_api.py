@@ -186,6 +186,37 @@ def start_team_run(
     )
 
 
+@router.get("/{team_id}/runs")
+def list_team_runs(
+    team_id: str,
+    state: str | None = Query(
+        default=None,
+        pattern=(
+            "^(pending|running|waiting_approval|waiting_input|completed"
+            "|failed|cancelled)$"
+        ),
+    ),
+    limit: int = Query(default=50, ge=1, le=200),
+    cursor: str | None = Query(default=None),
+    user: User = Depends(require_permission("team:read")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    """Durable team runs with their plan projection (P1-01)."""
+    service.ensure_access(
+        conn, tenant_id=user.tenant_id, team_id=team_id, user_id=user.user_id,
+    )
+    from polyopus.domains.orchestration import agent_runs
+
+    items, next_cursor = agent_runs.list_team_runs(
+        conn, tenant_id=user.tenant_id, team_id=team_id,
+        state=state, limit=limit, cursor=cursor,
+    )
+    return {
+        "items": items,
+        "nextCursor": str(next_cursor) if next_cursor is not None else None,
+    }
+
+
 @router.post("/{team_id}/stop")
 def stop_team(
     team_id: str,

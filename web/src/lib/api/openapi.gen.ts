@@ -258,7 +258,7 @@ export interface ToolPatchBody { enabledGlobal: boolean }
 export interface ToolToggleBody { enabled: boolean; toolKey: string }
 export interface TopicPatchBody { summary?: string | null; title?: string | null }
 export interface TopicRebuildBody { agentId?: string | null }
-export interface TraceEvent { payload: Record<string, unknown>; runId?: string | null; seq: number; ts: number; turnId?: string | null; type: string }
+export interface TraceEvent { payload: Record<string, unknown>; planId?: string | null; runId?: string | null; seq: number; taskId?: string | null; ts: number; turnId?: string | null; type: string }
 export interface TranscribeBody { audioBase64: string; contentType?: string; filename?: string; model?: string | null }
 export interface TrashPurgeAllBody { category?: string | null; search?: string | null }
 export interface TurnActionResponse { eventSeq?: number; status: string; turnId: string }
@@ -341,6 +341,7 @@ export const OPENAPI_ROUTES = {
   "GET /api/v1/admin/storage/migrations": "list_storage_migrations_api_v1_admin_storage_migrations_get",
   "GET /api/v1/admin/storage/migrations/{job_id}": "get_storage_migration_api_v1_admin_storage_migrations__job_id__get",
   "GET /api/v1/admin/storage/trash": "list_storage_trash_api_v1_admin_storage_trash_get",
+  "GET /api/v1/agent-runs/{run_id}": "get_agent_run_api_v1_agent_runs__run_id__get",
   "GET /api/v1/agents": "list_agents_api_v1_agents_get",
   "GET /api/v1/agents/{agent_id}": "get_agent_api_v1_agents__agent_id__get",
   "GET /api/v1/agents/{agent_id}/budget": "get_agent_budget_api_v1_agents__agent_id__budget_get",
@@ -440,9 +441,12 @@ export const OPENAPI_ROUTES = {
   "GET /api/v1/sources": "list_sources_api_v1_sources_get",
   "GET /api/v1/storage/backends": "storage_options_api_v1_storage_backends_get",
   "GET /api/v1/subagent-catalog": "list_subagent_catalog_api_v1_subagent_catalog_get",
+  "GET /api/v1/team-runs/{run_id}": "get_team_run_api_v1_team_runs__run_id__get",
   "GET /api/v1/teams": "list_teams_api_v1_teams_get",
   "GET /api/v1/teams/{team_id}": "get_team_api_v1_teams__team_id__get",
+  "GET /api/v1/teams/{team_id}/runs": "list_team_runs_api_v1_teams__team_id__runs_get",
   "GET /api/v1/threads": "list_threads_api_v1_threads_get",
+  "GET /api/v1/threads/{thread_id}/agent-runs": "list_thread_agent_runs_api_v1_threads__thread_id__agent_runs_get",
   "GET /api/v1/threads/{thread_id}/capabilities": "get_thread_capabilities_api_v1_threads__thread_id__capabilities_get",
   "GET /api/v1/threads/{thread_id}/context": "get_thread_context_api_v1_threads__thread_id__context_get",
   "GET /api/v1/threads/{thread_id}/events": "replay_events_api_v1_threads__thread_id__events_get",
@@ -1605,6 +1609,20 @@ export interface OpenApiOperations {
     response: Record<string, unknown>;
     responses: {
     "200": Record<string, unknown>;
+    };
+  };
+  "GET /api/v1/agent-runs/{run_id}": {
+    operationId: "get_agent_run_api_v1_agent_runs__run_id__get";
+    method: "GET";
+    path: "/api/v1/agent-runs/{run_id}";
+    parameters: {
+      path: { run_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
+    responses: {
+    "200": Record<string, unknown>;
+    "422": HTTPValidationError;
     };
   };
   "GET /api/v1/agents": {
@@ -2973,6 +2991,20 @@ export interface OpenApiOperations {
     "422": HTTPValidationError;
     };
   };
+  "GET /api/v1/team-runs/{run_id}": {
+    operationId: "get_team_run_api_v1_team_runs__run_id__get";
+    method: "GET";
+    path: "/api/v1/team-runs/{run_id}";
+    parameters: {
+      path: { run_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
+    responses: {
+    "200": Record<string, unknown>;
+    "422": HTTPValidationError;
+    };
+  };
   "GET /api/v1/teams": {
     operationId: "list_teams_api_v1_teams_get";
     method: "GET";
@@ -3001,6 +3033,20 @@ export interface OpenApiOperations {
     "422": HTTPValidationError;
     };
   };
+  "GET /api/v1/teams/{team_id}/runs": {
+    operationId: "list_team_runs_api_v1_teams__team_id__runs_get";
+    method: "GET";
+    path: "/api/v1/teams/{team_id}/runs";
+    parameters: {
+      path: { team_id: string };
+      query: { cursor?: string | null; limit?: number; state?: string | null };
+    };
+    response: Record<string, unknown>;
+    responses: {
+    "200": Record<string, unknown>;
+    "422": HTTPValidationError;
+    };
+  };
   "GET /api/v1/threads": {
     operationId: "list_threads_api_v1_threads_get";
     method: "GET";
@@ -3012,6 +3058,20 @@ export interface OpenApiOperations {
     response: ThreadListResponse;
     responses: {
     "200": ThreadListResponse;
+    "422": HTTPValidationError;
+    };
+  };
+  "GET /api/v1/threads/{thread_id}/agent-runs": {
+    operationId: "list_thread_agent_runs_api_v1_threads__thread_id__agent_runs_get";
+    method: "GET";
+    path: "/api/v1/threads/{thread_id}/agent-runs";
+    parameters: {
+      path: { thread_id: string };
+      query: { cursor?: string | null; kind?: string | null; limit?: number; runId?: string | null; state?: string | null; turnId?: string | null };
+    };
+    response: Record<string, unknown>;
+    responses: {
+    "200": Record<string, unknown>;
     "422": HTTPValidationError;
     };
   };

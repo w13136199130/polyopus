@@ -271,7 +271,8 @@ def start_team_run(
         store.append(
             room.thread_id, "team.plan",
             {
-                "run_id": parent_run_id, "planner": plan_data["planner"],
+                "run_id": parent_run_id, "plan_id": parent_run_id,
+                "planner": plan_data["planner"],
                 "tasks": plan_data["tasks"],
                 "fallback_reason": plan_data["fallbackReason"],
             },
@@ -281,7 +282,8 @@ def start_team_run(
         store.append(
             room.thread_id, "team.plan",
             {
-                "run_id": parent_run_id, "planner": plan_data["planner"],
+                "run_id": parent_run_id, "plan_id": parent_run_id,
+                "planner": plan_data["planner"],
                 "tasks": plan_data["tasks"],
                 "fallback_reason": plan_data["fallbackReason"],
             },
@@ -574,7 +576,9 @@ def start_claimed(
     if room:
         base = {
             "delegation_id": str(row["delegation_id"]),
+            "run_id": str(row["delegation_id"]),
             "parent_run_id": str(row["parent_run_id"]),
+            "plan_id": str(row["parent_run_id"]),
             "room_thread_id": room,
             "child_thread_id": child,
             "member_agent_id": str(row["member_agent_id"]),
@@ -586,8 +590,11 @@ def start_claimed(
             "delegation.started",
             {
                 "delegation_id": str(row["delegation_id"]),
+                "run_id": str(row["delegation_id"]),
                 "team_id": str(row["team_id"]),
                 "parent_run_id": str(row["parent_run_id"]),
+                "plan_id": str(row["parent_run_id"]),
+                "task_id": str(row["task_id"] or payload.get("task_id") or ""),
                 "member_agent_id": str(row["member_agent_id"]),
                 "child_thread_id": child,
                 "dedupe_key": str(row["dedupe_key"]),
@@ -880,7 +887,7 @@ def recover_stale_runs(
         store.append(
             str(meta["room_thread_id"]), "team.plan",
             {
-                "run_id": run_id, "planner": planner,
+                "run_id": run_id, "plan_id": run_id, "planner": planner,
                 "tasks": plan["tasks"], "fallback_reason": reason,
                 "recovered": True,
             },
