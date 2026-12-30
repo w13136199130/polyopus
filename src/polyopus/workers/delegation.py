@@ -11,6 +11,7 @@ import json
 import secrets
 import sqlite3
 import time
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
@@ -93,23 +94,6 @@ from polyopus.workers.engine_context import (
 )
 
 
-def _record_child_usage(
-    conn: sqlite3.Connection, store: EventStore, state: _ChildState,
-) -> None:
-    _record_usage(
-        conn, store,
-        tenant_id=state.tenant_id, thread_id=state.thread_id,
-        turn_id=state.parent_turn_id, model=state.child_model,
-        input_tokens=state.input_tokens, output_tokens=state.output_tokens,
-        cached_tokens=state.cached_tokens,
-        cached_write_tokens=state.cached_write_tokens,
-        first_token_ms=state.first_token_ms,
-        agent_id=_agent_of(conn, state.thread_id),
-        subagent_id=state.agent_id,
-        delegation_id=state.delegation_id,
-    )
-
-
 def _settle_child_failure(
     conn: sqlite3.Connection,
     store: EventStore,
@@ -122,7 +106,6 @@ def _settle_child_failure(
     """Persist a terminal child status and settle accumulated usage."""
     state.status = status
     _persist_child(conn, state)
-    _record_child_usage(conn, store, state)
     from polyopus.platform.observability import metrics
 
     metrics.subagent_run(status)
@@ -134,7 +117,9 @@ async def _collect_child_round(
     state: _ChildState,
     *,
     conn: sqlite3.Connection | None = None,
+    store: EventStore | None = None,
     parent_turn_id: str | None = None,
+    provider_id: str | None = None,
     max_tokens: int | None = None,
     deadline: float | None = None,
 ) -> tuple[str, str, list[gateway_types.ToolCallDelta], int | None]:
@@ -150,9 +135,55 @@ async def _collect_child_round(
     first_token_ms: int | None = None
     started = time.monotonic()
     seen = 0
+    finish_reason = ""
+    attempt_status = "failed"
+    round_input = 0
+    round_output = 0
+    round_cached = 0
+    round_cache_write = 0
+
+    def record_attempt() -> None:
+        if conn is None or store is None or not parent_turn_id:
+            return
+        try:
+            effective_model = str(
+                getattr(gateway, "last_model", "") or state.child_model,
+            )
+            effective_provider = str(
+                getattr(gateway, "last_provider_id", "") or provider_id or "",
+            )
+            caps_used = None
+            try:
+                caps_used = gateway.capabilities(effective_model)
+            except Exception:  # noqa: BLE001 - custom test gateways
+                caps_used = None
+            caps_json = (
+                json.dumps(asdict(caps_used), ensure_ascii=False, default=str)
+                if caps_used is not None else ""
+            )
+            _record_usage(
+                conn, store,
+                tenant_id=state.tenant_id, thread_id=state.thread_id,
+                turn_id=parent_turn_id, run_id=state.parent_run_id,
+                model=effective_model, provider=effective_provider,
+                requested_model=request.model,
+                input_tokens=round_input, output_tokens=round_output,
+                cached_tokens=round_cached,
+                cached_write_tokens=round_cache_write,
+                first_token_ms=first_token_ms,
+                agent_id=_agent_of(conn, state.thread_id),
+                subagent_id=state.agent_id, delegation_id=state.delegation_id,
+                round=state.rounds, attempt=1,
+                finish_reason=finish_reason or "error",
+                attempt_status=attempt_status, caps_json=caps_json,
+                duration_ms=int((time.monotonic() - started) * 1000),
+            )
+        except Exception:  # noqa: BLE001 - usage must not hide child failure
+            pass
 
     async def consume() -> None:
-        nonlocal first_token_ms, seen
+        nonlocal first_token_ms, seen, finish_reason, round_input, round_output
+        nonlocal round_cached, round_cache_write
         async for delta in _traced_stream(
             gateway, request, turn_id=parent_turn_id or "", model=request.model,
         ):
@@ -172,6 +203,10 @@ async def _collect_child_round(
             elif isinstance(delta, gateway_types.ToolCallDelta):
                 calls.append(delta)
             elif isinstance(delta, gateway_types.UsageDelta):
+                round_input += delta.input_tokens
+                round_output += delta.output_tokens
+                round_cached += delta.cached_tokens
+                round_cache_write += delta.cached_write_tokens
                 state.input_tokens += delta.input_tokens
                 state.output_tokens += delta.output_tokens
                 state.cached_tokens += delta.cached_tokens
@@ -183,17 +218,39 @@ async def _collect_child_round(
                         "SUBAGENT_BUDGET_EXCEEDED",
                         f"子智能体 token 预算已用尽（上限 {max_tokens}）",
                     )
+            elif isinstance(delta, gateway_types.FinishDelta):
+                finish_reason = str(delta.reason)
 
-    if deadline is not None:
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise ToolError("SUBAGENT_TIMEOUT", "子智能体执行超时")
-        try:
-            await asyncio.wait_for(consume(), timeout=remaining)
-        except TimeoutError as exc:
-            raise ToolError("SUBAGENT_TIMEOUT", "子智能体执行超时") from exc
-    else:
-        await consume()
+    try:
+        if deadline is not None:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise ToolError("SUBAGENT_TIMEOUT", "子智能体执行超时")
+            try:
+                await asyncio.wait_for(consume(), timeout=remaining)
+            except TimeoutError as exc:
+                raise ToolError("SUBAGENT_TIMEOUT", "子智能体执行超时") from exc
+        else:
+            await consume()
+        attempt_status = "completed"
+        if not finish_reason:
+            finish_reason = "tool_calls" if calls else "stop"
+        if finish_reason == "length":
+            calls = []
+    except _Cancelled:
+        attempt_status = "cancelled"
+        finish_reason = finish_reason or "cancelled"
+        raise
+    except ToolError:
+        attempt_status = "failed"
+        finish_reason = finish_reason or "error"
+        raise
+    except Exception:
+        attempt_status = "failed"
+        finish_reason = finish_reason or "error"
+        raise
+    finally:
+        record_attempt()
     return "".join(text), "".join(reasoning), calls, first_token_ms
 
 
@@ -488,6 +545,7 @@ async def _drive_child(
     workspace: Path | None,
     cfg: EngineConfig,
     decision: str | None = None,
+    provider_id: str = "",
 ) -> dict[str, object] | None:
     """Run or resume the child loop; None means it paused for an approval.
 
@@ -568,19 +626,30 @@ async def _drive_child(
                 pass
 
         _round_event("started")
+        from polyopus.domains.conversations import token_budget
+
+        try:
+            child_caps = gateway.capabilities(state.child_model)
+        except Exception:  # noqa: BLE001 - custom test gateways
+            child_caps = gateway_types.ModelCaps()
+        child_output_limit = min(
+            max(1, max_tokens - used_tokens),
+            token_budget.request_output_budget(child_caps),
+        )
         request = gateway_types.ModelRequest(
             model=state.child_model,
             messages=_with_system_briefing(
                 state.messages, resource_briefing,
             ),
-            max_output_tokens=max(1, min(2048, max_tokens - used_tokens)),
+            max_output_tokens=child_output_limit,
             tools=tools,
             tenant_id=state.tenant_id,
         )
         try:
             text, reasoning, calls, first = await _collect_child_round(
                 gateway, request, state,
-                conn=conn, parent_turn_id=state.parent_turn_id,
+                conn=conn, store=store, parent_turn_id=state.parent_turn_id,
+                provider_id=provider_id,
                 max_tokens=max_tokens, deadline=deadline,
             )
         except _Cancelled:
@@ -663,7 +732,6 @@ async def _drive_child(
         raise ToolError(code, message)
     state.status = "completed"
     _persist_child(conn, state)
-    _record_child_usage(conn, store, state)
     from polyopus.platform.observability import metrics
 
     metrics.subagent_run("completed")
@@ -921,6 +989,7 @@ async def _delegate_to_subagent(
         conn, store, state,
         gateway=gateway, tools=tools, session=session,
         parent_agent_id=parent_agent_id, workspace=workspace, cfg=cfg,
+        provider_id=resolved.provider_id,
     )
     if result is None:
         raise _DelegationPaused
@@ -1001,6 +1070,7 @@ def _resume_child_delegation(
         gateway=gateway, tools=tools, session=session,
         parent_agent_id=parent_agent_id,
         workspace=workspace, cfg=cfg, decision=decision,
+        provider_id=resolved.provider_id,
     ))
 
 
@@ -1147,4 +1217,3 @@ async def _execute_delegation(
 
     metrics.tool_call(display, "ok" if ok else "failed")
     return output_json, ok
-

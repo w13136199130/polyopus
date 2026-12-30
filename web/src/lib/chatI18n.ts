@@ -607,6 +607,11 @@ export const CHAT_EN: Record<string, string> = {
   "当前环境不支持剪贴板。": "Clipboard is not available in this environment.",
   "结论已复制到剪贴板。": "Conclusion copied to clipboard.",
   "导出失败：HTTP {status}": "Export failed: HTTP {status}",
+  "回答已达到输出上限，内容已截断。":
+    "The answer reached the output limit and was truncated.",
+  "继续生成": "Continue generating",
+  "请从刚才截断处继续输出，不要重复已生成的内容。":
+    "Please continue from where the previous answer was truncated; do not repeat what has already been generated.",
 };
 
 export function chatText(

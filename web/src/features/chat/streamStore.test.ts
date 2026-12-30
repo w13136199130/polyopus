@@ -58,6 +58,31 @@ describe("ChatStreamStore", () => {
     expect(store.getSnapshot().text).toBe("最终全文");
   });
 
+  it("keeps finish_reason=length until the next turn starts", () => {
+    store = new ChatStreamStore();
+    store.beginOptimistic("p", "x");
+    store.ack("tu_1");
+    store.ingest(delta(1, "半句"));
+    store.ingest(frame(2, "message.completed", {
+      payload: {
+        blocks: [{ type: "text", text: "半句" }],
+        finish_reason: "length",
+      },
+    }));
+    store.flush();
+    expect(store.getSnapshot().finishReason).toBe("length");
+
+    store.ingest(frame(3, "turn.finished", {
+      payload: { status: "completed", finish_reason: "length" },
+    }));
+    expect(store.getSnapshot().status).toBe("finished");
+    // The history query may still be one beat behind; keep the reason around.
+    expect(store.getSnapshot().finishReason).toBe("length");
+
+    store.beginOptimistic("p2", "继续");
+    expect(store.getSnapshot().finishReason).toBe("");
+  });
+
   it("reasoning streams separately and ends up folded into the answer turn", () => {
     store = new ChatStreamStore();
     store.beginOptimistic("p", "hi");

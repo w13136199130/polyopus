@@ -48,6 +48,22 @@ class _AsyncLines(httpx.AsyncByteStream):
         self.closed = True
 
 
+class _TruncatedAsyncLines(httpx.AsyncByteStream):
+    """Yields some SSE lines, then the connection stalls mid-stream."""
+
+    def __init__(self, lines: list[bytes]) -> None:
+        self._lines = lines
+        self.closed = False
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        for line in self._lines:
+            yield line
+        raise httpx.ReadTimeout("stream stalled after partial output")
+
+    async def aclose(self) -> None:
+        self.closed = True
+
+
 def _stream_provider(
     lines: list[bytes], *, delay: float = 0.0,
     gate: asyncio.Event | None = None,
@@ -228,6 +244,52 @@ def test_openai_retries_timeout_and_5xx_then_succeeds(
     rendered = metrics.render()
     assert 'poly_model_retries_total{model="m",result="upstream"}' in rendered
     assert 'poly_model_retries_total{model="m",result="timeout"}' in rendered
+
+
+def test_openai_does_not_retry_after_partial_stream() -> None:
+    calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            stream=_TruncatedAsyncLines([
+                b'data: {"choices":[{"delta":{"content":"half"}}]}\n',
+            ]),
+        )
+
+    provider = OpenAICompatProvider(
+        ProviderConfig(base_url="http://x/v1"),
+        transport=httpx.MockTransport(handler),
+        max_retries=3,
+        hooks=metrics.MODEL_METRICS,
+    )
+
+    async def consume() -> tuple[list[gt.ModelDelta], gt.ModelUnavailableError | None]:
+        deltas: list[gt.ModelDelta] = []
+        error: gt.ModelUnavailableError | None = None
+        try:
+            async for delta in provider.stream(
+                gt.ModelRequest(
+                    model="m",
+                    messages=(gt.ChatMessage(role="user", content="hi"),),
+                )
+            ):
+                deltas.append(delta)
+        except gt.ModelUnavailableError as exc:
+            error = exc
+        return deltas, error
+
+    deltas, error = asyncio.run(consume())
+    # A retry would replay the whole answer on top of the partial "half".
+    assert calls == 1
+    assert [d.text for d in deltas if isinstance(d, gt.TextDelta)] == ["half"]
+    assert error is not None
+    assert error.code == "MODEL_NOT_AVAILABLE"
+    assert error.failure_kind == "timeout"
+    assert error.retryable is False
 
 
 def test_openai_error_classification(monkeypatch: pytest.MonkeyPatch) -> None:

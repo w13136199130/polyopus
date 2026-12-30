@@ -8,8 +8,10 @@ heartbeats. Re-exported by ``workers/engine.py`` for compatibility.
 from __future__ import annotations
 
 import asyncio
+import json
 import sqlite3
 import time
+from dataclasses import asdict
 from typing import cast
 
 from polyopus.domains.security import ai_guard
@@ -17,6 +19,7 @@ from polyopus.kernel.models import gateway as gateway_types
 from polyopus.platform.errors import AppError
 from polyopus.platform.events.store import EventDraft, EventStore
 from polyopus.platform.queue import lease
+from polyopus.platform.telemetry import log as tlog
 from polyopus.workers.engine_common import (
     _cancel_requested,
     _Cancelled,
@@ -27,6 +30,8 @@ from polyopus.workers.turn_checkpoint import (
     LEASE_TTL_SECONDS,
     _StreamState,
 )
+
+logger = tlog.get_logger("polyopus.engine.stream")
 
 
 def _turn(conn: sqlite3.Connection, turn_id: str) -> sqlite3.Row:
@@ -98,6 +103,8 @@ async def _stream_round(
     conn: sqlite3.Connection | None = None,
     owner: str | None = None,
     lease_token: str | None = None,
+    provider_id: str | None = None,
+    caps: gateway_types.ModelCaps | None = None,
 ) -> list[gateway_types.ToolCallDelta]:
     """Stream one model round into events; returns accumulated tool calls.
 
@@ -109,6 +116,14 @@ async def _stream_round(
         lease.assert_owned(conn, run_id, owner=owner, token=lease_token)
     calls: list[gateway_types.ToolCallDelta] = []
     state.reasoning = ""  # reasoning belongs to this round's assistant message
+    round_no = state.model_rounds + 1
+    attempt_started = time.monotonic()
+    round_input = 0
+    round_output = 0
+    round_cached = 0
+    round_cache_write = 0
+    finish_reason = ""
+    attempt_status = "failed"
     seen = 0
     last_heartbeat = time.monotonic()
     last_flush = time.monotonic()
@@ -190,6 +205,47 @@ async def _stream_round(
             if not renewed:
                 raise lease.LeaseLost(f"run {run_id} lease lost during stream")
 
+    def record_attempt() -> None:
+        state.finish_reason = finish_reason or "error"
+        state.model_rounds = round_no
+        if conn is None:
+            return
+        try:
+            from polyopus.workers.engine_context import _record_usage
+
+            effective_model = str(
+                getattr(gateway, "last_model", "") or request.model,
+            )
+            effective_provider = str(
+                getattr(gateway, "last_provider_id", "") or provider_id or "",
+            )
+            caps_used = None
+            try:
+                caps_used = gateway.capabilities(effective_model)
+            except Exception:  # noqa: BLE001 - custom test gateways may omit it
+                caps_used = caps
+            caps_json = (
+                json.dumps(asdict(caps_used), ensure_ascii=False, default=str)
+                if caps_used is not None else ""
+            )
+            _record_usage(
+                conn, store,
+                tenant_id=tenant_id, thread_id=thread_id, turn_id=turn_id,
+                run_id=run_id, model=effective_model, provider=effective_provider,
+                requested_model=request.model, input_tokens=round_input,
+                output_tokens=round_output, cached_tokens=round_cached,
+                cached_write_tokens=round_cache_write,
+                first_token_ms=state.first_token_ms,
+                round=round_no, attempt=1, finish_reason=finish_reason or "error",
+                attempt_status=attempt_status, caps_json=caps_json,
+                duration_ms=int((time.monotonic() - attempt_started) * 1000),
+            )
+        except Exception as exc:  # noqa: BLE001 - accounting must not hide the stream error
+            logger.warning(
+                "model attempt usage record failed",
+                extra={"turn_id": turn_id, "round": round_no, "error": str(exc)},
+            )
+
     pump_task = asyncio.create_task(pump())
     try:
         while True:
@@ -203,6 +259,9 @@ async def _stream_round(
                 heartbeat()
                 continue
             if kind == "done":
+                attempt_status = "completed"
+                if not finish_reason:
+                    finish_reason = "tool_calls" if calls else "stop"
                 break
             if kind == "error":
                 if isinstance(payload, BaseException):
@@ -243,10 +302,32 @@ async def _stream_round(
             elif isinstance(delta, gateway_types.ToolCallDelta):
                 calls.append(delta)
             elif isinstance(delta, gateway_types.UsageDelta):
+                round_input += delta.input_tokens
+                round_output += delta.output_tokens
+                round_cached += delta.cached_tokens
+                round_cache_write += delta.cached_write_tokens
                 state.input_tokens += delta.input_tokens
                 state.output_tokens += delta.output_tokens
                 state.cached_tokens += delta.cached_tokens
                 state.cached_write_tokens += delta.cached_write_tokens
+            elif isinstance(delta, gateway_types.FinishDelta):
+                finish_reason = str(delta.reason)
+    except _Cancelled:
+        attempt_status = "cancelled"
+        finish_reason = finish_reason or "cancelled"
+        raise
+    except BaseException:
+        attempt_status = "failed"
+        finish_reason = finish_reason or "error"
+        # Keep what the user already saw before the stream died. Without
+        # this flush the buffered partial answer is lost and a retry would
+        # look like the first output only.
+        try:
+            flush_reasoning()
+            flush_text()
+        except Exception:  # noqa: BLE001 - never mask the model failure
+            pass
+        raise
     finally:
         if not pump_task.done():
             pump_task.cancel()
@@ -254,6 +335,7 @@ async def _stream_round(
             await pump_task
         except (asyncio.CancelledError, Exception):
             pass
+        record_attempt()
     flush_reasoning()
     if pending_text:
         # Short streams preserve at least two frames for incremental UI;
@@ -315,4 +397,3 @@ def _tool_messages_parts(
             for c in calls
         ),
     )
-

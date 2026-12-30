@@ -52,7 +52,6 @@ from polyopus.workers.engine_common import (
     EngineConfig as EngineConfig,
 )
 from polyopus.workers.engine_common import (
-    _args_of,
     _Cancelled,
     _DelegationPaused,
     _dispatch_briefing,
@@ -68,7 +67,6 @@ from polyopus.workers.engine_context import (
     _harvest_memory,
     _kb_evidence,
     _open_ask_attention,
-    _record_usage,
     _scoped_workspace,
     _session_with_snapshot,
     _shadow_capabilities,
@@ -623,6 +621,9 @@ async def _run_turn(
         summary=summary_text,
         calibration=calibration,
     )
+    output_limit = token_budget.request_output_budget(
+        resolved.caps, input_tokens=context_stats.estimated_tokens,
+    )
     tlog.log(
         logger, 20, "turn.context",
         turn_id=turn_id,
@@ -696,6 +697,8 @@ async def _run_turn(
                 output_tokens=int(tokens.get("output_tokens") or 0),
                 cached_tokens=int(tokens.get("cached_tokens") or 0),
                 cached_write_tokens=int(tokens.get("cached_write_tokens") or 0),
+                finish_reason=str(tokens.get("finish_reason") or ""),
+                model_rounds=int(tokens.get("model_rounds") or 0),
             )
             projection.apply(
                 conn,
@@ -796,7 +799,7 @@ async def _run_turn(
                 messages=_with_system_briefing(
                     messages, _dispatch_briefing(session),
                 ),
-                max_output_tokens=2048,
+                max_output_tokens=output_limit,
                 tools=toolspecs if tools_enabled else (),
                 reasoning=reasoning_cfg,
                 tenant_id=tenant_id,
@@ -808,6 +811,7 @@ async def _run_turn(
                     thread_id=thread_id, turn_id=turn_id, run_id=run_id,
                     tenant_id=tenant_id, message_id=message_id, conn=conn,
                     owner=owner, lease_token=lease_token,
+                    provider_id=resolved.provider_id, caps=resolved.caps,
                 )
             except _Cancelled:
                 _cancel_turn(
@@ -823,6 +827,12 @@ async def _run_turn(
                     turn_id=turn_id, messages=messages,
                 ):
                     continue
+                break
+            if state.finish_reason == "length":
+                # A length-truncated round can carry half a tool call; never
+                # execute a guessed/incomplete payload. The visible answer is
+                # kept and can be continued by the next user turn.
+                calls = []
                 break
             if tool_round >= cfg.max_tool_rounds:
                 if not tools_enabled:
@@ -872,7 +882,17 @@ async def _run_turn(
             internal = wire_to_internal.get(call.name, internal_name(call.name))
             runtime_tool = runtime_tools.get(internal)
             spec = runtime_tool.policy if runtime_tool is not None else None
-            args = _args_of(call.arguments_json)
+            args_valid = True
+            try:
+                parsed_args = json.loads(call.arguments_json or "{}")
+                if not isinstance(parsed_args, dict):
+                    raise ValueError("tool arguments must be a JSON object")
+                args = parsed_args
+            except (TypeError, ValueError):
+                # Truncated/streamed tool arguments are not safe to execute
+                # with a guessed empty object.
+                args = {}
+                args_valid = False
             risk = spec.risk if spec else "critical"
             connector = runtime_tool.connector if runtime_tool else None
             tool_label = (
@@ -894,7 +914,9 @@ async def _run_turn(
                 if duplicate_streak >= max(1, int(cfg.max_duplicate_tool_calls)):
                     duplicate_blocked = True
                     duplicate_terminated = True
-            if spec is None:
+            if not args_valid:
+                decision = Decision("deny", (), "tool_args_invalid")
+            elif spec is None:
                 decision = Decision("deny", (), "unknown tool")
             else:
                 decision = _security_decision(
@@ -1208,6 +1230,8 @@ async def _run_turn(
             else:
                 if spec is None:
                     code = "tool_not_found"
+                elif decision.reason == "tool_args_invalid":
+                    code = "TOOL_ARGS_INVALID"
                 elif decision.reason == "duplicate_tool_call":
                     code = "tool_duplicate_call"
                 elif decision.reason == "tool_disabled":
@@ -1278,7 +1302,7 @@ async def _run_turn(
             {
                 "message_id": message_id,
                 "blocks": _message_blocks(state),
-                "finish_reason": "stop",
+                "finish_reason": state.finish_reason or "stop",
             },
             tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
         ),
@@ -1292,20 +1316,6 @@ async def _run_turn(
     conn.execute("UPDATE runs SET last_step_idx = 0 WHERE run_id = ?", (run_id,))
     conn.commit()
 
-    effective_model = str(getattr(source, "last_model", "") or resolved.model)
-    effective_provider = str(
-        getattr(source, "last_provider_id", "") or resolved.provider_id
-    )
-    _record_usage(
-        conn, store,
-        tenant_id=tenant_id, thread_id=thread_id, turn_id=turn_id,
-        model=effective_model,
-        input_tokens=state.input_tokens, output_tokens=state.output_tokens,
-        cached_tokens=state.cached_tokens,
-        cached_write_tokens=state.cached_write_tokens,
-        first_token_ms=state.first_token_ms,
-        provider=effective_provider,
-    )
     if state.input_tokens > 0:
         try:
             from polyopus.domains.conversations import token_budget
@@ -1320,7 +1330,8 @@ async def _run_turn(
 
     _finish(conn, store, tenant_id=tenant_id, thread_id=thread_id,
             turn_id=turn_id, run_id=run_id, status="completed",
-            owner=owner, lease_token=lease_token)
+            owner=owner, lease_token=lease_token,
+            finish_reason=state.finish_reason or "stop")
     await _harvest_memory(conn, tenant_id=tenant_id, thread_id=thread_id,
                           turn_id=turn_id)
     return "completed"

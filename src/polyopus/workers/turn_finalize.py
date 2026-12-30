@@ -13,7 +13,6 @@ from polyopus.platform.events import projection
 from polyopus.platform.events.store import EventStore
 from polyopus.platform.queue import lease
 from polyopus.workers.engine_common import _now, _set_turn_status
-from polyopus.workers.engine_context import _record_usage
 from polyopus.workers.turn_checkpoint import (
     _clear_checkpoints,
     _message_blocks,
@@ -49,13 +48,6 @@ def _cancel_turn(
             tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
         ),
     )
-    _record_usage(
-        conn, store, tenant_id=tenant_id, thread_id=thread_id,
-        turn_id=turn_id, model=model,
-        input_tokens=state.input_tokens, output_tokens=state.output_tokens,
-        cached_tokens=state.cached_tokens,
-        first_token_ms=state.first_token_ms,
-    )
     _finish(
         conn, store, tenant_id=tenant_id, thread_id=thread_id,
         turn_id=turn_id, run_id=run_id, status="cancelled",
@@ -73,6 +65,7 @@ def _finish(
     run_id: str,
     status: str,
     note: str | None = None,
+    finish_reason: str = "stop",
     owner: str | None = None,
     lease_token: str | None = None,
 ) -> None:
@@ -98,7 +91,9 @@ def _finish(
             "run_id": run_id,
             "status": status,
             "duration_ms": 0,
-            "finish_reason": "cancelled" if status == "cancelled" else "stop",
+            "finish_reason": (
+                "cancelled" if status == "cancelled" else finish_reason
+            ),
         },
         tenant_id=tenant_id,
         turn_id=turn_id,

@@ -74,14 +74,21 @@ def price_usage(
     cached_write_tokens: int = 0,
 ) -> Cost:
     """price x tokens = micros (per_mtok is per 1e6 tokens; 1 micro = 1e-6 CNY)."""
-    _ = cached_write_tokens
     row = price_for(conn, model)
     if row is None:
         return Cost(0, "CNY", UNPRICED)
+    # Provider prompt_tokens includes cache reads/writes. Bill the uncached
+    # remainder at input price, reads at the cached price, and writes at the
+    # input price (there is no separate write tariff column yet).
+    cached = max(0, int(cached_tokens or 0))
+    cache_write = max(0, int(cached_write_tokens or 0))
+    total_input = max(0, int(input_tokens or 0))
+    uncached = max(0, total_input - cached - cache_write)
     micros = (
-        round(row["input_per_mtok"] * input_tokens)
+        round(row["input_per_mtok"] * uncached)
+        + round(row["input_per_mtok"] * cache_write)
         + round(row["output_per_mtok"] * output_tokens)
-        + round(row["cached_per_mtok"] * cached_tokens)
+        + round(row["cached_per_mtok"] * cached)
     )
     return Cost(micros, str(row["currency"]), f"v{row['version']}")
 
@@ -126,6 +133,14 @@ def record_usage(
     ticket_id: str | None = None,
     turn_id: str | None = None,
     latency_ms: int | None = None,
+    run_id: str = "",
+    round: int = 0,
+    attempt: int = 1,
+    requested_model: str = "",
+    finish_reason: str = "stop",
+    attempt_status: str = "completed",
+    caps_json: str = "",
+    duration_ms: int | None = None,
     commit: bool = True,
 ) -> Cost:
     """Record one billable call from any entry point (chat/embedding/decision)."""
@@ -141,8 +156,10 @@ def record_usage(
           (tenant_id, entry_id, user_id, agent_id, ticket_id, turn_id,
            model, provider, source, input_tokens, output_tokens,
            cache_read, cache_write, latency_ms, cost_micros, currency,
-           price_version, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           price_version, created_at, run_id, round, attempt, requested_model,
+           finish_reason, attempt_status, caps_json, duration_ms)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             tenant_id, entry_id, user_id, agent_id, ticket_id, turn_id,
@@ -151,6 +168,9 @@ def record_usage(
             max(0, int(cached_write_tokens)), latency_ms,
             cost.cost_micros, cost.currency, cost.price_version,
             int(time.time()),
+            run_id, int(round), int(attempt), requested_model or model,
+            finish_reason, attempt_status, caps_json,
+            int(duration_ms if duration_ms is not None else (latency_ms or 0)),
         ),
     )
     if commit:

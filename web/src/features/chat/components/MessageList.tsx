@@ -34,6 +34,8 @@ interface Props {
   onFollowUp?: (action: "trace" | "share") => void;
   onNotice?: (message: string) => void;
   onRegenerate?: (turnId: string) => void;
+  /** Continue a length-truncated answer from where it stopped. */
+  onContinue?: (turnId: string) => void;
   /** Single-step retry: re-run one failed tool call of the newest turn and
    *  continue the answer from its result (G-CHAT-04). */
   onRetryStep?: (step: ToolStep) => void;
@@ -98,6 +100,7 @@ interface Bubble {
   key: string;
   role: "user" | "assistant" | "system";
   content: string;
+  finishReason?: string;
   streaming?: boolean;
   turnId?: string | null;
   createdAt?: number;
@@ -164,6 +167,11 @@ function buildBubbles(
             ? ("system" as const)
             : ("user" as const),
         content: message.content,
+        finishReason: message.role === "assistant"
+          && message.turnId === snapshot.turnId
+          && snapshot.finishReason
+          ? snapshot.finishReason
+          : message.finishReason,
         turnId: message.turnId,
         createdAt: message.createdAt,
         streaming: liveAssistant && snapshot.status === "streaming"
@@ -215,6 +223,7 @@ function buildBubbles(
         key: `${snapshot.turnId}-live`,
         role: "assistant",
         content: merged.liveText,
+        finishReason: snapshot.finishReason,
         streaming: snapshot.status === "streaming" ? true : undefined,
         turnId: snapshot.turnId,
         reasoning: snapshot.reasoning,
@@ -819,7 +828,7 @@ const UserRow = memo(function UserRow({
 
 const AssistantRow = memo(function AssistantRow({
   bubble, trace, agentName, onNotice, onRegenerate, onRetryStep, onOpenCitation,
-  onBranch, turnActive,
+  onBranch, onContinue, turnActive,
   latestTurnId, onModeAction, taskCard, onCreateTask, onDismissTask, onOpenTicket,
   workspaceScope, onPreviewFile,
 }: {
@@ -828,6 +837,7 @@ const AssistantRow = memo(function AssistantRow({
   agentName: string;
   onNotice?: (message: string) => void;
   onRegenerate?: (turnId: string) => void;
+  onContinue?: (turnId: string) => void;
   onRetryStep?: (step: ToolStep) => void;
   onOpenCitation?: (citation: Citation) => void;
   onBranch?: (message: Message) => void;
@@ -889,6 +899,24 @@ const AssistantRow = memo(function AssistantRow({
             <Generating />
           ) : null}
         </div>
+        {bubble.finishReason === "length" ? (
+          <div
+            className={styles.truncated}
+            data-testid="truncated-banner"
+            role="status"
+          >
+            <span>{ct("回答已达到输出上限，内容已截断。")}</span>
+            {onContinue && bubble.turnId === latestTurnId && !turnActive ? (
+              <button
+                type="button"
+                data-testid="continue-generating"
+                onClick={() => onContinue(bubble.turnId as string)}
+              >
+                {ct("继续生成")}
+              </button>
+            ) : null}
+          </div>
+        ) : null}
         {!bubble.streaming && ask?.questions.length ? (
           <AskQuestions
             questions={ask.questions}
@@ -971,7 +999,7 @@ const AssistantRow = memo(function AssistantRow({
  * hover actions (copy / edit+resend / regenerate / branch). */
 export function MessageList({
   messages, snapshot, onScrollRef, onQuickPrompt, trace, agentName,
-  onFollowUp, onNotice, onRegenerate, onRetryStep, onOpenCitation, onBranch,
+  onFollowUp, onNotice, onRegenerate, onContinue, onRetryStep, onOpenCitation, onBranch,
   onEditMessage, turnActive,
   latestTurnId, readOnly = false, approvals = [], approvalBusy = false, onApprovalAnswer,
   onModeAction, taskCards = {}, dismissedTaskTurns = [], onDismissTaskCard,
@@ -1097,6 +1125,7 @@ export function MessageList({
                   agentName={agentName ?? ct("默认助手")}
                   onNotice={onNotice}
                   onRegenerate={onRegenerate}
+                  onContinue={onContinue}
                   onRetryStep={readOnly ? undefined : onRetryStep}
                   onOpenCitation={onOpenCitation}
                   onBranch={onBranch}

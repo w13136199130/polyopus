@@ -54,19 +54,22 @@ def apply(conn: sqlite3.Connection, event: Event) -> bool:
     now = int(time.time())
     # messages.seq is unique per thread; the event seq already guarantees that.
     seq = event.seq
+    finish_reason = str(payload.get("finish_reason") or "")
 
     conn.execute(
         """
         INSERT INTO messages
           (tenant_id, message_id, thread_id, turn_id, role, content, content_json,
-           status, seq, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           status, seq, created_at, updated_at, finish_reason)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(message_id) DO UPDATE SET
           content = excluded.content,
           content_json = excluded.content_json,
           status = excluded.status,
           role = COALESCE(excluded.role, messages.role),
-          updated_at = excluded.updated_at
+          updated_at = excluded.updated_at,
+          finish_reason = CASE WHEN excluded.finish_reason <> ''
+            THEN excluded.finish_reason ELSE messages.finish_reason END
         """,
         (
             event.tenant_id,
@@ -80,6 +83,7 @@ def apply(conn: sqlite3.Connection, event: Event) -> bool:
             seq,
             now,
             now,
+            finish_reason,
         ),
     )
     if event.type == "message.completed" and (role or "assistant") == "assistant":

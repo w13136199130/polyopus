@@ -389,12 +389,18 @@ async def run_external_turn(
             "INSERT INTO usage_ledger"
             " (tenant_id, entry_id, ticket_id, turn_id, model, provider, source,"
             "  input_tokens, output_tokens, cost_micros, currency,"
-            "  price_version, created_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, 'executor', 0, ?, ?, 'CNY', 'acp', ?)",
+            "  price_version, created_at, run_id, requested_model,"
+            "  finish_reason, attempt_status)"
+            " VALUES (?, ?, ?, ?, ?, ?, 'executor', 0, ?, ?, 'CNY', 'acp',"
+            "         ?, ?, ?, ?, ?)",
             (
                 tenant_id, "us_" + secrets.token_hex(8), ticket_id, turn_id,
                 kind, kind, int(report.usage.tokens),
                 int(report.usage.cost_micros), _now(),
+                run_id, kind,
+                "stop" if turn_status == "completed" else
+                ("cancelled" if turn_status == "cancelled" else "error"),
+                turn_status,
             ),
         )
         from polyopus.domains.usage import service as usage_svc

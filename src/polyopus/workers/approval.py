@@ -51,7 +51,6 @@ from polyopus.workers.engine_context import (
     _agent_of,
     _harvest_memory,
     _open_ask_attention,
-    _record_usage,
     _scoped_workspace,
     _session_with_snapshot,
     _shadow_capabilities,
@@ -487,7 +486,11 @@ def resume_after_approval(
             execution_ok = False
 
     # final model round with the tool outcome, streamed into a fresh message
-    state = _StreamState()
+    prior_rounds = conn.execute(
+        "SELECT COALESCE(MAX(round), 0) FROM usage_ledger WHERE turn_id = ?",
+        (turn_id,),
+    ).fetchone()[0]
+    state = _StreamState(model_rounds=int(prior_rounds or 0))
     message_id = "msg_" + secrets.token_hex(8)
     projection.apply(
         conn,
@@ -508,7 +511,7 @@ def resume_after_approval(
         conn, tenant_id=tenant_id, thread_id=thread_id,
         data_dir=context_data_dir,
     )
-    base_messages, _stats = context_svc.assemble(
+    base_messages, context_stats = context_svc.assemble(
         system_prompt=_mode_prompt(agent_ctx.system_prompt, mode),
         agent_name=agent_ctx.name,
         memory="",
@@ -526,10 +529,14 @@ def resume_after_approval(
         ),
         current_user_content=user_content,
         max_input_tokens=resolved.caps.max_input_tokens,
+        output_reserve=token_budget.output_reserve(resolved.caps),
         summary=str(snapshot_ctx.get("summary") or "") if snapshot_ctx else "",
         calibration=token_budget.calibration_ratio(
             conn, tenant_id=tenant_id, model=resolved.model,
         ),
+    )
+    output_limit = token_budget.request_output_budget(
+        resolved.caps, input_tokens=context_stats.estimated_tokens,
     )
     exchange: list[gateway_types.ChatMessage] = [
         gateway_types.ChatMessage(
@@ -571,7 +578,7 @@ def resume_after_approval(
     request = gateway_types.ModelRequest(
         model=resolved.model,
         messages=_with_system_briefing(messages, _dispatch_briefing(session)),
-        max_output_tokens=2048, tools=(), tenant_id=tenant_id,
+        max_output_tokens=output_limit, tools=(), tenant_id=tenant_id,
     )
     try:
         asyncio.run(
@@ -580,6 +587,7 @@ def resume_after_approval(
                 thread_id=thread_id, turn_id=turn_id, run_id=run_id,
                 tenant_id=tenant_id, message_id=message_id, conn=conn,
                 owner=owner, lease_token=lease_token,
+                provider_id=resolved.provider_id, caps=resolved.caps,
             )
         )
     except _Cancelled:
@@ -598,7 +606,7 @@ def resume_after_approval(
             {
                 "message_id": message_id,
                 "blocks": _message_blocks(state),
-                "finish_reason": "stop",
+                "finish_reason": state.finish_reason or "stop",
             },
             tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
         ),
@@ -609,22 +617,11 @@ def resume_after_approval(
             conn, store, tenant_id=tenant_id, thread_id=thread_id,
             turn_id=turn_id, text=state.text,
         )
-    _record_usage(
-        conn, store,
-        tenant_id=tenant_id, thread_id=thread_id, turn_id=turn_id,
-        model=str(getattr(source, "last_model", "") or resolved.model),
-        input_tokens=state.input_tokens, output_tokens=state.output_tokens,
-        cached_tokens=state.cached_tokens,
-        cached_write_tokens=state.cached_write_tokens,
-        first_token_ms=state.first_token_ms,
-        provider=str(
-            getattr(source, "last_provider_id", "") or resolved.provider_id
-        ),
-    )
     lease.assert_owned(conn, run_id, owner=owner, token=lease_token)
     _finish(conn, store, tenant_id=tenant_id, thread_id=thread_id,
             turn_id=turn_id, run_id=run_id, status="completed",
-            note=f"approval {decision}", owner=owner, lease_token=lease_token)
+            note=f"approval {decision}", owner=owner, lease_token=lease_token,
+            finish_reason=state.finish_reason or "stop")
     asyncio.run(_harvest_memory(
         conn, tenant_id=tenant_id, thread_id=thread_id, turn_id=turn_id,
     ))

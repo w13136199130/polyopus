@@ -161,7 +161,7 @@ _model("Message", {
     "role": _enum("user", "assistant", "system", "tool"),
     "content": _str(), "blocks": _arr(_ref("MessageBlock")),
     "usedSkills": _arr(_ref("SkillUsageEntry")),
-    "status": _str(), "seq": _int(), "createdAt": _int(),
+    "status": _str(), "finishReason": _str(), "seq": _int(), "createdAt": _int(),
 }, ("messageId", "threadId", "turnId", "role", "content", "status",
     "seq", "createdAt"))
 

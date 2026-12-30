@@ -150,7 +150,7 @@ export interface MemoryCreateBody { agentId?: string | null; confidence?: number
 export interface MemoryPatchBody { reason?: string | null; status?: "active" | "retired" | "pending_review" | null; text?: string | null }
 export interface MemoryPauseBody { paused: boolean; until?: string | null }
 export interface MemorySettingsBody { agentId?: string | null; captureMode?: "turn_end" | "idle" | "interval"; enabled?: boolean; extractorModel?: string; idleMinutes?: number; intervalMinutes?: number }
-export interface Message { blocks?: Array<MessageBlock>; content: string; createdAt: number; messageId: string; role: "user" | "assistant" | "system" | "tool"; seq: number; status: string; threadId: string; turnId: string; usedSkills?: Array<SkillUsageEntry> }
+export interface Message { blocks?: Array<MessageBlock>; content: string; createdAt: number; finishReason?: string; messageId: string; role: "user" | "assistant" | "system" | "tool"; seq: number; status: string; threadId: string; turnId: string; usedSkills?: Array<SkillUsageEntry> }
 export interface MessageBlock { text?: string; type: string; [key: string]: unknown }
 export interface MessageListResponse { items: Array<Message> }
 export interface MfaCodeBody { code: string }

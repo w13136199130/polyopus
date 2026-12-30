@@ -459,8 +459,9 @@ def _record_service_usage(
             cached_tokens=cached_tokens,
             cached_write_tokens=cached_write_tokens,
             latency_ms=latency_ms,
+            requested_model=model,
+            duration_ms=latency_ms,
         )
     except Exception:  # noqa: BLE001 - metering must not break the model call
         return
-
 

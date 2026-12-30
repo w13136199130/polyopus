@@ -229,12 +229,16 @@ def test_parent_delegates_to_subagent(tmp_path: Path) -> None:
     assert call_ids == tool_ids
 
     usage = conn.execute(
-        "SELECT model, input_tokens, output_tokens FROM usage_ledger"
+        "SELECT model, input_tokens, output_tokens, finish_reason, round"
+        " FROM usage_ledger"
         " WHERE turn_id = ? ORDER BY id", (turn_id,),
     ).fetchall()
-    assert len(usage) == 2
+    # Per-attempt rows: parent delegate, two child rounds, parent final.
+    assert len(usage) == 4
     assert any(row[0] == "child-model" for row in usage)
     assert any(row[0] == "parent-model" for row in usage)
+    assert all(row["finish_reason"] for row in usage)
+    assert sorted(row["round"] for row in usage if row[0] == "child-model") == [1, 2]
     conn.close()
 
 

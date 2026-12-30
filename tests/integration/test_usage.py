@@ -54,8 +54,15 @@ def test_price_usage_uses_latest_version(conn: sqlite3.Connection) -> None:
                        input_per_mtok=2.0, output_per_mtok=8.0, cached_per_mtok=0.5)
     cost = usage.price_usage(conn, model="m", input_tokens=1000,
                              output_tokens=500, cached_tokens=200)
-    assert cost.cost_micros == round(2.0 * 1000 + 8.0 * 500 + 0.5 * 200)
+    assert cost.cost_micros == round(2.0 * 800 + 8.0 * 500 + 0.5 * 200)
     assert cost.currency == "CNY" and cost.price_version == "v1"
+
+    with_write = usage.price_usage(
+        conn, model="m", input_tokens=1000, cached_tokens=200,
+        cached_write_tokens=100, output_tokens=0,
+    )
+    # 700 uncached input + 200 cache read + 100 cache write (input rate).
+    assert with_write.cost_micros == round(2.0 * 700 + 0.5 * 200 + 2.0 * 100)
 
 
 def test_unpriced_model_falls_back(conn: sqlite3.Connection) -> None:

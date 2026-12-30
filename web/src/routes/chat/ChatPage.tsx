@@ -768,6 +768,9 @@ export function ChatPage() {
                 onNotice={notify}
                 readOnly={threadReadOnly}
                 onRegenerate={threadReadOnly ? undefined : handleRegenerate}
+                onContinue={threadReadOnly ? undefined : () => {
+                  void handleSend(ct("请从刚才截断处继续输出，不要重复已生成的内容。"));
+                }}
                 onRetryStep={handleRetryStep}
                 onOpenCitation={setOpenCitation}
                 onBranch={threadReadOnly ? undefined : handleBranchMessage}

@@ -74,11 +74,17 @@ class RoutingGateway:
         errors: list[BaseException] = []
         self.last_fallback = False
         self.attempts = []
+        self.last_provider_id = ""
+        self.last_model = ""
         first_attempt = True
         for candidate in self.candidates:
             if not self.health.reserve(candidate.provider_id):
                 continue
             self.attempts.append(candidate.provider_id)
+            # Attribute a failed round to the last candidate actually tried,
+            # not to the first configured one.
+            self.last_provider_id = candidate.provider_id
+            self.last_model = candidate.model
             model_req = (
                 req if candidate.model == req.model
                 else replace(req, model=candidate.model)

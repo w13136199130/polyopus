@@ -32,6 +32,8 @@ export interface ChatStreamSnapshot {
   text: string;
   /** Thinking-model reasoning, rendered separately and collapsed at rest. */
   reasoning: string;
+  /** finish_reason of the assistant message (e.g. "stop", "length"). */
+  finishReason?: string;
   /** Server user-message id; the inflight cache merges on this. */
   userMessageId: string | null;
   /** Connection health, surfaced by StreamConnectingIndicator. */
@@ -52,6 +54,7 @@ export class ChatStreamStore {
     status: "idle",
     text: "",
     reasoning: "",
+    finishReason: "",
     userMessageId: null,
     connection: "closed",
     pendingUser: null,
@@ -123,6 +126,7 @@ export class ChatStreamStore {
       status: "optimistic",
       text: "",
       reasoning: "",
+      finishReason: "",
       userMessageId: null,
       pendingUser: { id: pendingId, content },
       error: null,
@@ -163,6 +167,7 @@ export class ChatStreamStore {
       userMessageId: input.userMessageId || null,
       text: input.text,
       reasoning: "",
+      finishReason: "",
       lastEventSeq: input.seq,
       status: input.status,
       pendingUser: null,
@@ -177,6 +182,7 @@ export class ChatStreamStore {
     const content = this.snapshot.pendingUser?.content ?? null;
     this.commit({
       turnId: null, status: "idle", text: "", reasoning: "", userMessageId: null,
+      finishReason: "",
       pendingUser: null, error: null,
     });
     return content;
@@ -249,8 +255,11 @@ export class ChatStreamStore {
       }
       case "message.completed": {
         // blocks are authoritative: overwrite the accumulated deltas
-        const blocks = (frame.payload as { blocks?: Array<{ type?: string; text?: string }> })
-          ?.blocks;
+        const payload = frame.payload as {
+          blocks?: Array<{ type?: string; text?: string }>;
+          finish_reason?: string;
+        };
+        const blocks = payload?.blocks;
         const text = (blocks ?? [])
           .filter((block) => block.type === "text")
           .map((block) => block.text ?? "")
@@ -259,7 +268,10 @@ export class ChatStreamStore {
           .filter((block) => block.type === "reasoning")
           .map((block) => block.text ?? "")
           .join("");
-        this.commit({ reasoning });
+        this.commit({
+          reasoning,
+          finishReason: String(payload?.finish_reason ?? ""),
+        });
         this.commitText(text);
         break;
       }
@@ -284,6 +296,7 @@ export class ChatStreamStore {
           error_code?: string;
           message?: string;
           retryable?: boolean;
+          finish_reason?: string;
         };
         if (payload.status === "failed") {
           this.fail({
@@ -294,7 +307,12 @@ export class ChatStreamStore {
           break;
         }
         this.flush();
-        this.commit({ status: "finished", text: "", reasoning: "", error: null });
+        this.commit({
+          status: "finished", text: "", reasoning: "", error: null,
+          finishReason: String(
+            payload.finish_reason ?? this.snapshot.finishReason ?? "",
+          ),
+        });
         break;
       }
       default:
@@ -320,6 +338,7 @@ export class ChatStreamStore {
       status: "streaming",
       text: "",
       reasoning: "",
+      finishReason: "",
       userMessageId: null,
       pendingUser: null,
       error: null,
@@ -332,6 +351,7 @@ export class ChatStreamStore {
     this.flush();
     this.commit({
       turnId: null, status: "idle", text: "", reasoning: "", userMessageId: null,
+      finishReason: "",
       pendingUser: null, error: null, lastEventSeq: 0,
     });
   }

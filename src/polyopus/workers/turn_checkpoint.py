@@ -34,6 +34,8 @@ class _StreamState:
     cached_tokens: int = 0
     cached_write_tokens: int = 0
     first_token_ms: int | None = None
+    finish_reason: str = ""
+    model_rounds: int = 0
     started: float = field(default_factory=time.monotonic)
 
 
@@ -103,6 +105,8 @@ def _serialize_state(state: _StreamState) -> dict[str, object]:
         "cached_tokens": state.cached_tokens,
         "cached_write_tokens": state.cached_write_tokens,
         "first_token_ms": state.first_token_ms,
+        "finish_reason": state.finish_reason,
+        "model_rounds": state.model_rounds,
     }
 
 
@@ -116,6 +120,8 @@ def _restore_state(raw: object) -> _StreamState:
         output_tokens=int(data.get("output_tokens") or 0),
         cached_tokens=int(data.get("cached_tokens") or 0),
         cached_write_tokens=int(data.get("cached_write_tokens") or 0),
+        finish_reason=str(data.get("finish_reason") or ""),
+        model_rounds=int(data.get("model_rounds") or 0),
         first_token_ms=(
             int(data["first_token_ms"])
             if isinstance(data.get("first_token_ms"), int) else None

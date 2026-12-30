@@ -692,7 +692,7 @@ def list_messages(
 ) -> list[dict[str, object]]:
     rows = conn.execute(
         "SELECT message_id, turn_id, role, content, content_json, status, seq,"
-        " created_at FROM messages "
+        " created_at, finish_reason FROM messages "
         "WHERE thread_id = ? AND deleted_at IS NULL ORDER BY seq LIMIT ?",
         (thread_id, limit),
     ).fetchall()
@@ -732,6 +732,7 @@ def list_messages(
             "blocks": blocks,
             "usedSkills": used_skills,
             "status": row["status"],
+            "finishReason": str(row["finish_reason"] or ""),
             "seq": row["seq"],
             "createdAt": row["created_at"],
         })

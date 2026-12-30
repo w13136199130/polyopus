@@ -176,9 +176,11 @@ def test_engine_tool_loop_reads_and_answers(tmp_path: Path) -> None:
     ).fetchall()]
     assert types == [
         "turn.started", "message.started",
+        "usage.recorded",
         "tool.started", "tool.completed",
+        "usage.recorded",
         "message.delta", "message.completed",
-        "usage.recorded", "turn.finished",
+        "turn.finished",
     ], types
 
     steps = [r[0] for r in conn.execute(

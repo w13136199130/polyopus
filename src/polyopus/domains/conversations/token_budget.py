@@ -129,6 +129,22 @@ def output_reserve(caps: ModelCaps | Any) -> int:
     return min(requested, max(MIN_BUDGET_TOKENS, window // 4))
 
 
+def request_output_budget(
+    caps: ModelCaps | Any,
+    *,
+    input_tokens: int | None = None,
+    requested: int | None = None,
+) -> int:
+    """Output limit for one request: caps, optional caller request, remaining room."""
+    planned = output_reserve(caps)
+    if requested is not None and int(requested) > 0:
+        planned = min(planned, max(MIN_BUDGET_TOKENS, int(requested)))
+    if input_tokens is not None:
+        available = context_window(caps) - max(0, int(input_tokens))
+        planned = min(planned, max(MIN_BUDGET_TOKENS, available))
+    return max(MIN_BUDGET_TOKENS, planned)
+
+
 def input_budget(caps: ModelCaps | Any) -> int:
     window = context_window(caps)
     return max(MIN_BUDGET_TOKENS, window - output_reserve(caps))
@@ -227,4 +243,5 @@ __all__ = [
     "input_budget",
     "output_reserve",
     "record_usage_calibration",
+    "request_output_budget",
 ]

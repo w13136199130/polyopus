@@ -119,6 +119,7 @@ class OpenAICompatProvider:
         started = time.perf_counter()
         first_token_at: float | None = None
         result_label = "error"
+        yielded = False
         try:
             async with httpx.AsyncClient(
                 timeout=httpx.Timeout(self._config.timeout_seconds),
@@ -157,11 +158,13 @@ class OpenAICompatProvider:
                                         )
                                     ):
                                         first_token_at = time.perf_counter()
+                                    yielded = True
                                     yield delta
                             for index in sorted(calls):
                                 frag = calls[index]
                                 if first_token_at is None:
                                     first_token_at = time.perf_counter()
+                                yielded = True
                                 yield ToolCallDelta(
                                     id=frag.get("id") or f"tc_{index}",
                                     name=frag.get("name", ""),
@@ -171,6 +174,11 @@ class OpenAICompatProvider:
                         return
                     except ModelUnavailableError as exc:
                         result_label = exc.failure_kind or "error"
+                        if yielded:
+                            # Never replay a stream that already emitted
+                            # deltas: the caller would concatenate a second
+                            # full answer onto the partial one.
+                            raise
                         if not exc.retryable or attempt >= self._max_retries:
                             raise
                         delay = (
@@ -184,6 +192,12 @@ class OpenAICompatProvider:
                         )
                     except httpx.TimeoutException as exc:
                         result_label = "timeout"
+                        if yielded:
+                            raise ModelUnavailableError(
+                                "MODEL_NOT_AVAILABLE",
+                                str(exc) or "model request timed out after partial output",
+                                retryable=False, failure_kind="timeout",
+                            ) from exc
                         if attempt >= self._max_retries:
                             raise ModelUnavailableError(
                                 "MODEL_NOT_AVAILABLE",
@@ -197,6 +211,12 @@ class OpenAICompatProvider:
                         )
                     except httpx.RequestError as exc:
                         result_label = "network"
+                        if yielded:
+                            raise ModelUnavailableError(
+                                "MODEL_NOT_AVAILABLE",
+                                str(exc) or "model network error after partial output",
+                                retryable=False, failure_kind="network",
+                            ) from exc
                         if attempt >= self._max_retries:
                             raise ModelUnavailableError(
                                 "MODEL_NOT_AVAILABLE",

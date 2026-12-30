@@ -557,7 +557,7 @@ def test_embedding_and_decision_usage_are_priced_and_versioned(
     assert emb["input_tokens"] == 100 and emb["cache_read"] == 20
     assert emb["cache_write"] == 5
     assert emb["price_version"] == "v1" and emb["currency"] == "CNY"
-    assert emb["cost_micros"] == round(2.0 * 100 + 0.5 * 20)
+    assert emb["cost_micros"] == round(2.0 * 80 + 0.5 * 20)
     dec = rows[1]
     assert dec["source"] == "decision" and dec["model"] == "dec-1"
     assert dec["input_tokens"] == 50 and dec["output_tokens"] == 10

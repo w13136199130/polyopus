@@ -342,6 +342,14 @@ def _record_usage(
     delegation_id: str | None = None,
     provider: str | None = None,
     cached_write_tokens: int = 0,
+    run_id: str = "",
+    round: int = 0,
+    attempt: int = 1,
+    requested_model: str = "",
+    finish_reason: str = "",
+    attempt_status: str = "completed",
+    caps_json: str = "",
+    duration_ms: int = 0,
 ) -> None:
     from polyopus.domains.usage import service as usage_svc
 
@@ -389,14 +397,18 @@ def _record_usage(
           (tenant_id, entry_id, user_id, ticket_id, turn_id, agent_id,
            subagent_id, delegation_id, model, provider, source,
            input_tokens, output_tokens, cache_read, cache_write, latency_ms,
-           cost_micros, currency, price_version, created_at)
+           cost_micros, currency, price_version, created_at, run_id, round,
+           attempt, requested_model, finish_reason, attempt_status, caps_json,
+           duration_ms)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'chat',
-                ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (tenant_id, entry_id, user_id, ticket_id, turn_id, agent_id,
          subagent_id, delegation_id, model, provider, input_tokens,
          output_tokens, cached_tokens, cached_write_tokens, first_token_ms,
-         cost.cost_micros, cost.currency, cost.price_version, _now()),
+         cost.cost_micros, cost.currency, cost.price_version, _now(), run_id,
+         round, attempt, requested_model or model, finish_reason,
+         attempt_status, caps_json, duration_ms),
     )
     conn.commit()
     if ticket_id:
@@ -413,6 +425,13 @@ def _record_usage(
         "cost_micros": cost.cost_micros,
         "currency": cost.currency,
         "price_version": cost.price_version,
+        "run_id": run_id,
+        "round": round,
+        "attempt": attempt,
+        "requested_model": requested_model or model,
+        "finish_reason": finish_reason,
+        "attempt_status": attempt_status,
+        "duration_ms": duration_ms,
     }
     if subagent_id:
         payload["subagent_id"] = subagent_id
