@@ -320,6 +320,9 @@ class _StdioSession:
             # children on Windows off the legacy ANSI code page.
             env.setdefault("PYTHONIOENCODING", "utf-8")
             env.setdefault("PYTHONUTF8", "1")
+            # P1-10: plugin code must not create __pycache__ inside a
+            # content-digest-verified package directory.
+            env.setdefault("PYTHONDONTWRITEBYTECODE", "1")
             env.update(server.env)
         else:
             env = {**os.environ, **server.env}

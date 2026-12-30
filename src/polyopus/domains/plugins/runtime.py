@@ -21,6 +21,7 @@ from polyopus.domains.audit import service as audit
 from polyopus.domains.connectors import mcp
 from polyopus.domains.plugins import (
     dependencies,
+    integrity,
     permissions,
     revocations,
     sandbox,
@@ -511,6 +512,12 @@ def verify_row_signature(
     trust.verify_manifest_signature(
         manifest, stored[1], signer, {signer: public_key},
     )
+    package_path = str(manifest.get("packagePath") or "").strip()
+    if package_path and Path(package_path).is_dir():
+        integrity.verify_package_directory(
+            manifest, Path(package_path),
+            required=integrity.requires_digest(manifest),
+        )
     return signer
 
 
@@ -595,6 +602,9 @@ def _materialize_manifest_package(
     )
     updated = dict(manifest)
     updated["packagePath"] = str(root)
+    integrity.verify_package_directory(
+        updated, root, required=integrity.requires_digest(updated),
+    )
     return updated
 
 

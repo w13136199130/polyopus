@@ -27,6 +27,7 @@ const messages: Message[] = [{
     usageId: 1,
     skillId: "sk_1",
     skillName: "发布手册",
+    skillVersion: "1.0.0",
     contentHash: "hash",
     threadId: "th_1",
     turnId: "tu_1",

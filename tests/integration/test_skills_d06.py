@@ -249,6 +249,7 @@ def test_skill_usage_recorded_and_exposed(
     latest = data["items"][0]
     assert latest["turnId"] == "tu_skill_use_2"
     assert latest["skillName"] == "用量技能"
+    assert latest["skillVersion"] == "2.1.0"
     assert latest["contentHash"] == content_hash
     assert latest["reason"] == "skill.read"
     assert data["items"][1]["turnId"] == "tu_skill_use"

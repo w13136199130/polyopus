@@ -20,7 +20,7 @@ from fastapi.testclient import TestClient
 
 from polyopus.api.app import create_app
 from polyopus.config import Settings
-from polyopus.domains.plugins import runtime
+from polyopus.domains.plugins import integrity, runtime
 from polyopus.domains.plugins import service as plugins
 from polyopus.platform.db import migrator as m
 from polyopus.platform.db.seed import ensure_admin
@@ -152,6 +152,11 @@ for line in sys.stdin:
 
 
 def _zip_payload(manifest: dict[str, Any]) -> str:
+    manifest["contentSha256"] = integrity.digest_files({
+        "server.py": _MCP_SERVER.encode("utf-8"),
+        "ui/index.html": b"<h1>shared plugin ui</h1>",
+        "ui/card.js": b"export default () => 'shared';",
+    })
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
         archive.writestr("package/manifest.json", json.dumps(manifest))

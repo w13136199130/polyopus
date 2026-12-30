@@ -24,6 +24,7 @@ def _view(row: sqlite3.Row) -> dict[str, Any]:
         "usageId": int(row["id"]),
         "skillId": str(row["skill_id"]),
         "skillName": str(row["skill_name"] or row["skill_id"]),
+        "skillVersion": str(row["skill_version"] or ""),
         "contentHash": str(row["content_hash"] or ""),
         "threadId": str(row["thread_id"] or ""),
         "turnId": str(row["turn_id"] or ""),
@@ -53,6 +54,7 @@ def record(
     tenant_id: str,
     skill_id: str,
     skill_name: str = "",
+    skill_version: str = "",
     content_hash: str = "",
     thread_id: str = "",
     turn_id: str = "",
@@ -74,11 +76,13 @@ def record(
         ).fetchone()
         if existing is not None:
             conn.execute(
-                "UPDATE skill_usage SET skill_name = ?, content_hash = ?,"
+                "UPDATE skill_usage SET skill_name = ?, skill_version = ?,"
+                " content_hash = ?,"
                 " run_id = ?, agent_id = ?, reason = ?, created_at = ?"
                 " WHERE id = ?",
                 (
-                    skill_name[:200], content_hash[:128], run_id[:64],
+                    skill_name[:200], skill_version[:64], content_hash[:128],
+                    run_id[:64],
                     clean_agent[:128], clean_reason, now, int(existing["id"]),
                 ),
             )
@@ -86,11 +90,12 @@ def record(
         else:
             cursor = conn.execute(
                 "INSERT INTO skill_usage"
-                " (tenant_id, skill_id, skill_name, content_hash, thread_id,"
-                "  turn_id, run_id, agent_id, reason, created_at)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " (tenant_id, skill_id, skill_name, skill_version, content_hash,"
+                "  thread_id, turn_id, run_id, agent_id, reason, created_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
-                    tenant_id, skill_id, skill_name[:200], content_hash[:128],
+                    tenant_id, skill_id, skill_name[:200], skill_version[:64],
+                    content_hash[:128],
                     thread_id[:64], turn_id[:64], run_id[:64],
                     clean_agent[:128], clean_reason, now,
                 ),

@@ -15,7 +15,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from polyopus.domains.plugins import permissions, runtime, trust, ui_assets
+from polyopus.domains.plugins import integrity, permissions, runtime, trust, ui_assets
 from polyopus.domains.plugins.manifest import (
     RUNTIME_API_MAJOR,
     _canonical,
@@ -139,6 +139,7 @@ def validate_plugin_package(
                 },
             )
         files: list[str] = []
+        file_bytes: dict[str, bytes] = {}
         for info in infos:
             raw_name = info.filename.replace("\\", "/")
             if "__MACOSX/" in raw_name or raw_name.startswith("."):
@@ -148,7 +149,12 @@ def validate_plugin_package(
             rel_raw = raw_name[len(prefix):] if prefix else raw_name
             if not rel_raw:
                 continue
-            files.append(_safe_zip_rel(rel_raw))
+            rel = _safe_zip_rel(rel_raw)
+            files.append(rel)
+            file_bytes[rel] = archive.read(info)
+        integrity.verify_digest(
+            manifest, integrity.digest_files(file_bytes),
+        )
         ui_assets.validate_ui_manifest(manifest, available_files=files)
         transport = str(runtime_cfg.get("transport") or "stdio")
         if transport == "wasm":
@@ -300,6 +306,7 @@ def install_zip_plugin(
         temp_dir = Path(tempfile.mkdtemp(dir=root, prefix=f".tmp-{plugin_id}-"))
         try:
             written: list[str] = []
+            file_bytes: dict[str, bytes] = {}
             for info in infos:
                 raw_name = info.filename.replace("\\", "/")
                 if "__MACOSX/" in raw_name or raw_name.startswith("."):
@@ -317,8 +324,13 @@ def install_zip_plugin(
                         details={"reason": "unsafe_path", "path": rel[:120]},
                     )
                 target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_bytes(archive.read(info))
+                content = archive.read(info)
+                target.write_bytes(content)
                 written.append(rel)
+                file_bytes[rel] = content
+            integrity.verify_digest(
+                manifest, integrity.digest_files(file_bytes),
+            )
             ui_assets.validate_ui_manifest(manifest, available_files=written)
             manifest = dict(manifest)
             manifest["source"] = "zip"
@@ -357,4 +369,3 @@ def install_zip_plugin(
         finally:
             if temp_dir.exists():
                 shutil.rmtree(temp_dir, ignore_errors=True)
-

@@ -15,11 +15,12 @@ from fastapi.testclient import TestClient
 
 from polyopus.api.app import create_app
 from polyopus.config import Settings
-from polyopus.domains.plugins import runtime
+from polyopus.domains.plugins import integrity, runtime
 from polyopus.domains.plugins import service as plugins
 from polyopus.domains.plugins import trust as plugin_trust
 from polyopus.platform.db import migrator as m
 from polyopus.platform.db.seed import ensure_admin
+from polyopus.platform.errors import AppError
 
 ROOT = Path(__file__).resolve().parents[2]
 MIGRATIONS = ROOT / "migrations"
@@ -295,6 +296,10 @@ def test_install_zip_package_with_runtime(env: tuple[TestClient, str]) -> None:
         },
         "tools": ["echo"],
     }
+    manifest["contentSha256"] = integrity.digest_files({
+        "server.py": _ZIP_SERVER.encode("utf-8"),
+        "readme.txt": b"hello",
+    })
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
         archive.writestr("package/manifest.json", json.dumps(manifest))
@@ -411,6 +416,9 @@ def test_zip_rejects_runtime_cwd_outside_package(
         },
         "tools": ["echo"],
     }
+    manifest["contentSha256"] = integrity.digest_files({
+        "server.py": _ZIP_SERVER.encode("utf-8"),
+    })
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
         archive.writestr("manifest.json", json.dumps(manifest))
@@ -466,7 +474,7 @@ def test_plugin_ui_entry_and_sibling_assets_are_served_safely(
 ) -> None:
     client, secret = env
 
-    def package(ui_entry: str | None) -> str:
+    def package(ui_entry: str | None) -> tuple[str, dict[str, object]]:
         manifest = {
             "id": "ui-demo",
             "name": "UI Demo",
@@ -481,6 +489,12 @@ def test_plugin_ui_entry_and_sibling_assets_are_served_safely(
         }
         if ui_entry is not None:
             manifest["ui"] = ui_entry
+        manifest["contentSha256"] = integrity.digest_files({
+            "server.py": _ZIP_SERVER.encode("utf-8"),
+            "ui/index.html": b"<h1>plugin ui</h1>",
+            "ui/card.js": b"export default () => 'card';",
+            "secret.json": b'{"private": true}',
+        })
         buffer = io.BytesIO()
         with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
             archive.writestr("package/manifest.json", json.dumps(manifest))
@@ -488,34 +502,19 @@ def test_plugin_ui_entry_and_sibling_assets_are_served_safely(
             archive.writestr("package/ui/index.html", "<h1>plugin ui</h1>")
             archive.writestr("package/ui/card.js", "export default () => 'card';")
             archive.writestr("package/secret.json", '{"private": true}')
-        return base64.b64encode(buffer.getvalue()).decode("ascii")
+        return base64.b64encode(buffer.getvalue()).decode("ascii"), manifest
 
+    bad_payload, bad_manifest = package("ui/missing.js")
     bad = client.post("/api/v1/plugins/install-zip", json={
-        "filename": "ui-demo.zip", "contentBase64": package("ui/missing.js"),
-        "signature": plugins.sign_manifest({
-            "id": "ui-demo", "name": "UI Demo", "version": "1.0.0",
-            "apiVersion": "2.0", "permissions": ["tools:call"],
-            "runtime": {
-                "transport": "stdio", "command": sys.executable,
-                "args": ["server.py"], "cwd": ".", "timeoutSeconds": 15,
-            },
-            "tools": ["echo"], "ui": "ui/missing.js",
-        }, secret),
+        "filename": "ui-demo.zip", "contentBase64": bad_payload,
+        "signature": plugins.sign_manifest(bad_manifest, secret),
     })
     assert bad.status_code == 400, bad.text
     assert bad.json()["error"]["details"]["reason"] == "ui_entry_missing"
 
-    manifest = {
-        "id": "ui-demo", "name": "UI Demo", "version": "1.0.0",
-        "apiVersion": "2.0", "permissions": ["tools:call"],
-        "runtime": {
-            "transport": "stdio", "command": sys.executable,
-            "args": ["server.py"], "cwd": ".", "timeoutSeconds": 15,
-        },
-        "tools": ["echo"], "ui": "ui/index.html",
-    }
+    payload, manifest = package("ui/index.html")
     installed = client.post("/api/v1/plugins/install-zip", json={
-        "filename": "ui-demo.zip", "contentBase64": package("ui/index.html"),
+        "filename": "ui-demo.zip", "contentBase64": payload,
         "signature": plugins.sign_manifest(manifest, secret),
     })
     assert installed.status_code == 200, installed.text
@@ -539,3 +538,107 @@ def test_plugin_ui_entry_and_sibling_assets_are_served_safely(
 
     client.cookies.clear()
     assert client.get("/api/v1/plugins/ui-demo/ui").status_code == 401
+
+
+def test_zip_content_digest_binds_package_files(
+    env: tuple[TestClient, str],
+) -> None:
+    client, secret = env
+    manifest = {
+        "id": "zip-digest",
+        "name": "内容摘要插件",
+        "version": "1.0.0",
+        "apiVersion": "2.0",
+        "permissions": ["tools:call"],
+        "runtime": {
+            "transport": "stdio",
+            "command": sys.executable,
+            "args": ["server.py"],
+            "cwd": ".",
+            "timeoutSeconds": 15,
+        },
+        "tools": ["echo"],
+    }
+
+    def payload() -> str:
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("package/manifest.json", json.dumps(manifest))
+            archive.writestr("package/server.py", _ZIP_SERVER)
+        return base64.b64encode(buffer.getvalue()).decode("ascii")
+
+    missing = client.post("/api/v1/plugins/install-zip", json={
+        "filename": "no-digest.zip",
+        "contentBase64": payload(),
+        "signature": plugins.sign_manifest(manifest, secret),
+    })
+    assert missing.status_code == 403, missing.text
+    assert (
+        missing.json()["error"]["details"]["reason"]
+        == "content_digest_required"
+    )
+    assert client.get("/api/v1/plugins").json()["items"] == []
+
+    manifest["contentSha256"] = integrity.digest_files({
+        "server.py": _ZIP_SERVER.encode("utf-8"),
+    })
+    installed = client.post("/api/v1/plugins/install-zip", json={
+        "filename": "digest.zip",
+        "contentBase64": payload(),
+        "signature": plugins.sign_manifest(manifest, secret),
+    })
+    assert installed.status_code == 200, installed.text
+    package = Path(installed.json()["packagePath"])
+    conn = _db_conn(client)
+    try:
+        good = runtime.call_tool(
+            conn, tenant_id="default", plugin_id="zip-digest",
+            tool_name="echo", arguments={"text": "ok"},
+        )
+        assert good["content"][0]["text"] == "ok"
+        (package / "manifest.json").write_text(
+            json.dumps({**manifest, "description": "tampered"}),
+            encoding="utf-8",
+        )
+        with pytest.raises(AppError) as manifest_changed:
+            runtime.call_tool(
+                conn, tenant_id="default", plugin_id="zip-digest",
+                tool_name="echo", arguments={"text": "ok"},
+            )
+        assert manifest_changed.value.code == "PLUGIN_SIGNATURE_INVALID"
+        assert (
+            manifest_changed.value.details["reason"]
+            == "package_manifest_mismatch"
+        )
+        (package / "manifest.json").write_text(
+            json.dumps(manifest), encoding="utf-8",
+        )
+        (package / "server.py").write_text(
+            _ZIP_SERVER + "\n# tampered\n", encoding="utf-8",
+        )
+        with pytest.raises(AppError) as content_changed:
+            runtime.call_tool(
+                conn, tenant_id="default", plugin_id="zip-digest",
+                tool_name="echo", arguments={"text": "ok"},
+            )
+        assert content_changed.value.code == "PLUGIN_SIGNATURE_INVALID"
+        assert (
+            content_changed.value.details["reason"]
+            == "content_digest_mismatch"
+        )
+    finally:
+        conn.close()
+    reloaded = client.post("/api/v1/plugins/reload")
+    assert reloaded.status_code == 200, reloaded.text
+    item = next(
+        row for row in reloaded.json()["items"]
+        if row["pluginId"] == "zip-digest"
+    )
+    assert item["status"] == "failed"
+    assert item["lastError"] == "content_digest_mismatch"
+    tools = {
+        row["toolKey"]: row
+        for row in client.get("/api/v1/tools").json()["items"]
+    }
+    assert tools["plugin.zip-digest.echo"]["enabledGlobal"] is False
+    client.delete("/api/v1/plugins/zip-digest")

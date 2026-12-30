@@ -20,6 +20,7 @@ from polyopus.domains.audit import service as audit
 from polyopus.domains.plugins import (
     catalog,
     dependencies,
+    integrity,
     permissions,
     revocations,
     runtime,
@@ -207,6 +208,11 @@ def install_plugin(
     plugin_id = _check_plugin_id(str(manifest["id"]))
     _validate_install_runtime_paths(manifest, plugin_id, plugins_dir)
     package_root = _package_dir(plugins_dir, plugin_id)
+    if package_root is not None and package_root.is_dir():
+        integrity.verify_package_directory(
+            manifest, package_root,
+            required=integrity.requires_digest(manifest),
+        )
     if package_root is not None and package_root.is_dir():
         ui_assets.validate_ui_manifest(manifest, package_root=package_root)
     else:
@@ -857,6 +863,12 @@ def reload_plugins(
             _disable_plugin_tools(conn, tenant_id, plugin_id)
             continue
         try:
+            package_path = str(manifest.get("packagePath") or "").strip()
+            if package_path and Path(package_path).is_dir():
+                integrity.verify_package_directory(
+                    manifest, Path(package_path),
+                    required=integrity.requires_digest(manifest),
+                )
             dependencies.check_dependencies(
                 conn, tenant_id=tenant_id, plugin_id=plugin_id,
                 manifest=manifest,

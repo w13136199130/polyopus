@@ -16,7 +16,7 @@ from fastapi.testclient import TestClient
 
 from polyopus.api.app import create_app
 from polyopus.config import Settings
-from polyopus.domains.plugins import runtime, sandbox
+from polyopus.domains.plugins import integrity, runtime, sandbox
 from polyopus.domains.plugins import service as plugins
 from polyopus.platform.db import migrator as m
 from polyopus.platform.db.seed import ensure_admin
@@ -102,6 +102,10 @@ def _policy(
 
 
 def _zip_base64(manifest: dict[str, Any], files: dict[str, bytes | str]) -> str:
+    manifest["contentSha256"] = integrity.digest_files({
+        name: content if isinstance(content, bytes) else content.encode("utf-8")
+        for name, content in files.items()
+    })
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
         archive.writestr("package/manifest.json", json.dumps(manifest))

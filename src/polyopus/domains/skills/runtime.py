@@ -80,6 +80,7 @@ def _record_usage(
     usage.record(
         conn, tenant_id=tenant_id, skill_id=slug,
         skill_name=str(result.get("name") or slug),
+        skill_version=str(result.get("version") or ""),
         content_hash=str(result.get("content_hash") or ""),
         thread_id=thread_id, turn_id=turn_id, run_id=run_id or "",
         reason=reason,

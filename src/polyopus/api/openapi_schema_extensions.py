@@ -156,9 +156,10 @@ _model("MessageBlock", {
 
 _model("SkillUsageEntry", {
     "usageId": _int(), "skillId": _str(), "skillName": _str(),
+    "skillVersion": _str(),
     "contentHash": _str(), "threadId": _str(), "turnId": _str(),
     "runId": _str(), "agentId": _str(), "reason": _str(), "createdAt": _int(),
-}, ("usageId", "skillId", "skillName", "contentHash", "threadId",
+}, ("usageId", "skillId", "skillName", "skillVersion", "contentHash", "threadId",
     "turnId", "runId", "agentId", "reason", "createdAt"))
 
 _model("Message", {

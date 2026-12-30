@@ -11,6 +11,7 @@ const usage: SkillUsageList = {
     usageId: 2,
     skillId: "sk_1",
     skillName: "发布手册",
+    skillVersion: "1.2.0",
     contentHash: "hash",
     threadId: "th_1",
     turnId: "tu_2",

@@ -8011,6 +8011,9 @@
           "skillName": {
             "type": "string"
           },
+          "skillVersion": {
+            "type": "string"
+          },
           "threadId": {
             "type": "string"
           },
@@ -8025,6 +8028,7 @@
           "usageId",
           "skillId",
           "skillName",
+          "skillVersion",
           "contentHash",
           "threadId",
           "turnId",
