@@ -565,7 +565,7 @@ _model("RunListResponse", {
 _model("StepRow", {
     "id": _str(), "runId": _str(), "idx": _int(),
     "kind": _enum("model", "tool", "approval", "compact", "delegate"),
-    "status": _enum("running", "completed", "failed", "skipped"),
+    "status": _enum("running", "completed", "failed", "skipped", "indeterminate"),
     "startedAt": _nint(), "endedAt": _nint(),
     "toolCallId": _nstr(), "toolKey": _nstr(),
     "error": {

@@ -108,7 +108,7 @@ export interface EnvVarPatchBody { secret?: boolean | null; value?: string | nul
 export interface ExpertTemplateBundle { format: string; template: Record<string, unknown>; version: number }
 export interface ExpertTemplateImportRequest { name?: string | null; overwrite?: boolean; template: Record<string, unknown>; templateId?: string | null }
 export interface ExportBody { format?: "jsonl" | "json"; includeArtifacts?: boolean }
-export interface ExtractionCreateBody { model?: string; templateId?: string }
+export interface ExtractionCreateBody { force?: boolean; model?: string; templateId?: string }
 export interface FetchModelsBody { apiKey?: string | null; baseUrl?: string | null; serviceId?: string | null }
 export interface ForwardMigrationBody { applySwitch?: boolean; categories?: Array<string> | null; configPath?: string | null; "delete"?: boolean; fileDirection?: string; tables?: Array<string> | null; targetDatabaseUrl?: string | null }
 export interface GrantRevokeBody { grantIds: Array<string> }
@@ -221,7 +221,7 @@ export interface SteerDeleteResponse { id: string; ok: boolean; status: string; 
 export interface SteerItem { clientPendingId?: string | null; content?: unknown; createdAt: number; drainedAt?: number | null; id: string; kind: string; status: "queued" | "drained" | "removed" | "rejected"; steerId?: string; text?: string; turnId: string }
 export interface SteerListResponse { items: Array<SteerItem>; turnId: string }
 export interface StepListResponse { items: Array<StepRow>; nextCursor?: string | null }
-export interface StepRow { endedAt?: number | null; error?: { code: string; message: string } | null; id: string; idx: number; kind: "model" | "tool" | "approval" | "compact" | "delegate"; retryable: boolean; runId: string; startedAt?: number | null; status: "running" | "completed" | "failed" | "skipped"; toolCallId?: string | null; toolKey?: string | null }
+export interface StepRow { endedAt?: number | null; error?: { code: string; message: string } | null; id: string; idx: number; kind: "model" | "tool" | "approval" | "compact" | "delegate"; retryable: boolean; runId: string; startedAt?: number | null; status: "running" | "completed" | "failed" | "skipped" | "indeterminate"; toolCallId?: string | null; toolKey?: string | null }
 export interface StorageBackendCreateBody { config?: Record<string, unknown>; kind: string; name: string; secretAccessKey?: string | null; status?: string | null }
 export interface StorageBackendPatchBody { config?: Record<string, unknown> | null; kind?: string | null; migrateData?: boolean | null; name?: string | null; secretAccessKey?: string | null; status?: string | null }
 export interface StorageMigrationBody { categories?: Array<string> | null; "delete"?: boolean; direction: string; dryRun?: boolean }

@@ -24,7 +24,7 @@ export interface ToolStep {
   id: string;
   name: string;
   args: string;
-  status: "running" | "ok" | "failed";
+  status: "running" | "ok" | "failed" | "indeterminate";
   durationMs?: number;
   output?: string;
   /** Run that executed the call — where its step (and retry) lives. */
@@ -516,16 +516,30 @@ export function summarizeTrace(
       continue;
     }
 
-    if (event.type === "tool.completed" || event.type === "tool.failed") {
+    if (
+      event.type === "tool.completed"
+      || event.type === "tool.failed"
+      || event.type === "tool.indeterminate"
+    ) {
       const callId = String(payload.tool_call_id ?? "");
       const entry = open.get(callId);
       if (!entry) continue;
       open.delete(callId);
       const step = entry.step;
-      step.status = event.type === "tool.completed" ? "ok" : "failed";
+      step.status = event.type === "tool.completed"
+        ? "ok"
+        : event.type === "tool.indeterminate" ? "indeterminate" : "failed";
       step.output = event.type === "tool.completed"
         ? formatOutput(step.name, payload.output, locale)
-        : formatToolError(payload.message ?? payload.code ?? tr(locale, "工具执行失败"), locale);
+        : formatToolError(
+          payload.message
+            ?? payload.code
+            ?? tr(
+              locale,
+              event.type === "tool.indeterminate" ? "工具结果未知" : "工具执行失败",
+            ),
+          locale,
+        );
       if (event.type === "tool.completed") {
         step.ui = parseToolUi(payload.output) ?? undefined;
       }

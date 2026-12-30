@@ -20,7 +20,6 @@ retry after a crash between the side effect and completion is a no-op.
 from __future__ import annotations
 
 import json
-import os
 import random
 import secrets
 import sqlite3
@@ -32,6 +31,7 @@ from typing import Any
 
 from polyopus.platform.db.tx import transaction
 from polyopus.platform.errors import AppError
+from polyopus.platform.queue.lease import new_executor_id
 
 LEASE_SECONDS = 90
 HEARTBEAT_SECONDS = 30
@@ -82,6 +82,7 @@ class Job:
     max_attempts: int
     idempotency_key: str
     lease_owner: str | None
+    lease_token: str | None
     lease_until: int | None
     heartbeat_at: int | None
     run_after: int
@@ -125,6 +126,14 @@ def _job_from_row(row: sqlite3.Row) -> Job:
         idempotency_key=str(row["idempotency_key"] or ""),
         lease_owner=(
             str(row["lease_owner"]) if row["lease_owner"] is not None else None
+        ),
+        # Older databases may not have the fenced-lease column yet; a missing
+        # token can never pass a token CAS.
+        lease_token=(
+            str(row["lease_token"])
+            if "lease_token" in row.keys()
+            and row["lease_token"] is not None
+            else None
         ),
         lease_until=(
             int(row["lease_until"]) if row["lease_until"] is not None else None
@@ -211,12 +220,16 @@ class JobContext:
         return self.job.idempotency_key or self.job.job_id
 
     def heartbeat(self) -> bool:
-        return self.runtime.heartbeat(self.job.job_id, self.owner)
+        return self.runtime.heartbeat(
+            self.job.job_id, self.owner,
+            lease_token=self.job.lease_token or "",
+        )
 
     def update_result(self, result: Any) -> bool:
         """Persist an in-flight snapshot (progress/summary) for pollers."""
         return self.runtime.update_result(
             self.job.job_id, owner=self.owner, result=result,
+            lease_token=self.job.lease_token or "",
         )
 
     def is_cancelled(self) -> bool:
@@ -228,7 +241,8 @@ class JobContext:
     def check_cancelled(self) -> None:
         """Cooperative cancellation/lease check for long-running handlers."""
         row = self.conn.execute(
-            "SELECT status, lease_owner FROM jobs WHERE job_id = ?",
+            "SELECT status, lease_owner, lease_token, lease_until"
+            " FROM jobs WHERE job_id = ?",
             (self.job.job_id,),
         ).fetchone()
         if row is None:
@@ -236,7 +250,15 @@ class JobContext:
         status = str(row["status"])
         if status == "cancelled":
             raise JobCancelled(self.job.job_id)
-        if status != "running" or str(row["lease_owner"] or "") != self.owner:
+        if (
+            status != "running"
+            or str(row["lease_owner"] or "") != self.owner
+            or str(row["lease_token"] or "")
+            != str(self.job.lease_token or "")
+        ):
+            raise JobLeaseLost(self.job.job_id)
+        lease_until = row["lease_until"]
+        if lease_until is None or int(lease_until) < db_now(self.conn):
             raise JobLeaseLost(self.job.job_id)
 
 
@@ -255,7 +277,10 @@ class JobRuntime:
         backoff_max: int = BACKOFF_MAX_SECONDS,
     ) -> None:
         self.conn = conn
-        self.owner = owner or f"jobs:{os.getpid()}:{threading.get_ident()}"
+        # A pid/tid is reusable after a process crash or thread recycle, so it
+        # must never be the lease identity. new_executor_id adds a random
+        # process-lifetime suffix per instance.
+        self.owner = owner or new_executor_id("jobs")
         self.lease_seconds = max(1, int(lease_seconds))
         self.heartbeat_seconds = max(0.0, float(heartbeat_seconds))
         self.reconcile_seconds = max(0, int(reconcile_seconds))
@@ -397,6 +422,7 @@ class JobRuntime:
                         "UPDATE jobs SET status = 'pending', payload_json = ?,"
                         " kind = ?, priority = ?, attempts = 0,"
                         " max_attempts = ?, tenant_id = ?, lease_owner = NULL,"
+                        " lease_token = NULL,"
                         " lease_until = NULL, run_after = ?, error_code = '',"
                         " error_text = '', result_json = NULL, finished_at = NULL,"
                         " updated_at = ? WHERE id = ?",
@@ -438,7 +464,8 @@ class JobRuntime:
         ).fetchall()
         dead = self.conn.execute(
             "UPDATE jobs SET status = 'dead', lease_owner = NULL,"
-            " lease_until = NULL, error_code = 'lease_expired',"
+            " lease_token = NULL, lease_until = NULL,"
+            " error_code = 'lease_expired',"
             " error_text = 'worker lease expired', finished_at = ?,"
             " updated_at = ? WHERE status = 'running'"
             " AND lease_until IS NOT NULL AND lease_until < ?"
@@ -468,7 +495,8 @@ class JobRuntime:
                 delay = int(raw + random.uniform(0, min(1.0, raw * 0.1)))
             cur = self.conn.execute(
                 "UPDATE jobs SET status = 'pending', lease_owner = NULL,"
-                " lease_until = NULL, run_after = ?, updated_at = ?,"
+                " lease_token = NULL, lease_until = NULL,"
+                " run_after = ?, updated_at = ?,"
                 " error_code = CASE WHEN error_code = ''"
                 "   THEN 'lease_expired' ELSE error_code END,"
                 " error_text = CASE WHEN error_text = ''"
@@ -519,15 +547,21 @@ class JobRuntime:
                 dialect_of_connection,
             )
 
-            lock_clause = (
-                " FOR UPDATE SKIP LOCKED"
-                if dialect_of_connection(self.conn) == POSTGRESQL else ""
-            )
+            is_pg = dialect_of_connection(self.conn) == POSTGRESQL
+            lock_clause = " FOR UPDATE SKIP LOCKED" if is_pg else ""
             queue_sql = (
                 "SELECT DISTINCT queue FROM jobs WHERE " + " AND ".join(where)
                 + " ORDER BY queue"
             )
             queue_rows = self.conn.execute(queue_sql, tuple(params)).fetchall()
+            if is_pg:
+                # Serialize max_concurrency admission per queue. Row locks on
+                # the selected job alone cannot protect a COUNT()+claim cap.
+                for qrow in queue_rows:
+                    self.conn.execute(
+                        "SELECT pg_advisory_xact_lock(hashtext(?))",
+                        (f"jobs:queue:{qrow[0]}",),
+                    )
             chosen: sqlite3.Row | None = None
             chosen_handler: JobHandler | None = None
             chosen_key: tuple[int, int, int] | None = None
@@ -575,11 +609,13 @@ class JobRuntime:
                     )
                 ),
             )
+            token = "jt_" + secrets.token_hex(12)
             cur = self.conn.execute(
                 "UPDATE jobs SET status = 'running', lease_owner = ?,"
-                " lease_until = ?, heartbeat_at = ?, attempts = attempts + 1,"
+                " lease_token = ?, lease_until = ?, heartbeat_at = ?,"
+                " attempts = attempts + 1,"
                 " updated_at = ? WHERE id = ? AND status = 'pending'",
-                (claim_owner, ts + ttl, ts, ts, int(chosen["id"])),
+                (claim_owner, token, ts + ttl, ts, ts, int(chosen["id"])),
             )
             if cur.rowcount != 1:
                 from polyopus.platform.observability import metrics
@@ -598,6 +634,7 @@ class JobRuntime:
         job_id: str,
         owner: str | None = None,
         *,
+        lease_token: str,
         lease_seconds: int | None = None,
         now: int | None = None,
     ) -> bool:
@@ -606,9 +643,10 @@ class JobRuntime:
         ttl = max(1, int(lease_seconds if lease_seconds is not None else self.lease_seconds))
         cur = self.conn.execute(
             "UPDATE jobs SET lease_until = ?, heartbeat_at = ?, updated_at = ?"
-            " WHERE job_id = ? AND lease_owner = ? AND status = 'running'"
+            " WHERE job_id = ? AND lease_owner = ? AND lease_token = ?"
+            " AND status = 'running'"
             " AND (lease_until IS NULL OR lease_until >= ?)",
-            (ts + ttl, ts, ts, job_id, claim_owner, ts),
+            (ts + ttl, ts, ts, job_id, claim_owner, lease_token, ts),
         )
         self.conn.commit()
         renewed = cur.rowcount == 1
@@ -623,6 +661,7 @@ class JobRuntime:
         job_id: str,
         *,
         owner: str | None = None,
+        lease_token: str,
         result: Any = None,
         now: int | None = None,
     ) -> bool:
@@ -636,8 +675,10 @@ class JobRuntime:
         result_json = json.dumps(result, ensure_ascii=False, default=str)
         cur = self.conn.execute(
             "UPDATE jobs SET result_json = ?, updated_at = ?"
-            " WHERE job_id = ? AND lease_owner = ? AND status = 'running'",
-            (result_json, ts, job_id, claim_owner),
+            " WHERE job_id = ? AND lease_owner = ? AND lease_token = ?"
+            " AND status = 'running'"
+            " AND (lease_until IS NULL OR lease_until >= ?)",
+            (result_json, ts, job_id, claim_owner, lease_token, ts),
         )
         self.conn.commit()
         return cur.rowcount == 1
@@ -649,6 +690,7 @@ class JobRuntime:
         job_id: str,
         *,
         owner: str | None = None,
+        lease_token: str,
         result: Any = None,
         now: int | None = None,
     ) -> bool:
@@ -660,11 +702,13 @@ class JobRuntime:
         )
         cur = self.conn.execute(
             "UPDATE jobs SET status = 'done', result_json = ?,"
-            " lease_owner = NULL, lease_until = NULL, error_code = '',"
+            " lease_owner = NULL, lease_token = NULL, lease_until = NULL,"
+            " error_code = '',"
             " error_text = '', finished_at = ?, updated_at = ?"
-            " WHERE job_id = ? AND lease_owner = ? AND status = 'running'"
+            " WHERE job_id = ? AND lease_owner = ? AND lease_token = ?"
+            " AND status = 'running'"
             " AND (lease_until IS NULL OR lease_until >= ?)",
-            (result_json, ts, ts, job_id, claim_owner, ts),
+            (result_json, ts, ts, job_id, claim_owner, lease_token, ts),
         )
         self.conn.commit()
         return cur.rowcount == 1
@@ -674,6 +718,7 @@ class JobRuntime:
         job_id: str,
         *,
         owner: str | None = None,
+        lease_token: str,
         error: str = "",
         error_code: str = "",
         retry_after: int | float | None = None,
@@ -686,9 +731,9 @@ class JobRuntime:
             ts = db_now(self.conn, now)
             row = self.conn.execute(
                 "SELECT * FROM jobs WHERE job_id = ? AND lease_owner = ?"
-                " AND status = 'running'"
+                " AND lease_token = ? AND status = 'running'"
                 " AND (lease_until IS NULL OR lease_until >= ?)",
-                (job_id, claim_owner, ts),
+                (job_id, claim_owner, lease_token, ts),
             ).fetchone()
             if row is None:
                 return ""
@@ -699,7 +744,8 @@ class JobRuntime:
             if force_dead or attempts >= max_attempts:
                 self.conn.execute(
                     "UPDATE jobs SET status = 'dead', lease_owner = NULL,"
-                    " lease_until = NULL, error_code = ?, error_text = ?,"
+                    " lease_token = NULL, lease_until = NULL,"
+                    " error_code = ?, error_text = ?,"
                     " finished_at = ?, updated_at = ? WHERE id = ?",
                     (code, text, ts, ts, int(row["id"])),
                 )
@@ -720,7 +766,8 @@ class JobRuntime:
             )
             self.conn.execute(
                 "UPDATE jobs SET status = 'pending', lease_owner = NULL,"
-                " lease_until = NULL, run_after = ?, error_code = ?,"
+                " lease_token = NULL, lease_until = NULL,"
+                " run_after = ?, error_code = ?,"
                 " error_text = ?, finished_at = NULL, updated_at = ?"
                 " WHERE id = ?",
                 (ts + delay, code, text, ts, int(row["id"])),
@@ -732,6 +779,7 @@ class JobRuntime:
         job_id: str,
         *,
         owner: str | None = None,
+        lease_token: str | None = None,
         error: str = "",
         error_code: str = "JOB_DEAD",
         now: int | None = None,
@@ -739,17 +787,25 @@ class JobRuntime:
         claim_owner = owner or self.owner
         ts = db_now(self.conn, now)
         if claim_owner:
+            if not lease_token:
+                return False
             cur = self.conn.execute(
                 "UPDATE jobs SET status = 'dead', lease_owner = NULL,"
-                " lease_until = NULL, error_code = ?, error_text = ?,"
+                " lease_token = NULL, lease_until = NULL,"
+                " error_code = ?, error_text = ?,"
                 " finished_at = ?, updated_at = ? WHERE job_id = ?"
-                " AND lease_owner = ? AND status = 'running'",
-                (error_code[:80], error[:2000], ts, ts, job_id, claim_owner),
+                " AND lease_owner = ? AND lease_token = ?"
+                " AND status = 'running'",
+                (
+                    error_code[:80], error[:2000], ts, ts, job_id,
+                    claim_owner, lease_token,
+                ),
             )
         else:
             cur = self.conn.execute(
                 "UPDATE jobs SET status = 'dead', lease_owner = NULL,"
-                " lease_until = NULL, error_code = ?, error_text = ?,"
+                " lease_token = NULL, lease_until = NULL,"
+                " error_code = ?, error_text = ?,"
                 " finished_at = ?, updated_at = ? WHERE job_id = ?"
                 " AND status IN ('pending', 'running')",
                 (error_code[:80], error[:2000], ts, ts, job_id),
@@ -768,7 +824,8 @@ class JobRuntime:
         ts = db_now(self.conn, now)
         sql = (
             "UPDATE jobs SET status = 'cancelled', lease_owner = NULL,"
-            " lease_until = NULL, error_code = 'cancelled', error_text = ?,"
+            " lease_token = NULL, lease_until = NULL,"
+            " error_code = 'cancelled', error_text = ?,"
             " finished_at = ?, updated_at = ? WHERE job_id = ?"
             " AND status IN ('pending', 'running')"
         )
@@ -808,7 +865,8 @@ class JobRuntime:
             next_attempts = 0 if reset_attempts else attempts
             self.conn.execute(
                 "UPDATE jobs SET status = 'pending', attempts = ?,"
-                " lease_owner = NULL, lease_until = NULL, run_after = ?,"
+                " lease_owner = NULL, lease_token = NULL, lease_until = NULL,"
+                " run_after = ?,"
                 " error_code = '', error_text = '', finished_at = NULL,"
                 " updated_at = ? WHERE id = ?",
                 (next_attempts, ts, ts, int(row["id"])),
@@ -846,7 +904,8 @@ class JobRuntime:
                 self.conn.execute(
                     "UPDATE jobs SET status = 'pending',"
                     " attempts = CASE WHEN ? THEN 0 ELSE attempts END,"
-                    " lease_owner = NULL, lease_until = NULL, run_after = ?,"
+                    " lease_owner = NULL, lease_token = NULL,"
+                    " lease_until = NULL, run_after = ?,"
                     " error_code = '', error_text = '', finished_at = NULL,"
                     " updated_at = ? WHERE job_id = ?",
                     (1 if reset_attempts else 0, ts, ts, str(row["job_id"])),
@@ -866,7 +925,7 @@ class JobRuntime:
         return ""
 
     def _start_heartbeat(
-        self, job_id: str, owner: str, lease_seconds: int,
+        self, job_id: str, owner: str, lease_token: str, lease_seconds: int,
     ) -> tuple[threading.Event, threading.Thread] | None:
         if self.heartbeat_seconds <= 0:
             return None
@@ -901,8 +960,10 @@ class JobRuntime:
                         cur = hb_conn.execute(
                             "UPDATE jobs SET lease_until = ?, heartbeat_at = ?,"
                             " updated_at = ? WHERE job_id = ?"
-                            " AND lease_owner = ? AND status = 'running'",
-                            (ts + ttl, ts, ts, job_id, owner),
+                            " AND lease_owner = ? AND lease_token = ?"
+                            " AND status = 'running'"
+                            " AND (lease_until IS NULL OR lease_until >= ?)",
+                            (ts + ttl, ts, ts, job_id, owner, lease_token, ts),
                         )
                         hb_conn.commit()
                     except Exception:  # noqa: BLE001 - transient DB busy: retry
@@ -932,17 +993,19 @@ class JobRuntime:
         if job is None:
             return None
         run_owner = job.lease_owner or owner or self.owner
+        run_token = job.lease_token or ""
         handler = self._handlers.get(job.queue)
         if handler is None:
             self.mark_dead(
-                job.job_id, owner=run_owner,
+                job.job_id, owner=run_owner, lease_token=run_token,
                 error=f"no handler registered for queue {job.queue}",
                 error_code="NO_HANDLER",
             )
             return "dead"
         ctx = JobContext(self, job, run_owner)
         heartbeat = self._start_heartbeat(
-            job.job_id, run_owner, handler.lease_seconds or self.lease_seconds,
+            job.job_id, run_owner, run_token,
+            handler.lease_seconds or self.lease_seconds,
         )
         try:
             try:
@@ -963,7 +1026,8 @@ class JobRuntime:
                     if exc.message else f"{exc.code}: {exc.details}"
                 )
                 outcome = self.fail(
-                    job.job_id, owner=run_owner, error=text,
+                    job.job_id, owner=run_owner, lease_token=run_token,
+                    error=text,
                     error_code=exc.normalized_code(),
                 )
                 if not outcome:
@@ -976,7 +1040,7 @@ class JobRuntime:
                 return outcome
             except Exception as exc:  # noqa: BLE001 - handler failure is data
                 outcome = self.fail(
-                    job.job_id, owner=run_owner,
+                    job.job_id, owner=run_owner, lease_token=run_token,
                     error=f"{type(exc).__name__}: {exc}",
                     error_code="JOB_FAILED",
                 )
@@ -988,7 +1052,10 @@ class JobRuntime:
                         else "lease_lost"
                     )
                 return outcome
-            if self.complete(job.job_id, owner=run_owner, result=result):
+            if self.complete(
+                job.job_id, owner=run_owner, lease_token=run_token,
+                result=result,
+            ):
                 return "done"
             return "lease_lost"
         finally:

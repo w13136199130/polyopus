@@ -73,34 +73,49 @@ class Outbox:
         ts = now or self._now()
         caps: Mapping[str, int] = limits or {}
         leased: list[OutboxItem] = []
+        from polyopus.platform.db.dialect import (
+            POSTGRESQL,
+            dialect_of_connection,
+        )
+
+        is_pg = dialect_of_connection(self._conn) == POSTGRESQL
 
         with transaction(self._conn):
-            in_flight = {
-                str(r[0]): int(r[1])
-                for r in self._conn.execute(
-                    "SELECT topic, count(*) FROM outbox "
-                    "WHERE status = 'pending' AND next_retry_at IS NOT NULL AND next_retry_at > ? "
-                    "GROUP BY topic",
-                    (ts,),
-                )
-            }
             topics = [
                 str(r[0])
                 for r in self._conn.execute(
                     "SELECT DISTINCT topic FROM outbox "
-                    "WHERE status = 'pending' AND (next_retry_at IS NULL OR next_retry_at <= ?)",
+                    "WHERE status = 'pending'"
+                    " AND (next_retry_at IS NULL OR next_retry_at <= ?)"
+                    " ORDER BY topic",
                     (ts,),
                 )
             ]
             for topic in topics:
-                free = caps.get(topic, default_limit) - in_flight.get(topic, 0)
+                if is_pg:
+                    # The per-topic cap is count()+claim; serialize admission
+                    # for that topic so two workers cannot both take the free
+                    # slots. Transaction-scoped, matching EventStore locks.
+                    self._conn.execute(
+                        "SELECT pg_advisory_xact_lock(hashtext(?))",
+                        (f"outbox:topic:{topic}",),
+                    )
+                in_flight = self._conn.execute(
+                    "SELECT COUNT(*) FROM outbox WHERE topic = ?"
+                    " AND status = 'pending' AND next_retry_at IS NOT NULL"
+                    " AND next_retry_at > ?",
+                    (topic, ts),
+                ).fetchone()
+                occupied = int(in_flight[0]) if in_flight is not None else 0
+                free = caps.get(topic, default_limit) - occupied
                 if free <= 0:
                     continue
                 rows = self._conn.execute(
                     "SELECT id, tenant_id, event_id, topic, payload_json, attempts FROM outbox "
                     "WHERE status = 'pending' AND topic = ? "
                     "AND (next_retry_at IS NULL OR next_retry_at <= ?) "
-                    "ORDER BY id LIMIT ?",
+                    "ORDER BY id LIMIT ?"
+                    + (" FOR UPDATE SKIP LOCKED" if is_pg else ""),
                     (topic, ts, free),
                 ).fetchall()
                 if not rows:
@@ -110,8 +125,9 @@ class Outbox:
                 placeholders = ",".join("?" * len(ids))
                 self._conn.execute(
                     f"UPDATE outbox SET next_retry_at = ?, attempts = attempts + 1 "
-                    f"WHERE id IN ({placeholders})",
-                    (lease_until, *ids),
+                    f"WHERE id IN ({placeholders}) AND status = 'pending'"
+                    " AND (next_retry_at IS NULL OR next_retry_at <= ?)",
+                    (lease_until, *ids, ts),
                 )
                 for r in rows:
                     leased.append(

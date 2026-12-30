@@ -69,8 +69,23 @@ def claim_next(conn: Connection) -> str | None:
     from polyopus.platform.db.tx import transaction
 
     with transaction(conn):
+        from polyopus.platform.db.dialect import (
+            POSTGRESQL,
+            dialect_of_connection,
+        )
+
+        # Lock the thread row before choosing a queued turn. The partial
+        # unique index prevents two running turns, while this lock makes
+        # waiting_approval + human follow-up (S8) safe too: two claimers can
+        # never both pass the NOT EXISTS check for the same thread.
+        lock_clause = (
+            " FOR UPDATE OF th SKIP LOCKED"
+            if dialect_of_connection(conn) == POSTGRESQL else ""
+        )
         row = conn.execute(
             "SELECT t.turn_id, t.thread_id FROM turns t"
+            " JOIN threads th ON th.tenant_id = t.tenant_id"
+            " AND th.thread_id = t.thread_id"
             " WHERE t.status = 'queued'"
             " AND NOT EXISTS ("
             "   SELECT 1 FROM turns b JOIN threads bt"
@@ -93,6 +108,7 @@ def claim_next(conn: Connection) -> str | None:
             "    WHERE x.tenant_id = t.tenant_id"
             " ), 0) ASC,"
             " t.id ASC LIMIT 1"
+            + lock_clause
         ).fetchone()
         if row is None:
             return None

@@ -298,13 +298,17 @@ function Steps({ trace }: { trace: TurnTrace }) {
             className={`${styles.stepIcon} ${
               step.status === "failed"
                 ? styles.stepFail
-                : step.status === "running"
+                : step.status === "running" || step.status === "indeterminate"
                   ? styles.stepRun
                   : styles.stepOk
             }`}
             aria-hidden="true"
           >
-            {step.status === "failed" ? "×" : step.status === "running" ? "◌" : "✓"}
+            {step.status === "failed"
+              ? "×"
+              : step.status === "running"
+                ? "◌"
+                : step.status === "indeterminate" ? "?" : "✓"}
           </span>
           <b>{toolLabel(step.name, locale)}</b>
           <span className={styles.stepArg}>{step.args}</span>
@@ -362,10 +366,15 @@ function ToolCard({
               className={`${styles.toolStatus} ${
                 step.status === "failed"
                   ? styles.toolBad
-                  : step.status === "running" ? styles.toolRun : styles.toolOk
+                  : step.status === "running" || step.status === "indeterminate"
+                    ? styles.toolRun : styles.toolOk
               }`}
             >
-              {step.status === "failed" ? ct("失败") : step.status === "running" ? ct("运行中") : ct("完成")}
+              {step.status === "failed"
+                ? ct("失败")
+                : step.status === "running"
+                  ? ct("运行中")
+                  : step.status === "indeterminate" ? ct("结果未知") : ct("完成")}
             </span>
           </summary>
           {step.subagent ? (
@@ -395,10 +404,15 @@ function ToolCard({
                       className={`${styles.toolStatus} ${
                         child.status === "failed"
                           ? styles.toolBad
-                          : child.status === "running" ? styles.toolRun : styles.toolOk
+                          : child.status === "running" || child.status === "indeterminate"
+                            ? styles.toolRun : styles.toolOk
                       }`}
                     >
-                      {child.status === "failed" ? ct("失败") : child.status === "running" ? ct("运行中") : ct("完成")}
+                      {child.status === "failed"
+                        ? ct("失败")
+                        : child.status === "running"
+                          ? ct("运行中")
+                          : child.status === "indeterminate" ? ct("结果未知") : ct("完成")}
                     </span>
                   </summary>
                   <ToolResultRenderer

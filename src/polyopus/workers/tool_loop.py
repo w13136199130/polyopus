@@ -208,31 +208,58 @@ class _ToolAbandoned(Exception):
         self.reason = reason
 
 
-def _ledger_intent(conn: sqlite3.Connection, prepared: dict[str, Any]) -> None:
+def _ledger_intent(
+    conn: sqlite3.Connection, prepared: dict[str, Any],
+) -> dict[str, object] | None:
     now = int(prepared["now_tool"])
     args_hash = hashlib.sha256(
         str(prepared["arguments_json"]).encode("utf-8"),
     ).hexdigest()
     try:
+        existing = conn.execute(
+            "SELECT status, result_json, error_code FROM tool_ledger"
+            " WHERE tenant_id = ? AND run_id = ? AND tool_round = ?"
+            " AND call_id = ?",
+            (
+                prepared["tenant_id"], prepared["run_id"],
+                int(prepared["tool_round"]), prepared["call_id"],
+            ),
+        ).fetchone()
+        if (
+            existing is not None
+            and bool(prepared.get("side_effects"))
+            and str(existing["status"]) in ("completed", "indeterminate")
+        ):
+            # Completed/indeterminate side effects are final for this exact
+            # call id. A retry may surface the recorded outcome but must never
+            # invoke the external effect again.
+            return {
+                "status": str(existing["status"]),
+                "result_json": existing["result_json"],
+                "error_code": existing["error_code"],
+            }
         conn.execute(
             "INSERT INTO tool_ledger"
             " (tenant_id, run_id, tool_round, call_id, tool_key, args_hash,"
-            "  status, created_at, updated_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, 'intent', ?, ?)"
+            "  idempotency_key, status, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, 'intent', ?, ?)"
             " ON CONFLICT(tenant_id, run_id, tool_round, call_id) DO UPDATE SET"
             "  tool_key = excluded.tool_key, args_hash = excluded.args_hash,"
+            "  idempotency_key = excluded.idempotency_key,"
             "  status = 'intent', result_json = NULL, error_code = NULL,"
             "  updated_at = excluded.updated_at",
             (
                 prepared["tenant_id"], prepared["run_id"],
                 int(prepared["tool_round"]), prepared["call_id"],
-                prepared["internal"], args_hash, now, now,
+                prepared["internal"], args_hash,
+                str(prepared.get("idempotency_key") or ""), now, now,
             ),
         )
         conn.commit()
     except sqlite3.Error:
         # Ledger is a recovery aid; never block a tool on an old schema.
         pass
+    return None
 
 
 def _ledger_result(
@@ -317,6 +344,9 @@ def prepare_call(
             display_name = f"{connector.tool_name} · {connector.instance_name}"
         else:
             display_name = internal
+    idempotency_key = "tool:" + hashlib.sha256(
+        f"{tenant_id}:{run_id}:{tool_round}:{call_id}".encode(),
+    ).hexdigest()[:32]
     store.append(
         thread_id,
         "tool.started",
@@ -327,6 +357,7 @@ def prepare_call(
             "source": source,
             "risk": risk,
             "args_digest": str(len(arguments_json)),
+            "idempotency_key": idempotency_key,
             "args_preview": _redact_args_preview(
                 conn, tenant_id, arguments_json,
             ),
@@ -376,6 +407,7 @@ def prepare_call(
         "internal": internal,
         "arguments_json": arguments_json,
         "call_id": call_id,
+        "idempotency_key": idempotency_key,
         "risk": risk,
         "run_id": run_id,
         "thread_id": thread_id,
@@ -403,6 +435,9 @@ def prepare_call(
         "now_tool": now_tool,
         "obligations": tuple(str(item) for item in obligations),
         "limits": resolved_limits,
+        "side_effects": (
+            bool(policy_spec.side_effects) if policy_spec is not None else True
+        ),
         "cache_ttl_seconds": resolved_limits.cache_ttl_seconds,
         "rate_limit_per_minute": resolved_limits.rate_limit_per_minute,
         "cost_micros": resolved_limits.cost_micros,
@@ -430,7 +465,7 @@ def prepare_call(
             context=context_key,
         )
     prepared["parallel_safe"] = _is_parallel_readonly(prepared)
-    _ledger_intent(conn, prepared)
+    prepared["ledger_replay"] = _ledger_intent(conn, prepared)
     return prepared
 
 
@@ -621,6 +656,7 @@ def _record_success(
             metrics.tool_cost(display_name, charged_cost)
     completed_payload: dict[str, object] = {
         "tool_call_id": call_id, "output": event_output, "source": source,
+        "idempotency_key": str(prepared.get("idempotency_key") or ""),
     }
     if charged_cost:
         completed_payload["usage"] = {
@@ -713,6 +749,7 @@ def _record_failure(
     message: str,
     ledger_status: str = "failed",
     retryable: bool = False,
+    indeterminate: bool = False,
 ) -> tuple[str, bool]:
     call_id = str(prepared["call_id"])
     tenant_id = str(prepared["tenant_id"])
@@ -728,16 +765,26 @@ def _record_failure(
     from polyopus.domains.security import ai_guard
 
     safe_message = ai_guard.redact_output_text(message)
-    output_json = json.dumps({"error": code, "message": safe_message})
+    if indeterminate:
+        ledger_status = "indeterminate"
+    output: dict[str, object] = {
+        "error": code, "message": safe_message,
+    }
+    if indeterminate:
+        output["indeterminate"] = True
+        output["retryable"] = False
+    output_json = json.dumps(output, ensure_ascii=False)
     _ledger_result(
         conn, prepared, status=ledger_status,
         result_json=output_json, error_code=code,
     )
     store.append(
         thread_id,
-        "tool.failed",
+        "tool.indeterminate" if indeterminate else "tool.failed",
         {"tool_call_id": call_id, "code": code, "message": safe_message,
-         "retryable": retryable, "source": source},
+         "retryable": False if indeterminate else retryable, "source": source,
+         "indeterminate": True if indeterminate else False,
+         "idempotency_key": str(prepared.get("idempotency_key") or "")},
         tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
     )
     if plugin is not None:
@@ -749,6 +796,7 @@ def _record_failure(
                 "tool_key": plugin.tool_key,
                 "tool": plugin.tool_name,
                 "ok": False,
+                "indeterminate": True if indeterminate else False,
             },
             tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
         )
@@ -757,7 +805,7 @@ def _record_failure(
         INSERT INTO steps
           (tenant_id, step_id, run_id, idx, kind, status, input_json,
            output_json, started_at, finished_at)
-        VALUES (?, ?, ?, ?, 'tool', 'failed', ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, 'tool', ?, ?, ?, ?, ?)
         ON CONFLICT(step_id) DO UPDATE SET
           tenant_id = excluded.tenant_id,
           run_id = excluded.run_id,
@@ -771,6 +819,7 @@ def _record_failure(
         """,
         (tenant_id, runs_svc.tool_step_id(run_id, tool_round, call_id), run_id,
          runs_svc.next_tool_step_idx(conn, run_id),
+         "indeterminate" if indeterminate else "failed",
          arguments_json[:500], output_json[:4000], now_tool, _now()),
     )
     conn.commit()
@@ -781,12 +830,15 @@ def _record_failure(
 
         relay_delegation_tool(
             conn, store, tenant_id=tenant_id, thread_id=thread_id,
-            tool_call_id=call_id, name=display_name, phase="failed",
+            tool_call_id=call_id, name=display_name,
+            phase="indeterminate" if indeterminate else "failed",
             risk=str(prepared["risk"]), code=code, message=safe_message,
         )
     except Exception:  # noqa: BLE001
         pass
-    metrics.tool_call(display_name, "failed")
+    metrics.tool_call(
+        display_name, "indeterminate" if indeterminate else "failed",
+    )
     return output_json, False
 
 
@@ -812,6 +864,38 @@ def _preflight_call(
     from polyopus.platform.observability import metrics
 
     display_name = str(prepared["display_name"])
+    replay = prepared.get("ledger_replay")
+    if isinstance(replay, dict):
+        if str(replay.get("status")) == "completed":
+            output_json = str(replay.get("result_json") or "{}")
+            try:
+                replay_output: object = json.loads(output_json)
+            except ValueError:
+                replay_output = output_json
+            store.append(
+                str(prepared["thread_id"]),
+                "tool.completed",
+                {
+                    "tool_call_id": str(prepared["call_id"]),
+                    "output": replay_output,
+                    "source": str(prepared["source"]),
+                    "idempotency_key": str(
+                        prepared.get("idempotency_key") or "",
+                    ),
+                    "replayed": True,
+                },
+                tenant_id=str(prepared["tenant_id"]),
+                turn_id=str(prepared["turn_id"]),
+                run_id=str(prepared["run_id"]),
+            )
+            return output_json, True
+        if str(replay.get("status")) == "indeterminate":
+            return _record_failure(
+                conn, store, prepared,
+                code=str(replay.get("error_code") or "tool.indeterminate"),
+                message="该副作用调用已处于不确定状态，未重复执行",
+                indeterminate=True,
+            )
     if prepared.get("cacheable"):
         cached = tool_limits.lookup_cached(prepared, conn)
         if cached is not None:
@@ -905,7 +989,7 @@ def _execute_call(
             return _record_failure(
                 conn, store, prepared, code="tool.timeout",
                 message=_abandon_message("timeout", timeout),
-                ledger_status="timeout",
+                indeterminate=True,
             )
         code, message = _exception_code(exc)
         return _record_failure(conn, store, prepared, code=code, message=message)
@@ -971,7 +1055,7 @@ async def execute_prepared(
         message = _abandon_message(exc.reason, timeout)
         output_json, ok = _record_failure(
             conn, store, prepared, code="tool.timeout", message=message,
-            ledger_status="timeout",
+            indeterminate=True,
         )
         from polyopus.platform.observability import metrics
 
@@ -1061,7 +1145,7 @@ async def execute_parallel_batch(
             results.append(_record_failure(
                 conn, store, prepared, code="tool.timeout",
                 message=_abandon_message(reason, timeout),
-                ledger_status="timeout",
+                indeterminate=True,
             ))
             from polyopus.platform.observability import metrics
 

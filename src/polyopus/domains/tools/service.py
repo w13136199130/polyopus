@@ -925,6 +925,7 @@ def execute_report_extract(
             report_id=report_id,
             user_id=actor or "system",
             template_id=template_id,
+            force=force,
         )
     except AppError as exc:
         raise ToolError(exc.normalized_code(), str(exc)) from exc

@@ -141,19 +141,20 @@ def test_inline_tool_timeout_keeps_event_loop_responsive(
     assert result == "completed"
     assert elapsed < 0.4
     assert ticks >= 3  # event loop stayed responsive while the tool ran
-    failed = conn.execute(
+    abandoned = conn.execute(
         "SELECT payload_json FROM events WHERE thread_id = 'th_to'"
-        " AND type = 'tool.failed' ORDER BY id DESC LIMIT 1",
+        " AND type = 'tool.indeterminate' ORDER BY id DESC LIMIT 1",
     ).fetchone()
-    assert failed is not None
-    payload = json.loads(str(failed["payload_json"]))
+    assert abandoned is not None
+    payload = json.loads(str(abandoned["payload_json"]))
     assert payload["code"] == "tool.timeout"
+    assert payload["indeterminate"] is True
     row = conn.execute(
         "SELECT status, error_code FROM tool_ledger"
         " WHERE tenant_id = 'default' AND tool_key = 'fs.read'"
         " ORDER BY id DESC LIMIT 1",
     ).fetchone()
-    assert row is not None and row["status"] == "timeout"
+    assert row is not None and row["status"] == "indeterminate"
 
 
 def test_parallel_readonly_calls_are_concurrent_and_ordered(
@@ -380,9 +381,11 @@ def test_cancelled_tool_is_abandoned_and_recorded_as_timeout(
     result, elapsed = asyncio.run(run())
     assert result == "cancelled"
     assert elapsed < 0.4
-    failed = conn.execute(
+    abandoned = conn.execute(
         "SELECT payload_json FROM events WHERE thread_id = 'th_cancel_tool'"
-        " AND type = 'tool.failed' ORDER BY id DESC LIMIT 1",
+        " AND type = 'tool.indeterminate' ORDER BY id DESC LIMIT 1",
     ).fetchone()
-    assert failed is not None
-    assert json.loads(str(failed["payload_json"]))["code"] == "tool.timeout"
+    assert abandoned is not None
+    payload = json.loads(str(abandoned["payload_json"]))
+    assert payload["code"] == "tool.timeout"
+    assert payload["indeterminate"] is True

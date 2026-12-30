@@ -32,6 +32,7 @@ from polyopus.kernel.tools import (
     ToolError,
     internal_name,
 )
+from polyopus.platform.db.tx import transaction
 from polyopus.platform.errors import AppError
 from polyopus.platform.events.store import EventStore
 from polyopus.platform.queue import lease
@@ -110,6 +111,54 @@ def _settle_child_failure(
     from polyopus.platform.observability import metrics
 
     metrics.subagent_run(status)
+
+
+def _reserve_child_run(
+    conn: sqlite3.Connection,
+    state: _ChildState,
+    *,
+    parent_limit: int,
+    tenant_limit: int,
+) -> None:
+    """Atomically admission-check and persist the child as running.
+
+    The row is committed before the first model await, so the quota seen by
+    another worker includes a child that is currently blocked in its model
+    call. PostgreSQL takes a tenant-scoped transaction advisory lock; SQLite
+    relies on the BEGIN IMMEDIATE transaction lock.
+    """
+    from polyopus.platform.db.dialect import POSTGRESQL, dialect_of_connection
+
+    with transaction(conn):
+        if dialect_of_connection(conn) == POSTGRESQL:
+            conn.execute(
+                "SELECT pg_advisory_xact_lock(hashtext(?))",
+                (f"subagents:{state.tenant_id}",),
+            )
+        if parent_limit:
+            active_parent = int(conn.execute(
+                "SELECT COUNT(*) FROM subagent_runs WHERE tenant_id = ?"
+                " AND parent_turn_id = ?"
+                " AND status IN ('running', 'waiting_approval')",
+                (state.tenant_id, state.parent_turn_id),
+            ).fetchone()[0])
+            if active_parent >= parent_limit:
+                raise ToolError(
+                    "SUBAGENT_CONCURRENCY_LIMIT",
+                    f"同一轮最多并行 {parent_limit} 个子智能体，请等待现有子任务结束",
+                )
+        if tenant_limit:
+            active_tenant = int(conn.execute(
+                "SELECT COUNT(*) FROM subagent_runs WHERE tenant_id = ?"
+                " AND status IN ('running', 'waiting_approval')",
+                (state.tenant_id,),
+            ).fetchone()[0])
+            if active_tenant >= tenant_limit:
+                raise ToolError(
+                    "SUBAGENT_CONCURRENCY_LIMIT",
+                    f"租户子智能体并发已达上限（{tenant_limit}），请稍后重试",
+                )
+        _persist_child(conn, state, commit=False)
 
 
 async def _collect_child_round(
@@ -865,29 +914,6 @@ async def _delegate_to_subagent(
     tenant_limit = max(
         0, int(getattr(sub_cfg, "subagent_max_concurrent_per_tenant", 8) or 0),
     )
-    if parent_limit:
-        active_parent = int(conn.execute(
-            "SELECT COUNT(*) FROM subagent_runs WHERE tenant_id = ?"
-            " AND parent_turn_id = ?"
-            " AND status IN ('running', 'waiting_approval')",
-            (tenant_id, parent_turn_id),
-        ).fetchone()[0])
-        if active_parent >= parent_limit:
-            raise ToolError(
-                "SUBAGENT_CONCURRENCY_LIMIT",
-                f"同一轮最多并行 {parent_limit} 个子智能体，请等待现有子任务结束",
-            )
-    if tenant_limit:
-        active_tenant = int(conn.execute(
-            "SELECT COUNT(*) FROM subagent_runs WHERE tenant_id = ?"
-            " AND status IN ('running', 'waiting_approval')",
-            (tenant_id,),
-        ).fetchone()[0])
-        if active_tenant >= tenant_limit:
-            raise ToolError(
-                "SUBAGENT_CONCURRENCY_LIMIT",
-                f"租户子智能体并发已达上限（{tenant_limit}），请稍后重试",
-            )
     from polyopus.domains.agents import service as agents_service
     from polyopus.domains.subagents import service as subagents_service
 
@@ -1026,6 +1052,9 @@ async def _delegate_to_subagent(
         lease_token=lease_token,
         ticket_id=ticket_id,
         capabilities_hash=child_capabilities_hash,
+    )
+    _reserve_child_run(
+        conn, state, parent_limit=parent_limit, tenant_limit=tenant_limit,
     )
     store.append(
         thread_id,

@@ -138,7 +138,9 @@ def _load_child_messages(raw: str) -> list[gateway_types.ChatMessage]:
     return messages
 
 
-def _persist_child(conn: sqlite3.Connection, state: _ChildState) -> None:
+def _persist_child(
+    conn: sqlite3.Connection, state: _ChildState, *, commit: bool = True,
+) -> None:
     now = _now()
     usage = {
         "input_tokens": state.input_tokens,
@@ -180,7 +182,8 @@ def _persist_child(conn: sqlite3.Connection, state: _ChildState) -> None:
             state.capabilities_hash, now, now,
         ),
     )
-    conn.commit()
+    if commit:
+        conn.commit()
 
 
 def _load_child(row: sqlite3.Row) -> _ChildState:
@@ -485,7 +488,11 @@ async def _execute_child_tool_async(
         call_id = str(call.get("call_id") or "")
         message = f"tool execution timed out after {timeout:g}s"
         output_json = json.dumps(
-            {"error": "tool.timeout", "message": message}, ensure_ascii=False,
+            {
+                "error": "tool.timeout", "message": message,
+                "indeterminate": True, "retryable": False,
+            },
+            ensure_ascii=False,
         )
         store.append(
             state.thread_id,
@@ -496,23 +503,25 @@ async def _execute_child_tool_async(
                 "agent_name": state.agent_name,
                 "child_call_id": call_id,
                 "name": internal,
-                "phase": "failed",
+                "phase": "indeterminate",
                 "risk": risk,
                 "code": "tool.timeout",
                 "message": message[:500],
+                "indeterminate": True,
             },
             tenant_id=state.tenant_id,
             turn_id=state.parent_turn_id, run_id=state.parent_run_id,
         )
         store.append(
             state.thread_id,
-            "tool.failed",
+            "tool.indeterminate",
             {
                 "tool_call_id": call_id,
                 "code": "tool.timeout",
                 "message": message,
                 "retryable": False,
                 "source": "subagent",
+                "indeterminate": True,
             },
             tenant_id=state.tenant_id,
             turn_id=state.parent_turn_id, run_id=state.parent_run_id,

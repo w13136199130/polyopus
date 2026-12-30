@@ -165,11 +165,14 @@ export function buildTrace(
         break;
       }
       case "tool.completed":
-      case "tool.failed": {
+      case "tool.failed":
+      case "tool.indeterminate": {
         const callId = String(payload.tool_call_id ?? "");
         const item = tools.get(callId);
         if (!item) break;
-        item.status = event.type === "tool.completed" ? "ok" : "failed";
+        item.status = event.type === "tool.completed"
+          ? "ok"
+          : event.type === "tool.indeterminate" ? "neutral" : "failed";
         item.output = payload.output ?? payload.message ?? payload.code;
         item.detail = preview(item.output, 400);
         if (event.ts > item.ts) item.durationMs = (event.ts - item.ts) * 1000;

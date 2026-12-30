@@ -500,6 +500,11 @@ function traceRow(event: TraceEvent): TraceRowView | null {
         category: "tool", label: chatText("工具"), tone: "bad",
         summary: `${String(payload.code ?? chatText("失败"))} ${preview(payload.message, 70)}`,
       };
+    case "tool.indeterminate":
+      return {
+        category: "tool", label: chatText("工具"), tone: "warn",
+        summary: `${String(payload.code ?? chatText("结果未知"))} ${preview(payload.message, 70)}`,
+      };
     case "approval.requested":
       return {
         category: "approval", label: chatText("审批"), tone: "warn",
@@ -572,7 +577,8 @@ export function Dock({
   const toolEvents = (trace ?? []).filter((event) =>
     event.type === "tool.started"
     || event.type === "tool.completed"
-    || event.type === "tool.failed",
+    || event.type === "tool.failed"
+    || event.type === "tool.indeterminate",
   );
 
   // 文件 = this conversation's tool-produced files; 工作区 = the full tree.

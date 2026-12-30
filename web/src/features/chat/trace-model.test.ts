@@ -58,6 +58,24 @@ describe("trace-model", () => {
     expect(String(items[0].output)).toContain("越界");
   });
 
+  it("marks an indeterminate tool outcome as neutral, not failed", () => {
+    const { items } = buildTrace([
+      event(1, "tool.started", {
+        tool_call_id: "tc_slow",
+        name: "fs.write",
+        args_preview: '{"path":"a.txt"}',
+      }),
+      event(2, "tool.indeterminate", {
+        tool_call_id: "tc_slow",
+        code: "tool.timeout",
+        message: "timed out",
+        indeterminate: true,
+      }),
+    ]);
+    expect(items[0].status).toBe("neutral");
+    expect(String(items[0].output)).toContain("timed out");
+  });
+
   it("treats separate turns as separate groups", () => {
     const { groups } = buildTrace([
       event(1, "message.user", { content: "第一问" }, "tu_1", 100),

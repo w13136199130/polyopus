@@ -88,6 +88,21 @@ describe("message-trace", () => {
     expect(turn.steps[0].output).toContain("路径越界");
   });
 
+  it("keeps an abandoned side effect indeterminate instead of failed", () => {
+    const trace = summarizeTrace([
+      event(1, "tool.started", {
+        tool_call_id: "tc_slow", name: "fs.write", args_preview: '{"path":"a.txt"}',
+      }),
+      event(2, "tool.indeterminate", {
+        tool_call_id: "tc_slow", code: "tool.timeout",
+        message: "tool execution timed out", indeterminate: true,
+      }),
+    ]);
+    const step = traceFor(trace, "tu_1").steps[0];
+    expect(step.status).toBe("indeterminate");
+    expect(step.output).toContain("tool execution timed out");
+  });
+
   it("collects KB citations emitted for the turn", () => {
     const trace = summarizeTrace([
       event(1, "context.knowledge", {

@@ -778,7 +778,7 @@ def test_citations_carry_locating_fields_and_preview_anchors_at_the_chunk(
 
     workspace = tmp_path / "ws"
     workspace.mkdir()
-    kb_id = kb.create_kb(conn, "运维库")
+    kb_id = kb.create_kb(conn, "运维库", created_by="us_chat4")
     kb.ingest_markdown(conn, kb_id, "ops.md", (
         "# 运维手册\n"
         "## 备份策略\n"

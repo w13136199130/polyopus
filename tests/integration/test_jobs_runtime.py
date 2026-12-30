@@ -111,7 +111,10 @@ def test_transactional_claim_has_no_duplicate_workers(
                     break
                 with lock:
                     claimed.append(job.job_id)
-                rt.complete(job.job_id, owner=job.lease_owner, result={"ok": 1})
+                rt.complete(
+                    job.job_id, owner=job.lease_owner,
+                    lease_token=job.lease_token or "", result={"ok": 1},
+                )
         finally:
             c.close()
 
@@ -138,7 +141,9 @@ def test_lease_heartbeat_expiry_and_worker_takeover(conn: sqlite3.Connection) ->
     assert claimed.attempts == 1
     assert runtime_b.claim(now=1_009) is None
 
-    assert runtime_a.heartbeat(job.job_id, now=1_005) is True
+    assert runtime_a.heartbeat(
+        job.job_id, now=1_005, lease_token=claimed.lease_token or "",
+    ) is True
     refreshed = runtime_a.get_job(job.job_id)
     assert refreshed is not None
     assert refreshed.lease_until == 1_015
@@ -151,10 +156,16 @@ def test_lease_heartbeat_expiry_and_worker_takeover(conn: sqlite3.Connection) ->
     assert taken.job_id == job.job_id
     assert taken.lease_owner == "worker-b"
     assert taken.attempts == 2
-    assert runtime_a.complete(job.job_id, owner="worker-a") is False
-    assert runtime_a.heartbeat(job.job_id, owner="worker-a", now=1_020) is False
+    assert runtime_a.complete(
+        job.job_id, owner="worker-a", lease_token=claimed.lease_token or "",
+    ) is False
+    assert runtime_a.heartbeat(
+        job.job_id, owner="worker-a", now=1_020,
+        lease_token=claimed.lease_token or "",
+    ) is False
     assert runtime_b.complete(
-        job.job_id, owner="worker-b", result=True, now=1_016,
+        job.job_id, owner="worker-b", lease_token=taken.lease_token or "",
+        result=True, now=1_016,
     ) is True
     final = runtime_b.get_job(job.job_id)
     assert final is not None and final.status == "done"
@@ -307,7 +318,9 @@ def test_cancel_pending_and_running_handler(
     thread.start()
     assert started.wait(timeout=3)
     assert runtime.cancel(running.job_id, reason="stop") is True
-    assert runtime.heartbeat(running.job_id, owner="canceller") is False
+    assert runtime.heartbeat(
+        running.job_id, owner="canceller", lease_token="",
+    ) is False
     release.set()
     thread.join(timeout=5)
     assert result == ["cancelled"]
@@ -398,7 +411,9 @@ def test_fault_injection_retry_does_not_duplicate_side_effect(
         assert attempts == [1, 2]
 
         # A completed job's late client cannot complete/replay incorrectly.
-        assert runtime_a.complete(job.job_id, owner="worker-a") is False
+        assert runtime_a.complete(
+            job.job_id, owner="worker-a", lease_token=job.lease_token or "",
+        ) is False
         with pytest.raises(AppError) as conflict:
             runtime_a.replay(job.job_id)
         assert conflict.value.code == "CONFLICT"

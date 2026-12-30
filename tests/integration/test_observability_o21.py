@@ -161,7 +161,7 @@ def test_runtime_instrumentation_hooks_update_metrics(tmp_path: Path) -> None:
 
         # Job lease renewal failure + expired reconciliation metrics.
         runtime = JobRuntime(conn, owner="worker-o21")
-        assert runtime.heartbeat("missing-job") is False
+        assert runtime.heartbeat("missing-job", lease_token="tok") is False
         now = int(time.time())
         conn.execute(
             "INSERT INTO jobs (job_id, tenant_id, queue, kind, status, attempts,"

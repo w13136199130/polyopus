@@ -3698,6 +3698,11 @@
       },
       "ExtractionCreateBody": {
         "properties": {
+          "force": {
+            "default": false,
+            "title": "Force",
+            "type": "boolean"
+          },
           "model": {
             "default": "",
             "title": "Model",
@@ -8147,7 +8152,8 @@
               "running",
               "completed",
               "failed",
-              "skipped"
+              "skipped",
+              "indeterminate"
             ],
             "type": "string"
           },

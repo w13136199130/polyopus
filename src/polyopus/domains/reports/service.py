@@ -3,13 +3,11 @@
 from __future__ import annotations
 
 import json
-import os
 import secrets
 import sqlite3
-import threading
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from polyopus.domains.reports import extractor, parser, render, template
 from polyopus.domains.reports.storage import report_key, report_storage
@@ -277,50 +275,89 @@ def create_extraction(
     user_id: str,
     template_id: str = template.TEMPLATE_ID,
     model_hint: str = "",
+    force: bool = False,
 ) -> dict[str, Any]:
     report = get_report(
         conn, tenant_id=tenant_id, report_id=report_id, user_id=user_id,
     )
     del report
     template.load_template(template_id)
+
+    def active_run() -> sqlite3.Row | None:
+        return cast(sqlite3.Row | None, conn.execute(
+            "SELECT * FROM report_extraction_runs"
+            " WHERE tenant_id = ? AND report_id = ?"
+            " AND status IN ('queued', 'running')"
+            " ORDER BY id DESC LIMIT 1",
+            (tenant_id, report_id),
+        ).fetchone())
+
+    def latest_run() -> sqlite3.Row | None:
+        return cast(sqlite3.Row | None, conn.execute(
+            "SELECT * FROM report_extraction_runs"
+            " WHERE tenant_id = ? AND report_id = ?"
+            " ORDER BY id DESC LIMIT 1",
+            (tenant_id, report_id),
+        ).fetchone())
+
+    latest = latest_run()
+    if latest is not None and not force:
+        # Default creation is idempotent per report; rerunning requires the
+        # explicit force flag (even when the previous run is terminal).
+        return _run_view(latest)
+    existing = active_run()
+    if existing is not None:
+        return _run_view(existing)
     run_id = "rx_" + secrets.token_hex(8)
     now = _now()
-    with transaction(conn):
-        conn.execute(
-            "INSERT INTO report_extraction_runs"
-            " (tenant_id, run_id, report_id, job_id, template_id, model_hint,"
-            "  status, stage, progress, created_by, created_at, updated_at)"
-            " VALUES (?, ?, ?, '', ?, ?, 'queued', 'queued', 0, ?, ?, ?)",
-            (
-                tenant_id, run_id, report_id, template_id, model_hint,
-                user_id, now, now,
-            ),
-        )
     from polyopus.platform.jobs import JobRuntime
 
-    runtime = JobRuntime(
-        conn, owner=f"report-api:{os.getpid()}:{threading.get_ident()}",
-    )
-    job = runtime.enqueue(
-        RUN_QUEUE,
-        {
-            "runId": run_id,
-            "reportId": report_id,
-            "tenantId": tenant_id,
-            "templateId": template_id,
-            "modelHint": model_hint,
-        },
-        tenant_id=tenant_id,
-        kind="report.extract",
-        idempotency_key=run_id,
-        max_attempts=1,
-    )
-    with transaction(conn):
-        conn.execute(
-            "UPDATE report_extraction_runs SET job_id = ?, updated_at = ?"
-            " WHERE tenant_id = ? AND run_id = ?",
-            (job.job_id, _now(), tenant_id, run_id),
-        )
+    runtime = JobRuntime(conn)
+    try:
+        with transaction(conn):
+            # The run row, its job, and the run->job link commit together.
+            # The partial unique index is the cross-worker arbiter when two
+            # callers both pass the fast active_run() check above.
+            latest = latest_run()
+            if latest is not None and not force:
+                return _run_view(latest)
+            existing = active_run()
+            if existing is not None:
+                return _run_view(existing)
+            conn.execute(
+                "INSERT INTO report_extraction_runs"
+                " (tenant_id, run_id, report_id, job_id, template_id, model_hint,"
+                "  status, stage, progress, created_by, created_at, updated_at)"
+                " VALUES (?, ?, ?, '', ?, ?, 'queued', 'queued', 0, ?, ?, ?)",
+                (
+                    tenant_id, run_id, report_id, template_id, model_hint,
+                    user_id, now, now,
+                ),
+            )
+            job = runtime.enqueue(
+                RUN_QUEUE,
+                {
+                    "runId": run_id,
+                    "reportId": report_id,
+                    "tenantId": tenant_id,
+                    "templateId": template_id,
+                    "modelHint": model_hint,
+                },
+                tenant_id=tenant_id,
+                kind="report.extract",
+                idempotency_key=run_id,
+                max_attempts=1,
+            )
+            conn.execute(
+                "UPDATE report_extraction_runs SET job_id = ?, updated_at = ?"
+                " WHERE tenant_id = ? AND run_id = ?",
+                (job.job_id, _now(), tenant_id, run_id),
+            )
+    except Exception:
+        active = active_run() or latest_run()
+        if active is not None:
+            return _run_view(active)
+        raise
     row = conn.execute(
         "SELECT * FROM report_extraction_runs WHERE tenant_id = ? AND run_id = ?",
         (tenant_id, run_id),

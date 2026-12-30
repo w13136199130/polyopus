@@ -746,7 +746,8 @@ def test_embedding_queue_single_runner_and_resume(
     # Concurrency cap: a second runner cannot claim while one is running.
     assert runtime.claim(queue="knowledge.embed") is None
     assert runtime.complete(
-        first.job_id, owner=runtime.owner, result={"jobId": first_id},
+        first.job_id, owner=runtime.owner,
+        lease_token=first.lease_token or "", result={"jobId": first_id},
     ) is True
     # Startup recovery moves an interrupted mirror row back to pending and
     # re-adopts it into the unified queue.
@@ -856,4 +857,3 @@ def test_search_debug_metadata_and_golden_eval_api(tmp_path: Path) -> None:
             json={"cases": [{"query": "问题", "expected": "答案"}]},
         )
         assert unauth.status_code == 401
-

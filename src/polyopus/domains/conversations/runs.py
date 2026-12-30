@@ -406,6 +406,10 @@ def _int_or(value: object, default: int) -> int:
 def _step_failed(stored_status: str, output: dict[str, Any] | None) -> bool:
     """Executors wrote failed tool calls as completed-with-error before the
     status was recorded truthfully; the payload still says so."""
+    if stored_status == "indeterminate":
+        # The side effect may or may not have happened. Retrying would risk a
+        # second external effect, so this is never a retry candidate.
+        return False
     return stored_status == "failed" or (
         output is not None and ("error" in output or "denied" in output)
     )

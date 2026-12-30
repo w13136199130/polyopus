@@ -28,6 +28,7 @@ class ExtractionCreateBody(BaseModel):
         default="",
         validation_alias=AliasChoices("model", "modelHint", "model_hint"),
     )
+    force: bool = Field(default=False)
 
 
 def _settings(request: Request) -> Any:
@@ -136,6 +137,7 @@ def start_extraction(
         user_id=user.user_id,
         template_id=body.template_id,
         model_hint=body.model,
+        force=body.force,
     )
 
 
