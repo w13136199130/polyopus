@@ -322,11 +322,39 @@ def upload_report(
                 attachment_id, thread_id, kb_id, user_id, now, now,
             ),
         )
+        from polyopus.domains.documents import service as document_service
+
+        document = document_service.ensure_document(
+            conn,
+            tenant_id=tenant_id,
+            sha256=sha,
+            size=size,
+            mime=mime or "",
+            filename=clean,
+            blob_kind="exports",
+            blob_key=key,
+            created_by=user_id,
+        )
+        document_service.link_reference(
+            conn, tenant_id=tenant_id,
+            document_id=str(document["documentId"]),
+            kind="report", view_id=report_id,
+            filename=clean,
+            metadata={
+                "mime": mime or "",
+                "size": size,
+                "attachmentId": attachment_id,
+                "threadId": thread_id,
+                "storageKey": key,
+            },
+        )
     row = conn.execute(
         "SELECT * FROM report_documents WHERE tenant_id = ? AND report_id = ?",
         (tenant_id, report_id),
     ).fetchone()
-    return _report_view(row)
+    out = _report_view(row)
+    out["documentId"] = str(document["documentId"])
+    return out
 
 
 def list_reports(
@@ -342,13 +370,22 @@ def list_reports(
     sql += " ORDER BY created_at DESC, id DESC LIMIT ?"
     params.append(max(1, min(500, int(limit))))
     rows = conn.execute(sql, tuple(params)).fetchall()
+    from polyopus.domains.documents import service as document_service
+
     out: list[dict[str, Any]] = []
     for row in rows:
         data = _row(row)
+        report_id = str(data.get("report_id") or "")
         latest = _latest_run(
-            conn, tenant_id, str(data.get("report_id") or ""), user_id=user_id,
+            conn, tenant_id, report_id, user_id=user_id,
         )
-        out.append(_report_view(data, latest_run=latest))
+        view = _report_view(data, latest_run=latest)
+        document_id = document_service.document_id_for_view(
+            conn, tenant_id=tenant_id, kind="report", view_id=report_id,
+        )
+        if document_id:
+            view["documentId"] = document_id
+        out.append(view)
     return out
 
 
@@ -368,6 +405,13 @@ def get_report(
     data = _row(row)
     latest = _latest_run(conn, tenant_id, report_id, user_id=user_id)
     out = _report_view(data, latest_run=latest)
+    from polyopus.domains.documents import service as document_service
+
+    document_id = document_service.document_id_for_view(
+        conn, tenant_id=tenant_id, kind="report", view_id=report_id,
+    )
+    if document_id:
+        out["documentId"] = document_id
     runs_sql = (
         "SELECT * FROM report_extraction_runs"
         " WHERE tenant_id = ? AND report_id = ?"
@@ -858,6 +902,42 @@ def _set_run(
         )
 
 
+def _link_report_export(
+    conn: sqlite3.Connection,
+    *,
+    tenant_id: str,
+    report_id: str,
+    run_id: str,
+    fmt: str,
+    filename: str,
+    data: bytes,
+    blob_key: str,
+    created_by: str = "",
+) -> None:
+    """P1-11: link report exports to their own logical Documents."""
+    from polyopus.domains.documents import service as document_service
+
+    sha = hashlib.sha256(data).hexdigest()
+    document = document_service.ensure_document(
+        conn, tenant_id=tenant_id, sha256=sha, size=len(data),
+        mime=_MEDIA_TYPES.get(fmt, "application/octet-stream"),
+        filename=filename, blob_kind="exports", blob_key=blob_key,
+        created_by=created_by,
+    )
+    document_service.link_reference(
+        conn, tenant_id=tenant_id,
+        document_id=str(document["documentId"]),
+        kind="export", view_id=f"{run_id}:{fmt}",
+        filename=filename,
+        metadata={
+            "reportId": report_id,
+            "runId": run_id,
+            "format": fmt,
+            "storageKey": blob_key,
+        },
+    )
+
+
 def run_extraction_job(ctx: Any, payload: dict[str, Any]) -> dict[str, Any]:
     """JobRuntime handler: parse report, run LLM extraction, render outputs."""
     from polyopus.config import load_settings
@@ -942,6 +1022,16 @@ def run_extraction_job(ctx: Any, payload: dict[str, Any]) -> dict[str, Any]:
                 parsed_key,
                 json.dumps(parsed.to_dict(), ensure_ascii=False).encode("utf-8"),
             )
+            _link_report_export(
+                conn, tenant_id=tenant_id, report_id=report_id,
+                run_id=report_id, fmt="parsed",
+                filename=f"{report_id}.parsed.json",
+                data=json.dumps(
+                    parsed.to_dict(), ensure_ascii=False,
+                ).encode("utf-8"),
+                blob_key=parsed_key,
+                created_by=str(run.get("created_by") or ""),
+            )
             with transaction(conn):
                 conn.execute(
                     "UPDATE report_documents SET page_count = ?, parse_status = 'parsed',"
@@ -1017,6 +1107,24 @@ def run_extraction_job(ctx: Any, payload: dict[str, Any]) -> dict[str, Any]:
         storage.put(md_key, markdown_text.encode("utf-8"))
         storage.put(docx_key, docx_bytes)
         storage.put(json_key, json_text.encode("utf-8"))
+        _link_report_export(
+            conn, tenant_id=tenant_id, report_id=report_id,
+            run_id=run_id, fmt="md", filename=f"{run_id}.md",
+            data=markdown_text.encode("utf-8"), blob_key=md_key,
+            created_by=str(run.get("created_by") or ""),
+        )
+        _link_report_export(
+            conn, tenant_id=tenant_id, report_id=report_id,
+            run_id=run_id, fmt="docx", filename=f"{run_id}.docx",
+            data=docx_bytes, blob_key=docx_key,
+            created_by=str(run.get("created_by") or ""),
+        )
+        _link_report_export(
+            conn, tenant_id=tenant_id, report_id=report_id,
+            run_id=run_id, fmt="json", filename=f"{run_id}.json",
+            data=json_text.encode("utf-8"), blob_key=json_key,
+            created_by=str(run.get("created_by") or ""),
+        )
         _set_run(
             conn,
             run_id,
@@ -1234,12 +1342,25 @@ def apply_review(
     json_key = str(data.get("json_key") or "") or report_key(
         tenant_id, str(data.get("report_id") or ""), f"{run_id}/result.json",
     )
-    storage.put(
-        md_key,
-        render.render_markdown(result, generated_at=stamp).encode("utf-8"),
-    )
-    storage.put(docx_key, render.render_docx(result, generated_at=stamp))
-    storage.put(json_key, result_json.encode("utf-8"))
+    markdown_bytes = render.render_markdown(
+        result, generated_at=stamp,
+    ).encode("utf-8")
+    review_docx = render.render_docx(result, generated_at=stamp)
+    json_bytes = result_json.encode("utf-8")
+    storage.put(md_key, markdown_bytes)
+    storage.put(docx_key, review_docx)
+    storage.put(json_key, json_bytes)
+    for fmt, payload, filename, blob_key in (
+        ("md", markdown_bytes, f"{run_id}.md", md_key),
+        ("docx", review_docx, f"{run_id}.docx", docx_key),
+        ("json", json_bytes, f"{run_id}.json", json_key),
+    ):
+        _link_report_export(
+            conn, tenant_id=tenant_id,
+            report_id=str(data.get("report_id") or ""),
+            run_id=run_id, fmt=fmt, filename=filename, data=payload,
+            blob_key=blob_key, created_by=str(data.get("created_by") or ""),
+        )
 
     count = int(conn.execute(
         "SELECT COUNT(*) FROM report_review_edits"

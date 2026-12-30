@@ -35,6 +35,7 @@ from polyopus.api.routers import (
     connectors_api,
     cron_api,
     delegations_api,
+    documents_api,
     expert_market_api,
     groups_api,
     invites_api,
@@ -153,6 +154,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 from polyopus.domains.tools import service as tools_service
 
                 tools_service.ensure_builtin_tools(startup_conn)
+                from polyopus.domains.documents import service as documents_service
+
+                documents_service.backfill_existing(startup_conn)
                 from polyopus.domains.knowledge import service as knowledge_service
                 from polyopus.domains.models import presets as model_presets
 
@@ -262,6 +266,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_middleware(SecurityMiddleware, settings=effective)
 
     app.include_router(auth.router, prefix="/api/v1")
+    app.include_router(documents_api.router, prefix="/api/v1")
     app.include_router(agents_api.router, prefix="/api/v1")
     app.include_router(agents_api.experts_router, prefix="/api/v1")
     app.include_router(subagents_api.router, prefix="/api/v1")

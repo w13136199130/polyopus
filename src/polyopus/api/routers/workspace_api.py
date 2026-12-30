@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import hashlib
 import mimetypes
 import os
 import shutil
@@ -237,6 +238,31 @@ def _walk(
     return out
 
 
+def _children_sorted(
+    root: Path, current: Path, *, max_scan: int,
+) -> tuple[list[Path], bool]:
+    children: list[Path] = []
+    scanned = 0
+    truncated = False
+    try:
+        with os.scandir(current) as entries:
+            for entry in entries:
+                if entry.name.startswith("."):
+                    continue
+                scanned += 1
+                if scanned > max_scan:
+                    truncated = True
+                    break
+                child = Path(entry.path)
+                if child.is_symlink() and not child.resolve().is_relative_to(root):
+                    continue
+                children.append(child)
+    except OSError:
+        return [], False
+    children.sort(key=lambda path: (path.is_file(), path.name.lower()))
+    return children, truncated
+
+
 def _unique_target(directory: Path, name: str) -> Path:
     target = directory / name
     if not target.exists():
@@ -249,6 +275,34 @@ def _unique_target(directory: Path, name: str) -> Path:
         if not candidate.exists():
             return candidate
         index += 1
+
+
+def _link_workspace_document(
+    conn: Connection,
+    user: User,
+    workspace: storage_scope.WorkspaceScope,
+    rel: str,
+    *,
+    filename: str,
+    sha256: str,
+    size: int,
+    mime: str,
+    source: str,
+) -> str:
+    from polyopus.domains.documents import service as document_service
+
+    return document_service.link_workspace_file(
+        conn,
+        tenant_id=user.tenant_id,
+        scope_key=workspace.scope_key,
+        rel=rel,
+        filename=filename,
+        sha256=sha256,
+        size=size,
+        mime=mime,
+        created_by=user.user_id,
+        metadata={"source": source},
+    )
 
 
 @router.get("/docs")
@@ -279,6 +333,9 @@ def workspace_tree(
     request: Request,
     scope: str = Query(default="user", max_length=120),
     path: str = Query(default="", max_length=500),
+    depth: int | None = Query(default=None, ge=1, le=8),
+    offset: int = Query(default=0, ge=0),
+    limit: int | None = Query(default=None, ge=1, le=500),
     user: User = Depends(require_permission("chat:read")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
@@ -288,14 +345,73 @@ def workspace_tree(
     start = _resolve(root, path)
     if not start.is_dir():
         raise AppError("NOT_FOUND", details={"reason": "not_a_directory"})
-    budget = [MAX_ENTRIES, 0]
+    pagination: dict[str, object] = {}
+    if depth is not None or limit is not None or offset:
+        page_limit = int(limit if limit is not None else 200)
+        page_depth = int(depth if depth is not None else 1)
+        children, scan_truncated = _children_sorted(
+            root, start, max_scan=50_000,
+        )
+        total = len(children)
+        page = children[offset:offset + page_limit]
+        items: list[dict[str, object]] = []
+        for child in page:
+            try:
+                item = _entry(root, child)
+            except OSError:
+                continue
+            if page_depth > 1 and item["type"] == "dir":
+                nested_budget = [max(1, page_limit - len(items)), 0]
+                item["children"] = _walk(root, child, 2, nested_budget)
+            items.append(item)
+        end = offset + len(page)
+        has_more = end < total
+        pagination = {
+            "total": total,
+            "offset": offset,
+            "limit": page_limit,
+            "nextOffset": end if has_more else None,
+            "hasMore": has_more,
+        }
+        truncated = has_more or scan_truncated
+    else:
+        budget = [MAX_ENTRIES, 0]
+        items = _walk(root, start, 1, budget)
+        truncated = budget[0] <= 0 or budget[1] == 1
+    from polyopus.domains.documents import service as document_service
+
+    paths: list[str] = []
+
+    def walk_paths(entries: list[dict[str, object]]) -> None:
+        for item in entries:
+            paths.append(f"{workspace.scope_key}/{item['path']}")
+            children = item.get("children")
+            if isinstance(children, list):
+                walk_paths(children)
+
+    walk_paths(items)
+    refs = document_service.document_ids_for_views(
+        conn, tenant_id=user.tenant_id, kind="workspace", view_ids=paths,
+    )
+
+    def annotate(entries: list[dict[str, object]]) -> None:
+        for item in entries:
+            document_id = refs.get(f"{workspace.scope_key}/{item['path']}")
+            if document_id:
+                item["documentId"] = document_id
+            children = item.get("children")
+            if isinstance(children, list):
+                annotate(children)
+
+    annotate(items)
     return {
         "root": str(root),
         "storageBackend": workspace.backend_name,
         "remoteRoot": workspace.remote_root,
         "path": start.relative_to(root).as_posix() if start != root else "",
-        "items": _walk(root, start, 1, budget),
-        "truncated": budget[0] <= 0 or budget[1] == 1,
+        "items": items,
+        "truncated": truncated,
+        **pagination,
     }
 
 
@@ -370,6 +486,14 @@ def write_file(
         if os.path.exists(temp_name):
             os.unlink(temp_name)
     workspace.sync_up(rel)
+    _link_workspace_document(
+        conn, user, workspace, rel,
+        filename=Path(rel).name,
+        sha256=hashlib.sha256(data).hexdigest(),
+        size=len(data),
+        mime=mimetypes.guess_type(rel)[0] or "text/plain",
+        source="workspace.write",
+    )
     storage_scope.record_scope_change(
         conn, tenant_id=user.tenant_id, scope=workspace, rel=rel,
         source="workspace.write",
@@ -449,10 +573,23 @@ def upload_file(
     )
     rel = str(meta["path"])
     workspace.sync_up(rel)
+    _link_workspace_document(
+        conn, user, workspace, rel,
+        filename=str(meta.get("name") or Path(rel).name),
+        sha256=hashlib.sha256(data).hexdigest(),
+        size=len(data),
+        mime=str(
+            body.content_type
+            or mimetypes.guess_type(body.name)[0]
+            or "application/octet-stream"
+        ),
+        source="workspace.upload",
+    )
     storage_scope.record_scope_change(
         conn, tenant_id=user.tenant_id, scope=workspace, rel=rel,
         source="workspace.upload",
     )
+    conn.commit()
     meta["contentType"] = (
         body.content_type
         or mimetypes.guess_type(body.name)[0]
@@ -511,15 +648,27 @@ async def upload_file_multipart(
         )
         rel = str(meta["path"])
         workspace.sync_up(rel)
-        storage_scope.record_scope_change(
-            conn, tenant_id=user.tenant_id, scope=workspace, rel=rel,
-            source="workspace.upload",
-        )
+        from polyopus.platform.storage import sha256_file
+
         content_type = (
             incoming.fields.get("contentType")
             or incoming.fields.get("content_type")
             or incoming.content_type
         )
+        _link_workspace_document(
+            conn, user, workspace, rel,
+            filename=str(meta.get("name") or Path(rel).name),
+            sha256=sha256_file(incoming.path),
+            size=int(str(meta.get("size") or incoming.path.stat().st_size)),
+            mime=str(content_type or mimetypes.guess_type(name)[0]
+                     or "application/octet-stream"),
+            source="workspace.upload",
+        )
+        storage_scope.record_scope_change(
+            conn, tenant_id=user.tenant_id, scope=workspace, rel=rel,
+            source="workspace.upload",
+        )
+        conn.commit()
         meta["contentType"] = (
             content_type
             or mimetypes.guess_type(name)[0]
@@ -548,12 +697,19 @@ def delete_upload(
     target = _resolve(root, path)
     if not target.is_file():
         raise AppError("NOT_FOUND", details={"reason": "not_a_file"})
+    from polyopus.domains.documents import service as document_service
+
+    document_service.unlink_workspace_prefix(
+        conn, tenant_id=user.tenant_id, scope_key=workspace.scope_key,
+        rel=normalized,
+    )
     storage_scope.record_scope_delete_path(
         conn, tenant_id=user.tenant_id, scope=workspace, target=target,
         rel=normalized, source="workspace.delete_upload",
     )
     workspace.delete(normalized)
     target.unlink(missing_ok=True)
+    conn.commit()
     return {"ok": True, "path": path}
 
 
@@ -616,6 +772,12 @@ def rename_entry(
         workspace.rename(source_rel, target_rel)
     else:
         source.rename(target)
+    from polyopus.domains.documents import service as document_service
+
+    document_service.rename_workspace_path(
+        conn, tenant_id=user.tenant_id, scope_key=workspace.scope_key,
+        old_rel=source_rel, new_rel=target_rel,
+    )
     storage_scope.record_scope_path_upserts(
         conn, tenant_id=user.tenant_id, scope=workspace, target=target,
         rel=target_rel, source="workspace.rename",
@@ -655,6 +817,11 @@ def delete_entry(
         shutil.rmtree(target)
     else:
         target.unlink()
+    from polyopus.domains.documents import service as document_service
+
+    document_service.unlink_workspace_prefix(
+        conn, tenant_id=user.tenant_id, scope_key=workspace.scope_key, rel=rel,
+    )
     _audit(conn, user, "workspace.delete", rel)
     return {"ok": True, "path": rel}
 
@@ -692,6 +859,12 @@ def tidy_root(
         storage_scope.record_scope_change(
             conn, tenant_id=user.tenant_id, scope=workspace, rel=new_ref,
             source="workspace.tidy_root",
+        )
+        from polyopus.domains.documents import service as document_service
+
+        document_service.rename_workspace_path(
+            conn, tenant_id=user.tenant_id, scope_key=workspace.scope_key,
+            old_rel=old_ref, new_rel=new_ref,
         )
         agent_scope = scope.startswith("agent:")
         owner_filter = (

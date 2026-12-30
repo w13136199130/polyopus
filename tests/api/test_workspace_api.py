@@ -374,3 +374,47 @@ def test_workspace_write_rejects_hidden_or_managed_root(client: TestClient) -> N
         json={"scope": "user", "path": "outputs", "content": "x"},
     )
     assert managed.status_code == 403
+
+
+def test_workspace_tree_paginates_ten_thousand_files(
+    client: TestClient,
+) -> None:
+    login(client)
+    initial = client.get("/api/v1/workspace/tree", params={"scope": "user"})
+    assert initial.status_code == 200, initial.text
+    root = Path(initial.json()["root"])
+    bulk = root / "bulk"
+    bulk.mkdir()
+    for index in range(10_050):
+        (bulk / f"f-{index:05d}.txt").write_text("x", encoding="utf-8")
+
+    first = client.get("/api/v1/workspace/tree", params={
+        "scope": "user", "path": "bulk", "depth": 1, "limit": 500,
+        "offset": 0,
+    })
+    assert first.status_code == 200, first.text
+    page = first.json()
+    assert page["total"] == 10_050
+    assert len(page["items"]) == 500
+    assert page["nextOffset"] == 500
+    assert page["hasMore"] is True
+    assert page["truncated"] is True
+    assert page["items"][0]["path"] == "bulk/f-00000.txt"
+    assert "children" not in page["items"][0]
+
+    second = client.get("/api/v1/workspace/tree", params={
+        "scope": "user", "path": "bulk", "depth": 1, "limit": 500,
+        "offset": 500,
+    }).json()
+    assert second["items"][0]["path"] == "bulk/f-00500.txt"
+    assert second["nextOffset"] == 1_000
+
+    last = client.get("/api/v1/workspace/tree", params={
+        "scope": "user", "path": "bulk", "depth": 1, "limit": 500,
+        "offset": 10_000,
+    }).json()
+    assert len(last["items"]) == 50
+    assert last["items"][-1]["path"] == "bulk/f-10049.txt"
+    assert last["nextOffset"] is None
+    assert last["hasMore"] is False
+    assert last["truncated"] is False

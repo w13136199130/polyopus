@@ -381,6 +381,7 @@ export const OPENAPI_ROUTES = {
   "GET /api/v1/cron-jobs/{job_id}": "get_cron_job_api_v1_cron_jobs__job_id__get",
   "GET /api/v1/cron-jobs/{job_id}/runs": "cron_job_runs_api_v1_cron_jobs__job_id__runs_get",
   "GET /api/v1/delegations": "list_delegations_api_v1_delegations_get",
+  "GET /api/v1/documents/{document_id}": "get_document_api_v1_documents__document_id__get",
   "GET /api/v1/expert-market": "list_expert_market_api_v1_expert_market_get",
   "GET /api/v1/experts/templates": "list_expert_templates_api_v1_experts_templates_get",
   "GET /api/v1/experts/templates/{template_id}/export": "export_expert_template_api_v1_experts_templates__template_id__export_get",
@@ -2114,6 +2115,20 @@ export interface OpenApiOperations {
     "422": HTTPValidationError;
     };
   };
+  "GET /api/v1/documents/{document_id}": {
+    operationId: "get_document_api_v1_documents__document_id__get";
+    method: "GET";
+    path: "/api/v1/documents/{document_id}";
+    parameters: {
+      path: { document_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
+    responses: {
+    "200": Record<string, unknown>;
+    "422": HTTPValidationError;
+    };
+  };
   "GET /api/v1/expert-market": {
     operationId: "list_expert_market_api_v1_expert_market_get";
     method: "GET";
@@ -3474,7 +3489,7 @@ export interface OpenApiOperations {
     path: "/api/v1/workspace/tree";
     parameters: {
       path: Record<string, never>;
-      query: { path?: string; scope?: string };
+      query: { depth?: number | null; limit?: number | null; offset?: number; path?: string; scope?: string };
     };
     response: Record<string, unknown>;
     responses: {

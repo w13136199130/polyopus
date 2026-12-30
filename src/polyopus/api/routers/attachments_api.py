@@ -6,6 +6,7 @@ import asyncio
 import base64
 import binascii
 import json
+import mimetypes
 import os
 import tempfile
 from pathlib import Path
@@ -190,6 +191,21 @@ def _mirror_to_workspace(
     )
     rel = str(meta["path"])
     scope.sync_up(rel)
+    from polyopus.domains.documents import service as document_service
+
+    if sha256:
+        document_service.link_workspace_file(
+            conn,
+            tenant_id=user.tenant_id,
+            scope_key=scope.scope_key,
+            rel=rel,
+            filename=filename,
+            sha256=sha256,
+            size=int(str(meta.get("size") or source_path.stat().st_size)),
+            mime=mimetypes.guess_type(filename)[0] or "",
+            created_by=user.user_id,
+            metadata={"source": "chat.attachment"},
+        )
     storage_scope.record_scope_change(
         conn, tenant_id=user.tenant_id, scope=scope, rel=rel,
         source="chat.attachment",
@@ -501,11 +517,17 @@ async def retry_attachment(
     row = attachments_svc.get_row(
         conn, tenant_id=user.tenant_id, attachment_id=attachment_id,
     )
-    attachments_svc.ensure_download_access(
-        conn, row, tenant_id=user.tenant_id,
-        thread_id=str(row["thread_id"] or "") or None,
-        viewer_id=user.user_id,
-    )
+    from polyopus.domains.documents import access as document_access
+
+    if not document_access.ensure_view_read(
+        conn, tenant_id=user.tenant_id, user_id=user.user_id,
+        kind="attachment", view_id=attachment_id,
+    ):
+        attachments_svc.ensure_download_access(
+            conn, row, tenant_id=user.tenant_id,
+            thread_id=str(row["thread_id"] or "") or None,
+            viewer_id=user.user_id,
+        )
     row_thread = str(row["thread_id"] or "") or None
     thread_id = row_thread or body.threadId
     if thread_id:

@@ -4,7 +4,7 @@ import {
   useMemo, useRef, useState,
   type DragEvent as ReactDragEvent, type ReactNode,
 } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router";
 import { Button, Dialog, Empty, ErrorState, Loading, useToast } from "@/components/ui";
 import { PageShell } from "@/layouts/PageShell";
@@ -19,7 +19,7 @@ import { useWorkspaceDocs } from "@/features/workspace/api";
 import styles from "./WorkspacePage.module.css";
 
 import {
-  MANAGED_ROOTS, SOURCE_LABELS, displayName, findEntry, flatFiles, formatSize,
+  MANAGED_ROOTS, SOURCE_LABELS, displayName, flatFiles, formatSize,
   iconsFor, isManagedRoot, joinPath, labelOf, leafName, modifiedLabel,
   parentPath, sorted, topLevel, useEscapeToClose, type Props,
 } from "./workspacePageHelpers";
@@ -34,12 +34,20 @@ export function WorkspacePage({
   const scope = scopeProp ?? params.get("scope") ?? "user";
   const label = labelProp ?? params.get("label") ?? ct("我的文件");
   const canWrite = useCan("chat:write");
+  const [dirPath, setDirPath] = useState("");
   const treeQuery = useQuery({
     queryKey: ["workspace-page-tree", scope],
     queryFn: () => workspace.tree(scope),
   });
+  const listQuery = useInfiniteQuery({
+    queryKey: ["workspace-page-dir", scope, dirPath],
+    queryFn: ({ pageParam }) => workspace.tree(
+      scope, dirPath || undefined, { depth: 1, limit: 200, offset: pageParam },
+    ),
+    initialPageParam: 0,
+    getNextPageParam: (last) => last.nextOffset ?? undefined,
+  });
   const docsQuery = useWorkspaceDocs(scope);
-  const [dirPath, setDirPath] = useState("");
   const [preview, setPreview] = useState<string | null>(null);
   const [doc, setDoc] = useState<WorkspaceDoc | null>(null);
   const [docSource, setDocSource] = useState(false);
@@ -69,8 +77,11 @@ export function WorkspacePage({
   const tree = treeQuery.data;
   const items = useMemo(() => tree?.items ?? [], [tree]);
   const docs = docsQuery.data?.items ?? [];
-  const current = dirPath ? findEntry(items, dirPath) : null;
-  const rows = sorted(current?.children ?? items);
+  const dirItems = useMemo(
+    () => listQuery.data?.pages.flatMap((page) => page.items) ?? [],
+    [listQuery.data],
+  );
+  const rows = useMemo(() => sorted(dirItems), [dirItems]);
   const files = flatFiles(items);
   const needle = search.trim().toLowerCase();
   const results = needle
@@ -84,8 +95,12 @@ export function WorkspacePage({
   const allSelected = selectablePaths.length > 0
     && selectablePaths.every((path) => selected.has(path));
 
+  async function refreshAsync() {
+    await Promise.all([treeQuery.refetch(), listQuery.refetch()]);
+  }
+
   function refresh() {
-    void treeQuery.refetch();
+    void refreshAsync();
   }
 
   function selectDir(path: string) {
@@ -171,7 +186,7 @@ export function WorkspacePage({
         failed.push(leafName(path));
       }
     }
-    await treeQuery.refetch();
+    await refreshAsync();
     setSelected(new Set());
     if (failed.length) {
       toast.warning(ct("已移动 {moved} 项，{failed} 项失败：{names}", {
@@ -202,7 +217,7 @@ export function WorkspacePage({
       paths.map((path) => workspace.deleteFile(scope, path)),
     );
     const failed = results.filter((result) => result.status === "rejected").length;
-    await treeQuery.refetch();
+    await refreshAsync();
     setSelected(new Set());
     setBatchDeleteOpen(false);
     setBatchBusy(false);
@@ -221,7 +236,7 @@ export function WorkspacePage({
     toast.clear();
     try {
       await workspace.uploadFile(scope, file, dirPath);
-      await treeQuery.refetch();
+      await refreshAsync();
       setExpanded((prev) => new Set(prev).add(dirPath));
       toast.success(ct("已上传 {name} 到 {dir}", {
         name: file.name,
@@ -245,7 +260,7 @@ export function WorkspacePage({
     try {
       const path = joinPath(dirPath, name);
       await workspace.createFolder(scope, path);
-      await treeQuery.refetch();
+      await refreshAsync();
       setFolderOpen(false);
       setFolderName("");
       selectDir(path);
@@ -271,7 +286,7 @@ export function WorkspacePage({
     try {
       const next = joinPath(parentPath(renameTarget.path), name);
       await workspace.rename(scope, renameTarget.path, next);
-      await treeQuery.refetch();
+      await refreshAsync();
       setRenameTarget(null);
       toast.success(ct("已重命名为 {name}", { name }));
     } catch (cause) {
@@ -289,7 +304,7 @@ export function WorkspacePage({
     toast.clear();
     try {
       await workspace.deleteFile(scope, deleteTarget.path);
-      await treeQuery.refetch();
+      await refreshAsync();
       if (preview === deleteTarget.path
         || preview?.startsWith(`${deleteTarget.path}/`)) {
         setPreview(null);
@@ -310,7 +325,7 @@ export function WorkspacePage({
     setTidyBusy(true);
     try {
       const result = await workspace.tidyRoot(scope);
-      await treeQuery.refetch();
+      await refreshAsync();
       setDirPath("");
       setPreview(null);
       if (result.moved.length) {
@@ -488,7 +503,7 @@ export function WorkspacePage({
             ) : null}
           </div>
 
-          {treeQuery.isError ? (
+          {treeQuery.isError || listQuery.isError ? (
             <ErrorState message={ct("工作区加载失败")} onRetry={refresh} />
           ) : doc ? (
             <div className={styles.docPane} data-testid="workspace-doc-view">
@@ -557,7 +572,7 @@ export function WorkspacePage({
                 </div>
               )}
             </div>
-          ) : treeQuery.isLoading ? (
+          ) : treeQuery.isLoading || listQuery.isLoading ? (
             <Loading label={ct("读取工作区…")} />
           ) : preview ? (
             <div className={styles.previewPane}>
@@ -814,7 +829,25 @@ export function WorkspacePage({
                   </tbody>
                 </table>
               )}
-              {tree?.truncated ? <p className={styles.muted}>{ct("仅显示前 500 项。")}</p> : null}
+              {listQuery.hasNextPage ? (
+                <p className={styles.muted} data-testid="workspace-load-more-row">
+                  {ct("已加载 {loaded} 项，共 {total} 项。", {
+                    loaded: rows.length,
+                    total: listQuery.data?.pages[0]?.total ?? rows.length,
+                  })}{" "}
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    data-testid="workspace-load-more"
+                    disabled={listQuery.isFetchingNextPage}
+                    onClick={() => void listQuery.fetchNextPage()}
+                  >
+                    {listQuery.isFetchingNextPage ? ct("加载中…") : ct("加载更多")}
+                  </Button>
+                </p>
+              ) : tree?.truncated ? (
+                <p className={styles.muted}>{ct("目录树仅显示前 500 项，右侧列表可分页查看全部。")}</p>
+              ) : null}
             </>
           )}
         </section>

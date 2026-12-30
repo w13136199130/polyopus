@@ -1,5 +1,5 @@
 {
-  "count": 423,
+  "count": 424,
   "ops": [
     {
       "method": "DELETE",
@@ -404,6 +404,10 @@
     {
       "method": "GET",
       "path": "/api/v1/delegations"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/documents/{document_id}"
     },
     {
       "method": "GET",

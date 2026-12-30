@@ -2242,9 +2242,16 @@ export const workspace = {
     apiFetch<WorkspaceDocList>(
       `/workspace/docs?scope=${encodeURIComponent(scope)}`,
     )),
-  tree: op("GET", "/workspace/tree", (scope: string = "user", path?: string) => {
+  tree: op("GET", "/workspace/tree", (
+    scope: string = "user",
+    path?: string,
+    options?: { depth?: number; limit?: number; offset?: number },
+  ) => {
     const query = new URLSearchParams({ scope });
     if (path) query.set("path", path);
+    if (options?.depth !== undefined) query.set("depth", String(options.depth));
+    if (options?.limit !== undefined) query.set("limit", String(options.limit));
+    if (options?.offset !== undefined) query.set("offset", String(options.offset));
     return apiFetch<WorkspaceTree>(`/workspace/tree?${query.toString()}`);
   }),
   file: op("GET", "/workspace/file", (scope: string, path: string) =>

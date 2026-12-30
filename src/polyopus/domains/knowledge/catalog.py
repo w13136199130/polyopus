@@ -263,6 +263,19 @@ def _ingest_text(
         "UPDATE knowledge_docs SET chunk_count = ? WHERE doc_id = ?",
         (len(chunks), doc_id),
     )
+    from polyopus.domains.documents import service as document_service
+
+    document = document_service.ensure_document(
+        conn, tenant_id=tenant_id, sha256=sha, size=raw_size,
+        mime=mime, filename=filename,
+    )
+    document_service.link_reference(
+        conn, tenant_id=tenant_id,
+        document_id=str(document["documentId"]),
+        kind="knowledge", view_id=doc_id,
+        path=f"kb/{kb_id}", filename=filename,
+        metadata={"kbId": kb_id, "status": "ready", "mime": mime},
+    )
     conn.execute(
         "UPDATE knowledge_bases SET doc_count = doc_count + 1,"
         " chunk_count = chunk_count + ?, updated_at = ? WHERE kb_id = ?",
@@ -363,14 +376,29 @@ def _record_failed_doc(
     except sqlite3.IntegrityError:
         conn.rollback()
         return
+    from polyopus.domains.documents import service as document_service
+
+    document = document_service.ensure_document(
+        conn, tenant_id=tenant_id, sha256=sha, size=len(raw),
+        mime=mime, filename=filename,
+    )
+    document_service.link_reference(
+        conn, tenant_id=tenant_id,
+        document_id=str(document["documentId"]),
+        kind="knowledge", view_id=doc_id,
+        path=f"kb/{kb_id}", filename=filename,
+        metadata={"kbId": kb_id, "status": "failed", "mime": mime},
+    )
     conn.commit()
 
 
 # ---- documents ---------------------------------------------------------------
 
 
-def _doc_view(row: sqlite3.Row) -> dict[str, Any]:
-    return {
+def _doc_view(
+    row: sqlite3.Row, *, document_id: str = "",
+) -> dict[str, Any]:
+    out = {
         "id": row["doc_id"],
         "docId": row["doc_id"],
         "kbId": row["kb_id"],
@@ -383,6 +411,19 @@ def _doc_view(row: sqlite3.Row) -> dict[str, Any]:
         "chunkCount": int(row["chunk_count"]),
         "createdAt": row["created_at"],
     }
+    if document_id:
+        out["documentId"] = document_id
+    return out
+
+
+def _document_id(
+    conn: sqlite3.Connection, tenant_id: str, doc_id: str,
+) -> str:
+    from polyopus.domains.documents import service as document_service
+
+    return document_service.document_id_for_view(
+        conn, tenant_id=tenant_id, kind="knowledge", view_id=doc_id,
+    )
 
 
 def _doc(
@@ -414,13 +455,24 @@ def list_docs(
         sql += " AND folder = ?"
         params.append(folder)
     sql += " ORDER BY created_at DESC LIMIT 500"
-    return [_doc_view(row) for row in conn.execute(sql, params).fetchall()]
+    return [
+        _doc_view(
+            row,
+            document_id=_document_id(
+                conn, tenant_id, str(row["doc_id"]),
+            ),
+        )
+        for row in conn.execute(sql, params).fetchall()
+    ]
 
 
 def get_doc(
     conn: sqlite3.Connection, doc_id: str, *, tenant_id: str = TENANT,
 ) -> dict[str, Any]:
-    return _doc_view(_doc(conn, doc_id, tenant_id))
+    return _doc_view(
+        _doc(conn, doc_id, tenant_id),
+        document_id=_document_id(conn, tenant_id, doc_id),
+    )
 
 
 def preview_doc(
@@ -452,7 +504,9 @@ def preview_doc(
         (tenant_id, doc_id, offset, cap),
     ).fetchall()
     return {
-        "doc": _doc_view(row),
+        "doc": _doc_view(
+            row, document_id=_document_id(conn, tenant_id, doc_id),
+        ),
         "anchorChunkId": chunk_id if anchor_idx is not None else None,
         "anchorIdx": anchor_idx,
         "chunks": [
@@ -486,6 +540,11 @@ def delete_doc(
         " updated_at = ? WHERE tenant_id = ? AND kb_id = ?",
         (str(row["kb_id"]), str(row["kb_id"]), now, tenant_id, str(row["kb_id"])),
     )
+    from polyopus.domains.documents import service as document_service
+
+    document_service.unlink_reference(
+        conn, tenant_id=tenant_id, kind="knowledge", view_id=doc_id,
+    )
     conn.commit()
     _reindex_kb(conn, str(row["kb_id"]))
 
@@ -499,7 +558,9 @@ def reindex_doc(
     _schedule_embedding_job(
         conn, tenant_id=tenant_id, kb_id=kb_id, doc_id=doc_id, kind="embed",
     )
-    return _doc_view(row)
+    return _doc_view(
+        row, document_id=_document_id(conn, tenant_id, doc_id),
+    )
 
 
 def reindex_all(
@@ -514,5 +575,3 @@ def reindex_all(
 
 
 # ---- retrieval ----------------------------------------------------------------
-
-

@@ -251,10 +251,16 @@ def get_doc(
     user: User = Depends(require_permission("knowledge:read")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
-    kb_id = service.doc_kb_id(conn, doc_id, tenant_id=user.tenant_id)
-    service.ensure_access(
-        conn, kb_id, tenant_id=user.tenant_id, user_id=user.user_id,
-    )
+    from polyopus.domains.documents import access as document_access
+
+    if not document_access.ensure_view_read(
+        conn, tenant_id=user.tenant_id, user_id=user.user_id,
+        kind="knowledge", view_id=doc_id,
+    ):
+        kb_id = service.doc_kb_id(conn, doc_id, tenant_id=user.tenant_id)
+        service.ensure_access(
+            conn, kb_id, tenant_id=user.tenant_id, user_id=user.user_id,
+        )
     return service.get_doc(conn, doc_id, tenant_id=user.tenant_id)
 
 
@@ -268,10 +274,16 @@ def preview_doc(
 ) -> dict[str, object]:
     """Chunk preview of a document; ``chunkId`` anchors it at one chunk (the
     target of a chat citation jump)."""
-    kb_id = service.doc_kb_id(conn, doc_id, tenant_id=user.tenant_id)
-    service.ensure_access(
-        conn, kb_id, tenant_id=user.tenant_id, user_id=user.user_id,
-    )
+    from polyopus.domains.documents import access as document_access
+
+    if not document_access.ensure_view_read(
+        conn, tenant_id=user.tenant_id, user_id=user.user_id,
+        kind="knowledge", view_id=doc_id,
+    ):
+        kb_id = service.doc_kb_id(conn, doc_id, tenant_id=user.tenant_id)
+        service.ensure_access(
+            conn, kb_id, tenant_id=user.tenant_id, user_id=user.user_id,
+        )
     return service.preview_doc(
         conn, doc_id, tenant_id=user.tenant_id, limit=limit, chunk_id=chunk_id,
     )

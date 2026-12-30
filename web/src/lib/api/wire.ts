@@ -101,6 +101,11 @@ export interface WorkspaceTree {
   path: string;
   items: WorkspaceEntry[];
   truncated: boolean;
+  total?: number;
+  offset?: number;
+  limit?: number;
+  nextOffset?: number | null;
+  hasMore?: boolean;
 }
 
 export interface WorkspaceUpload {
@@ -2101,4 +2106,3 @@ export interface AgentSkillBindingItem {
   skillId: string;
   enabled: boolean;
 }
-

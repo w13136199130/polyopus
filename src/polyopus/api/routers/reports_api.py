@@ -124,6 +124,12 @@ def download_document(
     user: User = Depends(require_permission("knowledge:read")),
     conn: Connection = Depends(get_db),
 ) -> FileResponse:
+    from polyopus.domains.documents import access as document_access
+
+    document_access.ensure_view_read(
+        conn, tenant_id=user.tenant_id, user_id=user.user_id,
+        kind="report", view_id=report_id,
+    )
     settings = _settings(request)
     target, filename, mime = service.source_path(
         conn,
@@ -249,6 +255,17 @@ def download_extraction(
     user: User = Depends(require_permission("knowledge:read")),
     conn: Connection = Depends(get_db),
 ) -> FileResponse:
+    from polyopus.domains.documents import access as document_access
+
+    clean_fmt = str(format or "md").lower()
+    if clean_fmt in ("markdown", "md"):
+        clean_fmt = "md"
+    elif clean_fmt in ("doc", "docx", "word"):
+        clean_fmt = "docx"
+    document_access.ensure_view_read(
+        conn, tenant_id=user.tenant_id, user_id=user.user_id,
+        kind="export", view_id=f"{run_id}:{clean_fmt}",
+    )
     settings = _settings(request)
     target, filename, mime = service.run_file(
         conn,

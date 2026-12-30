@@ -404,7 +404,12 @@ def create_attachment(
         (tenant_id, owner, content_sha, thread_id or ""),
     ).fetchone()
     if existing is not None:
+        document_id = _link_attachment_document(
+            conn, cast(sqlite3.Row, existing),
+        )
+        conn.commit()
         out = attachment_view(conn, cast(sqlite3.Row, existing))
+        out["documentId"] = document_id
         out["deduplicated"] = True
         return out
     is_image = resolved_mime.startswith("image/")
@@ -471,6 +476,15 @@ def create_attachment(
                 sha, now,
             ),
         )
+        inserted = conn.execute(
+            "SELECT * FROM attachments WHERE attachment_id = ?"
+            " AND tenant_id = ?",
+            (attachment_id, tenant_id),
+        ).fetchone()
+        assert inserted is not None
+        document_id = _link_attachment_document(
+            conn, cast(sqlite3.Row, inserted),
+        )
         outbox.record_change(
             conn,
             tenant_id=tenant_id,
@@ -521,6 +535,7 @@ def create_attachment(
     assert row is not None
     out = _view(row)
     out["artifactId"] = artifact_id
+    out["documentId"] = document_id
     return out
 
 
@@ -543,7 +558,57 @@ def attachment_view(conn: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any
     )
     if artifact_id:
         out["artifactId"] = artifact_id
+    from polyopus.domains.documents import service as document_service
+
+    document_id = document_service.document_id_for_view(
+        conn, tenant_id=str(row["tenant_id"]), kind="attachment",
+        view_id=str(row["attachment_id"]),
+    )
+    if document_id:
+        out["documentId"] = document_id
     return out
+
+
+def _link_attachment_document(
+    conn: sqlite3.Connection, row: sqlite3.Row,
+) -> str:
+    """P1-11: link this attachment/artifact view to its logical Document."""
+    from polyopus.domains.documents import service as document_service
+
+    tenant_id = str(row["tenant_id"])
+    attachment_id = str(row["attachment_id"])
+    document = document_service.ensure_document(
+        conn,
+        tenant_id=tenant_id,
+        sha256=str(row["sha256"]),
+        size=int(row["size"] or 0),
+        mime=str(row["mime"] or ""),
+        filename=str(row["filename"] or ""),
+        blob_kind="attachments",
+        blob_key=str(row["storage_key"] or ""),
+        created_by=str(row["owner_id"] or ""),
+    )
+    document_id = str(document["documentId"])
+    document_service.link_reference(
+        conn, tenant_id=tenant_id, document_id=document_id,
+        kind="attachment", view_id=attachment_id,
+        filename=str(row["filename"] or ""),
+        metadata={
+            "mime": str(row["mime"] or ""),
+            "size": int(row["size"] or 0),
+            "threadId": str(row["thread_id"] or ""),
+            "storageKey": str(row["storage_key"] or ""),
+        },
+    )
+    artifact_id = _artifact_id_for(conn, tenant_id, attachment_id)
+    if artifact_id:
+        document_service.link_reference(
+            conn, tenant_id=tenant_id, document_id=document_id,
+            kind="artifact", view_id=artifact_id,
+            filename=str(row["filename"] or ""),
+            metadata={"ref": f"attachment://{attachment_id}"},
+        )
+    return document_id
 
 
 def download_path(

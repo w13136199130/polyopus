@@ -56,6 +56,8 @@
     "plan_executions": "Per-revision confirmed plan executions introduced by migration 0126 (P1-02)",
     "orchestration_decisions": "Queryable auto-dispatch decisions introduced by migration 0128 (P1-04)",
     "tool_evidence": "Bounded cross-turn tool evidence introduced by migration 0130 (P1-07)",
-    "report_review_edits": "Human report-review field revisions introduced by migration 0134 (P1-09)"
+    "report_review_edits": "Human report-review field revisions introduced by migration 0134 (P1-09)",
+    "documents": "Unified logical documents introduced by migration 0136 (P1-11)",
+    "document_refs": "Per-view document references introduced by migration 0136 (P1-11)"
   }
 }
