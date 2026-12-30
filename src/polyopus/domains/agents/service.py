@@ -166,6 +166,11 @@ def _view(
                 backend_id=str(row["storage_backend_id"] or ""),
             )
         ),
+        "orchestrationMode": str(config.get("orchestrationMode") or "off"),
+        "orchestrationBudget": (
+            config.get("orchestrationBudget")
+            if isinstance(config.get("orchestrationBudget"), dict) else {}
+        ),
         "market": config.get("market") if isinstance(config.get("market"), dict) else None,
         "createdAt": row["created_at"],
         "updatedAt": row["updated_at"],
@@ -346,6 +351,8 @@ def create_agent(
     system_prompt: str | None = None,
     storage_backend_id: str | None = None,
     workspace_root: Path | None = None,
+    orchestration_mode: str | None = None,
+    orchestration_budget: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     name = name.strip()
     if not name:
@@ -375,11 +382,19 @@ def create_agent(
     )
     # CAP-25: `tools` used to live here but the live source is tool_settings;
     # it is no longer written. `knowledge` remains the expert-default KB list.
-    config = {
+    config: dict[str, Any] = {
         "systemPrompt": system_prompt or "",
         "model": model or "",
         "knowledge": [],
     }
+    if orchestration_mode is not None:
+        if orchestration_mode not in ("off", "ask", "auto"):
+            raise AppError(
+                "VALIDATION_FAILED", details={"field": "orchestrationMode"},
+            )
+        config["orchestrationMode"] = orchestration_mode
+    if orchestration_budget is not None:
+        config["orchestrationBudget"] = orchestration_budget
     params = (
         tenant_id, agent_id, name, description, model, binding,
         created_by, now, now,
@@ -465,6 +480,8 @@ def update_agent(
     visibility: str | None = None,
     storage_backend_id: str | None = None,
     knowledge: list[str] | None = None,
+    orchestration_mode: str | None = None,
+    orchestration_budget: dict[str, Any] | None = None,
     by: str = "system",
 ) -> dict[str, Any]:
     current = get_agent(conn, tenant_id=tenant_id, agent_id=agent_id)
@@ -549,7 +566,12 @@ def update_agent(
                 raise AppError("CONFLICT", details={"reason": "publish_first"})
         updates.append("status = ?")
         params.append(status)
-    if name is not None or model is not None or system_prompt is not None or color is not None or tagline is not None or mbti is not None or knowledge is not None:
+    if (
+        name is not None or model is not None or system_prompt is not None
+        or color is not None or tagline is not None or mbti is not None
+        or knowledge is not None or orchestration_mode is not None
+        or orchestration_budget is not None
+    ):
         config = _draft_config(conn, agent_id)
         if knowledge is not None:
             config["knowledge"] = clean_knowledge or []
@@ -576,12 +598,24 @@ def update_agent(
                 config["mbti"] = clean_mbti
             else:
                 config.pop("mbti", None)
+        if orchestration_mode is not None:
+            if orchestration_mode not in ("off", "ask", "auto"):
+                raise AppError(
+                    "VALIDATION_FAILED", details={"field": "orchestrationMode"},
+                )
+            config["orchestrationMode"] = orchestration_mode
+        if orchestration_budget is not None:
+            config["orchestrationBudget"] = orchestration_budget
         conn.execute(
             "UPDATE agent_versions SET config_json = ? WHERE agent_id = ?"
             " AND version = 0",
             (json.dumps(config, ensure_ascii=False), agent_id),
         )
-    if updates or system_prompt is not None or color is not None or tagline is not None or mbti is not None or knowledge is not None:
+    if (
+        updates or system_prompt is not None or color is not None
+        or tagline is not None or mbti is not None or knowledge is not None
+        or orchestration_mode is not None or orchestration_budget is not None
+    ):
         updates.append("updated_at = ?")
         params.append(_now())
         updates.append("version = version + 1")

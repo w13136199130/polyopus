@@ -159,6 +159,7 @@ def process_one(
                 )
             )
             _advance_plan_after_turn(conn, turn_id)
+            _maybe_auto_dispatch(conn, turn_id)
             return result
     except lease.LeaseLost as exc:
         # Another worker owns this run now; do not fail its turn.
@@ -199,6 +200,49 @@ def _advance_plan_after_turn(conn: Connection, turn_id: str) -> None:
         )
     except Exception as exc:  # noqa: BLE001 - a plan advance must not kill a turn
         tlog.log(logger, 30, "plan_advance_failed", turn_id=turn_id, error=str(exc))
+
+
+def _maybe_auto_dispatch(conn: Connection, turn_id: str) -> None:
+    """P1-04: opt-in auto-dispatch runs once on a completed human Act turn."""
+    try:
+        from polyopus.domains.orchestration import auto_dispatch
+
+        row = conn.execute(
+            "SELECT t.tenant_id, t.thread_id, t.status, t.mode, t.plan_id,"
+            " th.owner_id FROM turns t JOIN threads th"
+            " ON th.tenant_id = t.tenant_id AND th.thread_id = t.thread_id"
+            " WHERE t.turn_id = ?",
+            (turn_id,),
+        ).fetchone()
+        if row is None:
+            return
+        if (
+            str(row["status"]) != "completed"
+            or str(row["mode"] or "act") != "act"
+            or (row["plan_id"] and str(row["plan_id"]))
+            or str(row["owner_id"] or "") == "system"
+        ):
+            return
+        run = conn.execute(
+            "SELECT run_id FROM runs WHERE turn_id = ?"
+            " ORDER BY attempt DESC, id DESC LIMIT 1",
+            (turn_id,),
+        ).fetchone()
+        message = conn.execute(
+            "SELECT content FROM messages WHERE turn_id = ? AND role = 'user'"
+            " ORDER BY seq LIMIT 1",
+            (turn_id,),
+        ).fetchone()
+        if run is None or message is None:
+            return
+        auto_dispatch.maybe_dispatch(
+            conn, EventStore(conn), tenant_id=str(row["tenant_id"]),
+            thread_id=str(row["thread_id"]), turn_id=turn_id,
+            run_id=str(run["run_id"]), owner_id=str(row["owner_id"]),
+            content=str(message["content"] or ""), workspace=_workspace(),
+        )
+    except Exception as exc:  # noqa: BLE001 - routing must not fail a turn
+        tlog.log(logger, 30, "auto_dispatch_failed", turn_id=turn_id, error=str(exc))
 
 
 def _recover_once(

@@ -19,7 +19,7 @@ export interface AgentConfigCopyBody { modules: Array<string>; sourceAgentId: st
 export interface AgentConfigCopyResult { copied: Record<string, number>; modules: Array<string>; skipped: Record<string, number>; sourceAgentId: string; targetAgentId: string; warnings: Array<string> }
 export interface AgentConfigResetBody { module: string }
 export interface AgentConfigResetResult { agentId: string; cleared: number; module: string }
-export interface AgentCreateBody { description?: string | null; model?: string | null; name: string; storageBackendId?: string | null; systemPrompt?: string | null }
+export interface AgentCreateBody { description?: string | null; model?: string | null; name: string; orchestrationBudget?: Record<string, unknown> | null; orchestrationMode?: string | null; storageBackendId?: string | null; systemPrompt?: string | null }
 export interface AgentDeleteResponse { agentId: string; ok: boolean }
 export interface AgentEffective { agentId: string; channels: Array<string>; connectors: Array<string>; knowledge: Array<string>; memory: AgentEffectiveMemory; model: string | null; promptHash: string; provenance: Record<string, CapabilitySource>; skills: Array<string>; subagents: Array<string>; tools: Array<string>; versionId: string | null }
 export interface AgentEffectiveMemory { captureMode?: string; enabled: boolean; scope: string }
@@ -32,7 +32,7 @@ export interface AgentFileWriteBody { content: string }
 export interface AgentFromTemplateRequest { description?: string | null; model?: string | null; name?: string | null; storageBackendId?: string | null; templateId: string }
 export interface AgentListResponse { items: Array<AgentRow>; templates: Array<AgentTemplate>; tiers?: Array<CapabilityTier> }
 export interface AgentMarketInfo { name?: string; packId?: string; slug?: string; source?: string }
-export interface AgentPatchBody { avatar?: string | null; color?: string | null; description?: string | null; knowledge?: Array<string> | null; mbti?: string | null; model?: string | null; name?: string | null; status?: string | null; storageBackendId?: string | null; systemPrompt?: string | null; tagline?: string | null; visibility?: string | null }
+export interface AgentPatchBody { avatar?: string | null; color?: string | null; description?: string | null; knowledge?: Array<string> | null; mbti?: string | null; model?: string | null; name?: string | null; orchestrationBudget?: Record<string, unknown> | null; orchestrationMode?: string | null; status?: string | null; storageBackendId?: string | null; systemPrompt?: string | null; tagline?: string | null; visibility?: string | null }
 export interface AgentRollbackBody { version: number }
 export interface AgentRow { agentId: string; avatar?: string; color?: string; createdAt: number; createdBy?: string; description: string | null; draftModel?: string; draftSystemPrompt?: string; id: string; knowledge?: Array<string>; market?: AgentMarketInfo | null; mbti?: string; model: string | null; name: string; status: "draft" | "published" | "disabled"; storageBackend?: string; storageBackendId?: string; storageRoot?: string; systemPrompt: string; tagline?: string; tools?: Array<string>; updatedAt: number; version: number; visibility?: "private" | "all"; workspaceDir?: string }
 export interface AgentSkillBinding { description: string; emoji: string; enabled: boolean; name: string; packId: string; packName: string; path: string; skillId: string }
@@ -457,6 +457,8 @@ export const OPENAPI_ROUTES = {
   "GET /api/v1/threads/{thread_id}/events": "replay_events_api_v1_threads__thread_id__events_get",
   "GET /api/v1/threads/{thread_id}/export": "export_thread_api_v1_threads__thread_id__export_get",
   "GET /api/v1/threads/{thread_id}/messages": "list_messages_api_v1_threads__thread_id__messages_get",
+  "GET /api/v1/threads/{thread_id}/orchestration/decisions": "list_orchestration_decisions_api_v1_threads__thread_id__orchestration_decisions_get",
+  "GET /api/v1/threads/{thread_id}/orchestration/policy": "get_orchestration_policy_api_v1_threads__thread_id__orchestration_policy_get",
   "GET /api/v1/threads/{thread_id}/plans": "list_thread_plans_api_v1_threads__thread_id__plans_get",
   "GET /api/v1/threads/{thread_id}/trace": "thread_trace_api_v1_threads__thread_id__trace_get",
   "GET /api/v1/tickets": "list_tickets_api_v1_tickets_get",
@@ -646,6 +648,7 @@ export const OPENAPI_ROUTES = {
   "POST /api/v1/threads/bulk": "bulk_threads_api_v1_threads_bulk_post",
   "POST /api/v1/threads/{thread_id}/branch": "branch_thread_api_v1_threads__thread_id__branch_post",
   "POST /api/v1/threads/{thread_id}/compact": "compact_thread_api_v1_threads__thread_id__compact_post",
+  "POST /api/v1/threads/{thread_id}/orchestration/stop": "stop_orchestration_api_v1_threads__thread_id__orchestration_stop_post",
   "POST /api/v1/threads/{thread_id}/plans": "create_thread_plan_api_v1_threads__thread_id__plans_post",
   "POST /api/v1/threads/{thread_id}/read": "mark_thread_read_api_v1_threads__thread_id__read_post",
   "POST /api/v1/threads/{thread_id}/turns": "post_turn_api_v1_threads__thread_id__turns_post",
@@ -3166,6 +3169,34 @@ export interface OpenApiOperations {
     response: MessageListResponse;
     responses: {
     "200": MessageListResponse;
+    "422": HTTPValidationError;
+    };
+  };
+  "GET /api/v1/threads/{thread_id}/orchestration/decisions": {
+    operationId: "list_orchestration_decisions_api_v1_threads__thread_id__orchestration_decisions_get";
+    method: "GET";
+    path: "/api/v1/threads/{thread_id}/orchestration/decisions";
+    parameters: {
+      path: { thread_id: string };
+      query: { cursor?: string | null; limit?: number };
+    };
+    response: Record<string, unknown>;
+    responses: {
+    "200": Record<string, unknown>;
+    "422": HTTPValidationError;
+    };
+  };
+  "GET /api/v1/threads/{thread_id}/orchestration/policy": {
+    operationId: "get_orchestration_policy_api_v1_threads__thread_id__orchestration_policy_get";
+    method: "GET";
+    path: "/api/v1/threads/{thread_id}/orchestration/policy";
+    parameters: {
+      path: { thread_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
+    responses: {
+    "200": Record<string, unknown>;
     "422": HTTPValidationError;
     };
   };
@@ -5917,6 +5948,20 @@ export interface OpenApiOperations {
     response: CompactResult;
     responses: {
     "200": CompactResult;
+    "422": HTTPValidationError;
+    };
+  };
+  "POST /api/v1/threads/{thread_id}/orchestration/stop": {
+    operationId: "stop_orchestration_api_v1_threads__thread_id__orchestration_stop_post";
+    method: "POST";
+    path: "/api/v1/threads/{thread_id}/orchestration/stop";
+    parameters: {
+      path: { thread_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
+    responses: {
+    "200": Record<string, unknown>;
     "422": HTTPValidationError;
     };
   };

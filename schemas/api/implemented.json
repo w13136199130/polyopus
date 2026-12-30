@@ -1,5 +1,5 @@
 {
-  "count": 416,
+  "count": 419,
   "ops": [
     {
       "method": "DELETE",
@@ -712,6 +712,14 @@
     {
       "method": "GET",
       "path": "/api/v1/threads/{thread_id}/messages"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/threads/{thread_id}/orchestration/decisions"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/threads/{thread_id}/orchestration/policy"
     },
     {
       "method": "GET",
@@ -1468,6 +1476,10 @@
     {
       "method": "POST",
       "path": "/api/v1/threads/{thread_id}/compact"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/threads/{thread_id}/orchestration/stop"
     },
     {
       "method": "POST",

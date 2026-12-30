@@ -73,6 +73,14 @@ class AgentCreateBody(BaseModel):
         default=None,
         validation_alias=AliasChoices("storageBackendId", "storage_backend_id"),
     )
+    orchestration_mode: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("orchestrationMode", "orchestration_mode"),
+    )
+    orchestration_budget: dict[str, object] | None = Field(
+        default=None,
+        validation_alias=AliasChoices("orchestrationBudget", "orchestration_budget"),
+    )
 
 
 class AgentBundleImportBody(BaseModel):
@@ -132,6 +140,14 @@ class AgentPatchBody(BaseModel):
     storage_backend_id: str | None = Field(
         default=None,
         validation_alias=AliasChoices("storageBackendId", "storage_backend_id"),
+    )
+    orchestration_mode: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("orchestrationMode", "orchestration_mode"),
+    )
+    orchestration_budget: dict[str, object] | None = Field(
+        default=None,
+        validation_alias=AliasChoices("orchestrationBudget", "orchestration_budget"),
     )
 
 
@@ -300,6 +316,8 @@ def create_agent(
         name=body.name, description=body.description, model=body.model,
         system_prompt=body.system_prompt,
         storage_backend_id=body.storage_backend_id,
+        orchestration_mode=body.orchestration_mode,
+        orchestration_budget=body.orchestration_budget,
         workspace_root=request.app.state.settings.workspace_dir,
     ), request, user, conn)
 
@@ -558,6 +576,8 @@ def update_agent(
         mbti=body.mbti, visibility=body.visibility,
         knowledge=body.knowledge,
         storage_backend_id=body.storage_backend_id,
+        orchestration_mode=body.orchestration_mode,
+        orchestration_budget=body.orchestration_budget,
         by=user.user_id,
     ), request, user, conn)
 

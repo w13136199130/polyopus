@@ -14,6 +14,7 @@ import json
 import secrets
 import sqlite3
 import time
+from pathlib import Path
 from typing import Any, cast
 
 from polyopus.platform.errors import AppError
@@ -199,6 +200,30 @@ def validate_plan_payload(payload: object) -> dict[str, Any]:
             entry.get("assignee") or entry.get("memberAgentId")
             or entry.get("agentId") or "",
         ).strip()
+        executor = str(
+            entry.get("executor")
+            or (
+                "subagent"
+                if entry.get("subagentId") or entry.get("subagent_id")
+                else "main"
+            ),
+        ).strip().lower()
+        if executor not in ("main", "subagent"):
+            raise AppError(
+                "VALIDATION_FAILED",
+                details={"field": f"tasks[{index}].executor"},
+            )
+        subagent_id = str(
+            entry.get("subagentId") or entry.get("subagent_id")
+            or (assignee if executor == "subagent" else ""),
+        ).strip()
+        if executor == "subagent" and not subagent_id:
+            raise AppError(
+                "VALIDATION_FAILED",
+                details={
+                    "field": f"tasks[{index}].subagentId", "reason": "required",
+                },
+            )
         priority_raw = entry.get("priority", 0)
         try:
             priority = int(str(priority_raw or 0))
@@ -209,6 +234,8 @@ def validate_plan_payload(payload: object) -> dict[str, Any]:
             "description": description,
             "deps": deps[:50],
             "assignee": assignee[:128],
+            "executor": executor,
+            "subagentId": subagent_id[:128],
             "acceptance": _clean_str_list(
                 entry.get(
                     "acceptance",
@@ -435,14 +462,14 @@ def _insert_revision(
             "INSERT INTO plan_tasks (tenant_id, plan_id, revision, task_id,"
             " seq, description, deps_json, assignee, acceptance_json,"
             " budget_json, expected_artifacts_json, priority, status,"
-            " updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,"
-            " 'pending', ?)",
+            " updated_at, executor, subagent_id) VALUES (?, ?, ?, ?, ?, ?,"
+            " ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)",
             (
                 tenant_id, plan_id, revision, task["taskId"], seq,
                 task["description"], _dumps(task["deps"]), task["assignee"],
                 _dumps(task["acceptance"]), _dumps(task["budget"]),
                 _dumps(task["expectedArtifacts"]), int(task["priority"]),
-                now,
+                now, task["executor"], task["subagentId"] or None,
             ),
         )
 
@@ -457,6 +484,9 @@ def _task_view(row: sqlite3.Row) -> dict[str, Any]:
         "description": str(row["description"]),
         "deps": _loads(row["deps_json"], []),
         "assignee": str(row["assignee"] or ""),
+        "executor": str(row["executor"] or "main"),
+        "subagentId": row["subagent_id"],
+        "subagentRunId": row["subagent_run_id"],
         "acceptance": _loads(row["acceptance_json"], []),
         "budget": _loads(row["budget_json"], {}),
         "expectedArtifacts": _loads(row["expected_artifacts_json"], []),
@@ -551,6 +581,7 @@ def _plan_view(
         "updatedAt": int(rev["updated_at"]),
         "confirmedBy": rev["confirmed_by"],
         "confirmedAt": rev["confirmed_at"],
+        "origin": str(plan["origin"] or "user"),
         "tasks": tasks,
         "executions": executions,
         "revisions": revisions,
@@ -612,6 +643,7 @@ def submit_plan(
     by: str | None = None,
     source_turn_id: str | None = None,
     run_id: str | None = None,
+    origin: str = "user",
 ) -> dict[str, Any]:
     normalized = validate_plan_payload(payload)
     now = _now()
@@ -692,9 +724,9 @@ def submit_plan(
         revision = 1
         conn.execute(
             "INSERT INTO plans (tenant_id, plan_id, thread_id, created_by,"
-            " current_revision, status, created_at, updated_at)"
-            " VALUES (?, ?, ?, ?, 1, 'pending_confirmation', ?, ?)",
-            (tenant_id, plan_id, thread_id, creator, now, now),
+            " current_revision, status, created_at, updated_at, origin)"
+            " VALUES (?, ?, ?, ?, 1, 'pending_confirmation', ?, ?, ?)",
+            (tenant_id, plan_id, thread_id, creator, now, now, origin),
         )
         _insert_revision(
             conn, tenant_id=tenant_id, plan_id=plan_id, revision=1,
@@ -977,6 +1009,87 @@ def _sync_task_from_turn(
     return True
 
 
+def _sync_task_from_subagent(
+    conn: sqlite3.Connection,
+    *,
+    tenant_id: str,
+    task: sqlite3.Row,
+    now: int,
+) -> bool:
+    run_id = str(task["subagent_run_id"] or "")
+    if not run_id or str(task["status"]) in TERMINAL_TASK_STATUSES:
+        return False
+    row = conn.execute(
+        "SELECT * FROM subagent_runs WHERE tenant_id = ? AND delegation_id = ?",
+        (tenant_id, run_id),
+    ).fetchone()
+    if row is None:
+        return False
+    raw_status = str(row["status"])
+    mapped = {
+        "queued": "running",
+        "running": "running",
+        "waiting_approval": "needs_approval",
+        "completed": "done",
+        "failed": "failed",
+        "cancelled": "failed",
+    }.get(raw_status, "running")
+    result_raw = _loads(row["result_json"], None)
+    result: dict[str, Any] | None = (
+        result_raw if isinstance(result_raw, dict) else None
+    )
+    if mapped == "done":
+        if result is None:
+            result = {"status": "done", "runId": run_id}
+        result = {**result, "status": "done", "runId": run_id}
+    elif mapped == "failed":
+        error = _loads(row["error_json"], None)
+        if not isinstance(error, dict):
+            error = {"code": "SUBAGENT_FAILED", "message": raw_status}
+        if result is None:
+            result = {"status": "failed", "runId": run_id}
+        else:
+            result = {**result, "status": "failed", "runId": run_id}
+    elif mapped == "needs_approval":
+        result = {
+            "status": "needs_approval", "runId": run_id,
+            "summary": (
+                str(result.get("summary") or "")
+                if isinstance(result, dict) else ""
+            ),
+        }
+    else:
+        result = {"status": "running", "runId": run_id}
+    error = _loads(row["error_json"], None)
+    artifacts = _loads(row["artifacts_json"], []) if "artifacts_json" in row.keys() else []
+    if not artifacts and isinstance(result_raw, dict):
+        artifacts = result_raw.get("artifacts") or []
+    usage = _loads(row["usage_json"], {})
+    ended = now if mapped in ("done", "failed") else None
+    if (
+        str(task["status"]) == mapped
+        and str(task["run_id"] or "") == run_id
+        and _loads(task["result_json"], None) == result
+        and _loads(task["error_json"], None) == error
+        and _loads(task["artifacts_json"], []) == artifacts
+        and _loads(task["usage_json"], {}) == usage
+    ):
+        return False
+    conn.execute(
+        "UPDATE plan_tasks SET status = ?, run_id = ?, result_json = ?,"
+        " error_json = ?, artifacts_json = ?, usage_json = ?,"
+        " started_at = COALESCE(started_at, ?), ended_at = ?,"
+        " updated_at = ? WHERE id = ?",
+        (
+            mapped, run_id, _dumps(result) if result is not None else None,
+            _dumps(error) if isinstance(error, dict) else None,
+            _dumps(artifacts), _dumps(usage), now, ended, now,
+            int(task["id"]),
+        ),
+    )
+    return True
+
+
 def _cascade_skip(
     conn: sqlite3.Connection,
     *,
@@ -1032,8 +1145,97 @@ def _execution_active(conn: sqlite3.Connection, *, tenant_id: str, plan_id: str)
     return row is not None
 
 
+def _start_subagent_task(
+    conn: sqlite3.Connection,
+    store: Any,
+    *,
+    tenant_id: str,
+    execution: sqlite3.Row,
+    task: sqlite3.Row,
+    revision: sqlite3.Row,
+    workspace: Path | None,
+) -> str:
+    """Create a durable child run for a plan task with executor=subagent."""
+    import asyncio
+    import json
+
+    source_turn_id = str(revision["source_turn_id"] or "")
+    if not source_turn_id:
+        raise AppError(
+            "CONFLICT",
+            details={"reason": "plan_no_source_turn", "taskId": str(task["task_id"])},
+        )
+    run_row = conn.execute(
+        "SELECT run_id FROM runs WHERE tenant_id = ? AND turn_id = ?"
+        " ORDER BY attempt DESC, id DESC LIMIT 1",
+        (tenant_id, source_turn_id),
+    ).fetchone()
+    if run_row is None:
+        raise AppError(
+            "CONFLICT",
+            details={"reason": "plan_no_parent_run", "taskId": str(task["task_id"])},
+        )
+    thread = conn.execute(
+        "SELECT agent_id FROM threads WHERE tenant_id = ? AND thread_id = ?",
+        (tenant_id, str(execution["thread_id"])),
+    ).fetchone()
+    parent_agent_id = (
+        str(thread["agent_id"]) if thread is not None and thread["agent_id"] else None
+    )
+    if not parent_agent_id:
+        raise AppError(
+            "CONFLICT",
+            details={"reason": "plan_no_parent_agent", "taskId": str(task["task_id"])},
+        )
+    subagent_id = str(
+        task["subagent_id"] or task["assignee"] or "",
+    ).strip()
+    if not subagent_id:
+        raise AppError(
+            "VALIDATION_FAILED",
+            details={"field": "subagentId", "reason": "required"},
+        )
+    from polyopus.domains.agents.models import Registry
+    from polyopus.workers import delegation as delegation_worker
+    from polyopus.workers.engine_common import EngineConfig
+
+    arguments_json = json.dumps({
+        "agent_id": subagent_id,
+        "task": str(task["description"]),
+    }, ensure_ascii=False)
+    handle = asyncio.run(delegation_worker._delegate_to_subagent(
+        conn, store,
+        tenant_id=tenant_id, thread_id=str(execution["thread_id"]),
+        parent_turn_id=source_turn_id, run_id=str(run_row["run_id"]),
+        call_id="plan_" + str(task["task_id"]),
+        owner="plan-executor", parent_agent_id=parent_agent_id,
+        arguments_json=arguments_json,
+        parent_user=str(revision["summary"] or task["description"]),
+        workspace=workspace, registry=Registry(conn, tenant_id=tenant_id),
+        cfg=EngineConfig(
+            workspace=workspace, workspace_scoped=False,
+            durable_subagents=True,
+        ),
+    ))
+    delegation_id = str(handle.get("delegationId") or "")
+    if not delegation_id:
+        raise AppError(
+            "CONFLICT",
+            details={"reason": "plan_subagent_not_started"},
+        )
+    budget = _loads(task["budget_json"], {})
+    if isinstance(budget, dict) and budget:
+        conn.execute(
+            "UPDATE subagent_runs SET budget_json = ? WHERE tenant_id = ?"
+            " AND delegation_id = ?",
+            (_dumps(budget), tenant_id, delegation_id),
+        )
+    return delegation_id
+
+
 def advance_execution(
     conn: sqlite3.Connection, store: Any, *, tenant_id: str, execution_id: str,
+    workspace: Path | None = None,
 ) -> dict[str, Any] | None:
     """Sync task states from real turns and start the next ready task."""
     execution = _execution_row(
@@ -1054,9 +1256,16 @@ def advance_execution(
     )
     changed_tasks: list[str] = []
     for row in rows:
-        if _sync_task_from_turn(
-            conn, tenant_id=tenant_id, task=row, now=now,
-        ):
+        synced = (
+            _sync_task_from_subagent(
+                conn, tenant_id=tenant_id, task=row, now=now,
+            )
+            if str(row["subagent_run_id"] or "")
+            else _sync_task_from_turn(
+                conn, tenant_id=tenant_id, task=row, now=now,
+            )
+        )
+        if synced:
             changed_tasks.append(str(row["task_id"]))
     if _cascade_skip(
         conn, tenant_id=tenant_id, plan_id=plan_id, revision=revision, now=now,
@@ -1111,6 +1320,60 @@ def advance_execution(
             revision_row = _revision_row(
                 conn, tenant_id=tenant_id, plan_id=plan_id, revision=revision,
             )
+            if str(task["executor"] or "main") == "subagent":
+                try:
+                    child_run_id = _start_subagent_task(
+                        conn, store, tenant_id=tenant_id,
+                        execution=execution, task=task,
+                        revision=revision_row, workspace=workspace,
+                    )
+                except Exception as exc:  # noqa: BLE001 - explicit task failure
+                    code = str(
+                        getattr(exc, "code", None)
+                        or getattr(exc, "normalized_code", lambda: "PLAN_DISPATCH_FAILED")()
+                    )
+                    message = str(
+                        getattr(exc, "message", "") or exc,
+                    )
+                    conn.execute(
+                        "UPDATE plan_tasks SET status = 'failed', error_json = ?,"
+                        " ended_at = ?, updated_at = ? WHERE id = ?"
+                        " AND status = 'pending'",
+                        (
+                            _dumps({"code": code, "message": message}),
+                            now, now, int(task["id"]),
+                        ),
+                    )
+                    conn.commit()
+                    _emit_plan_updated(
+                        conn, store, tenant_id=tenant_id,
+                        thread_id=thread_id, plan_id=plan_id,
+                        revision=revision, task_id=task_id,
+                        execution_id=execution_id,
+                    )
+                    return _execution_view(execution)
+                updated = conn.execute(
+                    "UPDATE plan_tasks SET status = 'running',"
+                    " execution_id = ?, subagent_run_id = ?, run_id = ?,"
+                    " started_at = COALESCE(started_at, ?), updated_at = ?"
+                    " WHERE id = ? AND status = 'pending'",
+                    (
+                        execution_id, child_run_id, child_run_id,
+                        now, now, int(task["id"]),
+                    ),
+                ).rowcount
+                if updated:
+                    _health_plan_status(
+                        conn, execution=execution, status="running", now=now,
+                    )
+                    conn.commit()
+                    _emit_plan_updated(
+                        conn, store, tenant_id=tenant_id,
+                        thread_id=thread_id, plan_id=plan_id,
+                        revision=revision, task_id=task_id,
+                        execution_id=execution_id,
+                    )
+                return _execution_view(execution)
             from polyopus.domains.conversations import service as conversations
 
             turn_id, _message_id = conversations.post_turn(
@@ -1176,6 +1439,7 @@ def execute_plan(
     plan_id: str,
     revision: int,
     by: str,
+    workspace: Path | None = None,
 ) -> dict[str, Any]:
     plan = _plan_row(conn, tenant_id=tenant_id, plan_id=plan_id)
     current = int(plan["current_revision"])
@@ -1244,6 +1508,7 @@ def execute_plan(
     )
     advance_execution(
         conn, store, tenant_id=tenant_id, execution_id=execution_id,
+        workspace=workspace,
     )
     execution = _execution_row(
         conn, tenant_id=tenant_id, execution_id=execution_id,
@@ -1332,6 +1597,22 @@ def cancel_plan(
                 )
             except AppError:
                 pass
+        child_rows = conn.execute(
+            "SELECT subagent_run_id FROM plan_tasks WHERE tenant_id = ?"
+            " AND plan_id = ? AND revision = ?"
+            " AND subagent_run_id IS NOT NULL AND subagent_run_id <> ''"
+            " AND status IN ('running', 'needs_approval')",
+            (tenant_id, plan_id, execution_revision),
+        ).fetchall()
+        if child_rows:
+            from polyopus.workers.subagent_runtime import cancel_subagent_run
+
+            for child in child_rows:
+                cancel_subagent_run(
+                    conn, store, tenant_id=tenant_id,
+                    delegation_id=str(child["subagent_run_id"]),
+                    reason="execution_cancelled",
+                )
         conn.execute(
             "UPDATE plan_tasks SET status = 'skipped', error_json = ?,"
             " ended_at = ?, updated_at = ? WHERE tenant_id = ? AND plan_id = ?"
@@ -1390,6 +1671,7 @@ def cancel_plan(
 
 def advance_after_turn(
     conn: sqlite3.Connection, store: Any, *, tenant_id: str, turn_id: str,
+    workspace: Path | None = None,
 ) -> None:
     """Advance every execution whose task turn just reached any state."""
     rows = conn.execute(
@@ -1405,12 +1687,15 @@ def advance_after_turn(
             advance_execution(
                 conn, store, tenant_id=tenant_id,
                 execution_id=str(row["execution_id"]),
+                workspace=workspace,
             )
         except Exception:  # noqa: BLE001 - one plan must not wedge a turn
             continue
 
 
-def advance_active_executions(conn: sqlite3.Connection, store: Any) -> int:
+def advance_active_executions(
+    conn: sqlite3.Connection, store: Any, *, workspace: Path | None = None,
+) -> int:
     rows = conn.execute(
         "SELECT tenant_id, execution_id FROM plan_executions"
         " WHERE status IN ('queued', 'running') ORDER BY updated_at LIMIT 100",
@@ -1420,6 +1705,7 @@ def advance_active_executions(conn: sqlite3.Connection, store: Any) -> int:
             advance_execution(
                 conn, store, tenant_id=str(row["tenant_id"]),
                 execution_id=str(row["execution_id"]),
+                workspace=workspace,
             )
         except Exception:  # noqa: BLE001 - recovery sweep must survive
             continue

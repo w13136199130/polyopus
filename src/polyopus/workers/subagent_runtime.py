@@ -208,3 +208,50 @@ def cancel_children(
             )
     conn.commit()
     return len(rows)
+
+
+def cancel_subagent_run(
+    conn: sqlite3.Connection,
+    store: Any,
+    *,
+    tenant_id: str,
+    delegation_id: str,
+    reason: str = "cancelled",
+) -> bool:
+    row = conn.execute(
+        "SELECT * FROM subagent_runs WHERE tenant_id = ? AND delegation_id = ?",
+        (tenant_id, delegation_id),
+    ).fetchone()
+    if row is None or str(row["status"]) in ("completed", "failed", "cancelled"):
+        return False
+    now = int(time.time())
+    conn.execute(
+        "UPDATE subagent_runs SET status = 'cancelled', error_json = ?,"
+        " lease_owner = NULL, lease_until = NULL, updated_at = ?"
+        " WHERE tenant_id = ? AND delegation_id = ?"
+        " AND status IN ('queued', 'running', 'waiting_approval')",
+        (
+            json.dumps(
+                {"code": reason, "message": "任务执行已取消"},
+                ensure_ascii=False,
+            ),
+            now, tenant_id, delegation_id,
+        ),
+    )
+    conn.commit()
+    if store is not None:
+        store.append(
+            str(row["thread_id"]), "subagent.cancelled",
+            {
+                "tool_call_id": str(row["parent_call_id"]),
+                "task_id": str(row["parent_call_id"]),
+                "delegation_id": delegation_id,
+                "agent_id": str(row["agent_id"]),
+                "agent_name": str(row["agent_name"]),
+                "code": reason,
+            },
+            tenant_id=tenant_id,
+            turn_id=str(row["parent_turn_id"]),
+            run_id=str(row["parent_run_id"]),
+        )
+    return True

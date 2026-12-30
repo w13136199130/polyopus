@@ -46,6 +46,7 @@ from polyopus.api.routers import (
     model_runtime_api,
     models_api,
     notifications,
+    orchestration_api,
     outbound_api,
     plans_api,
     plugins_api,
@@ -285,6 +286,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(threads.router, prefix="/api/v1")
     app.include_router(plans_api.router, prefix="/api/v1")
     app.include_router(plans_api.thread_router, prefix="/api/v1")
+    app.include_router(orchestration_api.router, prefix="/api/v1")
     app.include_router(chat_assist_api.router, prefix="/api/v1")
     app.include_router(turns_api.router, prefix="/api/v1")
     app.include_router(turns_api.runs_router, prefix="/api/v1")

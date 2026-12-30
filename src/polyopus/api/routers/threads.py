@@ -88,6 +88,24 @@ class PatchThreadBody(BaseModel):
             raise ValueError("mode must be act|ask|plan")
         if value.get("approvalPolicy") not in (None, "ask", "auto"):
             raise ValueError("approvalPolicy must be ask or auto")
+        if value.get("orchestrationMode") not in (None, "off", "ask", "auto"):
+            raise ValueError("orchestrationMode must be off, ask or auto")
+        budget = value.get("orchestrationBudget")
+        if budget is not None:
+            if not isinstance(budget, dict):
+                raise ValueError("orchestrationBudget must be an object")
+            for key in (
+                "maxTasks", "maxTotalSeconds", "maxTokens", "maxCostMicros",
+            ):
+                if key not in budget:
+                    continue
+                raw = budget[key]
+                if (
+                    isinstance(raw, bool)
+                    or not isinstance(raw, (int, float))
+                    or raw < 0
+                ):
+                    raise ValueError(f"orchestrationBudget.{key} must be >= 0")
         return value
 
 

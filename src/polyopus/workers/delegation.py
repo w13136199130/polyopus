@@ -665,6 +665,16 @@ async def _drive_child(
                 code="cancelled", message="父任务已取消",
             )
             raise _Cancelled
+        run_state = conn.execute(
+            "SELECT status FROM subagent_runs WHERE delegation_id = ?",
+            (state.delegation_id,),
+        ).fetchone()
+        if run_state is not None and str(run_state[0]) == "cancelled":
+            _settle_child_failure(
+                conn, store, state, status="cancelled",
+                code="execution_cancelled", message="子任务执行已取消",
+            )
+            raise _Cancelled
         used_tokens = state.input_tokens + state.output_tokens
         if used_tokens >= max_tokens:
             message = f"子智能体 token 预算已用尽（上限 {max_tokens}）"

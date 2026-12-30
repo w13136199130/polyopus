@@ -14,6 +14,7 @@ import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -44,6 +45,39 @@ def _text_payload(exc: BaseException, default: str) -> tuple[str, str]:
         exc, "normalized_code", lambda: default,
     )()
     return str(code or default), str(getattr(exc, "message", "") or exc)
+
+
+def _with_child_budget(cfg: Any, row: sqlite3.Row) -> Any:
+    raw = row["budget_json"] if "budget_json" in row.keys() else "{}"
+    try:
+        data = json.loads(str(raw or "{}"))
+    except (TypeError, ValueError):
+        data = {}
+    if not isinstance(data, dict):
+        return cfg
+    updates: dict[str, Any] = {}
+    for key in ("maxTokens", "max_tokens"):
+        if key in data:
+            try:
+                updates["subagent_max_tokens"] = max(1, int(data[key]))
+            except (TypeError, ValueError):
+                pass
+    for key in ("maxRounds", "max_rounds"):
+        if key in data:
+            try:
+                updates["subagent_max_rounds"] = max(0, int(data[key]))
+            except (TypeError, ValueError):
+                pass
+    for key in (
+        "maxSeconds", "max_seconds", "maxTotalSeconds",
+        "timeoutSeconds", "timeout_seconds",
+    ):
+        if key in data:
+            try:
+                updates["subagent_timeout_seconds"] = max(0.05, float(data[key]))
+            except (TypeError, ValueError):
+                pass
+    return replace(cfg, **updates) if updates else cfg
 
 
 def _finish_child(
@@ -104,6 +138,7 @@ def _drive_claimed(
             durable_subagents=True,
             subagent_model=child_model,
         )
+        cfg = _with_child_budget(cfg, row)
         try:
             result = _resume_child_delegation(
                 conn, store, row, decision="", owner=worker_id,
@@ -224,7 +259,7 @@ def _cancel_orphans(conn: sqlite3.Connection, store: EventStore) -> int:
         "SELECT s.* FROM subagent_runs s JOIN turns t"
         " ON t.turn_id = s.parent_turn_id"
         " WHERE s.durable = 1 AND s.status IN ('queued', 'running')"
-        " AND t.status IN ('cancelled', 'failed', 'completed')",
+        " AND t.status IN ('cancelled', 'failed')",
     ).fetchall()
     for row in rows:
         _finish_child(
@@ -285,6 +320,12 @@ def process_once(
     for _tenant, _parent, status in results:
         if status in counts:
             counts[status] += 1
+    try:
+        from polyopus.domains.plans import service as plan_service
+
+        plan_service.advance_active_executions(conn, store)
+    except Exception:  # noqa: BLE001 - plan sync must not kill the worker
+        pass
     return {
         "claimed": len(claimed), "reclaimed": reclaimed, "orphans": orphans,
         "resumed": resumed, **counts,
@@ -343,6 +384,7 @@ def resume_child_on_approval(
         durable_subagents=True,
         subagent_model=child_model,
     )
+    cfg = _with_child_budget(cfg, row)
     try:
         result = _resume_child_delegation(
             conn, store, row, decision=decision,

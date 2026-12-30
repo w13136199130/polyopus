@@ -68,6 +68,7 @@ import { Dock } from "@/features/chat/components/Dock";
 import { TraceExplorer } from "@/features/chat/components/TraceExplorer";
 import { MessageList } from "@/features/chat/components/MessageList";
 import { PlanCard } from "@/features/plans/PlanCard";
+import { OrchestrationControls } from "@/features/plans/OrchestrationControls";
 import { ThreadManageDialog } from "@/features/chat/components/ThreadManageDialog";
 import { ThreadRail } from "@/features/chat/components/ThreadRail";
 import { WorkspacePage } from "@/routes/workspace/WorkspacePage";
@@ -735,7 +736,14 @@ export function ChatPage() {
               onRetryStream={retry}
             />
             {threadId ? (
-              <PlanCard threadId={threadId} readOnly={threadReadOnly || !canWrite} />
+              <>
+                <OrchestrationControls
+                  settings={session}
+                  readOnly={threadReadOnly || !canWrite}
+                  onChange={patchSession}
+                />
+                <PlanCard threadId={threadId} readOnly={threadReadOnly || !canWrite} />
+              </>
             ) : null}
 
             {threadId && messagesQuery.isLoading ? (
