@@ -10,6 +10,7 @@ from pydantic import AliasChoices, BaseModel, Field
 
 from polyopus.api.deps import get_db, require_permission
 from polyopus.api.routers.agents_api import readable_agent, writable_agent
+from polyopus.domains.capabilities import packs as capability_packs
 from polyopus.domains.identity.service import User
 from polyopus.domains.tools import service
 
@@ -48,6 +49,15 @@ def list_tools(
             conn, source=source, risk=risk, q=q, limit=limit
         )
     }
+
+
+@router.get("/capability-packs")
+def list_capability_packs(
+    _user: User = Depends(require_permission("extension:read")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    del _user, conn
+    return {"items": [pack.to_dict() for pack in capability_packs.list_packs()]}
 
 
 @router.patch("/tools/{tool_key}")

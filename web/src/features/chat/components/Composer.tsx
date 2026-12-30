@@ -82,6 +82,8 @@ export interface ComposerProps {
   connectors: ConnectorInstanceRow[];
   connectorIds: string[];
   onToggleConnector: (instanceId: string) => void;
+  /** Explicitly disable every connector for this session (`connectorIds=[]`). */
+  onClearConnectors?: () => void;
   experts: AgentRow[];
   subagents: SubagentRow[];
   subagentIds: string[];
@@ -156,7 +158,7 @@ export function Composer({
   disabled, status, restoredInput, onConsumedRestore, onSend,
   modelLabel, models, modelValue, onModelChange,
   kbs, kbIds, onToggleKb,
-  connectors, connectorIds, onToggleConnector,
+  connectors, connectorIds, onToggleConnector, onClearConnectors,
   subagents, subagentIds, onToggleSubagent,
   experts,
   approvalPolicy, onApprovalPolicyChange,
@@ -755,20 +757,34 @@ export function Composer({
                     <label key={connector.instanceId} className={styles.checkRow}>
                       <input
                         type="checkbox"
-                        checked={connectorIds.includes(connector.instanceId)}
+                        checked={connector.status === "active"
+                          && connectorIds.includes(connector.instanceId)}
+                        disabled={connector.status !== "active"}
                         onChange={() => onToggleConnector(connector.instanceId)}
                       />
                       <span className={styles.checkName}>{connector.displayName}</span>
                       <span className={styles.menuMeta}>
-                        {connector.status === "authorized" || connector.configured
-                          ? ct("已连接")
-                          : ct("待配置")}
+                        {connector.status === "active" ? ct("已连接")
+                          : connector.status === "disabled" ? ct("已停用")
+                            : connector.status === "error" ? ct("异常")
+                              : connector.status === "pending" ? ct("待配置")
+                                : ct("未激活")}
                       </span>
                     </label>
                   ))
                 )}
+                {connectorIds.length && onClearConnectors ? (
+                  <button
+                    type="button"
+                    className={styles.menuClear}
+                    data-testid="composer-connectors-clear"
+                    onClick={onClearConnectors}
+                  >
+                    {ct("全部关闭")}
+                  </button>
+                ) : null}
                 <p className={styles.menuHint}>
-                  {ct("选择会记录在本会话；连接器工具的执行委派在 v1.1 接入。")}
+                  {ct("未显式选择时按连接器的默认开放策略生效；显式清空会禁用本会话全部连接器工具。")}
                 </p>
                 <Link className={styles.menuClear} to="/connections">
                   {ct("管理连接器")}

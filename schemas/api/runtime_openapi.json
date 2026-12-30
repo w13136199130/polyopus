@@ -17503,6 +17503,29 @@
         ]
       }
     },
+    "/api/v1/capability-packs": {
+      "get": {
+        "operationId": "list_capability_packs_api_v1_capability_packs_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Capability Packs Api V1 Capability Packs Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Capability Packs",
+        "tags": [
+          "tools"
+        ]
+      }
+    },
     "/api/v1/channel-messages": {
       "get": {
         "description": "Debug listing of inbound/outbound channel messages (contract list).",

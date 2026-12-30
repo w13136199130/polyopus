@@ -368,6 +368,7 @@ export const OPENAPI_ROUTES = {
   "GET /api/v1/attentions": "list_attentions_api_v1_attentions_get",
   "GET /api/v1/auth/me": "me_api_v1_auth_me_get",
   "GET /api/v1/auth/me/personality": "get_personality_api_v1_auth_me_personality_get",
+  "GET /api/v1/capability-packs": "list_capability_packs_api_v1_capability_packs_get",
   "GET /api/v1/channel-messages": "list_channel_messages_api_v1_channel_messages_get",
   "GET /api/v1/channels": "list_channels_api_v1_channels_get",
   "GET /api/v1/channels/{channel_id}/routes": "list_channel_routes_api_v1_channels__channel_id__routes_get",
@@ -1932,6 +1933,19 @@ export interface OpenApiOperations {
     response: Personality;
     responses: {
     "200": Personality;
+    };
+  };
+  "GET /api/v1/capability-packs": {
+    operationId: "list_capability_packs_api_v1_capability_packs_get";
+    method: "GET";
+    path: "/api/v1/capability-packs";
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
+    responses: {
+    "200": Record<string, unknown>;
     };
   };
   "GET /api/v1/channel-messages": {

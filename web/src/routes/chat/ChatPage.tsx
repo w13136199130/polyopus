@@ -28,6 +28,10 @@ import { useTeams } from "@/features/teams/api";
 import { useKnowledgeBases } from "@/features/knowledge/api";
 import { useConnectorInstances } from "@/features/connectors/api";
 import {
+  effectiveConnectorIds,
+  toggleConnectorSelection,
+} from "@/features/connectors/selection";
+import {
   useBranchThread,
   useBulkThreadAction,
   useCompactThread,
@@ -338,7 +342,10 @@ export function ChatPage() {
     ? session.model
     : "";
   const kbIds = session.kbIds ?? [];
-  const connectorIds = session.connectorIds ?? [];
+  const connectors = connectorsQuery.data?.items ?? [];
+  const connectorIds = effectiveConnectorIds(
+    connectors, session.connectorIds,
+  );
   const subagentIds = session.subagentIds ?? [];
   const approvalPolicy = session.approvalPolicy ?? "ask";
   const taskCards = session.ticketCards ?? {};
@@ -450,6 +457,14 @@ export function ChatPage() {
     const list = (session[key] ?? []) as string[];
     const next = list.includes(id) ? list.filter((item) => item !== id) : [...list, id];
     patchSession({ [key]: next });
+  }
+
+  function toggleConnector(id: string) {
+    patchSession({
+      connectorIds: toggleConnectorSelection(
+        connectors, session.connectorIds, id,
+      ),
+    });
   }
 
   function handleShare(thread: Thread) {
@@ -864,9 +879,10 @@ export function ChatPage() {
               kbs={kbsQuery.data?.items ?? []}
               kbIds={kbIds}
               onToggleKb={(kbId) => toggleIn("kbIds", kbId)}
-              connectors={connectorsQuery.data?.items ?? []}
+              connectors={connectors}
               connectorIds={connectorIds}
-              onToggleConnector={(id) => toggleIn("connectorIds", id)}
+              onToggleConnector={toggleConnector}
+              onClearConnectors={() => patchSession({ connectorIds: [] })}
               experts={publishedAgents}
               subagents={expertSubagents}
               subagentIds={subagentIds}

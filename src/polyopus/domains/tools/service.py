@@ -18,6 +18,10 @@ from typing import Any
 
 from polyopus.domains.audit import service as audit
 from polyopus.domains.plans.tools import execute_plan_submit
+from polyopus.domains.reports.pack import (
+    REPORT_EXTRACT_SPEC,
+    REPORT_RESULT_SPEC,
+)
 from polyopus.kernel.tools import (
     AGENT_LIST_SPEC,
     ASYNC_RESULT_SPEC,
@@ -35,8 +39,6 @@ from polyopus.kernel.tools import (
     MEMORY_SEARCH_SPEC,
     PLAN_SUBMIT_TOOL,
     POLICY_SPECS,
-    REPORT_EXTRACT_SPEC,
-    REPORT_RESULT_SPEC,
     WEB_FETCH_SPEC,
     ToolError,
     ToolResult,

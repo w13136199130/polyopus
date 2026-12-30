@@ -1,8 +1,9 @@
 """Kernel tool layer: specs, dispatch, policy gate."""
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 
+from polyopus.kernel.models.gateway import ToolSpec
 from polyopus.kernel.tools.agent_tools import AGENT_LIST_SPEC
 from polyopus.kernel.tools.artifact_read import (
     ARTIFACT_READ_SPEC,
@@ -45,10 +46,6 @@ from polyopus.kernel.tools.policy import (
     ToolPolicySpec,
     ToolRuntime,
     default_rules,
-)
-from polyopus.kernel.tools.reports import (
-    REPORT_EXTRACT_SPEC,
-    REPORT_RESULT_SPEC,
 )
 from polyopus.kernel.tools.skill_read import SKILL_READ_SPEC, SKILL_READ_TOOL
 from polyopus.kernel.tools.subagent import (
@@ -102,8 +99,6 @@ WIRE_NAMES = {
     "skill_read": SKILL_READ_TOOL,
     "artifact_read": ARTIFACT_READ_SPEC.name,
     "async_result": ASYNC_RESULT_SPEC.name,
-    "report_extract": REPORT_EXTRACT_SPEC.name,
-    "report_result": REPORT_RESULT_SPEC.name,
     SUBAGENT_WIRE: SUBAGENT_TOOL,
     "plan_submit": PLAN_SUBMIT_SPEC.name,
 }
@@ -134,14 +129,12 @@ GATEWAY_SPECS = {
     CRON_RUN_NOW_SPEC.name: CRON_RUN_NOW_SPEC,
     AGENT_LIST_SPEC.name: AGENT_LIST_SPEC,
     SKILL_READ_TOOL: SKILL_READ_SPEC,
-    REPORT_EXTRACT_SPEC.name: REPORT_EXTRACT_SPEC,
-    REPORT_RESULT_SPEC.name: REPORT_RESULT_SPEC,
     PLAN_SUBMIT_SPEC.name: PLAN_SUBMIT_SPEC,
 }
 
 # Tools backed by domain services/database or safe egress rather than the
 # workspace filesystem. They stay available when a turn has no workspace.
-NON_WORKSPACE_TOOLS = frozenset({
+NON_WORKSPACE_TOOLS = {
     ARTIFACT_READ_SPEC.name,
     ASYNC_RESULT_SPEC.name,
     WEB_SEARCH_SPEC.name,
@@ -157,10 +150,8 @@ NON_WORKSPACE_TOOLS = frozenset({
     CRON_DELETE_SPEC.name,
     CRON_RUN_NOW_SPEC.name,
     AGENT_LIST_SPEC.name,
-    REPORT_EXTRACT_SPEC.name,
-    REPORT_RESULT_SPEC.name,
     PLAN_SUBMIT_TOOL,
-})
+}
 
 # policy specs keyed by internal name (docs/09 §8.2 capability matrix).
 # required_scope: write-class tools must be covered by mandate.scope (V05-12);
@@ -195,12 +186,6 @@ POLICY_SPECS = {
     CRON_DELETE_SPEC.name: ToolPolicySpec(CRON_DELETE_SPEC.name, "high", True),
     CRON_RUN_NOW_SPEC.name: ToolPolicySpec(CRON_RUN_NOW_SPEC.name, "high", True),
     AGENT_LIST_SPEC.name: ToolPolicySpec(AGENT_LIST_SPEC.name, "low", False),
-    REPORT_EXTRACT_SPEC.name: ToolPolicySpec(
-        REPORT_EXTRACT_SPEC.name, "high", True
-    ),
-    REPORT_RESULT_SPEC.name: ToolPolicySpec(
-        REPORT_RESULT_SPEC.name, "low", False
-    ),
     SKILL_READ_TOOL: ToolPolicySpec(SKILL_READ_TOOL, "low", False, source="skill"),
     # Delegation itself is read-only: the child only gets fs.read. It is only
     # advertised when the thread selected at least one published subagent.
@@ -213,7 +198,7 @@ POLICY_SPECS = {
 # P1-02: Plan mode may call read-only tools for evidence.  External egress
 # (web.*), writes, paid tools, delegation and anything with side effects stay
 # out; plan.submit is the only sanctioned plan-object write.
-PLAN_READ_ONLY_TOOLS = frozenset({
+PLAN_READ_ONLY_TOOLS = {
     ARTIFACT_READ_SPEC.name,
     ASYNC_RESULT_SPEC.name,
     FS_LIST_SPEC.name,
@@ -227,9 +212,40 @@ PLAN_READ_ONLY_TOOLS = frozenset({
     CRON_LIST_SPEC.name,
     CRON_GET_SPEC.name,
     AGENT_LIST_SPEC.name,
-    REPORT_RESULT_SPEC.name,
     SKILL_READ_TOOL,
-})
+}
+
+
+def register_tool_pack(
+    *,
+    specs: Sequence[ToolSpec],
+    wire_names: Mapping[str, str],
+    policies: Mapping[str, ToolPolicySpec],
+    non_workspace: Iterable[str] = (),
+    plan_readonly: Iterable[str] = (),
+) -> tuple[str, ...]:
+    """P1-10: add a domain-owned vertical tool pack without kernel edits.
+
+    The kernel owns the generic registries; verticals declare their specs,
+    wire aliases, policy and workspace/plan classification from their domain
+    package.  Existing keys may not be silently redefined.
+    """
+    added: list[str] = []
+    for spec in specs:
+        key = spec.name
+        if key in GATEWAY_SPECS and GATEWAY_SPECS[key] is not spec:
+            raise ValueError(f"tool already registered: {key}")
+        if key not in policies:
+            raise ValueError(f"tool policy required: {key}")
+        GATEWAY_SPECS[key] = spec
+        POLICY_SPECS[key] = policies[key]
+        added.append(key)
+    WIRE_NAMES.update({
+        str(wire): str(internal) for wire, internal in wire_names.items()
+    })
+    NON_WORKSPACE_TOOLS.update(str(key) for key in non_workspace)
+    PLAN_READ_ONLY_TOOLS.update(str(key) for key in plan_readonly)
+    return tuple(added)
 
 
 def internal_name(wire_name: str) -> str:
@@ -318,8 +334,6 @@ __all__ = [
     "WEB_FETCH_SPEC",
     "WEB_SEARCH_SPEC",
     "KNOWLEDGE_SEARCH_SPEC",
-    "REPORT_EXTRACT_SPEC",
-    "REPORT_RESULT_SPEC",
     "MEMORY_GET_SPEC",
     "MEMORY_SAVE_SPEC",
     "MEMORY_SEARCH_SPEC",
@@ -359,6 +373,7 @@ __all__ = [
     "fs_write",
     "internal_name",
     "register_domain_handler",
+    "register_tool_pack",
     "register_web_search_handler",
     "time_now",
 ]

@@ -1,6 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
+import { MemoryRouter } from "react-router";
 import { describe, expect, it, vi } from "vitest";
 import { Composer, type ComposerProps } from "./Composer";
 
@@ -319,5 +320,38 @@ describe("Composer", () => {
     expect(failing).toHaveBeenCalledWith("保留我", "shorten");
     expect(screen.getByRole("alert")).toHaveTextContent("文本处理失败：模型不可用");
     expect(screen.getByLabelText("消息输入框")).toHaveValue("保留我");
+  });
+
+  it("shows effective connector selection and disables inactive connectors", async () => {
+    const onClear = vi.fn();
+    const connectors = [
+      {
+        instanceId: "ci_a", displayName: "连接器A",
+        status: "active", defaultOpen: true, configured: true,
+      },
+      {
+        instanceId: "ci_b", displayName: "连接器B",
+        status: "disabled", defaultOpen: false, configured: false,
+      },
+    ] as unknown as ComposerProps["connectors"];
+    render(
+      <MemoryRouter>
+        <Composer
+          {...baseProps}
+          connectors={connectors}
+          connectorIds={["ci_a"]}
+          onClearConnectors={onClear}
+        />
+      </MemoryRouter>,
+    );
+    await userEvent.click(screen.getByTestId("composer-plus"));
+    const row = screen.getByTestId("composer-connectors");
+    expect(row).toHaveTextContent("1 个");
+    await userEvent.click(row);
+    expect(screen.getByRole("checkbox", { name: /连接器A/ })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: /连接器A/ })).toBeEnabled();
+    expect(screen.getByRole("checkbox", { name: /连接器B/ })).toBeDisabled();
+    await userEvent.click(screen.getByTestId("composer-connectors-clear"));
+    expect(onClear).toHaveBeenCalledTimes(1);
   });
 });

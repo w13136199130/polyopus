@@ -667,6 +667,58 @@ def test_connector_explicit_empty_selection_disables_tool_injection(
         conn.close()
 
 
+def test_connector_default_open_then_all_active_fallback(tmp_path: Path) -> None:
+    conn = _connect(tmp_path)
+    try:
+        now = int(time.time())
+        for instance_id, default_open in (("ci_open", 1), ("ci_closed", 0)):
+            conn.execute(
+                "INSERT INTO connector_instances"
+                " (tenant_id, instance_id, kind, display_name, config_enc,"
+                "  auth_kind, status, owner_id, shared, default_open,"
+                "  tools_count, created_at, updated_at)"
+                " VALUES (?, ?, 'mcp', ?, NULL, 'none', 'active',"
+                "  'user-a', 0, ?, 1, ?, ?)",
+                (TENANT, instance_id, instance_id, default_open, now, now),
+            )
+            conn.execute(
+                "INSERT INTO connector_tools"
+                " (tenant_id, instance_id, server, tool_name, wire_name,"
+                "  tool_key, description, input_schema_json, enabled,"
+                "  discovered_at, updated_at)"
+                " VALUES (?, ?, 'perm', 'ping', ?, ?, '', '{}', 1, ?, ?)",
+                (
+                    TENANT, instance_id, f"wire_{instance_id}",
+                    f"connector.{instance_id}.ping", now, now,
+                ),
+            )
+        conn.commit()
+        from polyopus.domains.connectors import tool_catalog
+
+        default_open = tool_catalog.bindings(conn, tenant_id=TENANT)
+        assert [item.tool_key for item in default_open] == [
+            "connector.ci_open.ping",
+        ]
+        conn.execute(
+            "UPDATE connector_instances SET default_open = 0"
+            " WHERE tenant_id = ?",
+            (TENANT,),
+        )
+        conn.commit()
+        fallback = tool_catalog.bindings(conn, tenant_id=TENANT)
+        assert {item.tool_key for item in fallback} == {
+            "connector.ci_open.ping", "connector.ci_closed.ping",
+        }
+        only_closed = tool_catalog.bindings(
+            conn, tenant_id=TENANT, selected_instance_ids=["ci_closed"],
+        )
+        assert [item.tool_key for item in only_closed] == [
+            "connector.ci_closed.ping",
+        ]
+    finally:
+        conn.close()
+
+
 def test_kb_and_memory_instruction_injection_stays_untrusted_data(
     tmp_path: Path,
 ) -> None:

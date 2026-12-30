@@ -1,5 +1,5 @@
 {
-  "count": 422,
+  "count": 423,
   "ops": [
     {
       "method": "DELETE",
@@ -352,6 +352,10 @@
     {
       "method": "GET",
       "path": "/api/v1/auth/me/personality"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/capability-packs"
     },
     {
       "method": "GET",
