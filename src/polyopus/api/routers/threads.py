@@ -199,6 +199,7 @@ def _thread_payload(
         "agentVersionId": thread.agent_version_id,
         "pinned": thread.pinned,
         "branchOf": thread.branch_of,
+        "branchMeta": thread.branch_meta or {},
         "settings": thread.settings,
         "preview": thread.preview,
         "ownerId": thread.owner_id,
@@ -406,6 +407,7 @@ def compact_thread(
 def branch_thread(
     thread_id: str,
     body: BranchThreadBody,
+    request: Request,
     user: User = Depends(require_permission("chat:write")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
@@ -414,6 +416,8 @@ def branch_thread(
         conn, tenant_id=user.tenant_id, owner_id=user.user_id,
         thread_id=thread_id, title=body.title,
         up_to_message_id=body.message_id,
+        data_dir=request.app.state.settings.data_dir,
+        settings=request.app.state.settings,
     )
     return _thread_payload(thread, user.user_id)
 

@@ -672,6 +672,21 @@ def _record_success(
         conn, prepared, status="completed",
         result_json=output_json, error_code=None,
     )
+    from polyopus.domains.conversations import tool_evidence
+
+    tool_evidence.record_tool_evidence(
+        conn,
+        tenant_id=tenant_id,
+        thread_id=thread_id,
+        turn_id=turn_id,
+        run_id=run_id,
+        tool_call_id=call_id,
+        tool_key=internal,
+        arguments_json=arguments_json,
+        result_json=original_json,
+        status="completed",
+        offload_meta=offload_meta,
+    )
     store.append(
         thread_id,
         "tool.completed",
@@ -778,6 +793,21 @@ def _record_failure(
     _ledger_result(
         conn, prepared, status=ledger_status,
         result_json=output_json, error_code=code,
+    )
+    from polyopus.domains.conversations import tool_evidence
+
+    tool_evidence.record_tool_evidence(
+        conn,
+        tenant_id=tenant_id,
+        thread_id=thread_id,
+        turn_id=turn_id,
+        run_id=run_id,
+        tool_call_id=call_id,
+        tool_key=str(prepared["internal"]),
+        arguments_json=arguments_json,
+        result_json=output_json,
+        status=ledger_status,
+        error_code=code,
     )
     store.append(
         thread_id,
@@ -888,6 +918,20 @@ def _preflight_call(
                 tenant_id=str(prepared["tenant_id"]),
                 turn_id=str(prepared["turn_id"]),
                 run_id=str(prepared["run_id"]),
+            )
+            from polyopus.domains.conversations import tool_evidence
+
+            tool_evidence.record_tool_evidence(
+                conn,
+                tenant_id=str(prepared["tenant_id"]),
+                thread_id=str(prepared["thread_id"]),
+                turn_id=str(prepared["turn_id"]),
+                run_id=str(prepared["run_id"]),
+                tool_call_id=str(prepared["call_id"]),
+                tool_key=str(prepared["internal"]),
+                arguments_json=str(prepared["arguments_json"]),
+                result_json=output_json,
+                status="completed",
             )
             return output_json, True
         if str(replay.get("status")) == "indeterminate":

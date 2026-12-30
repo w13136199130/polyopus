@@ -666,6 +666,17 @@ export const CHAT_EN: Record<string, string> = {
     "Estimated context usage {pct}%: {used} / {window} tokens",
   "估算上下文用量 {pct}%": "Estimated context usage {pct}%",
   "估算 {pct}%": "Estimate {pct}%",
+  "分支上下文": "Branch context",
+  "已继承源会话摘要。": "Source conversation summary inherited.",
+  "未继承源会话摘要：摘要覆盖范围晚于分支截点。":
+    "Source summary not inherited: it covers messages after the branch cutoff.",
+  "源会话没有摘要，分支同样没有摘要。":
+    "The source had no summary, so the branch has none either.",
+  "沿用源版本 {version}。": "Pinned source version {version}.",
+  "继承附件 {cloned}/{referenced} 个，工具证据 {evidence} 条。":
+    "Inherited {cloned}/{referenced} attachments and {evidence} tool evidence items.",
+  "分支附件“{name}”未能继承（{reason}），原引用已标记失效。":
+    "Branch attachment “{name}” was not inherited ({reason}); its reference is marked invalid.",
 };
 
 export function chatText(

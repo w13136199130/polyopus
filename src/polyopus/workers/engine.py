@@ -570,10 +570,19 @@ async def _run_turn(
         ticket_id=str(turn["ticket_id"]) if turn["ticket_id"] else None,
         expert_enabled=expert_memory_enabled,
     )
+    from polyopus.domains.conversations import retrieval_query as retrieval_query_svc
+
+    retrieval_rewrite = retrieval_query_svc.build_retrieval_query(
+        conn, tenant_id=tenant_id, thread_id=thread_id, query=user_content,
+        current_turn_id=turn_id,
+    )
+    retrieval_query_text = str(
+        retrieval_rewrite.get("rewrittenQuery") or user_content
+    )
     memory_skipped: list[dict[str, object]] = []
     if memory_scope.enabled:
         hints = memory_svc.recall(
-            conn, tenant_id, agent_id, user_content,
+            conn, tenant_id, agent_id, retrieval_query_text,
             owner_ids=memory_scope.owner_ids,
         )
     else:
@@ -597,7 +606,7 @@ async def _run_turn(
     # 会话级知识库（composer 的「知识库 · N」chip）：检索依据作为系统上下文，
     # 未选库或未命中时什么也不加，保持旧会话行为不变。
     kb_context, kb_citations = _kb_evidence(
-        conn, tenant_id=tenant_id, query=user_content,
+        conn, tenant_id=tenant_id, query=retrieval_query_text,
         kb_ids=_effective_kb_ids(
             session, snapshot, conn=conn, tenant_id=tenant_id,
             thread_id=thread_id,
@@ -613,6 +622,16 @@ async def _run_turn(
             {"turn_id": turn_id, "citations": kb_citations},
             tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
         )
+    store.append(
+        thread_id,
+        "context.retrieval",
+        {
+            **retrieval_rewrite,
+            "memoryHits": len(hints),
+            "knowledgeCitations": len(kb_citations),
+        },
+        tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
+    )
     from polyopus.domains.conversations import compaction as context_compaction
     from polyopus.domains.conversations import context_state, token_budget
 
@@ -705,6 +724,11 @@ async def _run_turn(
     summary_text = (
         str(context_snapshot.get("summary") or "")
         if context_snapshot else ""
+    )
+    from polyopus.domains.conversations import history_context
+
+    _state_block, history_state_meta = history_context.build_state_context(
+        conn, tenant_id=tenant_id, thread_id=thread_id,
     )
     turn_output_reserve = token_budget.output_reserve(resolved.caps)
     turn_input_budget = max(
@@ -966,7 +990,7 @@ async def _run_turn(
     main_envelope = envelope_svc.build_envelope(
         conn, tenant_id=tenant_id, thread_id=thread_id, kind="main",
         scope_id=run_id, parent_scope_id=thread_id, goal=user_content,
-        turn_id=turn_id, agent_id=quota_agent, query=user_content,
+        turn_id=turn_id, agent_id=quota_agent, query=retrieval_query_text,
         budget={
             "maxInputTokens": turn_input_budget,
             "outputReserve": turn_output_reserve,
@@ -974,6 +998,23 @@ async def _run_turn(
         output_schema=session.get("outputSchema"),
         include_thread_history=True,
     )
+    if isinstance(main_envelope.get("retrieval"), dict):
+        main_envelope["retrieval"] = {
+            **main_envelope["retrieval"],
+            "originalQuery": retrieval_rewrite.get("originalQuery"),
+            "rewrittenQuery": retrieval_rewrite.get("rewrittenQuery"),
+            "rewrite": {
+                "changed": bool(retrieval_rewrite.get("changed")),
+                "reason": retrieval_rewrite.get("reason"),
+                "signals": retrieval_rewrite.get("signals") or [],
+                "contexts": retrieval_rewrite.get("contexts") or [],
+            },
+            "memoryHits": len(hints),
+            "knowledgeHits": len(kb_citations),
+            "plan": history_state_meta.get("plan") or {},
+            "evidence": history_state_meta.get("evidence") or {},
+            "historyTrimmed": bool(history_state_meta.get("trimmed")),
+        }
 
     while True:
         if waiting_children_round:
@@ -1106,6 +1147,14 @@ async def _run_turn(
                             context_snapshot.get("snapshotId")
                             if isinstance(context_snapshot, dict) else None
                         ),
+                    },
+                    "toolEvidence": history_state_meta.get("evidence") or {},
+                    "planContext": history_state_meta.get("plan") or {},
+                    "retrievalRewrite": {
+                        "changed": bool(retrieval_rewrite.get("changed")),
+                        "reason": retrieval_rewrite.get("reason"),
+                        "originalQuery": retrieval_rewrite.get("originalQuery"),
+                        "rewrittenQuery": retrieval_rewrite.get("rewrittenQuery"),
                     },
                 },
                 policy_hash=context_manifest_svc.settings_hash({

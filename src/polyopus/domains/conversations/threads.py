@@ -8,8 +8,10 @@ import secrets
 import sqlite3
 import time
 from dataclasses import dataclass, field, replace
+from pathlib import Path
 from typing import Any, cast
 
+from polyopus.platform.db.tx import transaction
 from polyopus.platform.errors import AppError
 
 DEFAULT_THREAD_TITLE = "新对话"
@@ -38,6 +40,68 @@ def parse_settings(raw: object) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
+def _content_blocks(raw: object) -> list[Any]:
+    if isinstance(raw, list):
+        return raw
+    if not isinstance(raw, str) or not raw.strip():
+        return []
+    try:
+        parsed = json.loads(raw)
+    except ValueError:
+        return []
+    return parsed if isinstance(parsed, list) else []
+
+
+def _block_attachment_id(block: object) -> str:
+    if not isinstance(block, dict) or block.get("type") != "file":
+        return ""
+    return str(block.get("attachmentId") or block.get("fileId") or "").strip()
+
+
+def _rewrite_branch_blocks(
+    raw: object,
+    attachment_map: dict[str, str],
+    invalid: dict[str, str],
+) -> object:
+    """Point copied file blocks at cloned attachments; mark broken refs."""
+    blocks = _content_blocks(raw)
+    if not blocks:
+        return raw
+    changed = False
+    rewritten: list[Any] = []
+    for block in blocks:
+        old_id = _block_attachment_id(block)
+        if not old_id or not isinstance(block, dict):
+            rewritten.append(block)
+            continue
+        new_id = attachment_map.get(old_id)
+        if new_id:
+            item = dict(block)
+            item["attachmentId"] = new_id
+            item["fileId"] = new_id
+            item["sourceAttachmentId"] = old_id
+            for key in ("url", "displayUrl"):
+                value = item.get(key)
+                if isinstance(value, str):
+                    item[key] = value.replace(old_id, new_id)
+            item.pop("missing", None)
+            item.pop("missingReason", None)
+            rewritten.append(item)
+            changed = True
+            continue
+        if old_id in invalid:
+            item = dict(block)
+            item["missing"] = True
+            item["missingReason"] = invalid[old_id]
+            rewritten.append(item)
+            changed = True
+        else:
+            rewritten.append(block)
+    if not changed:
+        return raw
+    return json.dumps(rewritten, ensure_ascii=False)
+
+
 @dataclass(frozen=True)
 class Thread:
     thread_id: str
@@ -56,6 +120,8 @@ class Thread:
     pinned: bool = False
     branch_of: str | None = None
     settings: dict[str, Any] = field(default_factory=dict)
+    # P1-07: snapshot/attachment/evidence lineage plus explicit loss warnings.
+    branch_meta: dict[str, Any] = field(default_factory=dict)
     # Session rail preview: the latest visible message, one line (list only).
     preview: str | None = None
     # Real entry source derived from channel/ticket/branch evidence (P2-12).
@@ -80,6 +146,10 @@ def _thread(row: sqlite3.Row) -> Thread:
         pinned=bool(row["pinned"]),
         branch_of=row["branch_of"],
         settings=parse_settings(row["settings_json"]),
+        branch_meta=parse_settings(
+            row["branch_meta_json"]
+            if "branch_meta_json" in row.keys() else "{}"
+        ),
         visibility=(
             str(row["visibility"] or "owner")
             if "visibility" in row.keys() else "owner"
@@ -554,12 +624,18 @@ def branch_thread(
     thread_id: str,
     title: str | None = None,
     up_to_message_id: str | None = None,
+    data_dir: Path | str | None = None,
+    settings: Any | None = None,
 ) -> Thread:
-    """Fork a conversation: same expert/version/settings, copied messages.
+    """Fork a conversation with version, content, attachment and snapshot lineage.
 
-    The copy keeps message order and roles but drops `turn_id` (turns belong
-    to the original execution); a branch is a fresh start that still shows
-    the context it forked from."""
+    The copy keeps message order/roles/content_json but drops ``turn_id``
+    (turns belong to the original execution).  Attachment refs are cloned so
+    deleting the source cannot break the branch; broken refs stay visible and
+    are reported in ``branchMeta.warnings``.  Context snapshots and tool
+    evidence are copied with a link to their source rows, never silently
+    replaced by a newer expert version.
+    """
     source = get_thread(
         conn, tenant_id=tenant_id, owner_id=owner_id, thread_id=thread_id
     )
@@ -571,6 +647,7 @@ def branch_thread(
         owner_id=owner_id,
         title=(base if base.endswith(suffix) else base + suffix)[:200],
         agent_id=source.agent_id,
+        agent_version_id=source.agent_version_id,
         settings=source.settings,
         branch_of=source.thread_id,
     )
@@ -587,32 +664,286 @@ def branch_thread(
             })
         limit_seq = int(anchor["seq"])
     rows = conn.execute(
-        "SELECT role, content, status, seq, created_at FROM messages "
+        "SELECT message_id, turn_id, role, content, content_json, status,"
+        " finish_reason, seq, created_at FROM messages "
         "WHERE thread_id = ? AND deleted_at IS NULL "
         "AND (CAST(? AS INTEGER) IS NULL OR seq <= CAST(? AS INTEGER)) ORDER BY seq",
         (source.thread_id, limit_seq, limit_seq),
     ).fetchall()
-    if rows:
-        now = int(time.time())
-        for row in rows:
+    now = int(time.time())
+    cloned_messages: list[dict[str, Any]] = []
+    message_id_map: dict[str, str] = {}
+    old_turn_ids: set[str] = set()
+    attachment_message: dict[str, str] = {}
+    attachment_names: dict[str, str] = {}
+    for row in rows:
+        new_message_id = "msg_" + secrets.token_hex(8)
+        old_message_id = str(row["message_id"])
+        message_id_map[old_message_id] = new_message_id
+        if row["turn_id"]:
+            old_turn_ids.add(str(row["turn_id"]))
+        for block in _content_blocks(row["content_json"]):
+            aid = _block_attachment_id(block)
+            if not aid or not isinstance(block, dict):
+                continue
+            attachment_message[aid] = new_message_id
+            attachment_names.setdefault(
+                aid, str(block.get("name") or block.get("filename") or "file"),
+            )
+        cloned_messages.append({
+            "newId": new_message_id,
+            "row": row,
+        })
+
+    # Attachments may also be bound through message_id without a content_json
+    # block (older threads).  Copy those references too.
+    copied_old_message_ids = list(message_id_map)
+    if copied_old_message_ids:
+        marks = ",".join("?" for _ in copied_old_message_ids)
+        for att_row in conn.execute(
+            "SELECT * FROM attachments WHERE tenant_id = ? AND thread_id = ?"
+            f" AND message_id IN ({marks})",
+            (tenant_id, source.thread_id, *copied_old_message_ids),
+        ).fetchall():
+            aid = str(att_row["attachment_id"])
+            mapped_message = message_id_map.get(str(att_row["message_id"] or ""))
+            if mapped_message:
+                attachment_message.setdefault(aid, mapped_message)
+            attachment_names.setdefault(aid, str(att_row["filename"] or "file"))
+
+    try:
+        from polyopus.config import load_settings
+
+        if data_dir is None:
+            settings = load_settings()
+            data_dir = Path(settings.data_dir)
+        else:
+            data_dir = Path(data_dir)
+            if settings is None:
+                settings = load_settings()
+    except Exception:  # noqa: BLE001 - storage validation is best effort
+        data_dir = None
+    from polyopus.domains.conversations import attachments as attachments_svc
+
+    attachment_map: dict[str, str] = {}
+    invalid: dict[str, str] = {}
+    warnings: list[dict[str, Any]] = []
+    for aid in dict.fromkeys(attachment_message):
+        att_row = conn.execute(
+            "SELECT * FROM attachments WHERE tenant_id = ? AND attachment_id = ?",
+            (tenant_id, aid),
+        ).fetchone()
+        reason = ""
+        if att_row is None:
+            reason = "attachment_not_found"
+        elif str(att_row["status"]) != "ready":
+            reason = "attachment_not_ready"
+        elif data_dir is None:
+            reason = "attachment_storage_unavailable"
+        else:
+            try:
+                target = attachments_svc.download_path(
+                    conn, att_row, data_dir=data_dir, settings=settings,
+                )
+                if not target.is_file():
+                    reason = "attachment_blob_missing"
+            except (OSError, AppError):
+                reason = "attachment_blob_missing"
+        name = (
+            str(att_row["filename"])
+            if att_row is not None else attachment_names.get(aid, "file")
+        )
+        if reason:
+            invalid[aid] = reason
+            warnings.append({
+                "code": reason,
+                "attachmentId": aid,
+                "name": name,
+                "messageId": attachment_message.get(aid),
+            })
+            continue
+        assert att_row is not None
+        new_aid = "af_" + secrets.token_hex(8)
+        attachment_map[aid] = new_aid
+        mapped_message = attachment_message.get(aid)
+        conn.execute(
+            "INSERT INTO attachments"
+            " (tenant_id, attachment_id, thread_id, owner_id, message_id,"
+            "  filename, mime, size, sha256, storage_key, status, created_at,"
+            "  width, height, resized, display_storage_key, display_mime,"
+            "  display_size)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                tenant_id, new_aid, clone.thread_id, owner_id, mapped_message,
+                str(att_row["filename"]), str(att_row["mime"]),
+                int(att_row["size"]), str(att_row["sha256"]),
+                str(att_row["storage_key"]), str(att_row["status"]), now,
+                att_row["width"], att_row["height"], int(att_row["resized"] or 0),
+                att_row["display_storage_key"], att_row["display_mime"],
+                att_row["display_size"],
+            ),
+        )
+        for artifact in conn.execute(
+            "SELECT kind, ref, mime, size, sha256, created_at FROM artifacts"
+            " WHERE tenant_id = ? AND ref = ? ORDER BY id",
+            (tenant_id, f"attachment://{aid}"),
+        ).fetchall():
+            conn.execute(
+                "INSERT INTO artifacts"
+                " (artifact_id, tenant_id, thread_id, turn_id, run_id, kind,"
+                "  ref, mime, size, sha256, created_at)"
+                " VALUES (?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?)",
+                (
+                    "ar_" + secrets.token_hex(8), tenant_id, clone.thread_id,
+                    artifact["kind"], f"attachment://{new_aid}",
+                    artifact["mime"], artifact["size"], artifact["sha256"],
+                    now,
+                ),
+            )
+
+    with transaction(conn):
+        for item in cloned_messages:
+            row = item["row"]
+            content_json = _rewrite_branch_blocks(
+                row["content_json"], attachment_map, invalid,
+            )
+            if isinstance(content_json, list):
+                content_json = json.dumps(content_json, ensure_ascii=False)
             conn.execute(
                 """
                 INSERT INTO messages
                   (tenant_id, message_id, thread_id, turn_id, role, content,
-                   status, seq, created_at, updated_at)
-                VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)
+                   content_json, status, finish_reason, seq, created_at,
+                   updated_at)
+                VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
-                    tenant_id, "msg_" + secrets.token_hex(8), clone.thread_id,
-                    row["role"], row["content"], row["status"], row["seq"],
-                    row["created_at"], now,
+                    tenant_id, item["newId"], clone.thread_id, row["role"],
+                    row["content"], content_json, row["status"],
+                    row["finish_reason"], row["seq"], row["created_at"], now,
                 ),
             )
+
+        # Tool evidence is durable history too: branch must retain the same
+        # call ids/refs so follow-up questions remain traceable.
+        evidence_copied = 0
+        if old_turn_ids:
+            marks = ",".join("?" for _ in old_turn_ids)
+            evidence_rows = conn.execute(
+                "SELECT * FROM tool_evidence WHERE tenant_id = ? AND thread_id = ?"
+                f" AND turn_id IN ({marks}) ORDER BY id",
+                (tenant_id, source.thread_id, *sorted(old_turn_ids)),
+            ).fetchall()
+            for evidence in evidence_rows:
+                try:
+                    refs = json.loads(str(evidence["refs_json"] or "{}"))
+                except ValueError:
+                    refs = {}
+                if not isinstance(refs, dict):
+                    refs = {}
+                refs["branchSourceThreadId"] = source.thread_id
+                refs["branchSourceEvidenceId"] = str(evidence["evidence_id"])
+                conn.execute(
+                    "INSERT INTO tool_evidence"
+                    " (evidence_id, tenant_id, thread_id, turn_id, run_id,"
+                    "  tool_call_id, tool_key, args_hash, args_preview, status,"
+                    "  result_summary, refs_json, tokens, created_at, updated_at)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        "ev_" + secrets.token_hex(8), tenant_id, clone.thread_id,
+                        evidence["turn_id"], evidence["run_id"],
+                        evidence["tool_call_id"], evidence["tool_key"],
+                        evidence["args_hash"], evidence["args_preview"],
+                        evidence["status"], evidence["result_summary"],
+                        json.dumps(refs, ensure_ascii=False),
+                        int(evidence["tokens"] or 0), evidence["created_at"], now,
+                    ),
+                )
+                evidence_copied += 1
+
+        snapshot_inherited = False
+        snapshot_id = None
+        snapshot_status = "source_had_no_snapshot"
+        source_snapshot_id = None
+        try:
+            from polyopus.domains.conversations import context_state
+
+            source_snapshot = context_state.latest_snapshot(
+                conn, tenant_id=tenant_id, thread_id=source.thread_id,
+                data_dir=data_dir,
+            )
+        except sqlite3.Error:
+            source_snapshot = None
+        if source_snapshot is not None:
+            source_snapshot_id = str(source_snapshot.get("snapshotId") or "")
+            through = int(source_snapshot.get("throughSeq") or 0)
+            if limit_seq is not None and through > limit_seq:
+                snapshot_status = "not_inherited_after_cutoff"
+                warnings.append({
+                    "code": "snapshot_not_inherited",
+                    "reason": "snapshot covers messages after the branch cutoff",
+                    "sourceSnapshotId": source_snapshot_id,
+                    "throughSeq": through,
+                    "cutoffSeq": limit_seq,
+                })
+            else:
+                recent_ids = [
+                    message_id_map[str(old_id)]
+                    for old_id in source_snapshot.get("recentMessageIds") or []
+                    if str(old_id) in message_id_map
+                ]
+                saved = context_state.save_snapshot(
+                    conn,
+                    tenant_id=tenant_id,
+                    thread_id=clone.thread_id,
+                    turn_id=f"branch:{source.thread_id}",
+                    before_tokens=int(source_snapshot.get("beforeTokens") or 0),
+                    after_tokens=int(source_snapshot.get("afterTokens") or 0),
+                    strategy=str(source_snapshot.get("strategy") or ""),
+                    through_seq=through,
+                    summary=str(source_snapshot.get("summary") or ""),
+                    recent_message_ids=recent_ids,
+                    data_dir=data_dir,
+                    extra={
+                        "branchSourceThreadId": source.thread_id,
+                        "branchSourceSnapshotId": source_snapshot_id,
+                        "previousSnapshotId": source_snapshot_id,
+                        "degraded": bool(source_snapshot.get("degraded")),
+                        "degradedReason": source_snapshot.get("degradedReason") or "",
+                        "summarySource": source_snapshot.get("summarySource") or "",
+                        "probesPassed": bool(source_snapshot.get("probesPassed", True)),
+                        "coveredSeqFrom": int(source_snapshot.get("coveredSeqFrom") or 0),
+                        "coveredSeqTo": int(source_snapshot.get("coveredSeqTo") or 0),
+                        "sourceHash": source_snapshot.get("sourceHash") or "",
+                        "summaryHash": source_snapshot.get("summaryHash") or "",
+                    },
+                )
+                snapshot_inherited = True
+                snapshot_id = str(saved.get("snapshotId") or "")
+                snapshot_status = "inherited"
+
+        branch_meta: dict[str, Any] = {
+            "sourceThreadId": source.thread_id,
+            "sourceAgentVersionId": source.agent_version_id,
+            "agentVersionId": clone.agent_version_id,
+            "snapshotInherited": snapshot_inherited,
+            "snapshotStatus": snapshot_status,
+            "sourceSnapshotId": source_snapshot_id,
+            "snapshotId": snapshot_id,
+            "summaryInherited": snapshot_inherited,
+            "messagesCopied": len(cloned_messages),
+            "attachmentsReferenced": len(attachment_message),
+            "attachmentsCloned": len(attachment_map),
+            "toolEvidenceCopied": evidence_copied,
+            "copiedThroughMessageId": up_to_message_id,
+            "warnings": warnings,
+        }
         conn.execute(
-            "UPDATE threads SET last_message_at = ?, updated_at = ? WHERE thread_id = ?",
-            (now, now, clone.thread_id),
+            "UPDATE threads SET last_message_at = ?, updated_at = ?,"
+            " branch_meta_json = ? WHERE tenant_id = ? AND thread_id = ?",
+            (now, now, json.dumps(branch_meta, ensure_ascii=False),
+             tenant_id, clone.thread_id),
         )
-        conn.commit()
     return get_thread(
         conn, tenant_id=tenant_id, owner_id=owner_id, thread_id=clone.thread_id
     )
@@ -892,7 +1223,7 @@ def list_threads(
         "SELECT t.thread_id, t.tenant_id, t.owner_id, t.agent_id,"
         " t.agent_version_id, t.title, t.status, t.pinned, t.branch_of,"
         " t.last_message_at, t.unread_count, t.created_at, t.settings_json,"
-        " t.visibility"
+        " t.visibility, t.branch_meta_json"
         " FROM threads t WHERE t.tenant_id = ? AND t.deleted_at IS NULL "
         "AND (t.owner_id = ? OR t.visibility = 'all' OR EXISTS ("
         "  SELECT 1 FROM resource_grants g"
@@ -938,4 +1269,3 @@ def list_threads(
         )
         for thread in threads
     ]
-

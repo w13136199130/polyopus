@@ -248,7 +248,7 @@ export interface TenantPurgeBody { confirmName: string; reason: string }
 export interface TestReplyBody { callback_url?: string | null }
 export interface TextAssistRequest { action?: "polish" | "shorten" | "expand" | "formal" | "casual"; locale?: string | null; text: string }
 export interface TextAssistResult { action: "polish" | "shorten" | "expand" | "formal" | "casual"; text: string }
-export interface Thread { agentId?: string | null; agentVersionId?: string | null; branchOf?: string | null; createdAt: number; lastMessageAt: number | null; ownerId?: string; pinned?: boolean; preview?: string | null; readOnly?: boolean; settings?: ThreadSettings; source?: string; sourceLabel?: string; status: string; threadId: string; title: string; unreadCount: number; visibility?: string }
+export interface Thread { agentId?: string | null; agentVersionId?: string | null; branchMeta?: Record<string, unknown>; branchOf?: string | null; createdAt: number; lastMessageAt: number | null; ownerId?: string; pinned?: boolean; preview?: string | null; readOnly?: boolean; settings?: ThreadSettings; source?: string; sourceLabel?: string; status: string; threadId: string; title: string; unreadCount: number; visibility?: string }
 export interface ThreadBulkBody { action: "archive" | "unarchive" | "delete"; compact?: boolean; threadIds: Array<string> }
 export interface ThreadBulkFailure { reason: string; threadId: string }
 export interface ThreadBulkResponse { action: string; affected: Array<string>; failed: Array<ThreadBulkFailure>; ok: boolean }

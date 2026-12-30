@@ -58,6 +58,7 @@ import { useChatStream } from "@/features/chat/useChatStream";
 import type { Citation } from "@/features/chat/message-trace";
 import { quotaMessage } from "@/features/usage/quotaMessage";
 import { ChatHeader } from "@/features/chat/components/ChatHeader";
+import { BranchContextNotice } from "@/features/chat/components/BranchContextNotice";
 import { CitationSourceDrawer } from "@/features/chat/components/CitationSourceDrawer";
 import { ContextBudgetDialog } from "@/features/chat/components/ContextBudgetDialog";
 import {
@@ -743,6 +744,7 @@ export function ChatPage() {
                   readOnly={threadReadOnly || !canWrite}
                   onChange={patchSession}
                 />
+                <BranchContextNotice branchMeta={activeThread?.branchMeta} />
                 <RunPanel
                   threadId={threadId}
                   trace={traceQuery.data?.items}

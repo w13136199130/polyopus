@@ -9296,6 +9296,10 @@
               "null"
             ]
           },
+          "branchMeta": {
+            "additionalProperties": true,
+            "type": "object"
+          },
           "branchOf": {
             "type": [
               "string",

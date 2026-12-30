@@ -54,6 +54,7 @@
     "plan_revisions": "Immutable per-revision plan snapshots introduced by migration 0126 (P1-02)",
     "plan_tasks": "Persisted plan tasks and real turn/run links introduced by migration 0126 (P1-02)",
     "plan_executions": "Per-revision confirmed plan executions introduced by migration 0126 (P1-02)",
-    "orchestration_decisions": "Queryable auto-dispatch decisions introduced by migration 0128 (P1-04)"
+    "orchestration_decisions": "Queryable auto-dispatch decisions introduced by migration 0128 (P1-04)",
+    "tool_evidence": "Bounded cross-turn tool evidence introduced by migration 0130 (P1-07)"
   }
 }

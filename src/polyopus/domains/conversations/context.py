@@ -395,10 +395,16 @@ def message_history(
     data_dir: Path | None = None,
     vision_max_images: int = 0,
     vision_max_image_bytes: int = 4_000_000,
+    include_state_context: bool = True,
 ) -> list[ChatMessage]:
-    """Completed user/assistant rows, oldest first. Tool rows are not replayed
-    (their outcome is already folded into the assistant text). Compacted
-    snapshots hide only the summarized prefix; retained recent messages stay.
+    """Completed user/assistant rows, oldest first.
+
+    P1-07: tool rows are never replayed as ``role=tool`` without their
+    originating assistant call, but durable bounded tool evidence and the
+    current plan/constraint summary are injected as one trust-labelled system
+    block. Compacted snapshots hide only the summarized prefix; retained
+    recent messages stay. Evidence/plan blocks have their own token budget and
+    explicit omission markers.
 
     O-20: when ``vision_max_images > 0`` (vision-capable model), user messages
     attach up to that many <=2048px display images (newest messages first);
@@ -462,7 +468,26 @@ def message_history(
         built.append(ChatMessage(
             role=role, content=content, images=tuple(images),
         ))
-    return list(reversed(built))
+    history = list(reversed(built))
+    if include_state_context:
+        try:
+            from polyopus.domains.conversations import history_context
+
+            state_block, _meta = history_context.build_state_context(
+                conn, tenant_id=tenant_id, thread_id=thread_id,
+            )
+        except sqlite3.Error:
+            state_block = None
+        if state_block:
+            state_message = ChatMessage(role="system", content=state_block)
+            # The newest user row is the question being answered. Put the
+            # reconstructed state immediately before it so it survives the
+            # front-trimming order in assemble() longer than old prose.
+            if history and history[-1].role == "user":
+                history.insert(len(history) - 1, state_message)
+            else:
+                history.append(state_message)
+    return history
 
 
 @dataclass(frozen=True)
