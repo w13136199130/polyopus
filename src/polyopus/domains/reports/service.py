@@ -89,6 +89,7 @@ def _run_summary(row: Any) -> dict[str, Any]:
             parsed_params.get("budget")
             if isinstance(parsed_params.get("budget"), dict) else {}
         ),
+        "retryOf": str(parsed_params.get("retryOf") or "") or None,
         "groupStatuses": parsed(data.get("group_status_json"), []),
         "coverage": parsed(data.get("coverage_json"), {}),
         "errorCode": str(data.get("error_code") or ""),
@@ -318,10 +319,27 @@ def create_extraction(
     template_id: str = template.TEMPLATE_ID,
     model_hint: str = "",
     force: bool = False,
+    retry_of: str | None = None,
 ) -> dict[str, Any]:
     report = get_report(
         conn, tenant_id=tenant_id, report_id=report_id, user_id=user_id,
     )
+    if retry_of:
+        previous = conn.execute(
+            "SELECT * FROM report_extraction_runs"
+            " WHERE tenant_id = ? AND run_id = ?",
+            (tenant_id, retry_of),
+        ).fetchone()
+        if previous is None or str(previous["report_id"]) != report_id:
+            raise AppError("NOT_FOUND", details={"runId": retry_of})
+        if str(previous["status"] or "") not in ("partial", "failed"):
+            raise AppError(
+                "VALIDATION_FAILED",
+                details={
+                    "field": "retryOf",
+                    "reason": "retry_requires_partial_or_failed",
+                },
+            )
     template_snapshot = template.load_template(template_id)
     thread_model = ""
     thread_agent = ""
@@ -358,8 +376,9 @@ def create_extraction(
             (tenant_id, report_id),
         ).fetchone())
 
+    effective_force = force or bool(retry_of)
     latest = latest_run()
-    if latest is not None and not force:
+    if latest is not None and not effective_force:
         # Default creation is idempotent per report; rerunning requires the
         # explicit force flag (even when the previous run is terminal).
         return _run_view(latest)
@@ -422,6 +441,7 @@ def create_extraction(
             getattr(resolved.caps, "max_output_tokens", 4096) or 4096
         ),
         "budget": budget,
+        **({"retryOf": retry_of} if retry_of else {}),
     }, ensure_ascii=False, default=str)
     runtime = JobRuntime(conn)
     try:
@@ -430,7 +450,7 @@ def create_extraction(
             # The partial unique index is the cross-worker arbiter when two
             # callers both pass the fast active_run() check above.
             latest = latest_run()
-            if latest is not None and not force:
+            if latest is not None and not effective_force:
                 return _run_view(latest)
             existing = active_run()
             if existing is not None:
@@ -472,7 +492,8 @@ def create_extraction(
             audit_service.record(
                 conn,
                 action=(
-                    "report.extract.force" if force
+                    "report.extract.retry" if retry_of
+                    else "report.extract.force" if effective_force
                     else "report.extract.submit"
                 ),
                 result="ok",
@@ -487,6 +508,7 @@ def create_extraction(
                     "model": effective_model,
                     "requestedModel": requested_model,
                     "force": force,
+                    "retryOf": retry_of,
                 },
             )
     except Exception:
@@ -637,6 +659,7 @@ def _set_run(
     error_text: str | None = None,
     group_status_json: str | None = None,
     coverage_json: str | None = None,
+    checkpoint_json: str | None = None,
     finished: bool = False,
 ) -> None:
     sets: list[str] = ["updated_at = ?"]
@@ -653,6 +676,7 @@ def _set_run(
         ("error_text", error_text),
         ("group_status_json", group_status_json),
         ("coverage_json", coverage_json),
+        ("checkpoint_json", checkpoint_json),
     ):
         if value is not None:
             sets.append(f"{column} = ?")
@@ -777,6 +801,24 @@ def run_extraction_job(ctx: Any, payload: dict[str, Any]) -> dict[str, Any]:
                 "detail": detail,
             })
 
+        checkpoint: dict[str, Any] | None = None
+        retry_of = str(run_params.get("retryOf") or "")
+        if retry_of:
+            previous = conn.execute(
+                "SELECT checkpoint_json FROM report_extraction_runs"
+                " WHERE tenant_id = ? AND run_id = ?",
+                (tenant_id, retry_of),
+            ).fetchone()
+            if previous is not None:
+                try:
+                    raw_checkpoint = json.loads(
+                        str(previous["checkpoint_json"] or "{}")
+                    )
+                except (TypeError, ValueError):
+                    raw_checkpoint = {}
+                if isinstance(raw_checkpoint, dict):
+                    checkpoint = raw_checkpoint
+
         result = extractor.extract_report(
             conn,
             tenant_id=tenant_id,
@@ -790,6 +832,11 @@ def run_extraction_job(ctx: Any, payload: dict[str, Any]) -> dict[str, Any]:
             agent_id=thread_agent or None,
             requested_model=requested_model,
             progress=progress,
+            checkpoint=checkpoint,
+            on_checkpoint=lambda payload: _set_run(
+                conn, run_id,
+                checkpoint_json=json.dumps(payload, ensure_ascii=False),
+            ),
         )
         result_status = str(result.get("抽取状态") or "done")
         if result_status not in ("done", "partial", "failed"):

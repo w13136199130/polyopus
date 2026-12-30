@@ -183,3 +183,97 @@ def test_run_budget_is_enforced_and_recorded(tmp_path: Path) -> None:
         assert exc.value.details["reason"] == "maxCalls"
     finally:
         conn.close()
+
+
+def test_group_checkpoint_reuses_success_and_retries_only_failed_group() -> None:
+    template = {
+        "id": "p109-retry",
+        "name": "重试测试",
+        "categories": [],
+        "publicGroups": [
+            {"title": "概述", "fields": ["报告名称"]},
+            {"title": "阻水分析", "fields": ["阻水比"]},
+        ],
+        "criticalGroups": ["阻水分析"],
+    }
+    report = report_parser.ParsedReport(
+        filename="retry.txt", sha256="sha-retry", mime="text/plain", size=0,
+        parser="text", anchor_mode="line",
+        pages=[report_parser.ParsedPage(
+            page=1,
+            text="报告名称：示例工程\n阻水比：6.2%",
+            blocks=[{
+                "type": "paragraph", "page": 1, "anchor": "line1",
+                "text": "报告名称：示例工程", "bbox": None,
+            }, {
+                "type": "paragraph", "page": 1, "anchor": "line2",
+                "text": "阻水比：6.2%", "bbox": None,
+            }],
+        )],
+    )
+    first_calls: list[str] = []
+    checkpoints: list[dict[str, object]] = []
+
+    def first_caller(_system: str, user: str) -> str:
+        if "这是报告分类任务" in user:
+            return '{"工程大类":[]}'
+        if "当前分组：概述" in user:
+            first_calls.append("概述")
+            return json.dumps({
+                "分组": "概述",
+                "字段": [{
+                    "字段名": "报告名称", "值": "示例工程",
+                    "依据页码": [1], "依据原文": "报告名称：示例工程",
+                }],
+            }, ensure_ascii=False)
+        if "当前分组：阻水分析" in user:
+            first_calls.append("阻水分析")
+            raise RuntimeError("temporary provider failure")
+        return '{"分组":"其他","字段":[]}'
+
+    first = extractor.extract_report(
+        None, tenant_id="default", report=report,
+        template_snapshot=template, model_caller=first_caller,
+        on_checkpoint=checkpoints.append,
+    )
+    assert first["抽取状态"] == "failed"
+    assert set(first_calls) == {"概述", "阻水分析"}
+    assert checkpoints
+    checkpoint = checkpoints[-1]
+
+    second_calls: list[str] = []
+
+    def second_caller(_system: str, user: str) -> str:
+        if "这是报告分类任务" in user:
+            return '{"工程大类":[]}'
+        if "当前分组：概述" in user:
+            second_calls.append("概述")
+            raise AssertionError("the successful group must be reused")
+        if "当前分组：阻水分析" in user:
+            second_calls.append("阻水分析")
+            return json.dumps({
+                "分组": "阻水分析",
+                "字段": [{
+                    "字段名": "阻水比", "值": "6.2", "单位": "%",
+                    "依据页码": [1], "依据原文": "阻水比：6.2%",
+                }],
+            }, ensure_ascii=False)
+        return '{"分组":"其他","字段":[]}'
+
+    second = extractor.extract_report(
+        None, tenant_id="default", report=report,
+        template_snapshot=template, model_caller=second_caller,
+        checkpoint=checkpoint,
+    )
+    assert second_calls == ["阻水分析"]
+    assert second["抽取状态"] == "done"
+    public = {group["分组"]: group for group in second["报告公共信息"]}
+    assert set(public) == {"概述", "阻水分析"}
+    assert any(
+        item.get("字段名") == "报告名称"
+        for item in public["概述"].get("字段") or []
+    )
+    assert any(
+        item.get("字段名") == "阻水比"
+        for item in public["阻水分析"].get("字段") or []
+    )

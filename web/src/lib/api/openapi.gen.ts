@@ -109,7 +109,7 @@ export interface EnvVarPatchBody { secret?: boolean | null; value?: string | nul
 export interface ExpertTemplateBundle { format: string; template: Record<string, unknown>; version: number }
 export interface ExpertTemplateImportRequest { name?: string | null; overwrite?: boolean; template: Record<string, unknown>; templateId?: string | null }
 export interface ExportBody { format?: "jsonl" | "json"; includeArtifacts?: boolean }
-export interface ExtractionCreateBody { force?: boolean; model?: string; templateId?: string }
+export interface ExtractionCreateBody { force?: boolean; model?: string; retryOf?: string | null; templateId?: string }
 export interface FetchModelsBody { apiKey?: string | null; baseUrl?: string | null; serviceId?: string | null }
 export interface ForwardMigrationBody { applySwitch?: boolean; categories?: Array<string> | null; configPath?: string | null; "delete"?: boolean; fileDirection?: string; tables?: Array<string> | null; targetDatabaseUrl?: string | null }
 export interface GrantRevokeBody { grantIds: Array<string> }

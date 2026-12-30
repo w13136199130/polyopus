@@ -29,6 +29,9 @@ class ExtractionCreateBody(BaseModel):
         validation_alias=AliasChoices("model", "modelHint", "model_hint"),
     )
     force: bool = Field(default=False)
+    retry_of: str | None = Field(
+        default=None, validation_alias=AliasChoices("retryOf", "retry_of"),
+    )
 
 
 def _settings(request: Request) -> Any:
@@ -138,6 +141,7 @@ def start_extraction(
         template_id=body.template_id,
         model_hint=body.model,
         force=body.force,
+        retry_of=body.retry_of,
     )
 
 

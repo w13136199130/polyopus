@@ -1443,6 +1443,18 @@ def _build_tasks(
     return tasks
 
 
+def _checkpoint_key(
+    task: dict[str, Any], field_subset: list[str] | None = None,
+) -> str:
+    base = (
+        f"{task.get('kind') or ''}:{task.get('code') or ''}:"
+        f"{_group_title(task.get('group') or {})}"
+    )
+    if field_subset:
+        base += "|fields:" + ",".join(sorted(str(item) for item in field_subset))
+    return base
+
+
 def _merge_task_result(
     result: dict[str, Any],
     *,
@@ -1481,6 +1493,8 @@ def extract_report(
     progress: ProgressCallback | None = None,
     model_caller: ModelCaller | None = None,
     concurrency: int = 8,
+    checkpoint: dict[str, Any] | None = None,
+    on_checkpoint: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
     """Extract report fields with group-scoped LLM calls and retries."""
     template = (
@@ -1495,6 +1509,34 @@ def extract_report(
             details={"reason": "empty_report"},
         )
     warnings: list[str] = []
+    checkpoint_meta = {
+        "version": 1,
+        "sha256": report.sha256,
+        "templateId": str(template.get("id") or ""),
+        "model": requested_model or model_hint or "",
+    }
+    state = checkpoint if isinstance(checkpoint, dict) else {}
+    if (
+        state.get("version") != 1
+        or state.get("sha256") != checkpoint_meta["sha256"]
+        or state.get("templateId") != checkpoint_meta["templateId"]
+        or (
+            checkpoint_meta["model"] and state.get("model")
+            and state.get("model") != checkpoint_meta["model"]
+        )
+    ):
+        state = dict(checkpoint_meta)
+    else:
+        state = {
+            **checkpoint_meta,
+            **state,
+            "groups": dict(state.get("groups") or {}),
+        }
+    state.setdefault("groups", {})
+
+    def flush_checkpoint() -> None:
+        if on_checkpoint is not None:
+            on_checkpoint(json.loads(json.dumps(state, ensure_ascii=False)))
 
     def emit(stage: str, percent: float, detail: str = "") -> None:
         if progress is not None:
@@ -1633,16 +1675,25 @@ def extract_report(
 
             call = call_gateway
 
-        model_categories: list[dict[str, Any]] = []
-        try:
-            model_categories = await _classify_async(call, report, template)
-        except Exception as exc:  # noqa: BLE001 - heuristic fallback
-            if _is_fatal_extraction_error(exc):
-                raise
-            warnings.append(f"工程大类模型识别失败，使用关键词辅助：{str(exc)[:120]}")
-        emit("extracting", 14, "识别工程大类完成")
-        heuristic = _heuristic_categories(report, template)
-        categories = _merge_categories(model_categories, heuristic)
+        cached_categories = state.get("categories")
+        if isinstance(cached_categories, list) and cached_categories:
+            categories = [
+                item for item in cached_categories if isinstance(item, dict)
+            ]
+            emit("extracting", 14, "复用检查点工程大类")
+        else:
+            model_categories: list[dict[str, Any]] = []
+            try:
+                model_categories = await _classify_async(call, report, template)
+            except Exception as exc:  # noqa: BLE001 - heuristic fallback
+                if _is_fatal_extraction_error(exc):
+                    raise
+                warnings.append(f"工程大类模型识别失败，使用关键词辅助：{str(exc)[:120]}")
+            emit("extracting", 14, "识别工程大类完成")
+            heuristic = _heuristic_categories(report, template)
+            categories = _merge_categories(model_categories, heuristic)
+            state["categories"] = categories
+            flush_checkpoint()
         if not categories:
             warnings.append("未识别到明确工程大类，仅尝试抽取报告公共信息")
 
@@ -1674,6 +1725,7 @@ def extract_report(
                 if isinstance(group, dict):
                     register_group("category", code, group)
         semaphore = asyncio.Semaphore(max(1, min(8, int(concurrency))))
+        checkpoint_lock = asyncio.Lock()
         total = max(1, len(tasks))
         done_count = 0
 
@@ -1682,6 +1734,28 @@ def extract_report(
         ) -> dict[str, Any]:
             nonlocal done_count
             failed = False
+            task_key = _checkpoint_key(task, field_subset)
+            cached = state.get("groups", {}).get(task_key)
+            if (
+                isinstance(cached, dict)
+                and str(cached.get("status") or "") == "success"
+                and isinstance(cached.get("group"), dict)
+            ):
+                done_count += 1
+                emit(
+                    "extracting",
+                    14 + 66 * done_count / total,
+                    f"复用字段组 {done_count}/{total}",
+                )
+                return cached
+
+            async def remember(result: dict[str, Any]) -> dict[str, Any]:
+                if str(result.get("status") or "") == "success":
+                    async with checkpoint_lock:
+                        state["groups"][task_key] = result
+                        flush_checkpoint()
+                return result
+
             async with semaphore:
                 text = str(task.get("text") or "")
                 if field_subset:
@@ -1715,30 +1789,30 @@ def extract_report(
                 if group is None:
                     outcome = "failed" if failed else "empty"
                     if field_subset:
-                        return {
+                        return await remember({
                             "kind": task["kind"],
                             "code": task["code"],
                             "group": None,
                             "group_title": _group_title(task["group"]),
                             "status": outcome,
-                        }
+                        })
                     warnings.append(
                         f"{task['group'].get('title')} 返回非 JSON，已跳过"
                     )
-                    return {
+                    return await remember({
                         "kind": task["kind"],
                         "code": task["code"],
                         "group": None,
                         "group_title": _group_title(task["group"]),
                         "status": outcome,
-                    }
-                return {
+                    })
+                return await remember({
                     "kind": task["kind"],
                     "code": task["code"],
                     "group": group,
                     "group_title": _group_title(task["group"]),
                     "status": "success",
-                }
+                })
 
         results = await asyncio.gather(*(run_task(task) for task in tasks))
         public_groups: list[dict[str, Any]] = []
