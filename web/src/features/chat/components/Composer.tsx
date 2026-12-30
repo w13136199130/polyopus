@@ -8,6 +8,7 @@ import {
 import { Link } from "react-router";
 import type {
   AgentRow,
+  AttachmentInfo,
   ConnectorInstanceRow,
   KnowledgeBaseRow,
   ModelRow,
@@ -44,6 +45,14 @@ interface Attachment {
   size: number;
   mime: string;
   url?: string;
+  workspaceError?: string;
+  reportError?: string;
+  workspacePath?: string;
+  reportId?: string;
+  reportStatus?: string;
+  reportRunId?: string;
+  reportModel?: string;
+  reportProvider?: string;
 }
 
 export type ComposerQueuedItem =
@@ -269,6 +278,7 @@ export function Composer({
     let reportDetected = false;
     let reportStarted = false;
     let reportModel = "";
+    let deduplicated = false;
     const maxMb = maxUploadMb ?? 0;
     const maxBytes = maxMb * 1024 * 1024;
     setUploading((current) => current + picked.length);
@@ -287,6 +297,7 @@ export function Composer({
             { autoExtract: autoExtractReport, mode },
           );
           if (uploaded.reportId) reportDetected = true;
+          if (uploaded.deduplicated) deduplicated = true;
           if (uploaded.reportRunId) {
             reportStarted = true;
             reportModel = [uploaded.reportProvider, uploaded.reportModel]
@@ -298,6 +309,14 @@ export function Composer({
             size: uploaded.size,
             mime: uploaded.mime,
             url: uploaded.url,
+            workspaceError: uploaded.workspaceError ?? undefined,
+            reportError: uploaded.reportError ?? undefined,
+            workspacePath: uploaded.workspacePath ?? undefined,
+            reportId: uploaded.reportId ?? undefined,
+            reportStatus: uploaded.reportStatus ?? undefined,
+            reportRunId: uploaded.reportRunId ?? undefined,
+            reportModel: uploaded.reportModel ?? undefined,
+            reportProvider: uploaded.reportProvider ?? undefined,
           } satisfies Attachment;
         } catch (error) {
           problems.push(
@@ -319,9 +338,51 @@ export function Composer({
       onNotice?.(reportStarted
         ? ct("检测到洪评报告，已按显式开启的自动提取开始解析（模型：{model}）；可在对话中询问进度或结果。", { model: reportModel || "default" })
         : ct("检测到洪评报告并已保存；自动提取默认关闭，可在上传前勾选“自动提取”或稍后手动开始。"));
+    } else if (deduplicated) {
+      onNotice?.(ct("检测到重复上传，已复用已有附件。"));
     }
     setFileError(problems.length ? problems.join("；") : null);
     if (fileInput.current) fileInput.current.value = "";
+  }
+
+  async function retryAttachment(index: number) {
+    const file = attachments[index];
+    if (!file) return;
+    setUploading((current) => current + 1);
+    try {
+      const retried = await attachmentsApi.retry(file.id, {
+        threadId,
+        scope: workspaceScope,
+        autoExtract: autoExtractReport,
+        mode,
+      }) as unknown as AttachmentInfo;
+      setAttachments((current) => current.map((item, itemIndex) => (
+        itemIndex === index ? {
+          ...item,
+          workspaceError: retried.workspaceError ?? undefined,
+          reportError: retried.reportError ?? undefined,
+          workspacePath: retried.workspacePath ?? undefined,
+          reportId: retried.reportId ?? undefined,
+          reportStatus: retried.reportStatus ?? undefined,
+          reportRunId: retried.reportRunId ?? undefined,
+          reportModel: retried.reportModel ?? undefined,
+          reportProvider: retried.reportProvider ?? undefined,
+        } : item
+      )));
+      if (retried.workspaceError || retried.reportError) {
+        onNotice?.(ct("重试后仍有错误，请查看附件提示。"));
+      } else {
+        onNotice?.(ct("附件同步已重试成功。"));
+        onAttachmentUploaded?.();
+      }
+    } catch (error) {
+      setFileError(
+        ct("重试失败")
+        + (error instanceof Error ? `: ${error.message}` : ""),
+      );
+    } finally {
+      setUploading((current) => Math.max(0, current - 1));
+    }
   }
 
   const commands = slashCommands ?? [];
@@ -463,6 +524,17 @@ export function Composer({
               title={file.mime}
             >
               <span aria-hidden="true">▤</span> {file.name}
+              {file.workspaceError || file.reportError ? (
+                <button
+                  type="button"
+                  data-testid={`attachment-retry-${file.id}`}
+                  aria-label={ct("重试附件处理 {name}", { name: file.name })}
+                  onClick={() => void retryAttachment(index)}
+                  disabled={uploading > 0}
+                >
+                  {ct("重试")}
+                </button>
+              ) : null}
               <button
                 type="button"
                 aria-label={ct("移除附件 {name}", { name: file.name })}
@@ -490,6 +562,15 @@ export function Composer({
         {ct("上传洪评报告后自动提取（默认关闭，开启后消耗模型额度）")}
       </label>
       {fileError ? <p className={styles.fileError}>{fileError}</p> : null}
+      {attachments.some((file) => file.workspaceError || file.reportError) ? (
+        <p className={styles.fileError} data-testid="attachment-sync-errors">
+          {attachments.flatMap((file) => {
+            const errors = [file.workspaceError, file.reportError]
+              .filter((item): item is string => Boolean(item));
+            return errors.map((item) => `${file.name}: ${item}`);
+          }).join("；")}
+        </p>
+      ) : null}
       {onTextAssist && value.trim() ? (
         <div className={styles.enhanceRow} data-testid="composer-enhance">
           <span className={styles.enhanceLabel}>{ct("输入增强")}</span>

@@ -444,6 +444,7 @@ def save_upload(
 def save_upload_file(
     scope: Path, *, name: str, source_path: Path, directory: Path | None = None,
     max_bytes: int = MAX_UPLOAD_BYTES,
+    prefix: str | None = None,
 ) -> dict[str, object]:
     """Stream an existing temporary file into the workspace uploads directory."""
     source = Path(source_path)
@@ -456,7 +457,11 @@ def save_upload_file(
     ensure_scope_layout(Path(scope))
     directory = Path(directory) if directory is not None else upload_dir(Path(scope))
     directory.mkdir(parents=True, exist_ok=True)
-    stored = f"{secrets.token_hex(4)}-{safe}"
+    clean_prefix = (
+        re.sub(r"[^A-Za-z0-9._-]+", "", str(prefix))[:32]
+        if prefix is not None else secrets.token_hex(4)
+    ) or secrets.token_hex(4)
+    stored = f"{clean_prefix}-{safe}"
     target = directory / stored
     handle, temp_name = tempfile.mkstemp(dir=directory, prefix=".tmp-")
     try:

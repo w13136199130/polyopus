@@ -9,6 +9,7 @@ written into the workspace ``inbound/`` directory.
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import mimetypes
 import re
@@ -390,6 +391,22 @@ def create_attachment(
         ).fetchone()
         if exists is None:
             raise AppError("NOT_FOUND", details={"reason": "hidden"})
+    content_sha = (
+        hashlib.sha256(data).hexdigest() if data is not None
+        else sha256_file(Path(source_path))  # type: ignore[arg-type]
+    )
+    owner = actor_id or ""
+    existing = conn.execute(
+        "SELECT * FROM attachments WHERE tenant_id = ? AND owner_id = ?"
+        " AND sha256 = ? AND status = 'ready'"
+        " AND (thread_id IS NULL OR thread_id = '' OR thread_id = ?)"
+        " ORDER BY id DESC LIMIT 1",
+        (tenant_id, owner, content_sha, thread_id or ""),
+    ).fetchone()
+    if existing is not None:
+        out = attachment_view(conn, cast(sqlite3.Row, existing))
+        out["deduplicated"] = True
+        return out
     is_image = resolved_mime.startswith("image/")
     image_info: dict[str, Any] = {
         "width": None, "height": None, "resized": False,

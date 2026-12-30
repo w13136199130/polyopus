@@ -1483,6 +1483,9 @@
           "createdAt": {
             "type": "integer"
           },
+          "deduplicated": {
+            "type": "boolean"
+          },
           "displayAvailable": {
             "type": "boolean"
           },
@@ -1564,6 +1567,9 @@
           "resized": {
             "type": "boolean"
           },
+          "retried": {
+            "type": "boolean"
+          },
           "sha256": {
             "type": "string"
           },
@@ -1588,6 +1594,12 @@
               "null"
             ]
           },
+          "workspaceError": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "workspacePath": {
             "type": [
               "string",
@@ -1602,6 +1614,38 @@
           "size",
           "createdAt"
         ],
+        "type": "object"
+      },
+      "AttachmentRetryBody": {
+        "properties": {
+          "autoExtract": {
+            "default": false,
+            "title": "Autoextract",
+            "type": "boolean"
+          },
+          "mode": {
+            "default": "act",
+            "title": "Mode",
+            "type": "string"
+          },
+          "scope": {
+            "default": "",
+            "title": "Scope",
+            "type": "string"
+          },
+          "threadId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Threadid"
+          }
+        },
+        "title": "AttachmentRetryBody",
         "type": "object"
       },
       "AuthMeResponse": {
@@ -16310,6 +16354,60 @@
           }
         },
         "summary": "Get Attachment",
+        "tags": [
+          "attachments"
+        ]
+      }
+    },
+    "/api/v1/attachments/{attachment_id}/retry": {
+      "post": {
+        "operationId": "retry_attachment_api_v1_attachments__attachment_id__retry_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "attachment_id",
+            "required": true,
+            "schema": {
+              "title": "Attachment Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AttachmentRetryBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Retry Attachment Api V1 Attachments  Attachment Id  Retry Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Retry Attachment",
         "tags": [
           "attachments"
         ]

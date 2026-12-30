@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
 import json
@@ -13,6 +14,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import FileResponse
+from pydantic import BaseModel
 
 from polyopus.api.deps import get_db, require_permission
 from polyopus.domains.conversations import attachments as attachments_svc
@@ -21,6 +23,14 @@ from polyopus.domains.identity.service import User
 from polyopus.platform.errors import AppError
 
 router = APIRouter(prefix="/attachments", tags=["attachments"])
+_JSON_UPLOAD_MAX_BYTES = 8 * 1024 * 1024
+
+
+class AttachmentRetryBody(BaseModel):
+    threadId: str | None = None
+    scope: str = ""
+    autoExtract: bool = False
+    mode: str = "act"
 
 
 def _upload_limit(request: Request) -> int:
@@ -45,16 +55,27 @@ async def _read_json_upload(
     request: Request, max_bytes: int,
 ) -> tuple[bytes, str, str | None, str | None, str | None, bool, str]:
     content_type = request.headers.get("content-type", "")
+    limit = min(max_bytes, _JSON_UPLOAD_MAX_BYTES)
+    raw_limit = limit * 2 + 64 * 1024
     declared_length = request.headers.get("content-length")
     if declared_length and declared_length.isdigit():
         # base64 JSON is ~4/3 of raw bytes; allow that overhead before rejecting.
-        cap = max_bytes * 2 + 64 * 1024
-        if int(declared_length) > cap:
+        if int(declared_length) > raw_limit:
             raise AppError(
                 "ATTACHMENT_TOO_LARGE",
-                details={"limit": max_bytes},
+                details={"limit": limit, "reason": "json_memory_bound"},
             )
-    raw = await request.body()
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > raw_limit:
+            raise AppError(
+                "ATTACHMENT_TOO_LARGE",
+                details={"limit": limit, "reason": "json_memory_bound"},
+            )
+        chunks.append(chunk)
+    raw = b"".join(chunks)
     lower = content_type.lower()
     if lower.startswith("application/json") or not lower:
         try:
@@ -92,10 +113,18 @@ async def _read_json_upload(
                 details={"field": "contentBase64", "reason": "required"},
             )
         declared_size = body.get("size")
-        if isinstance(declared_size, int) and declared_size > max_bytes:
+        if isinstance(declared_size, int) and declared_size > limit:
             raise AppError(
                 "ATTACHMENT_TOO_LARGE",
-                details={"size": declared_size, "limit": max_bytes},
+                details={"size": declared_size, "limit": limit},
+            )
+        if len(data) > limit:
+            raise AppError(
+                "ATTACHMENT_TOO_LARGE",
+                details={
+                    "size": len(data), "limit": limit,
+                    "reason": "json_memory_bound",
+                },
             )
         thread_id = _thread_of(
             request, str(body.get("threadId") or body.get("thread_id") or "") or None,
@@ -123,6 +152,7 @@ def _mirror_to_workspace(
     source_path: Path,
     thread_id: str | None,
     scope_hint: str = "",
+    sha256: str = "",
 ) -> str:
     from polyopus.domains.agents import workspace as agent_workspace
     from polyopus.domains.storage import scope as storage_scope
@@ -132,42 +162,40 @@ def _mirror_to_workspace(
         return ""
     settings = request.app.state.settings
     base = Path(settings.workspace_dir).expanduser().resolve()
-    try:
-        clean_scope = str(scope_hint or "").strip()
-        if clean_scope.startswith("agent:"):
-            agent_id = clean_scope.split(":", 1)[1].strip()
-            scope = storage_scope.resolve_agent_scope(
-                conn, settings=settings, tenant_id=user.tenant_id,
-                user_id=user.user_id, agent_id=agent_id,
-            )
-        elif clean_scope == "user" or not thread_id:
-            scope = storage_scope.resolve_user_scope(
-                conn, settings=settings, tenant_id=user.tenant_id,
-                user_id=user.user_id,
-            )
-        else:
-            scope = storage_scope.scope_for_thread(
-                conn, settings=settings, tenant_id=user.tenant_id,
-                thread_id=thread_id, base=base,
-            )
-        scope.ensure_ready()
-        directory = scope.path / "uploads"
-        directory.mkdir(parents=True, exist_ok=True)
-        meta = agent_workspace.save_upload_file(
-            scope.path, name=filename, source_path=source_path,
-            directory=directory,
-            max_bytes=max(1, int(settings.max_upload_mb)) * 1024 * 1024,
+    clean_scope = str(scope_hint or "").strip()
+    if clean_scope.startswith("agent:"):
+        agent_id = clean_scope.split(":", 1)[1].strip()
+        scope = storage_scope.resolve_agent_scope(
+            conn, settings=settings, tenant_id=user.tenant_id,
+            user_id=user.user_id, agent_id=agent_id,
         )
-        rel = str(meta["path"])
-        scope.sync_up(rel)
-        storage_scope.record_scope_change(
-            conn, tenant_id=user.tenant_id, scope=scope, rel=rel,
-            source="chat.attachment",
+    elif clean_scope == "user" or not thread_id:
+        scope = storage_scope.resolve_user_scope(
+            conn, settings=settings, tenant_id=user.tenant_id,
+            user_id=user.user_id,
         )
-        conn.commit()
-        return rel
-    except Exception:  # noqa: BLE001 - mirroring must not fail chat upload
-        return ""
+    else:
+        scope = storage_scope.scope_for_thread(
+            conn, settings=settings, tenant_id=user.tenant_id,
+            thread_id=thread_id, base=base,
+        )
+    scope.ensure_ready()
+    directory = scope.path / "uploads"
+    directory.mkdir(parents=True, exist_ok=True)
+    meta = agent_workspace.save_upload_file(
+        scope.path, name=filename, source_path=source_path,
+        directory=directory,
+        max_bytes=max(1, int(settings.max_upload_mb)) * 1024 * 1024,
+        prefix=sha256[:16] or None,
+    )
+    rel = str(meta["path"])
+    scope.sync_up(rel)
+    storage_scope.record_scope_change(
+        conn, tenant_id=user.tenant_id, scope=scope, rel=rel,
+        source="chat.attachment",
+    )
+    conn.commit()
+    return rel
 
 
 def _attach_report_if_detected(
@@ -195,29 +223,61 @@ def _attach_report_if_detected(
         return uploaded
     settings = request.app.state.settings
     try:
-        report = report_service.upload_report(
-            conn,
-            tenant_id=user.tenant_id,
-            user_id=user.user_id,
-            filename=filename,
-            mime=mime,
-            source_path=source_path,
-            data_dir=Path(settings.data_dir),
-            settings=settings,
-            attachment_id=str(uploaded.get("attachmentId") or uploaded.get("id") or ""),
-            thread_id=thread_id or "",
+        attachment_id = str(
+            uploaded.get("attachmentId") or uploaded.get("id") or ""
         )
-        uploaded["reportId"] = report["reportId"]
-        uploaded["reportStatus"] = "detected"
+        existing_report = report_service.latest_for_attachment(
+            conn, tenant_id=user.tenant_id, attachment_id=attachment_id,
+        )
+        if existing_report is not None:
+            report_id = str(existing_report["reportId"])
+            latest = existing_report.get("latestRun")
+            if isinstance(latest, dict) and latest.get("runId"):
+                uploaded["reportRunId"] = latest["runId"]
+                uploaded["reportStatus"] = latest.get("status") or "queued"
+                uploaded["reportTemplateId"] = latest.get("templateId") or ""
+                uploaded["reportModel"] = latest.get("model") or ""
+                uploaded["reportProvider"] = latest.get("provider") or ""
+            else:
+                uploaded["reportStatus"] = "detected"
+        else:
+            report = report_service.upload_report(
+                conn,
+                tenant_id=user.tenant_id,
+                user_id=user.user_id,
+                filename=filename,
+                mime=mime,
+                source_path=source_path,
+                data_dir=Path(settings.data_dir),
+                settings=settings,
+                attachment_id=attachment_id,
+                thread_id=thread_id or "",
+            )
+            report_id = str(report["reportId"])
+            uploaded["reportStatus"] = "detected"
+        uploaded["reportId"] = report_id
         # Detection alone never starts a billable model call. The caller must
         # opt in explicitly, and even then only an Act turn with the report
         # tool enabled by the expert's pinned capability snapshot may enqueue.
         if not auto_extract:
             return uploaded
+
+        def clear_reused_run() -> None:
+            # A duplicate attachment may already point at an old run. If the
+            # auto-trigger is blocked for this request, do not present that
+            # old run as if the current request enqueued it.
+            for key in (
+                "reportRunId", "reportTemplateId", "reportModel",
+                "reportProvider",
+            ):
+                uploaded.pop(key, None)
+
         if mode != "act":
+            clear_reused_run()
             uploaded["reportStatus"] = "needs_act_mode"
             return uploaded
         if not thread_id:
+            clear_reused_run()
             uploaded["reportStatus"] = "needs_thread"
             return uploaded
         thread_row = conn.execute(
@@ -226,6 +286,7 @@ def _attach_report_if_detected(
             (user.tenant_id, thread_id),
         ).fetchone()
         if thread_row is None or not thread_row["agent_id"]:
+            clear_reused_run()
             uploaded["reportStatus"] = "needs_expert_capability"
             return uploaded
         agent_id = str(thread_row["agent_id"])
@@ -242,17 +303,19 @@ def _attach_report_if_detected(
             version_id=version_id,
         )
         if snapshot.tools is None or "report.extract" not in snapshot.tools:
+            clear_reused_run()
             uploaded["reportStatus"] = "blocked_by_capability"
             return uploaded
         if not tools_service.tool_enablement(
             conn, tenant_id=user.tenant_id, agent_id=agent_id,
         ).enabled("report.extract"):
+            clear_reused_run()
             uploaded["reportStatus"] = "blocked_by_tool_switch"
             return uploaded
         run = report_service.create_extraction(
             conn,
             tenant_id=user.tenant_id,
-            report_id=str(report["reportId"]),
+            report_id=report_id,
             user_id=user.user_id,
         )
         uploaded["reportRunId"] = run["runId"]
@@ -261,8 +324,89 @@ def _attach_report_if_detected(
         uploaded["reportModel"] = run.get("model") or ""
         uploaded["reportProvider"] = run.get("provider") or ""
     except Exception as exc:  # noqa: BLE001 - attachment upload still succeeds
-        uploaded["reportError"] = str(getattr(exc, "message", exc))[:200]
+        uploaded["reportError"] = _postprocess_error(exc)
     return uploaded
+
+
+def _postprocess_error(exc: BaseException) -> str:
+    code = str(getattr(exc, "code", "") or "")
+    message = str(getattr(exc, "message", "") or exc).strip()
+    return f"{code}: {message}"[:300] if code and message else (code or message)[:300]
+
+
+def _postprocess_upload(
+    conn: Connection,
+    *,
+    request: Request,
+    user: User,
+    uploaded: dict[str, Any],
+    filename: str,
+    mime: str,
+    source_path: Path,
+    thread_id: str | None,
+    scope_hint: str = "",
+    auto_extract: bool = False,
+    mode: str = "act",
+) -> dict[str, Any]:
+    """Run the expensive mirror/detect/report tail outside the event loop."""
+    uploaded.pop("workspaceError", None)
+    try:
+        workspace_path = _mirror_to_workspace(
+            conn, request=request, user=user, filename=filename,
+            source_path=source_path, thread_id=thread_id,
+            scope_hint=scope_hint, sha256=str(uploaded.get("sha256") or ""),
+        )
+        if workspace_path:
+            uploaded["workspacePath"] = workspace_path
+    except Exception as exc:  # noqa: BLE001 - expose instead of swallowing
+        uploaded["workspaceError"] = _postprocess_error(exc)
+    uploaded.pop("reportError", None)
+    try:
+        uploaded = _attach_report_if_detected(
+            conn, request=request, user=user, uploaded=uploaded,
+            filename=filename, mime=mime, source_path=source_path,
+            thread_id=thread_id, auto_extract=auto_extract, mode=mode,
+        )
+    except Exception as exc:  # noqa: BLE001 - attachment remains downloadable
+        uploaded["reportError"] = _postprocess_error(exc)
+    return uploaded
+
+
+def _create_and_postprocess(
+    conn: Connection,
+    *,
+    request: Request,
+    user: User,
+    data: bytes | None,
+    source_path: Path | None,
+    filename: str,
+    mime: str | None,
+    thread_id: str | None,
+    scope_hint: str,
+    auto_extract: bool,
+    mode: str,
+) -> dict[str, Any]:
+    settings = request.app.state.settings
+    uploaded = attachments_svc.create_attachment(
+        conn,
+        tenant_id=user.tenant_id,
+        data=data,
+        source_path=source_path,
+        filename=filename,
+        mime=mime,
+        thread_id=thread_id,
+        data_dir=_data_dir(request),
+        max_bytes=_upload_limit(request),
+        actor_id=user.user_id,
+        settings=settings,
+    )
+    assert source_path is not None
+    return _postprocess_upload(
+        conn, request=request, user=user, uploaded=uploaded,
+        filename=filename, mime=mime or "", source_path=source_path,
+        thread_id=thread_id, scope_hint=scope_hint,
+        auto_extract=auto_extract, mode=mode,
+    )
 
 
 @router.post("")
@@ -272,7 +416,6 @@ async def upload_attachment(
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     max_bytes = _upload_limit(request)
-    settings = request.app.state.settings
     content_type = request.headers.get("content-type", "")
     if content_type.lower().startswith("multipart/form-data"):
         from polyopus.api.upload_stream import read_multipart_upload
@@ -307,32 +450,14 @@ async def upload_attachment(
             upload_mode = str(
                 incoming.fields.get("mode") or "act"
             ).strip().lower() or "act"
-            uploaded = attachments_svc.create_attachment(
-                conn,
-                tenant_id=user.tenant_id,
-                source_path=incoming.path,
-                filename=filename,
-                mime=incoming.content_type,
-                thread_id=thread_id,
-                data_dir=_data_dir(request),
-                max_bytes=max_bytes,
-                actor_id=user.user_id,
-                settings=settings,
-            )
-            workspace_path = _mirror_to_workspace(
-                conn, request=request, user=user, filename=filename,
-                source_path=incoming.path, thread_id=thread_id,
+            return await asyncio.to_thread(
+                _create_and_postprocess,
+                conn, request=request, user=user, data=None,
+                source_path=incoming.path, filename=filename,
+                mime=incoming.content_type, thread_id=thread_id,
                 scope_hint=str(incoming.fields.get("scope") or ""),
-            )
-            if workspace_path:
-                uploaded["workspacePath"] = workspace_path
-            uploaded = _attach_report_if_detected(
-                conn, request=request, user=user, uploaded=uploaded,
-                filename=filename, mime=incoming.content_type or "",
-                source_path=incoming.path, thread_id=thread_id,
                 auto_extract=auto_extract, mode=upload_mode,
             )
-            return uploaded
         finally:
             incoming.cleanup()
     (
@@ -345,18 +470,6 @@ async def upload_attachment(
             conn, tenant_id=user.tenant_id, thread_id=thread_id,
             user_id=user.user_id, write=True,
         )
-    uploaded = attachments_svc.create_attachment(
-        conn,
-        tenant_id=user.tenant_id,
-        data=data,
-        filename=filename,
-        mime=mime,
-        thread_id=thread_id,
-        data_dir=_data_dir(request),
-        max_bytes=max_bytes,
-        actor_id=user.user_id,
-        settings=settings,
-    )
     temp_dir = _data_dir(request) / "tmp"
     temp_dir.mkdir(parents=True, exist_ok=True)
     handle, raw_name = tempfile.mkstemp(prefix="chat-upload-", dir=temp_dir)
@@ -364,21 +477,55 @@ async def upload_attachment(
     try:
         with os.fdopen(handle, "wb") as stream:
             stream.write(data)
-        workspace_path = _mirror_to_workspace(
-            conn, request=request, user=user, filename=filename,
-            source_path=temp_path, thread_id=thread_id,
-        )
-        if workspace_path:
-            uploaded["workspacePath"] = workspace_path
-        uploaded = _attach_report_if_detected(
-            conn, request=request, user=user, uploaded=uploaded,
-            filename=filename, mime=mime or "", source_path=temp_path,
-            thread_id=thread_id,
+        uploaded = await asyncio.to_thread(
+            _create_and_postprocess,
+            conn, request=request, user=user, data=data,
+            source_path=temp_path, filename=filename, mime=mime,
+            thread_id=thread_id, scope_hint="",
             auto_extract=auto_extract, mode=upload_mode,
         )
     finally:
         temp_path.unlink(missing_ok=True)
     return uploaded
+
+
+@router.post("/{attachment_id}/retry")
+async def retry_attachment(
+    attachment_id: str,
+    request: Request,
+    body: AttachmentRetryBody,
+    user: User = Depends(require_permission("chat:write")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    settings = request.app.state.settings
+    row = attachments_svc.get_row(
+        conn, tenant_id=user.tenant_id, attachment_id=attachment_id,
+    )
+    attachments_svc.ensure_download_access(
+        conn, row, tenant_id=user.tenant_id,
+        thread_id=str(row["thread_id"] or "") or None,
+        viewer_id=user.user_id,
+    )
+    row_thread = str(row["thread_id"] or "") or None
+    thread_id = row_thread or body.threadId
+    if thread_id:
+        conversations.ensure_access(
+            conn, tenant_id=user.tenant_id, thread_id=thread_id,
+            user_id=user.user_id, write=True,
+        )
+    source_path = attachments_svc.download_path(
+        conn, row, data_dir=_data_dir(request), settings=settings,
+    )
+    uploaded = attachments_svc.attachment_view(conn, row)
+    uploaded["retried"] = True
+    return await asyncio.to_thread(
+        _postprocess_upload,
+        conn, request=request, user=user, uploaded=uploaded,
+        filename=str(row["filename"]), mime=str(row["mime"] or ""),
+        source_path=source_path, thread_id=thread_id,
+        scope_hint=body.scope, auto_extract=body.autoExtract,
+        mode=body.mode,
+    )
 
 
 @router.get("/{attachment_id}")

@@ -489,6 +489,21 @@ export const attachments = {
       return callOpenApi("POST /api/v1/attachments", { form });
     },
   ),
+  retry: opRoute(
+    "POST /api/v1/attachments/{attachment_id}/retry",
+    (
+      attachmentId: string,
+      body: {
+        threadId?: string | null;
+        scope?: string;
+        autoExtract?: boolean;
+        mode?: string;
+      },
+    ) => callOpenApi("POST /api/v1/attachments/{attachment_id}/retry", {
+      path: { attachment_id: attachmentId },
+      body,
+    }),
+  ),
   meta: opRoute(
     "GET /api/v1/attachments/{attachment_id}",
     (attachmentId: string) =>

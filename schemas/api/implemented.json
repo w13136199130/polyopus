@@ -1,5 +1,5 @@
 {
-  "count": 405,
+  "count": 406,
   "ops": [
     {
       "method": "DELETE",
@@ -1084,6 +1084,10 @@
     {
       "method": "POST",
       "path": "/api/v1/attachments"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/attachments/{attachment_id}/retry"
     },
     {
       "method": "POST",

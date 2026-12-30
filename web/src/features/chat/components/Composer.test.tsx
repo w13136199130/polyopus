@@ -171,6 +171,47 @@ describe("Composer", () => {
     vi.unstubAllGlobals();
   });
 
+  it("shows attachment sync errors and retries the failed post-processing", async () => {
+    let call = 0;
+    const fetchMock = vi.fn(async () => {
+      call += 1;
+      const body = call === 1
+        ? {
+            id: "af_err", name: "a.txt", mime: "text/plain", size: 5,
+            url: "/api/v1/attachments/af_err", createdAt: 1,
+            workspaceError: "DISK_FULL: disk full",
+          }
+        : {
+            id: "af_err", name: "a.txt", mime: "text/plain", size: 5,
+            url: "/api/v1/attachments/af_err", createdAt: 1,
+            workspacePath: "uploads/stable-a.txt",
+          };
+      return new Response(JSON.stringify(body), {
+        status: 200, headers: { "Content-Type": "application/json" },
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<Composer {...baseProps} threadId="th_1" />);
+    const input = screen.getByTestId("composer-file");
+    await userEvent.upload(
+      input, new File(["hello"], "a.txt", { type: "text/plain" }),
+    );
+    expect(await screen.findByTestId("attachment-sync-errors"))
+      .toHaveTextContent("DISK_FULL");
+    await userEvent.click(screen.getByLabelText("重试附件处理 a.txt"));
+    await vi.waitFor(() => {
+      expect(screen.queryByTestId("attachment-sync-errors")).toBeNull();
+    });
+    const [url, init] = fetchMock.mock.calls[1] as unknown as [
+      string, RequestInit,
+    ];
+    expect(url).toContain("/api/v1/attachments/af_err/retry");
+    expect(JSON.parse(String(init.body))).toMatchObject({
+      threadId: "th_1", mode: "act",
+    });
+    vi.unstubAllGlobals();
+  });
+
   it("renders queued objects with pending ack status", () => {
     render(
       <Composer

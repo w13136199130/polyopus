@@ -48,7 +48,8 @@ export interface AgentVersion { config?: Record<string, unknown>; files?: Record
 export interface AgentVersionListResponse { items: Array<AgentVersion> }
 export interface AnswerBody { answer?: string | null; decision?: string | null }
 export interface AppConfigBody { config: Record<string, unknown> }
-export interface AttachmentInfo { artifactId?: string; attachmentId?: string; createdAt: number; displayAvailable?: boolean; displayMime?: string; displaySize?: number; displayUrl?: string; filename?: string; height?: number | null; id: string; messageId?: string | null; mime: string; name: string; reportError?: string | null; reportId?: string | null; reportModel?: string | null; reportProvider?: string | null; reportRunId?: string | null; reportStatus?: string | null; reportTemplateId?: string | null; resized?: boolean; sha256?: string; size: number; status?: string; threadId?: string | null; url?: string; width?: number | null; workspacePath?: string | null }
+export interface AttachmentInfo { artifactId?: string; attachmentId?: string; createdAt: number; deduplicated?: boolean; displayAvailable?: boolean; displayMime?: string; displaySize?: number; displayUrl?: string; filename?: string; height?: number | null; id: string; messageId?: string | null; mime: string; name: string; reportError?: string | null; reportId?: string | null; reportModel?: string | null; reportProvider?: string | null; reportRunId?: string | null; reportStatus?: string | null; reportTemplateId?: string | null; resized?: boolean; retried?: boolean; sha256?: string; size: number; status?: string; threadId?: string | null; url?: string; width?: number | null; workspaceError?: string | null; workspacePath?: string | null }
+export interface AttachmentRetryBody { autoExtract?: boolean; mode?: string; scope?: string; threadId?: string | null }
 export interface AuthMeResponse { limits?: UploadLimits; user: SessionUser }
 export interface BackupAutoBody { autoEnabled?: boolean | null; includes?: Record<string, unknown> | null; intervalHours?: number | null; retentionCount?: number | null }
 export interface BackupCreateBody { includes?: Record<string, unknown> | null }
@@ -545,6 +546,7 @@ export const OPENAPI_ROUTES = {
   "POST /api/v1/agents/{agent_id}/subagents/{subagent_id}/upgrade": "upgrade_subagent_api_v1_agents__agent_id__subagents__subagent_id__upgrade_post",
   "POST /api/v1/agents/{agent_id}/test": "test_agent_api_v1_agents__agent_id__test_post",
   "POST /api/v1/attachments": "upload_attachment_api_v1_attachments_post",
+  "POST /api/v1/attachments/{attachment_id}/retry": "retry_attachment_api_v1_attachments__attachment_id__retry_post",
   "POST /api/v1/attentions/answer-batch": "answer_batch_api_v1_attentions_answer_batch_post",
   "POST /api/v1/attentions/read-all": "mark_all_read_api_v1_attentions_read_all_post",
   "POST /api/v1/attentions/{attention_id}/answer": "answer_api_v1_attentions__attention_id__answer_post",
@@ -4506,6 +4508,21 @@ export interface OpenApiOperations {
     response: AttachmentInfo;
     responses: {
     "200": AttachmentInfo;
+    };
+  };
+  "POST /api/v1/attachments/{attachment_id}/retry": {
+    operationId: "retry_attachment_api_v1_attachments__attachment_id__retry_post";
+    method: "POST";
+    path: "/api/v1/attachments/{attachment_id}/retry";
+  requestBody: AttachmentRetryBody;
+    parameters: {
+      path: { attachment_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
+    responses: {
+    "200": Record<string, unknown>;
+    "422": HTTPValidationError;
     };
   };
   "POST /api/v1/attentions/answer-batch": {
