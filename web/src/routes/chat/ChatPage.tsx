@@ -69,6 +69,7 @@ import { TraceExplorer } from "@/features/chat/components/TraceExplorer";
 import { MessageList } from "@/features/chat/components/MessageList";
 import { PlanCard } from "@/features/plans/PlanCard";
 import { OrchestrationControls } from "@/features/plans/OrchestrationControls";
+import { RunPanel } from "@/features/runs/RunPanel";
 import { ThreadManageDialog } from "@/features/chat/components/ThreadManageDialog";
 import { ThreadRail } from "@/features/chat/components/ThreadRail";
 import { WorkspacePage } from "@/routes/workspace/WorkspacePage";
@@ -741,6 +742,11 @@ export function ChatPage() {
                   settings={session}
                   readOnly={threadReadOnly || !canWrite}
                   onChange={patchSession}
+                />
+                <RunPanel
+                  threadId={threadId}
+                  trace={traceQuery.data?.items}
+                  readOnly={threadReadOnly || !canWrite}
                 />
                 <PlanCard threadId={threadId} readOnly={threadReadOnly || !canWrite} />
               </>

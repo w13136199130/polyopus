@@ -23,6 +23,7 @@ import {
 } from "./inflight-cache";
 import { chatKeys } from "./api";
 import { planKeys } from "@/features/plans/api";
+import { runKeys } from "@/features/runs/api";
 import { threads as threadsApi } from "@/lib/api/endpoints";
 import { chatText } from "@/lib/chatI18n";
 
@@ -126,7 +127,12 @@ export function useChatStream(
     const offGap = transport.onGap(() => {
       // seq hole: rebuild from the projection instead of guessing
       const id = threadIdRef.current;
-      if (id) void client.invalidateQueries({ queryKey: chatKeys.messages(id) });
+      if (id) {
+        void client.invalidateQueries({ queryKey: chatKeys.messages(id) });
+        void client.invalidateQueries({ queryKey: chatKeys.trace(id) });
+        void client.invalidateQueries({ queryKey: planKeys.all });
+        void client.invalidateQueries({ queryKey: runKeys.all });
+      }
     });
     // a mid-turn drop closes the stream; reopen from the last seq while a
     // turn is still in flight (docs/49 §4.5 watchdog, simplified for v0.5)

@@ -511,6 +511,25 @@ export const plans = {
   ),
 };
 
+/** P1-01/P1-06: unified AgentRun projection for the run panel. */
+export const agentRuns = {
+  list: opRoute(
+    "GET /api/v1/threads/{thread_id}/agent-runs",
+    (threadId: string, limit = 50) =>
+      callOpenApi("GET /api/v1/threads/{thread_id}/agent-runs", {
+        path: { thread_id: threadId },
+        query: { limit: Number(limit) },
+      }),
+  ),
+  get: opRoute(
+    "GET /api/v1/agent-runs/{run_id}",
+    (runId: string) =>
+      callOpenApi("GET /api/v1/agent-runs/{run_id}", {
+        path: { run_id: runId },
+      }),
+  ),
+};
+
 /** Composer helpers: slash command registry and text assist (G-CHAT-01/02). */
 export const chatAssist = {
   slashCommands: opRoute(
