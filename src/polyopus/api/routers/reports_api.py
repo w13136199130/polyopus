@@ -195,6 +195,17 @@ def get_extraction_result(
     )
 
 
+@router.post("/extractions/{run_id}/cancel")
+def cancel_extraction(
+    run_id: str,
+    user: User = Depends(require_permission("knowledge:write")),
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    return service.cancel_extraction(
+        conn, tenant_id=user.tenant_id, run_id=run_id, user_id=user.user_id,
+    )
+
+
 @router.get("/extractions/{run_id}/review")
 def get_extraction_review(
     run_id: str,

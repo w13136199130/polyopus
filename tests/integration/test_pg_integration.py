@@ -260,3 +260,60 @@ def test_pg_runtime_api_readyz_and_login(pg_dsn: str, tmp_path: Path) -> None:
             "username": "admin", "password": "pg-runtime-pw",
         })
         assert login.status_code == 200, login.text
+
+
+def test_pg_report_cancel_and_lease_reconciliation(pg_dsn: str) -> None:
+    import secrets
+
+    from polyopus.domains.reports import service as report_service
+
+    conn = open_connection(pg_dsn)
+    try:
+        migrator.apply(
+            conn, migrator.discover(MIGRATIONS, dialect="postgresql"),
+        )
+        tenant = "pg_p109_" + secrets.token_hex(4)
+        report_id = "rp_" + secrets.token_hex(6)
+        now = int(time.time())
+        conn.execute(
+            "INSERT INTO report_documents (tenant_id, report_id, filename,"
+            " mime, size, created_by, created_at, updated_at)"
+            " VALUES (?, ?, 'pg-report.md', 'text/markdown', 1, 'u', ?, ?)",
+            (tenant, report_id, now, now),
+        )
+        conn.commit()
+        run = report_service.create_extraction(
+            conn, tenant_id=tenant, report_id=report_id, user_id="u",
+        )
+        cancelled = report_service.cancel_extraction(
+            conn, tenant_id=tenant, run_id=str(run["runId"]), user_id="u",
+        )
+        assert cancelled["status"] == "cancelled"
+        job = JobRuntime(conn).get_job(str(run["jobId"]))
+        assert job is not None and job.status == "cancelled"
+
+        fresh = report_service.create_extraction(
+            conn, tenant_id=tenant, report_id=report_id, user_id="u",
+            force=True,
+        )
+        conn.execute(
+            "UPDATE jobs SET status = 'running', lease_owner = 'crashed',"
+            " lease_token = 'jt_crashed', lease_until = ?, attempts = 1,"
+            " max_attempts = 1 WHERE job_id = ?",
+            (now - 10, str(fresh["jobId"])),
+        )
+        conn.execute(
+            "UPDATE report_extraction_runs SET status = 'running',"
+            " stage = 'extracting' WHERE run_id = ?",
+            (str(fresh["runId"]),),
+        )
+        conn.commit()
+        stats = report_service.reconcile_runs(conn, tenant_id=tenant)
+        assert stats["updated"] == 1 and stats["errors"] == 0
+        failed = report_service.get_extraction(
+            conn, tenant_id=tenant, run_id=str(fresh["runId"]), user_id="u",
+        )
+        assert failed["status"] == "failed"
+        assert failed["errorCode"] == "lease_expired"
+    finally:
+        conn.close()

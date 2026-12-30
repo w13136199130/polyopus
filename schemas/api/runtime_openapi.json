@@ -23951,6 +23951,50 @@
         ]
       }
     },
+    "/api/v1/reports/extractions/{run_id}/cancel": {
+      "post": {
+        "operationId": "cancel_extraction_api_v1_reports_extractions__run_id__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Cancel Extraction Api V1 Reports Extractions  Run Id  Cancel Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cancel Extraction",
+        "tags": [
+          "reports"
+        ]
+      }
+    },
     "/api/v1/reports/extractions/{run_id}/download": {
       "get": {
         "operationId": "download_extraction_api_v1_reports_extractions__run_id__download_get",

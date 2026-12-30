@@ -76,6 +76,7 @@ def _run_summary(row: Any) -> dict[str, Any]:
     return {
         "runId": str(data.get("run_id") or ""),
         "reportId": str(data.get("report_id") or ""),
+        "jobId": str(data.get("job_id") or ""),
         "status": str(data.get("status") or "queued"),
         "stage": str(data.get("stage") or "queued"),
         "progress": float(data.get("progress") or 0),
@@ -174,6 +175,106 @@ def _latest_run(
     return _row(row) if row is not None else None
 
 
+def reconcile_runs(
+    conn: sqlite3.Connection,
+    *,
+    tenant_id: str | None = None,
+    report_id: str | None = None,
+    now: int | None = None,
+) -> dict[str, int]:
+    """P1-09: reconcile active report runs against their durable job.
+
+    Expired worker leases are first settled by JobRuntime, then queued/running
+    extraction runs mirror the resulting job state. This makes cancellation,
+    worker crashes and lost jobs visible instead of leaving runs stuck active.
+    """
+    from polyopus.platform.jobs import JobRuntime
+
+    try:
+        JobRuntime(conn).reconcile_expired(now=now)
+    except Exception:  # noqa: BLE001 - reconciliation is best effort
+        return {"checked": 0, "updated": 0, "errors": 1}
+    sql = (
+        "SELECT r.run_id, r.status, r.job_id, j.status AS job_status,"
+        " j.error_code AS job_error_code, j.error_text AS job_error_text"
+        " FROM report_extraction_runs r"
+        " LEFT JOIN jobs j ON j.job_id = r.job_id"
+        " WHERE r.status IN ('queued', 'running')"
+    )
+    params: list[Any] = []
+    if tenant_id:
+        sql += " AND r.tenant_id = ?"
+        params.append(tenant_id)
+    if report_id:
+        sql += " AND r.report_id = ?"
+        params.append(report_id)
+    rows = conn.execute(sql, tuple(params)).fetchall()
+    checked = 0
+    updated = 0
+    for row in rows:
+        checked += 1
+        run_id = str(row["run_id"])
+        job_id = str(row["job_id"] or "")
+        job_status = str(row["job_status"] or "")
+        run_status = str(row["status"] or "")
+        updates: dict[str, Any] | None = None
+        if not job_id or not job_status:
+            updates = {
+                "status": "failed", "stage": "failed",
+                "error_code": "JOB_LOST",
+                "error_text": "提取作业不存在或已丢失，请重新发起",
+                "finished": True,
+            }
+        elif job_status == "cancelled":
+            updates = {
+                "status": "cancelled", "stage": "cancelled",
+                "error_code": "cancelled",
+                "error_text": str(row["job_error_text"] or "已取消"),
+                "finished": True,
+            }
+        elif job_status in ("dead", "failed"):
+            updates = {
+                "status": "failed", "stage": "failed",
+                "error_code": str(row["job_error_code"] or "JOB_FAILED")[:80],
+                "error_text": str(row["job_error_text"] or "提取作业失败"),
+                "finished": True,
+            }
+        elif job_status == "done":
+            updates = {
+                "status": "failed", "stage": "failed",
+                "error_code": "RESULT_MISSING",
+                "error_text": "作业已完成但提取结果未落库，请重新发起",
+                "finished": True,
+            }
+        elif job_status == "pending" and run_status != "queued":
+            updates = {
+                "status": "queued", "stage": "queued", "progress": 0.0,
+            }
+        elif job_status == "running" and run_status != "running":
+            updates = {"status": "running", "stage": "running"}
+        if updates is not None:
+            _set_run(
+                conn, run_id,
+                status=str(updates["status"]),
+                stage=str(updates["stage"]),
+                progress=(
+                    float(updates["progress"])
+                    if "progress" in updates else None
+                ),
+                error_code=(
+                    str(updates["error_code"])
+                    if "error_code" in updates else None
+                ),
+                error_text=(
+                    str(updates["error_text"])
+                    if "error_text" in updates else None
+                ),
+                finished=bool(updates.get("finished")),
+            )
+            updated += 1
+    return {"checked": checked, "updated": updated, "errors": 0}
+
+
 def upload_report(
     conn: sqlite3.Connection,
     *,
@@ -232,6 +333,7 @@ def list_reports(
     conn: sqlite3.Connection,
     *, tenant_id: str, user_id: str | None = None, limit: int = 100,
 ) -> list[dict[str, Any]]:
+    reconcile_runs(conn, tenant_id=tenant_id)
     sql = "SELECT * FROM report_documents WHERE tenant_id = ?"
     params: list[Any] = [tenant_id]
     if user_id:
@@ -262,6 +364,7 @@ def get_report(
     row = conn.execute(sql, tuple(params)).fetchone()
     if row is None:
         raise AppError("NOT_FOUND", details={"reportId": report_id})
+    reconcile_runs(conn, tenant_id=tenant_id, report_id=report_id)
     data = _row(row)
     latest = _latest_run(conn, tenant_id, report_id, user_id=user_id)
     out = _report_view(data, latest_run=latest)
@@ -525,6 +628,65 @@ def create_extraction(
     return _run_view(row)
 
 
+def cancel_extraction(
+    conn: sqlite3.Connection,
+    *,
+    tenant_id: str,
+    run_id: str,
+    user_id: str,
+) -> dict[str, Any]:
+    """P1-09: cooperatively cancel a queued/running extraction run."""
+    sql = (
+        "SELECT * FROM report_extraction_runs"
+        " WHERE tenant_id = ? AND run_id = ?"
+    )
+    params: list[Any] = [tenant_id, run_id]
+    if user_id:
+        sql += " AND created_by = ?"
+        params.append(user_id)
+    row = conn.execute(sql, tuple(params)).fetchone()
+    if row is None:
+        raise AppError("NOT_FOUND", details={"runId": run_id})
+    status = str(row["status"] or "")
+    if status == "cancelled":
+        return _run_view(row)
+    if status not in ("queued", "running"):
+        raise AppError(
+            "VALIDATION_FAILED",
+            details={"field": "runId", "reason": "not_active"},
+        )
+    job_id = str(row["job_id"] or "")
+    if job_id:
+        from polyopus.platform.jobs import JobRuntime
+
+        JobRuntime(conn).cancel(
+            job_id, tenant_id=tenant_id, reason="cancelled by user",
+        )
+    _set_run(
+        conn, run_id,
+        status="cancelled", stage="cancelled",
+        error_code="cancelled", error_text="用户取消",
+        finished=True,
+    )
+    from polyopus.domains.audit import service as audit_service
+
+    audit_service.record(
+        conn,
+        action="report.extract.cancel",
+        result="ok",
+        tenant_id=tenant_id,
+        actor_id=user_id,
+        resource_type="report",
+        resource_id=str(row["report_id"] or ""),
+        detail={"runId": run_id, "jobId": job_id},
+    )
+    refreshed = conn.execute(
+        "SELECT * FROM report_extraction_runs WHERE tenant_id = ? AND run_id = ?",
+        (tenant_id, run_id),
+    ).fetchone()
+    return _run_view(refreshed)
+
+
 def list_extractions(
     conn: sqlite3.Connection,
     *,
@@ -533,6 +695,7 @@ def list_extractions(
     user_id: str | None = None,
     limit: int = 100,
 ) -> list[dict[str, Any]]:
+    reconcile_runs(conn, tenant_id=tenant_id, report_id=report_id)
     sql = "SELECT * FROM report_extraction_runs WHERE tenant_id = ?"
     params: list[Any] = [tenant_id]
     if user_id:
@@ -550,6 +713,7 @@ def get_extraction(
     conn: sqlite3.Connection,
     *, tenant_id: str, run_id: str, user_id: str | None = None,
 ) -> dict[str, Any]:
+    reconcile_runs(conn, tenant_id=tenant_id)
     sql = (
         "SELECT * FROM report_extraction_runs"
         " WHERE tenant_id = ? AND run_id = ?"
@@ -890,6 +1054,25 @@ def run_extraction_job(ctx: Any, payload: dict[str, Any]) -> dict[str, Any]:
         ctx.update_result(summary)
         return summary
     except BaseException as exc:
+        from polyopus.platform.jobs import JobCancelled, JobLeaseLost
+
+        if isinstance(exc, JobCancelled):
+            _set_run(
+                conn, run_id,
+                status="cancelled", stage="cancelled",
+                error_code="cancelled", error_text="用户取消",
+                finished=True,
+            )
+            raise
+        if isinstance(exc, JobLeaseLost):
+            _set_run(
+                conn, run_id,
+                status="failed", stage="failed",
+                error_code="LEASE_LOST",
+                error_text="作业租约已丢失，工作进程不再持有该任务",
+                finished=True,
+            )
+            raise
         code = exc.code if isinstance(exc, AppError) else "INTERNAL_ERROR"
         message = exc.message if isinstance(exc, AppError) else str(exc)
         text = str(message or code)[:2000]

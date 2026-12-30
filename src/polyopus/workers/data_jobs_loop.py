@@ -30,6 +30,8 @@ def _workspace_dir() -> Path:
 
 
 _last_purge_at = 0.0
+_last_report_reconcile_at = 0.0
+REPORT_RECONCILE_INTERVAL = 5.0
 
 
 def _retention_tick(conn: sqlite3.Connection) -> None:
@@ -55,6 +57,26 @@ def _retention_tick(conn: sqlite3.Connection) -> None:
     _last_purge_at = now
 
 
+def _reports_tick(conn: sqlite3.Connection) -> None:
+    """P1-09: settle cancelled/crashed report extraction runs periodically."""
+    global _last_report_reconcile_at
+    now = time.time()
+    if now - _last_report_reconcile_at < REPORT_RECONCILE_INTERVAL:
+        return
+    from polyopus.domains.reports import service as reports
+
+    try:
+        reports.reconcile_runs(conn)
+    except Exception as exc:  # noqa: BLE001 - tick must survive
+        tlog.log(logger, 30, "report_reconcile_failed", error=str(exc))
+    _last_report_reconcile_at = now
+
+
+def _tick(conn: sqlite3.Connection) -> None:
+    _reports_tick(conn)
+    _retention_tick(conn)
+
+
 def run_data_jobs_loop(
     db_path_factory: Callable[[], Path],
     *,
@@ -69,7 +91,7 @@ def run_data_jobs_loop(
     del data_dir_factory, workspace_dir_factory
     return jobs_loop.run_jobs_loop(
         db_path_factory, stop=stop, poll_seconds=poll_seconds,
-        queues=jobs_loop.CORE_QUEUES, on_tick=_retention_tick,
+        queues=jobs_loop.CORE_QUEUES, on_tick=_tick,
     )
 
 

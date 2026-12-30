@@ -628,6 +628,7 @@ export const OPENAPI_ROUTES = {
   "POST /api/v1/proactive/run": "run_now_api_v1_proactive_run_post",
   "POST /api/v1/reports/documents": "upload_document_api_v1_reports_documents_post",
   "POST /api/v1/reports/documents/{report_id}/extractions": "start_extraction_api_v1_reports_documents__report_id__extractions_post",
+  "POST /api/v1/reports/extractions/{run_id}/cancel": "cancel_extraction_api_v1_reports_extractions__run_id__cancel_post",
   "POST /api/v1/reports/extractions/{run_id}/review": "review_extraction_api_v1_reports_extractions__run_id__review_post",
   "POST /api/v1/resource-grants/revoke": "revoke_resource_grants_api_v1_resource_grants_revoke_post",
   "POST /api/v1/roles": "create_role_api_v1_roles_post",
@@ -5639,6 +5640,20 @@ export interface OpenApiOperations {
     response: Record<string, unknown>;
     responses: {
     "202": Record<string, unknown>;
+    "422": HTTPValidationError;
+    };
+  };
+  "POST /api/v1/reports/extractions/{run_id}/cancel": {
+    operationId: "cancel_extraction_api_v1_reports_extractions__run_id__cancel_post";
+    method: "POST";
+    path: "/api/v1/reports/extractions/{run_id}/cancel";
+    parameters: {
+      path: { run_id: string };
+      query: Record<string, never>;
+    };
+    response: Record<string, unknown>;
+    responses: {
+    "200": Record<string, unknown>;
     "422": HTTPValidationError;
     };
   };
