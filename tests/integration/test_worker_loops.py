@@ -24,6 +24,7 @@ from polyopus.workers import (
     presence,
     proactive_loop,
     scheduler_loop,
+    subagent_loop,
     ticket_loop,
     worker_loop,
     worker_loops,
@@ -39,6 +40,7 @@ _RUNNERS: dict[str, tuple[Any, str]] = {
     "scheduler": (scheduler_loop, "run_scheduler_loop"),
     "data_jobs": (data_jobs_loop, "run_data_jobs_loop"),
     "delegations": (delegations_loop, "run_delegations_loop"),
+    "subagents": (subagent_loop, "run_subagents_loop"),
     "intake": (intake_loop, "run_intake_loop"),
     "channels": (channels_loop, "run_channels_loop"),
     "memory": (memory_loop, "run_memory_loop"),
@@ -71,7 +73,8 @@ def _patch_runners(
 def test_registry_contains_all_embedded_loops() -> None:
     expected = {
         "presence", "turns", "intake", "tickets", "outbox", "scheduler",
-        "data_jobs", "channels", "delegations", "memory", "proactive", "backup",
+        "data_jobs", "channels", "delegations", "subagents", "memory",
+        "proactive", "backup",
     }
     assert set(worker_loops.LOOP_NAMES) == expected
     assert len(worker_loops.LOOP_NAMES) == len(expected)
