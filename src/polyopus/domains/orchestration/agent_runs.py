@@ -53,6 +53,7 @@ _MAIN_STATE_SQL = (
     "(CASE"
     " WHEN r.status IN ('completed', 'failed', 'cancelled') THEN r.status"
     " WHEN t.status IN ('waiting_approval', 'waiting_input') THEN t.status"
+    " WHEN t.status = 'waiting_children' THEN 'running'"
     " WHEN t.status IN ('completed', 'failed', 'cancelled') THEN t.status"
     " WHEN r.status = 'running' OR t.status = 'running' THEN 'running'"
     " WHEN r.status = 'waiting' THEN 'waiting_approval'"
@@ -346,6 +347,8 @@ def _fetch_main_rows(
 def _main_state(run_status: str, turn_status: str) -> str:
     if run_status in ("completed", "failed", "cancelled"):
         return normalize_state(run_status)
+    if turn_status == "waiting_children":
+        return "running"
     if turn_status in ("waiting_approval", "waiting_input"):
         return normalize_state(turn_status)
     if turn_status in ("completed", "failed", "cancelled"):

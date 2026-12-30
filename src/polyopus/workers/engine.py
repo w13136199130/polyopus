@@ -414,42 +414,68 @@ async def _run_turn(
         code = "EXPERT_ACCESS_DENIED" if violation.denied else "QUOTA_EXCEEDED"
         raise AppError(code, details=violation.details())
 
+    checkpoint = _load_checkpoint(conn, turn_id)
+    resume_children = bool(checkpoint and checkpoint.get("waiting_children"))
     existing = conn.execute(
-        "SELECT status, attempt FROM runs WHERE turn_id = ? ORDER BY attempt DESC LIMIT 1",
+        "SELECT run_id, status, attempt FROM runs WHERE turn_id = ?"
+        " ORDER BY attempt DESC LIMIT 1",
         (turn_id,),
     ).fetchone()
-    if existing is not None and str(existing[0]) in ("leased", "running", "waiting"):
-        raise AppError("THREAD_TURN_ACTIVE", details={"turn_id": turn_id, "status": str(existing[0])})
-    attempt = 1 if existing is None else int(existing[1]) + 1  # keep retry history
-
-    run_id = "run_" + secrets.token_hex(8)
     now = _now()
-    try:
-        conn.execute(
-            """
-            INSERT INTO runs
-              (tenant_id, run_id, turn_id, attempt, status, lease_owner, lease_until,
-               heartbeat_at, last_step_idx, started_at, capabilities_hash)
-            VALUES (?, ?, ?, ?, 'leased', ?, ?, ?, -1, ?, ?)
-            """,
-            (tenant_id, run_id, turn_id, attempt, owner,
-             now + LEASE_TTL_SECONDS, now, now,
-             run_capabilities_hash),
+    if (
+        existing is not None
+        and str(existing["status"]) == "waiting"
+        and resume_children
+    ):
+        # P1-03: a parent parked on its durable children reuses the same run
+        # attempt. The waiting lease was released on pause, so claim it again.
+        run_id = str(existing["run_id"])
+        attempt = int(existing["attempt"])
+        lease_token = lease.claim(conn, run_id, owner, LEASE_TTL_SECONDS)
+        if not lease_token:
+            raise lease.LeaseLost(f"run {run_id} is owned by another worker")
+        lease.start_heartbeat(
+            conn, run_id, owner, lease_token,
+            ttl=LEASE_TTL_SECONDS, interval=HEARTBEAT_INTERVAL_SECONDS,
         )
-    except sqlite3.IntegrityError as exc:
-        # two workers raced the same turn: UNIQUE(turn_id, attempt) decides
-        raise AppError("THREAD_TURN_ACTIVE",
-                       details={"turn_id": turn_id, "status": "race"}) from exc
-    conn.commit()
-    lease_token = lease.claim(conn, run_id, owner, LEASE_TTL_SECONDS)
-    if not lease_token:
-        raise lease.LeaseLost(f"run {run_id} is owned by another worker")
-    lease.start_heartbeat(
-        conn, run_id, owner, lease_token,
-        ttl=LEASE_TTL_SECONDS, interval=HEARTBEAT_INTERVAL_SECONDS,
-    )
-    _set_turn_status(conn, turn_id, "running", now)
-    checkpoint = _load_checkpoint(conn, turn_id)
+        _set_turn_status(conn, turn_id, "running", now)
+    else:
+        if existing is not None and str(existing["status"]) in (
+            "leased", "running", "waiting",
+        ):
+            raise AppError(
+                "THREAD_TURN_ACTIVE",
+                details={
+                    "turn_id": turn_id, "status": str(existing["status"]),
+                },
+            )
+        attempt = 1 if existing is None else int(existing["attempt"]) + 1
+        run_id = "run_" + secrets.token_hex(8)
+        try:
+            conn.execute(
+                """
+                INSERT INTO runs
+                  (tenant_id, run_id, turn_id, attempt, status, lease_owner, lease_until,
+                   heartbeat_at, last_step_idx, started_at, capabilities_hash)
+                VALUES (?, ?, ?, ?, 'leased', ?, ?, ?, -1, ?, ?)
+                """,
+                (tenant_id, run_id, turn_id, attempt, owner,
+                 now + LEASE_TTL_SECONDS, now, now,
+                 run_capabilities_hash),
+            )
+        except sqlite3.IntegrityError as exc:
+            # two workers raced the same turn: UNIQUE(turn_id, attempt) decides
+            raise AppError("THREAD_TURN_ACTIVE",
+                           details={"turn_id": turn_id, "status": "race"}) from exc
+        conn.commit()
+        lease_token = lease.claim(conn, run_id, owner, LEASE_TTL_SECONDS)
+        if not lease_token:
+            raise lease.LeaseLost(f"run {run_id} is owned by another worker")
+        lease.start_heartbeat(
+            conn, run_id, owner, lease_token,
+            ttl=LEASE_TTL_SECONDS, interval=HEARTBEAT_INTERVAL_SECONDS,
+        )
+        _set_turn_status(conn, turn_id, "running", now)
     if checkpoint is not None:
         store.append(
             thread_id,
@@ -458,7 +484,9 @@ async def _run_turn(
                 "turn_id": turn_id,
                 "run_id": run_id,
                 "from_step": int(checkpoint.get("tool_round") or 0),
-                "reason": "lease_expired",
+                "reason": (
+                    "waiting_children" if resume_children else "lease_expired"
+                ),
             },
             tenant_id=tenant_id,
             turn_id=turn_id,
@@ -718,6 +746,7 @@ async def _run_turn(
     tail_start: int | None = len(messages)
     replay_calls: list[dict[str, Any]] = []
     retry_plan: runs_svc.RetryPlan | None = None
+    waiting_children_round = False
     if checkpoint is not None:
         saved_messages = _deserialize_messages(checkpoint.get("messages"))
         if saved_messages:
@@ -813,6 +842,46 @@ async def _run_turn(
             tool_round = retry_plan.tool_round
             delegations = retry_plan.delegations
 
+    if checkpoint is not None and resume_children:
+        from polyopus.workers.subagent_runtime import (
+            active_child_count,
+            child_results_message,
+        )
+
+        if active_child_count(
+            conn, tenant_id=tenant_id, parent_turn_id=turn_id,
+        ):
+            _set_turn_status(conn, turn_id, "waiting_children")
+            conn.execute(
+                "UPDATE runs SET status = 'waiting', lease_owner = NULL,"
+                " lease_until = NULL, lease_token = NULL WHERE run_id = ?",
+                (run_id,),
+            )
+            lease.stop_heartbeat(run_id, lease_token)
+            conn.commit()
+            return "waiting_children"
+        results_text = child_results_message(
+            conn, tenant_id=tenant_id, parent_turn_id=turn_id,
+        )
+        if results_text:
+            messages.append(gateway_types.ChatMessage(
+                role="user",
+                content=(
+                    "【系统回填的子智能体结果】\n"
+                    + ai_guard.wrap_untrusted_tool_output(
+                        results_text, source="subagent",
+                    )
+                ),
+            ))
+        _save_checkpoint(
+            conn, tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
+            messages=messages, state=state, tool_round=tool_round,
+            delegations=delegations, message_id=message_id,
+            model_in_flight=False, pending_calls=[],
+            batch_in_flight=False, owner=owner,
+            lease_token=lease_token, tail_start=tail_start,
+        )
+
     ticket_id = turn["ticket_id"]
     auto_tools, auto_max_risk = _auto_approve_of(conn, tenant_id, ticket_id)
     # "本会话允许" remembers the exact tool key in thread settings. It only
@@ -893,6 +962,53 @@ async def _run_turn(
         }
 
     while True:
+        if waiting_children_round:
+            child_ids = [
+                str(row["delegation_id"])
+                for row in conn.execute(
+                    "SELECT delegation_id FROM subagent_runs"
+                    " WHERE tenant_id = ? AND parent_turn_id = ? AND durable = 1"
+                    " AND status IN ('queued', 'running', 'waiting_approval')",
+                    (tenant_id, turn_id),
+                ).fetchall()
+            ]
+            _save_checkpoint(
+                conn, tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
+                messages=messages, state=state, tool_round=tool_round,
+                delegations=delegations, message_id=message_id,
+                model_in_flight=False, pending_calls=[],
+                batch_in_flight=False, owner=None, lease_token=None,
+                tail_start=tail_start,
+                extra={
+                    "waiting_children": True,
+                    "child_run_ids": child_ids,
+                },
+            )
+            _save_replay(
+                conn, tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
+                tail_start=tail_start, messages=messages, calls=replay_calls,
+                tool_round=tool_round, delegations=delegations,
+            )
+            lease.stop_heartbeat(run_id, lease_token)
+            lease.release(conn, run_id, owner, token=lease_token)
+            conn.execute(
+                "UPDATE runs SET status = 'waiting' WHERE run_id = ?",
+                (run_id,),
+            )
+            _set_turn_status(conn, turn_id, "waiting_children")
+            conn.commit()
+            try:
+                from polyopus.workers.subagent_runtime import (
+                    maybe_resume_parent,
+                )
+
+                maybe_resume_parent(
+                    conn, store, tenant_id=tenant_id,
+                    parent_turn_id=turn_id,
+                )
+            except Exception:  # noqa: BLE001 - resume is a worker concern
+                pass
+            return "waiting_children"
         if not pending_calls:
             _drain_steers(
                 conn, store, tenant_id=tenant_id, thread_id=thread_id,
@@ -1227,6 +1343,8 @@ async def _run_turn(
                                 cfg=cfg, owner=owner, lease_token=lease_token,
                                 ticket_id=str(ticket_id) if ticket_id else None,
                             )
+                            if cfg.durable_subagents:
+                                waiting_children_round = True
                         except _DelegationPaused:
                             lease.stop_heartbeat(run_id, lease_token)
                             _save_checkpoint(

@@ -1746,7 +1746,7 @@ CREATE INDEX idx_policy_bundle_active ON policy_bundles(tenant_id, status, versi
 | 表 | 字段 | 值 |
 |---|---|---|
 | threads | status | active / archived / deleted |
-| turns | status | queued / running / waiting_approval / waiting_input / completed / failed / cancelled |
+| turns | status | queued / running / waiting_approval / waiting_children / waiting_input / completed / failed / cancelled |
 | runs | status | leased / running / waiting / completed / failed / cancelled |
 | tickets | state | open / ended |
 | tickets | bucket | attention / running / queued / done |
@@ -1826,6 +1826,7 @@ CREATE INDEX idx_policy_bundle_active ON policy_bundles(tenant_id, status, versi
 - **P0 迁移（0119/0120/0121/0122/0123/0124）**：`0119_approval_call_identity.sql` 将审批唯一键改为 `(run_id, call_id)` 并新增 `call_id`/`args_sha256`（历史行以 `legacy:<approval_id>` 保留）；`0120_model_attempt_usage.sql` 为 `usage_ledger` 增加 `run_id`/`round`/`attempt`/`requested_model`/`finish_reason`/`attempt_status`/`caps_json`/`duration_ms`，为 `messages` 增加 `finish_reason`；`0121_context_manifests.sql` 新增 `context_manifests`，记录每次真实模型请求的最终消息引用/哈希、工具 schema tokens、输入预算、输出 reserve/limit、segments/dropped、父 manifest 与审批恢复提示；`0122_context_manifest_skipped.sql` 为 `context_manifests` 增加 `skipped_json`（默认 `[]`），记录因记忆关闭或无可用 owner 等被主动跳过的组件及原因；`0123_p006_concurrency.sql` 为 `jobs` 增加 `lease_token`、为 `tool_ledger` 增加 `idempotency_key`，并新增部分唯一索引 `idx_turns_one_running`（同租户同线程仅一个 running/cancel_requested turn，S8 waiting_approval 例外）与 `idx_report_runs_active`（同报告仅一个 queued/running 抽取 run）；`0124_p007_report_safety.sql` 为 `report_extraction_runs` 增加冻结的 `provider`/`model`/`requested_model`、`params_json`、`group_status_json` 与 `coverage_json`。均为兼容增列/新表，旧代码可忽略新列。
 - **P1 迁移（0125）**：`0125_p101_event_run_links.sql` 为 `events` 增加 `task_id`/`plan_id` 关联列与 `idx_events_run(tenant_id, run_id, seq)`、`idx_events_task(tenant_id, task_id, seq)` 索引，用于统一 AgentRun/PlanTask 投影与 SSE/`trace` 的 run/task/plan 关联；为兼容增列，旧代码可忽略新列。迁移计数更新为 125（SQLite + PG twin）。
 - **P1 迁移（0126）**：`0126_p102_plans.sql` 新增 `plans`、`plan_revisions`、`plan_tasks`、`plan_executions` 四张表（计划当前 revision、不可变快照、任务与真实 turn/run 关联、按 revision 的确认执行）；为 `turns` 增加 `plan_id`/`plan_revision`/`plan_task_id`，让执行计划任务的 Act turn 可被统一 AgentRun 投影与追溯。`contracts/schema_status.json` 登记四张 `runtime_extra_tables`；迁移计数更新为 126（SQLite + PG twin）。
+- **P1 迁移（0127）**：`0127_p103_durable_subagents.sql` 为 `subagent_runs` 增加 `lease_owner`/`lease_until`/`heartbeat_at`/`attempts`/`result_json`/`error_json`/`durable` 与 `idx_subagent_runs_claim(tenant_id, status, created_at)`，支撑内联子代理的 durable claim/租约恢复与结果回填；`turns.status` 运行时新增 `waiting_children`（等待同一父 run 的全部子代理终态后恢复，不在迁移中加约束）。均为兼容增列/索引，旧代码可忽略新列；迁移计数更新为 127（SQLite + PG twin）。
 - **标准升级步骤**：1) 先做一次数据库备份（`/admin/backup` 或备份 DB 文件）；2) `poly migrate --check` 查看待应用版本；3) `poly migrate` 应用并校验 checksum；4) `poly doctor` 与 `PRAGMA integrity_check`；5) 确认 `/readyz` 与迁移版本一致。
 - **回滚策略**：迁移仅前进，不提供自动 down。由于 0090/0091/0092/0093/0094/0095/0096/0097/0098/0099/0100/0101/0102/0103 为纯新增/增列，旧版本代码可忽略新表与新列；如需回到升级前状态，恢复升级前备份（`POST /admin/backup/{backupId}/restore` 或恢复 DB 文件）后再启动旧版本。若在无数据测试库上手工清理，可先 `DROP INDEX IF EXISTS idx_chmsg_thread/idx_chmsg_actor`，确认无引用后 `DROP TABLE IF EXISTS source_actors`，但生产环境以备份恢复为准。
 

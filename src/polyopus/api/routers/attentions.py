@@ -120,10 +120,34 @@ def _resolve_and_resume(
     # it per tmp_path; the engine would otherwise fall back to global settings)
     workspace = Path(request.app.state.settings.workspace_dir)
     workspace.mkdir(parents=True, exist_ok=True)
-    resumed = engine.resume_after_approval(
-        conn, store, turn_id, decision=actual,
-        config=engine.EngineConfig(workspace=workspace, workspace_scoped=True),
-    )
+    durable_child = conn.execute(
+        "SELECT * FROM subagent_runs WHERE tenant_id = ? AND approval_id = ?"
+        " AND status = 'waiting_approval'",
+        (user.tenant_id, str(row["source_id"])),
+    ).fetchone()
+    parent = conn.execute(
+        "SELECT status FROM turns WHERE turn_id = ?", (turn_id,),
+    ).fetchone()
+    if (
+        durable_child is not None
+        and int(durable_child["durable"] or 0)
+        and parent is not None
+        and str(parent["status"]) == "waiting_children"
+    ):
+        # P1-03: the parent is parked on durable children. Resume only the
+        # approved child; it requeues the parent when all children settle.
+        from polyopus.workers.subagent_loop import resume_child_on_approval
+
+        resumed = resume_child_on_approval(
+            conn, store, durable_child, decision=actual, workspace=workspace,
+        )
+    else:
+        resumed = engine.resume_after_approval(
+            conn, store, turn_id, decision=actual,
+            config=engine.EngineConfig(
+                workspace=workspace, workspace_scoped=True,
+            ),
+        )
     try:
         from polyopus.domains.plans import service as plan_service
 

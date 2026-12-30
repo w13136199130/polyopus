@@ -1,7 +1,8 @@
 {
-  "comment": "Loops allowed to keep a bespoke driver instead of a JobRuntime handler (O-10b). Keep empty-ish: only turns/presence.",
+  "comment": "Loops allowed to keep a bespoke driver instead of a JobRuntime handler (O-10b). subagents keeps a lease/claim loop with an internal parallel child pool (P1-03).",
   "loops": [
     "presence",
-    "turns"
+    "turns",
+    "subagents"
   ]
 }

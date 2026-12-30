@@ -446,7 +446,7 @@ def stop_turn(
             tenant_id=tenant_id, turn_id=turn_id,
         )
         return "cancelling"
-    if status == "waiting_approval":
+    if status in ("waiting_approval", "waiting_children"):
         conn.execute(
             "UPDATE turns SET status = 'cancelled', updated_at = ? WHERE turn_id = ?",
             (now, turn_id),
@@ -478,6 +478,13 @@ def stop_turn(
                 {"attention_id": attention["attention_id"],
                  "decision": "cancelled"},
                 tenant_id=tenant_id, turn_id=turn_id,
+            )
+        if status == "waiting_children":
+            from polyopus.workers.subagent_runtime import cancel_children
+
+            cancel_children(
+                conn, store, tenant_id=tenant_id, parent_turn_id=turn_id,
+                reason="parent_cancelled",
             )
         conn.commit()
         store.append(

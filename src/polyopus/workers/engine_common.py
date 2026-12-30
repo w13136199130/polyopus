@@ -59,6 +59,10 @@ class EngineConfig:
     # deadline for one child run (including paused/resumed work each run).
     subagent_max_tokens: int = 8000
     subagent_timeout_seconds: float = 120.0
+    # P1-03: production workers start durable inline child runs instead of
+    # awaiting the whole child inside the parent turn. Direct engine callers
+    # (unit tests / scripts) keep the synchronous path unless they opt in.
+    durable_subagents: bool = False
     # Test/dev hook: force the gateway used for child agents. Production
     # resolves the child's own model through the registry.
     subagent_model: gateway_types.ModelGateway | None = None

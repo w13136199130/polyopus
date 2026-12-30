@@ -53,8 +53,12 @@ def _workspace() -> Path:
 
 # Statuses that keep a thread busy: a queued turn on the same thread must
 # wait until the active turn reaches a terminal state (O-04).
-ACTIVE_TURN_STATUSES = ("running", "cancel_requested", "waiting_approval")
-_ACTIVE_SQL = "('running', 'cancel_requested', 'waiting_approval')"
+ACTIVE_TURN_STATUSES = (
+    "running", "cancel_requested", "waiting_approval", "waiting_children",
+)
+_ACTIVE_SQL = (
+    "('running', 'cancel_requested', 'waiting_approval', 'waiting_children')"
+)
 
 
 def claim_next(conn: Connection) -> str | None:
@@ -149,7 +153,8 @@ def process_one(
                     conn, EventStore(conn), turn_id,
                     owner=owner or _EXECUTOR_ID,
                     config=engine.EngineConfig(
-                        chunk_words=2, workspace=_workspace(), workspace_scoped=True
+                        chunk_words=2, workspace=_workspace(),
+                        workspace_scoped=True, durable_subagents=True,
                     ),
                 )
             )

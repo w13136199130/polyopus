@@ -119,6 +119,7 @@ def _reserve_child_run(
     *,
     parent_limit: int,
     tenant_limit: int,
+    status: str = "running",
 ) -> None:
     """Atomically admission-check and persist the child as running.
 
@@ -140,6 +141,7 @@ def _reserve_child_run(
             parent_turn_id=state.parent_turn_id,
             parent_limit=parent_limit, tenant_limit=tenant_limit,
         )
+        state.status = status
         _persist_child(conn, state, commit=False)
 
 
@@ -155,7 +157,7 @@ def _check_child_quota(
         active_parent = int(conn.execute(
             "SELECT COUNT(*) FROM subagent_runs WHERE tenant_id = ?"
             " AND parent_turn_id = ?"
-            " AND status IN ('running', 'waiting_approval')",
+            " AND status IN ('queued', 'running', 'waiting_approval')",
             (tenant_id, parent_turn_id),
         ).fetchone()[0])
         if active_parent >= parent_limit:
@@ -166,7 +168,7 @@ def _check_child_quota(
     if tenant_limit:
         active_tenant = int(conn.execute(
             "SELECT COUNT(*) FROM subagent_runs WHERE tenant_id = ?"
-            " AND status IN ('running', 'waiting_approval')",
+            " AND status IN ('queued', 'running', 'waiting_approval')",
             (tenant_id,),
         ).fetchone()[0])
         if active_tenant >= tenant_limit:
@@ -1076,6 +1078,35 @@ async def _delegate_to_subagent(
         ticket_id=ticket_id,
         capabilities_hash=child_capabilities_hash,
     )
+    if cfg.durable_subagents:
+        state.durable = True
+        _reserve_child_run(
+            conn, state, parent_limit=parent_limit, tenant_limit=tenant_limit,
+            status="queued",
+        )
+        store.append(
+            thread_id,
+            "subagent.started",
+            {
+                "tool_call_id": call_id,
+                "task_id": call_id,
+                "delegation_id": state.delegation_id,
+                "agent_id": agent_id,
+                "subagent_id": agent_id,
+                "agent_name": str(subagent["name"]),
+                "task": task[:500],
+                "model": resolved.model,
+                "status": "queued",
+            },
+            tenant_id=tenant_id, turn_id=parent_turn_id, run_id=run_id,
+        )
+        return {
+            "delegationId": state.delegation_id,
+            "agentId": agent_id,
+            "agentName": str(subagent["name"]),
+            "status": "queued",
+            "message": "子任务已持久化，结果将在完成后回填到父任务",
+        }
     _reserve_child_run(
         conn, state, parent_limit=parent_limit, tenant_limit=tenant_limit,
     )

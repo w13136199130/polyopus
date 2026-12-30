@@ -79,6 +79,7 @@ class _ChildState:
     ticket_id: str | None = None
     capabilities_hash: str | None = None
     status: str = "running"
+    durable: bool = False
 
 
 def _dump_child_messages(messages: list[gateway_types.ChatMessage]) -> str:
@@ -155,8 +156,8 @@ def _persist_child(
            parent_call_id, parent_args_json, agent_id, agent_name, child_model,
            task, parent_user, messages_json, pending_json, usage_json,
            tools_json, rounds, approval_id, status, ticket_id,
-           capabilities_hash, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           capabilities_hash, created_at, updated_at, durable)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(delegation_id) DO UPDATE SET
           messages_json = excluded.messages_json,
           pending_json = excluded.pending_json,
@@ -166,6 +167,7 @@ def _persist_child(
           approval_id = excluded.approval_id,
           status = excluded.status,
           capabilities_hash = excluded.capabilities_hash,
+          durable = excluded.durable,
           updated_at = excluded.updated_at
         """,
         (
@@ -179,7 +181,7 @@ def _persist_child(
             json.dumps(usage, ensure_ascii=False),
             json.dumps(state.tools_used, ensure_ascii=False),
             state.rounds, state.approval_id, state.status, state.ticket_id,
-            state.capabilities_hash, now, now,
+            state.capabilities_hash, now, now, 1 if state.durable else 0,
         ),
     )
     if commit:
@@ -214,6 +216,7 @@ def _load_child(row: sqlite3.Row) -> _ChildState:
         ticket_id=row["ticket_id"],
         capabilities_hash=row["capabilities_hash"],
         status=str(row["status"]),
+        durable=bool(row["durable"]) if "durable" in row.keys() else False,
     )
 
 
@@ -763,15 +766,16 @@ def _pause_child(
     state.approval_id = approval_id
     state.status = "waiting_approval"
     _persist_child(conn, state)
-    _set_turn_status(conn, state.parent_turn_id, "waiting_approval")
-    conn.execute(
-        "UPDATE runs SET status = 'waiting' WHERE run_id = ?",
-        (state.parent_run_id,),
-    )
-    lease.release(
-        conn, state.parent_run_id, state.owner, token=state.lease_token,
-    )
-    lease.stop_heartbeat(state.parent_run_id, state.lease_token)
+    if not state.durable:
+        _set_turn_status(conn, state.parent_turn_id, "waiting_approval")
+        conn.execute(
+            "UPDATE runs SET status = 'waiting' WHERE run_id = ?",
+            (state.parent_run_id,),
+        )
+        lease.release(
+            conn, state.parent_run_id, state.owner, token=state.lease_token,
+        )
+        lease.stop_heartbeat(state.parent_run_id, state.lease_token)
     conn.commit()
     store.append(
         state.thread_id,

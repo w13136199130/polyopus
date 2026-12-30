@@ -135,6 +135,16 @@ def _start_delegations(ctx: LoopContext) -> list[threading.Thread]:
     )]
 
 
+def _start_subagents(ctx: LoopContext) -> list[threading.Thread]:
+    from polyopus.workers.subagent_loop import run_subagents_loop
+
+    return [ctx.thread(
+        target=run_subagents_loop,
+        name="subagents-worker",
+        kwargs={"stop": ctx.stop},
+    )]
+
+
 def _start_intake(ctx: LoopContext) -> list[threading.Thread]:
     from polyopus.workers.intake_loop import run_intake_loop
 
@@ -229,6 +239,10 @@ SPECS: tuple[LoopSpec, ...] = (
     LoopSpec(
         "delegations", "team delegation dispatch/observe", _start_delegations,
         depends_on=("turns",), handler_queue="delegation.tick",
+    ),
+    LoopSpec(
+        "subagents", "durable inline subagents", _start_subagents,
+        depends_on=("turns",),
     ),
     LoopSpec(
         "memory", "deferred memory extraction", _start_memory,
