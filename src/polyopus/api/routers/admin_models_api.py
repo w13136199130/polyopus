@@ -41,6 +41,16 @@ class ProviderBody(BaseModel):
             "fallbackChain", "fallback_chain", "fallbackProviderIds",
         ),
     )
+    rate_limit_per_minute: int = Field(
+        default=0, ge=0,
+        validation_alias=AliasChoices(
+            "rateLimitPerMinute", "rate_limit_per_minute",
+        ),
+    )
+    max_concurrency: int = Field(
+        default=0, ge=0,
+        validation_alias=AliasChoices("maxConcurrency", "max_concurrency"),
+    )
 
 
 class ProviderPatchBody(BaseModel):
@@ -74,6 +84,16 @@ class ProviderPatchBody(BaseModel):
         validation_alias=AliasChoices(
             "fallbackChain", "fallback_chain", "fallbackProviderIds",
         ),
+    )
+    rate_limit_per_minute: int | None = Field(
+        default=None, ge=0,
+        validation_alias=AliasChoices(
+            "rateLimitPerMinute", "rate_limit_per_minute",
+        ),
+    )
+    max_concurrency: int | None = Field(
+        default=None, ge=0,
+        validation_alias=AliasChoices("maxConcurrency", "max_concurrency"),
     )
 
 
@@ -185,6 +205,8 @@ def create_provider(
         disabled_models=body.disabled_models,
         note=body.note, default_model=body.default_model,
         fallback_chain=body.fallback_chain,
+        rate_limit_per_minute=body.rate_limit_per_minute,
+        max_concurrency=body.max_concurrency,
         secret_key=_secret(request),
     )
 
@@ -206,6 +228,8 @@ def update_provider(
         update_default_model="default_model" in body.model_fields_set,
         clear_api_key=body.clear_api_key,
         fallback_chain=body.fallback_chain,
+        rate_limit_per_minute=body.rate_limit_per_minute,
+        max_concurrency=body.max_concurrency,
         secret_key=_secret(request),
     )
 

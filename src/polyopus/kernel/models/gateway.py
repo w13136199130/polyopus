@@ -182,6 +182,7 @@ class ModelUnavailableError(RuntimeError):
         failure_kind: str = "unknown",
         status_code: int | None = None,
         retry_after: float | None = None,
+        local_rate_limit: bool = False,
     ) -> None:
         super().__init__(f"{code}: {message}")
         self.code = code
@@ -189,3 +190,6 @@ class ModelUnavailableError(RuntimeError):
         self.failure_kind = failure_kind
         self.status_code = status_code
         self.retry_after = retry_after
+        # P1-08: a configured local bucket is expected backpressure, not a
+        # provider outage; routing must not open the health circuit for it.
+        self.local_rate_limit = local_rate_limit

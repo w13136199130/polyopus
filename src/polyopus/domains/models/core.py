@@ -220,14 +220,33 @@ def _http(
     request = Request(url, data=data, headers=request_headers, method=method)
     try:
         with urlopen(request, timeout=timeout) as response:
-            return (
+            payload = (
                 response.read(),
                 str(response.headers.get("Content-Type") or ""),
             )
+            if service is not None:
+                from polyopus.kernel.models.health import default_registry
+
+                default_registry().record_success(service.service_id)
+            return payload
     except HTTPError as exc:
         detail = exc.read().decode("utf-8", errors="replace")[:280]
+        if service is not None:
+            from polyopus.kernel.models.health import default_registry
+
+            kind = (
+                "rate_limit" if exc.code == 429
+                else "auth" if exc.code in (401, 403)
+                else "upstream" if exc.code >= 500
+                else "client"
+            )
+            default_registry().record_failure(service.service_id, kind)
         raise _fail(service, f"HTTP {exc.code}: {detail}") from exc
     except (URLError, OSError) as exc:
+        if service is not None:
+            from polyopus.kernel.models.health import default_registry
+
+            default_registry().record_failure(service.service_id, "network")
         raise _fail(service, str(exc)[:280]) from exc
 
 
@@ -235,6 +254,10 @@ def _json_payload(raw: bytes, service: ResolvedService | None) -> Any:
     try:
         return json.loads(raw.decode("utf-8", errors="replace"))
     except json.JSONDecodeError as exc:
+        if service is not None:
+            from polyopus.kernel.models.health import default_registry
+
+            default_registry().record_failure(service.service_id, "upstream")
         raise _fail(service, "provider returned invalid JSON") from exc
 
 
@@ -460,8 +483,20 @@ def _record_service_usage(
             cached_write_tokens=cached_write_tokens,
             latency_ms=latency_ms,
             requested_model=model,
+            finish_reason="stop",
+            attempt_status="completed",
+            caps_json=json.dumps(
+                {
+                    "family": service.family,
+                    "kind": service.kind,
+                    "model": service.model,
+                },
+                ensure_ascii=False,
+            ),
             duration_ms=latency_ms,
         )
+        from polyopus.kernel.models.health import default_registry
+
+        default_registry().record_success(service.service_id)
     except Exception:  # noqa: BLE001 - metering must not break the model call
         return
-

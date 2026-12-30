@@ -190,6 +190,7 @@ def web_search(
             details={"field": "query", "reason": "required"},
         )
     limit = max(1, min(int(max_results or 5), 20))
+    started = time.perf_counter()
     service = resolve_service(
         conn, tenant_id, "search", service_id=service_id,
     )
@@ -268,6 +269,11 @@ def web_search(
         )
         payload = _json_payload(raw, service)
     results = _normalize_search_results(service.kind, payload)[:limit]
+    _record_service_usage(
+        conn, tenant_id, service, source="search",
+        input_tokens=_estimate_tokens([clean_query]),
+        latency_ms=int((time.perf_counter() - started) * 1000),
+    )
     return {
         "provider": service.name,
         "serviceId": service.service_id,

@@ -142,11 +142,11 @@ def _compaction_summarizer(
     turn_id: str = "",
 ) -> Any:
     """Best-effort sync model summarizer for manual context compaction."""
-    from polyopus.domains.agents.models import Registry
     from polyopus.domains.conversations.summarizer import (
         build_model_summarizer,
         usage_recorder,
     )
+    from polyopus.domains.models.router import ModelRouter
 
     settings = request.app.state.settings
     try:
@@ -167,7 +167,7 @@ def _compaction_summarizer(
                 parsed = {}
             if isinstance(parsed, dict):
                 hint = str(parsed.get("model") or "")
-        resolved = Registry(
+        resolved = ModelRouter(
             conn, tenant_id=tenant_id,
             allow_fake_model=bool(getattr(settings, "allow_fake_model", False)),
         ).resolve(hint or agent_ctx.model)

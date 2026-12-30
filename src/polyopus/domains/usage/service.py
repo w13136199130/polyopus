@@ -8,6 +8,7 @@ token therefore equals price x tokens micros.
 
 from __future__ import annotations
 
+import json
 import secrets
 import sqlite3
 import time
@@ -176,6 +177,83 @@ def record_usage(
     if commit:
         conn.commit()
     return cost
+
+
+def record_model_attempt(
+    conn: sqlite3.Connection,
+    *,
+    gateway: object,
+    request: object,
+    source: str,
+    tenant_id: str = TENANT,
+    input_tokens: int = 0,
+    output_tokens: int = 0,
+    cached_tokens: int = 0,
+    cached_write_tokens: int = 0,
+    finish_reason: str = "stop",
+    attempt_status: str = "completed",
+    duration_ms: int | None = None,
+    user_id: str | None = None,
+    agent_id: str | None = None,
+    ticket_id: str | None = None,
+    turn_id: str | None = None,
+    run_id: str = "",
+    round: int = 0,
+    attempt: int = 1,
+    requested_model: str = "",
+    provider: str = "",
+    commit: bool = True,
+) -> Cost:
+    """Meter one auxiliary/model attempt using the actual routed candidate.
+
+    P1-08: all callers share provider/model/caps/usage/cost semantics.  The
+    effective model/provider comes from ``RoutingGateway.last_*`` when a
+    fallback happened, never from the initially requested candidate.
+    """
+    from dataclasses import asdict
+
+    requested = requested_model or str(
+        getattr(request, "model", "") or "",
+    )
+    effective_model = str(
+        getattr(gateway, "last_model", "")
+        or getattr(request, "model", "")
+        or requested
+    )
+    effective_provider = str(
+        getattr(gateway, "last_provider_id", "") or provider or "",
+    )
+    caps_json = ""
+    try:
+        caps = gateway.capabilities(effective_model)  # type: ignore[attr-defined]
+        caps_json = json.dumps(asdict(caps), ensure_ascii=False, default=str)
+    except Exception:  # noqa: BLE001 - test doubles may omit capabilities
+        caps_json = ""
+    return record_usage(
+        conn,
+        tenant_id=tenant_id,
+        model=effective_model,
+        provider=effective_provider,
+        source=source,
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
+        cached_tokens=cached_tokens,
+        cached_write_tokens=cached_write_tokens,
+        user_id=user_id,
+        agent_id=agent_id,
+        ticket_id=ticket_id,
+        turn_id=turn_id,
+        latency_ms=duration_ms,
+        run_id=run_id,
+        round=round,
+        attempt=attempt,
+        requested_model=requested,
+        finish_reason=finish_reason,
+        attempt_status=attempt_status,
+        caps_json=caps_json,
+        duration_ms=duration_ms,
+        commit=commit,
+    )
 
 
 def record_tool_usage(

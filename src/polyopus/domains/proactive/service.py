@@ -24,8 +24,10 @@ from typing import Any, cast
 from polyopus.domains.notifications import service as notifications
 from polyopus.kernel.models.gateway import (
     ChatMessage,
+    FinishDelta,
     ModelRequest,
     TextDelta,
+    UsageDelta,
 )
 from polyopus.platform.errors import AppError
 
@@ -433,17 +435,60 @@ def _model_generate(
         tenant_id=tenant_id,
     )
 
+    usage = {
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "cached_tokens": 0,
+        "cached_write_tokens": 0,
+    }
+    finish_reason = "error"
+    completed = False
+    started = time.monotonic()
+
     async def collect() -> str:
+        nonlocal finish_reason
         chunks: list[str] = []
         async for delta in resolved.gateway.stream(req):
             if isinstance(delta, TextDelta):
                 chunks.append(delta.text)
+            elif isinstance(delta, UsageDelta):
+                usage["input_tokens"] += int(delta.input_tokens or 0)
+                usage["output_tokens"] += int(delta.output_tokens or 0)
+                usage["cached_tokens"] += int(delta.cached_tokens or 0)
+                usage["cached_write_tokens"] += int(
+                    delta.cached_write_tokens or 0,
+                )
+            elif isinstance(delta, FinishDelta):
+                finish_reason = str(delta.reason or "stop")
         return "".join(chunks)
 
     try:
         text = asyncio.run(asyncio.wait_for(collect(), timeout=20.0))
+        completed = True
+        if finish_reason == "error":
+            finish_reason = "stop"
     except Exception:  # noqa: BLE001 - model failure falls back to template
+        finish_reason = "error"
         return None
+    finally:
+        from polyopus.domains.usage import service as usage_svc
+
+        usage_svc.record_model_attempt(
+            conn,
+            gateway=resolved.gateway,
+            request=req,
+            source="proactive",
+            tenant_id=tenant_id,
+            input_tokens=usage["input_tokens"],
+            output_tokens=usage["output_tokens"],
+            cached_tokens=usage["cached_tokens"],
+            cached_write_tokens=usage["cached_write_tokens"],
+            finish_reason=finish_reason,
+            attempt_status="completed" if completed else "failed",
+            duration_ms=int((time.monotonic() - started) * 1000),
+            requested_model=resolved.model,
+            provider=str(getattr(resolved, "provider_id", "") or ""),
+        )
     if not text.strip():
         return None
     return text.strip(), resolved.model

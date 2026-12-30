@@ -202,6 +202,13 @@ def _view(conn: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]:
         "note": row["note"] or "",
         "defaultModel": row["default_model"] or None,
         "fallbackChain": _fallback_chain(row),
+        "rateLimitPerMinute": int(
+            row["rate_limit_per_minute"]
+            if "rate_limit_per_minute" in row.keys() else 0
+        ),
+        "maxConcurrency": int(
+            row["max_concurrency"] if "max_concurrency" in row.keys() else 0
+        ),
         "models": _models(conn, provider_id),
         "health": health,
         "updatedAt": row["updated_at"],
@@ -322,6 +329,8 @@ def create_provider(
     default_model: str | None = None,
     disabled_models: list[str] | None = None,
     fallback_chain: list[str] | None = None,
+    rate_limit_per_minute: int = 0,
+    max_concurrency: int = 0,
 ) -> dict[str, Any]:
     clean, url = _validate(name, base_url)
     clean_models = _clean_model_names(models)
@@ -330,16 +339,19 @@ def create_provider(
     now = _now()
     encrypted = secretbox.encrypt(api_key, secret_key, purpose="provider") if api_key else None
     chain = _clean_fallback_chain(fallback_chain)
+    rate_limit_per_minute = max(0, int(rate_limit_per_minute))
+    max_concurrency = max(0, int(max_concurrency))
     try:
         conn.execute(
             "INSERT INTO providers (tenant_id, provider_id, name, kind, base_url,"
             " api_key_enc, status, enabled, note, default_model, models_json,"
-            " fallback_chain_json, created_at, updated_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, 'unconfigured', 1, ?, ?, '{}', ?, ?, ?)",
+            " fallback_chain_json, rate_limit_per_minute, max_concurrency,"
+            " created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, 'unconfigured', 1, ?, ?, '{}', ?, ?, ?, ?, ?)",
             (
                 tenant_id, provider_id, clean, KIND, url, encrypted,
                 note.strip(), default, json.dumps(chain, ensure_ascii=False),
-                now, now,
+                rate_limit_per_minute, max_concurrency, now, now,
             ),
         )
     except sqlite3.IntegrityError as exc:
@@ -369,6 +381,8 @@ def update_provider(
     update_default_model: bool = False,
     clear_api_key: bool = False,
     fallback_chain: list[str] | None = None,
+    rate_limit_per_minute: int | None = None,
+    max_concurrency: int | None = None,
     secret_key: str,
 ) -> dict[str, Any]:
     row = _row(conn, provider_id, tenant_id)
@@ -413,6 +427,12 @@ def update_provider(
         params.append(json.dumps(
             _clean_fallback_chain(fallback_chain), ensure_ascii=False,
         ))
+    if rate_limit_per_minute is not None:
+        updates.append("rate_limit_per_minute = ?")
+        params.append(max(0, int(rate_limit_per_minute)))
+    if max_concurrency is not None:
+        updates.append("max_concurrency = ?")
+        params.append(max(0, int(max_concurrency)))
     params.extend([tenant_id, provider_id])
     try:
         conn.execute(

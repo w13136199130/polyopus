@@ -14,6 +14,7 @@ import time
 from typing import Any, cast
 
 from polyopus.domains.audit import service as audit
+from polyopus.kernel.models.health import health_snapshot
 from polyopus.platform.errors import AppError
 from polyopus.platform.security import secretbox
 
@@ -462,6 +463,10 @@ def _service_view(
             if key not in ("note", "models")
         },
         "isDefault": settings.get("defaultServiceId") == service_id,
+        "health": health_snapshot().get(service_id) or {
+            "providerId": service_id,
+            "state": "healthy",
+        },
         "updatedAt": int(row["updated_at"]) if row is not None else None,
     }
 

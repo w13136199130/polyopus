@@ -28,9 +28,11 @@ from typing import Any
 from polyopus.domains.intake.service import TENANT, SourceConfig, config_of
 from polyopus.kernel.models.gateway import (
     ChatMessage,
+    FinishDelta,
     ModelRequest,
     ModelUnavailableError,
     TextDelta,
+    UsageDelta,
 )
 from polyopus.platform.events.store import EventStore
 
@@ -176,7 +178,15 @@ def _trip_breaker() -> None:
     _BREAKER["until"] = time.monotonic() + BREAKER_SECONDS
 
 
-def _stream_sync(gateway: Any, model: str, prompt: str, *, json_nudge: bool) -> str | None:
+def _stream_sync(
+    gateway: Any,
+    model: str,
+    prompt: str,
+    *,
+    json_nudge: bool,
+    conn: sqlite3.Connection | None = None,
+    tenant_id: str = TENANT,
+) -> str | None:
     """Collect one streamed completion. None = timeout or dead provider."""
     request = ModelRequest(
         model=model,
@@ -188,23 +198,69 @@ def _stream_sync(gateway: Any, model: str, prompt: str, *, json_nudge: bool) -> 
         response_format="json_object",
     )
 
+    usage = {
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "cached_tokens": 0,
+        "cached_write_tokens": 0,
+    }
+    finish_reason = "error"
+    completed = False
+    started = time.monotonic()
+
     async def collect() -> str:
+        nonlocal finish_reason
         chunks: list[str] = []
         async for delta in gateway.stream(request):
             if isinstance(delta, TextDelta):
                 chunks.append(delta.text)
+            elif isinstance(delta, UsageDelta):
+                usage["input_tokens"] += int(delta.input_tokens or 0)
+                usage["output_tokens"] += int(delta.output_tokens or 0)
+                usage["cached_tokens"] += int(delta.cached_tokens or 0)
+                usage["cached_write_tokens"] += int(
+                    delta.cached_write_tokens or 0,
+                )
+            elif isinstance(delta, FinishDelta):
+                finish_reason = str(delta.reason or "stop")
         return "".join(chunks)
 
     try:
-        return asyncio.run(asyncio.wait_for(collect(), TIMEOUT_SECONDS))
+        text = asyncio.run(asyncio.wait_for(collect(), TIMEOUT_SECONDS))
+        completed = True
+        if finish_reason == "error":
+            finish_reason = "stop"
+        return text
     except TimeoutError:
+        finish_reason = "timeout"
         return None
     except ModelUnavailableError:
+        finish_reason = "error"
         _trip_breaker()
         return None
     except Exception:  # noqa: BLE001 - any model shape mismatch: treat as dead
+        finish_reason = "error"
         _trip_breaker()
         return None
+    finally:
+        if conn is not None:
+            from polyopus.domains.usage import service as usage_svc
+
+            usage_svc.record_model_attempt(
+                conn,
+                gateway=gateway,
+                request=request,
+                source="intake_assessment",
+                tenant_id=tenant_id,
+                input_tokens=usage["input_tokens"],
+                output_tokens=usage["output_tokens"],
+                cached_tokens=usage["cached_tokens"],
+                cached_write_tokens=usage["cached_write_tokens"],
+                finish_reason=finish_reason,
+                attempt_status="completed" if completed else "failed",
+                duration_ms=int((time.monotonic() - started) * 1000),
+                requested_model=model,
+            )
 
 
 def _ask_model(
@@ -216,10 +272,10 @@ def _ask_model(
         return None, "", "breaker_open"
     model, gw = "scripted", gateway
     if gw is None:
-        from polyopus.domains.agents import models as agents_registry
+        from polyopus.domains.models.router import ModelRouter
 
         try:
-            resolved = agents_registry.Registry(
+            resolved = ModelRouter(
                 conn,
                 tenant_id=str(source["tenant_id"] or TENANT),
             ).resolve()
@@ -228,7 +284,10 @@ def _ask_model(
         gw, model = resolved.gateway, resolved.model
     prompt = build_prompt(conn, source, trigger, cfg)
     for attempt in (1, 2):  # one JSON-only retry (docs/09 §4.3)
-        text = _stream_sync(gw, model, prompt, json_nudge=attempt == 2)
+        text = _stream_sync(
+            gw, model, prompt, json_nudge=attempt == 2,
+            conn=conn, tenant_id=str(source["tenant_id"] or TENANT),
+        )
         if text is None:
             return None, model, "timeout_or_unavailable"
         parsed = extract_json(text)

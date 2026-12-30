@@ -282,8 +282,17 @@ async def _collect_planner_stream(
     *,
     timeout_seconds: float,
     max_tokens: int,
+    conn: sqlite3.Connection | None = None,
+    tenant_id: str = "default",
+    source: str = "team_planner",
 ) -> tuple[str, dict[str, int]]:
+    usage = {"input_tokens": 0, "output_tokens": 0}
+    finish_reason = "error"
+    completed = False
+    started = time.monotonic()
+
     async def collect() -> tuple[str, dict[str, int]]:
+        nonlocal finish_reason
         parts: list[str] = []
         input_tokens = output_tokens = 0
         async for delta in gateway.stream(request):
@@ -292,27 +301,56 @@ async def _collect_planner_stream(
             elif isinstance(delta, gt.UsageDelta):
                 input_tokens += delta.input_tokens
                 output_tokens += delta.output_tokens
+                usage["input_tokens"] = input_tokens
+                usage["output_tokens"] = output_tokens
                 if input_tokens + output_tokens > max_tokens:
                     raise PlanError("planner token budget exceeded")
+            elif isinstance(delta, gt.FinishDelta):
+                finish_reason = str(delta.reason or "stop")
         return "".join(parts), {
             "inputTokens": input_tokens, "outputTokens": output_tokens,
             "tokens": input_tokens + output_tokens,
         }
 
-    return await asyncio.wait_for(collect(), timeout=timeout_seconds)
+    try:
+        result = await asyncio.wait_for(collect(), timeout=timeout_seconds)
+        completed = True
+        if finish_reason == "error":
+            finish_reason = "stop"
+        return result
+    except TimeoutError:
+        finish_reason = "timeout"
+        raise
+    finally:
+        if conn is not None:
+            from polyopus.domains.usage import service as usage_svc
+
+            usage_svc.record_model_attempt(
+                conn,
+                gateway=gateway,
+                request=request,
+                source=source,
+                tenant_id=tenant_id,
+                input_tokens=usage["input_tokens"],
+                output_tokens=usage["output_tokens"],
+                finish_reason=finish_reason,
+                attempt_status="completed" if completed else "failed",
+                duration_ms=int((time.monotonic() - started) * 1000),
+                requested_model=request.model,
+            )
 
 
 def _resolve_lead_gateway(
     conn: sqlite3.Connection, *, tenant_id: str, lead_id: str,
 ) -> tuple[gt.ModelGateway, str]:
-    from polyopus.domains.agents.models import Registry
+    from polyopus.domains.models.router import ModelRouter
 
     row = conn.execute(
         "SELECT model FROM agents WHERE tenant_id = ? AND agent_id = ?"
         " AND deleted_at IS NULL", (tenant_id, lead_id),
     ).fetchone()
     model_hint = str(row["model"] or "").strip() if row is not None else ""
-    resolved = Registry(conn, tenant_id=tenant_id).resolve(model_hint or None)
+    resolved = ModelRouter(conn, tenant_id=tenant_id).resolve(model_hint or None)
     return resolved.gateway, resolved.model
 
 
@@ -376,7 +414,8 @@ def generate_plan(
             )
             text, round_usage = asyncio.run(_collect_planner_stream(
                 gateway, request, timeout_seconds=max(0.05, remaining),
-                max_tokens=remaining_tokens,
+                max_tokens=remaining_tokens, conn=conn,
+                tenant_id=tenant_id, source="team_planner",
             ))
             usage["inputTokens"] += round_usage["inputTokens"]
             usage["outputTokens"] += round_usage["outputTokens"]
@@ -496,6 +535,7 @@ def synthesize_summary(
         )
         text, usage = asyncio.run(_collect_planner_stream(
             gw, request, timeout_seconds=timeout, max_tokens=max_tokens,
+            conn=conn, tenant_id=tenant_id, source="team_synthesis",
         ))
         clean = (text or "").strip()
         return {

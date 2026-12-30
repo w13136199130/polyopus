@@ -1195,7 +1195,7 @@ def _start_subagent_task(
             "VALIDATION_FAILED",
             details={"field": "subagentId", "reason": "required"},
         )
-    from polyopus.domains.agents.models import Registry
+    from polyopus.domains.models.router import ModelRouter
     from polyopus.workers import delegation as delegation_worker
     from polyopus.workers.engine_common import EngineConfig
 
@@ -1211,7 +1211,7 @@ def _start_subagent_task(
         owner="plan-executor", parent_agent_id=parent_agent_id,
         arguments_json=arguments_json,
         parent_user=str(revision["summary"] or task["description"]),
-        workspace=workspace, registry=Registry(conn, tenant_id=tenant_id),
+    workspace=workspace, registry=ModelRouter(conn, tenant_id=tenant_id),
         cfg=EngineConfig(
             workspace=workspace, workspace_scoped=False,
             durable_subagents=True,

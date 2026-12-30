@@ -10,23 +10,29 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+import time
 from typing import Any
 
-from polyopus.domains.agents.models import Registry
 from polyopus.domains.memory import extraction_jobs
 from polyopus.domains.memory.service import (
     Candidate,
     screen_ephemeral,
     screen_sensitive,
 )
+from polyopus.domains.models.router import ModelRouter
 from polyopus.kernel.models.gateway import (
     ChatMessage,
     FinishDelta,
     ModelRequest,
     TextDelta,
+    UsageDelta,
 )
 from polyopus.platform.errors import AppError
 from polyopus.platform.telemetry import log as tlog
+
+# Existing tests monkeypatch this module attribute; it points at the same
+# governed ModelRouter implementation used by production callers.
+Registry = ModelRouter
 
 logger = tlog.get_logger("polyopus.memory.extractor")
 
@@ -210,30 +216,68 @@ async def extract_with_model(
         ChatMessage(role="user", content=prompt),
     )
     text = ""
+    request = ModelRequest(
+        model=resolved.model,
+        messages=messages,
+        temperature=0.1,
+        max_output_tokens=MAX_OUTPUT_TOKENS,
+        response_format="json_object",
+        tenant_id=tenant_id,
+        metadata={"purpose": "memory_extract"},
+    )
+    input_tokens = output_tokens = 0
+    cached_tokens = cached_write_tokens = 0
+    finish_reason = "error"
+    stream_completed = False
+    started = time.monotonic()
     try:
-        async for delta in resolved.gateway.stream(ModelRequest(
-            model=resolved.model,
-            messages=messages,
-            temperature=0.1,
-            max_output_tokens=MAX_OUTPUT_TOKENS,
-            response_format="json_object",
-            tenant_id=tenant_id,
-            metadata={"purpose": "memory_extract"},
-        )):
+        async for delta in resolved.gateway.stream(request):
             if isinstance(delta, TextDelta):
                 text += delta.text
-            elif isinstance(delta, FinishDelta) and delta.reason == "error":
-                _record_fallback(
-                    conn, raw_items, tenant_id=tenant_id, model_hint=hint,
-                    reason="provider_error", detail="finish_reason=error",
-                )
-                return None
+            elif isinstance(delta, UsageDelta):
+                input_tokens += int(delta.input_tokens or 0)
+                output_tokens += int(delta.output_tokens or 0)
+                cached_tokens += int(delta.cached_tokens or 0)
+                cached_write_tokens += int(delta.cached_write_tokens or 0)
+            elif isinstance(delta, FinishDelta):
+                finish_reason = str(delta.reason or "stop")
+                if delta.reason == "error":
+                    _record_fallback(
+                        conn, raw_items, tenant_id=tenant_id, model_hint=hint,
+                        reason="provider_error", detail="finish_reason=error",
+                    )
+                    return None
+        stream_completed = True
     except Exception as exc:  # noqa: BLE001 - extraction must never break a turn
         _record_fallback(
             conn, raw_items, tenant_id=tenant_id, model_hint=hint,
             reason="provider_error", detail=f"{type(exc).__name__}: {exc}",
         )
         return None
+    finally:
+        if conn is not None:
+            from polyopus.domains.usage import service as usage_svc
+
+            if stream_completed and finish_reason == "error":
+                finish_reason = "stop"
+            usage_svc.record_model_attempt(
+                conn,
+                gateway=resolved.gateway,
+                request=request,
+                source="memory_extraction",
+                tenant_id=tenant_id,
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
+                cached_tokens=cached_tokens,
+                cached_write_tokens=cached_write_tokens,
+                finish_reason=finish_reason,
+                attempt_status=(
+                    "completed" if stream_completed else "failed"
+                ),
+                duration_ms=int((time.monotonic() - started) * 1000),
+                requested_model=hint,
+                provider=str(getattr(resolved, "provider_id", "") or ""),
+            )
     rows = _parse(text)
     if rows is None:
         _record_fallback(
@@ -354,4 +398,3 @@ async def retry_extraction_job(
         owner=lease_owner,
     )
     return extraction_jobs.mark_done(conn, tenant_id, job_id) or running
-

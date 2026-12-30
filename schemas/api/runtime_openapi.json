@@ -6569,6 +6569,12 @@
             "title": "Fallbackchain",
             "type": "array"
           },
+          "maxConcurrency": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Maxconcurrency",
+            "type": "integer"
+          },
           "models": {
             "items": {
               "type": "string"
@@ -6587,6 +6593,12 @@
             "maxLength": 500,
             "title": "Note",
             "type": "string"
+          },
+          "rateLimitPerMinute": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Ratelimitperminute",
+            "type": "integer"
           }
         },
         "required": [
@@ -6720,6 +6732,18 @@
             ],
             "title": "Fallbackchain"
           },
+          "maxConcurrency": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Maxconcurrency"
+          },
           "models": {
             "anyOf": [
               {
@@ -6758,6 +6782,18 @@
               }
             ],
             "title": "Note"
+          },
+          "rateLimitPerMinute": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ratelimitperminute"
           },
           "status": {
             "anyOf": [

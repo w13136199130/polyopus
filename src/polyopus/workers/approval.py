@@ -20,6 +20,7 @@ from polyopus.domains.capabilities.manifest import capabilities_hash
 from polyopus.domains.capabilities.snapshot import manifest_for_snapshot
 from polyopus.domains.conversations import context_manifest as context_manifest_svc
 from polyopus.domains.conversations import runs as runs_svc
+from polyopus.domains.models.router import ModelRouter
 from polyopus.domains.security import ai_guard
 from polyopus.kernel.models import FakeModel
 from polyopus.kernel.models import gateway as gateway_types
@@ -103,7 +104,7 @@ def resume_after_approval(
     thread_id = str(turn["thread_id"])
     tenant_id = str(turn["tenant_id"])
     if registry is None:
-        registry = agents_registry.Registry(conn, tenant_id=tenant_id)
+        registry = ModelRouter(conn, tenant_id=tenant_id)
     if cfg.workspace_scoped:
         cfg = replace(cfg, workspace=_scoped_workspace(
             conn, tenant_id=tenant_id, thread_id=thread_id,

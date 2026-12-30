@@ -107,6 +107,9 @@ class Settings(BaseSettings):
     model_base_url: str = ""
     model_api_key: str = ""
     model_name: str = ""
+    # P1-08: one total deadline and one idle timeout across every attempt.
+    model_total_timeout_seconds: float = 120.0
+    model_idle_timeout_seconds: float = 30.0
     # P2-01: FakeModel is opt-in for dev/test only; production fail-fast.
     allow_fake_model: bool = False
     workspace_dir: Path = Path("data/workspace")

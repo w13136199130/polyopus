@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import binascii
 import re
+import time
 from sqlite3 import Connection
 from typing import Literal
 from urllib.parse import quote
@@ -14,15 +15,17 @@ from pydantic import AliasChoices, BaseModel, Field
 
 from polyopus.api.deps import get_db, require_permission
 from polyopus.domains.agents import service as agents_service
-from polyopus.domains.agents.models import Registry
 from polyopus.domains.identity import grants as grant_service
 from polyopus.domains.identity.service import User
+from polyopus.domains.models.router import ModelRouter
 from polyopus.domains.skills import hub, market, service, usage
 from polyopus.kernel.models.gateway import (
     ChatMessage,
+    FinishDelta,
     ModelRequest,
     ModelUnavailableError,
     TextDelta,
+    UsageDelta,
 )
 from polyopus.platform.errors import AppError
 
@@ -270,7 +273,7 @@ async def polish_skill(
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
     _pack_access(request, conn, user, pack_id, write=True)
-    registry = Registry(conn, tenant_id=user.tenant_id)
+    registry = ModelRouter(conn, tenant_id=user.tenant_id)
     resolved = registry.resolve()
     if resolved.fake:
         raise AppError(
@@ -293,14 +296,49 @@ async def polish_skill(
         tenant_id=user.tenant_id,
     )
     chunks: list[str] = []
+    input_tokens = output_tokens = 0
+    cached_tokens = cached_write_tokens = 0
+    finish_reason = "error"
+    attempt_status = "failed"
+    started = time.monotonic()
     try:
         async for delta in resolved.gateway.stream(req):
             if isinstance(delta, TextDelta):
                 chunks.append(delta.text)
+            elif isinstance(delta, UsageDelta):
+                input_tokens += int(delta.input_tokens or 0)
+                output_tokens += int(delta.output_tokens or 0)
+                cached_tokens += int(delta.cached_tokens or 0)
+                cached_write_tokens += int(delta.cached_write_tokens or 0)
+            elif isinstance(delta, FinishDelta):
+                finish_reason = str(delta.reason or "stop")
+        attempt_status = "completed"
+        if finish_reason == "error":
+            attempt_status = "failed"
     except ModelUnavailableError as exc:
         raise AppError(
             "MODEL_NOT_AVAILABLE", details={"reason": exc.code},
         ) from exc
+    finally:
+        from polyopus.domains.usage import service as usage_svc
+
+        usage_svc.record_model_attempt(
+            conn,
+            gateway=resolved.gateway,
+            request=req,
+            source="skill_polish",
+            tenant_id=user.tenant_id,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            cached_tokens=cached_tokens,
+            cached_write_tokens=cached_write_tokens,
+            finish_reason=finish_reason,
+            attempt_status=attempt_status,
+            duration_ms=int((time.monotonic() - started) * 1000),
+            user_id=user.user_id,
+            requested_model=resolved.model,
+            provider=str(getattr(resolved, "provider_id", "") or ""),
+        )
     text = "".join(chunks).strip()
     if not text:
         raise AppError("MODEL_NOT_AVAILABLE", details={"reason": "empty_output"})

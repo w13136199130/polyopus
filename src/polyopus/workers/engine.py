@@ -24,6 +24,7 @@ from polyopus.domains.capabilities.snapshot import (
 )
 from polyopus.domains.conversations import context_manifest as context_manifest_svc
 from polyopus.domains.conversations import runs as runs_svc
+from polyopus.domains.models.router import ModelRouter
 from polyopus.domains.security import ai_guard
 from polyopus.kernel.models import FakeModel as FakeModel
 from polyopus.kernel.models import gateway as gateway_types
@@ -274,7 +275,7 @@ async def run_turn(
             "SELECT tenant_id FROM turns WHERE turn_id = ?", (turn_id,)
         ).fetchone()
         tenant_id = str(turn_row[0]) if turn_row is not None and turn_row[0] else "default"
-        registry = agents_registry.Registry(conn, tenant_id=tenant_id)
+        registry = ModelRouter(conn, tenant_id=tenant_id)
     try:
         from polyopus.domains.tickets import external as external_exec
         from polyopus.workers import external_runner
@@ -325,7 +326,7 @@ async def _run_turn(
     thread_id = str(turn["thread_id"])
     tenant_id = str(turn["tenant_id"])
     if registry is None:
-        registry = agents_registry.Registry(conn, tenant_id=tenant_id)
+        registry = ModelRouter(conn, tenant_id=tenant_id)
     if cfg.workspace_scoped:
         cfg = replace(cfg, workspace=_scoped_workspace(
             conn, tenant_id=tenant_id, thread_id=thread_id,

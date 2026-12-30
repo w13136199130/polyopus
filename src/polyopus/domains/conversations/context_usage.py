@@ -45,9 +45,9 @@ def _model_caps(
         or (agent_model or "")
     )
     try:
-        from polyopus.domains.agents.models import Registry
+        from polyopus.domains.models.router import ModelRouter
 
-        resolved = Registry(conn, tenant_id=tenant_id).resolve(hint or None)
+        resolved = ModelRouter(conn, tenant_id=tenant_id).resolve(hint or None)
         return resolved.caps, resolved.model
     except Exception:  # noqa: BLE001 - context endpoint must work offline
         return ModelCaps(), hint

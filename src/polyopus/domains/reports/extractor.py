@@ -288,9 +288,9 @@ def _resolve_gateway(
     conn: Any, tenant_id: str, model_hint: str | None,
     provider_id: str | None = None,
 ) -> tuple[Any, str, int, str]:
-    from polyopus.domains.agents.models import Registry
+    from polyopus.domains.models.router import ModelRouter
 
-    resolved = Registry(conn, tenant_id=tenant_id).resolve(
+    resolved = ModelRouter(conn, tenant_id=tenant_id).resolve(
         model_hint, provider_id=provider_id,
     )
     max_tokens = int(getattr(resolved.caps, "max_output_tokens", 4096) or 4096)
@@ -1303,9 +1303,13 @@ def extract_report(
                             finish_reason = str(delta.reason or "stop")
                 except BaseException:
                     if conn is not None:
-                        usage_service.record_usage(
-                            conn, tenant_id=tenant_id, model=model,
-                            provider=actual_provider, source="report",
+                        usage_service.record_model_attempt(
+                            conn,
+                            gateway=gateway,
+                            request=request,
+                            source="report",
+                            tenant_id=tenant_id,
+                            provider=actual_provider,
                             input_tokens=input_tokens,
                             output_tokens=output_tokens,
                             cached_tokens=cached_tokens,
@@ -1324,9 +1328,13 @@ def extract_report(
                         )
                     raise
                 if conn is not None:
-                    usage_service.record_usage(
-                        conn, tenant_id=tenant_id, model=model,
-                        provider=actual_provider, source="report",
+                    usage_service.record_model_attempt(
+                        conn,
+                        gateway=gateway,
+                        request=request,
+                        source="report",
+                        tenant_id=tenant_id,
+                        provider=actual_provider,
                         input_tokens=input_tokens,
                         output_tokens=output_tokens,
                         cached_tokens=cached_tokens,

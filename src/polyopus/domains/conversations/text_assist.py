@@ -8,15 +8,21 @@ unconfigured tenant gets ``MODEL_NOT_CONFIGURED`` just like skill polishing.
 from __future__ import annotations
 
 import sqlite3
+import time
 
-from polyopus.domains.agents.models import Registry
+from polyopus.domains.models.router import ModelRouter
 from polyopus.kernel.models.gateway import (
     ChatMessage,
+    FinishDelta,
     ModelRequest,
     ModelUnavailableError,
     TextDelta,
+    UsageDelta,
 )
 from polyopus.platform.errors import AppError
+
+# Compatibility seam for existing tests; this is the unified production port.
+Registry = ModelRouter
 
 TEXT_ASSIST_ACTIONS: tuple[str, ...] = (
     "polish", "shorten", "expand", "formal", "casual",
@@ -85,14 +91,48 @@ async def assist(
         tenant_id=tenant_id,
     )
     chunks: list[str] = []
+    input_tokens = output_tokens = 0
+    cached_tokens = cached_write_tokens = 0
+    finish_reason = "error"
+    attempt_status = "failed"
+    started = time.monotonic()
     try:
         async for delta in resolved.gateway.stream(request):
             if isinstance(delta, TextDelta):
                 chunks.append(delta.text)
+            elif isinstance(delta, UsageDelta):
+                input_tokens += int(delta.input_tokens or 0)
+                output_tokens += int(delta.output_tokens or 0)
+                cached_tokens += int(delta.cached_tokens or 0)
+                cached_write_tokens += int(delta.cached_write_tokens or 0)
+            elif isinstance(delta, FinishDelta):
+                finish_reason = str(delta.reason or "stop")
+        attempt_status = "completed"
+        if finish_reason == "error":
+            attempt_status = "failed"
     except ModelUnavailableError as exc:
         raise AppError(
             "MODEL_NOT_AVAILABLE", details={"reason": exc.code},
         ) from exc
+    finally:
+        from polyopus.domains.usage import service as usage_svc
+
+        usage_svc.record_model_attempt(
+            conn,
+            gateway=resolved.gateway,
+            request=request,
+            source="text_assist",
+            tenant_id=tenant_id,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            cached_tokens=cached_tokens,
+            cached_write_tokens=cached_write_tokens,
+            finish_reason=finish_reason,
+            attempt_status=attempt_status,
+            duration_ms=int((time.monotonic() - started) * 1000),
+            requested_model=resolved.model,
+            provider=str(getattr(resolved, "provider_id", "") or ""),
+        )
     result = "".join(chunks).strip()
     if not result:
         raise AppError("MODEL_NOT_AVAILABLE", details={"reason": "empty_output"})

@@ -312,11 +312,12 @@ def test_per_attempt_usage_tracks_fallback_and_approval_resume(
         ModelCandidate(
             provider_id="primary-provider", model="primary-model",
             gateway=FailingPrimary(),
-            caps=gt.ModelCaps(max_output_tokens=2048),
+            caps=gt.ModelCaps(max_output_tokens=2048, supports_tools=True),
         ),
         ModelCandidate(
             provider_id="backup-provider", model="fallback-model",
-            gateway=fallback, caps=fallback.capabilities("fallback-model"),
+            gateway=fallback,
+            caps=gt.ModelCaps(max_output_tokens=2048, supports_tools=True),
         ),
     ])
     registry = StubRegistry(_resolved(

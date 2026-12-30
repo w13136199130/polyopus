@@ -21,6 +21,7 @@ import sqlite3
 from dataclasses import dataclass
 from typing import Any
 
+from polyopus.domains.models.limits import ProviderAttemptLimiter
 from polyopus.kernel.models.fake import FakeModel
 from polyopus.kernel.models.gateway import (
     ChatMessage,
@@ -66,6 +67,8 @@ class Registry:
         tenant_id: str = "default",
         allow_fake_model: bool | None = None,
         health: HealthRegistry | None = None,
+        total_timeout_seconds: float | None = None,
+        idle_timeout_seconds: float | None = None,
     ) -> None:
         # default to instance settings so every caller (engine, doctor) sees
         # the same provider without threading env through each call site
@@ -85,12 +88,32 @@ class Registry:
         else:
             env_name = os.environ.get("POLY_ENV", "")
         self._allow_fake_model = bool(allow_fake_model) and is_dev_env(env_name)
+        total = total_timeout_seconds
+        idle = idle_timeout_seconds
+        if total is None or idle is None:
+            try:
+                from polyopus.config import load_settings
+
+                configured = load_settings()
+                if total is None:
+                    total = float(configured.model_total_timeout_seconds)
+                if idle is None:
+                    idle = float(configured.model_idle_timeout_seconds)
+            except Exception:  # noqa: BLE001 - isolated test environments
+                total = 120.0 if total is None else total
+                idle = 30.0 if idle is None else idle
+        self._total_timeout_seconds = max(0.0, float(total))
+        self._idle_timeout_seconds = max(0.0, float(idle))
         self._conn = conn
         self._tenant_id = (tenant_id or "default").strip() or "default"
         self._env_base_url = env_base_url.rstrip("/")
         self._env_api_key = env_api_key
         self._env_model = env_model
         self._health = health or default_registry()
+        self._limiter = (
+            ProviderAttemptLimiter(conn, self._tenant_id)
+            if conn is not None else None
+        )
         self._env_provider = (
             OpenAICompatProvider(
                 ProviderConfig(base_url=self._env_base_url, api_key=self._env_api_key),
@@ -143,6 +166,14 @@ class Registry:
             model=model,
             gateway=provider,
             caps=caps,
+            rate_limit_per_minute=int(
+                row["rate_limit_per_minute"]
+                if "rate_limit_per_minute" in row.keys() else 0
+            ),
+            max_concurrency=int(
+                row["max_concurrency"]
+                if "max_concurrency" in row.keys() else 0
+            ),
         )
 
     def _env_candidate(self, model_hint: str | None) -> ModelCandidate | None:
@@ -161,8 +192,7 @@ class Registry:
             return []
         return self._conn.execute(
             """
-            SELECT p.provider_id, p.base_url, p.api_key_enc, p.kind,
-                   p.fallback_chain_json, m.name AS model, m.model_id,
+            SELECT p.*, m.name AS model, m.model_id,
                    m.caps_json, m.is_default
             FROM models m JOIN providers p ON p.provider_id = m.provider_id
             WHERE m.enabled = 1 AND p.enabled = 1 AND p.status != 'error'
@@ -274,7 +304,20 @@ class Registry:
             ordered = healthy + others
             primary = ordered[0]
             return Resolved(
-                gateway=RoutingGateway(ordered, health=self._health),
+                gateway=RoutingGateway(
+                    ordered,
+                    health=self._health,
+                    total_timeout_seconds=self._total_timeout_seconds,
+                    idle_timeout_seconds=self._idle_timeout_seconds,
+                    before_attempt=(
+                        self._limiter.acquire
+                        if self._limiter is not None else None
+                    ),
+                    after_attempt=(
+                        self._limiter.release
+                        if self._limiter is not None else None
+                    ),
+                ),
                 model=primary.model,
                 caps=primary.caps,
                 provider_id=primary.provider_id,

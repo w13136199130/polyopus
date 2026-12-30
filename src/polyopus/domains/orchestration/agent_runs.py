@@ -142,6 +142,7 @@ def _empty_usage() -> dict[str, Any]:
         "totalTokens": 0,
         "costMicros": 0,
         "models": [],
+        "lastModel": "",
     }
 
 
@@ -180,6 +181,9 @@ def _usage_from_mapping(raw: object) -> dict[str, Any]:
     else:
         model = data.get("model")
         usage["models"] = [str(model)] if model else []
+    usage["lastModel"] = str(
+        data.get("lastModel", data.get("last_model", "")) or ""
+    )
     return usage
 
 
@@ -199,6 +203,10 @@ def _merge_usage(*usages: object) -> dict[str, Any]:
             if model:
                 models.add(str(model))
     total["models"] = sorted(models)
+    for raw in reversed(usages):
+        if isinstance(raw, dict) and raw.get("lastModel"):
+            total["lastModel"] = str(raw["lastModel"])
+            break
     return total
 
 
@@ -246,6 +254,19 @@ def _ledger_usage(
             keyed[key] = _merge_usage(
                 keyed.get(key, _empty_usage()), usage,
             )
+        latest_rows = conn.execute(
+            f"SELECT {column} AS scope_key, model FROM usage_ledger"
+            f" WHERE tenant_id = ? AND {where} ORDER BY id DESC",
+            (tenant_id, *chunk),
+        ).fetchall()
+        latest: dict[str, str] = {}
+        for row in latest_rows:
+            latest.setdefault(
+                str(row["scope_key"]), str(row["model"] or ""),
+            )
+        for key, usage in keyed.items():
+            if latest.get(key):
+                usage["lastModel"] = latest[key]
     return keyed
 
 
@@ -437,7 +458,7 @@ def _main_view(
     run_status = str(row["run_status"])
     turn_status = str(row["turn_status"])
     state = _main_state(run_status, turn_status)
-    model = str(row["model"] or "")
+    model = str(usage.get("lastModel") or row["model"] or "")
     if model and not usage.get("models"):
         usage["models"] = [model]
     terminal = state in ("completed", "failed", "cancelled")
@@ -598,7 +619,7 @@ def _subagent_view(
     error: dict[str, str] | None,
 ) -> dict[str, Any]:
     state = normalize_state(row["status"])
-    model = str(row["child_model"] or "")
+    model = str(usage.get("lastModel") or row["child_model"] or "")
     if model and not usage.get("models"):
         usage["models"] = [model]
     tools = _load_json(row["tools_json"], [])
@@ -761,7 +782,7 @@ def _delegation_view(
         and isinstance(result.get("artifacts"), list)
         else []
     )
-    model = str(payload.get("model") or "")
+    model = str(usage.get("lastModel") or payload.get("model") or "")
     if model and not usage.get("models"):
         usage["models"] = [model]
     agent_id = str(row["member_agent_id"])

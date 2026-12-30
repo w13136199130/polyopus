@@ -343,12 +343,12 @@ def create_extraction(
         return _run_view(existing)
     run_id = "rx_" + secrets.token_hex(8)
     now = _now()
-    from polyopus.domains.agents.models import Registry
+    from polyopus.domains.models.router import ModelRouter
     from polyopus.domains.usage import quota as quota_service
     from polyopus.platform.jobs import JobRuntime
 
     requested_hint = model_hint.strip() or thread_model
-    resolved = Registry(conn, tenant_id=tenant_id).resolve(
+    resolved = ModelRouter(conn, tenant_id=tenant_id).resolve(
         requested_hint or None,
     )
     effective_model = str(resolved.model or "")

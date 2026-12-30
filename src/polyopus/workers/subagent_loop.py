@@ -18,7 +18,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from polyopus.domains.agents.models import Registry
+from polyopus.domains.models.router import ModelRouter
 from polyopus.platform.db.connection import connect_runtime, runtime_target_of
 from polyopus.platform.events.store import EventStore
 from polyopus.platform.queue import lease
@@ -131,7 +131,7 @@ def _drive_claimed(
         store = EventStore(conn)
         if str(row["status"]) != "running":
             return tenant_id, parent_turn_id, str(row["status"])
-        registry = Registry(conn, tenant_id=tenant_id)
+        registry = ModelRouter(conn, tenant_id=tenant_id)
         cfg = engine_common.EngineConfig(
             workspace=workspace or load_settings().workspace_dir,
             workspace_scoped=True,
@@ -377,7 +377,7 @@ def resume_child_on_approval(
     from polyopus.config import load_settings
 
     tenant_id = str(row["tenant_id"])
-    registry = Registry(conn, tenant_id=tenant_id)
+    registry = ModelRouter(conn, tenant_id=tenant_id)
     cfg = engine_common.EngineConfig(
         workspace=workspace or load_settings().workspace_dir,
         workspace_scoped=True,

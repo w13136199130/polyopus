@@ -416,9 +416,9 @@ def default_model(conn: sqlite3.Connection, tenant_id: str = "default") -> str:
     Resolving through the same registry keeps the pre-turn quota check and
     the actual `usage_ledger.model` row on the same name.
     """
-    from polyopus.domains.agents import models as agents_registry
+    from polyopus.domains.models.router import ModelRouter
 
-    return agents_registry.Registry(conn, tenant_id=tenant_id).resolve().model
+    return ModelRouter(conn, tenant_id=tenant_id).resolve().model
 
 
 _MATRIX_CTE = """

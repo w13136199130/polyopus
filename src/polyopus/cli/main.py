@@ -164,7 +164,7 @@ def _check_clock() -> tuple[str, str]:
 
 
 def _check_model(settings: object) -> tuple[str, str]:
-    from polyopus.domains.agents import Registry
+    from polyopus.domains.models.router import ModelRouter
     from polyopus.platform.db.connection import connect_runtime
 
     conn = None
@@ -176,7 +176,7 @@ def _check_model(settings: object) -> tuple[str, str]:
                 target = None
         if target is not None:
             conn = connect_runtime(target)
-        registry = Registry(
+        registry = ModelRouter(
             conn,
             env_base_url=settings.model_base_url,  # type: ignore[attr-defined]
             env_api_key=settings.model_api_key,  # type: ignore[attr-defined]
