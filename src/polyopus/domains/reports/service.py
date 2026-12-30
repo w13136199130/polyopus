@@ -70,6 +70,9 @@ def _run_summary(row: Any) -> dict[str, Any]:
             return fallback
         return value if isinstance(value, type(fallback)) else fallback
 
+    parsed_params = parsed(data.get("params_json"), {})
+    if not isinstance(parsed_params, dict):
+        parsed_params = {}
     return {
         "runId": str(data.get("run_id") or ""),
         "reportId": str(data.get("report_id") or ""),
@@ -81,7 +84,11 @@ def _run_summary(row: Any) -> dict[str, Any]:
         "provider": str(data.get("provider") or ""),
         "model": str(data.get("model") or ""),
         "requestedModel": str(data.get("requested_model") or ""),
-        "params": parsed(data.get("params_json"), {}),
+        "params": parsed_params,
+        "budget": (
+            parsed_params.get("budget")
+            if isinstance(parsed_params.get("budget"), dict) else {}
+        ),
         "groupStatuses": parsed(data.get("group_status_json"), []),
         "coverage": parsed(data.get("coverage_json"), {}),
         "errorCode": str(data.get("error_code") or ""),
@@ -98,6 +105,24 @@ def _download_stem(raw: str) -> str:
         ch for ch in name if ch >= " " and ch not in r'\/:*?"<>|'
     ).strip()[:80]
     return clean or "report"
+
+
+def _run_usage(
+    conn: sqlite3.Connection, tenant_id: str, run_id: str,
+) -> dict[str, Any]:
+    row = conn.execute(
+        "SELECT COUNT(*) AS calls,"
+        " COALESCE(SUM(input_tokens + output_tokens), 0) AS tokens,"
+        " COALESCE(SUM(cost_micros), 0) AS cost"
+        " FROM usage_ledger"
+        " WHERE tenant_id = ? AND run_id = ? AND source = 'report'",
+        (tenant_id, run_id),
+    ).fetchone()
+    return {
+        "calls": int(row["calls"] or 0) if row is not None else 0,
+        "tokens": int(row["tokens"] or 0) if row is not None else 0,
+        "costMicros": int(row["cost"] or 0) if row is not None else 0,
+    }
 
 
 def _run_view(row: Any) -> dict[str, Any]:
@@ -368,6 +393,23 @@ def create_extraction(
             template_snapshot, sort_keys=True, ensure_ascii=False,
         ).encode(),
     ).hexdigest()
+    from polyopus.config import load_settings
+
+    runtime_settings = load_settings()
+    budget = {
+        "maxCalls": int(
+            getattr(runtime_settings, "report_run_max_calls", 200) or 0
+        ),
+        "maxTokens": int(
+            getattr(runtime_settings, "report_run_max_tokens", 1_000_000) or 0
+        ),
+        "maxCostMicros": int(
+            getattr(runtime_settings, "report_run_max_cost_micros", 0) or 0
+        ),
+        "maxSeconds": float(
+            getattr(runtime_settings, "report_run_max_seconds", 1800.0) or 0
+        ),
+    }
     params_json = json.dumps({
         "template": template_snapshot,
         "templateId": template_id,
@@ -379,6 +421,7 @@ def create_extraction(
         "maxOutputTokens": int(
             getattr(resolved.caps, "max_output_tokens", 4096) or 4096
         ),
+        "budget": budget,
     }, ensure_ascii=False, default=str)
     runtime = JobRuntime(conn)
     try:
@@ -501,7 +544,9 @@ def get_extraction(
     ).fetchone()
     if report_row is not None:
         data["filename"] = str(_row(report_row).get("filename") or "")
-    return _run_view(data)
+    view = _run_view(data)
+    view["usage"] = _run_usage(conn, tenant_id, run_id)
+    return view
 
 
 def extraction_result(

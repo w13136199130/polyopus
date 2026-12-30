@@ -110,6 +110,11 @@ class Settings(BaseSettings):
     # P1-08: one total deadline and one idle timeout across every attempt.
     model_total_timeout_seconds: float = 120.0
     model_idle_timeout_seconds: float = 30.0
+    # P1-09: per report-extraction run governance (0 = unlimited for cost/time).
+    report_run_max_calls: int = 200
+    report_run_max_tokens: int = 1_000_000
+    report_run_max_cost_micros: int = 0
+    report_run_max_seconds: float = 1800.0
     # P2-01: FakeModel is opt-in for dev/test only; production fail-fast.
     allow_fake_model: bool = False
     workspace_dir: Path = Path("data/workspace")

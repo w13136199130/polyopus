@@ -19,10 +19,6 @@ from xml.etree import ElementTree
 from polyopus.platform.errors import AppError
 
 CHUNK_CHARS = 9_000
-# PyMuPDF's find_tables() costs ~0.2-0.9s per page and can scan a 100+ page
-# report for over a minute. Plain text extraction already preserves cell text,
-# so only spend the table-grid pass on small reports.
-_TABLE_SCAN_MAX_PAGES = 20
 _WS = re.compile(r"\s+")
 
 
@@ -31,9 +27,13 @@ class ParsedPage:
     page: int
     text: str
     tables: list[list[list[str]]] = field(default_factory=list)
+    blocks: list[dict[str, Any]] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
-        return {"page": self.page, "text": self.text, "tables": self.tables}
+        return {
+            "page": self.page, "text": self.text,
+            "tables": self.tables, "blocks": self.blocks,
+        }
 
 
 @dataclass
@@ -44,6 +44,7 @@ class ParsedReport:
     size: int
     pages: list[ParsedPage]
     parser: str = "pymupdf"
+    anchor_mode: str = "page"
 
     @property
     def page_count(self) -> int:
@@ -56,6 +57,7 @@ class ParsedReport:
             "mime": self.mime,
             "size": self.size,
             "parser": self.parser,
+            "anchorMode": self.anchor_mode,
             "pageCount": self.page_count,
             "pages": [page.to_dict() for page in self.pages],
         }
@@ -79,6 +81,10 @@ class ParsedReport:
                 page=int(item.get("page") or index + 1),
                 text=str(item.get("text") or ""),
                 tables=tables,
+                blocks=[
+                    dict(block) for block in item.get("blocks") or []
+                    if isinstance(block, dict)
+                ],
             ))
         return cls(
             filename=str(data.get("filename") or "report"),
@@ -87,11 +93,38 @@ class ParsedReport:
             size=int(data.get("size") or 0),
             pages=pages,
             parser=str(data.get("parser") or "pymupdf"),
+            anchor_mode=str(data.get("anchorMode") or "page"),
         )
 
 
 def _clean_cell(value: Any) -> str:
     return _WS.sub(" ", str(value or "")).strip()
+
+
+def _box(value: Any) -> list[float] | None:
+    try:
+        values = list(value)
+    except TypeError:
+        return None
+    if len(values) < 4:
+        return None
+    try:
+        return [round(float(item), 2) for item in values[:4]]
+    except (TypeError, ValueError):
+        return None
+
+
+def _heading_like(text: str) -> bool:
+    first_line = next(
+        (line.strip() for line in text.splitlines() if line.strip()), "",
+    )
+    if not first_line or len(first_line) > 80:
+        return False
+    return bool(re.match(
+        r"^(?:#{1,6}\s+|第[一二三四五六七八九十百0-9]+[章节部分]|"
+        r"[0-9]+(?:[.．][0-9]+)*[.．、\s])",
+        first_line,
+    ))
 
 
 def _table_markdown(rows: list[list[str]], table_no: int) -> str:
@@ -132,10 +165,31 @@ def _parse_pdf(data: bytes) -> list[ParsedPage]:
             )
         pages: list[ParsedPage] = []
         page_count = int(getattr(doc, "page_count", 0) or 0)
-        scan_tables = 0 < page_count <= _TABLE_SCAN_MAX_PAGES
+        # P1-09: no silent table loss after a page threshold. A long report
+        # pays the table-grid pass on every page; tables are part of the
+        # evidence contract, not an optional preview optimization.
+        scan_tables = page_count > 0
         for index, page in enumerate(doc, 1):
             text = str(page.get_text("text") or "").strip()
             tables: list[list[list[str]]] = []
+            blocks: list[dict[str, Any]] = []
+            try:
+                raw_text_blocks = list(page.get_text("blocks", sort=True) or [])
+            except Exception:  # noqa: BLE001 - text blocks are best effort
+                raw_text_blocks = []
+            for raw_block in raw_text_blocks:
+                if not isinstance(raw_block, (list, tuple)) or len(raw_block) < 5:
+                    continue
+                block_type = int(raw_block[6]) if len(raw_block) > 6 else 0
+                block_text = str(raw_block[4] or "").strip()
+                if block_type != 0 or not block_text:
+                    continue
+                blocks.append({
+                    "type": "heading" if _heading_like(block_text) else "paragraph",
+                    "page": index,
+                    "bbox": _box(raw_block[:4]),
+                    "text": block_text,
+                })
             raw_tables: list[Any] = []
             if scan_tables:
                 try:
@@ -157,12 +211,46 @@ def _parse_pdf(data: bytes) -> list[ParsedPage]:
                 if not any(any(cell for cell in row) for row in normalized):
                     continue
                 tables.append(normalized)
+                table_no = len(tables)
+                table_bbox = _box(getattr(table, "bbox", None))
+                cell_boxes: list[list[list[float] | None]] = []
+                try:
+                    for table_row in getattr(table, "rows", []) or []:
+                        cell_boxes.append([
+                            _box(cell) for cell in (
+                                getattr(table_row, "cells", []) or []
+                            )
+                        ])
+                except Exception:  # noqa: BLE001 - cell boxes are best effort
+                    cell_boxes = []
+                cells: list[dict[str, Any]] = []
+                for row_no, row in enumerate(normalized):
+                    for col_no, cell in enumerate(row):
+                        if not cell:
+                            continue
+                        box = None
+                        if row_no < len(cell_boxes) and col_no < len(cell_boxes[row_no]):
+                            box = cell_boxes[row_no][col_no]
+                        cells.append({
+                            "row": row_no, "col": col_no,
+                            "text": cell, "bbox": box,
+                        })
+                blocks.append({
+                    "type": "table",
+                    "page": index,
+                    "tableId": f"p{index}-t{table_no}",
+                    "bbox": table_bbox,
+                    "rows": normalized,
+                    "cells": cells,
+                })
                 rendered = _table_markdown(normalized, table_no)
                 if rendered:
                     table_texts.append(rendered)
             if table_texts:
                 text = (text + "\n\n" + "\n\n".join(table_texts)).strip()
-            pages.append(ParsedPage(page=index, text=text, tables=tables))
+            pages.append(ParsedPage(
+                page=index, text=text, tables=tables, blocks=blocks,
+            ))
         if not any(page.text.strip() for page in pages):
             raise AppError(
                 "KB_DOC_PARSE_FAILED",
@@ -191,19 +279,75 @@ def _parse_docx(data: bytes) -> list[ParsedPage]:
             details={"reason": "invalid_docx"},
         ) from exc
     ns = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+    body = root.find(f"{ns}body")
+    children = list(body) if body is not None else list(root.iter(f"{ns}p"))
     paragraphs: list[str] = []
-    for para in root.iter(f"{ns}p"):
-        pieces: list[str] = []
-        for node in para.iter():
-            if node.tag == f"{ns}t" and node.text:
-                pieces.append(node.text)
-            elif node.tag == f"{ns}tab":
-                pieces.append("\t")
-        line = "".join(pieces).strip()
-        if line:
+    blocks: list[dict[str, Any]] = []
+    table_number = 0
+    paragraph_number = 0
+    for child in children:
+        if child.tag == f"{ns}p":
+            pieces: list[str] = []
+            for node in child.iter():
+                if node.tag == f"{ns}t" and node.text:
+                    pieces.append(node.text)
+                elif node.tag == f"{ns}tab":
+                    pieces.append("\t")
+            line = "".join(pieces).strip()
+            if not line:
+                continue
+            paragraph_number += 1
             paragraphs.append(line)
+            style_node = child.find(f"{ns}pPr/{ns}pStyle")
+            style = str(
+                style_node.get(f"{ns}val") if style_node is not None else ""
+            ).lower()
+            blocks.append({
+                "type": (
+                    "heading" if (
+                        "heading" in style or "title" in style
+                        or _heading_like(line)
+                    ) else "paragraph"
+                ),
+                "page": 1,
+                "anchor": f"p{paragraph_number}",
+                "headingLevel": style or None,
+                "bbox": None,
+                "text": line,
+            })
+        elif child.tag == f"{ns}tbl":
+            table_number += 1
+            rows: list[list[str]] = []
+            cells: list[dict[str, Any]] = []
+            for row_no, row_node in enumerate(child.findall(f"{ns}tr")):
+                row: list[str] = []
+                for col_no, cell_node in enumerate(row_node.findall(f"{ns}tc")):
+                    text = " ".join(
+                        str(node.text or "") for node in cell_node.iter()
+                        if node.tag == f"{ns}t"
+                    ).strip()
+                    row.append(text)
+                    if text:
+                        cells.append({
+                            "row": row_no, "col": col_no,
+                            "text": text, "bbox": None,
+                            "anchor": f"t{table_number}-r{row_no}-c{col_no}",
+                        })
+                if any(row):
+                    rows.append(row)
+            if rows:
+                paragraphs.append(_table_markdown(rows, table_number))
+                blocks.append({
+                    "type": "table",
+                    "page": 1,
+                    "anchor": f"t{table_number}",
+                    "tableId": f"t{table_number}",
+                    "bbox": None,
+                    "rows": rows,
+                    "cells": cells,
+                })
     text = "\n\n".join(paragraphs)
-    return [ParsedPage(page=1, text=text)]
+    return [ParsedPage(page=1, text=text, blocks=blocks)]
 
 
 def parse_report(*, data: bytes, filename: str, mime: str = "") -> ParsedReport:
@@ -220,10 +364,12 @@ def parse_report(*, data: bytes, filename: str, mime: str = "") -> ParsedReport:
         pages = _parse_pdf(data)
         parsed_mime = "application/pdf"
         parser = "pymupdf"
+        anchor_mode = "page"
     elif suffix == ".docx" or "wordprocessingml" in mime_lower:
         pages = _parse_docx(data)
         parsed_mime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
         parser = "docx"
+        anchor_mode = "paragraph"
     elif suffix in (".md", ".markdown", ".txt") or mime_lower.startswith("text/"):
         try:
             text = data.decode("utf-8-sig")
@@ -232,9 +378,21 @@ def parse_report(*, data: bytes, filename: str, mime: str = "") -> ParsedReport:
                 "KB_DOC_PARSE_FAILED",
                 details={"reason": "invalid_utf8"},
             ) from exc
-        pages = [ParsedPage(page=1, text=text.strip())]
+        text_blocks = [
+            {
+                "type": "heading" if _heading_like(line) else "paragraph",
+                "page": 1,
+                "anchor": f"line{index}",
+                "bbox": None,
+                "text": line.strip(),
+            }
+            for index, line in enumerate(text.splitlines(), 1)
+            if line.strip()
+        ]
+        pages = [ParsedPage(page=1, text=text.strip(), blocks=text_blocks)]
         parsed_mime = "text/markdown" if suffix in (".md", ".markdown") else "text/plain"
         parser = "text"
+        anchor_mode = "page"
     else:
         raise AppError(
             "KB_DOC_PARSE_FAILED",
@@ -247,6 +405,7 @@ def parse_report(*, data: bytes, filename: str, mime: str = "") -> ParsedReport:
         size=len(data),
         pages=pages,
         parser=parser,
+        anchor_mode=anchor_mode,
     )
 
 

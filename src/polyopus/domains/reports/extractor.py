@@ -16,6 +16,7 @@ import json
 import re
 import time
 from collections.abc import Awaitable, Callable
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from polyopus.domains.reports import parser as report_parser
@@ -37,6 +38,9 @@ _STRIP_PREFIX = (
 )
 _STRIP_SUFFIX = ("影响", "结论", "情况", "要求", "分析", "计算", "方式", "标准")
 
+# Per-window soft budget.  P1-09 treats this as a split boundary, not a hard
+# truncation: matched page blocks are all retained and larger focus contexts
+# are extracted in multiple windows and merged.
 _FOCUS_CHARS = 14_000
 _MAX_FOLLOW_TASKS = 24
 
@@ -44,7 +48,91 @@ _MAX_FOLLOW_TASKS = 24
 def _is_fatal_extraction_error(exc: BaseException) -> bool:
     return isinstance(exc, AppError) and exc.code in (
         "QUOTA_EXCEEDED", "EXPERT_ACCESS_DENIED",
+        "REPORT_BUDGET_EXCEEDED",
     )
+
+
+def _report_budget(
+    conn: Any, tenant_id: str, run_id: str,
+) -> dict[str, Any]:
+    if conn is not None and run_id:
+        row = conn.execute(
+            "SELECT params_json FROM report_extraction_runs"
+            " WHERE tenant_id = ? AND run_id = ?",
+            (tenant_id, run_id),
+        ).fetchone()
+        if row is not None:
+            try:
+                params = json.loads(str(row["params_json"] or "{}"))
+            except (TypeError, ValueError):
+                params = {}
+            if isinstance(params, dict) and isinstance(params.get("budget"), dict):
+                return dict(params["budget"])
+    from polyopus.config import load_settings
+
+    settings = load_settings()
+    return {
+        "maxCalls": int(getattr(settings, "report_run_max_calls", 200) or 0),
+        "maxTokens": int(
+            getattr(settings, "report_run_max_tokens", 1_000_000) or 0
+        ),
+        "maxCostMicros": int(
+            getattr(settings, "report_run_max_cost_micros", 0) or 0
+        ),
+        "maxSeconds": float(
+            getattr(settings, "report_run_max_seconds", 1800.0) or 0
+        ),
+    }
+
+
+def _check_report_budget(
+    conn: Any, tenant_id: str, run_id: str, budget: dict[str, Any],
+) -> None:
+    if conn is None or not run_id:
+        return
+    row = conn.execute(
+        "SELECT COUNT(*) AS calls,"
+        " COALESCE(SUM(input_tokens + output_tokens), 0) AS tokens,"
+        " COALESCE(SUM(cost_micros), 0) AS cost"
+        " FROM usage_ledger"
+        " WHERE tenant_id = ? AND run_id = ? AND source = 'report'",
+        (tenant_id, run_id),
+    ).fetchone()
+    calls = int(row["calls"] or 0) if row is not None else 0
+    tokens = int(row["tokens"] or 0) if row is not None else 0
+    cost = int(row["cost"] or 0) if row is not None else 0
+    run_row = conn.execute(
+        "SELECT created_at FROM report_extraction_runs"
+        " WHERE tenant_id = ? AND run_id = ?",
+        (tenant_id, run_id),
+    ).fetchone()
+    elapsed = (
+        max(0.0, time.time() - float(run_row["created_at"] or 0))
+        if run_row is not None else 0.0
+    )
+    checks = (
+        ("maxCalls", int(budget.get("maxCalls") or 0), calls),
+        ("maxTokens", int(budget.get("maxTokens") or 0), tokens),
+        ("maxCostMicros", int(budget.get("maxCostMicros") or 0), cost),
+    )
+    for name, limit, used in checks:
+        if limit > 0 and used >= limit:
+            raise AppError(
+                "REPORT_BUDGET_EXCEEDED",
+                details={
+                    "runId": run_id, "reason": name,
+                    "limit": limit, "used": used,
+                },
+            )
+    max_seconds = float(budget.get("maxSeconds") or 0)
+    if max_seconds > 0 and elapsed >= max_seconds:
+        raise AppError(
+            "REPORT_BUDGET_EXCEEDED",
+            details={
+                "runId": run_id, "reason": "maxSeconds",
+                "limit": max_seconds, "used": round(elapsed, 2),
+            },
+        )
 
 
 _CRITICAL_GROUP_HINTS = (
@@ -193,14 +281,16 @@ def _match_count(text: str, terms: set[str]) -> int:
     return sum(1 for term in terms if term and term in text)
 
 
-def _front_text(chunks: list[dict[str, Any]], *, limit: int = _FOCUS_CHARS) -> str:
+def _front_text(
+    chunks: list[dict[str, Any]], *, limit: int | None = None,
+) -> str:
     parts: list[str] = []
     total = 0
     for chunk in chunks:
         text = str(chunk.get("text") or "").strip()
         if not text:
             continue
-        if total + len(text) > limit:
+        if limit is not None and total + len(text) > limit:
             remaining = limit - total
             if remaining > 200:
                 parts.append(text[:remaining])
@@ -214,7 +304,7 @@ def _focus_chunks(
     chunks: list[dict[str, Any]],
     terms: set[str],
     *,
-    limit: int = _FOCUS_CHARS,
+    limit: int | None = None,
 ) -> str:
     """Select the most relevant page blocks across all chunks.
 
@@ -254,7 +344,7 @@ def _focus_chunks(
         candidates.items(),
         key=lambda item: (-item[1][0], item[0][0], item[0][1]),
     ):
-        if total + len(block) > limit:
+        if limit is not None and total + len(block) > limit:
             remaining = limit - total
             if remaining > 300:
                 selected.append((key, block[:remaining]))
@@ -337,6 +427,42 @@ def _clean_quote(value: Any, limit: int = 30) -> str:
     return text[:limit]
 
 
+def _confidence(raw: dict[str, Any]) -> float | None:
+    value = raw.get("confidence", raw.get("置信度"))
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return max(0.0, min(1.0, number))
+
+
+def _normalize_value(text: str, unit: str | None = None) -> str:
+    """Normalize numeric report values without losing the raw value."""
+    cleaned = text.strip().replace(",", "").replace("，", "")
+    match = re.match(r"^[约≈~]?\s*([-+]?(?:\d+(?:\.\d+)?|\.\d+))", cleaned)
+    if not match:
+        return text.strip()
+    try:
+        number = Decimal(match.group(1))
+    except InvalidOperation:
+        return text.strip()
+    normalized = format(number.normalize(), "f")
+    if normalized in ("-0", ""):
+        normalized = "0"
+    return normalized
+
+
+def _bbox(value: object) -> list[float] | None:
+    if not isinstance(value, (list, tuple)) or len(value) < 4:
+        return None
+    try:
+        return [round(float(item), 2) for item in value[:4]]
+    except (TypeError, ValueError):
+        return None
+
+
 def _canonical_key(name: str) -> str:
     return re.sub(r"[\s（）()\-_【】\[\]]+", "", str(name or "")).lower()
 
@@ -386,13 +512,28 @@ def _field_item(
     text = _as_text(value)
     if not text or text.lower() in ("null", "none", "未提及", "未明确", "无"):
         return None
+    unit = _as_text(raw.get("单位") or raw.get("unit")) or None
+    pages = _pages(raw.get("依据页码") or raw.get("页码") or raw.get("pages"))
+    quote = _clean_quote(raw.get("依据原文") or raw.get("原文") or raw.get("quote"))
+    confidence = _confidence(raw)
+    bbox = _bbox(raw.get("bbox"))
     return {
         "字段名": name,
         "值": text,
-        "单位": _as_text(raw.get("单位")) or None,
-        "依据页码": _pages(raw.get("依据页码") or raw.get("页码")),
-        "依据原文": _clean_quote(raw.get("依据原文") or raw.get("原文")),
+        "单位": unit,
+        "依据页码": pages,
+        "依据原文": quote,
         "校验状态": "unverified",
+        # P1-09 structured field contract (kept alongside the legacy Chinese
+        # keys so existing report/export consumers remain compatible).
+        "value_raw": text,
+        "value_normalized": _normalize_value(text, unit),
+        "unit": unit,
+        "pages": pages,
+        "quote": quote,
+        "bbox": bbox,
+        "confidence": confidence,
+        "status": "unverified",
     }
 
 
@@ -584,11 +725,17 @@ def _parse_group_response(
 
 
 def _field_score(item: dict[str, Any]) -> int:
+    confidence = item.get("confidence")
+    try:
+        confidence_score = int(max(0.0, min(1.0, float(str(confidence)))) * 1000)
+    except (TypeError, ValueError):
+        confidence_score = 0
     return (
-        len(str(item.get("值") or "")) * 2
-        + len(str(item.get("依据原文") or ""))
-        + len(item.get("依据页码") or []) * 20
-        + (5 if item.get("单位") else 0)
+        confidence_score
+        + (20 if item.get("依据原文") or item.get("quote") else 0)
+        + len(item.get("依据页码") or item.get("pages") or []) * 20
+        + (30 if item.get("bbox") else 0)
+        + (10 if item.get("单位") or item.get("unit") else 0)
     )
 
 
@@ -607,6 +754,27 @@ def _merge_fields(
             deduped[name] = item
     target[:] = [deduped[name] for name in order]
     by_name = {str(item.get("字段名") or ""): item for item in target}
+
+    def signature(item: dict[str, Any]) -> tuple[Any, ...]:
+        return (
+            str(item.get("值") or item.get("value_raw") or ""),
+            str(item.get("单位") or item.get("unit") or ""),
+            tuple(item.get("依据页码") or item.get("pages") or []),
+            str(item.get("依据原文") or item.get("quote") or ""),
+        )
+
+    def conflict_entry(item: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "值": str(item.get("值") or item.get("value_raw") or ""),
+            "单位": item.get("单位") or item.get("unit"),
+            "依据页码": list(
+                item.get("依据页码") or item.get("pages") or [],
+            ),
+            "依据原文": str(item.get("依据原文") or item.get("quote") or ""),
+            "confidence": item.get("confidence"),
+            "依据": item.get("依据") or [],
+        }
+
     for item in incoming:
         name = str(item.get("字段名") or "")
         if not name:
@@ -615,9 +783,41 @@ def _merge_fields(
         if existing is None:
             target.append(item)
             by_name[name] = item
-        elif _field_score(item) > _field_score(existing):
+            continue
+        if signature(item) == signature(existing):
+            if _field_score(item) > _field_score(existing):
+                existing.clear()
+                existing.update(item)
+            continue
+        conflicts: list[dict[str, Any]] = []
+        seen: set[tuple[Any, ...]] = set()
+        for source in (
+            *(existing.get("冲突") or []),
+            conflict_entry(existing),
+            conflict_entry(item),
+            *(item.get("冲突") or []),
+        ):
+            if not isinstance(source, dict):
+                continue
+            key = (
+                str(source.get("值") or ""),
+                str(source.get("单位") or ""),
+                tuple(source.get("依据页码") or []),
+                str(source.get("依据原文") or ""),
+            )
+            if key in seen:
+                continue
+            seen.add(key)
+            conflicts.append(dict(source))
+        if _field_score(item) > _field_score(existing):
+            chosen = dict(item)
+            chosen["冲突"] = conflicts
+            chosen["存在冲突"] = True
             existing.clear()
-            existing.update(item)
+            existing.update(chosen)
+        else:
+            existing["冲突"] = conflicts
+            existing["存在冲突"] = True
 
 
 def _object_key(object_fields: list[dict[str, Any]], keys: list[str]) -> str:
@@ -804,11 +1004,53 @@ def _verify_evidence(
 ) -> list[str]:
     pages = report_parser.page_texts(report)
     normalized_pages = {page: _normalize_for_match(text) for page, text in pages.items()}
+    blocks_by_page = {page.page: page.blocks for page in report.pages}
     warnings: list[str] = []
+
+    def locate(page_numbers: list[int], needle: str) -> dict[str, Any] | None:
+        for page in page_numbers:
+            for block in blocks_by_page.get(page, []):
+                if not isinstance(block, dict):
+                    continue
+                if block.get("type") == "table":
+                    for cell in block.get("cells") or []:
+                        if not isinstance(cell, dict):
+                            continue
+                        if needle in _normalize_for_match(str(cell.get("text") or "")):
+                            return {
+                                "bbox": cell.get("bbox") or block.get("bbox"),
+                                "anchor": cell.get("anchor") or block.get("anchor"),
+                                "tableId": block.get("tableId"),
+                                "row": cell.get("row"),
+                                "col": cell.get("col"),
+                            }
+                    continue
+                if needle in _normalize_for_match(str(block.get("text") or "")):
+                    return {
+                        "bbox": block.get("bbox"),
+                        "anchor": block.get("anchor"),
+                    }
+        return None
 
     def verify_field(item: dict[str, Any]) -> None:
         name = str(item.get("字段名") or "")
-        item["校验状态"] = "unverified"
+        item.setdefault("value_raw", str(item.get("值") or ""))
+        item.setdefault(
+            "value_normalized",
+            _normalize_value(
+                str(item.get("value_raw") or ""),
+                str(item.get("单位") or item.get("unit") or "") or None,
+            ),
+        )
+        item.setdefault("unit", item.get("单位"))
+        item.setdefault("quote", str(item.get("依据原文") or ""))
+        item.setdefault("pages", list(item.get("依据页码") or []))
+
+        def set_status(value: str) -> None:
+            item["校验状态"] = value
+            item["status"] = value
+
+        set_status("unverified")
         quote = str(item.get("依据原文") or "").strip()
         cited = [
             int(page) for page in item.get("依据页码") or []
@@ -828,7 +1070,7 @@ def _verify_evidence(
         valid_pages = [page for page in cited if page in pages]
         invalid_pages = [page for page in cited if page not in pages]
         if invalid_pages and not valid_pages:
-            item["校验状态"] = "conflict"
+            set_status("conflict")
             warnings.append(f"字段依据页码越界：{name}")
             return
         matched_cited = [
@@ -836,12 +1078,15 @@ def _verify_evidence(
             if needle in normalized_pages.get(page, "")
         ]
         if matched_cited:
+            located = locate(valid_pages, needle)
+            if located:
+                item.update({key: value for key, value in located.items() if value is not None})
             if invalid_pages:
-                item["校验状态"] = "conflict"
+                set_status("conflict")
                 item["匹配页码"] = matched_cited
                 warnings.append(f"字段依据页码部分越界：{name}")
             else:
-                item["校验状态"] = "verified"
+                set_status("verified")
             return
         found = sorted(
             page for page, text in normalized_pages.items()
@@ -850,8 +1095,11 @@ def _verify_evidence(
         if found:
             # The quote exists, but not on the page the model claimed. Keep
             # both facts: this is a citation conflict, not a trusted value.
-            item["校验状态"] = "conflict"
+            set_status("conflict")
             item["匹配页码"] = found[:20]
+            located = locate(found, needle)
+            if located:
+                item.update({key: value for key, value in located.items() if value is not None})
             warnings.append(f"字段依据页码不匹配：{name}")
             return
         # Keep the extracted value for review, but it has no verbatim support.
@@ -963,6 +1211,28 @@ def _split_chunk_text(text: str) -> list[str]:
     return [text]
 
 
+def _merge_group_parts(
+    merged: list[dict[str, Any]], group: dict[str, Any],
+) -> dict[str, Any] | None:
+    combined: dict[str, Any] = {"分组": _group_title(group)}
+    if _group_repeat(group):
+        combined["对象"] = []
+        keys = _group_object_keys(group)
+        for item in merged:
+            _merge_objects(
+                list(combined["对象"]), list(item.get("对象") or []), keys,
+            )
+        if not combined["对象"]:
+            del combined["对象"]
+    else:
+        combined["字段"] = []
+        for item in merged:
+            _merge_fields(list(combined["字段"]), list(item.get("字段") or []))
+        if not combined["字段"]:
+            del combined["字段"]
+    return combined if ("字段" in combined or "对象" in combined) else None
+
+
 def _looks_like_group_response(
     parsed: dict[str, Any], group: dict[str, Any],
 ) -> bool:
@@ -987,6 +1257,30 @@ async def _extract_group_text(
     field_subset: list[str] | None = None,
     depth: int = 0,
 ) -> dict[str, Any] | None:
+    # P1-09: a long focus context is covered by multiple windows, not passed
+    # through a 14K truncation.  Each window keeps all page blocks selected by
+    # the group index and the recursive merge preserves every field/object.
+    if len(chunk_text) > _FOCUS_CHARS and depth < 2:
+        parts = _split_chunk_text(chunk_text)
+        if len(parts) <= 1:
+            mid = len(chunk_text) // 2
+            parts = [chunk_text[:mid], chunk_text[mid:]]
+        merged_parts: list[dict[str, Any]] = []
+        for part in parts:
+            if not part.strip():
+                continue
+            sub = await _extract_group_text(
+                call,
+                group=group,
+                chunk_text=part,
+                category_name=category_name,
+                field_subset=field_subset,
+                depth=depth + 1,
+            )
+            if sub is not None:
+                merged_parts.append(sub)
+        if merged_parts:
+            return _merge_group_parts(merged_parts, group)
     system = _system_prompt()
     user = _group_prompt(
         group=group,
@@ -1037,23 +1331,7 @@ async def _extract_group_text(
             merged.append(sub)
     if not merged:
         return None
-    combined: dict[str, Any] = {"分组": _group_title(group)}
-    if _group_repeat(group):
-        combined["对象"] = []
-        keys = _group_object_keys(group)
-        for item in merged:
-            _merge_objects(
-                list(combined["对象"]), list(item.get("对象") or []), keys,
-            )
-        if not combined["对象"]:
-            del combined["对象"]
-    else:
-        combined["字段"] = []
-        for item in merged:
-            _merge_fields(list(combined["字段"]), list(item.get("字段") or []))
-        if not combined["字段"]:
-            del combined["字段"]
-    return combined if ("字段" in combined or "对象" in combined) else None
+    return _merge_group_parts(merged, group)
 
 
 async def _classify_async(
@@ -1236,6 +1514,7 @@ def extract_report(
         list[dict[str, Any]], list[dict[str, Any]],
         dict[str, list[dict[str, Any]]], list[dict[str, Any]],
     ]:
+        report_budget = _report_budget(conn, tenant_id, run_id)
         if model_caller is not None:
             async def call_local(system: str, user: str) -> str:
                 return await asyncio.to_thread(model_caller, system, user)
@@ -1259,6 +1538,9 @@ def extract_report(
                 from polyopus.domains.usage import quota as quota_service
                 from polyopus.domains.usage import service as usage_service
 
+                _check_report_budget(
+                    conn, tenant_id, run_id, report_budget,
+                )
                 call_round["value"] += 1
                 round_no = call_round["value"]
                 if conn is not None:
