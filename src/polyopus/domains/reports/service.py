@@ -84,6 +84,7 @@ def _run_summary(row: Any) -> dict[str, Any]:
         "provider": str(data.get("provider") or ""),
         "model": str(data.get("model") or ""),
         "requestedModel": str(data.get("requested_model") or ""),
+        "cacheKey": str(data.get("cache_key") or ""),
         "params": parsed_params,
         "budget": (
             parsed_params.get("budget")

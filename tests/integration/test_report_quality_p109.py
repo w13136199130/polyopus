@@ -277,3 +277,65 @@ def test_group_checkpoint_reuses_success_and_retries_only_failed_group() -> None
         item.get("字段名") == "阻水比"
         for item in public["阻水分析"].get("字段") or []
     )
+
+
+def test_report_cache_reuses_result_and_invalidates_on_versions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    report = report_parser.ParsedReport(
+        filename="cache.txt", sha256="sha-cache", mime="text/plain", size=0,
+        parser="text", anchor_mode="line",
+        pages=[report_parser.ParsedPage(
+            page=1, text="报告名称：缓存工程",
+            blocks=[{"type": "paragraph", "page": 1, "anchor": "line1",
+                     "text": "报告名称：缓存工程", "bbox": None}],
+        )],
+    )
+    template = {
+        "id": "p109-cache", "name": "缓存测试", "categories": [],
+        "publicGroups": [{"title": "概述", "fields": ["报告名称"]}],
+    }
+    key = extractor.report_cache_key(report, template, "cache-model")
+    changed_prompt = extractor.report_cache_key(
+        report, template, "cache-model",
+    )
+    monkeypatch.setattr(extractor, "PROMPT_VERSION", "p109.2")
+    assert extractor.report_cache_key(report, template, "cache-model") != key
+    assert changed_prompt == key
+    assert extractor.report_cache_key(report, template, "other-model") != key
+    changed_template = {**template, "name": "另一个模板"}
+    assert extractor.report_cache_key(report, changed_template, "cache-model") != key
+
+    conn = m.connect(tmp_path / "p109-cache.db")
+    m.apply(conn, m.discover(Path("migrations")))
+    try:
+        now = int(time.time())
+        cached_result = {
+            "报告信息": {"文件名": "old.txt"},
+            "缓存": {"hit": False, "key": key},
+        }
+        conn.execute(
+            "INSERT INTO report_extraction_runs"
+            " (tenant_id, run_id, report_id, status, result_json, cache_key,"
+            "  params_json, created_at, updated_at)"
+            " VALUES ('default', 'rx_cached', 'rp_cache', 'done', ?, ?, '{}', ?, ?)",
+            (
+                json.dumps(cached_result, ensure_ascii=False), key, now, now,
+            ),
+        )
+        conn.commit()
+
+        def must_not_call(_system: str, _user: str) -> str:
+            raise AssertionError("cache hit must not call the model")
+
+        # Restore the production prompt version after the invalidation check.
+        monkeypatch.setattr(extractor, "PROMPT_VERSION", "p109.1")
+        hit = extractor.extract_report(
+            conn, tenant_id="default", report=report,
+            template_snapshot=template, run_id="rx_new",
+            requested_model="cache-model", model_caller=must_not_call,
+        )
+        assert hit["缓存"]["hit"] is True
+        assert hit["报告信息"]["文件名"] == "cache.txt"
+    finally:
+        conn.close()

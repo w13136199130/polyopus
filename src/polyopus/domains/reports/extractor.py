@@ -12,6 +12,7 @@ Extraction is deliberately task-oriented instead of one giant JSON request:
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import re
 import time
@@ -43,6 +44,31 @@ _STRIP_SUFFIX = ("影响", "结论", "情况", "要求", "分析", "计算", "�
 # are extracted in multiple windows and merged.
 _FOCUS_CHARS = 14_000
 _MAX_FOLLOW_TASKS = 24
+PARSER_VERSION = "p109.1"
+PROMPT_VERSION = "p109.1"
+SCHEMA_VERSION = "p109.1"
+
+
+def report_cache_key(
+    report: report_parser.ParsedReport,
+    template: dict[str, Any],
+    model: str,
+) -> str:
+    """P1-09 cache identity: report+parser+template+schema/prompt+model."""
+    payload = {
+        "sha256": report.sha256,
+        "parser": report.parser,
+        "parserVersion": PARSER_VERSION,
+        "anchorMode": report.anchor_mode,
+        "template": template,
+        "schemaVersion": SCHEMA_VERSION,
+        "promptVersion": PROMPT_VERSION,
+        "model": model,
+    }
+    raw = json.dumps(
+        payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"),
+    ).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
 
 
 def _is_fatal_extraction_error(exc: BaseException) -> bool:
@@ -133,6 +159,40 @@ def _check_report_budget(
                 "limit": max_seconds, "used": round(elapsed, 2),
             },
         )
+
+
+def _cached_result(
+    conn: Any, tenant_id: str, run_id: str, cache_key: str,
+) -> dict[str, Any] | None:
+    if conn is None or not run_id or not cache_key:
+        return None
+    row = conn.execute(
+        "SELECT result_json FROM report_extraction_runs"
+        " WHERE tenant_id = ? AND cache_key = ?"
+        " AND status IN ('done', 'partial') AND result_json <> ''"
+        " AND run_id <> ? ORDER BY id DESC LIMIT 1",
+        (tenant_id, cache_key, run_id),
+    ).fetchone()
+    if row is None:
+        return None
+    try:
+        result = json.loads(str(row["result_json"]))
+    except (TypeError, ValueError):
+        return None
+    return result if isinstance(result, dict) else None
+
+
+def _store_cache_key(
+    conn: Any, tenant_id: str, run_id: str, cache_key: str,
+) -> None:
+    if conn is None or not run_id or not cache_key:
+        return
+    conn.execute(
+        "UPDATE report_extraction_runs SET cache_key = ?"
+        " WHERE tenant_id = ? AND run_id = ?",
+        (cache_key, tenant_id, run_id),
+    )
+    conn.commit()
 
 
 _CRITICAL_GROUP_HINTS = (
@@ -1538,6 +1598,23 @@ def extract_report(
         if on_checkpoint is not None:
             on_checkpoint(json.loads(json.dumps(state, ensure_ascii=False)))
 
+    resolved_gateway: tuple[Any, str, int, str] | None = None
+    if model_caller is None:
+        resolved_gateway = _resolve_gateway(
+            conn, tenant_id, model_hint, provider_id,
+        )
+    effective_cache_model = str(
+        resolved_gateway[1] if resolved_gateway is not None
+        else (requested_model or model_hint or "scripted")
+    )
+    cache_key = report_cache_key(report, template, effective_cache_model)
+    cached = _cached_result(conn, tenant_id, run_id, cache_key)
+    if cached is not None:
+        cached.setdefault("报告信息", {})["文件名"] = report.filename
+        cached["缓存"] = {"hit": True, "key": cache_key}
+        _store_cache_key(conn, tenant_id, run_id, cache_key)
+        return cached
+
     def emit(stage: str, percent: float, detail: str = "") -> None:
         if progress is not None:
             progress(stage, max(0.0, min(100.0, percent)), detail)
@@ -1571,9 +1648,8 @@ def extract_report(
                 UsageDelta,
             )
 
-            gateway, model, token_limit, actual_provider = _resolve_gateway(
-                conn, tenant_id, model_hint, provider_id,
-            )
+            assert resolved_gateway is not None
+            gateway, model, token_limit, actual_provider = resolved_gateway
             call_round = {"value": 0}
 
             async def call_gateway(system: str, user: str) -> str:
@@ -2061,6 +2137,8 @@ def extract_report(
     from polyopus.domains.reports import risk as report_risk
 
     result["风险提示"] = report_risk.build_risks(result, template)
+    result["缓存"] = {"hit": False, "key": cache_key}
+    _store_cache_key(conn, tenant_id, run_id, cache_key)
     emit("done", 100, "抽取完成")
     return result
 
