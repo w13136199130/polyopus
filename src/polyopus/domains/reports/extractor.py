@@ -22,6 +22,7 @@ from typing import Any
 
 from polyopus.domains.reports import parser as report_parser
 from polyopus.domains.reports import template as report_template
+from polyopus.domains.reports.response_schema import validate_group_response
 from polyopus.platform.errors import AppError
 
 ProgressCallback = Callable[[str, float, str], None]
@@ -1351,6 +1352,9 @@ async def _extract_group_text(
     raw = await call(system, user)
     parsed = _parse_json_text(raw)
     if parsed is not None:
+        if validate_group_response(parsed):
+            parsed = None
+    if parsed is not None:
         normalized = _parse_group_response(parsed, group, field_subset=field_subset)
         if normalized is not None:
             return normalized
@@ -1366,6 +1370,9 @@ async def _extract_group_text(
     )
     raw = await call(system, repair_user)
     parsed = _parse_json_text(raw)
+    if parsed is not None:
+        if validate_group_response(parsed):
+            parsed = None
     if parsed is not None:
         normalized = _parse_group_response(parsed, group, field_subset=field_subset)
         if normalized is not None:
@@ -2098,6 +2105,7 @@ def extract_report(
         "coveredPages": covered_pages,
         "uncoveredPages": no_text_pages,
         "noTextPages": no_text_pages,
+        "ocrPages": [page.page for page in report.pages if page.ocr],
         "complete": not no_text_pages,
         "ratio": round(len(covered_pages) / max(1, page_count), 4),
     }

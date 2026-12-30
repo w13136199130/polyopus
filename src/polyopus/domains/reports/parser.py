@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 from xml.etree import ElementTree
 
+from polyopus.domains.reports import ocr as report_ocr
 from polyopus.platform.errors import AppError
 
 CHUNK_CHARS = 9_000
@@ -28,11 +29,13 @@ class ParsedPage:
     text: str
     tables: list[list[list[str]]] = field(default_factory=list)
     blocks: list[dict[str, Any]] = field(default_factory=list)
+    ocr: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "page": self.page, "text": self.text,
             "tables": self.tables, "blocks": self.blocks,
+            "ocr": self.ocr,
         }
 
 
@@ -85,6 +88,7 @@ class ParsedReport:
                     dict(block) for block in item.get("blocks") or []
                     if isinstance(block, dict)
                 ],
+                ocr=bool(item.get("ocr", False)),
             ))
         return cls(
             filename=str(data.get("filename") or "report"),
@@ -248,8 +252,48 @@ def _parse_pdf(data: bytes) -> list[ParsedPage]:
                     table_texts.append(rendered)
             if table_texts:
                 text = (text + "\n\n" + "\n\n".join(table_texts)).strip()
+            ocr_used = False
+            try:
+                page_images = list(page.get_images(full=True) or [])
+            except Exception:  # noqa: BLE001 - image probe is best effort
+                page_images = []
+            needs_ocr = bool(
+                report_ocr.available()
+                and (
+                    not text.strip()
+                    or (page_images and len(text.strip()) < 40)
+                )
+            )
+            if needs_ocr:
+                try:
+                    pixmap = page.get_pixmap(
+                        matrix=pymupdf.Matrix(2, 2), alpha=False,
+                    )
+                    ocr_text = report_ocr.recognize(
+                        pixmap.tobytes("png"), page=index,
+                    ).strip()
+                except Exception:  # noqa: BLE001 - coverage warning remains
+                    ocr_text = ""
+                if ocr_text:
+                    ocr_used = True
+                    text = (
+                        f"{text}\n{ocr_text}".strip()
+                        if text.strip() else ocr_text
+                    )
+                    blocks.append({
+                        "type": "paragraph",
+                        "page": index,
+                        "bbox": _box([
+                            0, 0,
+                            float(getattr(page.rect, "width", 0) or 0),
+                            float(getattr(page.rect, "height", 0) or 0),
+                        ]),
+                        "text": ocr_text,
+                        "ocr": True,
+                    })
             pages.append(ParsedPage(
                 page=index, text=text, tables=tables, blocks=blocks,
+                ocr=ocr_used,
             ))
         if not any(page.text.strip() for page in pages):
             raise AppError(
