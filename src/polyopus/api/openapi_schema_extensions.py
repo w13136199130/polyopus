@@ -214,6 +214,9 @@ _model("ContextManifestInfo", {
     "requestedModel": _str(), "parentManifestId": _str(), "createdAt": _int(),
     "notice": _str(), "degradedReason": _str(), "toolsTokens": _int(),
     "messageCount": _int(),
+    "scopeKind": _str(), "scopeId": _str(), "parentScopeId": _str(),
+    "policyHash": _str(), "replacedManifestId": _str(),
+    "retrieval": _json(), "envelope": _json(), "refs": _json(), "usage": _json(),
 }, ("manifestId",))
 _model("ContextUsage", {
     "threadId": _str(), "window": _int(), "used": _int(),

@@ -392,6 +392,8 @@ export const CHAT_EN: Record<string, string> = {
   "目标摘要": "Goal summary",
   "任务必须是数组": "Tasks must be an array",
   "任务 JSON 无效": "Invalid tasks JSON",
+  "范围 {kind}": "Scope {kind}",
+  "检索模式：{mode}": "Retrieval: {mode}",
   "{n} 轮": "{n} rounds",
   "下载": "Download",
   "下载 {path}": "Download {path}",

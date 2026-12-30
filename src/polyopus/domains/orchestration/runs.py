@@ -385,7 +385,7 @@ def _task_with_dependency_results(
         ).strip()
         line = (
             f"- {dep_id}（{speaker}）状态={result.get('status') or 'completed'}: "
-            f"{summary[:1500] or '无摘要'}"
+            f"{summary or '无摘要'}"
         )
         artifacts = result.get("artifacts")
         if isinstance(artifacts, list) and artifacts:
@@ -393,7 +393,7 @@ def _task_with_dependency_results(
                 str(item.get("artifactId"))
                 for item in artifacts
                 if isinstance(item, dict) and item.get("artifactId")
-            ][:8]
+            ]
             if ids:
                 line += "\n  产物: " + ", ".join(ids)
         sections.append(line)
@@ -529,16 +529,18 @@ def start_claimed(
                 (child, row["delegation_id"]),
             )
             conn.commit()
-        run_row = conn.execute(
-            "SELECT task FROM team_runs WHERE tenant_id = ? AND run_id = ?",
-            (tenant_id, str(row["parent_run_id"] or "")),
-        ).fetchone()
-        run_task = str(run_row["task"]) if run_row is not None else task
-        briefing = (
-            f"你是团队成员（非协调者），请独立完成分配的子任务，"
-            f"结果会汇总回团队房间。\n团队任务：{run_task[:1200]}\n"
-            f"你的子任务：{task[:1200]}"
-        )[:4000]
+        from polyopus.domains.conversations import context_envelope
+
+        envelope = context_envelope.build_envelope(
+            conn, tenant_id=tenant_id, thread_id=room, kind="team_member",
+            scope_id=str(row["delegation_id"]),
+            parent_scope_id=str(row["parent_run_id"]),
+            goal=task, task_id=str(row["task_id"] or ""), query=task,
+            include_thread_history=False,
+        )
+        briefing = context_envelope.render_envelope(
+            envelope, max_tokens=3000,
+        )
         thread_row = conn.execute(
             "SELECT settings_json FROM threads"
             " WHERE tenant_id = ? AND thread_id = ?",

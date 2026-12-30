@@ -227,6 +227,15 @@ def _manifest_usage(
             "degradedReason": manifest.get("degradedReason"),
             "toolsTokens": manifest.get("toolsTokens"),
             "messageCount": len(manifest.get("messageRefs") or []),
+            "envelope": manifest.get("envelope") or {},
+            "refs": manifest.get("refs") or {},
+            "retrieval": manifest.get("retrieval") or {},
+            "scopeKind": manifest.get("scopeKind") or "main",
+            "scopeId": manifest.get("scopeId") or "",
+            "parentScopeId": manifest.get("parentScopeId") or "",
+            "policyHash": manifest.get("policyHash") or "",
+            "usage": manifest.get("usage") or {},
+            "replacedManifestId": manifest.get("replacedManifestId") or "",
         },
     }
 

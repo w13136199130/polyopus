@@ -354,6 +354,15 @@ def record_manifest(
     dropped: list[dict[str, Any]] | None = None,
     skipped: list[dict[str, Any]] | None = None,
     degraded_reason: str = "",
+    envelope: dict[str, Any] | None = None,
+    refs: dict[str, Any] | None = None,
+    policy_hash: str = "",
+    usage: dict[str, Any] | None = None,
+    replaced_manifest_id: str = "",
+    scope_kind: str = "main",
+    scope_id: str = "",
+    parent_scope_id: str = "",
+    retrieval: dict[str, Any] | None = None,
     commit: bool = True,
 ) -> dict[str, Any]:
     """Persist one immutable manifest and return its public shape."""
@@ -390,9 +399,12 @@ def record_manifest(
            tools_hash, tools_tokens, window_tokens, input_budget,
            output_reserve, output_limit, wire_input_tokens, segments_json,
            dropped_json, skipped_json, message_refs_json, notice, degraded_reason,
+           envelope_json, refs_json, retrieval_json, scope_kind, scope_id,
+           parent_scope_id, policy_hash, usage_json, replaced_manifest_id,
            created_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                ?)
         """,
         (
             tenant_id, manifest_id, thread_id, turn_id, run_id, int(round),
@@ -405,7 +417,13 @@ def record_manifest(
             json.dumps(merge_dropped(dropped), ensure_ascii=False),
             json.dumps(merge_dropped(skipped), ensure_ascii=False),
             json.dumps(message_refs, ensure_ascii=False),
-            notice, degraded_reason, now,
+            notice, degraded_reason,
+            json.dumps(envelope or {}, ensure_ascii=False),
+            json.dumps(refs or {}, ensure_ascii=False),
+            json.dumps(retrieval or {}, ensure_ascii=False),
+            scope_kind, scope_id, parent_scope_id, policy_hash,
+            json.dumps(usage or {}, ensure_ascii=False),
+            replaced_manifest_id, now,
         ),
     )
     if commit:
@@ -437,6 +455,15 @@ def record_manifest(
         "messageRefs": message_refs,
         "notice": notice,
         "degradedReason": degraded_reason,
+        "envelope": envelope or {},
+        "refs": refs or {},
+        "retrieval": retrieval or {},
+        "scopeKind": scope_kind,
+        "scopeId": scope_id,
+        "parentScopeId": parent_scope_id,
+        "policyHash": policy_hash,
+        "usage": usage or {},
+        "replacedManifestId": replaced_manifest_id,
         "createdAt": now,
     }
 
@@ -489,6 +516,17 @@ def latest_manifest(
         refs = json.loads(str(row["message_refs_json"] or "[]"))
     except ValueError:
         refs = []
+    def _json_column(name: str, default: Any) -> Any:
+        try:
+            raw = row[name] if name in row.keys() else None
+        except (KeyError, IndexError):
+            raw = None
+        if raw in (None, ""):
+            return default
+        try:
+            return json.loads(str(raw))
+        except ValueError:
+            return default
     return {
         "manifestId": str(row["manifest_id"]),
         "tenantId": str(row["tenant_id"]),
@@ -516,8 +554,34 @@ def latest_manifest(
         "messageRefs": refs if isinstance(refs, list) else [],
         "notice": str(row["notice"] or ""),
         "degradedReason": str(row["degraded_reason"] or ""),
+        "envelope": _json_column("envelope_json", {}),
+        "refs": _json_column("refs_json", {}),
+        "retrieval": _json_column("retrieval_json", {}),
+        "scopeKind": str(row["scope_kind"] or "main"),
+        "scopeId": str(row["scope_id"] or ""),
+        "parentScopeId": str(row["parent_scope_id"] or ""),
+        "policyHash": str(row["policy_hash"] or ""),
+        "usage": _json_column("usage_json", {}),
+        "replacedManifestId": str(row["replaced_manifest_id"] or ""),
         "createdAt": int(row["created_at"]),
     }
+
+
+def attach_usage(
+    conn: sqlite3.Connection,
+    *,
+    manifest_id: str,
+    usage: dict[str, Any],
+    commit: bool = True,
+) -> None:
+    """Attach the completed attempt's usage exactly once."""
+    conn.execute(
+        "UPDATE context_manifests SET usage_json = ?"
+        " WHERE manifest_id = ? AND (usage_json = '' OR usage_json = '{}')",
+        (json.dumps(usage, ensure_ascii=False), manifest_id),
+    )
+    if commit:
+        conn.commit()
 
 
 __all__ = [
@@ -529,5 +593,6 @@ __all__ = [
     "merge_dropped",
     "prepare_wire",
     "record_manifest",
+    "attach_usage",
     "settings_hash",
 ]

@@ -1,0 +1,10 @@
+-- P1-05: context manifests carry the shared ContextEnvelope and stable refs.
+ALTER TABLE context_manifests ADD COLUMN envelope_json TEXT NOT NULL DEFAULT '{}';
+ALTER TABLE context_manifests ADD COLUMN refs_json TEXT NOT NULL DEFAULT '{}';
+ALTER TABLE context_manifests ADD COLUMN retrieval_json TEXT NOT NULL DEFAULT '{}';
+ALTER TABLE context_manifests ADD COLUMN scope_kind TEXT NOT NULL DEFAULT 'main';
+ALTER TABLE context_manifests ADD COLUMN scope_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE context_manifests ADD COLUMN parent_scope_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE context_manifests ADD COLUMN policy_hash TEXT NOT NULL DEFAULT '';
+ALTER TABLE context_manifests ADD COLUMN usage_json TEXT NOT NULL DEFAULT '{}';
+ALTER TABLE context_manifests ADD COLUMN replaced_manifest_id TEXT NOT NULL DEFAULT '';

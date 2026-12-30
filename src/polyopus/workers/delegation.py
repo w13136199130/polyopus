@@ -636,6 +636,29 @@ async def _drive_child(
     max_tokens = max(1, int(cfg.subagent_max_tokens))
     timeout = max(0.05, float(cfg.subagent_timeout_seconds))
     deadline = time.monotonic() + timeout
+    from polyopus.domains.conversations import context_envelope
+
+    child_envelope = context_envelope.build_envelope(
+        conn, tenant_id=state.tenant_id, thread_id=state.thread_id,
+        kind="subagent", scope_id=state.delegation_id,
+        parent_scope_id=state.parent_run_id, goal=state.task,
+        task_id=state.parent_call_id, turn_id=state.parent_turn_id,
+        agent_id=state.agent_id, query=state.task,
+        budget={
+            "maxTokens": max_tokens, "maxRounds": max_rounds,
+            "maxSeconds": timeout,
+        },
+        include_thread_history=False,
+    )
+    parent_manifest = context_manifest_svc.latest_manifest(
+        conn, tenant_id=state.tenant_id, thread_id=state.thread_id,
+        turn_id=state.parent_turn_id, kinds=("chat", "approval"),
+    )
+    parent_manifest_id = (
+        str(parent_manifest.get("manifestId") or "")
+        if parent_manifest is not None else ""
+    )
+    last_child_manifest_id = ""
     try:
         trusted_briefing, untrusted_context = _child_resource_briefing(
             conn, state,
@@ -760,7 +783,7 @@ async def _drive_child(
             tools=wire.tools,
             tenant_id=state.tenant_id,
         )
-        context_manifest_svc.record_manifest(
+        child_manifest = context_manifest_svc.record_manifest(
             conn, tenant_id=state.tenant_id, thread_id=state.thread_id,
             turn_id=state.parent_turn_id, run_id=state.parent_run_id,
             round=state.rounds, kind="child", request=request,
@@ -772,10 +795,29 @@ async def _drive_child(
             window_tokens=token_budget.context_window(child_caps),
             input_budget=child_input_budget,
             output_reserve=child_output_reserve,
+            parent_manifest_id=parent_manifest_id,
+            envelope=child_envelope,
+            refs={
+                "artifacts": child_envelope.get("artifacts") or [],
+                "scope": {"parentScopeId": state.parent_run_id},
+                "retrieval": child_envelope.get("retrieval") or {},
+            },
+            policy_hash=state.capabilities_hash or "",
+            usage={},
+            replaced_manifest_id=last_child_manifest_id,
+            scope_kind="subagent",
+            scope_id=state.delegation_id,
+            parent_scope_id=state.parent_run_id,
+            retrieval=child_envelope.get("retrieval") or {},
             dropped=list(wire.dropped),
             degraded_reason=(
                 "wire_context_over_budget" if wire.over_budget else ""
             ),
+        )
+        last_child_manifest_id = str(child_manifest["manifestId"])
+        usage_base = (
+            state.input_tokens, state.output_tokens,
+            state.cached_tokens, state.cached_write_tokens,
         )
         try:
             text, reasoning, calls, first = await _collect_child_round(
@@ -783,6 +825,15 @@ async def _drive_child(
                 conn=conn, store=store, parent_turn_id=state.parent_turn_id,
                 provider_id=provider_id,
                 max_tokens=max_tokens, deadline=deadline,
+            )
+            context_manifest_svc.attach_usage(
+                conn, manifest_id=last_child_manifest_id,
+                usage={
+                    "inputTokens": state.input_tokens - usage_base[0],
+                    "outputTokens": state.output_tokens - usage_base[1],
+                    "cachedTokens": state.cached_tokens - usage_base[2],
+                    "cacheWriteTokens": state.cached_write_tokens - usage_base[3],
+                },
             )
         except _Cancelled:
             _round_event("cancelled")
@@ -1024,50 +1075,30 @@ async def _delegate_to_subagent(
         "不能调用其他子智能体。完成后用简洁中文返回：结论、依据（文件路径/行号）、"
         "未解决项。不要寒暄。"
     )
-    context = parent_user.strip()
-    context_parts: list[str] = []
-    try:
-        from polyopus.domains.conversations import context_state
+    from polyopus.domains.conversations import context_envelope
 
-        snapshot_ctx = context_state.latest_snapshot(
-            conn, tenant_id=tenant_id, thread_id=thread_id,
-            data_dir=Path(load_settings().data_dir),
-        )
-        summary_text = (
-            str(snapshot_ctx.get("summary") or "").strip()
-            if isinstance(snapshot_ctx, dict) else ""
-        )
-        if summary_text:
-            context_parts.append(f"父任务摘要：{summary_text[:1200]}")
-    except Exception:  # noqa: BLE001 - optional context enrichment
-        pass
-    if context:
-        context_parts.append(f"主任务：{context[:2000]}")
-    try:
-        artifact_rows = conn.execute(
-            "SELECT artifact_id, kind, mime FROM artifacts"
-            " WHERE tenant_id = ? AND thread_id = ?"
-            " ORDER BY id DESC LIMIT 5",
-            (tenant_id, thread_id),
-        ).fetchall()
-        if artifact_rows:
-            lines = "\n".join(
-                f"- {row['artifact_id']} ({row['kind']}, {row['mime'] or 'unknown'})"
-                for row in artifact_rows
-            )
-            context_parts.append(
-                "可用产物（可用 artifact.read 按 artifactId 读取）：\n" + lines
-            )
-    except Exception:  # noqa: BLE001 - legacy DBs / best effort
-        pass
-    context_parts.append(f"子任务：{task}")
-    user_content = "\n\n".join(context_parts)
+    delegation_id = "sg_" + secrets.token_hex(8)
+    child_envelope = context_envelope.build_envelope(
+        conn, tenant_id=tenant_id, thread_id=thread_id, kind="subagent",
+        scope_id=delegation_id, parent_scope_id=run_id, goal=task,
+        task_id=call_id, turn_id=parent_turn_id, agent_id=agent_id,
+        query=task,
+        budget={
+            "maxTokens": cfg.subagent_max_tokens,
+            "maxRounds": cfg.subagent_max_rounds,
+            "maxSeconds": cfg.subagent_timeout_seconds,
+        },
+        include_thread_history=False,
+    )
+    user_content = context_envelope.render_envelope(
+        child_envelope, max_tokens=3000,
+    )
     child_capabilities_hash = capabilities_hash(manifest_for_snapshot(
         conn, tenant_id=tenant_id, snapshot=snapshot, settings=session,
         workspace_root=workspace,
     ))
     state = _ChildState(
-        delegation_id="sg_" + secrets.token_hex(8),
+        delegation_id=delegation_id,
         tenant_id=tenant_id,
         thread_id=thread_id,
         parent_turn_id=parent_turn_id,

@@ -961,6 +961,20 @@ async def _run_turn(
             },
         }
 
+    from polyopus.domains.conversations import context_envelope as envelope_svc
+
+    main_envelope = envelope_svc.build_envelope(
+        conn, tenant_id=tenant_id, thread_id=thread_id, kind="main",
+        scope_id=run_id, parent_scope_id=thread_id, goal=user_content,
+        turn_id=turn_id, agent_id=quota_agent, query=user_content,
+        budget={
+            "maxInputTokens": turn_input_budget,
+            "outputReserve": turn_output_reserve,
+        },
+        output_schema=session.get("outputSchema"),
+        include_thread_history=True,
+    )
+
     while True:
         if waiting_children_round:
             child_ids = [
@@ -1077,6 +1091,36 @@ async def _run_turn(
                     wire.dropped,
                 ),
                 skipped=memory_skipped,
+                envelope=main_envelope,
+                refs={
+                    "skills": list(agent_ctx.skills),
+                    "knowledge": list(allowed_kb_ids or []),
+                    "memory": {
+                        "enabled": bool(memory_scope.enabled),
+                        "owners": list(memory_scope.owner_ids),
+                        "skipped": memory_skipped,
+                    },
+                    "artifacts": main_envelope.get("artifacts") or [],
+                    "summary": {
+                        "snapshotId": (
+                            context_snapshot.get("snapshotId")
+                            if isinstance(context_snapshot, dict) else None
+                        ),
+                    },
+                },
+                policy_hash=context_manifest_svc.settings_hash({
+                    "autoTools": list(auto_tools),
+                    "maxRisk": auto_max_risk,
+                    "approvedTools": (
+                        list(session_approved)
+                        if isinstance(session_approved, list) else []
+                    ),
+                }),
+                replaced_manifest_id=last_manifest_id,
+                scope_kind="main",
+                scope_id=run_id,
+                parent_scope_id=thread_id,
+                retrieval=main_envelope.get("retrieval") or {},
                 degraded_reason=(
                     "wire_context_over_budget" if wire.over_budget
                     else (
@@ -1089,6 +1133,10 @@ async def _run_turn(
             last_manifest_id = str(manifest["manifestId"])
             last_request_wire = request.messages
             last_request_base_len = len(messages)
+            usage_base = (
+                state.input_tokens, state.output_tokens,
+                state.cached_tokens, state.cached_write_tokens,
+            )
             try:
                 calls = await _stream_round(
                     store, source, request, state,
@@ -1105,6 +1153,15 @@ async def _run_turn(
                     owner=owner, lease_token=lease_token,
                 )
                 return "cancelled"
+            context_manifest_svc.attach_usage(
+                conn, manifest_id=last_manifest_id,
+                usage={
+                    "inputTokens": state.input_tokens - usage_base[0],
+                    "outputTokens": state.output_tokens - usage_base[1],
+                    "cachedTokens": state.cached_tokens - usage_base[2],
+                    "cacheWriteTokens": state.cached_write_tokens - usage_base[3],
+                },
+            )
             if not calls:
                 if _drain_steers(
                     conn, store, tenant_id=tenant_id, thread_id=thread_id,

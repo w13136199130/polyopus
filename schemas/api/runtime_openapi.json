@@ -2921,6 +2921,10 @@
           "degradedReason": {
             "type": "string"
           },
+          "envelope": {
+            "additionalProperties": true,
+            "type": "object"
+          },
           "kind": {
             "type": "string"
           },
@@ -2939,11 +2943,28 @@
           "parentManifestId": {
             "type": "string"
           },
+          "parentScopeId": {
+            "type": "string"
+          },
+          "policyHash": {
+            "type": "string"
+          },
           "provider": {
+            "type": "string"
+          },
+          "refs": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "replacedManifestId": {
             "type": "string"
           },
           "requestedModel": {
             "type": "string"
+          },
+          "retrieval": {
+            "additionalProperties": true,
+            "type": "object"
           },
           "round": {
             "type": "integer"
@@ -2951,11 +2972,21 @@
           "runId": {
             "type": "string"
           },
+          "scopeId": {
+            "type": "string"
+          },
+          "scopeKind": {
+            "type": "string"
+          },
           "toolsTokens": {
             "type": "integer"
           },
           "turnId": {
             "type": "string"
+          },
+          "usage": {
+            "additionalProperties": true,
+            "type": "object"
           }
         },
         "required": [

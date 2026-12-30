@@ -101,6 +101,11 @@ export function ContextBudgetDialog({
   const source = usage?.source ?? "estimate";
   const isActual = source === "manifest";
   const manifest = usage?.manifest ?? null;
+  const retrieval = manifest?.retrieval;
+  const retrievalMode = retrieval && typeof retrieval === "object"
+    && "mode" in retrieval
+    ? String((retrieval as Record<string, unknown>).mode ?? "")
+    : "";
 
   function runCompact(strategy: "compress" | "clear") {
     if (!threadId) return;
@@ -196,6 +201,16 @@ export function ContextBudgetDialog({
                     turn: manifest.turnId,
                     round: manifest.round ?? 0,
                   })}
+                </span>
+              ) : null}
+              {manifest?.scopeKind ? (
+                <span className={styles.meta} data-testid="chat-context-scope">
+                  {ct("范围 {kind}", { kind: manifest.scopeKind })}
+                </span>
+              ) : null}
+              {retrievalMode ? (
+                <span className={styles.meta} data-testid="chat-context-retrieval">
+                  {ct("检索模式：{mode}", { mode: retrievalMode })}
                 </span>
               ) : null}
             </div>
