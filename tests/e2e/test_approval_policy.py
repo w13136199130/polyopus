@@ -20,6 +20,7 @@ from fastapi.testclient import TestClient
 
 from polyopus.api.app import create_app
 from polyopus.config import Settings
+from polyopus.domains.attention import service as attention
 from polyopus.domains.tickets import service as tickets
 from polyopus.platform.db import migrator as m
 from polyopus.platform.db.seed import ensure_admin
@@ -321,11 +322,10 @@ def test_expired_approval_auto_denies_and_resumes(
     assert json.loads(events[-1][0])["decision"] == "expired"
 
 
-def test_expired_ticket_approval_also_closes_the_ticket(
+def test_expired_ticket_approval_fails_task_and_requests_rerun(
     env: tuple[Path, TestClient], tmp_path: Path
 ) -> None:
-    """A ticket must not outlive its approval: expiry denies the turn AND
-    ends the ticket, otherwise it waits forever with no decision to make."""
+    """Expiry denies the tool AND fails the task; it must not be marked done."""
     db, client = env
     workspace = tmp_path / "ws"
     workspace.mkdir()
@@ -345,8 +345,158 @@ def test_expired_ticket_approval_also_closes_the_ticket(
 
     assert resumed == 1
     row = _rows(db, "SELECT state, bucket FROM tickets WHERE ticket_id = ?", ticket_id)[0]
-    assert (row["state"], row["bucket"]) == ("ended", "done")
+    assert (row["state"], row["bucket"]) == ("open", "attention")
     report = _rows(
-        db, "SELECT summary FROM reports WHERE ticket_id = ? ORDER BY id", ticket_id
+        db, "SELECT state, summary FROM reports WHERE ticket_id = ? ORDER BY id", ticket_id
     )[-1]
-    assert "过期" in report["summary"]
+    assert report["state"] == "failed"
+    assert "过期" in report["summary"] and "未完成" in report["summary"]
+    failed_attention = _rows(
+        db, "SELECT payload_json FROM attentions WHERE ticket_id = ?"
+        " AND kind = 'failed' ORDER BY id DESC LIMIT 1", ticket_id,
+    )
+    assert len(failed_attention) == 1
+    payload = json.loads(failed_attention[0]["payload_json"])
+    assert payload["reason"] == "approval_expired"
+
+
+def test_denied_ticket_approval_fails_task_and_requests_rerun(
+    env: tuple[Path, TestClient], tmp_path: Path
+) -> None:
+    db, client = env
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    ticket_id = _open_ticket(
+        client,
+        defaultScope=["workspace:default", "fs:write"],
+        autoApproveTools=["fs.read"],
+    )
+    assert _run_ticket(db, ticket_id, workspace) == "waiting"
+    row = _rows(
+        db,
+        "SELECT a.approval_id, a.turn_id, t.thread_id FROM approvals a"
+        " JOIN turns t ON t.turn_id = a.turn_id"
+        " WHERE a.status = 'pending' ORDER BY a.id DESC LIMIT 1",
+    )[0]
+    store_conn = m.connect(db)
+    try:
+        store = EventStore(store_conn)
+        attention.resolve(
+            store_conn, store, tenant_id="default",
+            thread_id=str(row["thread_id"]), approval_id=str(row["approval_id"]),
+            decision="denied", by="u",
+        )
+        status = engine.resume_after_approval(
+            store_conn, store, str(row["turn_id"]), decision="denied",
+            config=engine.EngineConfig(workspace=workspace),
+        )
+        if status != "waiting_approval":
+            tickets.finish_after_attention(
+                store_conn, store, ticket_id, decision="denied",
+            )
+    finally:
+        store_conn.close()
+    assert not (workspace / "out.txt").exists()
+    ticket = _rows(
+        db, "SELECT state, bucket FROM tickets WHERE ticket_id = ?", ticket_id,
+    )[0]
+    assert (ticket["state"], ticket["bucket"]) == ("open", "attention")
+    report = _rows(
+        db, "SELECT state, summary FROM reports WHERE ticket_id = ? ORDER BY id",
+        ticket_id,
+    )[-1]
+    assert report["state"] == "failed" and "拒绝" in report["summary"]
+    failed_attention = _rows(
+        db, "SELECT payload_json FROM attentions WHERE ticket_id = ?"
+        " AND kind = 'failed' ORDER BY id DESC LIMIT 1", ticket_id,
+    )
+    assert len(failed_attention) == 1
+    assert json.loads(failed_attention[0]["payload_json"])["reason"] == "approval_denied"
+
+
+def test_approval_resume_rechecks_mandate_scope(
+    env: tuple[Path, TestClient], tmp_path: Path
+) -> None:
+    """A human approval cannot override a mandate that never granted fs:write."""
+    db, client = env
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    ticket_id = _open_ticket(
+        client,
+        defaultScope=["workspace:default", "fs:write"],
+        autoApproveTools=["fs.read"],
+    )
+    assert _run_ticket(db, ticket_id, workspace) == "waiting"
+    # The mandate is narrowed while the human is looking at the approval card.
+    conn = m.connect(db)
+    try:
+        conn.execute(
+            "UPDATE mandates SET scope_json = ? WHERE ticket_id = ?"
+            " AND invalidated_at IS NULL",
+            (json.dumps(["workspace:default"]), ticket_id),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    row = _rows(
+        db,
+        "SELECT a.approval_id, a.turn_id, t.thread_id FROM approvals a"
+        " JOIN turns t ON t.turn_id = a.turn_id"
+        " WHERE a.status = 'pending' ORDER BY a.id DESC LIMIT 1",
+    )[0]
+    conn = m.connect(db)
+    try:
+        store = EventStore(conn)
+        attention.resolve(
+            conn, store, tenant_id="default", thread_id=str(row["thread_id"]),
+            approval_id=str(row["approval_id"]), decision="approved", by="u",
+        )
+        engine.resume_after_approval(
+            conn, store, str(row["turn_id"]), decision="approved",
+            config=engine.EngineConfig(workspace=workspace),
+        )
+    finally:
+        conn.close()
+    assert not (workspace / "out.txt").exists()
+    # The failure event is keyed by thread; locate it by the scope text.
+    assert any(
+        "scope_violation" in str(item[0]) for item in _rows(
+            db, "SELECT payload_json FROM events WHERE type = 'tool.failed'",
+        )
+    )
+
+
+def test_approved_tool_failure_finishes_ticket_as_failed(
+    env: tuple[Path, TestClient], tmp_path: Path
+) -> None:
+    db, client = env
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    ticket_id = _open_ticket(
+        client,
+        defaultScope=["workspace:default", "fs:write"],
+        autoApproveTools=["fs.read"],
+    )
+    assert _run_ticket(db, ticket_id, workspace) == "waiting"
+    conn = m.connect(db)
+    try:
+        store = EventStore(conn)
+        tickets.finish_after_attention(
+            conn, store, ticket_id, decision="approved", execution_failed=True,
+        )
+    finally:
+        conn.close()
+    ticket = _rows(
+        db, "SELECT state, bucket FROM tickets WHERE ticket_id = ?", ticket_id,
+    )[0]
+    assert (ticket["state"], ticket["bucket"]) == ("open", "attention")
+    report = _rows(
+        db, "SELECT state FROM reports WHERE ticket_id = ? ORDER BY id DESC LIMIT 1",
+        ticket_id,
+    )[0]
+    assert report["state"] == "failed"
+    failed_attention = _rows(
+        db, "SELECT payload_json FROM attentions WHERE ticket_id = ?"
+        " AND kind = 'failed' ORDER BY id DESC LIMIT 1", ticket_id,
+    )[0]
+    assert json.loads(failed_attention["payload_json"])["reason"] == "tool_execution_failed"

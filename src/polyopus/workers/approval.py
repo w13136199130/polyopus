@@ -14,6 +14,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from polyopus.domains.agents import models as agents_registry
+from polyopus.domains.attention import service as attention_service
 from polyopus.domains.capabilities.manifest import capabilities_hash
 from polyopus.domains.capabilities.snapshot import manifest_for_snapshot
 from polyopus.domains.conversations import runs as runs_svc
@@ -66,6 +67,7 @@ from polyopus.workers.stream_runner import (
 from polyopus.workers.tool_loop import _execute_call
 from polyopus.workers.tool_runtime import (
     _runtime_tools,
+    _scope_covers,
     _security_decision,
     _security_options,
 )
@@ -174,6 +176,15 @@ def resume_after_approval(
     internal = str(action.get("tool", ""))
     arguments_json = str(action.get("args_json", "") or action.get("args_preview", ""))
     risk = str(action.get("risk", "high"))
+    expected_sha = str(
+        approval["args_sha256"] or action.get("args_sha256") or "",
+    )
+    actual_sha = attention_service.approval_args_sha256(arguments_json)
+    stored_call_id = str(approval["call_id"] or action.get("call_id") or "")
+    approval_mismatch = bool(expected_sha and actual_sha != expected_sha)
+    if not approval_mismatch and stored_call_id:
+        if action.get("call_id") and str(action["call_id"]) != stored_call_id:
+            approval_mismatch = True
 
     store.append(
         thread_id,
@@ -183,7 +194,7 @@ def resume_after_approval(
     )
 
     workspace = cfg.workspace or _workspace_default()
-    call_id = f"tc_ap_{approval['approval_id'][-6:]}"
+    call_id = stored_call_id or f"tc_ap_{approval['approval_id'][-6:]}"
     user_content = _user_content(conn, turn_id)
     wire_name = internal
     runtime_tools = _runtime_tools(
@@ -218,11 +229,44 @@ def resume_after_approval(
     ).fetchone()
     delegation_output: str | None = None
     if delegation_row is not None:
+        if approval_mismatch:
+            delegation_output = json.dumps(
+                {
+                    "error": "approval_args_changed",
+                    "message": "审批参数在批准后被修改，已拒绝执行",
+                },
+                ensure_ascii=False,
+            )
+            store.append(
+                thread_id, "tool.failed",
+                {"tool_call_id": str(delegation_row["parent_call_id"]),
+                 "code": "approval_args_changed",
+                 "message": "审批参数在批准后被修改，已拒绝执行",
+                 "retryable": False, "source": "subagent"},
+                tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
+            )
+            store.append(
+                thread_id, "subagent.failed",
+                {"tool_call_id": str(delegation_row["parent_call_id"]),
+                 "agent_id": str(delegation_row["agent_id"]),
+                 "code": "approval_args_changed",
+                 "message": "审批参数在批准后被修改，已拒绝执行"},
+                tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
+            )
+            conn.execute(
+                "UPDATE subagent_runs SET status = 'failed'"
+                " WHERE delegation_id = ?",
+                (str(delegation_row["delegation_id"]),),
+            )
+            conn.commit()
         try:
-            child_output = _resume_child_delegation(
-                conn, store, delegation_row,
-                decision=decision, owner=owner,
-                registry=registry, cfg=cfg, lease_token=lease_token,
+            child_output = (
+                None if approval_mismatch
+                else _resume_child_delegation(
+                    conn, store, delegation_row,
+                    decision=decision, owner=owner,
+                    registry=registry, cfg=cfg, lease_token=lease_token,
+                )
             )
         except lease.LeaseLost:
             raise
@@ -262,8 +306,42 @@ def resume_after_approval(
         wire_name = SUBAGENT_TOOL
         request_data = {}
 
+    if approval_mismatch and delegation_output is None:
+        # Do not execute an approval whose bound arguments changed after the
+        # human saw them. Route through the normal refusal/final-answer path.
+        decision = "denied"
+
+    ledger_replay: sqlite3.Row | None = None
+    if delegation_output is None and decision in ("approved", "approved_session"):
+        try:
+            ledger_replay = conn.execute(
+                "SELECT status, result_json, error_code FROM tool_ledger"
+                " WHERE tenant_id = ? AND run_id = ? AND tool_round = 99"
+                " AND call_id = ?",
+                (tenant_id, run_id, call_id),
+            ).fetchone()
+        except sqlite3.Error:
+            ledger_replay = None
+
+    execution_ok = True
     if delegation_output is not None:
         output_json = delegation_output
+    elif ledger_replay is not None:
+        # Resume can race with a retried API answer or a recovery sweep. The
+        # tool ledger is the idempotency fence: never replay a side effect that
+        # already has a terminal record for this exact call.
+        ledger_status = str(ledger_replay["status"] or "")
+        if ledger_status == "completed":
+            output_json = str(ledger_replay["result_json"] or "{}")
+        else:
+            execution_ok = False
+            output_json = json.dumps(
+                {
+                    "error": str(ledger_replay["error_code"] or "tool_indeterminate"),
+                    "message": "该调用已执行过或处于不确定状态，未重复执行",
+                },
+                ensure_ascii=False,
+            )
     elif decision in ("approved", "approved_session"):
         # execution-time re-evaluation (ADR-011); deny still wins over approval.
         # V05-12: the re-check runs against the CURRENT active bundle — an
@@ -289,7 +367,28 @@ def resume_after_approval(
             if spec
             else Decision("deny", (), "unknown tool")
         )
+        if spec is not None and verdict.effect != "deny":
+            ticket_id = str(turn["ticket_id"]) if turn["ticket_id"] else None
+            if (
+                spec.required_scope
+                and ticket_id
+                and not _scope_covers(conn, ticket_id, spec.required_scope)
+            ):
+                verdict = Decision(
+                    "deny", verdict.matched,
+                    f"scope_violation: {spec.required_scope} not in mandate scope",
+                )
+            elif internal != SUBAGENT_TOOL:
+                from polyopus.domains.tools import service as tools_svc
+
+                tool_access = tools_svc.tool_enablement(
+                    conn, tenant_id=tenant_id,
+                    agent_id=_agent_of(conn, thread_id),
+                )
+                if not tool_access.enabled(internal):
+                    verdict = Decision("deny", verdict.matched, "tool_disabled")
         if spec is None or verdict.effect == "deny":
+            execution_ok = False
             output_json = _refuse_call(
                 conn, store, call_id=call_id, internal=internal,
                 code="policy_denied" if spec else "tool_not_found",
@@ -313,6 +412,7 @@ def resume_after_approval(
                     owner=owner, lease_token=lease_token,
                     ticket_id=str(turn["ticket_id"]) if turn["ticket_id"] else None,
                 ))
+                execution_ok = bool(_ok)
             elif (
                 runtime_tool is not None
                 and runtime_tool.connector is None
@@ -360,13 +460,31 @@ def resume_after_approval(
                         allowed_skills=agent_ctx.skills,
                         obligations=verdict.obligations,
                     )
+                execution_ok = bool(_ok)
     else:
+        refusal_code = (
+            "approval_args_changed"
+            if approval_mismatch
+            else "approval_denied"
+        )
+        refusal_message = (
+            "审批参数在批准后被修改，已拒绝执行"
+            if approval_mismatch
+            else "用户拒绝了该操作"
+        )
         output_json = _refuse_call(
             conn, store, call_id=call_id, internal=internal,
-            code="approval_denied", message="用户拒绝了该操作", risk=risk,
+            code=refusal_code, message=refusal_message, risk=risk,
             run_id=run_id, thread_id=thread_id, turn_id=turn_id,
             tenant_id=tenant_id, tool_round=99, arguments_json=arguments_json,
         )
+    if delegation_output is not None:
+        try:
+            parsed_output = json.loads(delegation_output)
+        except ValueError:
+            parsed_output = {}
+        if isinstance(parsed_output, dict) and parsed_output.get("error"):
+            execution_ok = False
 
     # final model round with the tool outcome, streamed into a fresh message
     state = _StreamState()
@@ -510,4 +628,4 @@ def resume_after_approval(
     asyncio.run(_harvest_memory(
         conn, tenant_id=tenant_id, thread_id=thread_id, turn_id=turn_id,
     ))
-    return "completed"
+    return "failed" if not execution_ok else "completed"

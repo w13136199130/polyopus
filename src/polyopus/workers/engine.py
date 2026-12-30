@@ -1191,6 +1191,7 @@ async def _run_turn(
                         risk=risk,
                         summary=f"策略要求审批：{tool_label}",
                         args_json=call.arguments_json,
+                        call_id=call_id,
                         reasoning=state.reasoning,
                     ),
                 )

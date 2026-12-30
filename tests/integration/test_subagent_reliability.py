@@ -387,7 +387,7 @@ def test_resume_rejects_changed_subagent_capabilities(tmp_path: Path) -> None:
             workspace=ws, subagent_model=WritingChild(), subagent_max_rounds=3,
         ),
     )
-    assert status == "completed"
+    assert status == "failed"
     assert not (ws / "out.txt").exists()
     assert conn.execute(
         "SELECT status FROM subagent_runs WHERE parent_turn_id = ?", (turn_id,),

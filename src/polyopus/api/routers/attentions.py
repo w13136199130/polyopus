@@ -135,6 +135,7 @@ def _resolve_and_resume(
         try:
             tickets.finish_after_attention(
                 conn, store, str(row["ticket_id"]), decision=actual,
+                execution_failed=(resumed == "failed"),
             )
         except AppError as exc:
             if exc.normalized_code() != "TICKET_NOT_FOUND":

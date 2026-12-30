@@ -177,6 +177,16 @@ def _approval_parts(payload: dict[str, Any]) -> tuple[str, str, str]:
     return label, tool_key, preview
 
 
+def _approval_risk(payload: dict[str, Any]) -> str:
+    actions = payload.get("actions")
+    first = (
+        actions[0]
+        if isinstance(actions, list) and actions and isinstance(actions[0], dict)
+        else {}
+    )
+    return str(first.get("risk") or "high")
+
+
 def enqueue_approval_request(
     conn: sqlite3.Connection, *, ticket_id: str,
 ) -> str | None:
@@ -200,6 +210,7 @@ def enqueue_approval_request(
     except ValueError:
         payload = {}
     label, tool_key, preview = _approval_parts(payload)
+    risk = _approval_risk(payload)
     adapter = _adapter_of(
         conn, str(inbound["tenant_id"]), str(inbound["channel_id"]),
     )
@@ -215,6 +226,7 @@ def enqueue_approval_request(
         args_preview=preview,
         attention_id=str(pending["attention_id"]),
         ticket_id=ticket_id,
+        allow_session=risk not in ("high", "critical"),
     )
     return enqueue_card(
         conn, tenant_id=str(inbound["tenant_id"]),

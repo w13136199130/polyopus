@@ -163,14 +163,16 @@ export function ApprovalCard({ attention, busy, onAnswer, readOnly = false }: Pr
           >
             {tr("approval.approveOnce")}
           </Button>
-          <Button
-            size="sm"
-            data-testid="approval-approve-session"
-            disabled={busy || readOnly}
-            onClick={() => onAnswer(attention.attentionId, "approve_session")}
-          >
-            {tr("approval.approveSession")}
-          </Button>
+          {risk !== "high" && risk !== "critical" ? (
+            <Button
+              size="sm"
+              data-testid="approval-approve-session"
+              disabled={busy || readOnly}
+              onClick={() => onAnswer(attention.attentionId, "approve_session")}
+            >
+              {tr("approval.approveSession")}
+            </Button>
+          ) : null}
           {preview ? (
             <button
               type="button"

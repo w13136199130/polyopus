@@ -25,7 +25,7 @@ describe("ApprovalCard", () => {
     render(
       <ApprovalCard
         attention={attentionFixture({
-          actions: [{ tool: "fs.write", args_preview: '{"path":"a.txt"}' }],
+          actions: [{ tool: "fs.write", args_preview: '{"path":"a.txt"}', risk: "high" }],
         })}
         busy={false}
         onAnswer={onAnswer}
@@ -34,10 +34,24 @@ describe("ApprovalCard", () => {
     expect(screen.getByText("fs.write")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "仅本次允许" }));
     expect(onAnswer).toHaveBeenCalledWith("at_1", "approve");
-    await userEvent.click(screen.getByRole("button", { name: "本会话允许" }));
-    expect(onAnswer).toHaveBeenCalledWith("at_1", "approve_session");
+    expect(screen.queryByRole("button", { name: "本会话允许" })).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: "拒绝" }));
     expect(onAnswer).toHaveBeenCalledWith("at_1", "deny");
+  });
+
+  it("offers session approval only below high risk", async () => {
+    const onAnswer = vi.fn();
+    render(
+      <ApprovalCard
+        attention={attentionFixture({
+          actions: [{ tool: "demo.read", args_preview: "{}", risk: "low" }],
+        })}
+        busy={false}
+        onAnswer={onAnswer}
+      />,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "本会话允许" }));
+    expect(onAnswer).toHaveBeenCalledWith("at_1", "approve_session");
   });
 
   it("shows a readable MCP label while keeping the machine key visible", () => {
@@ -79,7 +93,7 @@ describe("ApprovalCard", () => {
   it("busy disables both answers", () => {
     render(
       <ApprovalCard
-        attention={attentionFixture({ actions: [{ tool: "fs.write" }] })}
+        attention={attentionFixture({ actions: [{ tool: "fs.write", risk: "low" }] })}
         busy
         onAnswer={vi.fn()}
       />,

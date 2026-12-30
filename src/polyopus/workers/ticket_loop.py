@@ -191,6 +191,7 @@ def expire_pending_approvals(conn: sqlite3.Connection) -> int:
                 # A child delegation may have parked on a NEW approval instead.
                 tickets.finish_after_attention(
                     conn, store, ticket_id, decision="denied", expired=True,
+                    execution_failed=(status == "failed"),
                 )
         except Exception as exc:  # noqa: BLE001 - one bad turn must not stop the sweep
             tlog.log(logger, 40, "approval.expire_resume_failed",

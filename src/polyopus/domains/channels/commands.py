@@ -205,6 +205,7 @@ def _handle_command(
             tickets.finish_after_attention(
                 conn, store, ticket_id, decision=effective_decision,
                 expired=expired,
+                execution_failed=(status == "failed"),
             )
     except Exception as exc:  # noqa: BLE001 - reply with a readable failure
         enqueue_text(
@@ -240,6 +241,7 @@ def _resume_after_card(
         if status != "waiting_approval":
             tickets.finish_after_attention(
                 conn, store, ticket_id, decision=decision, expired=expired,
+                execution_failed=(status == "failed"),
             )
     except Exception as exc:  # noqa: BLE001 - card ack already returned
         tlog.log(
@@ -553,7 +555,8 @@ def _handle_card_action(
         return response("expired", "warning", "审批已过期，已按拒绝处理。")
     if effective == "approved_session":
         return response(
-            "approved_session", "success", "已允许，本会话内不再询问该工具。",
+            "approved_session", "success",
+            "已允许本次操作；高风险工具不会加入本会话白名单。",
         )
     if effective.startswith("approved"):
         return response("approved", "success", "已批准，任务继续。")

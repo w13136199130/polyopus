@@ -111,6 +111,7 @@ def finish_after_attention(
     conn: sqlite3.Connection, store: EventStore, ticket_id: str, *,
     decision: str,
     expired: bool = False,
+    execution_failed: bool = False,
 ) -> str:
     """Close a ticket whose approval was answered inline (P2 交互还原).
 
@@ -123,40 +124,76 @@ def finish_after_attention(
         return "already_ended"
     tenant = str(ticket["tenant_id"] or TENANT)
     thread_id = thread_of_ticket(conn, ticket_id)
+    approved = (
+        decision.startswith("approved") and not expired and not execution_failed
+    )
     summary = (
-        "审批已过期，自动拒绝，工单收尾" if expired
-        else f"审批已处理（{ '允许' if decision.startswith('approved') else '拒绝' }），"
-             "工单收尾"
+        "审批已过期，任务未完成" if expired
+        else "审批已允许，但工具执行失败，任务未完成" if execution_failed
+        else "审批已处理（允许），工单收尾" if approved
+        else "审批已拒绝，任务未完成"
     )
     assignment = conn.execute(
         "SELECT assignment_id FROM assignments WHERE ticket_id = ? "
         "ORDER BY id DESC LIMIT 1", (ticket_id,),
     ).fetchone()
-    from polyopus.domains.tickets.runner import _record_report
+    from polyopus.domains.tickets.runner import (
+        _enqueue_reply,
+        _open_attention,
+        _record_report,
+    )
 
-    _record_report(
+    report_state = "ready" if approved else "failed"
+    report_id = _record_report(
         conn, store, ticket_id,
         str(assignment["assignment_id"]) if assignment else "as_inline",
-        thread_id, "ready", summary, facts={},
+        thread_id, report_state, summary,
+        facts={"approval": "expired" if expired else decision},
     )
-    try:
-        from polyopus.domains.channels import outbound as channels
+    if approved:
+        try:
+            from polyopus.domains.channels import outbound as channels
 
-        channels.enqueue_ticket_reply(
-            conn, ticket_id=ticket_id,
-            state=(
-                "expired" if expired
-                else "ready" if decision.startswith("approved") else "denied"
-            ),
-            summary=summary,
-        )
-    except Exception:  # noqa: BLE001 - IM delivery is advisory
-        pass
+            channels.enqueue_ticket_reply(
+                conn, ticket_id=ticket_id, state="ready", summary=summary,
+            )
+        except Exception:  # noqa: BLE001 - IM delivery is advisory
+            pass
     now = _now()
     conn.execute(
         "UPDATE assignments SET state = 'ended', ended_at = ? "
         "WHERE ticket_id = ? AND state IN ('pending', 'running')", (now, ticket_id),
     )
+    if not approved:
+        # A refused/expired approval or a failed approved tool is a failed
+        # task, not a completed one.
+        # Keep the ticket open with a structured failure attention so a human
+        # can re-run it; never flip bucket=done or end the ticket here.
+        _open_attention(
+            conn, store, ticket_id=ticket_id, thread_id=thread_id,
+            kind="failed",
+            reason=(
+                "approval_expired" if expired
+                else "tool_execution_failed" if execution_failed
+                else "approval_denied"
+            ),
+            next_action="重新运行并重新审批，或停止工单",
+            summary=summary, report_id=report_id,
+        )
+        _enqueue_reply(conn, ticket_id, report_id, "failed", summary)
+        conn.commit()
+        store.append(
+            thread_id, "ticket.attention",
+            {"ticket_id": ticket_id, "reason": (
+                "approval_expired" if expired
+                else "tool_execution_failed" if execution_failed
+                else "approval_denied"
+            ), "decision": decision,
+             "summary": summary},
+            tenant_id=tenant,
+        )
+        return "failed"
+
     conn.execute(
         "UPDATE tickets SET state = 'ended', bucket = 'done', summary = ?,"
         " ended_at = ?, updated_at = ? WHERE ticket_id = ? AND state = 'open'",

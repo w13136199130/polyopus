@@ -111,8 +111,44 @@ def approval_card(
     args_preview: str,
     attention_id: str,
     ticket_id: str,
+    allow_session: bool = True,
 ) -> dict[str, Any]:
     body = _approval_body(ticket_title, tool_label, tool_key, args_preview)
+    actions: list[dict[str, Any]] = [
+        {
+            "tag": "button",
+            "text": {"tag": "plain_text", "content": "拒绝"},
+            "type": "default",
+            "value": {
+                "decision": "denied",
+                "attentionId": attention_id,
+                "ticketId": ticket_id,
+            },
+        },
+        {
+            "tag": "button",
+            "text": {"tag": "plain_text", "content": "本次允许"},
+            "type": "primary",
+            "value": {
+                "decision": "approved",
+                "attentionId": attention_id,
+                "ticketId": ticket_id,
+            },
+        },
+    ]
+    # High-risk side-effect calls cannot be represented by a tool-name-wide
+    # session grant; do not offer a button that would silently be ignored.
+    if allow_session:
+        actions.append({
+            "tag": "button",
+            "text": {"tag": "plain_text", "content": "本会话允许"},
+            "type": "default",
+            "value": {
+                "decision": "approved_session",
+                "attentionId": attention_id,
+                "ticketId": ticket_id,
+            },
+        })
     return {
         "config": {"wide_screen_mode": True, "update_multi": True},
         "header": {
@@ -124,38 +160,7 @@ def approval_card(
             {"tag": "hr"},
             {
                 "tag": "action",
-                "actions": [
-                    {
-                        "tag": "button",
-                        "text": {"tag": "plain_text", "content": "拒绝"},
-                        "type": "default",
-                        "value": {
-                            "decision": "denied",
-                            "attentionId": attention_id,
-                            "ticketId": ticket_id,
-                        },
-                    },
-                    {
-                        "tag": "button",
-                        "text": {"tag": "plain_text", "content": "本次允许"},
-                        "type": "primary",
-                        "value": {
-                            "decision": "approved",
-                            "attentionId": attention_id,
-                            "ticketId": ticket_id,
-                        },
-                    },
-                    {
-                        "tag": "button",
-                        "text": {"tag": "plain_text", "content": "本会话允许"},
-                        "type": "default",
-                        "value": {
-                            "decision": "approved_session",
-                            "attentionId": attention_id,
-                            "ticketId": ticket_id,
-                        },
-                    },
-                ],
+                "actions": actions,
             },
             {
                 "tag": "note",
@@ -177,9 +182,9 @@ _CLOSED = {
     },
     "approved_session": {
         "template": "green",
-        "title": "本会话允许，正在执行",
-        "status": "✅ **已允许（本会话）** · 正在继续执行",
-        "note": "本会话内同一工具不再询问；任务结果随后返回。",
+        "title": "已允许，正在执行",
+        "status": "✅ **已允许** · 正在继续执行",
+        "note": "仅安全范围内的同工具调用可复用；高风险操作仍需逐次确认。",
     },
     "denied": {
         "template": "grey",

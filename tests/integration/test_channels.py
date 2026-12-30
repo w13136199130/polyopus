@@ -698,7 +698,7 @@ def test_waiting_ticket_queues_approval_hint(
         assert card_items, payloads
         dump = json.dumps(card_items, ensure_ascii=False)
         assert "需要你确认" in dump and "写入文件" in dump
-        assert "本次允许" in dump and "本会话允许" in dump
+        assert "本次允许" in dump and "本会话允许" not in dump
         # raw tool keys and JSON args must not leak into the card
         assert "fs.write" not in dump and "args_preview" not in dump
 
@@ -902,7 +902,7 @@ def test_card_action_approves_and_resumes(
         conn.close()
 
 
-def test_card_action_session_approval_remembers_the_tool(
+def test_card_action_session_approval_does_not_whitelist_high_risk_write(
     env: tuple[Path, TestClient], tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     db, client = env
@@ -934,7 +934,7 @@ def test_card_action_session_approval_remembers_the_tool(
         assert payload["toast"]["type"] == "success"
         assert "本会话" in payload["toast"]["content"]
         updated = json.dumps(payload["card"]["data"], ensure_ascii=False)
-        assert "本会话允许" in updated
+        assert "已允许" in updated
         assert any(ws.rglob("out.txt"))
         assert conn.execute(
             "SELECT status FROM approvals WHERE approval_id ="
@@ -945,7 +945,7 @@ def test_card_action_session_approval_remembers_the_tool(
         settings = json.loads(conn.execute(
             "SELECT settings_json FROM threads WHERE thread_id = ?", (thread_id,),
         ).fetchone()[0] or "{}")
-        assert "fs.write" in settings.get("approvedTools", [])
+        assert "fs.write" not in settings.get("approvedTools", [])
     finally:
         conn.close()
 
@@ -1460,18 +1460,17 @@ def test_card_action_expired_approval_denies_and_marks_card(
         assert conn.execute(
             "SELECT status FROM attentions WHERE attention_id = ?", (attention_id,),
         ).fetchone()[0] == "expired"
-        assert conn.execute(
-            "SELECT state FROM tickets WHERE ticket_id = ?", (ticket_id,),
-        ).fetchone()[0] == "ended"
-        # the terminal card is an expired card, not a misleading "user rejected"
-        queued = conn.execute(
-            "SELECT payload_json FROM channel_messages WHERE direction = 'outbound'"
-            " AND ticket_id = ? ORDER BY id DESC LIMIT 1", (ticket_id,),
+        ticket_state = conn.execute(
+            "SELECT state, bucket FROM tickets WHERE ticket_id = ?", (ticket_id,),
         ).fetchone()
-        result = json.dumps(
-            json.loads(str(queued[0])).get("card") or {}, ensure_ascii=False,
+        assert (ticket_state["state"], ticket_state["bucket"]) == (
+            "open", "attention",
         )
-        assert "审批已过期" in result and "审批超时" in result
+        report = conn.execute(
+            "SELECT state FROM reports WHERE ticket_id = ? ORDER BY id DESC LIMIT 1",
+            (ticket_id,),
+        ).fetchone()
+        assert report["state"] == "failed"
     finally:
         conn.close()
 
@@ -1505,9 +1504,12 @@ def test_approve_command_after_expiry_is_denied(
         assert response.status_code == 200, response.text
         assert response.json()["decision"] == "denied"
         assert not any(ws.rglob("out.txt"))
-        assert conn.execute(
-            "SELECT state FROM tickets WHERE ticket_id = ?", (ticket_id,),
-        ).fetchone()[0] == "ended"
+        ticket_state = conn.execute(
+            "SELECT state, bucket FROM tickets WHERE ticket_id = ?", (ticket_id,),
+        ).fetchone()
+        assert (ticket_state["state"], ticket_state["bucket"]) == (
+            "open", "attention",
+        )
         channels.deliver_queued(conn)
         assert any("审批已过期" in text for text in fake.sent)
     finally:

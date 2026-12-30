@@ -8,6 +8,7 @@ transaction, then releases the run lease. Resuming is triggered by
 
 from __future__ import annotations
 
+import hashlib
 import json
 import secrets
 import sqlite3
@@ -19,6 +20,42 @@ from polyopus.platform.errors import AppError
 from polyopus.platform.events.store import EventStore
 
 DEFAULT_TTL_SECONDS = 30 * 60
+_ARGS_PREVIEW_MAX_CHARS = 32_000
+
+
+def approval_args_sha256(arguments_json: str) -> str:
+    """Stable digest bound to the exact arguments a human approves."""
+    return hashlib.sha256(str(arguments_json or "").encode("utf-8")).hexdigest()
+
+
+def _display_args(
+    conn: sqlite3.Connection, tenant_id: str, arguments_json: str,
+) -> tuple[str, bool]:
+    """Full argument view with secrets/PII redacted, bounded only at 32K.
+
+    The old 200-char preview hid the tail that the engine later executed.
+    Normal tool calls are shown in full; pathological payloads carry an
+    explicit truncation flag so the UI can never imply it saw everything.
+    """
+    raw = str(arguments_json or "")
+    try:
+        normalized = json.dumps(
+            json.loads(raw), sort_keys=True, ensure_ascii=False, indent=2,
+        )
+    except (TypeError, ValueError):
+        normalized = raw
+    try:
+        from polyopus.domains.security import service as security_service
+
+        display = security_service.redact_arguments_json(
+            conn, tenant_id, normalized,
+        )
+    except Exception:  # noqa: BLE001 - redaction failure must not expose raw secrets
+        display = ""
+    if len(display) <= _ARGS_PREVIEW_MAX_CHARS:
+        return display, False
+    marker = f"\n… 已截断：共 {len(display)} 字符，展示前 {_ARGS_PREVIEW_MAX_CHARS} 字符"
+    return display[:_ARGS_PREVIEW_MAX_CHARS] + marker, True
 
 
 def _approval_ttl(override: int | None) -> int:
@@ -45,6 +82,9 @@ class ApprovalRequest:
     tool_label: str = ""
     source: str = "builtin"
     args_json: str = ""  # full arguments; resume executes from these
+    # The provider's tool-call id. One call = one approval; older/adhoc callers
+    # may leave this empty and get a unique synthetic key.
+    call_id: str = ""
     # thinking-model reasoning for this tool call; must be replayed on resume
     reasoning: str = ""
     allowed_decisions: tuple[str, ...] = ("approve", "approve_session", "deny")
@@ -69,6 +109,10 @@ def request(
     ttl = _approval_ttl(ttl_seconds)
     approval_id = "ap_" + secrets.token_hex(8)
     attention_id = "at_" + secrets.token_hex(8)
+    arguments_json = str(req.args_json or req.args_preview or "{}")
+    args_sha256 = approval_args_sha256(arguments_json)
+    args_preview, args_truncated = _display_args(conn, tenant_id, arguments_json)
+    call_id = str(req.call_id or "").strip() or f"adhoc:{approval_id}"
     request_json = json.dumps(
         {
             "actions": [
@@ -76,11 +120,15 @@ def request(
                     "tool": req.tool,
                     "tool_label": req.tool_label or req.tool,
                     "source": req.source,
-                    "args_preview": req.args_preview[:500],
+                    "args_preview": args_preview,
+                    "args_truncated": args_truncated,
+                    "args_sha256": args_sha256,
+                    "call_id": call_id,
                     "risk": req.risk,
                     "args_json": req.args_json,
                 }
             ],
+            "call_id": call_id,
             "allowed_decisions": list(req.allowed_decisions),
             "reasoning_content": req.reasoning,
         },
@@ -92,12 +140,12 @@ def request(
             conn.execute(
                 """
                 INSERT INTO approvals
-                  (tenant_id, approval_id, turn_id, run_id, step_idx, request_json,
-                   status, expires_at, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?)
+                  (tenant_id, approval_id, turn_id, run_id, step_idx, call_id,
+                   args_sha256, request_json, status, expires_at, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
                 """,
-                (tenant_id, approval_id, turn_id, run_id, step_idx, request_json,
-                 ts + ttl, ts),
+                (tenant_id, approval_id, turn_id, run_id, step_idx, call_id,
+                 args_sha256, request_json, ts + ttl, ts),
             )
             conn.execute(
                 """
@@ -114,11 +162,14 @@ def request(
                          # without a second round-trip to the approval row
                          "actions": [
                              {
-                                 "tool": req.tool,
-                                 "tool_label": req.tool_label or req.tool,
-                                 "source": req.source,
-                                 "args_preview": req.args_preview[:200],
-                                 "risk": req.risk,
+                         "tool": req.tool,
+                         "tool_label": req.tool_label or req.tool,
+                         "source": req.source,
+                         "args_preview": args_preview,
+                         "args_truncated": args_truncated,
+                         "args_sha256": args_sha256,
+                         "call_id": call_id,
+                         "risk": req.risk,
                              }
                          ],
                      },
@@ -128,12 +179,34 @@ def request(
             )
     except sqlite3.IntegrityError:
         existing = conn.execute(
-            "SELECT approval_id FROM approvals WHERE run_id = ? AND step_idx = ?",
-            (run_id, step_idx),
+            "SELECT approval_id, status FROM approvals"
+            " WHERE run_id = ? AND call_id = ?",
+            (run_id, call_id),
         ).fetchone()
-        if existing:
-            return str(existing[0]), ""
-        raise AppError("CONFLICT") from None
+        if existing is None:
+            raise AppError("CONFLICT") from None
+        # Retrying the same still-pending call must be idempotent and return
+        # the existing card. A resolved row cannot satisfy a new request: the
+        # caller must not silently "reuse" an approval the human already gave
+        # to an earlier invocation.
+        if str(existing["status"]) != "pending":
+            raise AppError(
+                "CONFLICT",
+                details={
+                    "approvalId": str(existing["approval_id"]),
+                    "callId": call_id,
+                    "status": str(existing["status"]),
+                },
+            ) from None
+        existing_attention = conn.execute(
+            "SELECT attention_id FROM attentions WHERE source_type = 'approval'"
+            " AND source_id = ? ORDER BY id DESC LIMIT 1",
+            (str(existing["approval_id"]),),
+        ).fetchone()
+        return (
+            str(existing["approval_id"]),
+            str(existing_attention["attention_id"]) if existing_attention else "",
+        )
 
     store.append(
         thread_id,
@@ -145,7 +218,10 @@ def request(
                     "tool": req.tool,
                     "tool_label": req.tool_label or req.tool,
                     "source": req.source,
-                    "args_preview": req.args_preview[:500],
+                    "args_preview": args_preview[:1000],
+                    "args_truncated": args_truncated or len(args_preview) > 1000,
+                    "args_sha256": args_sha256,
+                    "call_id": call_id,
                     "risk": req.risk,
                 }
             ],
@@ -185,9 +261,13 @@ def _remember_session_approval(
         payload = json.loads(request_json)
         action = (payload.get("actions") or [{}])[0]
         tool = str(action.get("tool") or "")
+        risk = str(action.get("risk") or "high")
     except (ValueError, TypeError, IndexError, AttributeError):
         return
-    if not tool:
+    # A session-wide grant by tool name is only safe for calls that do not
+    # write/mutate. High-risk side-effect calls (fs.write, connectors, MCP)
+    # must be approved again with their concrete arguments.
+    if not tool or risk in ("high", "critical"):
         return
     row = conn.execute(
         "SELECT settings_json FROM threads WHERE tenant_id = ? AND thread_id = ?",

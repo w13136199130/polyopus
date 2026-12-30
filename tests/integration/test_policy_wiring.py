@@ -248,7 +248,7 @@ def test_fs_read_still_allows_without_approval(env) -> None:
     assert any("note.txt" in payload for payload in completions)
 
 
-def test_approved_session_remembers_tool_for_next_turn(env) -> None:
+def test_approved_session_never_whitelists_high_risk_write(env) -> None:
     db, conn, ws = env
     assert _run(conn, ws) == "waiting_approval"
     approval_id = conn.execute(
@@ -262,7 +262,9 @@ def test_approved_session_remembers_tool_for_next_turn(env) -> None:
     settings = json.loads(conn.execute(
         "SELECT settings_json FROM threads WHERE thread_id='th_1'"
     ).fetchone()[0])
-    assert settings["approvedTools"] == ["fs.write"]
+    # The old tool-name-only session whitelist would auto-approve writes to
+    # any path. High-risk side-effect calls must keep asking for approval.
+    assert settings.get("approvedTools", []) == []
 
     assert engine.resume_after_approval(
         conn, EventStore(conn), "tu_1", decision="approved_session",
@@ -288,5 +290,5 @@ def test_approved_session_remembers_tool_for_next_turn(env) -> None:
         registry=_registry(conn),
         config=engine.EngineConfig(workspace=ws),
     ))
-    assert result == "completed"
-    assert conn.execute("SELECT count(*) FROM approvals").fetchone()[0] == 1
+    assert result == "waiting_approval"
+    assert conn.execute("SELECT count(*) FROM approvals").fetchone()[0] == 2

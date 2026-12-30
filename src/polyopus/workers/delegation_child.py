@@ -679,6 +679,7 @@ def _pause_child(
             risk=risk,
             summary=f"子智能体「{state.agent_name}」请求执行 {internal}",
             args_json=arguments_json,
+            call_id=str(call.get("call_id") or ""),
             reasoning="",
         ),
     )
@@ -730,5 +731,4 @@ def _deny_child_tool(
         tool_round=state.rounds, arguments_json=arguments_json,
         display_name=f"子智能体 · {internal}", source="subagent",
     )
-
 
