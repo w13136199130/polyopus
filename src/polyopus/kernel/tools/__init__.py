@@ -192,7 +192,7 @@ POLICY_SPECS = {
     CRON_RUN_NOW_SPEC.name: ToolPolicySpec(CRON_RUN_NOW_SPEC.name, "high", True),
     AGENT_LIST_SPEC.name: ToolPolicySpec(AGENT_LIST_SPEC.name, "low", False),
     REPORT_EXTRACT_SPEC.name: ToolPolicySpec(
-        REPORT_EXTRACT_SPEC.name, "low", False
+        REPORT_EXTRACT_SPEC.name, "high", True
     ),
     REPORT_RESULT_SPEC.name: ToolPolicySpec(
         REPORT_RESULT_SPEC.name, "low", False

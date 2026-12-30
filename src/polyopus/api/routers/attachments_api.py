@@ -43,7 +43,7 @@ def _thread_of(
 
 async def _read_json_upload(
     request: Request, max_bytes: int,
-) -> tuple[bytes, str, str | None, str | None, str | None]:
+) -> tuple[bytes, str, str | None, str | None, str | None, bool, str]:
     content_type = request.headers.get("content-type", "")
     declared_length = request.headers.get("content-length")
     if declared_length and declared_length.isdigit():
@@ -100,7 +100,11 @@ async def _read_json_upload(
         thread_id = _thread_of(
             request, str(body.get("threadId") or body.get("thread_id") or "") or None,
         )
-        return data, name, mime, thread_id, None
+        return (
+            data, name, mime, thread_id, None,
+            bool(body.get("autoExtract") or body.get("auto_extract")),
+            str(body.get("mode") or "act").strip().lower() or "act",
+        )
     raise AppError(
         "UNSUPPORTED_MEDIA_TYPE",
         details={"contentType": content_type[:120]},
@@ -176,11 +180,18 @@ def _attach_report_if_detected(
     mime: str,
     source_path: Path,
     thread_id: str | None,
+    auto_extract: bool = False,
+    mode: str = "act",
 ) -> dict[str, Any]:
     from polyopus.domains.reports import detect
     from polyopus.domains.reports import service as report_service
 
     if not detect.is_flood_report(filename, mime, source_path=source_path):
+        return uploaded
+    from polyopus.domains.identity import rbac
+
+    if not rbac.has_permission(user, "knowledge:write"):
+        uploaded["reportError"] = "report_permission_required"
         return uploaded
     settings = request.app.state.settings
     try:
@@ -196,16 +207,59 @@ def _attach_report_if_detected(
             attachment_id=str(uploaded.get("attachmentId") or uploaded.get("id") or ""),
             thread_id=thread_id or "",
         )
+        uploaded["reportId"] = report["reportId"]
+        uploaded["reportStatus"] = "detected"
+        # Detection alone never starts a billable model call. The caller must
+        # opt in explicitly, and even then only an Act turn with the report
+        # tool enabled by the expert's pinned capability snapshot may enqueue.
+        if not auto_extract:
+            return uploaded
+        if mode != "act":
+            uploaded["reportStatus"] = "needs_act_mode"
+            return uploaded
+        if not thread_id:
+            uploaded["reportStatus"] = "needs_thread"
+            return uploaded
+        thread_row = conn.execute(
+            "SELECT agent_id, agent_version_id FROM threads"
+            " WHERE tenant_id = ? AND thread_id = ?",
+            (user.tenant_id, thread_id),
+        ).fetchone()
+        if thread_row is None or not thread_row["agent_id"]:
+            uploaded["reportStatus"] = "needs_expert_capability"
+            return uploaded
+        agent_id = str(thread_row["agent_id"])
+        version_id = (
+            str(thread_row["agent_version_id"])
+            if thread_row["agent_version_id"] else None
+        )
+        from polyopus.domains.capabilities.snapshot import load_snapshot
+        from polyopus.domains.tools import service as tools_service
+
+        snapshot = load_snapshot(
+            conn, tenant_id=user.tenant_id, thread_id=thread_id,
+            enabled=bool(getattr(settings, "capability_snapshot_read", True)),
+            version_id=version_id,
+        )
+        if snapshot.tools is None or "report.extract" not in snapshot.tools:
+            uploaded["reportStatus"] = "blocked_by_capability"
+            return uploaded
+        if not tools_service.tool_enablement(
+            conn, tenant_id=user.tenant_id, agent_id=agent_id,
+        ).enabled("report.extract"):
+            uploaded["reportStatus"] = "blocked_by_tool_switch"
+            return uploaded
         run = report_service.create_extraction(
             conn,
             tenant_id=user.tenant_id,
             report_id=str(report["reportId"]),
             user_id=user.user_id,
         )
-        uploaded["reportId"] = report["reportId"]
         uploaded["reportRunId"] = run["runId"]
         uploaded["reportStatus"] = run.get("status") or "queued"
         uploaded["reportTemplateId"] = run.get("templateId") or ""
+        uploaded["reportModel"] = run.get("model") or ""
+        uploaded["reportProvider"] = run.get("provider") or ""
     except Exception as exc:  # noqa: BLE001 - attachment upload still succeeds
         uploaded["reportError"] = str(getattr(exc, "message", exc))[:200]
     return uploaded
@@ -246,6 +300,13 @@ async def upload_attachment(
                     user_id=user.user_id, write=True,
                 )
             filename = override_name or incoming.filename
+            auto_extract = str(
+                incoming.fields.get("autoExtract")
+                or incoming.fields.get("auto_extract") or ""
+            ).strip().lower() in ("1", "true", "yes", "on")
+            upload_mode = str(
+                incoming.fields.get("mode") or "act"
+            ).strip().lower() or "act"
             uploaded = attachments_svc.create_attachment(
                 conn,
                 tenant_id=user.tenant_id,
@@ -269,11 +330,14 @@ async def upload_attachment(
                 conn, request=request, user=user, uploaded=uploaded,
                 filename=filename, mime=incoming.content_type or "",
                 source_path=incoming.path, thread_id=thread_id,
+                auto_extract=auto_extract, mode=upload_mode,
             )
             return uploaded
         finally:
             incoming.cleanup()
-    data, filename, mime, thread_id, _ = await _read_json_upload(
+    (
+        data, filename, mime, thread_id, _, auto_extract, upload_mode,
+    ) = await _read_json_upload(
         request, max_bytes,
     )
     if thread_id:
@@ -310,6 +374,7 @@ async def upload_attachment(
             conn, request=request, user=user, uploaded=uploaded,
             filename=filename, mime=mime or "", source_path=temp_path,
             thread_id=thread_id,
+            auto_extract=auto_extract, mode=upload_mode,
         )
     finally:
         temp_path.unlink(missing_ok=True)

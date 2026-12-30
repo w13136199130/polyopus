@@ -165,6 +165,7 @@ export function Composer({
   const [assisting, setAssisting] = useState<TextAssistAction | null>(null);
   const [assistError, setAssistError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(0);
+  const [autoExtractReport, setAutoExtractReport] = useState(false);
   const root = useRef<HTMLDivElement | null>(null);
   const ref = useRef<HTMLTextAreaElement | null>(null);
   const fileInput = useRef<HTMLInputElement | null>(null);
@@ -266,6 +267,8 @@ export function Composer({
     }
     const problems: string[] = [];
     let reportDetected = false;
+    let reportStarted = false;
+    let reportModel = "";
     const maxMb = maxUploadMb ?? 0;
     const maxBytes = maxMb * 1024 * 1024;
     setUploading((current) => current + picked.length);
@@ -281,8 +284,14 @@ export function Composer({
         try {
           const uploaded = await attachmentsApi.upload(
             file, threadId, workspaceScope,
+            { autoExtract: autoExtractReport, mode },
           );
-          if (uploaded.reportRunId) reportDetected = true;
+          if (uploaded.reportId) reportDetected = true;
+          if (uploaded.reportRunId) {
+            reportStarted = true;
+            reportModel = [uploaded.reportProvider, uploaded.reportModel]
+              .filter(Boolean).join(" / ");
+          }
           return {
             id: uploaded.id,
             name: uploaded.name,
@@ -307,7 +316,9 @@ export function Composer({
       onAttachmentUploaded?.();
     }
     if (reportDetected) {
-      onNotice?.(ct("检测到洪评报告，已自动开始解析和提取；可在对话中询问进度或结果。"));
+      onNotice?.(reportStarted
+        ? ct("检测到洪评报告，已按显式开启的自动提取开始解析（模型：{model}）；可在对话中询问进度或结果。", { model: reportModel || "default" })
+        : ct("检测到洪评报告并已保存；自动提取默认关闭，可在上传前勾选“自动提取”或稍后手动开始。"));
     }
     setFileError(problems.length ? problems.join("；") : null);
     if (fileInput.current) fileInput.current.value = "";
@@ -469,6 +480,15 @@ export function Composer({
           {ct("正在上传 {n} 个附件…", { n: uploading })}
         </p>
       ) : null}
+      <label className={styles.autoExtract}>
+        <input
+          type="checkbox"
+          checked={autoExtractReport}
+          onChange={(event) => setAutoExtractReport(event.target.checked)}
+          data-testid="composer-auto-extract-report"
+        />
+        {ct("上传洪评报告后自动提取（默认关闭，开启后消耗模型额度）")}
+      </label>
       {fileError ? <p className={styles.fileError}>{fileError}</p> : null}
       {onTextAssist && value.trim() ? (
         <div className={styles.enhanceRow} data-testid="composer-enhance">

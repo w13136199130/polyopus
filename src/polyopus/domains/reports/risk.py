@@ -84,7 +84,12 @@ def _iter_fields(result: dict[str, Any]) -> list[tuple[str, str, dict[str, Any]]
                     for item in obj.get("字段") or []:
                         if isinstance(item, dict):
                             out.append((str(code), title, item))
-    return out
+    # Deterministic risk conclusions may only use verified report fields.
+    # unverified/conflict values remain visible in the result for review.
+    return [
+        entry for entry in out
+        if str(entry[2].get("校验状态") or "") == "verified"
+    ]
 
 
 def _is_negative(value: str) -> bool:

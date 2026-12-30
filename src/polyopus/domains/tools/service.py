@@ -824,8 +824,14 @@ def _report_tool_payload(
         "defaultFormat": "md",
         "errorCode": view.get("errorCode") or "",
         "errorText": view.get("errorText") or "",
+        "provider": view.get("provider") or "",
+        "model": view.get("model") or "",
+        "requestedModel": view.get("requestedModel") or "",
+        "params": view.get("params") or {},
+        "groupStatuses": view.get("groupStatuses") or [],
+        "coverage": view.get("coverage") or {},
     }
-    if view.get("status") == "done":
+    if view.get("status") in ("done", "partial", "failed") and view.get("hasResult"):
         try:
             result = report_service.extraction_result(
                 conn, tenant_id=tenant_id, run_id=run_id, user_id=user_id,  # type: ignore[arg-type]
@@ -842,16 +848,52 @@ def _report_tool_payload(
             for item in result.get("风险提示") or []
             if isinstance(item, dict)
         ]
+        warnings = [
+            str(item) for item in result.get("警告") or []
+        ]
+        coverage = result.get("解析覆盖") or view.get("coverage") or {}
+        group_statuses = (
+            result.get("组状态") or view.get("groupStatuses") or []
+        )
         payload.update({
             "categories": categories,
             "riskCount": len(risks),
             "risks": risks[:12],
-            "summary": (
-                "提取完成，识别大类："
-                + ("、".join(str(item.get("大类名称") or item.get("编码") or "") for item in categories) or "无")
-                + f"；风险提示 {len(risks)} 项。"
-            ),
+            "warnings": warnings,
+            "coverage": coverage,
+            "groupStatuses": group_statuses,
         })
+        category_text = "、".join(
+            str(item.get("大类名称") or item.get("编码") or "")
+            for item in categories
+        ) or "无"
+        warning_head = next(
+            (
+                item for item in warnings
+                if "解析覆盖" in item or "关键抽取组" in item
+            ),
+            warnings[0] if warnings else "",
+        )
+        warning_text = (
+            f"；警告 {len(warnings)} 项：{warning_head[:120]}"
+            if warnings else ""
+        )
+        status = str(view.get("status") or "")
+        if status == "done":
+            payload["summary"] = (
+                f"提取完成，识别大类：{category_text}；"
+                f"风险提示 {len(risks)} 项{warning_text}。"
+            )
+        elif status == "partial":
+            payload["summary"] = (
+                f"提取部分完成，识别大类：{category_text}；"
+                f"风险提示 {len(risks)} 项{warning_text}。"
+            )
+        else:
+            payload["summary"] = (
+                f"提取失败或关键组缺失，识别大类：{category_text}；"
+                f"风险提示 {len(risks)} 项{warning_text}。"
+            )
     elif view.get("status") in ("queued", "running"):
         payload["summary"] = "报告提取任务正在后台执行，请稍后调用 report.result 查询结果。"
     else:

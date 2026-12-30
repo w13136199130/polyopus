@@ -230,7 +230,10 @@ class Registry:
         take(lambda _r: True)
         return primary, ordered
 
-    def candidates(self, model_hint: str | None = None) -> list[ModelCandidate]:
+    def candidates(
+        self, model_hint: str | None = None, *,
+        provider_id: str | None = None,
+    ) -> list[ModelCandidate]:
         """Return the ordered fallback chain for this tenant/hint."""
         rows = self._db_rows()
         _primary_row, ordered = self._ordered_rows(rows, model_hint)
@@ -238,13 +241,24 @@ class Registry:
         env = self._env_candidate(model_hint)
         if env is not None:
             if not rows:
-                return [env]
-            # env is the documented fallback when no DB provider is usable.
-            result.append(env)
+                result = [env]
+            else:
+                # env is the documented fallback when no DB provider is usable.
+                result.append(env)
+        if provider_id:
+            # A frozen report run must stay on its chosen provider; silently
+            # falling through to another provider would break that audit
+            # promise even if the model name is the same.
+            result = [
+                item for item in result if item.provider_id == provider_id
+            ]
         return result
 
-    def resolve(self, model_hint: str | None = None) -> Resolved:
-        candidates = self.candidates(model_hint)
+    def resolve(
+        self, model_hint: str | None = None, *,
+        provider_id: str | None = None,
+    ) -> Resolved:
+        candidates = self.candidates(model_hint, provider_id=provider_id)
         if candidates:
             # Prefer a currently healthy candidate as primary so callers see
             # the provider that will actually be used; keep open circuits
@@ -265,6 +279,14 @@ class Registry:
                 caps=primary.caps,
                 provider_id=primary.provider_id,
                 fake=False,
+            )
+        if provider_id and provider_id != "fake":
+            raise AppError(
+                "MODEL_NOT_CONFIGURED",
+                details={
+                    "reason": "frozen_provider_unavailable",
+                    "providerId": provider_id,
+                },
             )
         if self._allow_fake_model:
             return Resolved(

@@ -374,7 +374,7 @@ def test_group_merge_dedupes_fields_and_merges_partial_objects() -> None:
     obj_fields = list((list(group.get("对象") or [])[0] or {}).get("字段") or [])  # type: ignore[union-attr]
     assert {item["字段名"] for item in obj_fields} == {"桥梁名称", "中心桩号"}
 
-def test_chat_upload_detects_report_mirrors_uploads_and_starts_run(
+def test_chat_upload_detects_report_and_waits_for_explicit_extraction(
     env: tuple[Path, Settings, TestClient],
 ) -> None:
     _db, _settings, client = env
@@ -388,7 +388,8 @@ def test_chat_upload_detects_report_mirrors_uploads_and_starts_run(
     assert response.status_code == 200, response.text
     body = response.json()
     assert body.get("reportId", "").startswith("rp_")
-    assert body.get("reportRunId", "").startswith("rx_")
+    assert not body.get("reportRunId")
+    assert body.get("reportStatus") == "detected"
     assert body.get("workspacePath", "").startswith("uploads/")
 
     tree = client.get("/api/v1/workspace/tree", params={"scope": "user"}).json()
@@ -401,7 +402,17 @@ def test_chat_upload_detects_report_mirrors_uploads_and_starts_run(
     reports = client.get("/api/v1/reports/documents").json()["items"]
     assert any(item["reportId"] == body["reportId"] for item in reports)
     runs = client.get("/api/v1/reports/extractions").json()["items"]
-    assert any(item["runId"] == body["reportRunId"] for item in runs)
+    assert runs == []
+
+    started = client.post(
+        f"/api/v1/reports/documents/{body['reportId']}/extractions",
+        json={"templateId": "flood_impact_v1"},
+    )
+    assert started.status_code == 202, started.text
+    run_id = started.json()["runId"]
+    assert run_id.startswith("rx_")
+    runs_after = client.get("/api/v1/reports/extractions").json()["items"]
+    assert any(item["runId"] == run_id for item in runs_after)
 
 def test_report_tools_resolve_attachment_run(
     env: tuple[Path, Settings, TestClient], tmp_path: Path,
@@ -416,6 +427,12 @@ def test_report_tools_resolve_attachment_run(
         files={"file": ("洪评报告.md", SAMPLE.encode(), "text/markdown")},
         data={"threadId": thread["threadId"]},
     ).json()
+    started = client.post(
+        f"/api/v1/reports/documents/{uploaded['reportId']}/extractions",
+        json={"templateId": "flood_impact_v1"},
+    )
+    assert started.status_code == 202, started.text
+    uploaded["reportRunId"] = started.json()["runId"]
     conn = m.connect(db)
     try:
         result = dispatch(

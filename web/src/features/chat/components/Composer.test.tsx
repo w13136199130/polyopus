@@ -142,6 +142,35 @@ describe("Composer", () => {
     vi.unstubAllGlobals();
   });
 
+  it("keeps report auto-extraction off unless the user explicitly opts in", async () => {
+    const fetchMock = vi.fn(async () => new Response(
+      JSON.stringify({
+        id: "af_report", name: "洪评报告.md", mime: "text/markdown", size: 5,
+        url: "/api/v1/attachments/af_report", createdAt: 1,
+        reportId: "rp_1", reportStatus: "detected",
+      }),
+      { status: 200, headers: { "Content-Type": "application/json" } },
+    ));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<Composer {...baseProps} threadId="th_1" />);
+    const toggle = screen.getByTestId("composer-auto-extract-report");
+    expect(toggle).not.toBeChecked();
+    const input = screen.getByTestId("composer-file");
+    const file = new File(["hello"], "洪评报告.md", { type: "text/markdown" });
+    await userEvent.upload(input, file);
+    await screen.findByText(/洪评报告\.md/);
+    let [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect((init.body as FormData).get("autoExtract")).toBeNull();
+    expect((init.body as FormData).get("mode")).toBe("act");
+    await userEvent.click(toggle);
+    expect(toggle).toBeChecked();
+    await userEvent.upload(input, file);
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    [, init] = fetchMock.mock.calls[1] as unknown as [string, RequestInit];
+    expect((init.body as FormData).get("autoExtract")).toBe("true");
+    vi.unstubAllGlobals();
+  });
+
   it("renders queued objects with pending ack status", () => {
     render(
       <Composer

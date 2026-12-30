@@ -474,11 +474,18 @@ export const chatAssist = {
 export const attachments = {
   upload: opRoute(
     "POST /api/v1/attachments",
-    (file: File, threadId?: string | null, scope?: string) => {
+    (
+      file: File,
+      threadId?: string | null,
+      scope?: string,
+      options?: { autoExtract?: boolean; mode?: string },
+    ) => {
       const form = new FormData();
       form.append("file", file, file.name);
       if (threadId) form.append("threadId", threadId);
       if (scope) form.append("scope", scope);
+      if (options?.mode) form.append("mode", options.mode);
+      if (options?.autoExtract) form.append("autoExtract", "true");
       return callOpenApi("POST /api/v1/attachments", { form });
     },
   ),

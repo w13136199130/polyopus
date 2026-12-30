@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import time
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -38,6 +39,30 @@ _STRIP_SUFFIX = ("影响", "结论", "情况", "要求", "分析", "计算", "�
 
 _FOCUS_CHARS = 14_000
 _MAX_FOLLOW_TASKS = 24
+
+
+def _is_fatal_extraction_error(exc: BaseException) -> bool:
+    return isinstance(exc, AppError) and exc.code in (
+        "QUOTA_EXCEEDED", "EXPERT_ACCESS_DENIED",
+    )
+
+
+_CRITICAL_GROUP_HINTS = (
+    "阻水分析", "桥梁涉河参数", "桥墩参数", "穿越工程参数",
+    "临河工程参数", "占用水域", "蓄滞洪影响",
+)
+
+
+def _group_is_critical(
+    group: dict[str, Any], template: dict[str, Any],
+) -> bool:
+    if bool(group.get("critical")):
+        return True
+    title = _group_title(group)
+    configured = {
+        str(item) for item in template.get("criticalGroups") or []
+    }
+    return title in configured or any(hint in title for hint in _CRITICAL_GROUP_HINTS)
 
 
 def _template_brief(template: dict[str, Any]) -> str:
@@ -261,12 +286,18 @@ def _parse_json_text(raw: str) -> dict[str, Any] | None:
 
 def _resolve_gateway(
     conn: Any, tenant_id: str, model_hint: str | None,
-) -> tuple[Any, str, int]:
+    provider_id: str | None = None,
+) -> tuple[Any, str, int, str]:
     from polyopus.domains.agents.models import Registry
 
-    resolved = Registry(conn, tenant_id=tenant_id).resolve(model_hint)
+    resolved = Registry(conn, tenant_id=tenant_id).resolve(
+        model_hint, provider_id=provider_id,
+    )
     max_tokens = int(getattr(resolved.caps, "max_output_tokens", 4096) or 4096)
-    return resolved.gateway, resolved.model, max(1024, min(6000, max_tokens))
+    return (
+        resolved.gateway, resolved.model, max(1024, min(6000, max_tokens)),
+        str(resolved.provider_id or ""),
+    )
 
 
 def _as_text(value: Any) -> str:
@@ -361,6 +392,7 @@ def _field_item(
         "单位": _as_text(raw.get("单位")) or None,
         "依据页码": _pages(raw.get("依据页码") or raw.get("页码")),
         "依据原文": _clean_quote(raw.get("依据原文") or raw.get("原文")),
+        "校验状态": "unverified",
     }
 
 
@@ -775,26 +807,56 @@ def _verify_evidence(
     warnings: list[str] = []
 
     def verify_field(item: dict[str, Any]) -> None:
+        name = str(item.get("字段名") or "")
+        item["校验状态"] = "unverified"
         quote = str(item.get("依据原文") or "").strip()
+        cited = [
+            int(page) for page in item.get("依据页码") or []
+            if isinstance(page, int) and not isinstance(page, bool)
+        ]
         if not quote:
+            warnings.append(f"字段缺少依据原文：{name}")
             return
-        cited = [int(p) for p in item.get("依据页码") or [] if int(p) in pages]
         needle = _normalize_for_match(quote)
         if not needle:
             item["依据原文"] = ""
+            warnings.append(f"字段依据原文无效：{name}")
             return
-        ok = any(needle in normalized_pages.get(page, "") for page in cited)
-        if not ok:
-            found = next(
-                (page for page, text in normalized_pages.items() if needle in text),
-                None,
-            )
-            if found is not None:
-                item["依据页码"] = [found]
-                return
-            # keep the field but do not claim an unverified verbatim quote
-            warnings.append(f"未在原文中匹配到依据：{quote[:20]}")
-            item["依据原文"] = ""
+        if not cited:
+            warnings.append(f"字段缺少依据页码：{name}")
+            return
+        valid_pages = [page for page in cited if page in pages]
+        invalid_pages = [page for page in cited if page not in pages]
+        if invalid_pages and not valid_pages:
+            item["校验状态"] = "conflict"
+            warnings.append(f"字段依据页码越界：{name}")
+            return
+        matched_cited = [
+            page for page in valid_pages
+            if needle in normalized_pages.get(page, "")
+        ]
+        if matched_cited:
+            if invalid_pages:
+                item["校验状态"] = "conflict"
+                item["匹配页码"] = matched_cited
+                warnings.append(f"字段依据页码部分越界：{name}")
+            else:
+                item["校验状态"] = "verified"
+            return
+        found = sorted(
+            page for page, text in normalized_pages.items()
+            if needle in text
+        )
+        if found:
+            # The quote exists, but not on the page the model claimed. Keep
+            # both facts: this is a citation conflict, not a trusted value.
+            item["校验状态"] = "conflict"
+            item["匹配页码"] = found[:20]
+            warnings.append(f"字段依据页码不匹配：{name}")
+            return
+        # Keep the extracted value for review, but it has no verbatim support.
+        warnings.append(f"字段未在原文中匹配到依据：{name}")
+        item["依据原文"] = ""
 
     def verify_group(group: dict[str, Any]) -> None:
         for item in group.get("字段") or []:
@@ -840,8 +902,6 @@ def _build_result(
     content: dict[str, list[dict[str, Any]]],
     warnings: list[str],
 ) -> dict[str, Any]:
-    from polyopus.domains.reports import risk as report_risk
-
     ordered_categories = [
         cat for cat in template.get("categories") or []
         if isinstance(cat, dict) and any(
@@ -887,7 +947,6 @@ def _build_result(
         "风险提示": [],
         "警告": warnings,
     }
-    result["风险提示"] = report_risk.build_risks(result, template)
     return result
 
 
@@ -1135,12 +1194,22 @@ def extract_report(
     report: report_parser.ParsedReport,
     template_id: str = report_template.TEMPLATE_ID,
     model_hint: str | None = None,
+    template_snapshot: dict[str, Any] | None = None,
+    provider_id: str | None = None,
+    run_id: str = "",
+    user_id: str | None = None,
+    agent_id: str | None = None,
+    requested_model: str = "",
     progress: ProgressCallback | None = None,
     model_caller: ModelCaller | None = None,
     concurrency: int = 8,
 ) -> dict[str, Any]:
     """Extract report fields with group-scoped LLM calls and retries."""
-    template = report_template.load_template(template_id)
+    template = (
+        template_snapshot
+        if isinstance(template_snapshot, dict) and template_snapshot
+        else report_template.load_template(template_id)
+    )
     chunks = report_parser.chunk_pages(report)
     if not chunks:
         raise AppError(
@@ -1164,7 +1233,8 @@ def extract_report(
             details={"reason": "running_event_loop"},
         )
     async def run_all() -> tuple[
-        list[dict[str, Any]], list[dict[str, Any]], dict[str, list[dict[str, Any]]]
+        list[dict[str, Any]], list[dict[str, Any]],
+        dict[str, list[dict[str, Any]]], list[dict[str, Any]],
     ]:
         if model_caller is not None:
             async def call_local(system: str, user: str) -> str:
@@ -1172,13 +1242,36 @@ def extract_report(
 
             call = call_local
         else:
-            from polyopus.kernel.models.gateway import ChatMessage, ModelRequest, TextDelta
-
-            gateway, model, token_limit = _resolve_gateway(
-                conn, tenant_id, model_hint,
+            from polyopus.kernel.models.gateway import (
+                ChatMessage,
+                FinishDelta,
+                ModelRequest,
+                TextDelta,
+                UsageDelta,
             )
 
+            gateway, model, token_limit, actual_provider = _resolve_gateway(
+                conn, tenant_id, model_hint, provider_id,
+            )
+            call_round = {"value": 0}
+
             async def call_gateway(system: str, user: str) -> str:
+                from polyopus.domains.usage import quota as quota_service
+                from polyopus.domains.usage import service as usage_service
+
+                call_round["value"] += 1
+                round_no = call_round["value"]
+                if conn is not None:
+                    violation = quota_service.check(
+                        conn, tenant_id=tenant_id, user_id=user_id,
+                        model=model, agent_id=agent_id,
+                    )
+                    if violation is not None:
+                        raise AppError(
+                            "EXPERT_ACCESS_DENIED" if violation.denied
+                            else "QUOTA_EXCEEDED",
+                            details=violation.details(),
+                        )
                 request = ModelRequest(
                     model=model,
                     messages=(
@@ -1191,9 +1284,61 @@ def extract_report(
                     tenant_id=tenant_id,
                 )
                 parts: list[str] = []
-                async for delta in gateway.stream(request):
-                    if isinstance(delta, TextDelta):
-                        parts.append(delta.text)
+                input_tokens = output_tokens = 0
+                cached_tokens = cached_write_tokens = 0
+                finish_reason = "stop"
+                started = time.monotonic()
+                try:
+                    async for delta in gateway.stream(request):
+                        if isinstance(delta, TextDelta):
+                            parts.append(delta.text)
+                        elif isinstance(delta, UsageDelta):
+                            input_tokens = int(delta.input_tokens or 0)
+                            output_tokens = int(delta.output_tokens or 0)
+                            cached_tokens = int(delta.cached_tokens or 0)
+                            cached_write_tokens = int(
+                                delta.cached_write_tokens or 0,
+                            )
+                        elif isinstance(delta, FinishDelta):
+                            finish_reason = str(delta.reason or "stop")
+                except BaseException:
+                    if conn is not None:
+                        usage_service.record_usage(
+                            conn, tenant_id=tenant_id, model=model,
+                            provider=actual_provider, source="report",
+                            input_tokens=input_tokens,
+                            output_tokens=output_tokens,
+                            cached_tokens=cached_tokens,
+                            cached_write_tokens=cached_write_tokens,
+                            user_id=user_id, agent_id=agent_id,
+                            run_id=run_id, round=round_no, attempt=1,
+                            requested_model=(
+                                requested_model or model_hint or model
+                            ),
+                            finish_reason="error",
+                            attempt_status="failed",
+                            duration_ms=int(
+                                (time.monotonic() - started) * 1000,
+                            ),
+                            commit=True,
+                        )
+                    raise
+                if conn is not None:
+                    usage_service.record_usage(
+                        conn, tenant_id=tenant_id, model=model,
+                        provider=actual_provider, source="report",
+                        input_tokens=input_tokens,
+                        output_tokens=output_tokens,
+                        cached_tokens=cached_tokens,
+                        cached_write_tokens=cached_write_tokens,
+                        user_id=user_id, agent_id=agent_id,
+                        run_id=run_id, round=round_no, attempt=1,
+                        requested_model=requested_model or model_hint or model,
+                        finish_reason=finish_reason,
+                        attempt_status="completed",
+                        duration_ms=int((time.monotonic() - started) * 1000),
+                        commit=True,
+                    )
                 return "".join(parts)
 
             call = call_gateway
@@ -1202,6 +1347,8 @@ def extract_report(
         try:
             model_categories = await _classify_async(call, report, template)
         except Exception as exc:  # noqa: BLE001 - heuristic fallback
+            if _is_fatal_extraction_error(exc):
+                raise
             warnings.append(f"工程大类模型识别失败，使用关键词辅助：{str(exc)[:120]}")
         emit("extracting", 14, "识别工程大类完成")
         heuristic = _heuristic_categories(report, template)
@@ -1210,12 +1357,41 @@ def extract_report(
             warnings.append("未识别到明确工程大类，仅尝试抽取报告公共信息")
 
         tasks = _build_tasks(chunks=chunks, template=template, categories=categories)
+        statuses: dict[tuple[str, str, str], dict[str, Any]] = {}
+
+        def register_group(
+            kind: str, code: str, group: dict[str, Any],
+            status: str = "skipped",
+        ) -> None:
+            title = _group_title(group)
+            key = (kind, code, title)
+            statuses[key] = {
+                "kind": kind,
+                "code": code,
+                "group": title,
+                "status": status,
+                "critical": _group_is_critical(group, template),
+            }
+
+        for group in template.get("publicGroups") or []:
+            if isinstance(group, dict):
+                register_group("public", "", group)
+        for cat in template.get("categories") or []:
+            code = str(cat.get("code") or "")
+            if not any(item.get("编码") == code for item in categories):
+                continue
+            for group in cat.get("groups") or []:
+                if isinstance(group, dict):
+                    register_group("category", code, group)
         semaphore = asyncio.Semaphore(max(1, min(8, int(concurrency))))
         total = max(1, len(tasks))
         done_count = 0
 
-        async def run_task(task: dict[str, Any], field_subset: list[str] | None = None) -> dict[str, Any] | None:
+        async def run_task(
+            task: dict[str, Any], field_subset: list[str] | None = None,
+        ) -> dict[str, Any]:
             nonlocal done_count
+            failed = False
             async with semaphore:
                 text = str(task.get("text") or "")
                 if field_subset:
@@ -1232,6 +1408,9 @@ def extract_report(
                         field_subset=field_subset,
                     )
                 except Exception as exc:  # noqa: BLE001
+                    if _is_fatal_extraction_error(exc):
+                        raise
+                    failed = True
                     warnings.append(
                         f"{task['group'].get('title')} 调用失败：{str(exc)[:120]}"
                     )
@@ -1244,16 +1423,31 @@ def extract_report(
                         f"字段组 {done_count}/{total}",
                     )
                 if group is None:
+                    outcome = "failed" if failed else "empty"
                     if field_subset:
-                        return None
+                        return {
+                            "kind": task["kind"],
+                            "code": task["code"],
+                            "group": None,
+                            "group_title": _group_title(task["group"]),
+                            "status": outcome,
+                        }
                     warnings.append(
                         f"{task['group'].get('title')} 返回非 JSON，已跳过"
                     )
-                    return None
+                    return {
+                        "kind": task["kind"],
+                        "code": task["code"],
+                        "group": None,
+                        "group_title": _group_title(task["group"]),
+                        "status": outcome,
+                    }
                 return {
                     "kind": task["kind"],
                     "code": task["code"],
                     "group": group,
+                    "group_title": _group_title(task["group"]),
+                    "status": "success",
                 }
 
         results = await asyncio.gather(*(run_task(task) for task in tasks))
@@ -1261,6 +1455,24 @@ def extract_report(
         content: dict[str, list[dict[str, Any]]] = {}
         for result in results:
             if isinstance(result, dict):
+                key = (
+                    str(result.get("kind") or ""),
+                    str(result.get("code") or ""),
+                    str(result.get("group_title") or ""),
+                )
+                entry = statuses.setdefault(
+                    key, {
+                        "kind": key[0], "code": key[1], "group": key[2],
+                        "status": "skipped", "critical": False,
+                    },
+                )
+                status = str(result.get("status") or "")
+                if status == "success":
+                    entry["status"] = "success"
+                elif status == "failed" and entry["status"] != "success":
+                    entry["status"] = "failed"
+                elif status == "empty" and entry["status"] == "skipped":
+                    entry["status"] = "empty"
                 _merge_task_result(
                     result,
                     public_groups=public_groups,
@@ -1338,8 +1550,9 @@ def extract_report(
 
             async def run_follow(
                 task: dict[str, Any], fields: list[str],
-            ) -> dict[str, Any] | None:
+            ) -> dict[str, Any]:
                 nonlocal follow_done
+                failed = False
                 async with semaphore:
                     try:
                         group = await _extract_group_text(
@@ -1349,7 +1562,10 @@ def extract_report(
                             category_name=str(task.get("categoryName") or ""),
                             field_subset=fields,
                         )
-                    except Exception:  # noqa: BLE001
+                    except Exception as exc:  # noqa: BLE001
+                        if _is_fatal_extraction_error(exc):
+                            raise
+                        failed = True
                         group = None
                     finally:
                         follow_done += 1
@@ -1359,11 +1575,19 @@ def extract_report(
                             f"补漏 {follow_done}/{total_follow}",
                         )
                     if group is None:
-                        return None
+                        return {
+                            "kind": task["kind"],
+                            "code": task["code"],
+                            "group": None,
+                            "group_title": _group_title(task["group"]),
+                            "status": "failed" if failed else "empty",
+                        }
                     return {
                         "kind": task["kind"],
                         "code": task["code"],
                         "group": group,
+                        "group_title": _group_title(task["group"]),
+                        "status": "success" if group is not None else "empty",
                     }
 
             follow_results = await asyncio.gather(
@@ -1371,6 +1595,25 @@ def extract_report(
             )
             for result in follow_results:
                 if isinstance(result, dict):
+                    key = (
+                        str(result.get("kind") or ""),
+                        str(result.get("code") or ""),
+                        str(result.get("group_title") or ""),
+                    )
+                    entry = statuses.setdefault(
+                        key, {
+                            "kind": key[0], "code": key[1], "group": key[2],
+                            "status": "skipped",
+                            "critical": _group_is_critical(
+                                {"title": key[2]}, template,
+                            ),
+                        },
+                    )
+                    status = str(result.get("status") or "")
+                    if status == "success":
+                        entry["status"] = "success"
+                    elif status == "failed" and entry["status"] != "success":
+                        entry["status"] = "failed"
                     _merge_task_result(
                         result,
                         public_groups=public_groups,
@@ -1384,9 +1627,9 @@ def extract_report(
                 message="模型未返回可用的结构化抽取结果",
                 details={"reason": "empty_extraction"},
             )
-        return categories, public_groups, content
+        return categories, public_groups, content, list(statuses.values())
 
-    categories, public_groups, content = asyncio.run(run_all())
+    categories, public_groups, content, group_status = asyncio.run(run_all())
     emit("merging", 90, "合并章节与重复对象")
     result = _build_result(
         report=report,
@@ -1400,6 +1643,60 @@ def extract_report(
     extra_warnings = _verify_evidence(result, report)
     if extra_warnings:
         result.setdefault("警告", []).extend(extra_warnings)
+    pages = report_parser.page_texts(report)
+    page_count = max(int(report.page_count), max(pages, default=0))
+    covered_pages = [
+        page for page in range(1, page_count + 1)
+        if str(pages.get(page) or "").strip()
+    ]
+    no_text_pages = [
+        page for page in range(1, page_count + 1)
+        if not str(pages.get(page) or "").strip()
+    ]
+    coverage = {
+        "pageCount": page_count,
+        "coveredPages": covered_pages,
+        "uncoveredPages": no_text_pages,
+        "noTextPages": no_text_pages,
+        "complete": not no_text_pages,
+        "ratio": round(len(covered_pages) / max(1, page_count), 4),
+    }
+    if no_text_pages:
+        result.setdefault("警告", []).append(
+            "解析覆盖不完整：第 "
+            + "、".join(str(page) for page in no_text_pages)
+            + " 页无可读文本（可能需要 OCR）"
+        )
+    critical_entries = [
+        item for item in group_status if bool(item.get("critical"))
+    ]
+    critical_problem = [
+        item for item in critical_entries
+        if str(item.get("status")) == "failed"
+    ]
+    if critical_problem:
+        result.setdefault("警告", []).append(
+            "关键抽取组缺失："
+            + "、".join(
+                f"{item.get('group')}（{item.get('status')}）"
+                for item in critical_problem
+            )
+        )
+    if critical_entries and all(
+        str(item.get("status")) == "failed"
+        for item in critical_entries
+    ):
+        overall = "failed"
+    elif critical_problem or no_text_pages:
+        overall = "partial"
+    else:
+        overall = "done"
+    result["抽取状态"] = overall
+    result["组状态"] = group_status
+    result["解析覆盖"] = coverage
+    from polyopus.domains.reports import risk as report_risk
+
+    result["风险提示"] = report_risk.build_risks(result, template)
     emit("done", 100, "抽取完成")
     return result
 

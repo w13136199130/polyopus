@@ -1531,6 +1531,18 @@
               "null"
             ]
           },
+          "reportModel": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reportProvider": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "reportRunId": {
             "type": [
               "string",

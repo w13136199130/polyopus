@@ -54,6 +54,19 @@
   font-weight: 600;
 }
 
+.autoExtract {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px;
+  color: var(--text-3);
+  font-size: 11px;
+}
+
+.autoExtract input {
+  accent-color: var(--primary);
+}
+
 .composer {
   position: relative;
   border: 1px solid color-mix(in srgb, var(--line) 72%, transparent);

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import secrets
 import sqlite3
@@ -62,6 +63,13 @@ def _report_view(row: Any, *, latest_run: dict[str, Any] | None = None) -> dict[
 
 def _run_summary(row: Any) -> dict[str, Any]:
     data = _row(row)
+    def parsed(raw: Any, fallback: Any) -> Any:
+        try:
+            value = json.loads(str(raw or ""))
+        except (TypeError, ValueError):
+            return fallback
+        return value if isinstance(value, type(fallback)) else fallback
+
     return {
         "runId": str(data.get("run_id") or ""),
         "reportId": str(data.get("report_id") or ""),
@@ -70,6 +78,12 @@ def _run_summary(row: Any) -> dict[str, Any]:
         "progress": float(data.get("progress") or 0),
         "templateId": str(data.get("template_id") or ""),
         "modelHint": str(data.get("model_hint") or ""),
+        "provider": str(data.get("provider") or ""),
+        "model": str(data.get("model") or ""),
+        "requestedModel": str(data.get("requested_model") or ""),
+        "params": parsed(data.get("params_json"), {}),
+        "groupStatuses": parsed(data.get("group_status_json"), []),
+        "coverage": parsed(data.get("coverage_json"), {}),
         "errorCode": str(data.get("error_code") or ""),
         "errorText": str(data.get("error_text") or ""),
         "createdAt": int(data.get("created_at") or 0),
@@ -92,7 +106,7 @@ def _run_view(row: Any) -> dict[str, Any]:
     status = str(data.get("status") or "")
     run_id = str(data.get("run_id") or "")
     files: list[dict[str, Any]] = []
-    if status == "done":
+    if status in ("done", "partial", "failed"):
         stem = _download_stem(str(data.get("filename") or data.get("report_id") or "report") or "report")
         for fmt, label in (("md", "Markdown"), ("docx", "DOCX"), ("json", "JSON")):
             key = data.get(
@@ -108,7 +122,10 @@ def _run_view(row: Any) -> dict[str, Any]:
                 "url": f"/api/v1/reports/extractions/{run_id}/download?format={fmt}",
             })
     out["files"] = files
-    out["hasResult"] = status == "done" and bool(data.get("result_json"))
+    out["hasResult"] = (
+        status in ("done", "partial", "failed")
+        and bool(data.get("result_json"))
+    )
     return out
 
 
@@ -280,8 +297,24 @@ def create_extraction(
     report = get_report(
         conn, tenant_id=tenant_id, report_id=report_id, user_id=user_id,
     )
-    del report
-    template.load_template(template_id)
+    template_snapshot = template.load_template(template_id)
+    thread_model = ""
+    thread_agent = ""
+    thread_id = str(report.get("threadId") or report.get("thread_id") or "")
+    if thread_id:
+        thread_row = conn.execute(
+            "SELECT agent_id, settings_json FROM threads"
+            " WHERE tenant_id = ? AND thread_id = ?",
+            (tenant_id, thread_id),
+        ).fetchone()
+        if thread_row is not None:
+            thread_agent = str(thread_row["agent_id"] or "")
+            try:
+                settings = json.loads(str(thread_row["settings_json"] or "{}"))
+            except (TypeError, ValueError):
+                settings = {}
+            if isinstance(settings, dict):
+                thread_model = str(settings.get("model") or "").strip()
 
     def active_run() -> sqlite3.Row | None:
         return cast(sqlite3.Row | None, conn.execute(
@@ -310,8 +343,43 @@ def create_extraction(
         return _run_view(existing)
     run_id = "rx_" + secrets.token_hex(8)
     now = _now()
+    from polyopus.domains.agents.models import Registry
+    from polyopus.domains.usage import quota as quota_service
     from polyopus.platform.jobs import JobRuntime
 
+    requested_hint = model_hint.strip() or thread_model
+    resolved = Registry(conn, tenant_id=tenant_id).resolve(
+        requested_hint or None,
+    )
+    effective_model = str(resolved.model or "")
+    provider_id = str(resolved.provider_id or "")
+    requested_model = requested_hint or effective_model
+    violation = quota_service.check(
+        conn, tenant_id=tenant_id, user_id=user_id,
+        model=effective_model, agent_id=thread_agent or None,
+    )
+    if violation is not None:
+        raise AppError(
+            "EXPERT_ACCESS_DENIED" if violation.denied else "QUOTA_EXCEEDED",
+            details=violation.details(),
+        )
+    template_hash = hashlib.sha256(
+        json.dumps(
+            template_snapshot, sort_keys=True, ensure_ascii=False,
+        ).encode(),
+    ).hexdigest()
+    params_json = json.dumps({
+        "template": template_snapshot,
+        "templateId": template_id,
+        "templateHash": template_hash,
+        "modelHint": model_hint,
+        "sessionModel": thread_model,
+        "temperature": 0.1,
+        "responseFormat": "json_object",
+        "maxOutputTokens": int(
+            getattr(resolved.caps, "max_output_tokens", 4096) or 4096
+        ),
+    }, ensure_ascii=False, default=str)
     runtime = JobRuntime(conn)
     try:
         with transaction(conn):
@@ -327,11 +395,14 @@ def create_extraction(
             conn.execute(
                 "INSERT INTO report_extraction_runs"
                 " (tenant_id, run_id, report_id, job_id, template_id, model_hint,"
-                "  status, stage, progress, created_by, created_at, updated_at)"
-                " VALUES (?, ?, ?, '', ?, ?, 'queued', 'queued', 0, ?, ?, ?)",
+                "  status, stage, progress, created_by, provider, model,"
+                "  requested_model, params_json, created_at, updated_at)"
+                " VALUES (?, ?, ?, '', ?, ?, 'queued', 'queued', 0, ?, ?, ?,"
+                "  ?, ?, ?, ?)",
                 (
                     tenant_id, run_id, report_id, template_id, model_hint,
-                    user_id, now, now,
+                    user_id, provider_id, effective_model, requested_model,
+                    params_json, now, now,
                 ),
             )
             job = runtime.enqueue(
@@ -352,6 +423,28 @@ def create_extraction(
                 "UPDATE report_extraction_runs SET job_id = ?, updated_at = ?"
                 " WHERE tenant_id = ? AND run_id = ?",
                 (job.job_id, _now(), tenant_id, run_id),
+            )
+            from polyopus.domains.audit import service as audit_service
+
+            audit_service.record(
+                conn,
+                action=(
+                    "report.extract.force" if force
+                    else "report.extract.submit"
+                ),
+                result="ok",
+                tenant_id=tenant_id,
+                actor_id=user_id,
+                resource_type="report",
+                resource_id=report_id,
+                detail={
+                    "runId": run_id,
+                    "templateId": template_id,
+                    "provider": provider_id,
+                    "model": effective_model,
+                    "requestedModel": requested_model,
+                    "force": force,
+                },
             )
     except Exception:
         active = active_run() or latest_run()
@@ -467,7 +560,7 @@ def run_file(
     if row is None:
         raise AppError("NOT_FOUND", details={"runId": run_id})
     data = _row(row)
-    if str(data.get("status") or "") != "done":
+    if str(data.get("status") or "") not in ("done", "partial", "failed"):
         raise AppError("NOT_FOUND", details={"runId": run_id, "reason": "not_ready"})
     key = str(data.get(
         {"md": "markdown_key", "docx": "docx_key", "json": "json_key"}[clean_fmt]
@@ -497,6 +590,8 @@ def _set_run(
     json_key: str | None = None,
     error_code: str | None = None,
     error_text: str | None = None,
+    group_status_json: str | None = None,
+    coverage_json: str | None = None,
     finished: bool = False,
 ) -> None:
     sets: list[str] = ["updated_at = ?"]
@@ -511,6 +606,8 @@ def _set_run(
         ("json_key", json_key),
         ("error_code", error_code),
         ("error_text", error_text),
+        ("group_status_json", group_status_json),
+        ("coverage_json", coverage_json),
     ):
         if value is not None:
             sets.append(f"{column} = ?")
@@ -547,6 +644,18 @@ def run_extraction_job(ctx: Any, payload: dict[str, Any]) -> dict[str, Any]:
     report_id = str(run.get("report_id") or payload.get("reportId") or "")
     template_id = str(run.get("template_id") or payload.get("templateId") or template.TEMPLATE_ID)
     model_hint = str(run.get("model_hint") or payload.get("modelHint") or "") or None
+    frozen_model = str(run.get("model") or model_hint or "") or None
+    provider_id = str(run.get("provider") or "") or None
+    requested_model = str(run.get("requested_model") or "") or ""
+    try:
+        run_params = json.loads(str(run.get("params_json") or "{}"))
+    except (TypeError, ValueError):
+        run_params = {}
+    if not isinstance(run_params, dict):
+        run_params = {}
+    frozen_template = run_params.get("template")
+    if not isinstance(frozen_template, dict):
+        frozen_template = None
     report_row = conn.execute(
         "SELECT * FROM report_documents WHERE tenant_id = ? AND report_id = ?",
         (tenant_id, report_id),
@@ -554,6 +663,15 @@ def run_extraction_job(ctx: Any, payload: dict[str, Any]) -> dict[str, Any]:
     if report_row is None:
         raise AppError("NOT_FOUND", details={"reportId": report_id})
     report_data = _row(report_row)
+    thread_agent = ""
+    report_thread = str(report_data.get("thread_id") or "")
+    if report_thread:
+        thread_row = conn.execute(
+            "SELECT agent_id FROM threads WHERE tenant_id = ? AND thread_id = ?",
+            (tenant_id, report_thread),
+        ).fetchone()
+        if thread_row is not None:
+            thread_agent = str(thread_row["agent_id"] or "")
     settings = load_settings()
     data_dir = Path(settings.data_dir)
     storage = report_storage(
@@ -619,9 +737,18 @@ def run_extraction_job(ctx: Any, payload: dict[str, Any]) -> dict[str, Any]:
             tenant_id=tenant_id,
             report=parsed,
             template_id=template_id,
-            model_hint=model_hint,
+            model_hint=frozen_model,
+            template_snapshot=frozen_template,
+            provider_id=provider_id,
+            run_id=run_id,
+            user_id=str(run.get("created_by") or "") or None,
+            agent_id=thread_agent or None,
+            requested_model=requested_model,
             progress=progress,
         )
+        result_status = str(result.get("抽取状态") or "done")
+        if result_status not in ("done", "partial", "failed"):
+            result_status = "partial"
         stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         markdown_text = render.render_markdown(result, generated_at=stamp)
         docx_bytes = render.render_docx(result, generated_at=stamp)
@@ -635,23 +762,36 @@ def run_extraction_job(ctx: Any, payload: dict[str, Any]) -> dict[str, Any]:
         _set_run(
             conn,
             run_id,
-            status="done",
-            stage="done",
+            status=result_status,
+            stage=result_status,
             progress=100,
             result_json=json_text,
             markdown_key=md_key,
             docx_key=docx_key,
             json_key=json_key,
-            error_code="",
-            error_text="",
+            error_code=(
+                "CRITICAL_GROUPS_FAILED"
+                if result_status == "failed" else ""
+            ),
+            error_text=(
+                "；".join(str(item) for item in result.get("警告") or [])[:2000]
+                if result_status in ("partial", "failed") else ""
+            ),
+            group_status_json=json.dumps(
+                result.get("组状态") or [], ensure_ascii=False,
+            ),
+            coverage_json=json.dumps(
+                result.get("解析覆盖") or {}, ensure_ascii=False,
+            ),
             finished=True,
         )
         summary = {
-            "phase": "done",
+            "phase": result_status,
             "runId": run_id,
-            "status": "done",
+            "status": result_status,
             "progress": 100,
             "categories": [str(item.get("编码") or "") for item in result.get("工程大类") or []],
+            "warnings": list(result.get("警告") or []),
         }
         ctx.update_result(summary)
         return summary

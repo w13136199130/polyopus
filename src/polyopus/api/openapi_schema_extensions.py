@@ -186,6 +186,7 @@ _model("AttachmentInfo", {
     "workspacePath": _nstr(), "reportId": _nstr(),
     "reportRunId": _nstr(), "reportStatus": _nstr(),
     "reportTemplateId": _nstr(), "reportError": _nstr(),
+    "reportModel": _nstr(), "reportProvider": _nstr(),
 }, ("id", "name", "mime", "size", "createdAt"))
 
 _model("SteerItem", {

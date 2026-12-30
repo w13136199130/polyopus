@@ -713,5 +713,14 @@
     "WATER_AREA_OCCUPATION",
     "RIVER_BARRAGE",
     "RIVER_DIVERSION"
+  ],
+  "criticalGroups": [
+    "桥梁涉河参数",
+    "桥墩参数",
+    "占用水域",
+    "阻水分析",
+    "穿越工程参数",
+    "临河工程参数",
+    "蓄滞洪影响"
   ]
 }
