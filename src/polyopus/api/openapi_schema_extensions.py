@@ -97,9 +97,17 @@ _model("UploadLimits", {
     "maxUploadMb": _int(),
 }, ("maxUploadMb",))
 _model("LoginResponse", {
+    "expiresIn": _int(), "user": _ref("SessionUser"),
+    "limits": _ref("UploadLimits"),
+}, ("expiresIn", "user"))
+_model("TokenResponse", {
     "accessToken": _str(), "refreshToken": _str(), "expiresIn": _int(),
     "user": _ref("SessionUser"), "limits": _ref("UploadLimits"),
-}, ("accessToken", "expiresIn", "user"))
+}, ("accessToken", "refreshToken", "expiresIn", "user"))
+_model("TokenRefreshResponse", {
+    "accessToken": _str(), "refreshToken": _str(), "expiresIn": _int(),
+}, ("accessToken", "refreshToken", "expiresIn"))
+_model("RefreshResponse", {"expiresIn": _int()}, ("expiresIn",))
 
 _model("AuthMeResponse", {
     "user": _ref("SessionUser"), "limits": _ref("UploadLimits"),
@@ -671,6 +679,9 @@ _model("TextAssistResult", {
 
 RESPONSES: dict[tuple[str, str], str] = {
     ("POST", "/api/v1/auth/login"): "LoginResponse",
+    ("POST", "/api/v1/auth/token"): "TokenResponse",
+    ("POST", "/api/v1/auth/token/refresh"): "TokenRefreshResponse",
+    ("POST", "/api/v1/auth/refresh"): "RefreshResponse",
     ("GET", "/api/v1/auth/me"): "AuthMeResponse",
     ("PATCH", "/api/v1/auth/me"): "AuthMeResponse",
     ("GET", "/api/v1/auth/me/personality"): "Personality",

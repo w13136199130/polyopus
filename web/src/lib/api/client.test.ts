@@ -132,6 +132,52 @@ describe("apiFetch", () => {
     );
     expect(listener).not.toHaveBeenCalled();
   });
+
+  it("single-flights concurrent 401 refreshes and retries both requests", async () => {
+    let refreshCalls = 0;
+    const attempts: Record<string, number> = {};
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/auth/refresh")) {
+        refreshCalls += 1;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        return jsonResponse(200, { expiresIn: 3600 });
+      }
+      const path = url.replace("/api/v1", "");
+      attempts[path] = (attempts[path] ?? 0) + 1;
+      return attempts[path] === 1
+        ? jsonResponse(401, { error: { code: "UNAUTHORIZED" } })
+        : jsonResponse(200, { ok: true, path });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const [threads, tickets] = await Promise.all([
+      apiFetch<{ ok: boolean; path: string }>("/threads"),
+      apiFetch<{ ok: boolean; path: string }>("/tickets"),
+    ]);
+
+    expect(refreshCalls).toBe(1);
+    expect(threads.path).toBe("/threads");
+    expect(tickets.path).toBe("/tickets");
+    expect(attempts["/threads"]).toBe(2);
+    expect(attempts["/tickets"]).toBe(2);
+  });
+
+  it("does not try to refresh a failed login", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/auth/refresh")) {
+        throw new Error("login must not call refresh");
+      }
+      return jsonResponse(401, { error: { code: "AUTH_FAILED" } });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const error = await apiFetch("/auth/login", {
+      method: "POST", skipUnauthorized: true, body: "{}",
+    }).catch((e: unknown) => e as ApiError);
+    expect((error as ApiError).status).toBe(401);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("errorIntent mapping (docs/49 §7.3)", () => {

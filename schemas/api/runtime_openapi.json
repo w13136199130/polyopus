@@ -4866,24 +4866,17 @@
       },
       "LoginResponse": {
         "properties": {
-          "accessToken": {
-            "type": "string"
-          },
           "expiresIn": {
             "type": "integer"
           },
           "limits": {
             "$ref": "#/components/schemas/UploadLimits"
           },
-          "refreshToken": {
-            "type": "string"
-          },
           "user": {
             "$ref": "#/components/schemas/SessionUser"
           }
         },
         "required": [
-          "accessToken",
           "expiresIn",
           "user"
         ],
@@ -6530,6 +6523,17 @@
           }
         },
         "title": "RefreshBody",
+        "type": "object"
+      },
+      "RefreshResponse": {
+        "properties": {
+          "expiresIn": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "expiresIn"
+        ],
         "type": "object"
       },
       "RoleCreateBody": {
@@ -9145,6 +9149,51 @@
         },
         "required": [
           "items"
+        ],
+        "type": "object"
+      },
+      "TokenRefreshResponse": {
+        "properties": {
+          "accessToken": {
+            "type": "string"
+          },
+          "expiresIn": {
+            "type": "integer"
+          },
+          "refreshToken": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "accessToken",
+          "refreshToken",
+          "expiresIn"
+        ],
+        "type": "object"
+      },
+      "TokenResponse": {
+        "properties": {
+          "accessToken": {
+            "type": "string"
+          },
+          "expiresIn": {
+            "type": "integer"
+          },
+          "limits": {
+            "$ref": "#/components/schemas/UploadLimits"
+          },
+          "refreshToken": {
+            "type": "string"
+          },
+          "user": {
+            "$ref": "#/components/schemas/SessionUser"
+          }
+        },
+        "required": [
+          "accessToken",
+          "refreshToken",
+          "expiresIn",
+          "user"
         ],
         "type": "object"
       },
@@ -16746,12 +16795,35 @@
     },
     "/api/v1/auth/refresh": {
       "post": {
+        "description": "Rotate the HttpOnly refresh cookie. The response carries no token.",
         "operationId": "refresh_api_v1_auth_refresh_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefreshResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Refresh",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/auth/token": {
+      "post": {
+        "description": "CLI/API login. Browser code uses /auth/login (HttpOnly cookies only).",
+        "operationId": "token_api_v1_auth_token_post",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/RefreshBody"
+                "$ref": "#/components/schemas/LoginBody"
               }
             }
           },
@@ -16762,9 +16834,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Refresh Api V1 Auth Refresh Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/TokenResponse"
                 }
               }
             },
@@ -16781,7 +16851,48 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Refresh",
+        "summary": "Token",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/auth/token/refresh": {
+      "post": {
+        "operationId": "token_refresh_api_v1_auth_token_refresh_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RefreshBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenRefreshResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Token Refresh",
         "tags": [
           "auth"
         ]

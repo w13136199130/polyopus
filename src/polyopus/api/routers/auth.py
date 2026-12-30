@@ -100,7 +100,7 @@ def _cookie_secure(request: Request) -> bool:
 
 def _set_cookies(
     response: Response, *, access: str, refresh: str, access_ttl: int,
-    csrf: str, secure: bool = False,
+    csrf: str, refresh_ttl: int, secure: bool = False,
 ) -> None:
     response.set_cookie(
         COOKIE_NAME, access, httponly=True, samesite="lax", max_age=access_ttl,
@@ -108,7 +108,7 @@ def _set_cookies(
     )
     response.set_cookie(
         REFRESH_COOKIE, refresh, httponly=True, samesite="lax",
-        max_age=30 * 86400, path="/api/v1/auth", secure=secure,
+        max_age=refresh_ttl, path="/api/v1/auth", secure=secure,
     )
     # Double-submit token: readable by the SPA, echoed in X-CSRF-Token.
     response.set_cookie(
@@ -152,14 +152,9 @@ def _require_mfa(
         raise AppError("AUTH_FAILED", details={"mfaRequired": True})
 
 
-@router.post("/login")
-def login(
-    body: LoginBody,
-    request: Request,
-    response: Response,
-    conn: Connection = Depends(get_db),
-) -> dict[str, object]:
-    settings = request.app.state.settings
+def _login_subject(
+    conn: Connection, body: LoginBody, settings: object,
+) -> User:
     tenant = body.tenant or "default"
     _check_login_lockout(conn, tenant, body.username)
     try:
@@ -182,7 +177,8 @@ def login(
         raise
     try:
         _require_mfa(
-            conn, user, body.mfa_code, secret_key=settings.secret_key,
+            conn, user, body.mfa_code,
+            secret_key=str(getattr(settings, "secret_key", "")),
         )
     except AppError as exc:
         if exc.code == "AUTH_FAILED":
@@ -200,6 +196,18 @@ def login(
         (int(time.time()), user.user_id),
     )
     conn.commit()
+    return user
+
+
+@router.post("/login")
+def login(
+    body: LoginBody,
+    request: Request,
+    response: Response,
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    settings = request.app.state.settings
+    user = _login_subject(conn, body, settings)
     session_id, refresh = create_session(
         conn,
         user,
@@ -211,8 +219,32 @@ def login(
     _set_cookies(
         response, access=access, refresh=refresh,
         access_ttl=settings.access_ttl_seconds, csrf=new_csrf_token(),
+        refresh_ttl=settings.session_ttl_seconds,
         secure=_cookie_secure(request),
     )
+    return {
+        "expiresIn": settings.access_ttl_seconds,
+        "user": _user_payload(user),
+        "limits": {"maxUploadMb": int(settings.max_upload_mb)},
+    }
+
+
+@router.post("/token")
+def token(
+    body: LoginBody,
+    request: Request,
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    """CLI/API login. Browser code uses /auth/login (HttpOnly cookies only)."""
+    settings = request.app.state.settings
+    user = _login_subject(conn, body, settings)
+    session_id, refresh = create_session(
+        conn, user,
+        ttl_seconds=settings.session_ttl_seconds,
+        user_agent=request.headers.get("User-Agent"),
+        ip=request.client.host if request.client else None,
+    )
+    access = _issue_access(request, session_id, user)
     return {
         "accessToken": access,
         "refreshToken": refresh,
@@ -222,35 +254,67 @@ def login(
     }
 
 
+def _refresh_tokens(
+    *,
+    request: Request,
+    conn: Connection,
+    refresh_token: str,
+) -> tuple[dict[str, object], str, str]:
+    settings = request.app.state.settings
+    session_id, new_refresh, user = rotate_session(
+        conn, refresh_token,
+        ttl_seconds=settings.session_ttl_seconds,
+        user_agent=request.headers.get("User-Agent"),
+        ip=request.client.host if request.client else None,
+        grace_seconds=int(getattr(settings, "refresh_grace_seconds", 0) or 0),
+    )
+    user = rbac.with_permissions(conn, user)
+    access = _issue_access(request, session_id, user)
+    return (
+        {
+            "accessToken": access,
+            "refreshToken": new_refresh,
+            "expiresIn": settings.access_ttl_seconds,
+        },
+        access, new_refresh,
+    )
+
+
 @router.post("/refresh")
 def refresh(
-    body: RefreshBody,
     request: Request,
     response: Response,
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
+    """Rotate the HttpOnly refresh cookie. The response carries no token."""
     settings = request.app.state.settings
-    token = body.refresh_token or request.cookies.get(REFRESH_COOKIE)
-    if not token:
+    token_value = request.cookies.get(REFRESH_COOKIE)
+    if not token_value:
         raise AppError("UNAUTHORIZED")
-    session_id, new_refresh, user = rotate_session(
-        conn, token,
-        ttl_seconds=settings.session_ttl_seconds,
-        user_agent=request.headers.get("User-Agent"),
-        ip=request.client.host if request.client else None,
+    _tokens_payload, access, new_refresh = _refresh_tokens(
+        request=request, conn=conn, refresh_token=token_value,
     )
-    user = rbac.with_permissions(conn, user)
-    access = _issue_access(request, session_id, user)
     _set_cookies(
         response, access=access, refresh=new_refresh,
         access_ttl=settings.access_ttl_seconds, csrf=new_csrf_token(),
+        refresh_ttl=settings.session_ttl_seconds,
         secure=_cookie_secure(request),
     )
-    return {
-        "accessToken": access,
-        "refreshToken": new_refresh,
-        "expiresIn": settings.access_ttl_seconds,
-    }
+    return {"expiresIn": settings.access_ttl_seconds}
+
+
+@router.post("/token/refresh")
+def token_refresh(
+    body: RefreshBody,
+    request: Request,
+    conn: Connection = Depends(get_db),
+) -> dict[str, object]:
+    if not body.refresh_token:
+        raise AppError("UNAUTHORIZED")
+    tokens_payload, _access, _refresh = _refresh_tokens(
+        request=request, conn=conn, refresh_token=body.refresh_token,
+    )
+    return tokens_payload
 
 
 @router.post("/reauth")

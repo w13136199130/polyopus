@@ -31,7 +31,7 @@ def _db(tmp_path: Path) -> Path:
 def _client(db: Path, settings: Settings) -> Iterator[TestClient]:
     with TestClient(create_app(settings)) as client:
         login = client.post(
-            "/api/v1/auth/login", json={"username": "admin", "password": "p"},
+            "/api/v1/auth/token", json={"username": "admin", "password": "p"},
         )
         assert login.status_code == 200, login.text
         token = str(login.json()["accessToken"])

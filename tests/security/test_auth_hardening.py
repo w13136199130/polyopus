@@ -35,7 +35,8 @@ def client(tmp_path: Path) -> Iterator[TestClient]:
     )
     conn.close()
     settings = Settings(db_path=db, secret_key="s", access_ttl_seconds=3600,
-                        session_ttl_seconds=86400, embedded_worker=False)
+                        session_ttl_seconds=86400, embedded_worker=False,
+                        refresh_grace_seconds=0)
     with TestClient(create_app(settings)) as c:
         yield c
 
@@ -48,10 +49,19 @@ def login(client: TestClient, **extra: object) -> dict:
     return response.json()
 
 
+def token_login(client: TestClient, **extra: object) -> dict:
+    response = client.post("/api/v1/auth/token", json={
+        "username": "alice", "password": PASSWORD, **extra,
+    })
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
 def test_refresh_rotation_and_reuse_revokes_family(client: TestClient) -> None:
-    first = login(client)
+    first = token_login(client)
     refreshed = client.post(
-        "/api/v1/auth/refresh", json={"refreshToken": first["refreshToken"]}
+        "/api/v1/auth/token/refresh",
+        json={"refreshToken": first["refreshToken"]},
     )
     assert refreshed.status_code == 200, refreshed.text
     second = refreshed.json()
@@ -59,13 +69,114 @@ def test_refresh_rotation_and_reuse_revokes_family(client: TestClient) -> None:
 
     # Replaying the rotated token burns the whole family.
     replay = client.post(
-        "/api/v1/auth/refresh", json={"refreshToken": first["refreshToken"]}
+        "/api/v1/auth/token/refresh",
+        json={"refreshToken": first["refreshToken"]},
     )
     assert replay.status_code == 401
     after = client.post(
-        "/api/v1/auth/refresh", json={"refreshToken": second["refreshToken"]}
+        "/api/v1/auth/token/refresh",
+        json={"refreshToken": second["refreshToken"]},
     )
     assert after.status_code == 401
+
+
+def test_browser_login_and_refresh_keep_tokens_in_cookies(
+    client: TestClient,
+) -> None:
+    response = client.post("/api/v1/auth/login", json={
+        "username": "alice", "password": PASSWORD,
+    })
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert "accessToken" not in body and "refreshToken" not in body
+    cookies = "\n".join(response.headers.get_list("set-cookie"))
+    assert "poly_refresh=" in cookies and "HttpOnly" in cookies
+    assert "Max-Age=86400" in cookies
+    assert client.get("/api/v1/auth/me").status_code == 200
+
+    refreshed = client.post("/api/v1/auth/refresh")
+    assert refreshed.status_code == 200, refreshed.text
+    assert refreshed.json() == {"expiresIn": 3600}
+    assert client.get("/api/v1/auth/me").status_code == 200
+
+
+def test_token_endpoint_is_independent_from_browser_cookies(
+    client: TestClient,
+) -> None:
+    first = token_login(client)
+    assert first["accessToken"] and first["refreshToken"]
+    headers = {"Authorization": f"Bearer {first['accessToken']}"}
+    assert client.get("/api/v1/auth/me", headers=headers).status_code == 200
+    refreshed = client.post(
+        "/api/v1/auth/token/refresh",
+        json={"refreshToken": first["refreshToken"]},
+    )
+    assert refreshed.status_code == 200, refreshed.text
+    body = refreshed.json()
+    assert set(body) == {"accessToken", "refreshToken", "expiresIn"}
+    assert body["refreshToken"] != first["refreshToken"]
+
+
+def test_refresh_grace_allows_concurrent_tabs(client: TestClient) -> None:
+    client.app.state.settings.refresh_grace_seconds = 10
+    first = token_login(client)
+    first_refresh = first["refreshToken"]
+    one = client.post(
+        "/api/v1/auth/token/refresh", json={"refreshToken": first_refresh},
+    )
+    assert one.status_code == 200, one.text
+    # The second tab presents the same old cookie inside the grace window.
+    two = client.post(
+        "/api/v1/auth/token/refresh", json={"refreshToken": first_refresh},
+    )
+    assert two.status_code == 200, two.text
+    # Both sibling sessions stay usable; the old token did not burn the family.
+    assert client.post(
+        "/api/v1/auth/token/refresh",
+        json={"refreshToken": one.json()["refreshToken"]},
+    ).status_code == 200
+    assert client.post(
+        "/api/v1/auth/token/refresh",
+        json={"refreshToken": two.json()["refreshToken"]},
+    ).status_code == 200
+
+
+def test_disabled_user_loses_access_and_refresh(client: TestClient) -> None:
+    first = token_login(client)
+    conn = m.connect(client.app.state.settings.db_path)
+    try:
+        conn.execute(
+            "UPDATE users SET status = 'disabled' WHERE user_id = 'u_1'"
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    assert client.get(
+        "/api/v1/auth/me",
+        headers={"Authorization": f"Bearer {first['accessToken']}"},
+    ).status_code == 401
+    assert client.post(
+        "/api/v1/auth/token/refresh",
+        json={"refreshToken": first["refreshToken"]},
+    ).status_code == 401
+
+
+def test_logout_revokes_the_whole_refresh_family(client: TestClient) -> None:
+    first = token_login(client)
+    rotated = client.post(
+        "/api/v1/auth/token/refresh",
+        json={"refreshToken": first["refreshToken"]},
+    )
+    assert rotated.status_code == 200, rotated.text
+    second = rotated.json()
+    assert client.post(
+        "/api/v1/auth/logout",
+        headers={"Authorization": f"Bearer {second['accessToken']}"},
+    ).status_code == 200
+    assert client.post(
+        "/api/v1/auth/token/refresh",
+        json={"refreshToken": second["refreshToken"]},
+    ).status_code == 401
 
 
 def test_api_keys_are_scoped_and_need_step_up(client: TestClient) -> None:

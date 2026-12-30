@@ -6,7 +6,11 @@
  * ignored — a newer backend must not crash an older UI.
  */
 
-import { fireUnauthorizedOnce, newTraceId } from "@/lib/api/client";
+import {
+  fireUnauthorizedOnce,
+  newTraceId,
+  refreshAccessToken,
+} from "@/lib/api/client";
 import type { WireEvent } from "@/lib/api/wire";
 import { SseParser } from "./parser";
 import type { TransportState } from "./transport";
@@ -23,6 +27,8 @@ export interface ConnectEventsOptions {
   onState?: (state: TransportState) => void;
   /** Tests inject a fake fetch; defaults to global fetch. */
   fetchImpl?: typeof fetch;
+  /** Cookie refresh hook; tests inject a fake. */
+  refreshImpl?: () => Promise<boolean>;
   /** Absolute origin for non-browser runners (Node fetch needs absolute URLs). */
   baseUrl?: string;
   backoffMs?: readonly number[];
@@ -48,6 +54,7 @@ export function connectEvents(options: ConnectEventsOptions): EventsConnection {
     onGap,
     onState,
     fetchImpl = fetch,
+    refreshImpl = refreshAccessToken,
     baseUrl = "",
     backoffMs = DEFAULT_BACKOFF,
     maxRetries = 8,
@@ -98,7 +105,7 @@ export function connectEvents(options: ConnectEventsOptions): EventsConnection {
       );
     });
 
-  async function attempt(tries: number): Promise<void> {
+  async function attempt(tries: number, authRetried = false): Promise<void> {
     controller = new AbortController();
     const url =
       `/api/v1/threads/${encodeURIComponent(threadId)}` +
@@ -118,6 +125,10 @@ export function connectEvents(options: ConnectEventsOptions): EventsConnection {
     if (closed || signal.aborted) return stop("closed");
 
     if (response.status === 401) {
+      if (!authRetried && await refreshImpl()) {
+        if (closed || signal.aborted) return stop("closed");
+        return attempt(tries, true);
+      }
       fireUnauthorizedOnce();
       return stop("unauthorized");
     }

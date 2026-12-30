@@ -110,11 +110,37 @@ describe("connectEvents", () => {
       afterSeq: 0,
       signal: new AbortController().signal,
       fetchImpl: vi.fn(() => Promise.resolve(sseResponse([], { status: 401 }))),
+      refreshImpl: async () => false,
       onEvent: () => undefined,
     });
     await expect(connection.done).resolves.toBe("unauthorized");
     expect(listener).toHaveBeenCalledTimes(1);
     window.removeEventListener(UNAUTHORIZED_EVENT, listener);
+  });
+
+  it("refreshes once on 401 and resumes the stream from afterSeq", async () => {
+    const events: number[] = [];
+    const auth = [401, 200];
+    const refresh = vi.fn(async () => true);
+    const connection = connectEvents({
+      threadId: "t1",
+      afterSeq: 4,
+      signal: new AbortController().signal,
+      fetchImpl: vi.fn(() => {
+        const status = auth.shift() ?? 200;
+        return Promise.resolve(
+          status === 401
+            ? sseResponse([], { status: 401 })
+            : sseResponse([event(5), event(6, "turn.finished")]),
+        );
+      }),
+      refreshImpl: refresh,
+      onEvent: (item) => events.push(item.seq),
+      backoffMs: [1],
+    });
+    await expect(connection.done).resolves.toBe("closed");
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(events).toEqual([5, 6]);
   });
 
   it("gives up after maxRetries with state error", async () => {

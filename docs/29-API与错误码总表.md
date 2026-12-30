@@ -26,7 +26,7 @@
 |---|---|
 | 登录态 | HttpOnly Cookie `poly_session` 或 `Authorization: Bearer <token>` |
 | query token | **禁止**；`?access_token=` 返回 `TOKEN_IN_QUERY` |
-| 刷新 | `POST /auth/refresh`，旋转 refresh token |
+| 刷新 | 浏览器 `POST /auth/refresh` 只依赖 HttpOnly Cookie 并旋转 refresh token；CLI/API 用 `/auth/token` + `/auth/token/refresh` 取 JSON token |
 | CSRF | Cookie 模式必须带 `X-CSRF-Token` |
 | 租户 | `X-Tenant-Id`；缺省用当前用户 default tenant |
 | 请求追踪 | 服务端生成 `traceId`，响应头 `X-Trace-Id` |
@@ -327,8 +327,10 @@
 
 | Method | Path | 说明 | 权限 |
 |---|---|---|---|
-| POST | `/auth/login` | 密码登录 | public |
-| POST | `/auth/refresh` | 刷新 token | session |
+| POST | `/auth/login` | 浏览器密码登录（只写 HttpOnly Cookie，不返回 token） | public |
+| POST | `/auth/token` | CLI/API 密码登录，返回 access/refresh token | public |
+| POST | `/auth/token/refresh` | CLI/API 刷新 token（JSON 请求体） | refresh token |
+| POST | `/auth/refresh` | 浏览器刷新 Cookie（响应不含 token） | refresh Cookie + CSRF |
 | POST | `/auth/logout` | 退出 | session |
 | GET | `/auth/me` | 当前用户/租户/权限 | session |
 | GET/PUT | `/auth/me/personality` | 读取 / 保存或清除 MBTI 偏好 | session |

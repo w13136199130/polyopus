@@ -123,6 +123,7 @@ def rotate_session(
     ttl_seconds: int,
     user_agent: str | None = None,
     ip: str | None = None,
+    grace_seconds: int = 0,
 ) -> tuple[str, str, User]:
     """Rotate a refresh token; reuse of a rotated token revokes the family."""
     now = int(time.time())
@@ -133,7 +134,31 @@ def rotate_session(
     if row is None:
         raise AppError("AUTH_FAILED")
     family = str(row["family_id"] or row["session_id"])
+    if int(row["expires_at"]) < now:
+        raise AppError("TOKEN_EXPIRED")
+    user_row = conn.execute(
+        "SELECT * FROM users WHERE user_id = ? AND deleted_at IS NULL",
+        (row["user_id"],),
+    ).fetchone()
+    if user_row is None or str(user_row["status"]) != "active":
+        raise AppError("UNAUTHORIZED", details={"reason": "user_disabled"})
     if row["revoked_at"] is not None:
+        used_at = row["used_at"]
+        if (
+            grace_seconds > 0
+            and used_at is not None
+            and now - int(used_at) <= grace_seconds
+        ):
+            # Concurrent tabs refreshing the same cookie: mint a sibling in
+            # the same family instead of treating the race as theft. Logout
+            # and disabled users never reach this branch (revoked_at is set
+            # without used_at / no active user).
+            user = _row_to_user(user_row)
+            session_id, refresh = create_session(
+                conn, user, ttl_seconds=ttl_seconds,
+                user_agent=user_agent, ip=ip, family_id=family,
+            )
+            return session_id, refresh, user
         # Replay of a used refresh token: burn every descendant session.
         conn.execute(
             "UPDATE sessions SET revoked_at = ? WHERE family_id = ? "
@@ -142,14 +167,6 @@ def rotate_session(
         )
         conn.commit()
         raise AppError("UNAUTHORIZED", details={"reason": "refresh_reuse"})
-    if int(row["expires_at"]) < now:
-        raise AppError("TOKEN_EXPIRED")
-    user_row = conn.execute(
-        "SELECT * FROM users WHERE user_id = ? AND deleted_at IS NULL",
-        (row["user_id"],),
-    ).fetchone()
-    if user_row is None:
-        raise AppError("UNAUTHORIZED")
     conn.execute(
         "UPDATE sessions SET revoked_at = ?, used_at = ? WHERE session_id = ?",
         (now, now, row["session_id"]),
@@ -188,6 +205,8 @@ def load_session(conn: sqlite3.Connection, session_id: str) -> Session:
     ).fetchone()
     if user_row is None:
         raise AppError("UNAUTHORIZED")
+    if str(user_row["status"]) != "active":
+        raise AppError("UNAUTHORIZED", details={"reason": "user_disabled"})
     return Session(
         session_id=session_id,
         user=_row_to_user(user_row),
@@ -197,8 +216,16 @@ def load_session(conn: sqlite3.Connection, session_id: str) -> Session:
 
 
 def revoke_session(conn: sqlite3.Connection, session_id: str) -> None:
+    """Revoke the whole refresh family (every tab/access sibling)."""
+    row = conn.execute(
+        "SELECT family_id FROM sessions WHERE session_id = ?", (session_id,),
+    ).fetchone()
+    if row is None:
+        return
+    family = str(row["family_id"] or session_id)
     conn.execute(
-        "UPDATE sessions SET revoked_at = ? WHERE session_id = ? AND revoked_at IS NULL",
-        (int(time.time()), session_id),
+        "UPDATE sessions SET revoked_at = ? WHERE (family_id = ? OR session_id = ?)"
+        " AND revoked_at IS NULL",
+        (int(time.time()), family, session_id),
     )
     conn.commit()

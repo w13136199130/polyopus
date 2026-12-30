@@ -60,7 +60,7 @@ def isolated_pg_dsn() -> Iterator[str]:
 
 
 def _login(client: Any, password: str) -> dict[str, str]:
-    response = client.post("/api/v1/auth/login", json={
+    response = client.post("/api/v1/auth/token", json={
         "username": "admin", "password": password,
     })
     assert response.status_code == 200, response.text

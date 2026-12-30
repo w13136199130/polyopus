@@ -104,7 +104,7 @@ class Api:
 
     def login(self, username: str = "admin", password: str = ADMIN_PASSWORD) -> None:
         data = self.call(
-            "POST", "/api/v1/auth/login",
+            "POST", "/api/v1/auth/token",
             {"username": username, "password": password},
         )
         self.token = str(data["accessToken"])

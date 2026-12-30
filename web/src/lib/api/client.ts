@@ -47,10 +47,12 @@ interface Envelope {
 }
 
 let unauthorizedInFlight = false;
+let refreshInFlight: Promise<boolean> | null = null;
 
 /** Test hook: reset the single-flight latch (also cleared on login success). */
 export function resetUnauthorizedLatch(): void {
   unauthorizedInFlight = false;
+  refreshInFlight = null;
 }
 
 /** Fire the global unauthorized event once per episode (also used by the SSE client on stream 401). */
@@ -74,6 +76,8 @@ export function newTraceId(): string {
 export interface ApiFetchOptions extends RequestInit {
   /** 401 does not fire the global unauthorized event (login, boot probe). */
   skipUnauthorized?: boolean;
+  /** Do not attempt the cookie refresh flow (login itself). */
+  skipAuthRefresh?: boolean;
 }
 
 const UNSAFE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
@@ -88,28 +92,84 @@ export function readCsrfToken(): string {
   return part ? decodeURIComponent(part.slice("poly_csrf=".length)) : "";
 }
 
+/**
+ * Single-flight cookie refresh. Concurrent 401s across API calls wait for the
+ * same POST /auth/refresh; the server returns rotated HttpOnly cookies only.
+ */
+export function refreshAccessToken(): Promise<boolean> {
+  if (refreshInFlight) return refreshInFlight;
+  const csrf = readCsrfToken();
+  refreshInFlight = (async () => {
+    try {
+      const response = await fetch(`${BASE}/auth/refresh`, {
+        method: "POST",
+        credentials: "include",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Trace-Id": newTraceId(),
+          "Accept-Language": getLocale(),
+          ...(csrf ? { "X-CSRF-Token": csrf } : {}),
+        },
+        body: "{}",
+      });
+      await response.text();
+      return response.ok;
+    } catch {
+      return false;
+    } finally {
+      refreshInFlight = null;
+    }
+  })();
+  return refreshInFlight;
+}
+
+const NO_REFRESH_PREFIXES = [
+  "/auth/login",
+  "/auth/logout",
+  "/auth/refresh",
+  "/auth/token",
+];
+
 export async function apiFetch<T>(
   path: string,
   options: ApiFetchOptions = {},
 ): Promise<T> {
-  const { skipUnauthorized, headers, ...init } = options;
+  const { skipUnauthorized, skipAuthRefresh, headers, ...init } = options;
   const method = (init.method ?? "GET").toUpperCase();
-  const csrf = UNSAFE_METHODS.has(method) ? readCsrfToken() : "";
   const isForm = typeof FormData !== "undefined" && init.body instanceof FormData;
-  const response = await fetch(`${BASE}${path}`, {
-    ...init,
-    credentials: "include",
-    headers: {
-      ...(isForm ? {} : { "Content-Type": "application/json" }),
-      "X-Trace-Id": newTraceId(),
-      "Accept-Language": getLocale(),
-      ...(csrf ? { "X-CSRF-Token": csrf } : {}),
-      ...(headers as Record<string, string> | undefined),
-    },
-  });
+  const send = () => {
+    const csrf = UNSAFE_METHODS.has(method) ? readCsrfToken() : "";
+    return fetch(`${BASE}${path}`, {
+      ...init,
+      credentials: "include",
+      headers: {
+        ...(isForm ? {} : { "Content-Type": "application/json" }),
+        "X-Trace-Id": newTraceId(),
+        "Accept-Language": getLocale(),
+        ...(csrf ? { "X-CSRF-Token": csrf } : {}),
+        ...(headers as Record<string, string> | undefined),
+      },
+    });
+  };
 
-  const text = await response.text();
-  const body: unknown = text ? (JSON.parse(text) as unknown) : {};
+  let response = await send();
+  let text = await response.text();
+  let body: unknown = text ? (JSON.parse(text) as unknown) : {};
+  const canRefresh = !skipAuthRefresh
+    && !NO_REFRESH_PREFIXES.some((prefix) => path.startsWith(prefix));
+  const envelope = (body ?? {}) as Envelope;
+  const refreshableCode = envelope.error?.code === "UNAUTHORIZED"
+    || envelope.error?.code === "TOKEN_EXPIRED";
+  if (
+    response.status === 401
+    && canRefresh
+    && refreshableCode
+    && await refreshAccessToken()
+  ) {
+    response = await send();
+    text = await response.text();
+    body = text ? (JSON.parse(text) as unknown) : {};
+  }
 
   if (!response.ok) {
     const env = (body ?? {}) as Envelope;

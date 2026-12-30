@@ -144,7 +144,7 @@ export interface KnowledgeSearchKb { kbId: string; name: string }
 export interface KnowledgeSearchResult { aclFiltered?: number; candidateCount?: number; components?: { embedding: number; lexical: number }; embedding?: KnowledgeEmbeddingInfo; fallback?: string; hits: Array<KnowledgeHit>; kb?: KnowledgeSearchKb; latencyMs?: number; mode?: string; reason?: string; status: "ok" | "abstain"; vectorBackend?: string | null }
 export interface KnowledgeVectorBackend { available: boolean; detail?: string | null; engine: string; version?: string | null }
 export interface LoginBody { mfa_code?: string | null; password: string; tenant?: string | null; username: string }
-export interface LoginResponse { accessToken: string; expiresIn: number; limits?: UploadLimits; refreshToken?: string; user: SessionUser }
+export interface LoginResponse { expiresIn: number; limits?: UploadLimits; user: SessionUser }
 export interface MediaBody { count?: number; model?: string | null; prompt: string; size?: string | null }
 export interface MemoryCreateBody { agentId?: string | null; confidence?: number; evidence?: Record<string, unknown> | null; kind: "fact" | "preference" | "episode" | "profile" | "skill"; text: string }
 export interface MemoryPatchBody { reason?: string | null; status?: "active" | "retired" | "pending_review" | null; text?: string | null }
@@ -187,6 +187,7 @@ export interface QuotaCsvBody { csv: string }
 export interface ReassignBody { executor?: "builtin" | "codex" | "claude_code" | "dsh" | null; note?: string | null }
 export interface ReauthBody { mfa_code?: string | null; password: string }
 export interface RefreshBody { refresh_token?: string | null }
+export interface RefreshResponse { expiresIn: number }
 export interface RoleCreateBody { allowedBackendTypes?: Array<string> | null; description?: string | null; maxAgents?: number | null; monthlyTokenLimit?: number | null; name: string; permissions: Array<string>; storageRoots?: Array<string> | null }
 export interface RoleUpdateBody { allowedBackendTypes?: Array<string> | null; description?: string | null; maxAgents?: number | null; monthlyTokenLimit?: number | null; name?: string | null; permissions?: Array<string> | null; storageRoots?: Array<string> | null }
 export interface RollbackBody { version: number }
@@ -248,6 +249,8 @@ export interface ThreadDeleteResponse { compact?: boolean; ok: boolean; threadId
 export interface ThreadListResponse { items: Array<Thread> }
 export interface ThreadSettings { approvalPolicy?: "ask" | "auto"; approvedTools?: Array<string>; connectorIds?: Array<string>; dismissedTaskTurns?: Array<string>; kbIds?: Array<string>; mode?: "act" | "ask" | "plan"; model?: string; subagentIds?: Array<string>; ticketCards?: Record<string, string>; [key: string]: unknown }
 export interface ThreadTraceResponse { items: Array<TraceEvent> }
+export interface TokenRefreshResponse { accessToken: string; expiresIn: number; refreshToken: string }
+export interface TokenResponse { accessToken: string; expiresIn: number; limits?: UploadLimits; refreshToken: string; user: SessionUser }
 export interface ToolPatchBody { enabledGlobal: boolean }
 export interface ToolToggleBody { enabled: boolean; toolKey: string }
 export interface TopicPatchBody { summary?: string | null; title?: string | null }
@@ -551,6 +554,8 @@ export const OPENAPI_ROUTES = {
   "POST /api/v1/auth/mfa/totp/verify": "mfa_verify_api_v1_auth_mfa_totp_verify_post",
   "POST /api/v1/auth/reauth": "reauth_api_v1_auth_reauth_post",
   "POST /api/v1/auth/refresh": "refresh_api_v1_auth_refresh_post",
+  "POST /api/v1/auth/token": "token_api_v1_auth_token_post",
+  "POST /api/v1/auth/token/refresh": "token_refresh_api_v1_auth_token_refresh_post",
   "POST /api/v1/channels": "create_channel_api_v1_channels_post",
   "POST /api/v1/channels/{channel_id}/probe": "probe_channel_api_v1_channels__channel_id__probe_post",
   "POST /api/v1/channels/{channel_id}/routes/test": "test_channel_route_api_v1_channels__channel_id__routes_test_post",
@@ -4648,14 +4653,42 @@ export interface OpenApiOperations {
     operationId: "refresh_api_v1_auth_refresh_post";
     method: "POST";
     path: "/api/v1/auth/refresh";
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: RefreshResponse;
+    responses: {
+    "200": RefreshResponse;
+    };
+  };
+  "POST /api/v1/auth/token": {
+    operationId: "token_api_v1_auth_token_post";
+    method: "POST";
+    path: "/api/v1/auth/token";
+  requestBody: LoginBody;
+    parameters: {
+      path: Record<string, never>;
+      query: Record<string, never>;
+    };
+    response: TokenResponse;
+    responses: {
+    "200": TokenResponse;
+    "422": HTTPValidationError;
+    };
+  };
+  "POST /api/v1/auth/token/refresh": {
+    operationId: "token_refresh_api_v1_auth_token_refresh_post";
+    method: "POST";
+    path: "/api/v1/auth/token/refresh";
   requestBody: RefreshBody;
     parameters: {
       path: Record<string, never>;
       query: Record<string, never>;
     };
-    response: Record<string, unknown>;
+    response: TokenRefreshResponse;
     responses: {
-    "200": Record<string, unknown>;
+    "200": TokenRefreshResponse;
     "422": HTTPValidationError;
     };
   };

@@ -1,5 +1,5 @@
 {
-  "count": 403,
+  "count": 405,
   "ops": [
     {
       "method": "DELETE",
@@ -1128,6 +1128,14 @@
     {
       "method": "POST",
       "path": "/api/v1/auth/refresh"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/token"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/token/refresh"
     },
     {
       "method": "POST",

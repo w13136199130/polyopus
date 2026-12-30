@@ -147,6 +147,10 @@ class Settings(BaseSettings):
     skill_prompt_mode: Literal["index", "full"] = "index"
     access_ttl_seconds: int = 8 * 3600
     session_ttl_seconds: int = 30 * 86400
+    # Concurrent tabs may present the same refresh token milliseconds apart.
+    # Let that narrow grace window mint sibling sessions; real replay after
+    # the window still burns the whole session family.
+    refresh_grace_seconds: int = 10
     # absolute link base for outbound replies (V05-08); the reply payload's
     # `link` is `{public_base_url}/tasks?ticketId=...`
     public_base_url: str = "http://127.0.0.1:8000"

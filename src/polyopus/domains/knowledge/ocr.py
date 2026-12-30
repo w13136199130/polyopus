@@ -239,7 +239,7 @@ def _render_pdf_pages(raw: bytes, max_pages: int) -> list[bytes]:
     """Render PDF pages to PNG bytes via PyMuPDF or pdftoppm."""
     limit = max(1, int(max_pages))
     if _has_module("fitz"):
-        import fitz  # type: ignore[import-not-found]
+        import fitz  # type: ignore[import-untyped]
 
         doc = fitz.open(stream=raw, filetype="pdf")
         try:

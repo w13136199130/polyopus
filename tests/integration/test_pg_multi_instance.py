@@ -167,7 +167,7 @@ def test_two_instances_share_pg_rows_and_s3_files(
         TestClient(create_app(settings_a)) as client_a,
         TestClient(create_app(settings_b)) as client_b,
     ):
-        login = client_a.post("/api/v1/auth/login", json={
+        login = client_a.post("/api/v1/auth/token", json={
             "username": "admin", "password": "multi-pw",
         })
         assert login.status_code == 200, login.text

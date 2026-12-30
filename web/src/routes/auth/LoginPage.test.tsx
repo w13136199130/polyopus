@@ -52,7 +52,6 @@ describe("LoginPage", () => {
       "/auth/login": {
         status: 200,
         body: {
-          accessToken: "t",
           user: { userId: "u", tenantId: "t", username: "admin", displayName: "Admin", isOwner: true },
         },
       },
@@ -65,8 +64,10 @@ describe("LoginPage", () => {
     await userEvent.click(screen.getByRole("button", { name: /登录/ }));
 
     await waitFor(() => expect(screen.getByText(LANDING)).toBeInTheDocument());
-    const [, loginCall] = fetchMock.mock.calls;
-    expect(String(loginCall?.[0])).toContain("/api/v1/auth/login");
+    const loginCall = fetchMock.mock.calls.find(
+      ([input]) => String(input).includes("/auth/login"),
+    );
+    expect(loginCall).toBeDefined();
   });
 
   it("mfa-enabled login asks for the code and retries with mfaCode", async () => {
@@ -97,7 +98,6 @@ describe("LoginPage", () => {
         expect(body.mfaCode).toBe("123456");
         return Promise.resolve(new Response(
           JSON.stringify({
-            accessToken: "t",
             user: {
               userId: "u", tenantId: "t", username: "admin",
               displayName: "Admin", isOwner: true,
