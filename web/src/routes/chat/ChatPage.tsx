@@ -135,7 +135,6 @@ export function ChatPage() {
   const locale = useLocale();
   const slashCommandsQuery = useSlashCommands(locale);
   const textAssistMutation = useTextAssist();
-  const contextUsageQuery = useThreadContext(threadId, Boolean(threadId), 15_000);
   const compactThread = useCompactThread();
 
   const [restored, setRestored] = useState<string | null>(null);
@@ -246,6 +245,9 @@ export function ChatPage() {
   const latestTurnId = [...(messagesQuery.data?.items ?? [])]
     .reverse()
     .find((message) => message.turnId)?.turnId ?? null;
+  const contextUsageQuery = useThreadContext(
+    threadId, Boolean(threadId), 15_000, snapshot.turnId ?? latestTurnId,
+  );
   const activeSteerTurnId = snapshot.turnId ?? latestTurnId;
   const { enqueue, handleQueue, handleRemoveQueued, composerQueued } =
     useChatSteerQueue({
@@ -974,6 +976,7 @@ export function ChatPage() {
 
       <ContextBudgetDialog
         threadId={threadId}
+        turnId={latestTurnId}
         open={contextOpen}
         onOpenChange={setContextOpen}
         canWrite={canWrite && !threadReadOnly}

@@ -109,6 +109,37 @@ def estimate_messages_tokens(
     )
 
 
+def tool_specs_payload(tools: Any) -> list[dict[str, object]]:
+    """Provider-shaped tool-schema payload used for budget and manifests."""
+    payload: list[dict[str, object]] = []
+    for tool in tools or ():
+        name = str(getattr(tool, "name", "") or "")
+        if not name:
+            continue
+        payload.append({
+            "type": "function",
+            "function": {
+                "name": name.replace(".", "_"),
+                "description": str(getattr(tool, "description", "") or ""),
+                "parameters": (
+                    getattr(tool, "parameters_json_schema", None) or {}
+                ),
+            },
+        })
+    return payload
+
+
+def estimate_tool_specs_tokens(tools: Any) -> int:
+    """Estimate the provider tool-schema payload actually sent for a request."""
+    payload = tool_specs_payload(tools)
+    if not payload:
+        return 0
+    encoded = json.dumps(
+        payload, ensure_ascii=False, separators=(",", ":"), default=str,
+    )
+    return estimate_text_tokens(encoded)
+
+
 def context_window(caps: ModelCaps | Any) -> int:
     raw = getattr(caps, "max_input_tokens", None)
     try:
@@ -238,6 +269,8 @@ __all__ = [
     "context_window",
     "estimate_message_tokens",
     "estimate_messages_tokens",
+    "estimate_tool_specs_tokens",
+    "tool_specs_payload",
     "estimate_text_tokens",
     "estimate_tokens",
     "input_budget",

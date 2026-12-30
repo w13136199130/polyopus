@@ -49,6 +49,10 @@ def _ref(name: str) -> dict[str, Any]:
     return {"$ref": f"#/components/schemas/{name}"}
 
 
+def _nref(name: str) -> dict[str, Any]:
+    return {"oneOf": [{"$ref": f"#/components/schemas/{name}"}, {"type": "null"}]}
+
+
 def _enum(*values: str) -> dict[str, Any]:
     return {"type": "string", "enum": list(values)}
 
@@ -198,14 +202,31 @@ SCHEMAS["ContextSegmentName"] = _enum(
 _model("ContextSegment", {
     "name": _ref("ContextSegmentName"), "tokens": _int(), "budget": _int(),
 }, ("name", "tokens", "budget"))
+_model("ContextDropItem", {
+    "name": _str(), "reason": _str(), "count": _int(),
+}, ("name", "reason"))
+_model("ContextManifestInfo", {
+    "manifestId": _str(), "turnId": _str(), "runId": _str(),
+    "round": _int(), "kind": _str(), "model": _str(), "provider": _str(),
+    "requestedModel": _str(), "parentManifestId": _str(), "createdAt": _int(),
+    "notice": _str(), "degradedReason": _str(), "toolsTokens": _int(),
+    "messageCount": _int(),
+}, ("manifestId",))
 _model("ContextUsage", {
     "threadId": _str(), "window": _int(), "used": _int(),
     "segments": _arr(_ref("ContextSegment")), "compactedAt": _nint(),
     "snapshotCount": _int(),
+    "source": _enum("manifest", "estimate"), "estimated": _bool(),
+    "inputBudget": _int(), "outputReserve": _int(), "outputLimit": _int(),
+    "dropped": _arr(_ref("ContextDropItem")),
+    "manifest": _nref("ContextManifestInfo"),
 }, ("threadId", "window", "used", "segments"))
 _model("CompactResult", {
     "beforeTokens": _int(), "afterTokens": _int(), "strategy": _str(),
     "snapshotRef": _str(), "probesPassed": _bool(),
+    "degraded": _bool(), "degradedReason": _str(), "summarySource": _str(),
+    "coveredSeqFrom": _int(), "coveredSeqTo": _int(),
+    "sourceHash": _str(), "summaryHash": _str(), "previousSnapshotId": _str(),
 }, ("beforeTokens", "afterTokens", "strategy", "probesPassed"))
 
 _model("ThreadDeleteResponse", {

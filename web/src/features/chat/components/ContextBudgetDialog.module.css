@@ -29,6 +29,50 @@
   font-size: 12px;
 }
 
+.sourceRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.sourceActual,
+.sourceEstimate {
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: 11px;
+}
+
+.sourceActual {
+  color: var(--text-2);
+  background: var(--surface-2, transparent);
+}
+
+.sourceEstimate {
+  color: var(--amber);
+  background: var(--amber-soft);
+}
+
+.note,
+.warning {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.note {
+  color: var(--text-3);
+}
+
+.warning {
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--amber-soft);
+  color: var(--amber);
+}
+
 .bar {
   height: 8px;
   border-radius: 999px;

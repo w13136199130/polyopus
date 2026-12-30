@@ -17,6 +17,7 @@ from polyopus.domains.agents import models as agents_registry
 from polyopus.domains.attention import service as attention_service
 from polyopus.domains.capabilities.manifest import capabilities_hash
 from polyopus.domains.capabilities.snapshot import manifest_for_snapshot
+from polyopus.domains.conversations import context_manifest as context_manifest_svc
 from polyopus.domains.conversations import runs as runs_svc
 from polyopus.domains.security import ai_guard
 from polyopus.kernel.models import FakeModel
@@ -49,7 +50,9 @@ from polyopus.workers.engine_common import (
 )
 from polyopus.workers.engine_context import (
     _agent_of,
+    _effective_kb_ids,
     _harvest_memory,
+    _kb_evidence,
     _open_ask_attention,
     _scoped_workspace,
     _session_with_snapshot,
@@ -73,7 +76,10 @@ from polyopus.workers.tool_runtime import (
 from polyopus.workers.turn_checkpoint import (
     HEARTBEAT_INTERVAL_SECONDS,
     LEASE_TTL_SECONDS,
+    _deserialize_messages,
+    _load_checkpoint,
     _message_blocks,
+    _serialize_messages,
     _StreamState,
 )
 from polyopus.workers.turn_finalize import _cancel_turn, _finish
@@ -163,6 +169,28 @@ def resume_after_approval(
         ttl=LEASE_TTL_SECONDS, interval=HEARTBEAT_INTERVAL_SECONDS,
     )
     _set_turn_status(conn, turn_id, "running")
+
+    current_session_hash = context_manifest_svc.settings_hash(session)
+    current_model_hint = model_hint
+    current_resolved_model = resolved.model
+    pause = _load_checkpoint(conn, turn_id)
+    pause_ctx = (
+        pause.get("approval") if isinstance(pause, dict) else None
+    )
+    if not isinstance(pause_ctx, dict):
+        pause_ctx = None
+    stored_model_hint = ""
+    if pause_ctx is not None:
+        stored_model_hint = str(
+            pause_ctx.get("model_hint")
+            or pause_ctx.get("requested_model")
+            or ""
+        )
+    if stored_model_hint and stored_model_hint != resolved.model:
+        # The approval was granted against this model/context. Keep the
+        # pre-approval model for the restored request; policy still uses the
+        # current rules below.
+        resolved = registry.resolve(stored_model_hint)
 
     approval = conn.execute(
         "SELECT * FROM approvals WHERE turn_id = ? ORDER BY id DESC LIMIT 1",
@@ -501,9 +529,11 @@ def resume_after_approval(
             tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
         ),
     )
-    # The final round must see the same expert prefix + history as the first
-    # round; only the tool exchange is new.
+    # The restored request uses the exact pre-approval wire base; re-assembling
+    # the current context happens only to detect memory/KB/settings drift and
+    # as an explicit degraded fallback when no pause checkpoint exists.
     from polyopus.config import load_settings
+    from polyopus.domains import memory as memory_svc
     from polyopus.domains.conversations import context_state, token_budget
 
     context_data_dir = Path(load_settings().data_dir)
@@ -511,11 +541,35 @@ def resume_after_approval(
         conn, tenant_id=tenant_id, thread_id=thread_id,
         data_dir=context_data_dir,
     )
-    base_messages, context_stats = context_svc.assemble(
-        system_prompt=_mode_prompt(agent_ctx.system_prompt, mode),
+    approval_agent_id = _agent_of(conn, thread_id)
+    memory_hints = memory_svc.recall(
+        conn, tenant_id, approval_agent_id, user_content,
+        owner_id=memory_svc.owner_of_thread(conn, thread_id),
+    )
+    current_memory_block = ""
+    if memory_hints:
+        lines = "\n".join(
+            f"- [{hint['kind']}] {hint['text']}" for hint in memory_hints
+        )
+        current_memory_block = f"已知记忆（供参考）：\n{lines}"
+    current_kb_context, _ = _kb_evidence(
+        conn, tenant_id=tenant_id, query=user_content,
+        kb_ids=_effective_kb_ids(session, snapshot),
+    )
+    approval_briefing = _dispatch_briefing(session)
+    approval_briefing_tokens = token_budget.estimate_tokens(
+        approval_briefing,
+    ) if approval_briefing else 0
+    approval_output_reserve = token_budget.output_reserve(resolved.caps)
+    approval_input_budget = max(
+        512, resolved.caps.max_input_tokens - approval_output_reserve,
+    )
+    assembled_messages, context_stats = context_svc.assemble(
+        system_prompt=_mode_prompt(agent_ctx.base_prompt, mode),
+        skills_prompt=agent_ctx.skills_prompt,
         agent_name=agent_ctx.name,
-        memory="",
-        knowledge="",
+        memory=current_memory_block,
+        knowledge=current_kb_context or "",
         history=context_svc.message_history(
             conn, tenant_id=tenant_id, thread_id=thread_id,
             data_dir=context_data_dir,
@@ -529,15 +583,16 @@ def resume_after_approval(
         ),
         current_user_content=user_content,
         max_input_tokens=resolved.caps.max_input_tokens,
-        output_reserve=token_budget.output_reserve(resolved.caps),
+        output_reserve=approval_output_reserve,
         summary=str(snapshot_ctx.get("summary") or "") if snapshot_ctx else "",
+        extra_tokens=approval_briefing_tokens,
         calibration=token_budget.calibration_ratio(
             conn, tenant_id=tenant_id, model=resolved.model,
         ),
     )
-    output_limit = token_budget.request_output_budget(
-        resolved.caps, input_tokens=context_stats.estimated_tokens,
-    )
+    current_wire_base = list(_with_system_briefing(
+        assembled_messages, approval_briefing,
+    ))
     exchange: list[gateway_types.ChatMessage] = [
         gateway_types.ChatMessage(
             role="assistant", content="",
@@ -569,7 +624,90 @@ def resume_after_approval(
     except Exception:  # noqa: BLE001 - replay only enables retry
         pass
     runs_svc.clear_retry(conn, turn_id=turn_id)
-    messages: list[gateway_types.ChatMessage] = [*base_messages, *exchange]
+    pause_data = pause_ctx or {}
+    restored_base: list[gateway_types.ChatMessage] | None = None
+    if pause_data.get("base_messages") is not None:
+        restored_base = _deserialize_messages(pause_data.get("base_messages"))
+    restored = bool(restored_base)
+    messages: list[gateway_types.ChatMessage]
+    if restored_base:
+        tail = _deserialize_messages(pause_data.get("tail_messages"))
+        assistant_message = (
+            tail[0]
+            if tail and tail[0].role == "assistant" and tail[0].tool_calls
+            else None
+        )
+        if assistant_message is not None:
+            results = {
+                str(message.tool_call_id): message
+                for message in tail[1:]
+                if message.role == "tool" and message.tool_call_id
+            }
+            results[call_id] = gateway_types.ChatMessage(
+                role="tool",
+                content=ai_guard.wrap_untrusted_tool_output(
+                    output_json[:4000], tool_key=internal,
+                ),
+                tool_call_id=call_id,
+            )
+            # Drop pending calls without a result (they were never executed);
+            # the assistant tool_calls message and its tool results stay paired.
+            calls = [
+                call for call in assistant_message.tool_calls
+                if call.id in results
+            ]
+            if call_id not in {call.id for call in calls}:
+                calls.append(gateway_types.ToolCallMessagePart(
+                    id=call_id, name=wire_name, arguments_json=arguments_json,
+                ))
+            messages = [
+                *restored_base,
+                gateway_types.ChatMessage(
+                    role="assistant",
+                    content=assistant_message.content,
+                    reasoning_content=assistant_message.reasoning_content,
+                    tool_calls=tuple(calls),
+                ),
+                *(results[call.id] for call in calls),
+            ]
+        else:
+            messages = [*restored_base, *exchange]
+    else:
+        messages = [*assembled_messages, *exchange]
+
+    changes: list[str] = []
+    if pause_ctx is not None:
+        if current_session_hash != str(pause_data.get("settings_hash") or ""):
+            changes.append("settings")
+        if stored_model_hint and (
+            current_model_hint != stored_model_hint
+            or current_resolved_model != resolved.model
+        ):
+            changes.append("model")
+        if run_capabilities_hash != str(
+            pause_data.get("capabilities_hash") or "",
+        ):
+            changes.append("capabilities")
+        if restored_base and _serialize_messages(restored_base) != _serialize_messages(
+            current_wire_base,
+        ):
+            changes.append("context")
+    else:
+        changes.append("restore_missing")
+    notice = ""
+    if "restore_missing" in changes:
+        notice = "approval_checkpoint_missing"
+    elif changes:
+        notice = "approval_context_changed:" + ",".join(changes)
+
+    prepared = context_manifest_svc.prepare_wire(
+        messages, (),
+        max_input_tokens=resolved.caps.max_input_tokens,
+        output_reserve=approval_output_reserve,
+    )
+    output_limit = token_budget.request_output_budget(
+        resolved.caps, input_tokens=prepared.wire_input_tokens,
+    )
     source: gateway_types.ModelGateway
     if resolved.fake:
         source = FakeModel(chunk_words=cfg.chunk_words, delay_seconds=cfg.delay_seconds)
@@ -577,9 +715,55 @@ def resume_after_approval(
         source = resolved.gateway
     request = gateway_types.ModelRequest(
         model=resolved.model,
-        messages=_with_system_briefing(messages, _dispatch_briefing(session)),
-        max_output_tokens=output_limit, tools=(), tenant_id=tenant_id,
+        messages=prepared.messages,
+        max_output_tokens=output_limit, tools=prepared.tools, tenant_id=tenant_id,
     )
+    manifest = context_manifest_svc.record_manifest(
+        conn,
+        tenant_id=tenant_id, thread_id=thread_id, turn_id=turn_id,
+        run_id=run_id, round=int(prior_rounds or 0) + 1, kind="approval",
+        request=request, requested_model=stored_model_hint or resolved.model,
+        effective_model=resolved.model, provider=resolved.provider_id,
+        caps=resolved.caps, settings_hash_value=current_session_hash,
+        capabilities_hash=run_capabilities_hash,
+        window_tokens=token_budget.context_window(resolved.caps),
+        input_budget=approval_input_budget,
+        output_reserve=approval_output_reserve,
+        parent_manifest_id=(
+            str(pause_data.get("manifest_id") or "") if pause_ctx else ""
+        ),
+        notice=notice,
+        dropped=context_manifest_svc.merge_dropped(
+            [] if restored else context_manifest_svc.dropped_from_stats(context_stats),
+            prepared.dropped,
+        ),
+        degraded_reason=(
+            "wire_context_over_budget" if prepared.over_budget
+            else (
+                "compaction_degraded"
+                if snapshot_ctx and snapshot_ctx.get("degraded") else ""
+            )
+        ),
+    )
+    if changes:
+        store.append(
+            thread_id,
+            (
+                "context.approval_restore_missing"
+                if "restore_missing" in changes
+                else "context.approval_changed"
+            ),
+            {
+                "turn_id": turn_id,
+                "run_id": run_id,
+                "changed": changes,
+                "notice": notice,
+                "manifest_id": str(manifest["manifestId"]),
+                "parent_manifest_id": str(manifest["parentManifestId"]),
+                "model": resolved.model,
+            },
+            tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
+        )
     try:
         asyncio.run(
             _stream_round(

@@ -612,6 +612,31 @@ export const CHAT_EN: Record<string, string> = {
   "继续生成": "Continue generating",
   "请从刚才截断处继续输出，不要重复已生成的内容。":
     "Please continue from where the previous answer was truncated; do not repeat what has already been generated.",
+  "更早历史": "Older history",
+  "图片": "Images",
+  "、": ", ",
+  "（截断）": " (truncated)",
+  "实际模型请求": "Actual model request",
+  "估算（尚未记录真实请求 manifest）":
+    "Estimate (no actual model-request manifest yet)",
+  "回合 {turn} · 第 {round} 轮": "Turn {turn} · round {round}",
+  "没有实际请求 manifest 时只能按当前设置估算，结果可能不同于真实请求。":
+    "Without an actual request manifest this is only an estimate from current settings and may differ from the real request.",
+  "审批等待期间检测到设置/上下文变化；本次仍使用审批前的上下文。":
+    "Settings/context changed while waiting for approval; this request still uses the pre-approval context.",
+  "未找到审批暂停检查点，本次恢复了当前上下文（已标记降级）。":
+    "The approval checkpoint was missing; this request fell back to current context and is marked degraded.",
+  "本次请求上下文标记为降级：{reason}":
+    "This request's context is marked degraded: {reason}",
+  "已丢弃：{items}": "Dropped: {items}",
+  "请求模型：{model}": "Request model: {model}",
+  "工具定义 {n} tokens": "Tool definitions {n} tokens",
+  "（摘要已降级：{reason}）": " (summary degraded: {reason})",
+  "摘要探针校验失败": "Summary probes failed validation",
+  "估算上下文用量 {pct}%：{used} / {window} tokens":
+    "Estimated context usage {pct}%: {used} / {window} tokens",
+  "估算上下文用量 {pct}%": "Estimated context usage {pct}%",
+  "估算 {pct}%": "Estimate {pct}%",
 };
 
 export function chatText(

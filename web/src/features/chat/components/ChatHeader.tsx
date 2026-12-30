@@ -31,7 +31,12 @@ interface Props {
   onOpenSessions: () => void;
   onOpenContext?: () => void;
   /** Live context usage for the header ring (G-CHAT-03). */
-  contextUsage?: { used: number; window: number } | null;
+  contextUsage?: {
+    used: number;
+    window: number;
+    /** True when no actual request manifest exists for the target turn. */
+    estimated?: boolean;
+  } | null;
 }
 
 function initials(name: string | undefined): string {
@@ -53,8 +58,11 @@ export function ChatHeader({
   const title = thread?.title || fallbackTitle || ct("新对话");
   const contextPct = contextPercent(contextUsage);
   const hot = contextHot(contextPct);
+  const estimated = contextUsage?.estimated === true;
   const contextTitle = contextUsage
-    ? ct("上下文用量 {pct}%：{used} / {window} tokens", {
+    ? ct(estimated
+      ? "估算上下文用量 {pct}%：{used} / {window} tokens"
+      : "上下文用量 {pct}%：{used} / {window} tokens", {
       pct: contextPct,
       used: contextUsage.used.toLocaleString(),
       window: contextUsage.window.toLocaleString(),
@@ -149,7 +157,9 @@ export function ChatHeader({
           onClick={onOpenContext}
           title={contextTitle}
           aria-label={contextUsage
-            ? ct("上下文用量 {pct}%", { pct: contextPct })
+            ? ct(estimated
+              ? "估算上下文用量 {pct}%"
+              : "上下文用量 {pct}%", { pct: contextPct })
             : ct("查看上下文预算与压缩")}
         >
           <span className={styles.contextRing} aria-hidden="true">
@@ -165,7 +175,13 @@ export function ChatHeader({
               />
             </svg>
           </span>
-          <span>{ct("上下文 {pct}", { pct: contextUsage ? `${contextPct}%` : "" })}</span>
+          <span>
+            {contextUsage
+              ? ct(estimated ? "估算 {pct}%" : "上下文 {pct}", {
+                pct: `${contextPct}%`,
+              })
+              : ct("上下文 {pct}", { pct: "" })}
+          </span>
         </Button>
       ) : null}
 

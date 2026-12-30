@@ -4,8 +4,13 @@ Trigger: 0.85 x model input window (auto) or explicit `/compact`.
 Retained tail: roughly the newest 10% of the window, always preserving the
 latest messages. Older messages are summarized through tiered inputs
 (8k -> 4k -> deterministic placeholder) and validated with reference probes
-(URLs / artifact ids / citations). A failed probe falls back to the
-deterministic placeholder instead of silently losing references.
+(URLs / artifact ids / citations). A failed probe falls back to a deterministic
+placeholder but the snapshot records ``degraded``/``degradedReason`` so a
+lower-quality summary is never presented as a model summary.
+
+The previous snapshot summary is an input to the next compaction: facts and
+probes from the first version stay traceable after repeated compactions.
+Every compaction records the covered sequence range and a source hash.
 
 Every compaction writes a ``context_snapshots`` row + payload JSON and emits
 replayable ``context.compacted`` / ``context.updated`` events. User-visible
@@ -15,6 +20,8 @@ summary + retained tail.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 import sqlite3
 from collections.abc import Callable
@@ -41,6 +48,7 @@ _PROBE_RE = re.compile(
 _SUMMARY_PROMPT = (
     "请将以下较早的对话压缩为简洁的中文摘要。必须保留：关键事实、已经做出的"
     "决定、尚未解决的问题、文件/工具引用，以及所有 URL 和 artifact id（如 ar_xxx）。"
+    "如果已有摘要，必须把已有摘要中的事实、决定与引用合并进来，不得丢失。"
     "不要编造未出现的信息，只输出摘要正文：\n\n"
 )
 
@@ -58,6 +66,23 @@ def _rows_tokens(
         )
         for row in rows
     )
+
+
+def source_hash(rows: list[sqlite3.Row]) -> str:
+    """Stable hash of the exact messages covered by one compaction."""
+    payload = [
+        {
+            "messageId": str(row["message_id"]),
+            "seq": int(row["seq"]),
+            "role": str(row["role"]),
+            "content": str(row["content"]),
+        }
+        for row in rows
+    ]
+    encoded = json.dumps(
+        payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+    ).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
 
 
 def _visible_rows(
@@ -117,11 +142,19 @@ def split_recent_rows(
     return rows[:split], kept
 
 
+def _probes_in_text(text: str) -> list[str]:
+    probes: list[str] = []
+    for match in _PROBE_RE.findall(text):
+        if match not in probes:
+            probes.append(match)
+    return probes
+
+
 def extract_probes(rows: list[sqlite3.Row]) -> list[str]:
     seen: set[str] = set()
     probes: list[str] = []
     for row in rows:
-        for match in _PROBE_RE.findall(str(row["content"])):
+        for match in _probes_in_text(str(row["content"])):
             if match not in seen:
                 seen.add(match)
                 probes.append(match)
@@ -160,10 +193,15 @@ def _fit_source(
 
 def placeholder_summary(
     old_rows: list[sqlite3.Row], *, probes: list[str], reason: str,
+    previous_summary: str = "",
 ) -> str:
-    lines = [
-        f"较早的 {len(old_rows)} 条消息已压缩为占位摘要（{reason}）。",
-    ]
+    lines: list[str] = []
+    if previous_summary.strip():
+        lines.append("此前摘要（降级时保留以追溯更早事实）：")
+        lines.append(previous_summary.strip())
+    lines.append(
+        f"较早的 {len(old_rows)} 条消息已压缩为占位摘要（{reason}）。"
+    )
     if probes:
         lines.append("关键引用：" + "；".join(probes[:10]))
     for row in old_rows[-4:]:
@@ -178,31 +216,79 @@ def _generate_summary(
     *,
     summarizer: Summarizer | None,
     calibration: float,
-) -> tuple[str, str, bool]:
-    """Return (summary, event_strategy, probes_passed)."""
+    previous_summary: str = "",
+) -> tuple[str, str, bool, bool, str, str]:
+    """Return (summary, strategy, probes_passed, degraded, reason, source)."""
     probes = extract_probes(old_rows)
+    for probe in _probes_in_text(previous_summary):
+        if probe not in probes:
+            probes.append(probe)
     source = "\n".join(
         f"{row['role']}: {row['content']}" for row in old_rows
     )
+    previous = previous_summary.strip()
+    previous_block = (
+        "已有摘要（必须保留其中的事实、决定与引用，并与新增对话合并）：\n"
+        f"{previous}\n\n"
+        if previous else ""
+    )
+    had_error = False
     if summarizer is not None:
         for tier in SUMMARY_INPUT_TIERS:
             trimmed = _fit_source(source, tier, calibration=calibration)
-            prompt = f"{_SUMMARY_PROMPT}{trimmed}"
+            prompt = (
+                f"{_SUMMARY_PROMPT}{previous_block}"
+                f"新增/待合并对话：\n{trimmed}"
+            )
             try:
                 raw = summarizer(prompt)
             except Exception:  # noqa: BLE001 - try smaller input tier
+                had_error = True
                 raw = ""
             summary = str(raw or "").strip()
             if summary and _probes_preserved(summary, probes):
-                return summary, "summary", True
-    reason = (
-        "摘要模型未配置" if summarizer is None else "摘要探针校验失败"
-    )
+                return summary, "summary", True, False, "", "model"
+    if summarizer is None:
+        reason = "摘要模型未配置"
+    elif had_error:
+        reason = "摘要模型调用失败或返回空摘要"
+    else:
+        reason = "摘要探针校验失败"
     return (
-        placeholder_summary(old_rows, probes=probes, reason=reason),
+        placeholder_summary(
+            old_rows, probes=probes, reason=reason,
+            previous_summary=previous,
+        ),
         "truncate",
         False,
+        True,
+        reason,
+        "placeholder",
     )
+
+
+def _empty_result(
+    before: int,
+    *,
+    summary_source: str = "none",
+    degraded: bool = False,
+    reason: str = "",
+) -> dict[str, Any]:
+    return {
+        "beforeTokens": before,
+        "afterTokens": before,
+        "strategy": "none",
+        "snapshotRef": "",
+        "probesPassed": True,
+        "degraded": degraded,
+        "degradedReason": reason,
+        "summarySource": summary_source,
+        "coveredSeqFrom": 0,
+        "coveredSeqTo": 0,
+        "sourceHash": "",
+        "summaryHash": "",
+        "previousSnapshotId": "",
+    }
 
 
 def compact_thread(
@@ -237,13 +323,8 @@ def compact_thread(
     limit = threshold_tokens(max_input_tokens)
 
     if mode == "auto" and effective_before < limit:
-        return {
-            "beforeTokens": effective_before,
-            "afterTokens": effective_before,
-            "strategy": "none",
-            "snapshotRef": "",
-            "probesPassed": True,
-        }
+        return _empty_result(effective_before)
+
     old_rows, recent_rows = split_recent_rows(
         rows,
         max_input_tokens=max_input_tokens,
@@ -251,24 +332,38 @@ def compact_thread(
         retain_fraction=retain_fraction,
     )
     if not old_rows:
-        return {
-            "beforeTokens": effective_before,
-            "afterTokens": effective_before,
-            "strategy": "none",
-            "snapshotRef": "",
-            "probesPassed": True,
-        }
+        return _empty_result(effective_before)
+
+    previous = context_state.latest_snapshot(
+        conn, tenant_id=tenant_id, thread_id=thread_id, data_dir=data_dir,
+    )
+    previous_summary = str(previous.get("summary") or "") if previous else ""
+    previous_snapshot_id = str(previous.get("snapshotId") or "") if previous else ""
 
     if mode == "clear":
         summary = ""
         event_strategy = "evict"
         probes_passed = True
+        degraded = False
+        degraded_reason = ""
+        summary_source = "none"
     else:
-        summary, event_strategy, probes_passed = _generate_summary(
-            old_rows, summarizer=summarizer, calibration=calibration,
+        (
+            summary, event_strategy, probes_passed,
+            degraded, degraded_reason, summary_source,
+        ) = _generate_summary(
+            old_rows,
+            summarizer=summarizer,
+            calibration=calibration,
+            previous_summary=previous_summary,
         )
 
     through_seq = int(old_rows[-1]["seq"])
+    covered_seq_from = int(old_rows[0]["seq"])
+    covered_hash = source_hash(old_rows)
+    summary_hash = (
+        hashlib.sha256(summary.encode("utf-8")).hexdigest() if summary else ""
+    )
     recent_ids = [str(row["message_id"]) for row in recent_rows]
     recent_tokens = _rows_tokens(recent_rows, calibration=calibration)
     summary_tokens = token_budget.estimate_tokens(
@@ -296,6 +391,14 @@ def compact_thread(
             "probesPassed": probes_passed,
             "maxInputTokens": int(max_input_tokens),
             "outputReserve": int(output_reserve),
+            "degraded": degraded,
+            "degradedReason": degraded_reason,
+            "summarySource": summary_source,
+            "coveredSeqFrom": covered_seq_from,
+            "coveredSeqTo": through_seq,
+            "sourceHash": covered_hash,
+            "summaryHash": summary_hash,
+            "previousSnapshotId": previous_snapshot_id,
         },
     )
     store.append(
@@ -305,6 +408,14 @@ def compact_thread(
             "before": effective_before,
             "after": after_tokens,
             "strategy": event_strategy,
+            "snapshotId": saved["snapshotId"],
+            "degraded": degraded,
+            "degradedReason": degraded_reason,
+            "summarySource": summary_source,
+            "coveredSeqFrom": covered_seq_from,
+            "coveredSeqTo": through_seq,
+            "sourceHash": covered_hash,
+            "previousSnapshotId": previous_snapshot_id,
         },
         tenant_id=tenant_id,
         turn_id=turn_id or None,
@@ -328,6 +439,14 @@ def compact_thread(
         "strategy": event_strategy,
         "snapshotRef": saved["payloadRef"],
         "probesPassed": probes_passed,
+        "degraded": degraded,
+        "degradedReason": degraded_reason,
+        "summarySource": summary_source,
+        "coveredSeqFrom": covered_seq_from,
+        "coveredSeqTo": through_seq,
+        "sourceHash": covered_hash,
+        "summaryHash": summary_hash,
+        "previousSnapshotId": previous_snapshot_id,
     }
 
 
@@ -338,6 +457,7 @@ __all__ = [
     "compact_thread",
     "extract_probes",
     "placeholder_summary",
+    "source_hash",
     "split_recent_rows",
     "threshold_tokens",
 ]

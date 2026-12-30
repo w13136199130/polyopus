@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button, Dialog, ErrorState, Loading } from "@/components/ui";
 import { useCompactThread, useThreadContext } from "@/features/chat/api";
 import { contextHot, contextPercent } from "@/features/chat/context-usage";
@@ -18,6 +18,29 @@ const SEGMENT_LABELS: Record<string, string> = {
   output: "输出预留",
 };
 
+const DROPPED_LABELS: Record<string, string> = {
+  system: "系统提示",
+  tools: "工具定义",
+  skills: "技能索引",
+  memory: "记忆召回",
+  knowledge: "知识依据",
+  summary: "历史摘要",
+  recent: "最近消息",
+  history: "更早历史",
+  images: "图片",
+};
+
+function droppedText(
+  items: Array<{ name: string; reason?: string; count?: number }>,
+): string {
+  return items.map((item) => {
+    const label = chatText(DROPPED_LABELS[item.name] ?? item.name);
+    const count = item.count && item.count > 1 ? ` ×${item.count}` : "";
+    const reason = item.reason === "truncated" ? chatText("（截断）") : "";
+    return `${label}${count}${reason}`;
+  }).join(chatText("、"));
+}
+
 function formatTokens(value: number): string {
   if (value >= 1000) return `${(value / 1000).toFixed(1)}k`;
   return String(value);
@@ -30,6 +53,7 @@ export function ContextBudgetDialog({
   canWrite,
   onNotice,
   onError,
+  turnId,
 }: {
   threadId: string | null;
   open: boolean;
@@ -37,15 +61,28 @@ export function ContextBudgetDialog({
   canWrite: boolean;
   onNotice: (message: string) => void;
   onError: (message: string) => void;
+  /** Target turn whose actual model-request manifest should be shown. */
+  turnId?: string | null;
 }) {
   const ct = useChatT();
-  const query = useThreadContext(threadId, open);
+  const query = useThreadContext(threadId, open, undefined, turnId ?? null);
   const compact = useCompactThread();
   const [resultText, setResultText] = useState("");
+  const refetchContext = query.refetch;
+
+  useEffect(() => {
+    // The header shares this query key. It may have cached an estimate before
+    // the turn's request manifest was written, so opening the panel must ask
+    // the server for the target turn's current actual record.
+    if (open && threadId) void refetchContext();
+  }, [open, threadId, turnId, refetchContext]);
 
   const usage = query.data;
   const ratio = contextPercent(usage);
   const hot = contextHot(ratio);
+  const source = usage?.source ?? "estimate";
+  const isActual = source === "manifest";
+  const manifest = usage?.manifest ?? null;
 
   function runCompact(strategy: "compress" | "clear") {
     if (!threadId) return;
@@ -53,6 +90,8 @@ export function ContextBudgetDialog({
       { threadId, strategy },
       {
         onSuccess: (result) => {
+          const degraded = result.degraded === true || !result.probesPassed;
+          const degradedReason = result.degradedReason || ct("摘要探针校验失败");
           const text = result.strategy === "none"
             ? ct("当前上下文未超过阈值，无需压缩。")
             : ct(strategy === "clear"
@@ -60,7 +99,9 @@ export function ContextBudgetDialog({
               : "已压缩上下文：{before} → {after} tokens", {
               before: result.beforeTokens,
               after: result.afterTokens,
-            }) + (result.probesPassed ? "" : ct("（摘要探针失败，已使用占位摘要）"));
+            }) + (degraded
+              ? ct("（摘要已降级：{reason}）", { reason: degradedReason })
+              : "");
           setResultText(text);
           if (result.strategy === "none") onError(text);
           else onNotice(text);
@@ -122,6 +163,61 @@ export function ContextBudgetDialog({
               </div>
               <span className={styles.percent}>{ratio}%</span>
             </div>
+            <div className={styles.sourceRow}>
+              <span
+                className={isActual ? styles.sourceActual : styles.sourceEstimate}
+                data-testid="chat-context-source"
+              >
+                {isActual
+                  ? ct("实际模型请求")
+                  : ct("估算（尚未记录真实请求 manifest）")}
+              </span>
+              {manifest?.turnId ? (
+                <span className={styles.meta} data-testid="chat-context-manifest-turn">
+                  {ct("回合 {turn} · 第 {round} 轮", {
+                    turn: manifest.turnId,
+                    round: manifest.round ?? 0,
+                  })}
+                </span>
+              ) : null}
+            </div>
+            {!isActual ? (
+              <p className={styles.note} data-testid="chat-context-estimate-note">
+                {ct("没有实际请求 manifest 时只能按当前设置估算，结果可能不同于真实请求。")}
+              </p>
+            ) : null}
+            {manifest?.notice?.startsWith("approval_context_changed") ? (
+              <p className={styles.warning} data-testid="chat-context-approval-notice">
+                {ct("审批等待期间检测到设置/上下文变化；本次仍使用审批前的上下文。")}
+              </p>
+            ) : null}
+            {manifest?.notice === "approval_checkpoint_missing" ? (
+              <p className={styles.warning} data-testid="chat-context-approval-notice">
+                {ct("未找到审批暂停检查点，本次恢复了当前上下文（已标记降级）。")}
+              </p>
+            ) : null}
+            {manifest?.degradedReason ? (
+              <p className={styles.warning} data-testid="chat-context-degraded">
+                {ct("本次请求上下文标记为降级：{reason}", {
+                  reason: manifest.degradedReason,
+                })}
+              </p>
+            ) : null}
+            {usage.dropped?.length ? (
+              <p className={styles.warning} data-testid="chat-context-dropped">
+                {ct("已丢弃：{items}", { items: droppedText(usage.dropped) })}
+              </p>
+            ) : null}
+            {manifest ? (
+              <p className={styles.meta} data-testid="chat-context-manifest-meta">
+                {ct("请求模型：{model}", {
+                  model: manifest.model || manifest.requestedModel || "?",
+                })}
+                {manifest.toolsTokens != null
+                  ? ` · ${ct("工具定义 {n} tokens", { n: formatTokens(manifest.toolsTokens) })}`
+                  : ""}
+              </p>
+            ) : null}
             <div className={styles.bar} role="progressbar" aria-valuenow={ratio} aria-valuemin={0} aria-valuemax={100}>
               <div
                 className={`${styles.barFill} ${hot ? styles.barHot : ""}`}

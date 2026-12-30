@@ -2239,13 +2239,37 @@
           "beforeTokens": {
             "type": "integer"
           },
+          "coveredSeqFrom": {
+            "type": "integer"
+          },
+          "coveredSeqTo": {
+            "type": "integer"
+          },
+          "degraded": {
+            "type": "boolean"
+          },
+          "degradedReason": {
+            "type": "string"
+          },
+          "previousSnapshotId": {
+            "type": "string"
+          },
           "probesPassed": {
             "type": "boolean"
           },
           "snapshotRef": {
             "type": "string"
           },
+          "sourceHash": {
+            "type": "string"
+          },
           "strategy": {
+            "type": "string"
+          },
+          "summaryHash": {
+            "type": "string"
+          },
+          "summarySource": {
             "type": "string"
           }
         },
@@ -2769,6 +2793,74 @@
         ],
         "type": "object"
       },
+      "ContextDropItem": {
+        "properties": {
+          "count": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "ContextManifestInfo": {
+        "properties": {
+          "createdAt": {
+            "type": "integer"
+          },
+          "degradedReason": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "manifestId": {
+            "type": "string"
+          },
+          "messageCount": {
+            "type": "integer"
+          },
+          "model": {
+            "type": "string"
+          },
+          "notice": {
+            "type": "string"
+          },
+          "parentManifestId": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "requestedModel": {
+            "type": "string"
+          },
+          "round": {
+            "type": "integer"
+          },
+          "runId": {
+            "type": "string"
+          },
+          "toolsTokens": {
+            "type": "integer"
+          },
+          "turnId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "manifestId"
+        ],
+        "type": "object"
+      },
       "ContextSegment": {
         "properties": {
           "budget": {
@@ -2810,6 +2902,34 @@
               "null"
             ]
           },
+          "dropped": {
+            "items": {
+              "$ref": "#/components/schemas/ContextDropItem"
+            },
+            "type": "array"
+          },
+          "estimated": {
+            "type": "boolean"
+          },
+          "inputBudget": {
+            "type": "integer"
+          },
+          "manifest": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ContextManifestInfo"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "outputLimit": {
+            "type": "integer"
+          },
+          "outputReserve": {
+            "type": "integer"
+          },
           "segments": {
             "items": {
               "$ref": "#/components/schemas/ContextSegment"
@@ -2818,6 +2938,13 @@
           },
           "snapshotCount": {
             "type": "integer"
+          },
+          "source": {
+            "enum": [
+              "manifest",
+              "estimate"
+            ],
+            "type": "string"
           },
           "threadId": {
             "type": "string"
@@ -26066,6 +26193,38 @@
             "schema": {
               "title": "Thread Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "turnId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Turnid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "round",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Round"
             }
           }
         ],

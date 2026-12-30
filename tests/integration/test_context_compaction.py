@@ -605,7 +605,12 @@ def test_engine_auto_compacts_over_threshold_and_calibrates(
     assert "context.compacted" in events
     assert "context.updated" in events
     assert gateway.requests
-    contents = [m.content for m in gateway.requests[0].messages]
+    # The first call is the summary model (P0-04); the chat request follows it.
+    chat_request = next(
+        request for request in gateway.requests
+        if any("当前问题" in message.content for message in request.messages)
+    )
+    contents = [m.content for m in chat_request.messages]
     assert any("历史对话摘要" in content for content in contents)
     assert "当前问题" in contents[-1]
     # Provider usage calibrated the estimator for this model.

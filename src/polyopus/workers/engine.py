@@ -7,10 +7,11 @@ re-exported here for compatibility.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import secrets
 import sqlite3
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any, cast
 
@@ -21,6 +22,7 @@ from polyopus.domains.capabilities.manifest import capabilities_hash
 from polyopus.domains.capabilities.snapshot import (
     manifest_for_snapshot as manifest_for_snapshot,
 )
+from polyopus.domains.conversations import context_manifest as context_manifest_svc
 from polyopus.domains.conversations import runs as runs_svc
 from polyopus.domains.security import ai_guard
 from polyopus.kernel.models import FakeModel as FakeModel
@@ -102,13 +104,13 @@ from polyopus.workers.turn_checkpoint import (
     HEARTBEAT_INTERVAL_SECONDS,
     LEASE_TTL_SECONDS,
     _cleanup_streaming_messages,
-    _clear_checkpoints,
     _deserialize_calls,
     _deserialize_messages,
     _load_checkpoint,
     _message_blocks,
     _restore_state,
     _save_checkpoint,
+    _serialize_messages,
     _StreamState,
     fail_turn,
     tail_start_of,
@@ -554,7 +556,20 @@ async def _run_turn(
     calibration = token_budget.calibration_ratio(
         conn, tenant_id=tenant_id, model=resolved.model,
     )
-    system_prompt = _mode_prompt(agent_ctx.system_prompt, mode)
+    source: gateway_types.ModelGateway
+    if model is not None:
+        source = model
+    elif resolved.fake:
+        source = FakeModel(chunk_words=cfg.chunk_words, delay_seconds=cfg.delay_seconds)
+    else:
+        source = resolved.gateway
+    system_prompt = _mode_prompt(agent_ctx.base_prompt, mode)
+    skills_prompt = agent_ctx.skills_prompt
+    briefing = _dispatch_briefing(session)
+    briefing_tokens = token_budget.estimate_tokens(
+        briefing, calibration=calibration,
+    ) if briefing else 0
+    tools_tokens = token_budget.estimate_tool_specs_tokens(toolspecs)
     # O-20: vision-capable models receive display derivatives within limits;
     # all other models get attachment references as text only.
     vision_max_images = (
@@ -575,9 +590,10 @@ async def _run_turn(
     )
     rough_input = (
         token_budget.estimate_tokens(system_prompt, calibration=calibration)
+        + token_budget.estimate_tokens(skills_prompt, calibration=calibration)
         + token_budget.estimate_tokens(memory_block, calibration=calibration)
         + token_budget.estimate_tokens(kb_context, calibration=calibration)
-        + history_tokens
+        + history_tokens + tools_tokens + briefing_tokens
     )
     if (
         rough_input >= context_compaction.threshold_tokens(
@@ -585,14 +601,30 @@ async def _run_turn(
         )
         and len(history) > 2
     ):
-        context_compaction.compact_thread(
-            conn, store,
+        from polyopus.domains.conversations.summarizer import (
+            build_model_summarizer,
+            usage_recorder,
+        )
+
+        summarizer = build_model_summarizer(
+            source,
+            model=resolved.model,
+            provider=resolved.provider_id,
+            caps=resolved.caps,
+            tenant_id=tenant_id,
+            requested_model=resolved.model,
+            turn_id=turn_id,
+            run_id=run_id,
+            on_attempt=usage_recorder(conn, tenant_id=tenant_id),
+        )
+        await asyncio.to_thread(
+            context_compaction.compact_thread, conn, store,
             tenant_id=tenant_id, thread_id=thread_id, turn_id=turn_id,
             max_input_tokens=resolved.caps.max_input_tokens,
             mode="auto", before_tokens=rough_input,
             other_tokens=max(0, rough_input - history_tokens),
             output_reserve=token_budget.output_reserve(resolved.caps),
-            summarizer=None, data_dir=context_data_dir,
+            summarizer=summarizer, data_dir=context_data_dir,
             calibration=calibration,
         )
         history = context_svc.message_history(
@@ -609,20 +641,24 @@ async def _run_turn(
         str(context_snapshot.get("summary") or "")
         if context_snapshot else ""
     )
+    turn_output_reserve = token_budget.output_reserve(resolved.caps)
+    turn_input_budget = max(
+        512, resolved.caps.max_input_tokens - turn_output_reserve,
+    )
     messages, context_stats = context_svc.assemble(
         system_prompt=system_prompt,
+        skills_prompt=skills_prompt,
         agent_name=agent_ctx.name,
         memory=memory_block,
         knowledge=kb_context,
         history=history,
         current_user_content=user_content,
         max_input_tokens=resolved.caps.max_input_tokens,
-        output_reserve=token_budget.output_reserve(resolved.caps),
+        output_reserve=turn_output_reserve,
         summary=summary_text,
+        tools_tokens=tools_tokens,
+        extra_tokens=briefing_tokens,
         calibration=calibration,
-    )
-    output_limit = token_budget.request_output_budget(
-        resolved.caps, input_tokens=context_stats.estimated_tokens,
     )
     tlog.log(
         logger, 20, "turn.context",
@@ -740,13 +776,6 @@ async def _run_turn(
             tool_round = retry_plan.tool_round
             delegations = retry_plan.delegations
 
-    source: gateway_types.ModelGateway
-    if model is not None:
-        source = model
-    elif resolved.fake:
-        source = FakeModel(chunk_words=cfg.chunk_words, delay_seconds=cfg.delay_seconds)
-    else:
-        source = resolved.gateway
     ticket_id = turn["ticket_id"]
     auto_tools, auto_max_risk = _auto_approve_of(conn, tenant_id, ticket_id)
     # "本会话允许" remembers the exact tool key in thread settings. It only
@@ -772,6 +801,32 @@ async def _run_turn(
     )
     duplicate_signature: tuple[str, str] | None = None
     duplicate_streak = 0
+    last_request_wire: tuple[gateway_types.ChatMessage, ...] = ()
+    last_request_base_len = 0
+    last_manifest_id = ""
+    session_hash = context_manifest_svc.settings_hash(session)
+
+    def _pause_extra() -> dict[str, Any]:
+        tail = (
+            messages[last_request_base_len:]
+            if last_request_base_len and len(messages) >= last_request_base_len
+            else []
+        )
+        return {
+            "approval": {
+                "v": 1,
+                "base_messages": _serialize_messages(list(last_request_wire)),
+                "tail_messages": _serialize_messages(list(tail)),
+                "manifest_id": last_manifest_id,
+                "requested_model": resolved.model,
+                "provider_id": resolved.provider_id,
+                "caps": asdict(resolved.caps),
+                "settings": session,
+                "settings_hash": session_hash,
+                "capabilities_hash": run_capabilities_hash,
+                "model_hint": model_hint or resolved.model,
+            },
+        }
 
     while True:
         if not pending_calls:
@@ -794,17 +849,54 @@ async def _run_turn(
                 reasoning_cfg = gateway_types.ReasoningConfig(
                     effort=resolved.caps.reasoning_effort,
                 )
+            wire_tools = toolspecs if tools_enabled else ()
+            wire = context_manifest_svc.prepare_wire(
+                _with_system_briefing(messages, briefing),
+                wire_tools,
+                max_input_tokens=resolved.caps.max_input_tokens,
+                output_reserve=turn_output_reserve,
+            )
+            if wire_tools and not wire.tools:
+                tools_enabled = False
+            request_output_limit = token_budget.request_output_budget(
+                resolved.caps, input_tokens=wire.wire_input_tokens,
+            )
             request = gateway_types.ModelRequest(
                 model=resolved.model,
-                messages=_with_system_briefing(
-                    messages, _dispatch_briefing(session),
-                ),
-                max_output_tokens=output_limit,
-                tools=toolspecs if tools_enabled else (),
+                messages=wire.messages,
+                max_output_tokens=request_output_limit,
+                tools=wire.tools,
                 reasoning=reasoning_cfg,
                 tenant_id=tenant_id,
                 trace_id=trace_id,
             )
+            manifest = context_manifest_svc.record_manifest(
+                conn,
+                tenant_id=tenant_id, thread_id=thread_id, turn_id=turn_id,
+                run_id=run_id, round=state.model_rounds + 1, kind="chat",
+                request=request, requested_model=resolved.model,
+                effective_model=resolved.model, provider=resolved.provider_id,
+                caps=resolved.caps, settings_hash_value=session_hash,
+                capabilities_hash=run_capabilities_hash,
+                window_tokens=token_budget.context_window(resolved.caps),
+                input_budget=turn_input_budget,
+                output_reserve=turn_output_reserve,
+                dropped=context_manifest_svc.merge_dropped(
+                    context_manifest_svc.dropped_from_stats(context_stats),
+                    wire.dropped,
+                ),
+                degraded_reason=(
+                    "wire_context_over_budget" if wire.over_budget
+                    else (
+                        "compaction_degraded"
+                        if context_snapshot and context_snapshot.get("degraded")
+                        else ""
+                    )
+                ),
+            )
+            last_manifest_id = str(manifest["manifestId"])
+            last_request_wire = request.messages
+            last_request_base_len = len(messages)
             try:
                 calls = await _stream_round(
                     store, source, request, state,
@@ -1045,13 +1137,21 @@ async def _run_turn(
                             )
                         except _DelegationPaused:
                             lease.stop_heartbeat(run_id, lease_token)
+                            _save_checkpoint(
+                                conn, tenant_id=tenant_id, turn_id=turn_id,
+                                run_id=run_id, messages=messages, state=state,
+                                tool_round=tool_round, delegations=delegations,
+                                message_id=message_id, model_in_flight=False,
+                                pending_calls=[], batch_in_flight=False,
+                                owner=None, lease_token=None,
+                                tail_start=tail_start, extra=_pause_extra(),
+                            )
                             _save_replay(
                                 conn, tenant_id=tenant_id, turn_id=turn_id,
                                 run_id=run_id, tail_start=tail_start,
                                 messages=messages, calls=replay_calls,
                                 tool_round=tool_round, delegations=delegations,
                             )
-                            _clear_checkpoints(conn, turn_id)
                             return "waiting_approval"
                         except _Cancelled:
                             _cancel_turn(
@@ -1267,12 +1367,19 @@ async def _run_turn(
             runs_svc.clear_retry(conn, turn_id=turn_id)
             retry_plan = None
         if paused:
+            _save_checkpoint(
+                conn, tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
+                messages=messages, state=state, tool_round=tool_round,
+                delegations=delegations, message_id=message_id,
+                model_in_flight=False, pending_calls=[],
+                batch_in_flight=False, owner=None, lease_token=None,
+                tail_start=tail_start, extra=_pause_extra(),
+            )
             _save_replay(
                 conn, tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,
                 tail_start=tail_start, messages=messages, calls=replay_calls,
                 tool_round=tool_round, delegations=delegations,
             )
-            _clear_checkpoints(conn, turn_id)
             return "waiting_approval"
         _save_checkpoint(
             conn, tenant_id=tenant_id, turn_id=turn_id, run_id=run_id,

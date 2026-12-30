@@ -68,7 +68,7 @@ export interface ChannelRouteItem { agentId: string; enabled?: boolean; matchTyp
 export interface ChannelRouteTestBody { actor?: string; mentions?: Array<string>; text: string; threadKey?: string }
 export interface ChannelRoutesBody { items: Array<ChannelRouteItem> }
 export interface ChannelRow { appId: string | null; approvers: Array<string>; channelId: string; createdAt: number; createdBy: string; credentialsSet: { appSecret: boolean; encryptKey: boolean; verificationToken: boolean }; displayName: string; kind: string; lastError: string | null; sourceId: string | null; status: string; updatedAt: number; visibility: "owner" | "groups" | "all"; webhookPath: string }
-export interface CompactResult { afterTokens: number; beforeTokens: number; probesPassed: boolean; snapshotRef?: string; strategy: string }
+export interface CompactResult { afterTokens: number; beforeTokens: number; coveredSeqFrom?: number; coveredSeqTo?: number; degraded?: boolean; degradedReason?: string; previousSnapshotId?: string; probesPassed: boolean; snapshotRef?: string; sourceHash?: string; strategy: string; summaryHash?: string; summarySource?: string }
 export interface CompactThreadBody { strategy?: "auto" | "clear" | "compress" }
 export interface ConflictResolveBody { keep: "new" | "old" }
 export interface ConnectorCatalogResponse { items: Array<ConnectorCatalogRow> }
@@ -85,9 +85,11 @@ export interface ConnectorOAuthStartResponse { authorizeUrl: string; expiresAt?:
 export type ConnectorProbeResult = ConnectorInstanceRow & { error?: string; message?: string; mode?: string; ok: boolean; remoteChecked?: boolean };
 export interface ConnectorToolListResponse { items: Array<ConnectorToolRow> }
 export interface ConnectorToolRow { description: string; enabled?: boolean; inputSchema: Record<string, unknown>; server: string; toolKey: string; toolName: string; wireName: string }
+export interface ContextDropItem { count?: number; name: string; reason: string }
+export interface ContextManifestInfo { createdAt?: number; degradedReason?: string; kind?: string; manifestId: string; messageCount?: number; model?: string; notice?: string; parentManifestId?: string; provider?: string; requestedModel?: string; round?: number; runId?: string; toolsTokens?: number; turnId?: string }
 export interface ContextSegment { budget: number; name: ContextSegmentName; tokens: number }
 export type ContextSegmentName = "system" | "tools" | "skills" | "memory" | "knowledge" | "summary" | "recent" | "input" | "output";
-export interface ContextUsage { compactedAt?: number | null; segments: Array<ContextSegment>; snapshotCount?: number; threadId: string; used: number; window: number }
+export interface ContextUsage { compactedAt?: number | null; dropped?: Array<ContextDropItem>; estimated?: boolean; inputBudget?: number; manifest?: ContextManifestInfo | null; outputLimit?: number; outputReserve?: number; segments: Array<ContextSegment>; snapshotCount?: number; source?: "manifest" | "estimate"; threadId: string; used: number; window: number }
 export interface CreateCronBody { name: string; schedule: string; text?: string; timezone?: string }
 export interface CreateInviteBody { email: string; expires_in_hours?: number; role?: string }
 export interface CreateKeyBody { expires_in_seconds?: number | null; name: string; scopes?: Array<string> }
@@ -3031,7 +3033,7 @@ export interface OpenApiOperations {
     path: "/api/v1/threads/{thread_id}/context";
     parameters: {
       path: { thread_id: string };
-      query: Record<string, never>;
+      query: { round?: number | null; turnId?: string | null };
     };
     response: ContextUsage;
     responses: {

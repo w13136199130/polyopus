@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Literal
 
@@ -33,6 +33,9 @@ from polyopus.kernel.models.gateway import ChatMessage, VisionImage
 DEFAULT_HISTORY_LIMIT = 60
 MIN_KEEP_MESSAGES = 2
 OUTPUT_RESERVE_TOKENS = 2_048
+SUMMARY_PREFIX = "历史对话摘要（较早消息已压缩）：\n"
+SKILLS_PREFIX = "## Skills"
+MEMORY_MARKER = "已知记忆（供参考）："
 
 
 def estimate_tokens(text: str, *, calibration: float = 1.0) -> int:
@@ -45,6 +48,10 @@ class AgentContext:
     system_prompt: str = ""
     model: str | None = None
     name: str | None = None
+    # The composed prompt split into its stable base and its skills section so
+    # assemble() can budget and report the skills schema separately.
+    base_prompt: str = ""
+    skills_prompt: str = ""
     # Materialised skill ids from the pinned/draft files (CAP-03 shadow).
     skills: tuple[str, ...] = ()
     # D-06 transition switch: "index" (default) or legacy "full".
@@ -89,12 +96,12 @@ def _personality_block(
     return _mbti_block(str(value), subject="用户偏好")
 
 
-def _compose_prompt(
+def _compose_prompt_parts(
     base: str, files: dict[str, str],
     allowed_skills: set[str] | None = None,
     disabled_skills: set[str] | None = None,
     prompt_mode: str = "index",
-) -> str:
+) -> tuple[str, str]:
     """Legacy systemPrompt, expert config files, then skills.
 
     Default (``index``) keeps progressive disclosure: only name, description
@@ -156,15 +163,31 @@ def _compose_prompt(
             line += f"｜什么时候用：{when[:300]}"
         index_lines.append(line)
     if full_sections:
-        parts.append("## Skills\n\n" + "\n\n".join(full_sections))
+        skills = "## Skills\n\n" + "\n\n".join(full_sections)
     elif index_lines:
-        parts.append(
+        skills = (
             "## Skills\n\n"
             "技能正文未加载；需要时调用 `skill.read` 工具，参数 `slug` 从下列"
             "索引选择。索引包含 name / description / when_to_use：\n\n"
             + "\n".join(index_lines)
         )
-    return "\n\n".join(parts)[:MAX_FILE_PROMPT_CHARS]
+    else:
+        skills = ""
+    return "\n\n".join(parts), skills
+
+
+def _compose_prompt(
+    base: str, files: dict[str, str],
+    allowed_skills: set[str] | None = None,
+    disabled_skills: set[str] | None = None,
+    prompt_mode: str = "index",
+) -> str:
+    prefix, skills = _compose_prompt_parts(
+        base, files, allowed_skills, disabled_skills, prompt_mode,
+    )
+    return "\n\n".join(part for part in (prefix, skills) if part)[
+        :MAX_FILE_PROMPT_CHARS
+    ]
 
 
 def _draft_files(
@@ -327,7 +350,7 @@ def agent_context(
         from polyopus.config import load_settings
 
         mode = load_settings().skill_prompt_mode
-    prompt = _compose_prompt(
+    prefix, skills_block = _compose_prompt_parts(
         base_prompt, files, allowed_skills, disabled, mode,
     )
     personality = _personality_block(
@@ -335,7 +358,15 @@ def agent_context(
         agent_mbti=str(config.get("mbti") or ""),
     )
     if personality:
-        prompt = f"{prompt}\n\n{personality}" if prompt else personality
+        prompt = f"{prefix}\n\n{personality}" if prefix else personality
+    else:
+        prompt = prefix
+    prompt = prompt[:MAX_FILE_PROMPT_CHARS]
+    base_text = prompt
+    remaining = MAX_FILE_PROMPT_CHARS - len(prompt) - 2
+    skills_prompt = skills_block[:remaining] if skills_block and remaining > 0 else ""
+    if skills_prompt:
+        prompt = f"{prompt}\n\n{skills_prompt}" if prompt else skills_prompt
     skills = tuple(sorted({
         parts[1]
         for key in files
@@ -347,6 +378,8 @@ def agent_context(
         system_prompt=prompt,
         model=str(config.get("model") or "").strip() or None,
         name=str(row["name"]) if row["name"] else None,
+        base_prompt=base_text,
+        skills_prompt=skills_prompt,
         skills=skills,
         skill_prompt_mode=mode,
     )
@@ -449,6 +482,9 @@ class ContextStats:
     recent_tokens: int = 0
     input_tokens: int = 0
     output_tokens: int = 0
+    extra_tokens: int = 0
+    wire_input_tokens: int = 0
+    dropped_images: int = 0
     breakdown: tuple[tuple[str, int], ...] = ()
 
 
@@ -471,8 +507,10 @@ def assemble(
     max_input_tokens: int,
     output_reserve: int = OUTPUT_RESERVE_TOKENS,
     summary: str = "",
+    skills_prompt: str = "",
     tools_tokens: int = 0,
     skills_tokens: int = 0,
+    extra_tokens: int = 0,
     calibration: float = 1.0,
 ) -> tuple[list[ChatMessage], ContextStats]:
     """Build the model message list under a token budget.
@@ -502,19 +540,28 @@ def assemble(
     memory_block = memory.strip()
     knowledge_block = knowledge.strip()
     summary_block = summary.strip()
+    skills_block = skills_prompt.strip()
+    skills_in_messages = bool(skills_block)
+    external_schema_tokens = (
+        max(0, int(tools_tokens)) + max(0, int(extra_tokens))
+        + (0 if skills_in_messages else max(0, int(skills_tokens)))
+    )
     dropped_knowledge = False
     dropped_memory = False
     dropped_history = 0
+    dropped_images = 0
     truncated = False
 
     def build() -> list[ChatMessage]:
         messages: list[ChatMessage] = []
         if prompt:
             messages.append(ChatMessage(role="system", content=prompt))
+        if skills_block:
+            messages.append(ChatMessage(role="system", content=skills_block))
         if summary_block:
             messages.append(ChatMessage(
                 role="system",
-                content=f"历史对话摘要（较早消息已压缩）：\n{summary_block}",
+                content=f"{SUMMARY_PREFIX}{summary_block}",
             ))
         if knowledge_block:
             messages.append(ChatMessage(role="system", content=knowledge_block))
@@ -534,7 +581,10 @@ def assemble(
         return messages
 
     def over() -> bool:
-        return _tokens(build(), calibration=calibration) > budget
+        return (
+            _tokens(build(), calibration=calibration) + external_schema_tokens
+            > budget
+        )
 
     if over() and knowledge_block:
         knowledge_block = ""
@@ -546,12 +596,27 @@ def assemble(
         memory_block = ""
         dropped_memory = True
 
+    # Images are charged per message. Once text-only trimming cannot make
+    # room, drop attachments from the oldest message first and record it.
+    while over():
+        image_index = next(
+            (index for index, message in enumerate(hist)
+             if getattr(message, "images", ())),
+            None,
+        )
+        if image_index is None:
+            break
+        image_message = hist[image_index]
+        dropped_images += len(image_message.images)
+        hist[image_index] = replace(image_message, images=())
+
     # Still over: trim the oldest remaining messages from the front, then the
     # newest user message's tail as the very last resort.
+    message_budget = budget - external_schema_tokens
     while over() and len(hist) > 1:
         current = _tokens(build(), calibration=calibration)
         first = hist[0]
-        cut = max(1, (current - budget) * 2)
+        cut = max(1, (current - message_budget) * 2)
         if len(first.content) <= cut:
             hist.pop(0)
             dropped_history += 1
@@ -567,20 +632,34 @@ def assemble(
         keep = max(
             64,
             len(last.content)
-            - (_tokens(build(), calibration=calibration) - budget) * 2,
+            - (_tokens(build(), calibration=calibration) - message_budget) * 2,
         )
         hist[-1] = ChatMessage(
             role=last.role, content=last.content[:keep], images=last.images,
         )
         truncated = True
 
+    # The stable system prompt is the last text component that can shrink
+    # when tool/skill schemas alone are close to the budget.
+    while over() and prompt:
+        current = _tokens(build(), calibration=calibration) + external_schema_tokens
+        excess = max(1, current - budget)
+        new_length = max(200, len(prompt) - excess * 2)
+        if new_length >= len(prompt):
+            new_length = len(prompt) - max(1, len(prompt) // 10)
+        prompt = prompt[:new_length]
+        truncated = True
+
     messages = build()
     estimated = _tokens(messages, calibration=calibration)
     system_tokens = estimate_tokens(prompt, calibration=calibration)
     summary_tokens = estimate_tokens(
-        f"历史对话摘要（较早消息已压缩）：\n{summary_block}"
-        if summary_block else "",
+        f"{SUMMARY_PREFIX}{summary_block}" if summary_block else "",
         calibration=calibration,
+    )
+    skills_tokens_final = (
+        estimate_tokens(skills_block, calibration=calibration)
+        if skills_block else max(0, int(skills_tokens))
     )
     knowledge_tokens = estimate_tokens(
         knowledge_block, calibration=calibration,
@@ -592,7 +671,7 @@ def assemble(
     breakdown = (
         ("system", system_tokens),
         ("tools", max(0, int(tools_tokens))),
-        ("skills", max(0, int(skills_tokens))),
+        ("skills", skills_tokens_final),
         ("memory", memory_tokens),
         ("knowledge", knowledge_tokens),
         ("summary", summary_tokens),
@@ -609,13 +688,20 @@ def assemble(
         truncated=truncated,
         system_tokens=system_tokens,
         tools_tokens=max(0, int(tools_tokens)),
-        skills_tokens=max(0, int(skills_tokens)),
+        skills_tokens=skills_tokens_final,
         memory_tokens=memory_tokens,
         knowledge_tokens=knowledge_tokens,
         summary_tokens=summary_tokens,
         recent_tokens=recent_tokens,
         input_tokens=estimated,
         output_tokens=max(0, int(output_reserve)),
+        extra_tokens=max(0, int(extra_tokens)),
+        wire_input_tokens=(
+            estimated + max(0, int(tools_tokens))
+            + max(0, int(extra_tokens))
+            + (0 if skills_in_messages else max(0, int(skills_tokens)))
+        ),
+        dropped_images=dropped_images,
         breakdown=breakdown,
     )
 

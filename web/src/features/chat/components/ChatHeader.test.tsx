@@ -79,4 +79,20 @@ describe("ChatHeader context ring (G-CHAT-03)", () => {
     expect(button).toHaveAttribute("aria-label", "查看上下文预算与压缩");
     expect(button).toHaveTextContent("上下文");
   });
+
+  it("marks an estimated usage value instead of presenting it as actual", () => {
+    render(
+      <ChatHeader
+        {...props({
+          contextUsage: { used: 3500, window: 10000, estimated: true },
+        })}
+      />,
+    );
+    const button = screen.getByTestId("chat-context-open");
+    expect(button).toHaveAttribute(
+      "title", "估算上下文用量 35%：3,500 / 10,000 tokens",
+    );
+    expect(button).toHaveAttribute("aria-label", "估算上下文用量 35%");
+    expect(button).toHaveTextContent("估算 35%");
+  });
 });

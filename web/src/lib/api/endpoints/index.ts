@@ -314,9 +314,18 @@ export const threads = {
   ),
   context: opRoute(
     "GET /api/v1/threads/{thread_id}/context",
-    (threadId: string) =>
+    (
+      threadId: string,
+      params?: { turnId?: string | null; round?: number | null },
+    ) =>
       callOpenApi("GET /api/v1/threads/{thread_id}/context", {
         path: { thread_id: threadId },
+        query: params && (params.turnId || params.round != null)
+          ? {
+              ...(params.turnId ? { turnId: params.turnId } : {}),
+              ...(params.round != null ? { round: params.round } : {}),
+            }
+          : undefined,
       }),
   ),
   compact: opRoute(

@@ -22,7 +22,8 @@ export const chatKeys = {
   threads: ["threads"] as const,
   messages: (threadId: string) => ["messages", threadId] as const,
   trace: (threadId: string) => ["thread-trace", threadId] as const,
-  context: (threadId: string) => ["thread-context", threadId] as const,
+  context: (threadId: string, turnId?: string | null) =>
+    ["thread-context", threadId, turnId ?? "latest"] as const,
   models: ["models"] as const,
   workspace: (path: string) => ["workspace-tree", path] as const,
   attentions: attentionKeys.all,
@@ -325,10 +326,13 @@ export function useWorkspaceTree(scope: string, enabled: boolean) {
 export function useThreadContext(
   threadId: string | null, enabled = true,
   refetchInterval?: number | false,
+  turnId?: string | null,
 ) {
   return useQuery<ContextUsage>({
-    queryKey: chatKeys.context(threadId ?? "none"),
-    queryFn: () => threads.context(threadId as string),
+    queryKey: chatKeys.context(threadId ?? "none", turnId),
+    queryFn: () => threads.context(
+      threadId as string, turnId ? { turnId } : undefined,
+    ),
     enabled: enabled && threadId !== null,
     staleTime: 2_000,
     refetchInterval,

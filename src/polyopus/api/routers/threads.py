@@ -121,10 +121,14 @@ def _compaction_summarizer(
     *,
     tenant_id: str,
     thread_id: str,
+    turn_id: str = "",
 ) -> Any:
     """Best-effort sync model summarizer for manual context compaction."""
     from polyopus.domains.agents.models import Registry
-    from polyopus.kernel.models import gateway as gateway_types
+    from polyopus.domains.conversations.summarizer import (
+        build_model_summarizer,
+        usage_recorder,
+    )
 
     settings = request.app.state.settings
     try:
@@ -151,32 +155,16 @@ def _compaction_summarizer(
         ).resolve(hint or agent_ctx.model)
     except Exception:  # noqa: BLE001 - fallback placeholder summary
         return None
-
-    def summarize(prompt: str) -> str:
-        async def collect() -> str:
-            request_obj = gateway_types.ModelRequest(
-                model=resolved.model,
-                messages=(gateway_types.ChatMessage(
-                    role="user", content=prompt,
-                ),),
-                max_output_tokens=800,
-                temperature=0.2,
-                tenant_id=tenant_id,
-            )
-            parts: list[str] = []
-            async for delta in resolved.gateway.stream(request_obj):
-                if isinstance(delta, gateway_types.TextDelta):
-                    parts.append(delta.text)
-                elif isinstance(delta, gateway_types.FinishDelta):
-                    break
-            return "".join(parts)
-
-        try:
-            return asyncio.run(collect())
-        except Exception:  # noqa: BLE001 - trigger tiered fallback
-            return ""
-
-    return summarize
+    return build_model_summarizer(
+        resolved.gateway,
+        model=resolved.model,
+        provider=resolved.provider_id,
+        caps=resolved.caps,
+        tenant_id=tenant_id,
+        requested_model=resolved.model,
+        turn_id=turn_id or None,
+        on_attempt=usage_recorder(conn, tenant_id=tenant_id),
+    )
 
 
 def _thread_payload(
@@ -327,6 +315,8 @@ def get_thread_capabilities(
 def get_thread_context(
     thread_id: str,
     request: Request,
+    turn_id: str | None = Query(default=None, alias="turnId"),
+    round_no: int | None = Query(default=None, alias="round"),
     user: User = Depends(require_permission("chat:read")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
@@ -341,6 +331,8 @@ def get_thread_context(
         thread_id=thread_id,
         data_dir=Path(settings.data_dir),
         workspace_root=Path(settings.workspace_dir),
+        turn_id=turn_id,
+        round_no=round_no,
     )
 
 
@@ -375,6 +367,7 @@ def compact_thread(
     strategy = body.strategy if body is not None else "auto"
     summarizer = _compaction_summarizer(
         conn, request, tenant_id=user.tenant_id, thread_id=thread_id,
+        turn_id=turn_id,
     )
     return compaction.compact_thread(
         conn, store,

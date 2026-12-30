@@ -7,7 +7,12 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-from polyopus.domains.conversations import context, context_state, token_budget
+from polyopus.domains.conversations import (
+    context,
+    context_manifest,
+    context_state,
+    token_budget,
+)
 from polyopus.kernel.models.gateway import ModelCaps
 
 
@@ -155,6 +160,69 @@ def _tools_tokens(
     return total
 
 
+def _snapshot_meta(
+    conn: sqlite3.Connection,
+    *,
+    tenant_id: str,
+    thread_id: str,
+    data_dir: Path | None,
+) -> tuple[dict[str, Any] | None, int]:
+    try:
+        snapshot = context_state.latest_snapshot(
+            conn, tenant_id=tenant_id, thread_id=thread_id, data_dir=data_dir,
+        )
+    except Exception:  # noqa: BLE001 - older schemas may lack snapshots
+        snapshot = None
+    try:
+        row = conn.execute(
+            "SELECT COUNT(*) FROM context_snapshots"
+            " WHERE tenant_id = ? AND thread_id = ?",
+            (tenant_id, thread_id),
+        ).fetchone()
+        count = int(row[0] or 0) if row is not None else 0
+    except Exception:  # noqa: BLE001
+        count = 0
+    return snapshot, count
+
+
+def _manifest_usage(
+    thread_id: str,
+    manifest: dict[str, Any],
+    snapshot: dict[str, Any] | None,
+    snapshot_count: int,
+) -> dict[str, Any]:
+    return {
+        "threadId": thread_id,
+        "window": int(manifest.get("windowTokens") or 0),
+        "used": int(manifest.get("wireInputTokens") or 0),
+        "segments": list(manifest.get("segments") or []),
+        "compactedAt": snapshot["createdAt"] if snapshot else None,
+        "snapshotCount": snapshot_count,
+        "source": "manifest",
+        "estimated": False,
+        "inputBudget": int(manifest.get("inputBudget") or 0),
+        "outputReserve": int(manifest.get("outputReserve") or 0),
+        "outputLimit": int(manifest.get("outputLimit") or 0),
+        "dropped": list(manifest.get("dropped") or []),
+        "manifest": {
+            "manifestId": manifest.get("manifestId"),
+            "turnId": manifest.get("turnId"),
+            "runId": manifest.get("runId"),
+            "round": manifest.get("round"),
+            "kind": manifest.get("kind"),
+            "model": manifest.get("model"),
+            "provider": manifest.get("provider"),
+            "requestedModel": manifest.get("requestedModel"),
+            "parentManifestId": manifest.get("parentManifestId"),
+            "createdAt": manifest.get("createdAt"),
+            "notice": manifest.get("notice"),
+            "degradedReason": manifest.get("degradedReason"),
+            "toolsTokens": manifest.get("toolsTokens"),
+            "messageCount": len(manifest.get("messageRefs") or []),
+        },
+    }
+
+
 def context_usage(
     conn: sqlite3.Connection,
     *,
@@ -162,7 +230,20 @@ def context_usage(
     thread_id: str,
     data_dir: Path | None = None,
     workspace_root: Path | None = None,
+    turn_id: str | None = None,
+    round_no: int | None = None,
 ) -> dict[str, Any]:
+    snapshot, snapshot_count = _snapshot_meta(
+        conn, tenant_id=tenant_id, thread_id=thread_id, data_dir=data_dir,
+    )
+    manifest = context_manifest.latest_manifest(
+        conn,
+        tenant_id=tenant_id, thread_id=thread_id,
+        turn_id=turn_id, round_no=round_no,
+    )
+    if manifest is not None:
+        return _manifest_usage(thread_id, manifest, snapshot, snapshot_count)
+
     agent_ctx = context.agent_context(
         conn, tenant_id=tenant_id, thread_id=thread_id,
         workspace_root=workspace_root,
@@ -177,9 +258,6 @@ def context_usage(
     budget = token_budget.input_budget(caps)
     calibration = token_budget.calibration_ratio(
         conn, tenant_id=tenant_id, model=_model,
-    )
-    snapshot = context_state.latest_snapshot(
-        conn, tenant_id=tenant_id, thread_id=thread_id, data_dir=data_dir,
     )
     summary = str(snapshot.get("summary") or "") if snapshot else ""
     history = context.message_history(
@@ -197,9 +275,12 @@ def context_usage(
         conn, tenant_id=tenant_id, settings=settings, query=query,
     )
     system_tokens = token_budget.estimate_tokens(
-        agent_ctx.system_prompt, calibration=calibration,
+        agent_ctx.base_prompt or agent_ctx.system_prompt,
+        calibration=calibration,
     )
-    skills_tokens = 0
+    skills_tokens = token_budget.estimate_tokens(
+        agent_ctx.skills_prompt, calibration=calibration,
+    ) if agent_ctx.skills_prompt else 0
     tools_tokens = _tools_tokens(
         conn, tenant_id=tenant_id, thread_id=thread_id,
     )
@@ -230,15 +311,6 @@ def context_usage(
         {"name": "input", "tokens": used, "budget": budget},
         {"name": "output", "tokens": reserve, "budget": reserve},
     ]
-    try:
-        snapshot_row = conn.execute(
-            "SELECT COUNT(*) FROM context_snapshots"
-            " WHERE tenant_id = ? AND thread_id = ?",
-            (tenant_id, thread_id),
-        ).fetchone()
-        snapshot_count = int(snapshot_row[0] or 0) if snapshot_row is not None else 0
-    except Exception:  # noqa: BLE001 - older schemas may lack snapshots
-        snapshot_count = 0
     return {
         "threadId": thread_id,
         "window": window,
@@ -246,6 +318,13 @@ def context_usage(
         "segments": segments,
         "compactedAt": snapshot["createdAt"] if snapshot else None,
         "snapshotCount": snapshot_count,
+        "source": "estimate",
+        "estimated": True,
+        "inputBudget": budget,
+        "outputReserve": reserve,
+        "outputLimit": reserve,
+        "dropped": [],
+        "manifest": None,
     }
 
 

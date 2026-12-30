@@ -21,6 +21,7 @@ from polyopus.domains.capabilities.snapshot import (
     load_snapshot,
     manifest_for_snapshot,
 )
+from polyopus.domains.conversations import context_manifest as context_manifest_svc
 from polyopus.domains.conversations import runs as runs_svc
 from polyopus.domains.security import ai_guard
 from polyopus.kernel.models import FakeModel
@@ -632,18 +633,45 @@ async def _drive_child(
             child_caps = gateway.capabilities(state.child_model)
         except Exception:  # noqa: BLE001 - custom test gateways
             child_caps = gateway_types.ModelCaps()
+        child_output_reserve = token_budget.output_reserve(child_caps)
+        child_input_budget = max(
+            512, child_caps.max_input_tokens - child_output_reserve,
+        )
+        wire = context_manifest_svc.prepare_wire(
+            _with_system_briefing(state.messages, resource_briefing),
+            tools,
+            max_input_tokens=child_caps.max_input_tokens,
+            output_reserve=child_output_reserve,
+        )
         child_output_limit = min(
             max(1, max_tokens - used_tokens),
-            token_budget.request_output_budget(child_caps),
+            token_budget.request_output_budget(
+                child_caps, input_tokens=wire.wire_input_tokens,
+            ),
         )
         request = gateway_types.ModelRequest(
             model=state.child_model,
-            messages=_with_system_briefing(
-                state.messages, resource_briefing,
-            ),
+            messages=wire.messages,
             max_output_tokens=child_output_limit,
-            tools=tools,
+            tools=wire.tools,
             tenant_id=state.tenant_id,
+        )
+        context_manifest_svc.record_manifest(
+            conn, tenant_id=state.tenant_id, thread_id=state.thread_id,
+            turn_id=state.parent_turn_id, run_id=state.parent_run_id,
+            round=state.rounds, kind="child", request=request,
+            requested_model=state.child_model,
+            effective_model=state.child_model, provider=provider_id,
+            caps=child_caps,
+            settings_hash_value=context_manifest_svc.settings_hash(session),
+            capabilities_hash=state.capabilities_hash or "",
+            window_tokens=token_budget.context_window(child_caps),
+            input_budget=child_input_budget,
+            output_reserve=child_output_reserve,
+            dropped=list(wire.dropped),
+            degraded_reason=(
+                "wire_context_over_budget" if wire.over_budget else ""
+            ),
         )
         try:
             text, reasoning, calls, first = await _collect_child_round(

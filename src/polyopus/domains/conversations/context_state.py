@@ -73,6 +73,15 @@ def latest_snapshot(
         "afterTokens": int(row["after_tokens"]),
         "createdAt": int(row["created_at"]),
         "payloadRef": str(row["payload_ref"]),
+        "degraded": bool(payload.get("degraded")),
+        "degradedReason": str(payload.get("degradedReason") or ""),
+        "summarySource": str(payload.get("summarySource") or ""),
+        "probesPassed": bool(payload.get("probesPassed", True)),
+        "coveredSeqFrom": int(payload.get("coveredSeqFrom") or 0),
+        "coveredSeqTo": int(payload.get("coveredSeqTo") or 0),
+        "sourceHash": str(payload.get("sourceHash") or ""),
+        "summaryHash": str(payload.get("summaryHash") or ""),
+        "previousSnapshotId": str(payload.get("previousSnapshotId") or ""),
     }
 
 

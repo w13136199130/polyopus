@@ -146,6 +146,7 @@ def _save_checkpoint(
     owner: str | None = None,
     lease_token: str | None = None,
     tail_start: int | None = None,
+    extra: dict[str, Any] | None = None,
 ) -> None:
     if owner is not None:
         lease.assert_owned(conn, run_id, owner=owner, token=lease_token)
@@ -165,6 +166,8 @@ def _save_checkpoint(
         # it so the replay it stores at the end covers the whole exchange.
         "tail_start": tail_start,
     }
+    if extra:
+        payload.update(extra)
     now = _now()
     row = conn.execute(
         "SELECT COALESCE(MAX(idx), ?) + 1 FROM steps WHERE run_id = ?",
