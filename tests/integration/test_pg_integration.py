@@ -317,3 +317,46 @@ def test_pg_report_cancel_and_lease_reconciliation(pg_dsn: str) -> None:
         assert failed["errorCode"] == "lease_expired"
     finally:
         conn.close()
+
+
+def test_pg_followup_retrieval_query_accepts_current_turn(pg_dsn: str) -> None:
+    """P1-07 regression: the nullable current-turn filter must type-check on PG."""
+    import secrets
+
+    from polyopus.domains.conversations import retrieval_query
+
+    conn = open_connection(pg_dsn)
+    try:
+        migrator.apply(
+            conn, migrator.discover(MIGRATIONS, dialect="postgresql"),
+        )
+        tenant = "pg_followup_" + secrets.token_hex(4)
+        thread_id = "th_pg_followup"
+        now = int(time.time())
+        conn.execute(
+            "INSERT INTO threads (tenant_id, thread_id, owner_id, title,"
+            " status, settings_json, created_at, updated_at)"
+            " VALUES (?, ?, 'u', 'followup', 'active', '{}', ?, ?)",
+            (tenant, thread_id, now, now),
+        )
+        conn.execute(
+            "INSERT INTO messages (tenant_id, message_id, thread_id, turn_id,"
+            " role, content, status, seq, created_at, updated_at)"
+            " VALUES (?, 'm_prev', ?, 'tu_prev', 'user', '上一轮问题内容',"
+            " 'completed', 1, ?, ?)",
+            (tenant, thread_id, now, now),
+        )
+        conn.commit()
+        result = retrieval_query.build_retrieval_query(
+            conn, tenant_id=tenant, thread_id=thread_id,
+            query="刚才那个字段在哪一行", current_turn_id="tu_now",
+        )
+        assert "previous_user" in result["contexts"]
+        assert "上一轮问题内容" in result["rewrittenQuery"]
+        without_turn = retrieval_query.build_retrieval_query(
+            conn, tenant_id=tenant, thread_id=thread_id,
+            query="刚才那个字段在哪一行", current_turn_id=None,
+        )
+        assert without_turn["rewrittenQuery"] == result["rewrittenQuery"]
+    finally:
+        conn.close()

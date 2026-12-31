@@ -39,13 +39,18 @@ def _last_user_message(
     current_turn_id: str | None,
 ) -> tuple[str, str] | None:
     try:
-        row = conn.execute(
+        sql = (
             "SELECT turn_id, content FROM messages"
             " WHERE tenant_id = ? AND thread_id = ? AND role = 'user'"
             " AND status = 'completed' AND deleted_at IS NULL"
-            " AND (? IS NULL OR turn_id <> ?)"
-            " ORDER BY seq DESC LIMIT 1",
-            (tenant_id, thread_id, current_turn_id, current_turn_id),
+        )
+        params: list[Any] = [tenant_id, thread_id]
+        if current_turn_id:
+            sql += " AND turn_id <> ?"
+            params.append(current_turn_id)
+        sql += " ORDER BY seq DESC LIMIT 1"
+        row = conn.execute(
+            sql, tuple(params),
         ).fetchone()
     except sqlite3.Error:
         return None
