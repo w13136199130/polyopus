@@ -1,7 +1,13 @@
-.bar {
+.wrap {
   width: 100%;
   max-width: 920px;
   margin: 0 auto 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.bar {
   padding: 5px 10px;
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -9,6 +15,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-wrap: wrap;
   font-size: 12px;
   color: var(--muted);
 }
@@ -27,6 +34,12 @@
   font: inherit;
 }
 
+.bar select:disabled,
+.bar input:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
 .bar input {
   width: 52px;
 }
@@ -37,6 +50,68 @@
   gap: 4px;
 }
 
-.hint {
+.paused {
+  margin-left: auto;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--surface-muted, var(--surface));
+  border: 1px solid var(--border);
   color: var(--muted);
+  white-space: nowrap;
+}
+
+.hint {
+  margin: 0;
+  padding: 0 10px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.prompt {
+  margin-top: 2px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--primary);
+  border-radius: 8px;
+  background: var(--primary-soft);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 12px;
+}
+
+.promptActions {
+  display: flex;
+  gap: 6px;
+}
+
+.promptActions button {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  padding: 3px 10px;
+  font: inherit;
+  cursor: pointer;
+}
+
+.promptActions button:first-child {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: #fff;
+}
+
+.promptActions button:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+
+.error {
+  margin: 0;
+  padding: 0 10px;
+  color: var(--danger);
+  font-size: 11px;
 }

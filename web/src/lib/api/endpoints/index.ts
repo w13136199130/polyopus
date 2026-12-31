@@ -591,6 +591,33 @@ export const attachments = {
   ),
 };
 
+/** P1-04 explicit dispatch decisions: list, confirm or dismiss ask proposals. */
+export const orchestration = {
+  decisions: opRoute(
+    "GET /api/v1/threads/{thread_id}/orchestration/decisions",
+    (threadId: string) =>
+      callOpenApi("GET /api/v1/threads/{thread_id}/orchestration/decisions", {
+        path: { thread_id: threadId },
+      }),
+  ),
+  confirm: opRoute(
+    "POST /api/v1/threads/{thread_id}/orchestration/decisions/{decision_id}/confirm",
+    (threadId: string, decisionId: string) =>
+      callOpenApi(
+        "POST /api/v1/threads/{thread_id}/orchestration/decisions/{decision_id}/confirm",
+        { path: { thread_id: threadId, decision_id: decisionId } },
+      ),
+  ),
+  dismiss: opRoute(
+    "POST /api/v1/threads/{thread_id}/orchestration/decisions/{decision_id}/dismiss",
+    (threadId: string, decisionId: string) =>
+      callOpenApi(
+        "POST /api/v1/threads/{thread_id}/orchestration/decisions/{decision_id}/dismiss",
+        { path: { thread_id: threadId, decision_id: decisionId } },
+      ),
+  ),
+};
+
 /** Flood-impact report library, extraction recovery and human review. */
 export const reports = {
   listDocuments: opRoute(

@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { MemoryRouter } from "react-router";
@@ -169,6 +169,53 @@ describe("Composer", () => {
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
     [, init] = fetchMock.mock.calls[1] as unknown as [string, RequestInit];
     expect((init.body as FormData).get("autoExtract")).toBe("true");
+    await waitFor(() => expect(toggle).not.toBeChecked());
+    vi.unstubAllGlobals();
+  });
+
+  it("disables report auto-extraction outside Act and explains why", () => {
+    const { rerender } = render(
+      <Composer {...baseProps} threadId="th_1" mode="plan" />,
+    );
+    const toggle = screen.getByTestId("composer-auto-extract-report");
+    expect(toggle).toBeDisabled();
+    expect(screen.getByTestId("auto-extract-disabled-reason"))
+      .toHaveTextContent("仅 Act 模式");
+    rerender(<Composer {...baseProps} threadId="th_1" mode="act" />);
+    expect(toggle).toBeEnabled();
+  });
+
+  it("shows why an explicit report extraction was blocked", async () => {
+    let call = 0;
+    const fetchMock = vi.fn(async () => {
+      call += 1;
+      return new Response(JSON.stringify({
+        id: "af_report", name: "洪评报告.md", mime: "text/markdown", size: 5,
+        url: "/api/v1/attachments/af_report", createdAt: 1,
+        reportId: "rp_1",
+        reportStatus: call === 1 ? "detected" : "blocked_by_tool_switch",
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const onNotice = vi.fn();
+    render(
+      <Composer
+        {...baseProps}
+        threadId="th_1"
+        mode="act"
+        onNotice={onNotice}
+      />,
+    );
+    const input = screen.getByTestId("composer-file");
+    const file = new File(["hello"], "洪评报告.md", { type: "text/markdown" });
+    await userEvent.upload(input, file);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    await userEvent.click(screen.getByTestId("composer-auto-extract-report"));
+    await userEvent.upload(input, file);
+    await waitFor(() => expect(onNotice).toHaveBeenCalledWith(
+      expect.stringContaining("当前专家关闭了报告提取工具"),
+    ));
+    expect(screen.getByTestId("composer-auto-extract-report")).not.toBeChecked();
     vi.unstubAllGlobals();
   });
 

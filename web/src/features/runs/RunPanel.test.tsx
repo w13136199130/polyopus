@@ -42,6 +42,9 @@ describe("RunPanel", () => {
   beforeEach(() => {
     mocks.retryStep.mockClear();
     mocks.stopTurn.mockClear();
+    mocks.run.state = "running";
+    mocks.run.sourceState = "running";
+    mocks.run.endedAt = null;
   });
 
   it("shows running runs, real failed steps, retry and cancel", async () => {
@@ -54,10 +57,11 @@ describe("RunPanel", () => {
       </QueryClientProvider>,
     );
     await waitFor(() => expect(screen.getByTestId("run-panel")).toBeInTheDocument());
-    expect(screen.getByTestId("run-counts")).toHaveTextContent("运行中 1");
-    const row = screen.getByTestId("run-row-run_1");
-    expect(row).toHaveAttribute("data-run-state", "running");
-    await userEvent.click(row);
+    expect(screen.getByTestId("run-counts")).toHaveTextContent("1 个任务进行中");
+    const active = screen.getByTestId("run-active-run_1");
+    expect(active).toHaveAttribute("data-run-state", "running");
+    expect(screen.queryByTestId("run-row-run_1")).toBeNull();
+    await userEvent.click(screen.getByTestId("run-process-run_1"));
     await waitFor(() => expect(screen.getByTestId("run-step-st_1")).toHaveAttribute(
       "data-step-status", "failed",
     ));
@@ -66,5 +70,28 @@ describe("RunPanel", () => {
     await waitFor(() => expect(mocks.retryStep).toHaveBeenCalledWith("run_1", "st_1"));
     await userEvent.click(screen.getByTestId("run-cancel"));
     await waitFor(() => expect(mocks.stopTurn).toHaveBeenCalledWith("th_1", "tu_1"));
+  });
+
+  it("keeps finished runs out of the chat until run history is opened", async () => {
+    mocks.run.state = "completed";
+    mocks.run.sourceState = "completed";
+    mocks.run.endedAt = 110;
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <RunPanel threadId="th_1" />
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(screen.getByTestId("run-panel")).toBeInTheDocument());
+    expect(screen.getByTestId("run-counts")).toHaveTextContent("当前没有正在执行的任务");
+    expect(screen.queryByTestId("run-row-run_1")).toBeNull();
+    await userEvent.click(screen.getByTestId("run-history-toggle"));
+    expect(screen.getByTestId("run-row-run_1")).toHaveAttribute(
+      "data-run-state", "completed",
+    );
+    expect(screen.getByTestId("run-row-run_1")).toHaveTextContent("已完成");
+    expect(screen.getByTestId("run-row-run_1").textContent).not.toContain("✓");
   });
 });

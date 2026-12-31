@@ -416,7 +416,13 @@ def _child_gate(
         ))
         auto_max = "high"
     if str(session.get("approvalPolicy") or "ask") == "auto":
-        auto_tools = ("fs.read", "fs.write")
+        # Keep "auto" identical in the parent and its durable children: relax
+        # every ask for tools this child is allowed to call, while explicit
+        # policy denies and security ceilings still win. Child tool exposure is
+        # enforced separately by the frozen capability profile.
+        auto_tools = tuple(dict.fromkeys((
+            *POLICY_SPECS.keys(), *GATEWAY_SPECS.keys(), SUBAGENT_TOOL,
+        )))
         auto_max = "high"
     engine = PolicyEngine(
         rules, auto_approve=auto_tools, auto_approve_max_risk=auto_max,

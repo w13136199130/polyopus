@@ -1,4 +1,7 @@
-/** P1-06 run panel: live AgentRun list, real step states, transcript and actions. */
+/**
+ * P1-06 run visibility, presented as live progress first and an optional
+ * collapsed run history — not a permanent checklist of every finished run.
+ */
 
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -23,19 +26,21 @@ const KIND_LABEL: Record<string, string> = {
   team_member: "团队成员",
 };
 
+const STATE_LABEL: Record<string, string> = {
+  pending: "等待开始",
+  running: "正在执行",
+  waiting_approval: "等待审批",
+  waiting_input: "等待补充",
+  completed: "已完成",
+  failed: "失败",
+  cancelled: "已取消",
+  indeterminate: "结果待确认",
+  skipped: "已跳过",
+};
+
 const ACTIVE_STATES = new Set([
   "pending", "running", "waiting_approval", "waiting_input",
 ]);
-
-function iconOf(status: string): string {
-  if (status === "completed") return "✓";
-  if (status === "failed") return "×";
-  if (status === "running") return "◌";
-  if (status === "waiting_approval" || status === "waiting_input") return "⏸";
-  if (status === "indeterminate") return "?";
-  if (status === "skipped" || status === "cancelled") return "–";
-  return "○";
-}
 
 function duration(run: AgentRunDto): string {
   if (!run.startedAt) return "";
@@ -103,6 +108,18 @@ function deriveSteps(run: AgentRunDto, trace: TraceEvent[] | undefined): Derived
   return [...map.values()];
 }
 
+function depthOf(run: AgentRunDto, byId: Map<string, AgentRunDto>): number {
+  let depth = 0;
+  let parentId = run.parentRunId;
+  const seen = new Set([run.runId]);
+  while (parentId && byId.has(parentId) && !seen.has(parentId) && depth < 4) {
+    seen.add(parentId);
+    depth += 1;
+    parentId = byId.get(parentId)?.parentRunId ?? null;
+  }
+  return depth;
+}
+
 export function RunPanel({
   threadId, trace, readOnly = false,
 }: {
@@ -114,6 +131,7 @@ export function RunPanel({
   const client = useQueryClient();
   const runsQuery = useThreadAgentRuns(threadId);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [showHistory, setShowHistory] = useState(false);
   const [error, setError] = useState("");
   const items = runsQuery.data?.items ?? [];
   const selected = items.find((run) => run.runId === selectedId) ?? null;
@@ -128,6 +146,16 @@ export function RunPanel({
   });
   if (!items.length) return null;
 
+  const activeItems = items.filter((run) => ACTIVE_STATES.has(run.state));
+  const historyItems = [...items].sort((left, right) => (
+    (right.startedAt ?? right.updatedAt) - (left.startedAt ?? left.updatedAt)
+  ));
+  const byId = new Map(items.map((run) => [run.runId, run]));
+  const stateText = (state: string) => ct(STATE_LABEL[state] ?? "未知状态");
+  const titleOf = (run: AgentRunDto) => (
+    run.task || run.agentName
+    || (run.kind === "main" ? ct("对话运行") : ct(KIND_LABEL[run.kind] ?? run.kind))
+  );
   const derived = selected ? deriveSteps(selected, trace) : [];
   const stepRows = selected?.kind === "main"
     ? (mainSteps.data?.items ?? []).map((step) => ({
@@ -138,7 +166,15 @@ export function RunPanel({
         retryable: step.retryable,
       }))
     : derived.map((step) => ({ ...step, retryable: false }));
-  const active = items.filter((run) => ACTIVE_STATES.has(run.state)).length;
+
+  const toggleHistory = () => {
+    if (showHistory && selected) {
+      setSelectedId((current) => (
+        current && !ACTIVE_STATES.has(selected.state) ? null : current
+      ));
+    }
+    setShowHistory((current) => !current);
+  };
 
   const cancelRun = async (run: AgentRunDto) => {
     setError("");
@@ -156,42 +192,130 @@ export function RunPanel({
     }
   };
 
+  const idleSummary = (
+    <>
+      <span className={styles.count} data-testid="run-counts">
+        {ct("当前没有正在执行的任务")}
+      </span>
+      <button
+        type="button"
+        className={styles.historyToggle}
+        data-testid="run-history-toggle"
+        aria-expanded={showHistory}
+        onClick={toggleHistory}
+      >
+        {ct("运行记录 {n}", { n: items.length })}
+      </button>
+    </>
+  );
+
+  if (!activeItems.length && !showHistory && !selected) {
+    return (
+      <section className={`${styles.panel} ${styles.idlePanel}`} data-testid="run-panel">
+        <div className={styles.head}>{idleSummary}</div>
+      </section>
+    );
+  }
+
   return (
     <section className={styles.panel} data-testid="run-panel">
       <header className={styles.head}>
-        <strong>{ct("运行")}</strong>
-        <span className={styles.count} data-testid="run-counts">
-          {ct("运行中 {running} · 已结束 {ended}", {
-            running: active, ended: items.length - active,
-          })}
-        </span>
+        <div className={styles.headCopy}>
+          <strong>{ct("当前进度")}</strong>
+          <span className={styles.count} data-testid="run-counts">
+            {activeItems.length
+              ? ct("{n} 个任务进行中", { n: activeItems.length })
+              : ct("当前没有正在执行的任务")}
+          </span>
+        </div>
+        <button
+          type="button"
+          className={styles.historyToggle}
+          data-testid="run-history-toggle"
+          aria-expanded={showHistory}
+          onClick={toggleHistory}
+        >
+          {showHistory
+            ? ct("收起运行记录")
+            : ct("运行记录 {n}", { n: items.length })}
+        </button>
       </header>
-      <div className={styles.list}>
-        {items.map((run) => (
-          <button
-            type="button"
-            key={run.runId}
-            className={`${styles.run} ${selectedId === run.runId ? styles.runActive : ""}`}
-            data-testid={`run-row-${run.runId}`}
-            data-run-kind={run.kind}
-            data-run-state={run.state}
-            onClick={() => setSelectedId(run.runId)}
-          >
-            <span className={styles.icon} aria-label={run.state}>{iconOf(run.state)}</span>
-            <span className={styles.runMain}>
-              <b>{ct(KIND_LABEL[run.kind] ?? run.kind)}</b>
-              {" "}{run.task || run.agentName || run.runId}
-            </span>
-            <span className={styles.meta}>
-              {run.model ? `${run.model} · ` : ""}{duration(run)}
-              {run.usage?.inputTokens ? ` · ${run.usage.inputTokens}+${run.usage.outputTokens ?? 0}` : ""}
-            </span>
-          </button>
-        ))}
-      </div>
+      {activeItems.length ? (
+        <div className={styles.activeList} data-testid="run-active">
+          {activeItems.map((run) => {
+            const open = selectedId === run.runId;
+            return (
+              <article
+                key={run.runId}
+                className={styles.activeCard}
+                data-testid={`run-active-${run.runId}`}
+                data-run-kind={run.kind}
+                data-run-state={run.state}
+              >
+                <div className={styles.activeInfo}>
+                  <span className={styles.pulse} aria-hidden="true" />
+                  <div className={styles.activeCopy}>
+                    <span className={styles.activeTitle}>{titleOf(run)}</span>
+                    <span className={styles.meta}>
+                      {stateText(run.state)} · {ct(KIND_LABEL[run.kind] ?? run.kind)}
+                      {run.model ? ` · ${run.model}` : ""}{duration(run) ? ` · ${duration(run)}` : ""}
+                    </span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className={styles.link}
+                  data-testid={`run-process-${run.runId}`}
+                  aria-expanded={open}
+                  onClick={() => setSelectedId(open ? null : run.runId)}
+                >
+                  {open ? ct("收起过程") : ct("查看过程")}
+                </button>
+              </article>
+            );
+          })}
+        </div>
+      ) : null}
+      {showHistory ? (
+        <div className={styles.list} data-testid="run-history">
+          {historyItems.map((run) => (
+            <button
+              type="button"
+              key={run.runId}
+              className={`${styles.run} ${selectedId === run.runId ? styles.runActive : ""}`}
+              data-testid={`run-row-${run.runId}`}
+              data-run-kind={run.kind}
+              data-run-state={run.state}
+              style={{ paddingLeft: `${6 + Math.min(depthOf(run, byId), 4) * 14}px` }}
+              onClick={() => setSelectedId(selectedId === run.runId ? null : run.runId)}
+            >
+              <span className={styles.runMain}>
+                <span className={styles.runTitle}>{titleOf(run)}</span>
+                <span className={styles.meta}>
+                  {ct(KIND_LABEL[run.kind] ?? run.kind)}
+                  {run.model ? ` · ${run.model}` : ""}{duration(run) ? ` · ${duration(run)}` : ""}
+                  {run.usage?.inputTokens ? ` · ${run.usage.inputTokens}+${run.usage.outputTokens ?? 0}` : ""}
+                </span>
+              </span>
+              <span className={styles.runState}>{stateText(run.state)}</span>
+            </button>
+          ))}
+        </div>
+      ) : null}
       {selected ? (
         <div className={styles.detail} data-testid="run-detail">
+          <div className={styles.detailHead}>
+            <strong className={styles.detailTitle}>{titleOf(selected)}</strong>
+            <button
+              type="button"
+              className={styles.link}
+              onClick={() => setSelectedId(null)}
+            >
+              {ct("收起")}
+            </button>
+          </div>
           <div className={styles.detailMeta}>
+            <span>{stateText(selected.state)}</span>
             <span>{selected.runId}</span>
             {selected.taskId ? <span>{ct("任务 {id}", { id: selected.taskId })}</span> : null}
             {selected.planId ? <span>{ct("计划 {id}", { id: selected.planId })}</span> : null}
@@ -218,8 +342,8 @@ export function RunPanel({
             <ul className={styles.steps} data-testid="run-steps">
               {stepRows.map((step) => (
                 <li key={step.id} data-testid={`run-step-${step.id}`} data-step-status={step.status}>
-                  <span className={styles.stepIcon}>{iconOf(step.status)}</span>
                   <span>{step.label}</span>
+                  <span className={styles.stepState}>{stateText(step.status)}</span>
                   {step.error?.message ? (
                     <span className={styles.error}>{step.error.code}: {step.error.message}</span>
                   ) : null}

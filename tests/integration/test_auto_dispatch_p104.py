@@ -10,6 +10,7 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 
 from polyopus.api.app import create_app
@@ -22,6 +23,7 @@ from polyopus.domains.subagents import service as subagents
 from polyopus.kernel.models import gateway as gt
 from polyopus.platform.db import migrator as m
 from polyopus.platform.db.seed import ensure_admin
+from polyopus.platform.errors import AppError
 from polyopus.platform.events.store import EventStore
 from polyopus.workers import subagent_loop
 
@@ -68,9 +70,10 @@ def _env(tmp_path: Path, *, mode: str | None = None):
 
 def _completed_turn(
     conn: sqlite3.Connection, store: EventStore, thread_id: str, content: str,
+    *, owner_id: str = "u",
 ) -> tuple[str, str]:
     turn_id, _ = conversations.post_turn(
-        conn, store, tenant_id="default", owner_id="u",
+        conn, store, tenant_id="default", owner_id=owner_id,
         thread_id=thread_id, content=content, mode="act",
     )
     run_id = "run_p104_" + turn_id[-6:]
@@ -320,6 +323,144 @@ def test_simple_question_no_dispatch_and_concurrency_budget_rejections(
         conn.close()
 
 
+def test_ask_confirm_and_dismiss_control_dispatch(tmp_path: Path) -> None:
+    db, conn, store, thread_id, children, _parent = _env(tmp_path, mode="ask")
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    try:
+        conversations.update_thread(
+            conn, tenant_id="default", owner_id="u", thread_id=thread_id,
+            settings={
+                "subagentIds": children[:2], "orchestrationMode": "ask",
+                "orchestrationBudget": {"maxTasks": 2},
+            },
+        )
+        content = "请并行调研两个方向并汇总结论"
+        turn_id, run_id = _completed_turn(conn, store, thread_id, content)
+        pending = auto_dispatch.maybe_dispatch(
+            conn, store, tenant_id="default", thread_id=thread_id,
+            turn_id=turn_id, run_id=run_id, owner_id="u", content=content,
+            workspace=workspace,
+        )
+        assert pending is not None
+        assert pending["decision"] == "needs_confirmation"
+        assert len(pending["detail"]["previewTasks"]) == 2
+        assert conn.execute(
+            "SELECT count(*) FROM plans WHERE thread_id = ?", (thread_id,),
+        ).fetchone()[0] == 0
+
+        confirmed = auto_dispatch.confirm_decision(
+            conn, store, tenant_id="default", thread_id=thread_id,
+            decision_id=str(pending["decisionId"]), by="u",
+            workspace=workspace,
+        )
+        assert confirmed["decision"] == "confirmed"
+        dispatch = confirmed["dispatch"]
+        assert dispatch["decision"] == "dispatch"
+        assert dispatch["reason"] == "user_confirmed"
+        assert dispatch["mode"] == "ask"
+        assert dispatch["planId"]
+        assert conn.execute(
+            "SELECT count(*) FROM subagent_runs WHERE parent_turn_id = ?",
+            (turn_id,),
+        ).fetchone()[0] == 1
+        decisions, _ = auto_dispatch.list_decisions(
+            conn, tenant_id="default", thread_id=thread_id,
+        )
+        by_id = {item["decisionId"]: item for item in decisions}
+        assert by_id[str(pending["decisionId"])]["decision"] == "confirmed"
+        assert str(pending["decisionId"]) in json.dumps(
+            dispatch["detail"], ensure_ascii=False,
+        )
+
+        # A second confirmation of the same proposal cannot dispatch twice.
+        with pytest.raises(AppError) as duplicated:
+            auto_dispatch.confirm_decision(
+                conn, store, tenant_id="default", thread_id=thread_id,
+                decision_id=str(pending["decisionId"]), by="u",
+                workspace=workspace,
+            )
+        assert duplicated.value.details.get("reason") == "decision_not_pending"
+        plans_after_confirm = conn.execute(
+            "SELECT count(*) FROM plans WHERE thread_id = ?", (thread_id,),
+        ).fetchone()[0]
+
+        # Dismissing a later proposal records the choice without side effects.
+        second_turn, second_run = _completed_turn(
+            conn, store, thread_id, content,
+        )
+        second_pending = auto_dispatch.maybe_dispatch(
+            conn, store, tenant_id="default", thread_id=thread_id,
+            turn_id=second_turn, run_id=second_run, owner_id="u",
+            content=content, workspace=workspace,
+        )
+        assert second_pending is not None
+        assert second_pending["decision"] == "needs_confirmation"
+        dismissed = auto_dispatch.dismiss_decision(
+            conn, store, tenant_id="default", thread_id=thread_id,
+            decision_id=str(second_pending["decisionId"]), by="u",
+        )
+        assert dismissed["decision"] == "dismissed"
+        assert conn.execute(
+            "SELECT count(*) FROM plans WHERE thread_id = ?", (thread_id,),
+        ).fetchone()[0] == plans_after_confirm
+        assert conn.execute(
+            "SELECT count(*) FROM subagent_runs WHERE parent_turn_id = ?",
+            (second_turn,),
+        ).fetchone()[0] == 0
+    finally:
+        conn.close()
+
+
+def test_ask_confirm_requires_current_act_mode(tmp_path: Path) -> None:
+    db, conn, store, thread_id, children, _parent = _env(tmp_path, mode="ask")
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    try:
+        conversations.update_thread(
+            conn, tenant_id="default", owner_id="u", thread_id=thread_id,
+            settings={
+                "subagentIds": children[:1], "orchestrationMode": "ask",
+                "orchestrationBudget": {"maxTasks": 1},
+            },
+        )
+        content = "请并行调研并汇总结论"
+        turn_id, run_id = _completed_turn(conn, store, thread_id, content)
+        pending = auto_dispatch.maybe_dispatch(
+            conn, store, tenant_id="default", thread_id=thread_id,
+            turn_id=turn_id, run_id=run_id, owner_id="u", content=content,
+            workspace=workspace,
+        )
+        assert pending is not None and pending["decision"] == "needs_confirmation"
+        conversations.update_thread(
+            conn, tenant_id="default", owner_id="u", thread_id=thread_id,
+            settings={"mode": "plan"},
+        )
+        with pytest.raises(AppError) as blocked:
+            auto_dispatch.confirm_decision(
+                conn, store, tenant_id="default", thread_id=thread_id,
+                decision_id=str(pending["decisionId"]), by="u",
+                workspace=workspace,
+            )
+        assert blocked.value.details.get("reason") == "needs_act_mode"
+        assert conn.execute(
+            "SELECT count(*) FROM plans WHERE thread_id = ?", (thread_id,),
+        ).fetchone()[0] == 0
+        # The proposal remains pending, so returning to Act can still confirm it.
+        conversations.update_thread(
+            conn, tenant_id="default", owner_id="u", thread_id=thread_id,
+            settings={"mode": "act"},
+        )
+        confirmed = auto_dispatch.confirm_decision(
+            conn, store, tenant_id="default", thread_id=thread_id,
+            decision_id=str(pending["decisionId"]), by="u",
+            workspace=workspace,
+        )
+        assert confirmed["decision"] == "confirmed"
+    finally:
+        conn.close()
+
+
 def test_stop_cancels_active_auto_plan_and_children(
     tmp_path: Path, monkeypatch,
 ) -> None:
@@ -415,3 +556,100 @@ def test_orchestration_policy_decisions_and_stop_api(tmp_path: Path) -> None:
         )
         assert stopped.status_code == 200, stopped.text
         assert stopped.json()["stopped"] == 0
+        missing_confirm = client.post(
+            f"/api/v1/threads/{thread_id}/orchestration/decisions/"
+            "od_missing/confirm",
+        )
+        assert missing_confirm.status_code == 404, missing_confirm.text
+        missing_dismiss = client.post(
+            f"/api/v1/threads/{thread_id}/orchestration/decisions/"
+            "od_missing/dismiss",
+        )
+        assert missing_dismiss.status_code == 404, missing_dismiss.text
+
+
+def test_orchestration_confirm_and_dismiss_api(tmp_path: Path) -> None:
+    db, conn, _store, thread_id, children, _parent = _env(tmp_path, mode="ask")
+    ensure_admin(conn, password="p104-confirm")
+    admin_id = str(conn.execute(
+        "SELECT user_id FROM users WHERE username = 'admin'",
+    ).fetchone()[0])
+    conn.execute(
+        "UPDATE threads SET owner_id = ? WHERE thread_id = ?",
+        (admin_id, thread_id),
+    )
+    conversations.update_thread(
+        conn, tenant_id="default", owner_id=admin_id, thread_id=thread_id,
+        settings={
+            "subagentIds": children[:1], "orchestrationMode": "ask",
+            "orchestrationBudget": {"maxTasks": 1},
+        },
+    )
+    conn.close()
+    settings = Settings(
+        db_path=db, secret_key="p104-confirm-secret",
+        access_ttl_seconds=3600, session_ttl_seconds=86400,
+        embedded_worker=False, workspace_dir=tmp_path / "ws",
+    )
+    content = "请并行调研并汇总结论"
+    with TestClient(create_app(settings)) as client:
+        login = client.post("/api/v1/auth/login", json={
+            "username": "admin", "password": "p104-confirm",
+        })
+        assert login.status_code == 200, login.text
+        conn = m.connect(db)
+        try:
+            turn_id, run_id = _completed_turn(
+                conn, EventStore(conn), thread_id, content, owner_id=admin_id,
+            )
+            pending = auto_dispatch.maybe_dispatch(
+                conn, EventStore(conn), tenant_id="default",
+                thread_id=thread_id, turn_id=turn_id, run_id=run_id,
+                owner_id=admin_id, content=content, workspace=tmp_path / "ws",
+            )
+            assert pending is not None
+        finally:
+            conn.close()
+        confirmed = client.post(
+            f"/api/v1/threads/{thread_id}/orchestration/decisions/"
+            f"{pending['decisionId']}/confirm",
+        )
+        assert confirmed.status_code == 200, confirmed.text
+        body = confirmed.json()
+        assert body["decision"] == "confirmed"
+        assert body["dispatch"]["decision"] == "dispatch"
+        assert body["dispatch"]["planId"]
+
+        conn = m.connect(db)
+        try:
+            plans_before = int(conn.execute(
+                "SELECT count(*) FROM plans WHERE thread_id = ?", (thread_id,),
+            ).fetchone()[0])
+            second_turn, second_run = _completed_turn(
+                conn, EventStore(conn), thread_id, content, owner_id=admin_id,
+            )
+            second = auto_dispatch.maybe_dispatch(
+                conn, EventStore(conn), tenant_id="default",
+                thread_id=thread_id, turn_id=second_turn, run_id=second_run,
+                owner_id=admin_id, content=content, workspace=tmp_path / "ws",
+            )
+            assert second is not None
+        finally:
+            conn.close()
+        dismissed = client.post(
+            f"/api/v1/threads/{thread_id}/orchestration/decisions/"
+            f"{second['decisionId']}/dismiss",
+        )
+        assert dismissed.status_code == 200, dismissed.text
+        assert dismissed.json()["decision"] == "dismissed"
+        conn = m.connect(db)
+        try:
+            assert conn.execute(
+                "SELECT count(*) FROM plans WHERE thread_id = ?", (thread_id,),
+            ).fetchone()[0] == plans_before
+            assert conn.execute(
+                "SELECT count(*) FROM subagent_runs WHERE parent_turn_id = ?",
+                (second_turn,),
+            ).fetchone()[0] == 0
+        finally:
+            conn.close()

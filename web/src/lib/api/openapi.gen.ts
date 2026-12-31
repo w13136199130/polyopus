@@ -167,6 +167,7 @@ export interface OkResponse { ok: boolean }
 export interface OpenApiImportBody { allowPrivateNetwork?: boolean; auth?: unknown; baseUrl?: string | null; defaultOpen?: boolean | null; name?: string | null; shared?: boolean | null; spec?: unknown; url?: string | null }
 export interface OpenApiImportResult { instanceId?: string; tools: Array<OpenApiToolRow>; warnings: Array<string> }
 export interface OpenApiToolRow { cacheTtlSeconds?: number; costMicros?: number; description: string; enabledGlobal: boolean; idempotent: boolean; inputSchema: Record<string, unknown>; outputSchema?: Record<string, unknown>; rateLimitPerMinute?: number; renderer?: string | null; risk: string; scopes: Array<string>; sideEffects: boolean; source: string; toolKey: string; version: string }
+export interface OrchestrationResolution { decision: "confirmed" | "dismissed"; decisionId: string; dispatch: Record<string, unknown> }
 export interface PackCreateBody { description?: string; name: string; shared?: boolean }
 export interface PackImportBody { contentBase64: string; filename?: string | null; name?: string | null }
 export interface PackPatchBody { description?: string | null; name?: string | null; shared?: boolean | null }
@@ -654,6 +655,8 @@ export const OPENAPI_ROUTES = {
   "POST /api/v1/threads/bulk": "bulk_threads_api_v1_threads_bulk_post",
   "POST /api/v1/threads/{thread_id}/branch": "branch_thread_api_v1_threads__thread_id__branch_post",
   "POST /api/v1/threads/{thread_id}/compact": "compact_thread_api_v1_threads__thread_id__compact_post",
+  "POST /api/v1/threads/{thread_id}/orchestration/decisions/{decision_id}/confirm": "confirm_orchestration_decision_api_v1_threads__thread_id__orchestration_decisions__decision_id__confirm_post",
+  "POST /api/v1/threads/{thread_id}/orchestration/decisions/{decision_id}/dismiss": "dismiss_orchestration_decision_api_v1_threads__thread_id__orchestration_decisions__decision_id__dismiss_post",
   "POST /api/v1/threads/{thread_id}/orchestration/stop": "stop_orchestration_api_v1_threads__thread_id__orchestration_stop_post",
   "POST /api/v1/threads/{thread_id}/plans": "create_thread_plan_api_v1_threads__thread_id__plans_post",
   "POST /api/v1/threads/{thread_id}/read": "mark_thread_read_api_v1_threads__thread_id__read_post",
@@ -6024,6 +6027,34 @@ export interface OpenApiOperations {
     response: CompactResult;
     responses: {
     "200": CompactResult;
+    "422": HTTPValidationError;
+    };
+  };
+  "POST /api/v1/threads/{thread_id}/orchestration/decisions/{decision_id}/confirm": {
+    operationId: "confirm_orchestration_decision_api_v1_threads__thread_id__orchestration_decisions__decision_id__confirm_post";
+    method: "POST";
+    path: "/api/v1/threads/{thread_id}/orchestration/decisions/{decision_id}/confirm";
+    parameters: {
+      path: { decision_id: string; thread_id: string };
+      query: Record<string, never>;
+    };
+    response: OrchestrationResolution;
+    responses: {
+    "200": OrchestrationResolution;
+    "422": HTTPValidationError;
+    };
+  };
+  "POST /api/v1/threads/{thread_id}/orchestration/decisions/{decision_id}/dismiss": {
+    operationId: "dismiss_orchestration_decision_api_v1_threads__thread_id__orchestration_decisions__decision_id__dismiss_post";
+    method: "POST";
+    path: "/api/v1/threads/{thread_id}/orchestration/decisions/{decision_id}/dismiss";
+    parameters: {
+      path: { decision_id: string; thread_id: string };
+      query: Record<string, never>;
+    };
+    response: OrchestrationResolution;
+    responses: {
+    "200": OrchestrationResolution;
     "422": HTTPValidationError;
     };
   };

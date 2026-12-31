@@ -587,6 +587,11 @@ _model("StepRow", {
 _model("StepListResponse", {
     "items": _arr(_ref("StepRow")), "nextCursor": _nstr(),
 }, ("items",))
+_model("OrchestrationResolution", {
+    "decisionId": _str(),
+    "decision": _enum("confirmed", "dismissed"),
+    "dispatch": _json(),
+}, ("decisionId", "decision", "dispatch"))
 
 # ---- connectors -------------------------------------------------------------
 
@@ -731,6 +736,10 @@ RESPONSES: dict[tuple[str, str], str] = {
     ("GET", "/api/v1/turns/{turn_id}/runs"): "RunListResponse",
     ("GET", "/api/v1/runs/{run_id}/steps"): "StepListResponse",
     ("POST", "/api/v1/runs/{run_id}/steps/{step_id}/retry"): "TurnActionResponse",
+    ("POST", "/api/v1/threads/{thread_id}/orchestration/decisions/{decision_id}/confirm"):
+        "OrchestrationResolution",
+    ("POST", "/api/v1/threads/{thread_id}/orchestration/decisions/{decision_id}/dismiss"):
+        "OrchestrationResolution",
     ("GET", "/api/v1/slash/commands"): "SlashCommandList",
     ("POST", "/api/v1/text-assist"): "TextAssistResult",
     ("GET", "/api/v1/threads/{thread_id}/trace"): "ThreadTraceResponse",

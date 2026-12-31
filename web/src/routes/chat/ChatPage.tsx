@@ -756,6 +756,8 @@ export function ChatPage() {
               <>
                 <OrchestrationControls
                   settings={session}
+                  mode={mode}
+                  threadId={threadId}
                   readOnly={threadReadOnly || !canWrite}
                   onChange={patchSession}
                 />

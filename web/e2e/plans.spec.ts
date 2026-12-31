@@ -47,7 +47,10 @@ test("plan: confirm a structured plan and follow task states", async ({ page }) 
   await expect(page.getByTestId("plan-task-t1"))
     .toHaveAttribute("data-task-status", "done", { timeout: 20_000 });
   await expect(page.getByTestId("plan-card")).toContainText("已完成");
-  await expect(page.getByTestId("run-panel")).toContainText("运行");
+  await expect(page.getByTestId("run-panel")).toContainText(
+    "当前没有正在执行的任务",
+  );
+  await page.getByTestId("run-history-toggle").click();
   const mainRun = page.locator(
     '[data-testid^="run-row-"][data-run-kind="main"]',
   ).first();

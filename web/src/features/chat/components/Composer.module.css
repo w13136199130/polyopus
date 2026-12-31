@@ -67,6 +67,18 @@
   accent-color: var(--primary);
 }
 
+.autoExtract input:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.autoExtractHint {
+  margin: 0;
+  padding: 0 4px 2px;
+  color: var(--text-3);
+  font-size: 11px;
+}
+
 .composer {
   position: relative;
   border: 1px solid color-mix(in srgb, var(--line) 72%, transparent);

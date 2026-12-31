@@ -337,14 +337,39 @@ def maybe_dispatch(
     owner_id: str,
     content: str,
     workspace: Path | None = None,
+    confirmed_decision_id: str | None = None,
 ) -> dict[str, Any] | None:
-    existing = conn.execute(
-        "SELECT * FROM orchestration_decisions WHERE tenant_id = ?"
-        " AND thread_id = ? AND turn_id = ? ORDER BY id LIMIT 1",
-        (tenant_id, thread_id, turn_id),
-    ).fetchone()
-    if existing is not None:
-        return None
+    confirmed = None
+    if confirmed_decision_id:
+        confirmed = conn.execute(
+            "SELECT * FROM orchestration_decisions WHERE tenant_id = ?"
+            " AND thread_id = ? AND decision_id = ?",
+            (tenant_id, thread_id, confirmed_decision_id),
+        ).fetchone()
+        if confirmed is None:
+            raise AppError(
+                "NOT_FOUND", details={"decisionId": confirmed_decision_id},
+            )
+        if str(confirmed["decision"]) != "needs_confirmation":
+            raise AppError(
+                "CONFLICT", details={"reason": "decision_not_pending"},
+            )
+        if (
+            str(confirmed["turn_id"] or "") != turn_id
+            or str(confirmed["thread_id"] or "") != thread_id
+            or str(confirmed["run_id"] or "") != run_id
+        ):
+            raise AppError(
+                "CONFLICT", details={"reason": "decision_mismatch"},
+            )
+    else:
+        existing = conn.execute(
+            "SELECT * FROM orchestration_decisions WHERE tenant_id = ?"
+            " AND thread_id = ? AND turn_id = ? ORDER BY id LIMIT 1",
+            (tenant_id, thread_id, turn_id),
+        ).fetchone()
+        if existing is not None:
+            return None
     policy = get_policy(conn, tenant_id=tenant_id, thread_id=thread_id)
     mode = str(policy["mode"])
     budget = dict(policy["budget"])
@@ -360,6 +385,8 @@ def maybe_dispatch(
         "decisionModel": "not_used",
         "filterError": filter_error,
     }
+    if confirmed is not None:
+        detail["confirmedDecisionId"] = confirmed_decision_id
     if mode == "off":
         return record_decision(
             conn, store, tenant_id=tenant_id, thread_id=thread_id,
@@ -368,11 +395,23 @@ def maybe_dispatch(
             candidates=candidates, dropped=dropped, budget=budget,
             detail=detail,
         )
-    if mode == "ask":
+    if str(settings.get("mode") or "act").lower() != "act":
         return record_decision(
             conn, store, tenant_id=tenant_id, thread_id=thread_id,
             turn_id=turn_id, run_id=run_id, mode=mode,
-            decision="needs_confirmation", reason="approval_required",
+            decision="no_dispatch", reason="needs_act_mode",
+            candidates=candidates, dropped=dropped, budget=budget,
+            detail=detail,
+        )
+    turn = conn.execute(
+        "SELECT mode FROM turns WHERE tenant_id = ? AND turn_id = ?",
+        (tenant_id, turn_id),
+    ).fetchone()
+    if turn is not None and str(turn["mode"] or "act").lower() != "act":
+        return record_decision(
+            conn, store, tenant_id=tenant_id, thread_id=thread_id,
+            turn_id=turn_id, run_id=run_id, mode=mode,
+            decision="no_dispatch", reason="needs_act_mode",
             candidates=candidates, dropped=dropped, budget=budget,
             detail=detail,
         )
@@ -446,6 +485,15 @@ def maybe_dispatch(
     tasks, task_dropped = _plan_tasks(text, candidates, budget)
     detail["kept"] = [item["subagentId"] for item in candidates[:len(tasks)]]
     dropped = dropped + task_dropped
+    detail["previewTasks"] = tasks
+    if mode == "ask" and confirmed is None:
+        return record_decision(
+            conn, store, tenant_id=tenant_id, thread_id=thread_id,
+            turn_id=turn_id, run_id=run_id, mode=mode,
+            decision="needs_confirmation", reason="approval_required",
+            candidates=candidates, kept=candidates[:len(tasks)],
+            dropped=dropped, budget=budget, detail=detail,
+        )
     payload = {
         "title": text.splitlines()[0][:80] or "自动派发计划",
         "summary": text[:4000],
@@ -469,7 +517,12 @@ def maybe_dispatch(
         return record_decision(
             conn, store, tenant_id=tenant_id, thread_id=thread_id,
             turn_id=turn_id, run_id=run_id, mode=mode,
-            decision="dispatch", reason="rule_complex_task",
+            decision="dispatch",
+            reason=(
+                "user_confirmed"
+                if mode == "ask" and confirmed is not None
+                else "rule_complex_task"
+            ),
             candidates=candidates, kept=candidates[:len(tasks)],
             dropped=dropped, plan_id=str(plan["planId"]),
             execution_id=(
@@ -488,6 +541,131 @@ def maybe_dispatch(
             dropped=dropped, budget=budget,
             detail={**detail, "error": str(exc)},
         )
+
+
+def confirm_decision(
+    conn: sqlite3.Connection,
+    store: Any,
+    *,
+    tenant_id: str,
+    thread_id: str,
+    decision_id: str,
+    by: str,
+    workspace: Path | None = None,
+) -> dict[str, Any]:
+    """Confirm one pending ask-mode dispatch and execute the same guarded plan."""
+    row = conn.execute(
+        "SELECT * FROM orchestration_decisions WHERE tenant_id = ?"
+        " AND thread_id = ? AND decision_id = ?",
+        (tenant_id, thread_id, decision_id),
+    ).fetchone()
+    if row is None:
+        raise AppError("NOT_FOUND", details={"decisionId": decision_id})
+    if str(row["decision"]) != "needs_confirmation":
+        raise AppError("CONFLICT", details={"reason": "decision_not_pending"})
+    policy = get_policy(conn, tenant_id=tenant_id, thread_id=thread_id)
+    if str(policy["mode"]) != "ask":
+        raise AppError(
+            "CONFLICT", details={"reason": "orchestration_mode_changed"},
+        )
+    # Confirmation only dispatches in an Act conversation. Ask/Plan are for
+    # clarification and planning; neither may create child runs.
+    if str(policy["settings"].get("mode") or "act") != "act":
+        raise AppError("CONFLICT", details={"reason": "needs_act_mode"})
+    turn_id = str(row["turn_id"] or "")
+    run_id = str(row["run_id"] or "")
+    if not turn_id or not run_id:
+        raise AppError("CONFLICT", details={"reason": "decision_missing_source"})
+    run = conn.execute(
+        "SELECT run_id FROM runs WHERE tenant_id = ? AND turn_id = ?"
+        " AND run_id = ? ORDER BY attempt DESC, id DESC LIMIT 1",
+        (tenant_id, turn_id, run_id),
+    ).fetchone()
+    message = conn.execute(
+        "SELECT content FROM messages WHERE tenant_id = ? AND thread_id = ?"
+        " AND turn_id = ? AND role = 'user' ORDER BY seq LIMIT 1",
+        (tenant_id, thread_id, turn_id),
+    ).fetchone()
+    if run is None or message is None:
+        raise AppError("CONFLICT", details={"reason": "decision_missing_source"})
+    result = maybe_dispatch(
+        conn, store, tenant_id=tenant_id, thread_id=thread_id,
+        turn_id=turn_id, run_id=run_id, owner_id=str(policy["ownerId"]),
+        content=str(message["content"] or ""), workspace=workspace,
+        confirmed_decision_id=decision_id,
+    )
+    if result is None:
+        raise AppError("CONFLICT", details={"reason": "decision_not_pending"})
+    detail = _loads(row["detail_json"], {})
+    merged = detail if isinstance(detail, dict) else {}
+    merged.update({
+        "confirmedBy": by,
+        "confirmedAt": int(time.time()),
+    })
+    conn.execute(
+        "UPDATE orchestration_decisions SET decision = 'confirmed',"
+        " reason = 'user_confirmed', detail_json = ?"
+        " WHERE tenant_id = ? AND thread_id = ? AND decision_id = ?",
+        (_dumps(merged), tenant_id, thread_id, decision_id),
+    )
+    conn.commit()
+    return {
+        "decisionId": decision_id,
+        "decision": "confirmed",
+        "dispatch": result,
+    }
+
+
+def dismiss_decision(
+    conn: sqlite3.Connection,
+    store: Any,
+    *,
+    tenant_id: str,
+    thread_id: str,
+    decision_id: str,
+    by: str,
+) -> dict[str, Any]:
+    """Dismiss a pending ask-mode proposal without creating tasks or runs."""
+    row = conn.execute(
+        "SELECT * FROM orchestration_decisions WHERE tenant_id = ?"
+        " AND thread_id = ? AND decision_id = ?",
+        (tenant_id, thread_id, decision_id),
+    ).fetchone()
+    if row is None:
+        raise AppError("NOT_FOUND", details={"decisionId": decision_id})
+    if str(row["decision"]) != "needs_confirmation":
+        raise AppError("CONFLICT", details={"reason": "decision_not_pending"})
+    detail = _loads(row["detail_json"], {})
+    merged = detail if isinstance(detail, dict) else {}
+    merged.update({
+        "dismissedBy": by,
+        "dismissedAt": int(time.time()),
+    })
+    conn.execute(
+        "UPDATE orchestration_decisions SET decision = 'dismissed',"
+        " reason = 'user_dismissed', detail_json = ?"
+        " WHERE tenant_id = ? AND thread_id = ? AND decision_id = ?",
+        (_dumps(merged), tenant_id, thread_id, decision_id),
+    )
+    conn.commit()
+    if store is not None:
+        store.append(
+            thread_id, "orchestration.decision",
+            {
+                "decisionId": decision_id,
+                "turnId": row["turn_id"],
+                "mode": str(row["mode"]),
+                "decision": "dismissed",
+                "reason": "user_dismissed",
+                "detail": merged,
+            },
+            tenant_id=tenant_id, turn_id=row["turn_id"], run_id=row["run_id"],
+        )
+    return {
+        "decisionId": decision_id,
+        "decision": "dismissed",
+        "dispatch": {},
+    }
 
 
 def list_decisions(

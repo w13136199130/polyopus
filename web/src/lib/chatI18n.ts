@@ -200,11 +200,53 @@ export const CHAT_EN: Record<string, string> = {
   "打开技能设置": "Open skill settings",
   "工具审批策略（本会话）": "Tool approval policy (this chat)",
   "每次询问": "Ask every time",
-  "写操作弹审批卡": "Writes open an approval card",
-  "本会话全允许": "Allow all in this chat",
-  "仅升级 ask，deny 仍生效": "Only relaxes ask; deny still applies",
-  "全允许不会绕过策略拒绝（critical、未授权插件、禁用工具）。":
-    "Allow-all never bypasses policy denials (critical, unauthorized plugins, disabled tools).",
+  "需要审批的工具弹审批卡": "Tools that require approval show an approval card",
+  "自动放行可审批工具": "Auto-approve tools that ask",
+  "策略拒绝仍然优先": "Policy denials still apply",
+  "工具审批只决定是否显示审批卡；不改变对话模式，也不会触发自动派发。":
+    "Tool approval only decides whether to show an approval card; it neither changes the chat mode nor triggers auto-dispatch.",
+  "自动放行不会绕过策略拒绝（critical、未授权插件、禁用工具）。":
+    "Auto-approval never bypasses policy denials (critical, unauthorized plugins, disabled tools).",
+  "自动放行": "Auto-approve",
+  "自动派发": "Auto-dispatch",
+  "任务拆分": "Task splitting",
+  "不自动派发": "Do not auto-dispatch",
+  "询问后派发": "Ask before dispatching",
+  "询问": "Ask first",
+  "自动": "Auto",
+  "最多任务": "Max tasks",
+  "仅 Act 可用": "Act only",
+  "只决定是否拆分并行子任务；不会改变对话模式，也不会绕过工具审批。":
+    "Only decides whether to split work into parallel subtasks; it never changes the chat mode or bypasses tool approval.",
+  "当前是 Ask / Plan 模式，自动派发已暂停；切回 Act 后才会生效。":
+    "Auto-dispatch is paused in Ask / Plan mode; it takes effect again after switching back to Act.",
+  "复杂任务会先征求确认，确认后才会创建子任务。":
+    "Complex tasks ask for confirmation first; child tasks are created only after you confirm.",
+  "复杂任务会自动创建子任务；工具仍按审批策略执行。":
+    "Complex tasks create child tasks automatically; tools still follow the approval policy.",
+  "已识别到可拆分的任务，是否派发 {n} 个并行任务？":
+    "A splittable task was detected. Dispatch {n} parallel tasks?",
+  "派发": "Dispatch",
+  "不派发": "Do not dispatch",
+  "自动派发只在 Act 模式生效；Ask / Plan 不会执行子任务。":
+    "Auto-dispatch only works in Act mode; Ask / Plan never runs child tasks.",
+  "仅 Act 模式可自动提取洪评报告；Ask / Plan 只保存报告，不启动解析。":
+    "Flood-report extraction is available only in Act mode; Ask / Plan only saves the report.",
+  "进入会话后才能自动提取洪评报告。":
+    "Open a chat before auto-extracting a flood report.",
+  "上传洪评报告后自动提取（每次上传都需重新勾选，开启后消耗模型额度）":
+    "Auto-extract after uploading a flood report (re-check for every upload; uses model quota)",
+  "检测到洪评报告，但自动提取未启动：{reason}。报告已保存，可稍后在报告库手动开始。":
+    "Flood report detected, but auto-extraction did not start: {reason}. The report is saved; you can start extraction later in the report library.",
+  "自动提取未启动：{reason}。报告已保存，可稍后在报告库手动开始。":
+    "Auto-extraction did not start: {reason}. The report is saved; you can start extraction later in the report library.",
+  "未满足自动提取条件": "auto-extraction requirements were not met",
+  "检测到洪评报告；已有解析任务（{status}），本次未重复启动。":
+    "Flood report detected; an extraction already exists ({status}), so no new run was started.",
+  "等待中": "Pending",
+  "排队中": "Queued",
+  "解析中": "Extracting",
+  "未开始": "Not started",
   "命令": "Commands",
   "正在加载命令…": "Loading commands…",
   "暂无可用命令": "No commands available",
@@ -395,6 +437,21 @@ export const CHAT_EN: Record<string, string> = {
   "范围 {kind}": "Scope {kind}",
   "检索模式：{mode}": "Retrieval: {mode}",
   "运行": "Runs",
+  "当前进度": "Current progress",
+  "当前没有正在执行的任务": "Nothing is running right now",
+  "{n} 个任务进行中": "{n} running",
+  "运行记录 {n}": "Run history · {n}",
+  "收起运行记录": "Hide run history",
+  "查看过程": "View process",
+  "收起过程": "Hide process",
+  "对话运行": "Chat run",
+  "子代理": "Subagent",
+  "等待开始": "Waiting to start",
+  "正在执行": "Running",
+  "等待补充": "Waiting for input",
+  "结果待确认": "Indeterminate",
+  "已跳过": "Skipped",
+  "未知状态": "Unknown state",
   "主运行": "Main run",
   "团队运行": "Team run",
   "团队成员": "Team member",

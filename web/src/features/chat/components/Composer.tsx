@@ -135,6 +135,15 @@ const ASSIST_ACTIONS: ReadonlyArray<[TextAssistAction, string, string]> = [
   ["casual", "口语", "改成更口语的表达"],
 ];
 
+const REPORT_BLOCK_LABEL: Record<string, string> = {
+  needs_act_mode: "当前不是 Act 模式",
+  needs_thread: "尚未进入会话",
+  needs_expert_capability: "当前会话没有可用的专家能力快照",
+  blocked_by_capability: "当前专家未启用洪评报告能力",
+  blocked_by_tool_switch: "当前专家关闭了报告提取工具",
+  report_permission_required: "缺少报告库写入权限",
+};
+
 function flattenFiles(
   items: WorkspaceEntry[], out: WorkspaceEntry[] = [],
 ): WorkspaceEntry[] {
@@ -180,6 +189,14 @@ export function Composer({
   const root = useRef<HTMLDivElement | null>(null);
   const ref = useRef<HTMLTextAreaElement | null>(null);
   const fileInput = useRef<HTMLInputElement | null>(null);
+  const canAutoExtract = mode === "act" && Boolean(threadId);
+
+  // Extraction is an explicit, one-shot opt-in for one Act-conversation
+  // upload. Leaving Act or entering Ask/Plan must never leave a sticky
+  // checkbox that starts a billable run later.
+  useEffect(() => {
+    if (!canAutoExtract) setAutoExtractReport(false);
+  }, [canAutoExtract]);
 
   // rollback restore lands in the box after mount (input is never swallowed)
   useEffect(() => {
@@ -268,6 +285,18 @@ export function Composer({
     else if (menu === "slash" || menu === "mention") setMenu(null);
   }
 
+  const reportStatusText = (status: string) => {
+    const labels: Record<string, string> = {
+      pending: "等待中",
+      queued: "排队中",
+      running: "解析中",
+      completed: "已完成",
+      failed: "失败",
+      cancelled: "已取消",
+    };
+    return status ? ct(labels[status] ?? status) : ct("未开始");
+  };
+
   async function addFiles(files: FileList | null) {
     if (!files?.length) return;
     const room = Math.max(0, MAX_FILES - attachments.length);
@@ -277,10 +306,10 @@ export function Composer({
       return;
     }
     const problems: string[] = [];
+    const autoExtractRequested = canAutoExtract && autoExtractReport;
     let reportDetected = false;
-    let reportStarted = false;
-    let reportModel = "";
     let deduplicated = false;
+    const reportItems: Array<{ status: string; runId: string; model: string }> = [];
     const maxMb = maxUploadMb ?? 0;
     const maxBytes = maxMb * 1024 * 1024;
     setUploading((current) => current + picked.length);
@@ -296,15 +325,18 @@ export function Composer({
         try {
           const uploaded = await attachmentsApi.upload(
             file, threadId, workspaceScope,
-            { autoExtract: autoExtractReport, mode },
+            { autoExtract: autoExtractRequested, mode },
           );
-          if (uploaded.reportId) reportDetected = true;
-          if (uploaded.deduplicated) deduplicated = true;
-          if (uploaded.reportRunId) {
-            reportStarted = true;
-            reportModel = [uploaded.reportProvider, uploaded.reportModel]
-              .filter(Boolean).join(" / ");
+          if (uploaded.reportId) {
+            reportDetected = true;
+            reportItems.push({
+              status: uploaded.reportStatus ?? "",
+              runId: uploaded.reportRunId ?? "",
+              model: [uploaded.reportProvider, uploaded.reportModel]
+                .filter(Boolean).join(" / "),
+            });
           }
+          if (uploaded.deduplicated) deduplicated = true;
           return {
             id: uploaded.id,
             name: uploaded.name,
@@ -335,11 +367,39 @@ export function Composer({
     if (good.length) {
       setAttachments((current) => [...current, ...good]);
       onAttachmentUploaded?.();
+      // One explicit opt-in authorizes one upload batch, never every later
+      // upload in the same composer session.
+      setAutoExtractReport(false);
     }
     if (reportDetected) {
-      onNotice?.(reportStarted
-        ? ct("检测到洪评报告，已按显式开启的自动提取开始解析（模型：{model}）；可在对话中询问进度或结果。", { model: reportModel || "default" })
-        : ct("检测到洪评报告并已保存；自动提取默认关闭，可在上传前勾选“自动提取”或稍后手动开始。"));
+      const started = reportItems.find((item) => item.runId);
+      const existing = reportItems.find((item) => item.runId);
+      const blockedStatus = reportItems
+        .map((item) => item.status)
+        .find((status) => Boolean(REPORT_BLOCK_LABEL[status]));
+      if (autoExtractRequested && started) {
+        onNotice?.(ct(
+          "检测到洪评报告，已按显式开启的自动提取开始解析（模型：{model}）；可在对话中询问进度或结果。",
+          { model: started.model || "default" },
+        ));
+      } else if (autoExtractRequested) {
+        const reason = blockedStatus
+          ? ct(REPORT_BLOCK_LABEL[blockedStatus])
+          : ct("未满足自动提取条件");
+        onNotice?.(ct(
+          "检测到洪评报告，但自动提取未启动：{reason}。报告已保存，可稍后在报告库手动开始。",
+          { reason },
+        ));
+      } else if (existing) {
+        onNotice?.(ct(
+          "检测到洪评报告；已有解析任务（{status}），本次未重复启动。",
+          { status: reportStatusText(existing.status) },
+        ));
+      } else {
+        onNotice?.(ct(
+          "检测到洪评报告并已保存；自动提取默认关闭，可在上传前勾选“自动提取”或稍后手动开始。",
+        ));
+      }
     } else if (deduplicated) {
       onNotice?.(ct("检测到重复上传，已复用已有附件。"));
     }
@@ -350,12 +410,13 @@ export function Composer({
   async function retryAttachment(index: number) {
     const file = attachments[index];
     if (!file) return;
+    const retryAutoExtract = canAutoExtract && autoExtractReport;
     setUploading((current) => current + 1);
     try {
       const retried = await attachmentsApi.retry(file.id, {
         threadId,
         scope: workspaceScope,
-        autoExtract: autoExtractReport,
+        autoExtract: retryAutoExtract,
         mode,
       }) as unknown as AttachmentInfo;
       setAttachments((current) => current.map((item, itemIndex) => (
@@ -371,12 +432,20 @@ export function Composer({
           reportProvider: retried.reportProvider ?? undefined,
         } : item
       )));
-      if (retried.workspaceError || retried.reportError) {
+      const retryBlocked = retried.reportStatus
+        ? REPORT_BLOCK_LABEL[retried.reportStatus] : "";
+      if (retryAutoExtract && retryBlocked) {
+        onNotice?.(ct(
+          "自动提取未启动：{reason}。报告已保存，可稍后在报告库手动开始。",
+          { reason: ct(retryBlocked) },
+        ));
+      } else if (retried.workspaceError || retried.reportError) {
         onNotice?.(ct("重试后仍有错误，请查看附件提示。"));
       } else {
         onNotice?.(ct("附件同步已重试成功。"));
         onAttachmentUploaded?.();
       }
+      if (retryAutoExtract) setAutoExtractReport(false);
     } catch (error) {
       setFileError(
         ct("重试失败")
@@ -463,8 +532,8 @@ export function Composer({
     ["expert", "◉", ct("专家"), ct("{n} 位", { n: experts.length })],
     ["subagent", "◈", ct("子智能体"), subagentIds.length
       ? ct("{n} 个", { n: subagentIds.length }) : ct("关")],
-    ["approval", "✓", ct("审批策略"), approvalPolicy === "auto"
-      ? ct("全允许") : ct("每次")],
+    ["approval", "⚖", ct("审批策略"), approvalPolicy === "auto"
+      ? ct("自动放行") : ct("每次")],
   ];
   const showToolMenu = menu === "plus" || TOOL_MENUS.has(menu);
 
@@ -558,11 +627,19 @@ export function Composer({
         <input
           type="checkbox"
           checked={autoExtractReport}
+          disabled={!canAutoExtract}
           onChange={(event) => setAutoExtractReport(event.target.checked)}
           data-testid="composer-auto-extract-report"
         />
-        {ct("上传洪评报告后自动提取（默认关闭，开启后消耗模型额度）")}
+        {ct("上传洪评报告后自动提取（每次上传都需重新勾选，开启后消耗模型额度）")}
       </label>
+      {!canAutoExtract ? (
+        <p className={styles.autoExtractHint} data-testid="auto-extract-disabled-reason">
+          {mode !== "act"
+            ? ct("仅 Act 模式可自动提取洪评报告；Ask / Plan 只保存报告，不启动解析。")
+            : ct("进入会话后才能自动提取洪评报告。")}
+        </p>
+      ) : null}
       {fileError ? <p className={styles.fileError}>{fileError}</p> : null}
       {attachments.some((file) => file.workspaceError || file.reportError) ? (
         <p className={styles.fileError} data-testid="attachment-sync-errors">
@@ -663,6 +740,9 @@ export function Composer({
                     <span className={styles.menuMeta}>{ct(hint)}</span>
                   </button>
                 ))}
+                <p className={styles.menuHint}>
+                  {ct("自动派发只在 Act 模式生效；Ask / Plan 不会执行子任务。")}
+                </p>
               </div>
             ) : null}
 
@@ -885,7 +965,7 @@ export function Composer({
                   }}
                 >
                   <span>{ct("每次询问")}</span>
-                  <span className={styles.menuMeta}>{ct("写操作弹审批卡")}</span>
+                  <span className={styles.menuMeta}>{ct("需要审批的工具弹审批卡")}</span>
                 </button>
                 <button
                   type="button"
@@ -895,11 +975,14 @@ export function Composer({
                     setMenu(null);
                   }}
                 >
-                  <span>{ct("本会话全允许")}</span>
-                  <span className={styles.menuMeta}>{ct("仅升级 ask，deny 仍生效")}</span>
+                  <span>{ct("自动放行可审批工具")}</span>
+                  <span className={styles.menuMeta}>{ct("策略拒绝仍然优先")}</span>
                 </button>
                 <p className={styles.menuHint}>
-                  {ct("全允许不会绕过策略拒绝（critical、未授权插件、禁用工具）。")}
+                  {ct("工具审批只决定是否显示审批卡；不改变对话模式，也不会触发自动派发。")}
+                </p>
+                <p className={styles.menuHint}>
+                  {ct("自动放行不会绕过策略拒绝（critical、未授权插件、禁用工具）。")}
                 </p>
               </div>
             ) : null}

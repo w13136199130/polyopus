@@ -148,11 +148,11 @@ test("chat: composer KB/approval/attachment/@// menus work and persist", async (
   await expect(page.getByTestId("composer-kb")).toContainText("1 个");
   await page.keyboard.press("Escape"); // close popover
 
-  // approval policy -> 全允许 (engine upgrades ask only; deny still wins)
+  // approval policy -> auto-approve asks (explicit denies still win)
   await openTools(page);
   await page.getByTestId("composer-approval").click();
   await page.getByRole("dialog", { name: "输入选项" })
-    .getByRole("button", { name: /本会话全允许/ })
+    .getByRole("button", { name: /自动放行可审批工具/ })
     .click();
   // the assertion above is optimistic; wait for the PATCH before reload
   await expect
@@ -167,7 +167,7 @@ test("chat: composer KB/approval/attachment/@// menus work and persist", async (
   await page.reload();
   await openTools(page);
   await expect(page.getByTestId("composer-kb")).toContainText("1 个");
-  await expect(page.getByTestId("composer-approval")).toContainText("全允许");
+  await expect(page.getByTestId("composer-approval")).toContainText("自动放行");
   await page.keyboard.press("Escape");
 
   // attachment: uploaded to the CAS, shown as a removable chip
@@ -180,7 +180,8 @@ test("chat: composer KB/approval/attachment/@// menus work and persist", async (
   await page.getByRole("button", { name: "移除附件 笔记.txt" }).click();
   await expect(page.getByText("笔记.txt")).toHaveCount(0);
 
-  // re-attach and send: message block references the attachment; no workspace inbound copy
+  // re-attach and send: the message references the attachment and uploads are
+  // mirrored into the chat workspace as P1-08/P1-11 document-backed files.
   await page.getByTestId("composer-file").setInputFiles({
     name: "笔记.txt",
     mimeType: "text/plain",
@@ -208,9 +209,9 @@ test("chat: composer KB/approval/attachment/@// menus work and persist", async (
   const tree = await (await page.request.get("/api/v1/workspace/tree")).json() as {
     items: Array<{ name: string; children?: unknown[] }>;
   };
-  expect(JSON.stringify(tree.items.find((item) => item.name === "uploads"))).not.toContain(
-    "笔记.txt",
-  );
+  const uploads = tree.items.find((item) => item.name === "uploads");
+  expect(JSON.stringify(uploads)).toContain("笔记.txt");
+  expect(JSON.stringify(uploads)).toContain("documentId");
 
   await page.getByTestId("dock-toggle").click();
   await page.getByTestId("dock-workspace").click();

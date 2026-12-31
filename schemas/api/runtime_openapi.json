@@ -5897,6 +5897,30 @@
         ],
         "type": "object"
       },
+      "OrchestrationResolution": {
+        "properties": {
+          "decision": {
+            "enum": [
+              "confirmed",
+              "dismissed"
+            ],
+            "type": "string"
+          },
+          "decisionId": {
+            "type": "string"
+          },
+          "dispatch": {
+            "additionalProperties": true,
+            "type": "object"
+          }
+        },
+        "required": [
+          "decisionId",
+          "decision",
+          "dispatch"
+        ],
+        "type": "object"
+      },
       "PackCreateBody": {
         "properties": {
           "description": {
@@ -27674,6 +27698,108 @@
           }
         },
         "summary": "List Orchestration Decisions",
+        "tags": [
+          "orchestration"
+        ]
+      }
+    },
+    "/api/v1/threads/{thread_id}/orchestration/decisions/{decision_id}/confirm": {
+      "post": {
+        "operationId": "confirm_orchestration_decision_api_v1_threads__thread_id__orchestration_decisions__decision_id__confirm_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "thread_id",
+            "required": true,
+            "schema": {
+              "title": "Thread Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "decision_id",
+            "required": true,
+            "schema": {
+              "title": "Decision Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrchestrationResolution"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Confirm Orchestration Decision",
+        "tags": [
+          "orchestration"
+        ]
+      }
+    },
+    "/api/v1/threads/{thread_id}/orchestration/decisions/{decision_id}/dismiss": {
+      "post": {
+        "operationId": "dismiss_orchestration_decision_api_v1_threads__thread_id__orchestration_decisions__decision_id__dismiss_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "thread_id",
+            "required": true,
+            "schema": {
+              "title": "Thread Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "decision_id",
+            "required": true,
+            "schema": {
+              "title": "Decision Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrchestrationResolution"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Dismiss Orchestration Decision",
         "tags": [
           "orchestration"
         ]
