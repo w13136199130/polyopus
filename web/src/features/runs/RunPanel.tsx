@@ -150,12 +150,14 @@ function deriveSteps(run: AgentRunDto, trace: TraceEvent[] | undefined): Derived
 }
 
 export function RunPanel({
-  threadId, trace, readOnly = false, onClose,
+  threadId, trace, readOnly = false, onClose, agentName, threadTitle,
 }: {
   threadId: string;
   trace?: TraceEvent[];
   readOnly?: boolean;
   onClose?: () => void;
+  agentName?: string;
+  threadTitle?: string;
 }) {
   const ct = useChatT();
   const client = useQueryClient();
@@ -192,8 +194,19 @@ export function RunPanel({
   const backgroundRuns = newestFirst(items.filter((run) => (
     run.kind === "main" || run.kind === "team"
   )));
-  const active = items.filter((run) => ACTIVE_STATES.has(run.state)).length;
   const stateText = (state: string) => ct(STATE_LABEL[state] ?? "未知状态");
+  const relativeTime = (ts: number | null): string => {
+    if (!ts) return "";
+    const seconds = Math.max(0, Math.floor(Date.now() / 1000) - ts);
+    if (seconds < 60) return ct("刚刚");
+    if (seconds < 3_600) {
+      return ct("{n} 分钟前", { n: Math.floor(seconds / 60) });
+    }
+    if (seconds < 86_400) {
+      return ct("{n} 小时前", { n: Math.floor(seconds / 3_600) });
+    }
+    return ct("{n} 天前", { n: Math.floor(seconds / 86_400) });
+  };
   const titleOf = (run: AgentRunDto) => (
     run.task || run.agentName
     || (run.kind === "main" ? ct("对话运行") : ct(KIND_LABEL[run.kind] ?? run.kind))
@@ -339,6 +352,7 @@ export function RunPanel({
                 data-testid={`run-row-${run.runId}`}
                 data-run-kind={run.kind}
                 data-run-state={run.state}
+                aria-label={`${titleOf(run)} · ${stateText(run.state)}`}
                 aria-expanded={open}
                 onClick={() => {
                   setError("");
@@ -348,10 +362,11 @@ export function RunPanel({
                 <StatusMark state={run.state} label={stateText(run.state)} />
                 <span className={styles.runMain}>
                   <span className={styles.runTitle}>{titleOf(run)}</span>
-                  <span className={styles.meta}>
-                    {stateText(run.state)}
-                    {duration(run) ? ` · ${duration(run)}` : ""}
-                  </span>
+                </span>
+                <span className={styles.meta}>
+                  {ACTIVE_STATES.has(run.state)
+                    ? duration(run)
+                    : relativeTime(run.startedAt)}
                 </span>
                 <svg
                   className={`${styles.chevron} ${open ? styles.chevronOpen : ""}`}
@@ -405,11 +420,25 @@ export function RunPanel({
       data-testid="run-panel"
       aria-label={ct("会话面板")}
     >
-      <header className={styles.railHead}>
-        <strong>{ct("会话面板")}</strong>
-        <span className={styles.railCount} data-testid="run-counts">
-          {active > 0 ? ct("{n} 进行中", { n: active }) : ct("空闲")}
-        </span>
+      <header className={styles.environment}>
+        <div className={styles.envLabel}>{ct("环境")}</div>
+        <div className={styles.envRow}>
+          <svg className={styles.envIcon} viewBox="0 0 24 24" aria-hidden="true">
+            <path d="m12 2 9 5v10l-9 5-9-5V7z" />
+            <path d="m3 7 9 5 9-5M12 12v10" />
+          </svg>
+          <span className={styles.envName} title={agentName}>
+            {agentName || ct("默认助手")}
+          </span>
+        </div>
+        <div className={styles.envRow}>
+          <svg className={styles.envIcon} viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+          </svg>
+          <span className={styles.envPath} title={threadTitle}>
+            {threadTitle || ct("当前会话")}
+          </span>
+        </div>
       </header>
       <div className={styles.body}>
         {renderSection(
@@ -427,6 +456,9 @@ export function RunPanel({
             data-testid="activity-hide"
             onClick={onClose}
           >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="m6 15 6-6 6 6" />
+            </svg>
             {ct("收起")}
           </button>
         </footer>

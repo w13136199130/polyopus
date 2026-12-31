@@ -934,6 +934,8 @@ export function ChatPage() {
               trace={traceQuery.data?.items}
               readOnly={threadReadOnly || !canWrite}
               onClose={() => setActivityOpen(false)}
+              agentName={activeAgent?.name}
+              threadTitle={activeThread?.title}
             />
           ) : null}
 

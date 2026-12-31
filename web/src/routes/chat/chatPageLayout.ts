@@ -21,8 +21,8 @@ export const WORKSPACE_MAX = 960;
 export const DOCK_DEFAULT = 400;
 export const RAIL_DEFAULT = 280;
 export const WORKSPACE_DEFAULT = 680;
-/** Width of the always-available execution sidebar (子智能体 / 后台任务). */
-export const ACTIVITY_WIDTH = 280;
+/** Floating session card width (336px) plus its 12px right gap. */
+export const ACTIVITY_WIDTH = 348;
 /** Fallback before the chat root has been measured. */
 const APP_SIDEBAR = 232;
 const CHAT_MIN = 320;

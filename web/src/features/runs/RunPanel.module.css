@@ -1,32 +1,68 @@
 .rail {
-  width: 280px;
-  flex: 0 0 280px;
+  width: 336px;
+  flex: 0 0 336px;
+  align-self: flex-start;
   min-height: 0;
+  max-height: calc(100vh - 96px);
+  margin: 12px 12px 0 0;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
-  border-left: 1px solid var(--line);
+  border: 1px solid var(--line-2);
+  border-radius: 14px;
   background: var(--surface);
+  box-shadow: var(--shadow-2);
   font-size: 12px;
 }
 
-.railHead {
+.environment {
   flex: none;
+  padding: 12px 14px 10px;
+  border-bottom: 1px solid var(--line);
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 12px 12px 6px;
+  flex-direction: column;
+  gap: 6px;
 }
 
-.railHead strong {
+.envLabel {
+  margin-bottom: 1px;
+  color: var(--text-2);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.envRow {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
   color: var(--text);
-  font-size: 13px;
+  font-size: 12px;
 }
 
-.railCount {
+.envIcon {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  color: var(--text-3);
+}
+
+.envName,
+.envPath {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.envPath {
   color: var(--text-3);
   font-size: 11px;
-  white-space: nowrap;
 }
 
 .body {
@@ -177,8 +213,7 @@
 }
 
 .meta {
-  overflow: hidden;
-  text-overflow: ellipsis;
+  flex: none;
   white-space: nowrap;
   color: var(--text-3);
   font-size: 10.5px;
@@ -285,17 +320,30 @@
 
 .hide {
   width: 100%;
-  padding: 5px 10px;
-  border: 1px solid var(--line);
-  border-radius: 7px;
-  background: var(--surface);
-  color: var(--text-2);
+  padding: 9px 10px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-3);
   font: inherit;
   font-size: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
   cursor: pointer;
 }
 
 .hide:hover {
-  background: var(--surface-2);
   color: var(--text);
+}
+
+.hide svg {
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }

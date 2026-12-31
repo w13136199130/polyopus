@@ -64,13 +64,19 @@ describe("RunPanel execution sidebar", () => {
     });
     render(
       <QueryClientProvider client={client}>
-        <RunPanel threadId="th_1" onClose={onClose} />
+        <RunPanel
+          threadId="th_1"
+          onClose={onClose}
+          agentName="测试助手"
+          threadTitle="执行面板会话"
+        />
       </QueryClientProvider>,
     );
     await waitFor(() => expect(screen.getByTestId("run-panel")).toBeInTheDocument());
-    await waitFor(() => expect(screen.getByTestId("run-counts")).toHaveTextContent(
-      "1 进行中",
-    ));
+    expect(screen.getByTestId("run-panel")).toHaveTextContent("环境");
+    expect(screen.getByTestId("run-panel")).toHaveTextContent("测试助手");
+    expect(screen.getByTestId("run-panel")).toHaveTextContent("执行面板会话");
+    await waitFor(() => expect(screen.getByTestId("run-row-run_sub")).toBeInTheDocument());
     const subagents = screen.getByTestId("run-section-subagents");
     const background = screen.getByTestId("run-section-background");
     expect(subagents).toHaveTextContent("子智能体");
@@ -78,7 +84,7 @@ describe("RunPanel execution sidebar", () => {
     expect(background).toHaveTextContent("后台任务");
     const subagentRow = screen.getByTestId("run-row-run_sub");
     expect(subagentRow).toHaveTextContent("✓");
-    expect(subagentRow).toHaveTextContent("已完成");
+    expect(subagentRow).toHaveAttribute("aria-label", "调研 A · 已完成");
     const mainRow = screen.getByTestId("run-row-run_1");
     expect(mainRow).toHaveAttribute("data-run-state", "running");
     expect(screen.queryByTestId("run-detail")).toBeNull();
