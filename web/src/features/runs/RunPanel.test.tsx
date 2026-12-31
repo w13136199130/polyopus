@@ -77,15 +77,12 @@ describe("RunPanel execution sidebar", () => {
         <RunPanel
           threadId="th_1"
           onClose={onClose}
-          agentName="测试助手"
-          threadTitle="执行面板会话"
         />
       </QueryClientProvider>,
     );
     await waitFor(() => expect(screen.getByTestId("run-panel")).toBeInTheDocument());
-    expect(screen.getByTestId("run-panel")).toHaveTextContent("环境");
-    expect(screen.getByTestId("run-panel")).toHaveTextContent("测试助手");
-    expect(screen.getByTestId("run-panel")).toHaveTextContent("执行面板会话");
+    expect(screen.getByTestId("run-panel")).toHaveTextContent("会话面板");
+    expect(screen.getByTestId("run-panel")).not.toHaveTextContent("环境");
     await waitFor(() => expect(screen.getByTestId("run-row-run_sub")).toBeInTheDocument());
     const subagents = screen.getByTestId("run-section-subagents");
     const background = screen.getByTestId("run-section-background");

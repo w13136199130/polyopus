@@ -274,11 +274,53 @@
 /* Workspace side panel open: the chat column is narrow, keep the bar usable. */
 .compact { gap: 6px; padding: 0 10px; }
 .compact .whoSub,
-.compact .modeTag,
 .compact .stateTag,
 .compact .shareBtn { display: none; }
 .compact .who { max-width: 110px; }
-.compact .title { max-width: 90px; }
+.compact .title { max-width: 150px; }
 .compact .titleBlock { padding-left: 0; border-left: 0; }
 .compact .dockLabel { display: none; }
 .compact .dockBtn { width: 32px; padding: 0; justify-content: center; }
+
+/* The chat pane narrows when the session panel, Dock or workspace is open.
+   Drop secondary labels before icons so the header never crowds the chat. */
+@container chat-pane (max-width: 720px) {
+  .bar { gap: 6px; padding: 0 10px; }
+  .title { max-width: 170px; }
+  .who { max-width: 140px; }
+  .whoSub { display: none; }
+  .stateTag { display: none; }
+  [data-testid="chat-capability-button"] { display: none; }
+  .contextBtn {
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    justify-content: center;
+  }
+  .contextBtn > span:last-child { display: none; }
+}
+
+@container chat-pane (max-width: 620px) {
+  .bar { gap: 4px; padding: 0 8px; }
+  .title { max-width: 120px; }
+  .who { max-width: 100px; }
+  .titleBlock { gap: 4px; }
+}
+
+@container chat-pane (max-width: 500px) {
+  .title { max-width: 104px; }
+  .modeTag { display: none; }
+}
+
+@container chat-pane (max-width: 460px) {
+  [data-testid="notification-bell"] { display: none; }
+}
+
+@container chat-pane (max-width: 440px) {
+  .title { max-width: 76px; }
+}
+
+@container chat-pane (max-width: 400px) {
+  .whoText { display: none; }
+  .who { flex: none; max-width: none; }
+}

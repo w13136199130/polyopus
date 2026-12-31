@@ -11,15 +11,19 @@
 
 .head {
   flex: none;
+  height: var(--top);
   display: flex;
   align-items: center;
   gap: 2px;
-  padding: 6px 8px 0;
+  padding: 0 8px;
   border-bottom: 1px solid var(--line);
 }
 
 .tab {
-  padding: 8px 9px;
+  height: 100%;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 9px;
   border: 0;
   border-bottom: 2px solid transparent;
   border-radius: 0;

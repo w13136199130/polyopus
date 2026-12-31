@@ -1,75 +1,73 @@
 .rail {
   width: 336px;
   flex: 0 0 336px;
-  align-self: flex-start;
+  align-self: stretch;
+  height: 100%;
   min-height: 0;
-  max-height: calc(100vh - 96px);
-  margin: 12px 12px 0 0;
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--line-2);
-  border-radius: 14px;
+  border-left: 1px solid var(--line);
   background: var(--surface);
-  box-shadow: var(--shadow-2);
   font-size: 12px;
 }
 
-.environment {
+.head {
   flex: none;
-  padding: 12px 14px 10px;
-  border-bottom: 1px solid var(--line);
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.envLabel {
-  margin-bottom: 1px;
-  color: var(--text-2);
-  font-size: 11px;
-  font-weight: 600;
-}
-
-.envRow {
+  height: var(--top);
   display: flex;
   align-items: center;
-  gap: 7px;
-  min-width: 0;
-  color: var(--text);
-  font-size: 12px;
+  gap: 8px;
+  padding: 0 10px 0 16px;
+  border-bottom: 1px solid var(--line);
 }
 
-.envIcon {
-  width: 15px;
-  height: 15px;
-  flex: none;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.6;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  color: var(--text-3);
-}
-
-.envName,
-.envPath {
+.headTitle {
+  flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
 }
 
-.envPath {
+.headClose {
+  width: 30px;
+  height: 30px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
   color: var(--text-3);
-  font-size: 11px;
+  cursor: pointer;
+}
+
+.headClose:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.headClose svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .body {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 2px 8px 12px;
+  padding: 6px 8px 16px;
 }
 
 .section + .section {
@@ -312,12 +310,6 @@
   font-size: 11px;
 }
 
-.footer {
-  flex: none;
-  padding: 8px 12px;
-  border-top: 1px solid var(--line);
-}
-
 .more {
   width: calc(100% - 16px);
   margin: 8px 8px 2px;
@@ -339,34 +331,4 @@
 .more:disabled {
   opacity: 0.55;
   cursor: wait;
-}
-
-.hide {
-  width: 100%;
-  padding: 9px 10px;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  color: var(--text-3);
-  font: inherit;
-  font-size: 12px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  cursor: pointer;
-}
-
-.hide:hover {
-  color: var(--text);
-}
-
-.hide svg {
-  width: 13px;
-  height: 13px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.8;
-  stroke-linecap: round;
-  stroke-linejoin: round;
 }

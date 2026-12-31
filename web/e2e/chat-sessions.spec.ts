@@ -436,6 +436,45 @@ test("chat: switches between conversation, trace and more session views", async 
   await page.keyboard.press("Escape");
 });
 
+test("chat: header and right sidebars form aligned full-height columns", async ({ page }) => {
+  await login(page);
+  await page.setViewportSize({ width: 1500, height: 900 });
+  await page.getByTestId("new-chat").click();
+  await page.waitForURL(/threadId=/);
+
+  const header = page.getByTestId("chat-header");
+  const panel = page.getByTestId("run-panel");
+  await expect(panel).toBeVisible();
+  await expect(panel).toContainText("会话面板");
+  const headerBox = await header.boundingBox();
+  const panelBox = await panel.boundingBox();
+  expect(headerBox).not.toBeNull();
+  expect(panelBox).not.toBeNull();
+  if (headerBox && panelBox) {
+    // The top bar ends at the chat column; the panel starts at its own top.
+    expect(panelBox.x).toBeCloseTo(headerBox.x + headerBox.width, 0);
+    expect(panelBox.y).toBeCloseTo(headerBox.y, 0);
+    // The sidebar fills the viewport height instead of floating as a card.
+    expect(panelBox.y + panelBox.height).toBeGreaterThanOrEqual(899.5);
+  }
+
+  await page.getByTestId("dock-toggle").click();
+  const dock = page.getByRole("complementary", { name: "会话 Dock" });
+  await expect(dock).toBeVisible();
+  await expect(panel).toHaveCount(0);
+  const dockBox = await dock.boundingBox();
+  const dockHeaderBox = await header.boundingBox();
+  expect(dockBox).not.toBeNull();
+  expect(dockHeaderBox).not.toBeNull();
+  if (dockBox && dockHeaderBox) {
+    // Only the 6px resize handle separates the Dock from the chat column.
+    expect(dockBox.x).toBeGreaterThanOrEqual(dockHeaderBox.x + dockHeaderBox.width);
+    expect(dockBox.x).toBeLessThanOrEqual(dockHeaderBox.x + dockHeaderBox.width + 8);
+    expect(dockBox.y).toBeCloseTo(dockHeaderBox.y, 0);
+    expect(dockBox.y + dockBox.height).toBeGreaterThanOrEqual(899.5);
+  }
+});
+
 test("chat: 新建 reuses a conversation that never sent a message", async ({ page }) => {
   await login(page);
   await page.getByTestId("new-chat").click();

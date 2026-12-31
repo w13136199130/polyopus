@@ -102,9 +102,6 @@ export function ChatHeader({
       </button>
       <div className={styles.titleBlock}>
         <h1 className={styles.title} title={title}>{title}</h1>
-        <span className={styles.stateTag}>
-          {thread ? ct("当前会话") : ct("新会话")}
-        </span>
         {thread?.readOnly ? (
           <span className={styles.stateTag} data-testid="thread-readonly-tag">
             {ct("共享只读")}
@@ -128,9 +125,7 @@ export function ChatHeader({
         <span aria-hidden="true">✦</span> {mode}
       </span>
 
-      <div className={styles.spacer} />
-
-      <div className={styles.who}>
+      <div className={styles.who} title={agentName}>
         <span className={styles.avatar} aria-hidden="true">
           {initials(agent?.name)}
         </span>
@@ -139,13 +134,12 @@ export function ChatHeader({
             {agentName}
           </span>
           <span className={styles.whoSub}>
-            {ct("{model} · {mode} 模式", {
-              model: modelLabel || ct("默认模型"),
-              mode,
-            })}
+            {modelLabel || ct("默认模型")}
           </span>
         </div>
       </div>
+
+      <div className={styles.spacer} />
 
       <CapabilitySummary
         agent={agent}

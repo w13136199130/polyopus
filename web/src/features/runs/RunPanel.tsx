@@ -150,14 +150,12 @@ function deriveSteps(run: AgentRunDto, trace: TraceEvent[] | undefined): Derived
 }
 
 export function RunPanel({
-  threadId, trace, readOnly = false, onClose, agentName, threadTitle,
+  threadId, trace, readOnly = false, onClose,
 }: {
   threadId: string;
   trace?: TraceEvent[];
   readOnly?: boolean;
   onClose?: () => void;
-  agentName?: string;
-  threadTitle?: string;
 }) {
   const ct = useChatT();
   const client = useQueryClient();
@@ -420,25 +418,22 @@ export function RunPanel({
       data-testid="run-panel"
       aria-label={ct("会话面板")}
     >
-      <header className={styles.environment}>
-        <div className={styles.envLabel}>{ct("环境")}</div>
-        <div className={styles.envRow}>
-          <svg className={styles.envIcon} viewBox="0 0 24 24" aria-hidden="true">
-            <path d="m12 2 9 5v10l-9 5-9-5V7z" />
-            <path d="m3 7 9 5 9-5M12 12v10" />
-          </svg>
-          <span className={styles.envName} title={agentName}>
-            {agentName || ct("默认助手")}
-          </span>
-        </div>
-        <div className={styles.envRow}>
-          <svg className={styles.envIcon} viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
-          </svg>
-          <span className={styles.envPath} title={threadTitle}>
-            {threadTitle || ct("当前会话")}
-          </span>
-        </div>
+      <header className={styles.head}>
+        <span className={styles.headTitle}>{ct("会话面板")}</span>
+        {onClose ? (
+          <button
+            type="button"
+            className={styles.headClose}
+            data-testid="activity-hide"
+            aria-label={ct("隐藏会话面板")}
+            title={ct("隐藏会话面板")}
+            onClick={onClose}
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M6 6l12 12M18 6 6 18" />
+            </svg>
+          </button>
+        ) : null}
       </header>
       <div className={styles.body}>
         {renderSection(
@@ -462,21 +457,6 @@ export function RunPanel({
           </button>
         ) : null}
       </div>
-      {onClose ? (
-        <footer className={styles.footer}>
-          <button
-            type="button"
-            className={styles.hide}
-            data-testid="activity-hide"
-            onClick={onClose}
-          >
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="m6 15 6-6 6 6" />
-            </svg>
-            {ct("收起")}
-          </button>
-        </footer>
-      ) : null}
     </aside>
   );
 }
