@@ -10,6 +10,7 @@ import { useCallback } from "react";
 import { getLocale, useLocale, type Locale } from "./i18n";
 
 export const CHAT_EN: Record<string, string> = {
+  "对话滚动位置": "Conversation scroll position",
   "发送失败，请稍后重试": "Send failed; please retry later.",
   "已创建任务 {id}": "Task {id} created",
   "已创建任务": "Task created",

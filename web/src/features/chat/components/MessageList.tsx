@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router";
 import type { ChatStreamSnapshot } from "../streamStore";
 import { mergeHistory } from "../merge-history";
@@ -20,6 +20,7 @@ import { skillUsageReasonLabel } from "@/features/skills/display";
 import { ToolResultRenderer } from "@/features/tools/ToolResultRenderer";
 import { getLocale, useLocale } from "@/lib/i18n";
 import { chatText, useChatT } from "@/lib/chatI18n";
+import { ConversationScrollRail } from "./ConversationScrollRail";
 import styles from "./MessageList.module.css";
 
 interface Props {
@@ -1020,6 +1021,7 @@ export function MessageList({
 }: Props) {
   const ct = useChatT();
   const locale = useLocale();
+  const scrollElRef = useRef<HTMLDivElement | null>(null);
   const rawBubbles = buildBubbles(messages, snapshot);
   const dismissedTurns = useMemo(
     () => new Set(dismissedTaskTurns),
@@ -1079,155 +1081,165 @@ export function MessageList({
   }
 
   return (
-    <div className={styles.scroll} ref={onScrollRef} data-testid="message-scroll">
-      <div className={styles.inner}>
-        {bubbles.length === 0 ? (
-          <div className={styles.welcome}>
-            <div className={styles.welcomeLogo}>P</div>
-            <h2>{ct("今天想先处理哪件事？")}</h2>
-            <p>{ct("从一句话、一个任务或一份文档开始；不确定就直接问。")}</p>
-            <div className={styles.quickGrid}>
-              {QUICK_PROMPTS.map(([title, hint, icon]) => (
-                <button
-                  key={title}
-                  type="button"
-                  className={styles.quickCard}
-                  data-testid="quick-prompt"
-                  onClick={() => onQuickPrompt?.(ct(title))}
-                >
-                  <span className={styles.quickIc} aria-hidden="true">
-                    <svg viewBox="0 0 24 24"><path d={icons[icon]} /></svg>
-                  </span>
-                  <b>{ct(title)}</b>
-                  <span>{ct(hint)}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-        ) : (
-          <>
-            {bubbles.map((bubble) => {
-              if (bubble.role === "system") {
-                return (
-                  <div key={bubble.key} className={styles.system}>
-                    {bubble.content}
-                  </div>
-                );
-              }
-              if (bubble.role === "user") {
-                return (
-                  <UserRow
-                    key={bubble.key}
-                    bubble={bubble}
-                    onNotice={onNotice}
-                    onEditMessage={onEditMessage}
-                    turnActive={turnActive}
-                    latestTurnId={latestTurnId}
-                  />
-                );
-              }
-              return (
-                <AssistantRow
-                  key={bubble.key}
-                  bubble={bubble}
-                  trace={
-                    bubble.turnId && lastAssistantOfTurn.get(bubble.turnId) === bubble.key
-                      ? traceFor(byTurn, bubble.turnId)
-                      : { steps: [], files: [], citations: [] }
-                  }
-                  agentName={agentName ?? ct("默认助手")}
-                  onNotice={onNotice}
-                  onRegenerate={onRegenerate}
-                  onContinue={onContinue}
-                  onRetryStep={readOnly ? undefined : onRetryStep}
-                  onOpenCitation={onOpenCitation}
-                  onBranch={onBranch}
-                  turnActive={turnActive}
-                  latestTurnId={latestTurnId}
-                  onModeAction={onModeAction}
-                  taskCard={
-                    bubble.turnId
-                    && lastAssistantOfTurn.get(bubble.turnId) === bubble.key
-                      ? {
-                          ticketId: taskCards[bubble.turnId],
-                          suggested: traceFor(byTurn, bubble.turnId).steps
-                            .some((step) => SIDE_EFFECT_TOOLS.has(step.name)),
-                          dismissed: dismissedTurns.has(bubble.turnId),
-                          title: (userByTurn.get(bubble.turnId) ?? bubble.content)
-                            .split("\n").map((line) => line.trim()).find(Boolean)
-                            ?.slice(0, 80) ?? ct("对话任务"),
-                          content: [
-                            userByTurn.get(bubble.turnId) ?? "",
-                            bubble.content,
-                          ].join("\n\n").slice(0, 4000),
-                        }
-                      : undefined
-                  }
-                  onCreateTask={onCreateTask}
-                  workspaceScope={workspaceScope}
-                  onPreviewFile={onPreviewFile}
-                  onDismissTask={
-                    bubble.turnId
-                      ? () => onDismissTaskCard?.(bubble.turnId as string)
-                      : undefined
-                  }
-                  onOpenTicket={onOpenTicket}
-                />
-              );
-            })}
-            {showFollowUps && last?.role === "assistant" && hasAssistant
-              && contextualFollowUps.length > 0 ? (
-              <div className={styles.nextCard} data-testid="next-card">
-                <b>{ct("接下来")}</b>
-                {contextualFollowUps.map((prompt) => (
+    <div className={styles.viewport}>
+      <div
+        className={styles.scroll}
+        ref={(node) => {
+          scrollElRef.current = node;
+          onScrollRef(node);
+        }}
+        data-testid="message-scroll"
+      >
+        <div className={styles.inner}>
+          {bubbles.length === 0 ? (
+            <div className={styles.welcome}>
+              <div className={styles.welcomeLogo}>P</div>
+              <h2>{ct("今天想先处理哪件事？")}</h2>
+              <p>{ct("从一句话、一个任务或一份文档开始；不确定就直接问。")}</p>
+              <div className={styles.quickGrid}>
+                {QUICK_PROMPTS.map(([title, hint, icon]) => (
                   <button
-                    key={prompt}
+                    key={title}
                     type="button"
-                    className={styles.nextChip}
-                    onClick={() => onQuickPrompt?.(prompt)}
+                    className={styles.quickCard}
+                    data-testid="quick-prompt"
+                    onClick={() => onQuickPrompt?.(ct(title))}
                   >
-                    {prompt}
+                    <span className={styles.quickIc} aria-hidden="true">
+                      <svg viewBox="0 0 24 24"><path d={icons[icon]} /></svg>
+                    </span>
+                    <b>{ct(title)}</b>
+                    <span>{ct(hint)}</span>
                   </button>
                 ))}
-                <button
-                  type="button"
-                  className={styles.nextChip}
-                  onClick={() => void copyLastAnswer()}
-                >
-                  {ct("复制回答")}
-                </button>
-                {lastTrace?.steps.length || lastTrace?.files.length ? (
+              </div>
+            </div>
+          ) : (
+            <>
+              {bubbles.map((bubble) => {
+                if (bubble.role === "system") {
+                  return (
+                    <div key={bubble.key} className={styles.system}>
+                      {bubble.content}
+                    </div>
+                  );
+                }
+                if (bubble.role === "user") {
+                  return (
+                    <UserRow
+                      key={bubble.key}
+                      bubble={bubble}
+                      onNotice={onNotice}
+                      onEditMessage={onEditMessage}
+                      turnActive={turnActive}
+                      latestTurnId={latestTurnId}
+                    />
+                  );
+                }
+                return (
+                  <AssistantRow
+                    key={bubble.key}
+                    bubble={bubble}
+                    trace={
+                      bubble.turnId && lastAssistantOfTurn.get(bubble.turnId) === bubble.key
+                        ? traceFor(byTurn, bubble.turnId)
+                        : { steps: [], files: [], citations: [] }
+                    }
+                    agentName={agentName ?? ct("默认助手")}
+                    onNotice={onNotice}
+                    onRegenerate={onRegenerate}
+                    onContinue={onContinue}
+                    onRetryStep={readOnly ? undefined : onRetryStep}
+                    onOpenCitation={onOpenCitation}
+                    onBranch={onBranch}
+                    turnActive={turnActive}
+                    latestTurnId={latestTurnId}
+                    onModeAction={onModeAction}
+                    taskCard={
+                      bubble.turnId
+                      && lastAssistantOfTurn.get(bubble.turnId) === bubble.key
+                        ? {
+                            ticketId: taskCards[bubble.turnId],
+                            suggested: traceFor(byTurn, bubble.turnId).steps
+                              .some((step) => SIDE_EFFECT_TOOLS.has(step.name)),
+                            dismissed: dismissedTurns.has(bubble.turnId),
+                            title: (userByTurn.get(bubble.turnId) ?? bubble.content)
+                              .split("\n").map((line) => line.trim()).find(Boolean)
+                              ?.slice(0, 80) ?? ct("对话任务"),
+                            content: [
+                              userByTurn.get(bubble.turnId) ?? "",
+                              bubble.content,
+                            ].join("\n\n").slice(0, 4000),
+                          }
+                        : undefined
+                    }
+                    onCreateTask={onCreateTask}
+                    workspaceScope={workspaceScope}
+                    onPreviewFile={onPreviewFile}
+                    onDismissTask={
+                      bubble.turnId
+                        ? () => onDismissTaskCard?.(bubble.turnId as string)
+                        : undefined
+                    }
+                    onOpenTicket={onOpenTicket}
+                  />
+                );
+              })}
+              {showFollowUps && last?.role === "assistant" && hasAssistant
+                && contextualFollowUps.length > 0 ? (
+                <div className={styles.nextCard} data-testid="next-card">
+                  <b>{ct("接下来")}</b>
+                  {contextualFollowUps.map((prompt) => (
+                    <button
+                      key={prompt}
+                      type="button"
+                      className={styles.nextChip}
+                      onClick={() => onQuickPrompt?.(prompt)}
+                    >
+                      {prompt}
+                    </button>
+                  ))}
                   <button
                     type="button"
                     className={styles.nextChip}
-                    onClick={() => onFollowUp?.("trace")}
+                    onClick={() => void copyLastAnswer()}
                   >
-                    {ct("查看运行轨迹")}
+                    {ct("复制回答")}
                   </button>
-                ) : null}
-                <button
-                  type="button"
-                  className={styles.nextChip}
-                  onClick={() => onFollowUp?.("share")}
-                >
-                  {ct("分享结论")}
-                </button>
-              </div>
-            ) : null}
-          </>
-        )}
+                  {lastTrace?.steps.length || lastTrace?.files.length ? (
+                    <button
+                      type="button"
+                      className={styles.nextChip}
+                      onClick={() => onFollowUp?.("trace")}
+                    >
+                      {ct("查看运行轨迹")}
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    className={styles.nextChip}
+                    onClick={() => onFollowUp?.("share")}
+                  >
+                    {ct("分享结论")}
+                  </button>
+                </div>
+              ) : null}
+            </>
+          )}
 
-        {approvals.map((attention) => (
-          <ApprovalCard
-            key={attention.attentionId}
-            attention={attention}
-            busy={approvalBusy}
-            readOnly={readOnly || Boolean(attention.readOnly)}
-            onAnswer={(attentionId, decision) =>
-              onApprovalAnswer?.(attentionId, decision)}
-          />
-        ))}
+          {approvals.map((attention) => (
+            <ApprovalCard
+              key={attention.attentionId}
+              attention={attention}
+              busy={approvalBusy}
+              readOnly={readOnly || Boolean(attention.readOnly)}
+              onAnswer={(attentionId, decision) =>
+                onApprovalAnswer?.(attentionId, decision)}
+            />
+          ))}
+        </div>
       </div>
+      <ConversationScrollRail scrollRef={scrollElRef} />
     </div>
   );
 }

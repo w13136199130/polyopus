@@ -1,0 +1,54 @@
+.rail {
+  position: absolute;
+  left: 2px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 24px;
+  height: clamp(180px, 28vh, 368px);
+  display: flex;
+  justify-content: center;
+  z-index: 4;
+  cursor: pointer;
+  touch-action: none;
+  outline: none;
+}
+
+.track {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  pointer-events: none;
+}
+
+.tick {
+  width: 10px;
+  height: 2px;
+  flex: none;
+  border-radius: 2px;
+  background: var(--line-2);
+  transition: background 0.12s ease;
+}
+
+.rail:hover .tick {
+  background: var(--text-4);
+}
+
+.thumb {
+  position: absolute;
+  left: 50%;
+  width: 16px;
+  height: 3px;
+  margin-left: -8px;
+  border-radius: 2px;
+  background: var(--text);
+}
+
+.rail:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+  border-radius: 6px;
+}

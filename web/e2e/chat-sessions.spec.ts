@@ -487,6 +487,53 @@ test("chat: header and view tabs span the workspace with the session card below"
   }
 });
 
+test("chat: transcript scroll rail sits on the left and follows scrolling", async ({ page }) => {
+  await login(page);
+  await page.setViewportSize({ width: 1500, height: 900 });
+  await page.getByTestId("new-chat").click();
+  await page.waitForURL(/threadId=/);
+  const input = page.getByLabel("消息输入框");
+  await input.fill(
+    `检查左侧滚动刻度：${"这是一段用于生成长对话的测试内容。".repeat(60)}`,
+  );
+  await input.press("Enter");
+  await expect(page.getByTestId("bubble-assistant").last()).toContainText("echo[", {
+    timeout: 20_000,
+  });
+
+  const rail = page.getByTestId("conversation-scroll-rail");
+  const scroller = page.getByTestId("message-scroll");
+  await expect(rail).toBeVisible({ timeout: 10_000 });
+  await expect(rail).toHaveAttribute("role", "scrollbar");
+  await expect(rail).toHaveAttribute("aria-orientation", "vertical");
+  expect(await scroller.evaluate((el) => getComputedStyle(el).scrollbarWidth))
+    .toBe("none");
+
+  const railBox = await rail.boundingBox();
+  const scrollBox = await scroller.boundingBox();
+  expect(railBox).not.toBeNull();
+  expect(scrollBox).not.toBeNull();
+  if (railBox && scrollBox) {
+    // The rail lives in the left padding of the transcript, not at the card.
+    expect(railBox.x).toBeGreaterThanOrEqual(scrollBox.x);
+    expect(railBox.x).toBeLessThan(scrollBox.x + 32);
+    expect(railBox.y).toBeGreaterThanOrEqual(scrollBox.y);
+    expect(railBox.y + railBox.height).toBeLessThanOrEqual(
+      scrollBox.y + scrollBox.height,
+    );
+    await scroller.evaluate((el) => { el.scrollTop = 0; });
+    await expect.poll(() => scroller.evaluate((el) => el.scrollTop)).toBe(0);
+    await page.mouse.click(
+      railBox.x + railBox.width / 2,
+      railBox.y + railBox.height * 0.85,
+    );
+    await expect.poll(() => scroller.evaluate((el) => el.scrollTop))
+      .toBeGreaterThan(0);
+    await expect.poll(async () => Number(await rail.getAttribute("aria-valuenow")))
+      .toBeGreaterThan(0);
+  }
+});
+
 test("chat: 新建 reuses a conversation that never sent a message", async ({ page }) => {
   await login(page);
   await page.getByTestId("new-chat").click();
