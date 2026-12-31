@@ -436,7 +436,7 @@ test("chat: switches between conversation, trace and more session views", async 
   await page.keyboard.press("Escape");
 });
 
-test("chat: header and right sidebars form aligned full-height columns", async ({ page }) => {
+test("chat: header stays in the chat column and session panel floats as a card", async ({ page }) => {
   await login(page);
   await page.setViewportSize({ width: 1500, height: 900 });
   await page.getByTestId("new-chat").click();
@@ -445,17 +445,17 @@ test("chat: header and right sidebars form aligned full-height columns", async (
   const header = page.getByTestId("chat-header");
   const panel = page.getByTestId("run-panel");
   await expect(panel).toBeVisible();
-  await expect(panel).toContainText("会话面板");
+  await expect(panel).toContainText("环境");
   const headerBox = await header.boundingBox();
   const panelBox = await panel.boundingBox();
   expect(headerBox).not.toBeNull();
   expect(panelBox).not.toBeNull();
   if (headerBox && panelBox) {
-    // The top bar ends at the chat column; the panel starts at its own top.
+    // The top bar ends at the chat column; the card floats beside it.
     expect(panelBox.x).toBeCloseTo(headerBox.x + headerBox.width, 0);
-    expect(panelBox.y).toBeCloseTo(headerBox.y, 0);
-    // The sidebar fills the viewport height instead of floating as a card.
-    expect(panelBox.y + panelBox.height).toBeGreaterThanOrEqual(899.5);
+    expect(panelBox.y).toBeCloseTo(headerBox.y + 12, 0);
+    // A card keeps its content height and never stretches to the viewport bottom.
+    expect(panelBox.y + panelBox.height).toBeLessThan(899.5);
   }
 
   await page.getByTestId("dock-toggle").click();
@@ -467,7 +467,7 @@ test("chat: header and right sidebars form aligned full-height columns", async (
   expect(dockBox).not.toBeNull();
   expect(dockHeaderBox).not.toBeNull();
   if (dockBox && dockHeaderBox) {
-    // Only the 6px resize handle separates the Dock from the chat column.
+    // The Dock stays a full-height column, separated by its 6px resize handle.
     expect(dockBox.x).toBeGreaterThanOrEqual(dockHeaderBox.x + dockHeaderBox.width);
     expect(dockBox.x).toBeLessThanOrEqual(dockHeaderBox.x + dockHeaderBox.width + 8);
     expect(dockBox.y).toBeCloseTo(dockHeaderBox.y, 0);
