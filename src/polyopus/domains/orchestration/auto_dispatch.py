@@ -1,9 +1,11 @@
-"""P1-04: opt-in automatic dispatch decisions.
+"""P1-04: automatic dispatch decisions.
 
 Router and planner are deterministic rules here. They only *propose* Plan
 tasks; the Plan scheduler is the sole component allowed to create durable
 child runs, and high-risk child tools still go through the normal approval
-gate. Every turn records a queryable decision, including no-dispatch reasons.
+gate. Act turns route automatically by default; an explicit ``off`` remains
+available for callers that need to disable routing. Every turn records a
+queryable decision, including no-dispatch reasons.
 """
 
 from __future__ import annotations
@@ -107,9 +109,9 @@ def get_policy(
         conn, tenant_id=tenant_id, agent_id=agent_id, version_id=version_id,
     )
     mode_raw = settings.get("orchestrationMode", agent_cfg.get("orchestrationMode"))
-    mode = str(mode_raw or "off").strip().lower()
+    mode = str(mode_raw or "auto").strip().lower()
     if mode not in ("off", "ask", "auto"):
-        mode = "off"
+        mode = "auto"
     raw_budget = settings.get("orchestrationBudget")
     if not isinstance(raw_budget, dict):
         raw_budget = agent_cfg.get("orchestrationBudget")
@@ -158,10 +160,15 @@ def _candidates(
     settings: dict[str, Any],
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], str]:
     selected = settings.get("subagentIds")
-    if not isinstance(selected, list):
-        return [], [], ""
-    selected_ids = [str(item) for item in selected if str(item).strip()]
-    if not selected_ids:
+    auto_select = not isinstance(selected, list)
+    selected_ids = (
+        [str(item) for item in selected if str(item).strip()]
+        if isinstance(selected, list) else []
+    )
+    # An explicit empty list is an opt-out for this conversation. A missing
+    # key means the thread predates selection inheritance: let the authorized
+    # expert roster participate so automatic routing still works.
+    if not auto_select and not selected_ids:
         return [], [], ""
     by_id: dict[str, str] = {}
     filter_error = ""
@@ -180,17 +187,29 @@ def _candidates(
     except Exception:  # noqa: BLE001 - filtering failure must not hide all
         filter_error = "snapshot_filter_unavailable"
     if by_id:
+        candidate_ids = sorted(by_id) if auto_select else selected_ids
         kept = [
             {"subagentId": sid, "name": by_id[sid]}
-            for sid in selected_ids if sid in by_id
+            for sid in candidate_ids if sid in by_id
         ]
-        dropped = [
+        dropped = [] if auto_select else [
             {"subagentId": sid, "reason": "not_authorized"}
             for sid in selected_ids if sid not in by_id
         ]
         return kept, dropped, filter_error
     # The snapshot service failed or has no specs yet: retain explicit
     # selections that still exist and are enabled for the parent agent.
+    if auto_select and agent_id:
+        rows = conn.execute(
+            "SELECT subagent_id, name FROM subagents WHERE tenant_id = ?"
+            " AND agent_id = ? AND enabled = 1"
+            " ORDER BY created_at ASC, subagent_id ASC",
+            (tenant_id, agent_id),
+        ).fetchall()
+        names = {str(row["subagent_id"]): str(row["name"]) for row in rows}
+        return [
+            {"subagentId": sid, "name": names[sid]} for sid in names
+        ], [], filter_error
     if agent_id:
         marks = ",".join("?" for _ in selected_ids)
         rows = conn.execute(
@@ -412,6 +431,14 @@ def maybe_dispatch(
             conn, store, tenant_id=tenant_id, thread_id=thread_id,
             turn_id=turn_id, run_id=run_id, mode=mode,
             decision="no_dispatch", reason="needs_act_mode",
+            candidates=candidates, dropped=dropped, budget=budget,
+            detail=detail,
+        )
+    if str(settings.get("permissionMode") or "").strip().lower() == "read":
+        return record_decision(
+            conn, store, tenant_id=tenant_id, thread_id=thread_id,
+            turn_id=turn_id, run_id=run_id, mode=mode,
+            decision="no_dispatch", reason="read_only",
             candidates=candidates, dropped=dropped, budget=budget,
             detail=detail,
         )

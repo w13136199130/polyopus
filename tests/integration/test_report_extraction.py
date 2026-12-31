@@ -414,6 +414,33 @@ def test_chat_upload_detects_report_and_waits_for_explicit_extraction(
     runs_after = client.get("/api/v1/reports/extractions").json()["items"]
     assert any(item["runId"] == run_id for item in runs_after)
 
+
+def test_report_attachment_context_leaves_tool_choice_to_user_intent() -> None:
+    from polyopus.domains.conversations import attachments as attachment_views
+
+    pending = attachment_views.render_content(
+        "先保存，不要提取",
+        [{
+            "type": "file", "attachmentId": "af_1", "name": "洪评报告.md",
+            "mime": "text/markdown", "reportId": "rp_1",
+        }],
+    )
+    assert "reportId=rp_1" in pending
+    assert "请按用户意图决定是否调用 report.extract" in pending
+    assert "仅保存或讨论其他问题时不要启动提取" in pending
+
+    started = attachment_views.render_content(
+        "查看进度",
+        [{
+            "type": "file", "attachmentId": "af_1", "name": "洪评报告.md",
+            "mime": "text/markdown", "reportId": "rp_1",
+            "reportRunId": "rx_1",
+        }],
+    )
+    assert "reportRunId=rx_1" in started
+    assert "调用 report.result" in started
+
+
 def test_report_tools_resolve_attachment_run(
     env: tuple[Path, Settings, TestClient], tmp_path: Path,
 ) -> None:

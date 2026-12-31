@@ -25,6 +25,10 @@ test("context panel shows the actual request manifest", async ({ page }) => {
   await expect(page.getByTestId("bubble-assistant").last())
     .toContainText("echo[", { timeout: 20_000 });
 
+  await page.getByTestId("chat-usage").hover();
+  await expect(page.getByTestId("chat-status-popover")).toBeVisible();
+  await expect(page.getByTestId("chat-status-popover")).toContainText("会话统计");
+
   await page.getByTestId("chat-context-open").click();
   await expect(page.getByTestId("chat-context-dialog")).toBeVisible();
   await expect(page.getByTestId("chat-context-source"))

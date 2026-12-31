@@ -98,46 +98,6 @@
 
 .titleBlock button { opacity: 1; }
 
-/* G-CHAT-03: context-window usage ring in the header */
-.contextBtn {
-  gap: 5px;
-  padding-left: 6px;
-  padding-right: 7px;
-}
-
-.contextRing {
-  width: 18px;
-  height: 18px;
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.contextRing svg {
-  width: 18px;
-  height: 18px;
-  transform: rotate(-90deg);
-}
-
-.ringTrack {
-  fill: none;
-  stroke: var(--line-2);
-  stroke-width: 2.5;
-}
-
-.ringFill {
-  fill: none;
-  stroke: var(--primary);
-  stroke-width: 2.5;
-  stroke-linecap: round;
-  transition: stroke-dasharray .2s ease;
-}
-
-.ringHot {
-  stroke: var(--red, #dc2626);
-}
-
 .spacer { flex: 1; }
 
 @media (max-width: 1280px) {

@@ -107,17 +107,16 @@ class SlowChild:
         yield gt.FinishDelta(reason="stop")
 
 
-def test_off_and_ask_never_dispatch(tmp_path: Path) -> None:
+def test_explicit_off_and_ask_never_dispatch(tmp_path: Path) -> None:
     db, conn, store, thread_id, _children, _parent = _env(tmp_path)
     try:
         for mode, expected in (
-            (None, "disabled"), ("off", "disabled"),
-            ("ask", "approval_required"),
+            ("off", "disabled"), ("ask", "approval_required"),
         ):
             settings: dict[str, Any] = {
                 "subagentIds": _children,
                 "orchestrationMode": mode,
-            } if mode is not None else {"subagentIds": _children}
+            }
             conversations.update_thread(
                 conn, tenant_id="default", owner_id="u",
                 thread_id=thread_id, settings=settings,
@@ -141,6 +140,30 @@ def test_off_and_ask_never_dispatch(tmp_path: Path) -> None:
             assert conn.execute(
                 "SELECT count(*) FROM plans WHERE thread_id = ?", (thread_id,),
             ).fetchone()[0] == 0
+    finally:
+        conn.close()
+
+
+def test_default_mode_is_auto_and_routes(tmp_path: Path) -> None:
+    db, conn, store, thread_id, _children, _parent = _env(tmp_path)
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    try:
+        content = "请并行调研两个方向并汇总结论"
+        turn_id, run_id = _completed_turn(conn, store, thread_id, content)
+        decision = auto_dispatch.maybe_dispatch(
+            conn, store, tenant_id="default", thread_id=thread_id,
+            turn_id=turn_id, run_id=run_id, owner_id="u", content=content,
+            workspace=workspace,
+        )
+        assert decision is not None
+        assert decision["mode"] == "auto"
+        assert decision["decision"] == "dispatch"
+        assert decision["reason"] == "rule_complex_task"
+        assert conn.execute(
+            "SELECT count(*) FROM subagent_runs WHERE parent_turn_id = ?",
+            (turn_id,),
+        ).fetchone()[0] == 1
     finally:
         conn.close()
 
@@ -545,7 +568,7 @@ def test_orchestration_policy_decisions_and_stop_api(tmp_path: Path) -> None:
             f"/api/v1/threads/{thread_id}/orchestration/policy",
         )
         assert policy.status_code == 200, policy.text
-        assert policy.json()["mode"] == "off"
+        assert policy.json()["mode"] == "auto"
         decisions = client.get(
             f"/api/v1/threads/{thread_id}/orchestration/decisions",
         )

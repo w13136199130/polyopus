@@ -9641,6 +9641,14 @@
           "model": {
             "type": "string"
           },
+          "permissionMode": {
+            "enum": [
+              "read",
+              "workspace",
+              "full"
+            ],
+            "type": "string"
+          },
           "subagentIds": {
             "items": {
               "type": "string"

@@ -15,6 +15,7 @@ import sqlite3
 import time
 from dataclasses import dataclass
 
+from polyopus.domains.notifications import service as notifications
 from polyopus.platform.db.tx import transaction
 from polyopus.platform.errors import AppError
 from polyopus.platform.events.store import EventStore
@@ -344,6 +345,10 @@ def resolve(
                 "WHERE source_type = 'approval' AND source_id = ? AND status = 'pending'",
                 (ts, approval_id),
             )
+            notifications.mark_dedupe_read(
+                conn, tenant_id=tenant_id,
+                dedupe_key=f"approval:{approval_id}", now=ts, commit=False,
+            )
             if attention is not None and attention["ticket_id"]:
                 # The task is no longer waiting for a human decision; resume runs
                 # behind the scenes, so flip the task card immediately.
@@ -405,6 +410,10 @@ def _expire(
             "UPDATE attentions SET status = 'expired', resolved_at = ? "
             "WHERE source_type = 'approval' AND source_id = ? AND status = 'pending'",
             (ts, approval_id),
+        )
+        notifications.mark_dedupe_read(
+            conn, tenant_id=tenant_id,
+            dedupe_key=f"approval:{approval_id}", now=ts, commit=False,
         )
     store.append(
         thread_id,
@@ -468,6 +477,11 @@ def expire_due(
                 "WHERE source_type = 'approval' AND source_id = ? "
                 "AND status = 'pending'",
                 (ts, row["approval_id"]),
+            )
+            notifications.mark_dedupe_read(
+                conn, tenant_id=str(row["tenant_id"]),
+                dedupe_key=f"approval:{row['approval_id']}", now=ts,
+                commit=False,
             )
 
         approval_id = str(row["approval_id"])
@@ -533,11 +547,20 @@ def dismiss_for_ticket(
     )
     for row in rows:
         if str(row["source_type"]) != "approval":
+            notifications.mark_dedupe_read(
+                conn, tenant_id=tenant_id,
+                dedupe_key=f"question:{row['attention_id']}", now=ts,
+                commit=False,
+            )
             continue
         conn.execute(
             "UPDATE approvals SET status = 'expired', resolved_at = ?"
             " WHERE tenant_id = ? AND approval_id = ? AND status = 'pending'",
             (ts, tenant_id, str(row["source_id"])),
+        )
+        notifications.mark_dedupe_read(
+            conn, tenant_id=tenant_id,
+            dedupe_key=f"approval:{row['source_id']}", now=ts, commit=False,
         )
     conn.commit()
 
@@ -711,6 +734,10 @@ def answer_question(
         " payload_json = ?, read_at = COALESCE(read_at, ?)"
         " WHERE tenant_id = ? AND attention_id = ?",
         (ts, json.dumps(payload, ensure_ascii=False), ts, tenant_id, attention_id),
+    )
+    notifications.mark_dedupe_read(
+        conn, tenant_id=tenant_id, dedupe_key=f"question:{attention_id}",
+        now=ts, commit=False,
     )
     conn.commit()
     store.append(

@@ -131,7 +131,11 @@ export function useReportDocuments(enabled: boolean) {
   });
 }
 
-export function useReportRuns(reportId: string | null, enabled: boolean) {
+export function useReportRuns(
+  reportId: string | null,
+  enabled: boolean,
+  pollWhileEmpty = false,
+) {
   return useQuery({
     queryKey: reportKeys.extractions(reportId ?? ""),
     queryFn: async () => {
@@ -146,7 +150,11 @@ export function useReportRuns(reportId: string | null, enabled: boolean) {
       const active = (rows ?? []).some(
         (row) => row.status === "queued" || row.status === "running",
       );
-      return active ? 3_000 : false;
+      if (active) return 3_000;
+      // A chat attachment can be mounted before the agent calls
+      // report.extract. Keep checking so the card catches the new run
+      // without requiring a page refresh.
+      return pollWhileEmpty && !rows?.length ? 5_000 : false;
     },
   });
 }

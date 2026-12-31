@@ -11,47 +11,256 @@
     );
 }
 
-.usageBar {
+.statusDock {
+  position: relative;
+  max-width: 920px;
+  margin: 7px auto 0;
+  display: flex;
+  justify-content: center;
+}
+
+.statusBar {
   display: flex;
   align-items: center;
-  gap: 10px;
-  width: 100%;
-  max-width: 920px;
-  margin: 0 auto 6px;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-height: 18px;
   padding: 0 4px;
   color: var(--text-4);
   font-size: 10.5px;
   font-variant-numeric: tabular-nums;
 }
 
-.usageMain {
-  min-width: 0;
-  overflow: hidden;
+.statusItem {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   white-space: nowrap;
-  text-overflow: ellipsis;
 }
 
-.usageMain i {
-  margin-left: 8px;
-  font-style: normal;
-}
-
-.usageMain i::before {
-  content: "·";
-  margin-right: 8px;
-  color: var(--text-4);
-}
-
-.spacer { flex: 1; }
-
-.usageCost {
+.statusSep {
+  width: 1px;
+  height: 10px;
   flex: none;
+  background: var(--line-2);
+}
+
+.statusBar b {
+  color: var(--text-2);
+  font-weight: 600;
+}
+
+.statusPopover {
+  position: absolute;
+  bottom: calc(100% + 10px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 30;
+  width: min(430px, calc(100vw - 32px));
+  max-height: min(70vh, 520px);
+  overflow-y: auto;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, .18);
+  color: var(--text-2);
+  font-size: 11.5px;
+  line-height: 1.5;
+  text-align: left;
+}
+
+.popoverHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 6px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+  color: var(--text-3);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.popoverMetric {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin: 8px 0 4px;
   color: var(--text-3);
 }
 
-.usageBar b {
+.popoverMetric b {
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.popoverMeta {
+  margin-left: auto;
+  color: var(--text-4);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.popoverGrid {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 3px 16px;
+  margin: 0;
+  font-size: 11px;
+}
+
+.popoverGrid dt {
+  color: var(--text-3);
+}
+
+.popoverGrid dd {
+  margin: 0;
+  text-align: right;
   color: var(--text-2);
-  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.popoverContext {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--line);
+}
+
+.popoverProgress {
+  height: 4px;
+  margin: 4px 0 8px;
+  border-radius: 999px;
+  background: var(--surface-3);
+  overflow: hidden;
+}
+
+.popoverProgress > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--primary);
+  transition: width .2s ease;
+}
+
+.popoverProgress > .popoverProgressHot {
+  background: var(--red);
+}
+
+.popoverSegments {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.popoverSegment {
+  display: grid;
+  grid-template-columns: 76px 1fr 48px;
+  align-items: center;
+  gap: 8px;
+  font-size: 10.5px;
+  color: var(--text-3);
+}
+
+.popoverSegment > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.popoverSegmentBar {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--surface-3);
+  overflow: hidden;
+}
+
+.popoverSegmentBar > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--primary);
+  opacity: .65;
+}
+
+.popoverSegment b {
+  text-align: right;
+  color: var(--text-3);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.popoverEmpty {
+  margin: 6px 0 0;
+  color: var(--text-4);
+  text-align: center;
+}
+
+/* Harness-style context indicator below the composer card. */
+.contextTrigger {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 18px;
+  padding: 0 2px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-3);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.contextTrigger:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.contextTriggerHot {
+  color: var(--red);
+}
+
+.contextRing {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.contextRing svg {
+  width: 15px;
+  height: 15px;
+  transform: rotate(-90deg);
+}
+
+.ringTrack {
+  fill: none;
+  stroke: var(--line-2);
+  stroke-width: 2.5;
+}
+
+.ringFill {
+  fill: none;
+  stroke: var(--primary);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  transition: stroke-dasharray .2s ease;
+}
+
+.ringHot {
+  stroke: var(--red, #dc2626);
+}
+
+.contextValue {
+  min-width: 0;
+  white-space: nowrap;
 }
 
 .autoExtract {
@@ -161,6 +370,88 @@
 .iconBtn:hover {
   background: var(--primary-soft);
   color: var(--primary);
+}
+
+.selectChip {
+  height: 28px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 180px;
+  min-width: 0;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--text-3);
+  font-size: 11.5px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.selectChip:hover,
+.selectChip[aria-expanded="true"] {
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.selectIcon {
+  flex: none;
+  color: var(--primary);
+  font-size: 10px;
+}
+
+.permissionChip {
+  max-width: 150px;
+  font-weight: 600;
+}
+
+.permissionIcon {
+  width: 13px;
+  height: 13px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  color: var(--primary);
+}
+
+.permissionLabel {
+  min-width: 0;
+  max-width: 102px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.modelLabel {
+  min-width: 0;
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.modelSearch {
+  width: calc(100% - 8px);
+  margin: 2px 4px 6px;
+  padding: 7px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+}
+
+.modelSearch:focus {
+  outline: none;
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px var(--primary-soft);
 }
 
 .chip {
@@ -673,6 +964,19 @@
     max-height: 210px;
     border-right: 0;
     border-bottom: 1px solid var(--line);
+  }
+
+  .selectChip {
+    max-width: 120px;
+    padding: 0 6px;
+  }
+
+  .modelLabel {
+    max-width: 62px;
+  }
+
+  .permissionLabel {
+    max-width: 68px;
   }
 }
 

@@ -189,3 +189,51 @@ def test_approval_request_notifies_thread_owner(
     assert len(rows) == 1
     assert rows[0][0] == "task" and "需要审批" in rows[0][1]
     assert rows[0][2] == "/chat"
+
+
+def test_resolving_approval_clears_its_notification(
+    env: tuple[Path, TestClient, str]
+) -> None:
+    db, _client, owner = env
+    now = int(time.time())
+    conn = m.connect(db)
+    try:
+        conn.execute(
+            "INSERT INTO threads (tenant_id, thread_id, owner_id, title, status,"
+            " created_at, updated_at) VALUES ('default', 'th_resolve', ?, 'n',"
+            " 'active', ?, ?)", (owner, now, now),
+        )
+        conn.commit()
+        from polyopus.domains.attention import service as attention
+        from polyopus.platform.events.store import EventStore
+
+        store = EventStore(conn)
+        approval_id, _attention_id = attention.request(
+            conn, store, tenant_id="default",
+            thread_id="th_resolve", turn_id="tu_resolve",
+            run_id="run_resolve", step_idx=0,
+            req=attention.ApprovalRequest(
+                tool="fs.write", args_preview="{}", risk="high",
+                summary="写文件", args_json="{}",
+            ),
+        )
+        assert notifications.list_notifications(
+            conn, tenant_id="default", user_id=owner, unread_only=True,
+        )["unreadCount"] == 1
+
+        attention.resolve(
+            conn, store, tenant_id="default", thread_id="th_resolve",
+            approval_id=approval_id, decision="approved", by=owner,
+        )
+
+        assert notifications.list_notifications(
+            conn, tenant_id="default", user_id=owner, unread_only=True,
+        )["unreadCount"] == 0
+        row = conn.execute(
+            "SELECT read_at FROM notifications WHERE tenant_id = ?"
+            " AND dedupe_key = ?",
+            ("default", f"approval:{approval_id}"),
+        ).fetchone()
+        assert row is not None and row["read_at"] is not None
+    finally:
+        conn.close()

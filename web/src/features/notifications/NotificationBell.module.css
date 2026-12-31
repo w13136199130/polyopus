@@ -6,29 +6,50 @@
 
 .trigger {
   position: relative;
-  border: 1px solid var(--line);
-  background: var(--surface);
-  color: var(--text);
-  border-radius: 999px;
-  padding: 5px 12px;
-  font-size: 12px;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-3);
+  border-radius: 7px;
   cursor: pointer;
 }
 
-.trigger:hover { background: var(--surface-2, var(--surface)); }
+.trigger:hover {
+  background: var(--surface-2, var(--surface));
+  color: var(--text);
+}
+
+.trigger svg {
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
 
 .badge {
+  position: absolute;
+  top: -2px;
+  right: -2px;
   display: inline-flex;
-  min-width: 18px;
-  height: 18px;
+  min-width: 16px;
+  height: 16px;
   align-items: center;
   justify-content: center;
-  margin-left: 6px;
   border-radius: 999px;
   background: var(--danger, #c0392b);
   color: #fff;
-  font-size: 10px;
-  padding: 0 5px;
+  font-size: 9.5px;
+  line-height: 1;
+  padding: 0 4px;
+  box-shadow: 0 0 0 2px var(--surface);
 }
 
 .panel {

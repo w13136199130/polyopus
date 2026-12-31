@@ -256,7 +256,7 @@ export interface ThreadBulkFailure { reason: string; threadId: string }
 export interface ThreadBulkResponse { action: string; affected: Array<string>; failed: Array<ThreadBulkFailure>; ok: boolean }
 export interface ThreadDeleteResponse { compact?: boolean; ok: boolean; threadId: string; vacuumed?: boolean }
 export interface ThreadListResponse { items: Array<Thread> }
-export interface ThreadSettings { approvalPolicy?: "ask" | "auto"; approvedTools?: Array<string>; connectorIds?: Array<string>; dismissedTaskTurns?: Array<string>; kbIds?: Array<string>; mode?: "act" | "ask" | "plan"; model?: string; subagentIds?: Array<string>; ticketCards?: Record<string, string>; [key: string]: unknown }
+export interface ThreadSettings { approvalPolicy?: "ask" | "auto"; approvedTools?: Array<string>; connectorIds?: Array<string>; dismissedTaskTurns?: Array<string>; kbIds?: Array<string>; mode?: "act" | "ask" | "plan"; model?: string; permissionMode?: "read" | "workspace" | "full"; subagentIds?: Array<string>; ticketCards?: Record<string, string>; [key: string]: unknown }
 export interface ThreadTraceResponse { items: Array<TraceEvent> }
 export interface TokenRefreshResponse { accessToken: string; expiresIn: number; refreshToken: string }
 export interface TokenResponse { accessToken: string; expiresIn: number; limits?: UploadLimits; refreshToken: string; user: SessionUser }

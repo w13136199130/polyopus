@@ -92,6 +92,26 @@ def _thread_settings(conn: sqlite3.Connection, thread_id: str) -> dict[str, obje
     return value if isinstance(value, dict) else {}
 
 
+def permission_mode_of(
+    session: dict[str, object], *, turn_mode: str = "act",
+) -> str:
+    """Resolve the single user-facing permission level.
+
+    New sessions persist ``permissionMode``. Legacy sessions derive the same
+    three levels from the old mode/approvalPolicy pair so upgrades keep their
+    effective access instead of silently widening it.
+    """
+    raw = str(session.get("permissionMode") or "").strip().lower()
+    if raw in ("read", "workspace", "full"):
+        return raw
+    mode = str(turn_mode or session.get("mode") or "act").lower()
+    if mode in ("ask", "plan"):
+        return "read"
+    if str(session.get("approvalPolicy") or "ask").lower() == "auto":
+        return "full"
+    return "workspace"
+
+
 def _dispatch_briefing(session: dict[str, object]) -> str:
     """Per-dispatch briefing stored in thread settings (never chat history)."""
     raw = session.get("dispatchBriefing")

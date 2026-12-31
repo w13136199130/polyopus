@@ -60,7 +60,7 @@ test("chat: send, stream, approve a write, reload restores", async ({ page }) =>
   // duplicate SSE connections used to double every delta ("echo[echo[")
   expect(await assistant.first().textContent()).not.toContain("echo[echo[");
   // the composer shows this thread's real usage.recorded totals
-  await expect(page.getByTestId("chat-usage")).toContainText("输入", { timeout: 10_000 });
+  await expect(page.getByTestId("chat-usage")).toContainText("总计", { timeout: 10_000 });
 
   // streaming really streamed: >=2 deltas + terminal event in the log.
   // The projection can lag the live bubble for a beat -> poll, don't race.
@@ -262,12 +262,10 @@ test("chat: Plan mode produces a plan card without one-click execution", async (
   await page.getByTestId("new-chat").click();
   await page.waitForURL(/threadId=/);
 
-  await openTools(page);
-  await page.getByTestId("composer-mode").click();
-  await page.getByTestId("composer-mode-plan").click();
-  await openTools(page);
-  await expect(page.getByTestId("composer-mode")).toContainText("Plan");
-  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "命令" }).click();
+  await page.getByRole("dialog", { name: "输入选项" })
+    .getByRole("button", { name: /\/plan/ }).click();
+  await expect(page.getByTestId("composer-permission")).toContainText("仅可查看");
 
   await page.getByLabel("消息输入框").fill("帮我规划发布流程");
   await page.getByLabel("消息输入框").press("Enter");
@@ -284,12 +282,10 @@ test("chat: Ask mode asks first and can skip into Act", async ({ page }) => {
   await page.getByTestId("new-chat").click();
   await page.waitForURL(/threadId=/);
 
-  await openTools(page);
-  await page.getByTestId("composer-mode").click();
-  await page.getByTestId("composer-mode-ask").click();
-  await openTools(page);
-  await expect(page.getByTestId("composer-mode")).toContainText("Ask");
-  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "命令" }).click();
+  await page.getByRole("dialog", { name: "输入选项" })
+    .getByRole("button", { name: /\/ask/ }).click();
+  await expect(page.getByTestId("composer-permission")).toContainText("仅可查看");
   await page.getByLabel("消息输入框").fill("帮我整理需求");
   await page.getByLabel("消息输入框").press("Enter");
 
@@ -297,18 +293,16 @@ test("chat: Ask mode asks first and can skip into Act", async ({ page }) => {
   await expect(card).toBeVisible({ timeout: 20_000 });
   await page.getByTestId("mode-skip").click();
   await expect(page.getByTestId("bubble-user").last()).toContainText("跳过澄清");
-  await openTools(page);
-  await expect(page.getByTestId("composer-mode")).toContainText("Act");
-  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("composer-permission")).toContainText("工作区内修改");
 });
 
 test("chat: Plan card can turn into a ticket", async ({ page }) => {
   await login(page);
   await page.getByTestId("new-chat").click();
   await page.waitForURL(/threadId=/);
-  await openTools(page);
-  await page.getByTestId("composer-mode").click();
-  await page.getByTestId("composer-mode-plan").click();
+  await page.getByRole("button", { name: "命令" }).click();
+  await page.getByRole("dialog", { name: "输入选项" })
+    .getByRole("button", { name: /\/plan/ }).click();
   await page.getByLabel("消息输入框").fill("规划一次发布检查");
   await page.getByLabel("消息输入框").press("Enter");
 
@@ -389,16 +383,4 @@ test("chat: ignored task suggestion stays hidden after reload", async ({ page })
   await page.goto(threadUrl);
   await expect(page.getByTestId("tool-card")).toBeVisible({ timeout: 20_000 });
   await expect(page.getByTestId("chat-task-suggest")).toHaveCount(0);
-});
-
-test("chat: follow-up suggestions follow the answer", async ({ page }) => {
-  await login(page);
-  await page.getByTestId("new-chat").click();
-  await page.waitForURL(/threadId=/);
-  const box = page.getByLabel("消息输入框");
-  await box.fill("你好");
-  await box.press("Enter");
-  await expect(page.getByTestId("bubble-assistant").first())
-    .toContainText("echo[", { timeout: 20_000 });
-  await expect(page.getByTestId("next-card")).toHaveCount(0);
 });

@@ -148,27 +148,24 @@ test("chat: composer KB/approval/attachment/@// menus work and persist", async (
   await expect(page.getByTestId("composer-kb")).toContainText("1 个");
   await page.keyboard.press("Escape"); // close popover
 
-  // approval policy -> auto-approve asks (explicit denies still win)
-  await openTools(page);
-  await page.getByTestId("composer-approval").click();
-  await page.getByRole("dialog", { name: "输入选项" })
-    .getByRole("button", { name: /自动放行可审批工具/ })
-    .click();
+  // permission -> full access (explicit denies still win)
+  await page.getByTestId("composer-permission").click();
+  await page.getByTestId("composer-permission-full").click();
   // the assertion above is optimistic; wait for the PATCH before reload
   await expect
     .poll(async () => {
       const body = await (await page.request.get("/api/v1/threads")).json();
       return body.items.find(
         (item: { threadId: string }) => item.threadId === threadId,
-      )?.settings?.approvalPolicy;
+      )?.settings?.permissionMode;
     })
-    .toBe("auto");
+    .toBe("full");
 
   await page.reload();
   await openTools(page);
   await expect(page.getByTestId("composer-kb")).toContainText("1 个");
-  await expect(page.getByTestId("composer-approval")).toContainText("自动放行");
   await page.keyboard.press("Escape");
+  await expect(page.getByTestId("composer-permission")).toContainText("完全权限");
 
   // attachment: uploaded to the CAS, shown as a removable chip
   await page.getByTestId("composer-file").setInputFiles({
@@ -226,13 +223,13 @@ test("chat: composer KB/approval/attachment/@// menus work and persist", async (
     .click();
   await expect(page.getByLabel("消息输入框")).toHaveValue(new RegExp(`@${kbName}`));
 
-  // /plan switches the composer into Plan mode
+  // /plan still maps to the read-only permission presentation
   await page.getByRole("button", { name: "命令" }).click();
   await page.getByRole("dialog", { name: "输入选项" })
     .getByRole("button", { name: /\/plan/ })
     .click();
   await openTools(page);
-  await expect(page.getByTestId("composer-mode")).toContainText("Plan");
+  await expect(page.getByTestId("composer-permission")).toContainText("仅可查看");
   await page.keyboard.press("Escape");
 });
 

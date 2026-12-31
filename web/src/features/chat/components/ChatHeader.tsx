@@ -2,7 +2,6 @@ import { Button } from "@/components/ui";
 import { CapabilitySummary } from "@/features/capabilities/CapabilitySummary";
 import { NotificationBell } from "@/features/notifications/NotificationBell";
 import type { AgentRow, Thread } from "@/lib/api/wire";
-import { contextHot, contextPercent } from "@/features/chat/context-usage";
 import { useChatT } from "@/lib/chatI18n";
 import { SessionMenu } from "./SessionMenu";
 import styles from "./ChatHeader.module.css";
@@ -32,14 +31,6 @@ interface Props {
   onDelete: (thread: Thread) => void;
   onUpgrade?: (thread: Thread) => void;
   onOpenSessions: () => void;
-  onOpenContext?: () => void;
-  /** Live context usage for the header ring (G-CHAT-03). */
-  contextUsage?: {
-    used: number;
-    window: number;
-    /** True when no actual request manifest exists for the target turn. */
-    estimated?: boolean;
-  } | null;
 }
 
 function initials(name: string | undefined): string {
@@ -54,24 +45,11 @@ export function ChatHeader({
   thread, fallbackTitle, agent, modelLabel, mode = "Act", dockOpen,
   activityOpen, activityAvailable, onToggleActivity,
   onToggleDock, railOpen, onToggleRail, compact = false, onShare, onExport,
-  onRename, onPin, onBranch, onDelete, onUpgrade, onOpenSessions, onOpenContext,
-  contextUsage = null,
+  onRename, onPin, onBranch, onDelete, onUpgrade, onOpenSessions,
 }: Props) {
   const ct = useChatT();
   const agentName = agent?.name ?? ct("默认助手");
   const title = thread?.title || fallbackTitle || ct("新对话");
-  const contextPct = contextPercent(contextUsage);
-  const hot = contextHot(contextPct);
-  const estimated = contextUsage?.estimated === true;
-  const contextTitle = contextUsage
-    ? ct(estimated
-      ? "估算上下文用量 {pct}%：{used} / {window} tokens"
-      : "上下文用量 {pct}%：{used} / {window} tokens", {
-      pct: contextPct,
-      used: contextUsage.used.toLocaleString(),
-      window: contextUsage.window.toLocaleString(),
-    })
-    : ct("查看上下文预算与压缩");
   return (
     <header
       className={`${styles.bar} ${compact ? styles.compact : ""}`}
@@ -146,44 +124,6 @@ export function ChatHeader({
         threadId={thread?.threadId}
         compact
       />
-
-      {thread && onOpenContext ? (
-        <Button
-          size="sm"
-          variant="ghost"
-          className={styles.contextBtn}
-          data-testid="chat-context-open"
-          data-context-percent={contextPct}
-          onClick={onOpenContext}
-          title={contextTitle}
-          aria-label={contextUsage
-            ? ct(estimated
-              ? "估算上下文用量 {pct}%"
-              : "上下文用量 {pct}%", { pct: contextPct })
-            : ct("查看上下文预算与压缩")}
-        >
-          <span className={styles.contextRing} aria-hidden="true">
-            <svg viewBox="0 0 24 24">
-              <circle cx="12" cy="12" r="9" className={styles.ringTrack} />
-              <circle
-                cx="12"
-                cy="12"
-                r="9"
-                pathLength={100}
-                strokeDasharray={`${contextPct} 100`}
-                className={`${styles.ringFill} ${hot ? styles.ringHot : ""}`}
-              />
-            </svg>
-          </span>
-          <span>
-            {contextUsage
-              ? ct(estimated ? "估算 {pct}%" : "上下文 {pct}", {
-                pct: `${contextPct}%`,
-              })
-              : ct("上下文 {pct}", { pct: "" })}
-          </span>
-        </Button>
-      ) : null}
 
       <NotificationBell />
       {thread && !thread.readOnly ? (

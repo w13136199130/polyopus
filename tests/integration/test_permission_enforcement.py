@@ -442,6 +442,37 @@ def test_skill_allowed_tools_narrows_open_turn_and_resets_next_turn(
         conn.close()
 
 
+def test_read_permission_exposes_only_readonly_tools(tmp_path: Path) -> None:
+    conn = _connect(tmp_path)
+    try:
+        admin_id, alice, _bob = _seed_users(conn)
+        workspace = tmp_path / "workspace"
+        workspace.mkdir()
+        agent_id = _create_expert(conn, workspace, admin_id)
+        thread_id = _create_thread(conn, alice, agent_id)
+        conversations.update_thread(
+            conn, tenant_id=TENANT, owner_id=alice, thread_id=thread_id,
+            settings={"permissionMode": "read", "mode": "act"},
+        )
+        store = EventStore(conn)
+        turn_id, _ = conversations.post_turn(
+            conn, store, tenant_id=TENANT, owner_id=alice,
+            thread_id=thread_id, content="查看工作区",
+        )
+        model = Recorder()
+        status = asyncio.run(engine.run_turn(
+            conn, store, turn_id, owner="test", model=model,
+            config=engine.EngineConfig(workspace=workspace),
+        ))
+        assert status == "completed"
+        tools = {tool.name for tool in model.requests[0].tools}
+        assert "fs.read" in tools
+        assert "fs.write" not in tools and "fs.edit" not in tools
+        assert "仅可查看" in _system_text(model.requests[0])
+    finally:
+        conn.close()
+
+
 def test_kb_capability_bounds_expert_and_child_and_denies_explicit_escape(
     tmp_path: Path,
 ) -> None:

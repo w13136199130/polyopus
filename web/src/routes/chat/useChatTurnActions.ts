@@ -1,6 +1,6 @@
 /**
  * Message-level turn actions for the chat page: stop, regenerate, edit,
- * branch, server-turn tracking and follow-up clipboard helpers.
+ * branch, retry and server-turn tracking.
  */
 
 import { useToast } from "@/components/ui";
@@ -20,12 +20,10 @@ import { chatText } from "@/lib/chatI18n";
 export interface UseChatTurnActionsOptions {
   threadId: string | null;
   turnId: string | null;
-  messages: Message[] | undefined;
   trackTurn: UseChatStream["trackTurn"];
   store: UseChatStream["store"];
   refetchMessages: () => Promise<unknown>;
   onSelectThread: (threadId: string) => void;
-  onOpenTrace: () => void;
 }
 
 export interface ChatTurnActions {
@@ -35,18 +33,15 @@ export interface ChatTurnActions {
   handleRetryStep: (step: ToolStep) => void;
   handleEditMessage: (message: Message, content: string) => void;
   handleBranchMessage: (message: Message) => void;
-  handleFollowUp: (action: "trace" | "share") => void;
 }
 
 export function useChatTurnActions({
   threadId,
   turnId,
-  messages,
   trackTurn,
   store,
   refetchMessages,
   onSelectThread,
-  onOpenTrace,
 }: UseChatTurnActionsOptions): ChatTurnActions {
   const toast = useToast();
   const branchMessage = useBranchMessage();
@@ -167,31 +162,11 @@ export function useChatTurnActions({
     );
   }
 
-  function handleFollowUp(action: "trace" | "share") {
-    if (action === "trace") {
-      onOpenTrace();
-      return;
-    }
-    const last = [...(messages ?? [])]
-      .reverse()
-      .find((message) => message.role === "assistant");
-    if (!last) return;
-    if (!navigator.clipboard) {
-      toast.warning(chatText("当前环境不支持剪贴板。"));
-      return;
-    }
-    void navigator.clipboard
-      .writeText(last.content)
-      .then(() => toast.success(chatText("结论已复制到剪贴板。")))
-      .catch(() => toast.error(chatText("复制失败，请手动选择文本。")));
-  }
-
   return {
     handleStop,
     handleRegenerate,
     handleRetryStep,
     handleEditMessage,
     handleBranchMessage,
-    handleFollowUp,
   };
 }

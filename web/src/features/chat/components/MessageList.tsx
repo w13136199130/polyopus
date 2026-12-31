@@ -15,12 +15,12 @@ import { MarkdownView } from "@/components/markdown/MarkdownView";
 import { workspaceDownloadUrl } from "@/lib/api/endpoints";
 import icons, { type IconName } from "@/layouts/icons";
 import { formatAnswers, parseAskContent, type AskQuestion } from "../ask-format";
-import { followUpPrompts } from "./nextPrompts";
 import { skillUsageReasonLabel } from "@/features/skills/display";
 import { ToolResultRenderer } from "@/features/tools/ToolResultRenderer";
 import { getLocale, useLocale } from "@/lib/i18n";
 import { chatText, useChatT } from "@/lib/chatI18n";
 import { ConversationScrollRail } from "./ConversationScrollRail";
+import { ReportAttachmentStatus } from "./ReportAttachmentStatus";
 import styles from "./MessageList.module.css";
 
 interface Props {
@@ -32,7 +32,6 @@ interface Props {
   /** Event tail for tool steps, file changes and KB citations. */
   trace?: TraceEvent[];
   agentName?: string;
-  onFollowUp?: (action: "trace" | "share") => void;
   onNotice?: (message: string) => void;
   onRegenerate?: (turnId: string) => void;
   /** Continue a length-truncated answer from where it stopped. */
@@ -95,6 +94,8 @@ interface BubbleAttachment {
   width?: number | null;
   height?: number | null;
   resized?: boolean;
+  reportId?: string;
+  reportRunId?: string;
 }
 
 interface Bubble {
@@ -126,6 +127,9 @@ function attachmentsOf(blocks?: Message["blocks"]): BubbleAttachment[] {
         width: typeof block.width === "number" ? block.width : null,
         height: typeof block.height === "number" ? block.height : null,
         resized: Boolean(block.resized),
+        reportId: typeof block.reportId === "string" ? block.reportId : undefined,
+        reportRunId: typeof block.reportRunId === "string"
+          ? block.reportRunId : undefined,
       };
     });
 }
@@ -811,6 +815,18 @@ const UserRow = memo(function UserRow({
             ))}
           </div>
         ) : null}
+        {!editing && bubble.attachments?.some((file) => Boolean(file.reportId)) ? (
+          <div className={styles.reportStatuses}>
+            {bubble.attachments
+              .filter((file) => Boolean(file.reportId))
+              .map((file) => (
+                <ReportAttachmentStatus
+                  key={`report-${file.attachmentId}`}
+                  reportId={file.reportId as string}
+                />
+              ))}
+          </div>
+        ) : null}
         {!editing ? (
           <div className={styles.msgTools}>
             <button
@@ -1013,7 +1029,7 @@ const AssistantRow = memo(function AssistantRow({
  * hover actions (copy / edit+resend / regenerate / branch). */
 export function MessageList({
   messages, snapshot, onScrollRef, onQuickPrompt, trace, agentName,
-  onFollowUp, onNotice, onRegenerate, onContinue, onRetryStep, onOpenCitation, onBranch,
+  onNotice, onRegenerate, onContinue, onRetryStep, onOpenCitation, onBranch,
   onEditMessage, turnActive,
   latestTurnId, readOnly = false, approvals = [], approvalBusy = false, onApprovalAnswer,
   onModeAction, taskCards = {}, dismissedTaskTurns = [], onDismissTaskCard,
@@ -1061,25 +1077,6 @@ export function MessageList({
       || turnTrace.files.length > 0
       || turnTrace.citations.length > 0;
   });
-  const last = bubbles[bubbles.length - 1];
-  const showFollowUps =
-    !snapshot.turnId || snapshot.status === "finished" || snapshot.status === "idle";
-  const hasAssistant = bubbles.some((bubble) => bubble.role === "assistant");
-  const lastTrace = last?.turnId ? traceFor(byTurn, last.turnId) : null;
-  const contextualFollowUps = last
-    ? followUpPrompts(last.content ?? "", lastTrace)
-    : [];
-
-  async function copyLastAnswer() {
-    if (!last?.content) return;
-    try {
-      await navigator.clipboard.writeText(last.content);
-      onNotice?.(ct("已复制回答"));
-    } catch {
-      onNotice?.(ct("复制失败，请手动选择文本"));
-    }
-  }
-
   return (
     <div className={styles.viewport}>
       <div
@@ -1185,45 +1182,6 @@ export function MessageList({
                   />
                 );
               })}
-              {showFollowUps && last?.role === "assistant" && hasAssistant
-                && contextualFollowUps.length > 0 ? (
-                <div className={styles.nextCard} data-testid="next-card">
-                  <b>{ct("接下来")}</b>
-                  {contextualFollowUps.map((prompt) => (
-                    <button
-                      key={prompt}
-                      type="button"
-                      className={styles.nextChip}
-                      onClick={() => onQuickPrompt?.(prompt)}
-                    >
-                      {prompt}
-                    </button>
-                  ))}
-                  <button
-                    type="button"
-                    className={styles.nextChip}
-                    onClick={() => void copyLastAnswer()}
-                  >
-                    {ct("复制回答")}
-                  </button>
-                  {lastTrace?.steps.length || lastTrace?.files.length ? (
-                    <button
-                      type="button"
-                      className={styles.nextChip}
-                      onClick={() => onFollowUp?.("trace")}
-                    >
-                      {ct("查看运行轨迹")}
-                    </button>
-                  ) : null}
-                  <button
-                    type="button"
-                    className={styles.nextChip}
-                    onClick={() => onFollowUp?.("share")}
-                  >
-                    {ct("分享结论")}
-                  </button>
-                </div>
-              ) : null}
             </>
           )}
 

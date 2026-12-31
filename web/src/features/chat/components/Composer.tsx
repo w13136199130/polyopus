@@ -19,25 +19,38 @@ import type {
 } from "@/lib/api/wire";
 import { attachments as attachmentsApi } from "@/lib/api/endpoints";
 import { useChatT } from "@/lib/chatI18n";
+import {
+  contextHot,
+  contextPercent,
+  formatContextTokens,
+  type ContextUsageLike,
+} from "@/features/chat/context-usage";
 import styles from "./Composer.module.css";
 
 type MenuKey =
   | "plus"
   | "model"
-  | "mode"
+  | "permission"
   | "kb"
   | "connector"
   | "subagent"
   | "expert"
   | "skills"
-  | "approval"
   | "mention"
   | "slash"
   | null;
 
 const TOOL_MENUS = new Set<MenuKey>([
-  "model", "mode", "kb", "connector", "subagent", "expert", "skills", "approval",
+  "kb", "connector", "subagent", "expert", "skills",
 ]);
+
+export type PermissionMode = "read" | "workspace" | "full";
+
+const PERMISSION_OPTIONS: ReadonlyArray<[PermissionMode, string, string]> = [
+  ["read", "仅可查看", "只能读取文件、检索资料，不能修改或执行写操作"],
+  ["workspace", "工作区内修改", "可读写工作区；写操作仍会先让你确认"],
+  ["full", "完全权限", "自动执行和放行常规审批，但明确的安全拒绝仍生效"],
+];
 
 interface Attachment {
   id: string;
@@ -88,9 +101,8 @@ export interface ComposerProps {
   subagents: SubagentRow[];
   subagentIds: string[];
   onToggleSubagent: (subagentId: string) => void;
-  approvalPolicy: "ask" | "auto";
-  onApprovalPolicyChange: (policy: "ask" | "auto") => void;
-  mode: "act" | "ask" | "plan";
+  permissionMode: PermissionMode;
+  onPermissionChange: (mode: PermissionMode) => void;
   onModeChange: (mode: "act" | "ask" | "plan") => void;
   /** Workspace files offered by the @ menu (first entries are enough). */
   mentionFiles?: WorkspaceEntry[];
@@ -111,6 +123,12 @@ export interface ComposerProps {
   maxUploadMb?: number | null;
   /** Token usage for the current thread (trace usage.recorded sum). */
   usage?: ChatUsage;
+  /** Number of conversation rounds shown in the status popover. */
+  roundCount?: number;
+  /** Live context-window usage for the bottom status strip. */
+  contextUsage?: ContextUsageLike | null;
+  /** Open the context budget dialog; omit when no thread is open. */
+  onOpenContext?: () => void;
   /** Workspace scope for uploads: `user` or `agent:<id>`. */
   workspaceScope?: string;
   /** Notify parent after a chat attachment is uploaded (refresh workspace tree). */
@@ -135,13 +153,15 @@ const ASSIST_ACTIONS: ReadonlyArray<[TextAssistAction, string, string]> = [
   ["casual", "口语", "改成更口语的表达"],
 ];
 
-const REPORT_BLOCK_LABEL: Record<string, string> = {
-  needs_act_mode: "当前不是 Act 模式",
-  needs_thread: "尚未进入会话",
-  needs_expert_capability: "当前会话没有可用的专家能力快照",
-  blocked_by_capability: "当前专家未启用洪评报告能力",
-  blocked_by_tool_switch: "当前专家关闭了报告提取工具",
-  report_permission_required: "缺少报告库写入权限",
+const CONTEXT_SEGMENT_LABELS: Record<string, string> = {
+  system: "系统提示",
+  tools: "工具定义",
+  skills: "技能索引",
+  memory: "记忆召回",
+  knowledge: "知识依据",
+  summary: "历史摘要",
+  recent: "最近消息",
+  output: "输出预留",
 };
 
 function flattenFiles(
@@ -157,7 +177,7 @@ function flattenFiles(
 
 /**
  * Prototype composer: card with chips row, attachment queue, toolbar menus
- * (mode/model/KB/connector/sub-agent/approval), `@` and `/` menus.
+ * (permission/model/KB/connector/sub-agent), `@` and `/` menus.
  *
  * Attachments are read in the browser and appended to the turn text — the
  * backend has no upload endpoint in v1.0, so this is honest text context,
@@ -170,10 +190,10 @@ export function Composer({
   connectors, connectorIds, onToggleConnector, onClearConnectors,
   subagents, subagentIds, onToggleSubagent,
   experts,
-  approvalPolicy, onApprovalPolicyChange,
-  mode, onModeChange,
+  permissionMode, onPermissionChange, onModeChange,
   mentionFiles = [], onNewThread, onExport, onCompact, onNotice, streaming = false, onStop,
   queued = [], onQueue, onRemoveQueued, usage, threadId = null, maxUploadMb = null,
+  roundCount = 0, contextUsage = null, onOpenContext,
   slashCommands, slashCommandsLoading = false, onTextAssist,
   workspaceScope = "user", onAttachmentUploaded,
 }: ComposerProps) {
@@ -185,18 +205,11 @@ export function Composer({
   const [assisting, setAssisting] = useState<TextAssistAction | null>(null);
   const [assistError, setAssistError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(0);
-  const [autoExtractReport, setAutoExtractReport] = useState(false);
+  const [modelFilter, setModelFilter] = useState("");
+  const [statusPopoverOpen, setStatusPopoverOpen] = useState(false);
   const root = useRef<HTMLDivElement | null>(null);
   const ref = useRef<HTMLTextAreaElement | null>(null);
   const fileInput = useRef<HTMLInputElement | null>(null);
-  const canAutoExtract = mode === "act" && Boolean(threadId);
-
-  // Extraction is an explicit, one-shot opt-in for one Act-conversation
-  // upload. Leaving Act or entering Ask/Plan must never leave a sticky
-  // checkbox that starts a billable run later.
-  useEffect(() => {
-    if (!canAutoExtract) setAutoExtractReport(false);
-  }, [canAutoExtract]);
 
   // rollback restore lands in the box after mount (input is never swallowed)
   useEffect(() => {
@@ -248,7 +261,12 @@ export function Composer({
   }
 
   function submit() {
-    const text = value.trim();
+    const hasReport = attachments.some((file) => Boolean(file.reportId));
+    // Uploading a flood report with no typed instruction is still an intent
+    // to extract it. Give the agent an explicit request instead of an empty
+    // user message, so it can choose the report tools from the normal turn.
+    const text = value.trim()
+      || (hasReport ? ct("请提取这份洪评报告并输出结果。") : "");
     if ((!text && attachments.length === 0) || disabled || uploading > 0) return;
     const ids = attachments.map((file) => file.id).filter(Boolean);
     setValue("");
@@ -306,10 +324,13 @@ export function Composer({
       return;
     }
     const problems: string[] = [];
-    const autoExtractRequested = canAutoExtract && autoExtractReport;
     let reportDetected = false;
     let deduplicated = false;
-    const reportItems: Array<{ status: string; runId: string; model: string }> = [];
+    const reportItems: Array<{
+      status: string;
+      runId: string;
+      reportId: string;
+    }> = [];
     const maxMb = maxUploadMb ?? 0;
     const maxBytes = maxMb * 1024 * 1024;
     setUploading((current) => current + picked.length);
@@ -323,17 +344,17 @@ export function Composer({
           return null;
         }
         try {
+          // Upload only stores/detects and mirrors the file. The agent decides
+          // from the user's message whether to call report.extract/report.result.
           const uploaded = await attachmentsApi.upload(
             file, threadId, workspaceScope,
-            { autoExtract: autoExtractRequested, mode },
           );
           if (uploaded.reportId) {
             reportDetected = true;
             reportItems.push({
               status: uploaded.reportStatus ?? "",
               runId: uploaded.reportRunId ?? "",
-              model: [uploaded.reportProvider, uploaded.reportModel]
-                .filter(Boolean).join(" / "),
+              reportId: uploaded.reportId,
             });
           }
           if (uploaded.deduplicated) deduplicated = true;
@@ -367,37 +388,21 @@ export function Composer({
     if (good.length) {
       setAttachments((current) => [...current, ...good]);
       onAttachmentUploaded?.();
-      // One explicit opt-in authorizes one upload batch, never every later
-      // upload in the same composer session.
-      setAutoExtractReport(false);
     }
     if (reportDetected) {
-      const started = reportItems.find((item) => item.runId);
       const existing = reportItems.find((item) => item.runId);
-      const blockedStatus = reportItems
-        .map((item) => item.status)
-        .find((status) => Boolean(REPORT_BLOCK_LABEL[status]));
-      if (autoExtractRequested && started) {
+      if (existing) {
         onNotice?.(ct(
-          "检测到洪评报告，已按显式开启的自动提取开始解析（模型：{model}）；可在对话中询问进度或结果。",
-          { model: started.model || "default" },
-        ));
-      } else if (autoExtractRequested) {
-        const reason = blockedStatus
-          ? ct(REPORT_BLOCK_LABEL[blockedStatus])
-          : ct("未满足自动提取条件");
-        onNotice?.(ct(
-          "检测到洪评报告，但自动提取未启动：{reason}。报告已保存，可稍后在报告库手动开始。",
-          { reason },
-        ));
-      } else if (existing) {
-        onNotice?.(ct(
-          "检测到洪评报告；已有解析任务（{status}），本次未重复启动。",
+          "检测到洪评报告；已有解析任务（{status}），发送后会按你的指令复用或查询结果。",
           { status: reportStatusText(existing.status) },
+        ));
+      } else if (permissionMode !== "read") {
+        onNotice?.(ct(
+          "已识别洪评报告并保存；发送后会根据你的指令自动决定是否调用提取工具并输出结果。",
         ));
       } else {
         onNotice?.(ct(
-          "检测到洪评报告并已保存；自动提取默认关闭，可在上传前勾选“自动提取”或稍后手动开始。",
+          "已识别洪评报告并保存；当前是仅可查看权限，不会执行提取。切到工作区内修改或完全权限后发送提取指令即可。",
         ));
       }
     } else if (deduplicated) {
@@ -410,14 +415,11 @@ export function Composer({
   async function retryAttachment(index: number) {
     const file = attachments[index];
     if (!file) return;
-    const retryAutoExtract = canAutoExtract && autoExtractReport;
     setUploading((current) => current + 1);
     try {
       const retried = await attachmentsApi.retry(file.id, {
         threadId,
         scope: workspaceScope,
-        autoExtract: retryAutoExtract,
-        mode,
       }) as unknown as AttachmentInfo;
       setAttachments((current) => current.map((item, itemIndex) => (
         itemIndex === index ? {
@@ -432,20 +434,12 @@ export function Composer({
           reportProvider: retried.reportProvider ?? undefined,
         } : item
       )));
-      const retryBlocked = retried.reportStatus
-        ? REPORT_BLOCK_LABEL[retried.reportStatus] : "";
-      if (retryAutoExtract && retryBlocked) {
-        onNotice?.(ct(
-          "自动提取未启动：{reason}。报告已保存，可稍后在报告库手动开始。",
-          { reason: ct(retryBlocked) },
-        ));
-      } else if (retried.workspaceError || retried.reportError) {
+      if (retried.workspaceError || retried.reportError) {
         onNotice?.(ct("重试后仍有错误，请查看附件提示。"));
       } else {
         onNotice?.(ct("附件同步已重试成功。"));
         onAttachmentUploaded?.();
       }
-      if (retryAutoExtract) setAutoExtractReport(false);
     } catch (error) {
       setFileError(
         ct("重试失败")
@@ -518,12 +512,9 @@ export function Composer({
 
   const files = flattenFiles(mentionFiles);
   const modelText = modelValue || modelLabel || ct("默认模型");
-  const modeText = mode === "ask" ? "Ask" : mode === "plan" ? "Plan" : "Act";
   const busy = disabled;
 
   const toolRows: Array<[MenuKey, string, string, string]> = [
-    ["mode", "✦", ct("对话模式"), modeText],
-    ["model", "⚙", ct("模型"), modelText],
     ["connector", "⇄", ct("连接器"), connectorIds.length
       ? ct("{n} 个", { n: connectorIds.length }) : ct("关")],
     ["kb", "◇", ct("知识库"), kbIds.length
@@ -532,32 +523,77 @@ export function Composer({
     ["expert", "◉", ct("专家"), ct("{n} 位", { n: experts.length })],
     ["subagent", "◈", ct("子智能体"), subagentIds.length
       ? ct("{n} 个", { n: subagentIds.length }) : ct("关")],
-    ["approval", "⚖", ct("审批策略"), approvalPolicy === "auto"
-      ? ct("自动放行") : ct("每次")],
   ];
   const showToolMenu = menu === "plus" || TOOL_MENUS.has(menu);
+  const directMenu = menu === "permission" || menu === "model";
+  const permissionLabel = PERMISSION_OPTIONS.find(
+    ([key]) => key === permissionMode,
+  )?.[1] ?? PERMISSION_OPTIONS[1][1];
+  const filteredModels = modelFilter.trim()
+    ? models.filter((model) => (
+      `${model.name} ${model.provider} ${model.modelId}`
+        .toLowerCase()
+        .includes(modelFilter.trim().toLowerCase())
+    ))
+    : models;
 
   const hasUsage = Boolean(usage && (usage.input > 0 || usage.output > 0));
+  const contextPct = contextPercent(contextUsage);
+  const contextIsHot = contextHot(contextPct);
+  const contextEstimated = contextUsage?.estimated === true;
+  const contextHasWindow = Boolean(contextUsage && contextUsage.window > 0);
+  const contextHasUsage = Boolean(contextUsage && contextUsage.used > 0);
+  const contextValue = contextUsage
+    ? contextHasWindow
+      ? `${contextEstimated ? "≈" : ""}${contextPct}%`
+      : contextHasUsage
+        ? `${formatContextTokens(contextUsage.used)} tok`
+        : "—"
+    : "—";
+  const contextTitle = contextUsage
+    ? contextHasWindow
+      ? ct(contextEstimated
+        ? "估算上下文用量 {pct}%：{used} / {window} tokens"
+        : "上下文用量 {pct}%：{used} / {window} tokens", {
+        pct: contextPct,
+        used: contextUsage.used.toLocaleString(),
+        window: contextUsage.window.toLocaleString(),
+      }) + ` · ${ct("点击查看上下文构成与压缩")}`
+      : contextHasUsage
+        ? ct("已用 {used} tokens · 当前模型未配置上下文窗口") + ` · ${ct("点击查看上下文构成与压缩")}`
+        : ct("上下文预算尚未统计") + ` · ${ct("点击查看上下文构成与压缩")}`
+    : ct("查看上下文预算与压缩");
+  const contextAria = contextUsage
+    ? contextHasWindow
+      ? ct(contextEstimated
+        ? "估算上下文用量 {pct}%"
+        : "上下文用量 {pct}%", { pct: contextPct })
+      : contextHasUsage
+        ? ct("已用 {used} tokens", {
+          used: formatContextTokens(contextUsage.used),
+        })
+        : ct("上下文预算尚未统计")
+    : ct("查看上下文预算与压缩");
+  const contextBreakdown = (contextUsage?.segments ?? [])
+    .filter((segment) => segment.tokens > 0 && segment.name !== "input")
+    .slice(-3)
+    .map((segment) => (
+      `${ct(CONTEXT_SEGMENT_LABELS[segment.name] ?? segment.name)} ${formatContextTokens(segment.tokens)}`
+    ))
+    .join(" · ");
+  // An empty conversation has nothing to show: hide the strip (and its
+  // context trigger) until a turn has actually produced usage/context data.
+  const showStatusBar = Boolean(hasUsage || contextHasUsage);
+  const totalTokens = usage ? usage.input + usage.output : 0;
+  const cacheHitPct = usage && usage.input > 0
+    ? Math.max(0, Math.min(100, Math.round((usage.cached / usage.input) * 100)))
+    : 0;
+  const uncachedInput = usage ? Math.max(0, usage.input - usage.cached) : 0;
+  const contextSegments = (contextUsage?.segments ?? [])
+    .filter((segment) => segment.tokens > 0 && segment.name !== "input");
 
   return (
     <div className={styles.wrap} ref={root}>
-      {hasUsage && usage ? (
-        <div className={styles.usageBar} data-testid="chat-usage">
-          <span className={styles.usageMain}>
-            {ct("本次对话")} <b>{usage.input.toLocaleString()}</b> {ct("输入")} /{" "}
-            <b>{usage.output.toLocaleString()}</b> {ct("输出")}
-            {usage.cached > 0 ? (
-              <i>{ct("缓存 {n}", { n: usage.cached.toLocaleString() })}</i>
-            ) : null}
-          </span>
-          <span className={styles.spacer} />
-          {usage.costMicros > 0 ? (
-            <span className={styles.usageCost}>
-              ¥{(usage.costMicros / 1_000_000).toFixed(4)}
-            </span>
-          ) : null}
-        </div>
-      ) : null}
       {queued.length ? (
         <div className={styles.queueRow} data-testid="composer-queue">
           <span className={styles.queueLabel}>
@@ -589,23 +625,6 @@ export function Composer({
       {uploading > 0 ? (
         <p className={styles.fileError}>
           {ct("正在上传 {n} 个附件…", { n: uploading })}
-        </p>
-      ) : null}
-      <label className={styles.autoExtract}>
-        <input
-          type="checkbox"
-          checked={autoExtractReport}
-          disabled={!canAutoExtract}
-          onChange={(event) => setAutoExtractReport(event.target.checked)}
-          data-testid="composer-auto-extract-report"
-        />
-        {ct("上传洪评报告后自动提取（每次上传都需重新勾选，开启后消耗模型额度）")}
-      </label>
-      {!canAutoExtract ? (
-        <p className={styles.autoExtractHint} data-testid="auto-extract-disabled-reason">
-          {mode !== "act"
-            ? ct("仅 Act 模式可自动提取洪评报告；Ask / Plan 只保存报告，不启动解析。")
-            : ct("进入会话后才能自动提取洪评报告。")}
         </p>
       ) : null}
       {fileError ? <p className={styles.fileError}>{fileError}</p> : null}
@@ -640,7 +659,7 @@ export function Composer({
         </div>
       ) : null}
 
-      <div className={styles.composer}>
+      <div className={styles.composer} data-testid="composer-card">
         {menu ? (
           <div
             className={`${styles.popover} ${
@@ -649,7 +668,87 @@ export function Composer({
             role="dialog"
             aria-label={ct("输入选项")}
           >
-            {showToolMenu ? (
+            {directMenu ? (
+              <div className={styles.menuList}>
+                {menu === "permission" ? (
+                  <>
+                    <div className={styles.menuTitle}>{ct("会话权限")}</div>
+                    {PERMISSION_OPTIONS.map(([key, label, hint]) => (
+                      <button
+                        key={key}
+                        type="button"
+                        className={`${styles.menuItem} ${
+                          permissionMode === key ? styles.menuItemOn : ""
+                        }`}
+                        data-testid={`composer-permission-${key}`}
+                        onClick={() => {
+                          onPermissionChange(key);
+                          setMenu(null);
+                        }}
+                      >
+                        <span>{ct(label)}</span>
+                        <span className={styles.menuMeta}>{ct(hint)}</span>
+                      </button>
+                    ))}
+                    <p className={styles.menuHint}>
+                      {ct("仅影响后续消息；权限越高，可执行的操作越多。")}
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <div className={styles.menuTitle}>{ct("选择模型（本会话）")}</div>
+                    <input
+                      type="search"
+                      className={styles.modelSearch}
+                      value={modelFilter}
+                      onChange={(event) => setModelFilter(event.target.value)}
+                      placeholder={ct("筛选模型…")}
+                      aria-label={ct("筛选模型")}
+                      data-testid="composer-model-search"
+                    />
+                    {models.length === 0 ? (
+                      <p className={styles.menuEmpty}>
+                        {ct("还没有可用模型，当前使用 FakeModel 模拟输出（仅开发/测试）；请在「管理 → 模型配置」接入提供商。")}
+                      </p>
+                    ) : filteredModels.length === 0 ? (
+                      <p className={styles.menuEmpty}>{ct("没有匹配的模型")}</p>
+                    ) : (
+                      filteredModels.map((model) => (
+                        <button
+                          key={model.modelId}
+                          type="button"
+                          className={`${styles.menuItem} ${
+                            modelValue === model.name ? styles.menuItemOn : ""
+                          }`}
+                          onClick={() => {
+                            onModelChange(model.name);
+                            setMenu(null);
+                          }}
+                        >
+                          <span>{model.name}</span>
+                          <span className={styles.menuMeta}>{model.provider}</span>
+                        </button>
+                      ))
+                    )}
+                    {modelValue ? (
+                      <button
+                        type="button"
+                        className={styles.menuClear}
+                        onClick={() => {
+                          onModelChange("");
+                          setMenu(null);
+                        }}
+                      >
+                        {ct("恢复默认模型")}
+                      </button>
+                    ) : null}
+                    <Link className={styles.menuClear} to="/admin?tab=models">
+                      {ct("管理模型")}
+                    </Link>
+                  </>
+                )}
+              </div>
+            ) : showToolMenu ? (
               <div className={styles.toolShell}>
                 <div className={styles.toolNav}>
                   <div className={styles.menuTitle}>{ct("更多工具")}</div>
@@ -682,78 +781,9 @@ export function Composer({
                 <div className={styles.toolDetail}>
                   {menu === "plus" ? (
                     <p className={styles.toolHint}>
-                      {ct("选择左侧工具，配置本会话的模式、模型或上下文。")}
+                      {ct("选择左侧工具，配置本会话的知识库、连接器、子智能体或上下文。")}
                     </p>
                   ) : null}
-
-            {menu === "mode" ? (
-              <div className={styles.menuList}>
-                <div className={styles.menuTitle}>{ct("运行模式（本会话）")}</div>
-                {([
-                  ["act", "Act", "直接执行；写操作仍按策略审批"],
-                  ["ask", "Ask", "先澄清问题，不执行工具"],
-                  ["plan", "Plan", "只输出计划，不执行工具"],
-                ] as const).map(([key, label, hint]) => (
-                  <button
-                    key={key}
-                    type="button"
-                    className={`${styles.menuItem} ${mode === key ? styles.menuItemOn : ""}`}
-                    data-testid={`composer-mode-${key}`}
-                    onClick={() => {
-                      onModeChange(key);
-                      setMenu(null);
-                    }}
-                  >
-                    <span>{label}</span>
-                    <span className={styles.menuMeta}>{ct(hint)}</span>
-                  </button>
-                ))}
-                <p className={styles.menuHint}>
-                  {ct("自动派发只在 Act 模式生效；Ask / Plan 不会执行子任务。")}
-                </p>
-              </div>
-            ) : null}
-
-            {menu === "model" ? (
-              <div className={styles.menuList}>
-                <div className={styles.menuTitle}>{ct("选择模型（本会话）")}</div>
-                {models.length === 0 ? (
-                  <p className={styles.menuEmpty}>
-                    {ct("还没有可用模型，当前使用 FakeModel 模拟输出（仅开发/测试）；请在「管理 → 模型配置」接入提供商。")}
-                  </p>
-                ) : (
-                  models.map((model) => (
-                    <button
-                      key={model.modelId}
-                      type="button"
-                      className={`${styles.menuItem} ${modelValue === model.name ? styles.menuItemOn : ""}`}
-                      onClick={() => {
-                        onModelChange(model.name);
-                        setMenu(null);
-                      }}
-                    >
-                      <span>{model.name}</span>
-                      <span className={styles.menuMeta}>{model.provider}</span>
-                    </button>
-                  ))
-                )}
-                {modelValue ? (
-                  <button
-                    type="button"
-                    className={styles.menuClear}
-                    onClick={() => {
-                      onModelChange("");
-                      setMenu(null);
-                    }}
-                  >
-                    {ct("恢复默认模型")}
-                  </button>
-                ) : null}
-                <Link className={styles.menuClear} to="/admin?tab=models">
-                  {ct("管理模型")}
-                </Link>
-              </div>
-            ) : null}
 
             {menu === "kb" ? (
               <div className={styles.menuList}>
@@ -921,39 +951,6 @@ export function Composer({
               </div>
             ) : null}
 
-            {menu === "approval" ? (
-              <div className={styles.menuList}>
-                <div className={styles.menuTitle}>{ct("工具审批策略（本会话）")}</div>
-                <button
-                  type="button"
-                  className={`${styles.menuItem} ${approvalPolicy === "ask" ? styles.menuItemOn : ""}`}
-                  onClick={() => {
-                    onApprovalPolicyChange("ask");
-                    setMenu(null);
-                  }}
-                >
-                  <span>{ct("每次询问")}</span>
-                  <span className={styles.menuMeta}>{ct("需要审批的工具弹审批卡")}</span>
-                </button>
-                <button
-                  type="button"
-                  className={`${styles.menuItem} ${approvalPolicy === "auto" ? styles.menuItemOn : ""}`}
-                  onClick={() => {
-                    onApprovalPolicyChange("auto");
-                    setMenu(null);
-                  }}
-                >
-                  <span>{ct("自动放行可审批工具")}</span>
-                  <span className={styles.menuMeta}>{ct("策略拒绝仍然优先")}</span>
-                </button>
-                <p className={styles.menuHint}>
-                  {ct("工具审批只决定是否显示审批卡；不改变对话模式，也不会触发自动派发。")}
-                </p>
-                <p className={styles.menuHint}>
-                  {ct("自动放行不会绕过策略拒绝（critical、未授权插件、禁用工具）。")}
-                </p>
-              </div>
-            ) : null}
                 </div>
               </div>
             ) : null}
@@ -1099,7 +1096,7 @@ export function Composer({
           <button
             type="button"
             className={styles.iconBtn}
-            title={ct("更多工具：对话模式、模型、连接器、知识库、技能、专家、子智能体、审批")}
+            title={ct("更多工具：连接器、知识库、技能、专家、子智能体、审批")}
             aria-label={ct("更多工具")}
             data-testid="composer-plus"
             onClick={() => setMenu(
@@ -1147,6 +1144,43 @@ export function Composer({
               <path d="M4 17l6-6-6-6M12 19h8" />
             </svg>
           </button>
+          <button
+            type="button"
+            className={`${styles.selectChip} ${styles.permissionChip}`}
+            data-testid="composer-permission"
+            title={ct("会话权限")}
+            aria-label={ct("会话权限")}
+            aria-haspopup="dialog"
+            aria-expanded={menu === "permission"}
+            onClick={() => setMenu(menu === "permission" ? null : "permission")}
+          >
+            <svg className={styles.permissionIcon} viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 3 19 6v5c0 4.6-2.9 8.2-7 10-4.1-1.8-7-5.4-7-10V6l7-3z" />
+            </svg>
+            <span className={styles.permissionLabel}>{ct(permissionLabel)}</span>
+            <span className={styles.chev} aria-hidden="true">▾</span>
+          </button>
+          <button
+            type="button"
+            className={`${styles.selectChip} ${styles.modelChip}`}
+            data-testid="composer-model"
+            title={ct("选择模型（本会话）")}
+            aria-label={ct("选择模型（本会话）")}
+            aria-haspopup="dialog"
+            aria-expanded={menu === "model"}
+            onClick={() => {
+              if (menu === "model") {
+                setMenu(null);
+                return;
+              }
+              setModelFilter("");
+              setMenu("model");
+            }}
+          >
+            <span className={styles.selectIcon} aria-hidden="true">⚙</span>
+            <span className={styles.modelLabel}>{modelText}</span>
+            <span className={styles.chev} aria-hidden="true">▾</span>
+          </button>
 
           <div className={styles.right}>
             {streaming ? (
@@ -1176,6 +1210,161 @@ export function Composer({
           </div>
         </div>
       </div>
+      {showStatusBar ? (
+        <div
+          className={styles.statusDock}
+          onMouseEnter={() => setStatusPopoverOpen(true)}
+          onMouseLeave={() => setStatusPopoverOpen(false)}
+          onFocusCapture={() => setStatusPopoverOpen(true)}
+          onBlurCapture={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+              setStatusPopoverOpen(false);
+            }
+          }}
+        >
+          {statusPopoverOpen ? (
+            <div
+              className={styles.statusPopover}
+              data-testid="chat-status-popover"
+              role="tooltip"
+            >
+              <div className={styles.popoverHead}>
+                <span>{ct("会话统计")}</span>
+                <span>{ct("{n} 轮", { n: roundCount })}</span>
+              </div>
+              {hasUsage && usage ? (
+                <>
+                  <div className={styles.popoverMetric}>
+                    <span>{ct("Token 用量")}</span>
+                    <b>{totalTokens.toLocaleString()} tok</b>
+                  </div>
+                  <dl className={styles.popoverGrid}>
+                    <dt>{ct("输入")}</dt>
+                    <dd>{usage.input.toLocaleString()}</dd>
+                    <dt>{ct("未缓存输入")}</dt>
+                    <dd>{uncachedInput.toLocaleString()}</dd>
+                    <dt>{ct("缓存读取")}</dt>
+                    <dd>{usage.cached.toLocaleString()}</dd>
+                    <dt>{ct("输出")}</dt>
+                    <dd>{usage.output.toLocaleString()}</dd>
+                    <dt>{ct("缓存命中")}</dt>
+                    <dd><b>{cacheHitPct}%</b></dd>
+                    {usage.costMicros > 0 ? (
+                      <>
+                        <dt>{ct("费用")}</dt>
+                        <dd>¥{(usage.costMicros / 1_000_000).toFixed(4)}</dd>
+                      </>
+                    ) : null}
+                  </dl>
+                </>
+              ) : null}
+              {contextUsage ? (
+                <div className={styles.popoverContext}>
+                  <div className={styles.popoverMetric}>
+                    <span>{ct("上下文已用")}</span>
+                    <b>{contextHasWindow ? `${contextPct}%` : contextValue}</b>
+                    <span className={styles.popoverMeta}>
+                      {contextHasWindow
+                        ? `${formatContextTokens(contextUsage.used)} / ${formatContextTokens(contextUsage.window)}`
+                        : `${formatContextTokens(contextUsage.used)} tok`}
+                    </span>
+                  </div>
+                  <div className={styles.popoverProgress} aria-hidden="true">
+                    <span
+                      className={contextIsHot ? styles.popoverProgressHot : undefined}
+                      style={{ width: `${contextHasWindow ? contextPct : 0}%` }}
+                    />
+                  </div>
+                  {contextSegments.length ? (
+                    <div className={styles.popoverSegments}>
+                      {contextSegments.map((segment) => {
+                        const width = contextUsage.used > 0
+                          ? Math.min(100, Math.round((segment.tokens / contextUsage.used) * 100))
+                          : 0;
+                        return (
+                          <div
+                            key={segment.name}
+                            className={styles.popoverSegment}
+                          >
+                            <span>{ct(CONTEXT_SEGMENT_LABELS[segment.name] ?? segment.name)}</span>
+                            <span className={styles.popoverSegmentBar} aria-hidden="true">
+                              <span style={{ width: `${width}%` }} />
+                            </span>
+                            <b>{formatContextTokens(segment.tokens)}</b>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+              {!hasUsage && !contextUsage ? (
+                <p className={styles.popoverEmpty}>{ct("暂无统计数据")}</p>
+              ) : null}
+            </div>
+          ) : null}
+          <div className={styles.statusBar} data-testid="chat-usage">
+            {roundCount > 0 ? (
+              <span className={styles.statusItem}>
+                {ct("{n} 轮", { n: roundCount })}
+              </span>
+            ) : null}
+            {hasUsage && usage ? (
+              <>
+                {roundCount > 0 ? <span className={styles.statusSep} aria-hidden="true" /> : null}
+                <span className={styles.statusItem}>
+                  {ct("总计")} <b>{formatContextTokens(totalTokens)}</b> tok
+                </span>
+                <span className={styles.statusSep} aria-hidden="true" />
+                <span className={styles.statusItem}>
+                  {ct("缓存命中")} <b>{cacheHitPct}%</b>
+                </span>
+              </>
+            ) : null}
+            {onOpenContext ? (
+              <>
+                {(roundCount > 0 || hasUsage) ? (
+                  <span className={styles.statusSep} aria-hidden="true" />
+                ) : null}
+                <button
+                  type="button"
+                  className={`${styles.contextTrigger} ${
+                    contextIsHot ? styles.contextTriggerHot : ""
+                  }`}
+                  data-testid="chat-context-open"
+                  data-context-percent={contextPct}
+                  data-context-window={contextHasWindow ? contextUsage?.window : undefined}
+                  data-context-state={contextUsage
+                    ? contextHasWindow ? "measured" : contextHasUsage ? "usage-only" : "empty"
+                    : "loading"}
+                  onClick={onOpenContext}
+                  title={contextBreakdown
+                    ? `${contextTitle} · ${contextBreakdown}`
+                    : contextTitle}
+                  aria-label={contextAria}
+                >
+                  <span className={styles.contextRing} aria-hidden="true">
+                    <svg viewBox="0 0 24 24">
+                      <circle cx="12" cy="12" r="9" className={styles.ringTrack} />
+                      <circle
+                        cx="12"
+                        cy="12"
+                        r="9"
+                        pathLength={100}
+                        strokeDasharray={`${contextPct} 100`}
+                        className={`${styles.ringFill} ${
+                          contextIsHot ? styles.ringHot : ""
+                        }`}
+                      />
+                    </svg>
+                  </span>
+                  <span className={styles.contextValue}>{contextValue}</span>
+                </button>
+              </>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
 
       <input
         ref={fileInput}

@@ -125,6 +125,7 @@ _model("ThreadSettings", {
     "subagentIds": _arr(_str()),
     "mode": _enum("act", "ask", "plan"),
     "approvalPolicy": _enum("ask", "auto"),
+    "permissionMode": _enum("read", "workspace", "full"),
     "approvedTools": _arr(_str()),
     "ticketCards": {"type": "object", "additionalProperties": _str()},
     "dismissedTaskTurns": _arr(_str()),

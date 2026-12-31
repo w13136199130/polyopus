@@ -582,35 +582,6 @@
   text-align: center;
 }
 
-/* follow-up card (prototype .next-card) */
-.nextCard {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  margin: 2px 0 6px;
-  padding: 9px 13px;
-  border: 1px dashed var(--line-2);
-  border-radius: 10px;
-  color: var(--text-3);
-  font-size: 11.5px;
-}
-
-.nextCard b { color: var(--text-2); font-size: 11.5px; }
-
-.nextChip {
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: var(--surface);
-  color: var(--text-2);
-  font-size: 11px;
-  height: 24px;
-  padding: 0 10px;
-  cursor: pointer;
-}
-
-.nextChip:hover { border-color: var(--primary-border); color: var(--primary); }
-
 /* welcome */
 .welcome {
   margin: auto;
@@ -882,6 +853,14 @@
   gap: 6px;
   justify-content: flex-end;
   margin-top: 6px;
+}
+
+.reportStatuses {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  margin-top: 4px;
 }
 
 .attachmentChip {

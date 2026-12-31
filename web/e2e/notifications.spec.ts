@@ -56,3 +56,27 @@ test("notifications: unread badge, page list, mark read", async ({ page }) => {
     "aria-selected", "true",
   );
 });
+
+test("notifications: answering an approval in chat clears its unread badge", async ({
+  page,
+}) => {
+  await login(page);
+  await page.request.post("/api/v1/notifications/read-all");
+  await page.getByTestId("new-chat").click();
+  await page.waitForURL(/threadId=/);
+  await page.getByLabel("消息输入框").fill(
+    "请用 fs.write 工具把内容 'notify-resolve' 写入 notify-resolve.txt",
+  );
+  await page.getByLabel("消息输入框").press("Enter");
+  const card = page.getByTestId("approval-card");
+  await expect(card).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByTestId("notification-badge")).toBeVisible({
+    timeout: 15_000,
+  });
+
+  await card.getByTestId("approval-approve").click();
+  await expect(page.getByTestId("approval-card")).toHaveCount(0);
+  await expect(page.getByTestId("notification-badge")).toHaveCount(0, {
+    timeout: 15_000,
+  });
+});

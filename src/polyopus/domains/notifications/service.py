@@ -173,6 +173,38 @@ def mark_read(
     return _view(row)
 
 
+def mark_dedupe_read(
+    conn: sqlite3.Connection,
+    *,
+    tenant_id: str,
+    dedupe_key: str,
+    now: int | None = None,
+    commit: bool = True,
+) -> int:
+    """Clear the unread notification tied to a resolved decision.
+
+    Approval/question notifications use their source id as the dedupe key, so
+    answering in chat (or expiring/dismissing the attention elsewhere) can
+    mark exactly that notification read without touching unrelated unread
+    messages. Unknown keys and missing tables are harmless no-ops.
+    """
+    if not dedupe_key:
+        return 0
+    ts = now or int(time.time())
+    try:
+        cur = conn.execute(
+            "UPDATE notifications SET read_at = COALESCE(read_at, ?)"
+            " WHERE tenant_id = ? AND dedupe_key = ?",
+            (ts, tenant_id, dedupe_key),
+        )
+        if commit:
+            conn.commit()
+        return int(cur.rowcount or 0)
+    except sqlite3.Error as exc:
+        tlog.log(logger, 30, "notification.mark_read_failed", error=str(exc))
+        return 0
+
+
 def mark_all_read(
     conn: sqlite3.Connection, *, tenant_id: str, user_id: str,
 ) -> int:

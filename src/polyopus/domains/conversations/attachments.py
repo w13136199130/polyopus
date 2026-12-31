@@ -840,11 +840,25 @@ def render_content(content: str, raw_blocks: object) -> str:
         if aid:
             extra = ""
             if block.get("reportId"):
-                extra += f"，reportId={block.get('reportId')}"
-            if block.get("reportRunId"):
+                report_id = str(block.get("reportId"))
+                extra += f"，reportId={report_id}"
+                if block.get("reportRunId"):
+                    run_id = str(block.get("reportRunId"))
+                    extra += (
+                        f"，reportRunId={run_id}，"
+                        f"结果下载 /api/v1/reports/extractions/{run_id}/download?format=md；"
+                        "需要进度或结果时调用 report.result"
+                    )
+                else:
+                    extra += (
+                        "（已识别为洪评报告）；请按用户意图决定是否调用 "
+                        "report.extract：用户要求提取、解析、整理或输出报告内容时调用，"
+                        "仅保存或讨论其他问题时不要启动提取"
+                    )
+            elif block.get("reportRunId"):
                 run_id = str(block.get("reportRunId"))
                 extra += (
-                    f"，autoReportRunId={run_id}，"
+                    f"，reportRunId={run_id}，"
                     f"结果下载 /api/v1/reports/extractions/{run_id}/download?format=md"
                 )
             lines.append(

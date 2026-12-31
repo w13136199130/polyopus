@@ -88,6 +88,8 @@ class PatchThreadBody(BaseModel):
             raise ValueError("mode must be act|ask|plan")
         if value.get("approvalPolicy") not in (None, "ask", "auto"):
             raise ValueError("approvalPolicy must be ask or auto")
+        if value.get("permissionMode") not in (None, "read", "workspace", "full"):
+            raise ValueError("permissionMode must be read, workspace or full")
         if value.get("orchestrationMode") not in (None, "off", "ask", "auto"):
             raise ValueError("orchestrationMode must be off, ask or auto")
         budget = value.get("orchestrationBudget")

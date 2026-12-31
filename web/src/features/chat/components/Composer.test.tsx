@@ -25,9 +25,8 @@ const baseProps: ComposerProps = {
   subagents: [],
   subagentIds: [],
   onToggleSubagent: () => undefined,
-  approvalPolicy: "ask",
-  onApprovalPolicyChange: () => undefined,
-  mode: "act",
+  permissionMode: "workspace",
+  onPermissionChange: () => undefined,
   onModeChange: () => undefined,
   onNewThread: () => undefined,
   onExport: () => undefined,
@@ -143,7 +142,8 @@ describe("Composer", () => {
     vi.unstubAllGlobals();
   });
 
-  it("keeps report auto-extraction off unless the user explicitly opts in", async () => {
+  it("lets the agent decide extraction from the message instead of an upload checkbox", async () => {
+    const onNotice = vi.fn();
     const fetchMock = vi.fn(async () => new Response(
       JSON.stringify({
         id: "af_report", name: "洪评报告.md", mime: "text/markdown", size: 5,
@@ -153,69 +153,61 @@ describe("Composer", () => {
       { status: 200, headers: { "Content-Type": "application/json" } },
     ));
     vi.stubGlobal("fetch", fetchMock);
-    render(<Composer {...baseProps} threadId="th_1" />);
-    const toggle = screen.getByTestId("composer-auto-extract-report");
-    expect(toggle).not.toBeChecked();
+    const onSend = vi.fn();
+    render(
+      <Composer
+        {...baseProps}
+        threadId="th_1"
+        onNotice={onNotice}
+        onSend={onSend}
+      />,
+    );
+    expect(screen.queryByTestId("composer-auto-extract-report")).toBeNull();
     const input = screen.getByTestId("composer-file");
     const file = new File(["hello"], "洪评报告.md", { type: "text/markdown" });
     await userEvent.upload(input, file);
     await screen.findByText(/洪评报告\.md/);
-    let [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect((init.body as FormData).get("autoExtract")).toBeNull();
-    expect((init.body as FormData).get("mode")).toBe("act");
-    await userEvent.click(toggle);
-    expect(toggle).toBeChecked();
-    await userEvent.upload(input, file);
-    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
-    [, init] = fetchMock.mock.calls[1] as unknown as [string, RequestInit];
-    expect((init.body as FormData).get("autoExtract")).toBe("true");
-    await waitFor(() => expect(toggle).not.toBeChecked());
+    expect((init.body as FormData).get("mode")).toBeNull();
+    await waitFor(() => expect(onNotice).toHaveBeenCalledWith(
+      expect.stringContaining("发送后会根据你的指令自动决定是否调用提取工具"),
+    ));
+    // Uploading the report without typing should still give the agent an
+    // explicit extraction request, not an empty user message.
+    await userEvent.click(screen.getByRole("button", { name: "发送" }));
+    expect(onSend).toHaveBeenCalledWith(
+      "请提取这份洪评报告并输出结果。", ["af_report"],
+    );
     vi.unstubAllGlobals();
   });
 
-  it("disables report auto-extraction outside Act and explains why", () => {
-    const { rerender } = render(
-      <Composer {...baseProps} threadId="th_1" mode="plan" />,
-    );
-    const toggle = screen.getByTestId("composer-auto-extract-report");
-    expect(toggle).toBeDisabled();
-    expect(screen.getByTestId("auto-extract-disabled-reason"))
-      .toHaveTextContent("仅 Act 模式");
-    rerender(<Composer {...baseProps} threadId="th_1" mode="act" />);
-    expect(toggle).toBeEnabled();
-  });
-
-  it("shows why an explicit report extraction was blocked", async () => {
-    let call = 0;
-    const fetchMock = vi.fn(async () => {
-      call += 1;
-      return new Response(JSON.stringify({
+  it("explains that view-only permission does not extract a report", async () => {
+    const fetchMock = vi.fn(async () => new Response(
+      JSON.stringify({
         id: "af_report", name: "洪评报告.md", mime: "text/markdown", size: 5,
         url: "/api/v1/attachments/af_report", createdAt: 1,
-        reportId: "rp_1",
-        reportStatus: call === 1 ? "detected" : "blocked_by_tool_switch",
-      }), { status: 200, headers: { "Content-Type": "application/json" } });
-    });
+        reportId: "rp_1", reportStatus: "detected",
+      }),
+      { status: 200, headers: { "Content-Type": "application/json" } },
+    ));
     vi.stubGlobal("fetch", fetchMock);
     const onNotice = vi.fn();
     render(
       <Composer
         {...baseProps}
         threadId="th_1"
-        mode="act"
+        permissionMode="read"
         onNotice={onNotice}
       />,
     );
     const input = screen.getByTestId("composer-file");
     const file = new File(["hello"], "洪评报告.md", { type: "text/markdown" });
     await userEvent.upload(input, file);
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
-    await userEvent.click(screen.getByTestId("composer-auto-extract-report"));
-    await userEvent.upload(input, file);
     await waitFor(() => expect(onNotice).toHaveBeenCalledWith(
-      expect.stringContaining("当前专家关闭了报告提取工具"),
+      expect.stringContaining("当前是仅可查看权限，不会执行提取"),
     ));
-    expect(screen.getByTestId("composer-auto-extract-report")).not.toBeChecked();
+    expect(screen.queryByTestId("composer-auto-extract-report")).toBeNull();
     vi.unstubAllGlobals();
   });
 
@@ -255,7 +247,7 @@ describe("Composer", () => {
     ];
     expect(url).toContain("/api/v1/attachments/af_err/retry");
     expect(JSON.parse(String(init.body))).toMatchObject({
-      threadId: "th_1", mode: "act",
+      threadId: "th_1", scope: "user",
     });
     vi.unstubAllGlobals();
   });
@@ -400,5 +392,131 @@ describe("Composer", () => {
     expect(screen.getByRole("checkbox", { name: /连接器B/ })).toBeDisabled();
     await userEvent.click(screen.getByTestId("composer-connectors-clear"));
     expect(onClear).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows usage and context in the composer footer like Harness", async () => {
+    const onOpenContext = vi.fn();
+    render(
+      <Composer
+        {...baseProps}
+        threadId="th_1"
+        roundCount={3}
+        usage={{
+          input: 132462, output: 4418, cached: 102400, costMicros: 115900,
+        }}
+        contextUsage={{ used: 3500, window: 10000 }}
+        onOpenContext={onOpenContext}
+      />,
+    );
+    const card = screen.getByTestId("composer-card");
+    const strip = screen.getByTestId("chat-usage");
+    expect(card).not.toContainElement(strip);
+    expect(strip).toHaveTextContent("3 轮");
+    expect(strip).toHaveTextContent("总计");
+    expect(strip).toHaveTextContent("137k tok");
+    expect(strip).toHaveTextContent("缓存命中");
+    expect(strip).toHaveTextContent("77%");
+    await userEvent.hover(strip);
+    const popover = await screen.findByTestId("chat-status-popover");
+    expect(popover).toHaveTextContent("会话统计");
+    expect(popover).toHaveTextContent("132,462");
+    expect(popover).toHaveTextContent("4,418");
+    expect(popover).toHaveTextContent("未缓存输入");
+    expect(popover).toHaveTextContent("缓存读取");
+    expect(popover).toHaveTextContent("77%");
+    expect(popover).toHaveTextContent("¥0.1159");
+    const button = screen.getByTestId("chat-context-open");
+    expect(button).toHaveAttribute("data-context-percent", "35");
+    expect(button).toHaveAttribute("data-context-window", "10000");
+    expect(button).toHaveAttribute("data-context-state", "measured");
+    expect(button).toHaveAttribute("aria-label", "上下文用量 35%");
+    expect(button).toHaveAttribute(
+      "title",
+      "上下文用量 35%：3,500 / 10,000 tokens · 点击查看上下文构成与压缩",
+    );
+    expect(button).toHaveTextContent("35%");
+    await userEvent.click(button);
+    expect(onOpenContext).toHaveBeenCalledTimes(1);
+  });
+
+  it("marks estimated context and unknown-window usage honestly in the footer", () => {
+    const { rerender } = render(
+      <Composer
+        {...baseProps}
+        contextUsage={{ used: 3500, window: 10000, estimated: true }}
+        onOpenContext={vi.fn()}
+      />,
+    );
+    const button = screen.getByTestId("chat-context-open");
+    expect(button).toHaveTextContent("≈35%");
+    expect(button).toHaveAttribute("aria-label", "估算上下文用量 35%");
+    expect(button).toHaveAttribute(
+      "title",
+      "估算上下文用量 35%：3,500 / 10,000 tokens · 点击查看上下文构成与压缩",
+    );
+
+    rerender(
+      <Composer
+        {...baseProps}
+        contextUsage={{ used: 1200, window: 0 }}
+        onOpenContext={vi.fn()}
+      />,
+    );
+    const unknown = screen.getByTestId("chat-context-open");
+    expect(unknown).toHaveAttribute("data-context-state", "usage-only");
+    expect(unknown).toHaveAttribute("aria-label", "已用 1.2k tokens");
+    expect(unknown).toHaveTextContent("1.2k tok");
+    expect(unknown).not.toHaveTextContent("0%");
+  });
+
+  it("hides the status strip and context trigger for an empty conversation", () => {
+    render(
+      <Composer
+        {...baseProps}
+        onOpenContext={vi.fn()}
+      />,
+    );
+    expect(screen.queryByTestId("chat-usage")).toBeNull();
+    expect(screen.queryByTestId("chat-context-open")).toBeNull();
+  });
+
+  it("exposes permission and filterable model dropdowns in the chat composer", async () => {
+    const onPermissionChange = vi.fn();
+    const onModelChange = vi.fn();
+    render(
+      <MemoryRouter>
+        <Composer
+          {...baseProps}
+          onPermissionChange={onPermissionChange}
+          models={[
+            {
+              modelId: "m_deepseek", name: "deepseek-chat",
+              provider: "DeepSeek", configured: true,
+            },
+            {
+              modelId: "m_qwen", name: "qwen-plus",
+              provider: "Qwen", configured: true,
+            },
+          ]}
+          modelValue="deepseek-chat"
+          onModelChange={onModelChange}
+        />
+      </MemoryRouter>,
+    );
+    expect(screen.getByTestId("composer-permission")).toHaveTextContent("工作区内修改");
+    expect(screen.getByTestId("composer-model")).toHaveTextContent("deepseek-chat");
+
+    await userEvent.click(screen.getByTestId("composer-permission"));
+    expect(screen.getByTestId("composer-permission-read")).toHaveTextContent("仅可查看");
+    expect(screen.getByTestId("composer-permission-full")).toHaveTextContent("完全权限");
+    await userEvent.click(screen.getByTestId("composer-permission-read"));
+    expect(onPermissionChange).toHaveBeenCalledWith("read");
+
+    await userEvent.click(screen.getByTestId("composer-model"));
+    const search = screen.getByTestId("composer-model-search");
+    await userEvent.type(search, "qwen");
+    expect(screen.queryByRole("button", { name: /deepseek-chat/ })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: /qwen-plus/ }));
+    expect(onModelChange).toHaveBeenCalledWith("qwen-plus");
   });
 });

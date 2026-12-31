@@ -29,6 +29,7 @@ from polyopus.domains.security import ai_guard
 from polyopus.kernel.models import FakeModel as FakeModel
 from polyopus.kernel.models import gateway as gateway_types
 from polyopus.kernel.tools import (
+    PLAN_SUBMIT_TOOL,
     SUBAGENT_TOOL,
     Decision,
     PolicyEngine,
@@ -63,6 +64,7 @@ from polyopus.workers.engine_common import (
     _set_turn_status,
     _thread_settings,
     _with_system_briefing,
+    permission_mode_of,
 )
 from polyopus.workers.engine_context import (
     _agent_of,
@@ -336,6 +338,7 @@ async def _run_turn(
     if mode not in ("act", "ask", "plan"):
         mode = "act"
     session = _thread_settings(conn, thread_id)
+    permission = permission_mode_of(session, turn_mode=mode)
     # A thread pins its expert version at creation; that version's prompt and
     # model are the agent's identity for this conversation. Explicit config
     # and per-session model choices stay stronger than the agent default.
@@ -539,6 +542,16 @@ async def _run_turn(
     )
     if decision_ctx is not None:
         agent_ctx = cast("context_svc.AgentContext", decision_ctx)
+    if permission == "read":
+        excluded = {SUBAGENT_TOOL}
+        if mode != "plan":
+            excluded.add(PLAN_SUBMIT_TOOL)
+        runtime_tools = {
+            key: tool for key, tool in runtime_tools.items()
+            if key not in excluded
+            and not tool.policy.side_effects
+            and tool.policy.risk in ("low", "medium")
+        }
     if mode == "act":
         _shadow_capabilities(
             conn,
@@ -649,6 +662,12 @@ async def _run_turn(
     else:
         source = resolved.gateway
     system_prompt = _mode_prompt(agent_ctx.base_prompt, mode)
+    if permission == "read" and mode == "act":
+        system_prompt += (
+            "\n\n当前会话权限为“仅可查看”：只能读取文件、检索资料或查看产物，"
+            "不能修改文件、执行命令或调用会产生副作用的工具。"
+            "请直接基于可读信息回答，不要承诺执行修改。"
+        )
     skills_prompt = agent_ctx.skills_prompt
     briefing = _dispatch_briefing(session)
     briefing_tokens = token_budget.estimate_tokens(
@@ -919,7 +938,11 @@ async def _run_turn(
         auto_max_risk = "high"
     # Composer 审批策略「全允许」= 本会话内的 ask 自动升级为 allow；
     # 显式 deny（含 critical、未授权插件）仍然优先，策略引擎负责兜底。
-    if str(session.get("approvalPolicy") or "ask") == "auto":
+    permission_raw = str(session.get("permissionMode") or "").strip().lower()
+    if permission_raw == "full" or (
+        permission_raw == ""
+        and str(session.get("approvalPolicy") or "ask") == "auto"
+    ):
         auto_tools = tuple(runtime_tools)
         auto_max_risk = "high"
     runtime = ToolRuntime(

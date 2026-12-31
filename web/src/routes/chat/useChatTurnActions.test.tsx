@@ -53,12 +53,10 @@ describe("useChatTurnActions edit-resend tracking", () => {
     const { result } = renderHook(() => useChatTurnActions({
       threadId: "t1",
       turnId: "tu_1",
-      messages: [assistant("completed")],
       trackTurn,
       store,
       refetchMessages,
       onSelectThread: vi.fn(),
-      onOpenTrace: vi.fn(),
     }));
     act(() => {
       result.current.handleEditMessage(
@@ -109,12 +107,10 @@ describe("useChatTurnActions edit-resend tracking", () => {
     const { result } = renderHook(() => useChatTurnActions({
       threadId: "t1",
       turnId: "tu_1",
-      messages: [assistant("completed")],
       trackTurn,
       store,
       refetchMessages,
       onSelectThread: vi.fn(),
-      onOpenTrace: vi.fn(),
     }));
     act(() => {
       result.current.handleEditMessage(

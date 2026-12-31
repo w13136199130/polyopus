@@ -12,7 +12,10 @@ REPORT_EXTRACT_SPEC = ToolSpec(
     name="report.extract",
     description=(
         "提交或查询洪评报告（防洪评价/洪水影响评价报告）的结构化提取任务。"
-        "可以传 reportId 或聊天附件 attachmentId；自动识别为洪评报告的附件通常已自动启动任务。"
+        "根据用户意图决定是否调用：用户要求提取、解析、整理或输出洪评报告内容时调用；"
+        "只是上传保存、询问文件信息或明确不提取时不要调用。"
+        "可以传 reportId 或聊天附件 attachmentId；已有排队中/运行中或已完成任务时会复用，"
+        "仅在用户明确要求重新提取时传 force=true。"
         "返回 reportId、runId、status、progress 和 Markdown/DOCX/JSON 下载地址。"
     ),
     parameters_json_schema={
@@ -30,6 +33,8 @@ REPORT_RESULT_SPEC = ToolSpec(
     name="report.result",
     description=(
         "查询洪评报告提取任务的状态、进度和结果摘要，并返回 Markdown/DOCX/JSON 下载地址。"
+        "提取任务仍在执行时不要编造字段值；告知用户进度，稍后再查询。"
+        "任务完成后可基于结果摘要与下载地址向用户输出结果。"
         "可传 runId、reportId 或 attachmentId。"
     ),
     parameters_json_schema={

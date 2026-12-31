@@ -257,6 +257,13 @@ export function ChatPage() {
     }
     return { input, output, cached, costMicros };
   }, [traceQuery.data]);
+  const roundCount = useMemo(() => {
+    const ids = new Set<string>();
+    for (const message of messagesQuery.data?.items ?? []) {
+      if (message.role === "user" && message.turnId) ids.add(message.turnId);
+    }
+    return ids.size;
+  }, [messagesQuery.data]);
 
   const composerBusy =
     snapshot.status === "optimistic" || snapshot.status === "streaming";
@@ -285,16 +292,13 @@ export function ChatPage() {
     handleRetryStep,
     handleEditMessage,
     handleBranchMessage,
-    handleFollowUp,
   } = useChatTurnActions({
     threadId,
     turnId: snapshot.turnId,
-    messages: messagesQuery.data?.items,
     trackTurn,
     store,
     refetchMessages: messagesQuery.refetch,
     onSelectThread: (id) => setParams({ threadId: id }),
-    onOpenTrace: () => setTraceOpen(true),
   });
 
   // autoscroll while streaming (follow when near the bottom)
@@ -358,6 +362,14 @@ export function ChatPage() {
   );
   const subagentIds = session.subagentIds ?? [];
   const approvalPolicy = session.approvalPolicy ?? "ask";
+  const permissionMode: "read" | "workspace" | "full" =
+    mode === "ask" || mode === "plan"
+      ? "read"
+      : session.permissionMode === "read"
+        || session.permissionMode === "workspace"
+        || session.permissionMode === "full"
+        ? session.permissionMode
+        : approvalPolicy === "auto" ? "full" : "workspace";
   const taskCards = session.ticketCards ?? {};
 
   function selectDraftAgent(agentId: string) {
@@ -474,6 +486,14 @@ export function ChatPage() {
     const list = (session[key] ?? []) as string[];
     const next = list.includes(id) ? list.filter((item) => item !== id) : [...list, id];
     patchSession({ [key]: next });
+  }
+
+  function changePermission(next: "read" | "workspace" | "full") {
+    patchSession({
+      permissionMode: next,
+      mode: "act",
+      approvalPolicy: next === "full" ? "auto" : "ask",
+    });
   }
 
   function toggleConnector(id: string) {
@@ -770,8 +790,6 @@ export function ChatPage() {
           onDelete={setDeleteTarget}
           onUpgrade={handleUpgrade}
           onOpenSessions={() => setSessionsOpen(true)}
-          onOpenContext={() => setContextOpen(true)}
-          contextUsage={contextUsageQuery.data ?? null}
         />
         {threadId ? (
           <ChatViewTabs
@@ -842,7 +860,6 @@ export function ChatPage() {
                   setRequestedPreview({ path, key: Date.now() });
                 }}
                 agentName={activeAgent?.name}
-                onFollowUp={handleFollowUp}
                 onNotice={notify}
                 readOnly={threadReadOnly}
                 onRegenerate={threadReadOnly ? undefined : handleRegenerate}
@@ -912,7 +929,6 @@ export function ChatPage() {
                     mode={mode}
                     threadId={threadId}
                     readOnly={threadReadOnly || !canWrite}
-                    onChange={patchSession}
                   />
                 ) : null}
 
@@ -947,11 +963,8 @@ export function ChatPage() {
               subagents={expertSubagents}
               subagentIds={subagentIds}
               onToggleSubagent={(id) => toggleIn("subagentIds", id)}
-              approvalPolicy={approvalPolicy}
-              onApprovalPolicyChange={(policy) =>
-                patchSession({ approvalPolicy: policy })
-              }
-              mode={mode}
+              permissionMode={permissionMode}
+              onPermissionChange={changePermission}
               onModeChange={(next) => patchSession({ mode: next })}
               workspaceScope={workspaceScope}
               onAttachmentUploaded={() => void workspaceQuery.refetch()}
@@ -966,6 +979,9 @@ export function ChatPage() {
               streaming={composerBusy}
               onStop={handleStop}
               usage={chatUsage}
+              roundCount={roundCount}
+              contextUsage={contextUsageQuery.data ?? null}
+              onOpenContext={threadId ? () => setContextOpen(true) : undefined}
               queued={composerQueued}
               onQueue={(content, attachmentIds) =>
                 void handleQueue(content, attachmentIds)}

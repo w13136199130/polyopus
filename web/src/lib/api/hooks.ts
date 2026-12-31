@@ -79,6 +79,9 @@ export function useSnoozeAttention() {
 
 function invalidateDecisions(client: ReturnType<typeof useQueryClient>) {
   void client.invalidateQueries({ queryKey: attentionKeys.all });
+  // Resolving an approval/question clears its related unread notification on
+  // the server; refresh the bell immediately instead of waiting for its poll.
+  void client.invalidateQueries({ queryKey: ["notifications"] });
   void client.invalidateQueries({
     predicate: (query) => ["tickets", "ticket-counts", "ticket", "ticket-timeline"]
       .includes(String(query.queryKey[0])),

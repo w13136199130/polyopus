@@ -463,15 +463,27 @@ def stop_turn(
             (now, turn_id),
         )
         pending = conn.execute(
-            "SELECT attention_id FROM attentions WHERE turn_id = ? "
+            "SELECT attention_id, source_type, source_id FROM attentions"
+            " WHERE turn_id = ? "
             "AND status = 'pending'",
             (turn_id,),
         ).fetchall()
+        from polyopus.domains.notifications import service as notifications
+
         for attention in pending:
             conn.execute(
                 "UPDATE attentions SET status = 'resolved', resolved_at = ? "
                 "WHERE attention_id = ?",
                 (now, attention["attention_id"]),
+            )
+            dedupe_key = (
+                f"approval:{attention['source_id']}"
+                if str(attention["source_type"]) == "approval"
+                else f"question:{attention['attention_id']}"
+            )
+            notifications.mark_dedupe_read(
+                conn, tenant_id=tenant_id, dedupe_key=dedupe_key,
+                now=now, commit=False,
             )
             store.append(
                 thread_id, "approval.resolved",

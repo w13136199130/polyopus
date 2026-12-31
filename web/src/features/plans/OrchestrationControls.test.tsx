@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -37,56 +37,38 @@ describe("OrchestrationControls", () => {
     mocks.dismiss.mockClear();
   });
 
-  it("switches mode and edits the max task budget in Act", async () => {
-    const onChange = vi.fn();
-    render(withClient(
+  it("renders nothing for the default automatic flow", () => {
+    const { rerender } = render(withClient(
+      <OrchestrationControls mode="act" settings={{}} />,
+    ));
+    expect(screen.queryByTestId("orchestration-controls")).toBeNull();
+    expect(screen.queryByTestId("orchestration-mode")).toBeNull();
+    expect(mocks.decisions).not.toHaveBeenCalled();
+
+    rerender(withClient(
       <OrchestrationControls
         mode="act"
-        settings={{ orchestrationMode: "auto", orchestrationBudget: { maxTasks: 2 } }}
-        onChange={onChange}
+        settings={{ orchestrationMode: "auto" }}
+        threadId="th_1"
       />,
     ));
-    expect(screen.getByTestId("orchestration-mode")).toHaveValue("auto");
-    expect(screen.getByTestId("orchestration-max-tasks")).toHaveValue(2);
-    const input = screen.getByTestId("orchestration-max-tasks");
-    fireEvent.change(input, { target: { value: "5" } });
-    expect(onChange).toHaveBeenCalledWith({
-      orchestrationBudget: { maxTasks: 5 },
-    });
-    await userEvent.selectOptions(screen.getByTestId("orchestration-mode"), "off");
-    expect(onChange).toHaveBeenCalledWith({ orchestrationMode: "off" });
-  });
-
-  it("defaults to off and hides the budget field", () => {
-    render(withClient(
-      <OrchestrationControls mode="act" settings={{}} onChange={vi.fn()} />,
-    ));
-    expect(screen.getByTestId("orchestration-mode")).toHaveValue("off");
+    expect(screen.queryByTestId("orchestration-controls")).toBeNull();
     expect(screen.queryByTestId("orchestration-max-tasks")).toBeNull();
   });
 
-  it("disables auto-dispatch in Ask and Plan and explains the mode boundary", () => {
-    const { rerender } = render(withClient(
-      <OrchestrationControls
-        mode="ask"
-        settings={{ orchestrationMode: "auto" }}
-        onChange={vi.fn()}
-      />,
-    ));
-    expect(screen.getByTestId("orchestration-mode")).toBeDisabled();
-    expect(screen.getByTestId("orchestration-mode-hint"))
-      .toHaveTextContent("Ask / Plan");
-    rerender(withClient(
+  it("does not prompt for legacy ask decisions outside Act", () => {
+    render(withClient(
       <OrchestrationControls
         mode="plan"
-        settings={{ orchestrationMode: "auto" }}
-        onChange={vi.fn()}
+        threadId="th_1"
+        settings={{ orchestrationMode: "ask" }}
       />,
     ));
-    expect(screen.getByTestId("orchestration-mode")).toBeDisabled();
+    expect(screen.queryByTestId("orchestration-controls")).toBeNull();
+    expect(mocks.decisions).not.toHaveBeenCalled();
   });
 
-  it("asks for confirmation in Ask mode and can confirm or dismiss", async () => {
+  it("asks for confirmation for a legacy Ask-mode proposal", async () => {
     mocks.decisions.mockResolvedValue({
       items: [{
         decisionId: "od_pending", threadId: "th_1", turnId: "tu_1",
@@ -104,7 +86,6 @@ describe("OrchestrationControls", () => {
         mode="act"
         threadId="th_1"
         settings={{ orchestrationMode: "ask" }}
-        onChange={vi.fn()}
       />,
     ));
     const prompt = await screen.findByTestId("orchestration-confirm");

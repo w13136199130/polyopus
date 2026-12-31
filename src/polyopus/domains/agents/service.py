@@ -166,7 +166,7 @@ def _view(
                 backend_id=str(row["storage_backend_id"] or ""),
             )
         ),
-        "orchestrationMode": str(config.get("orchestrationMode") or "off"),
+        "orchestrationMode": str(config.get("orchestrationMode") or "auto"),
         "orchestrationBudget": (
             config.get("orchestrationBudget")
             if isinstance(config.get("orchestrationBudget"), dict) else {}
