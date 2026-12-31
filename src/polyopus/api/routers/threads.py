@@ -500,6 +500,7 @@ def list_thread_agent_runs(
     ),
     limit: int = Query(default=50, ge=1, le=200),
     cursor: str | None = Query(default=None),
+    exclude_chat: bool = Query(default=False, alias="excludeChat"),
     user: User = Depends(require_permission("chat:read")),
     conn: Connection = Depends(get_db),
 ) -> dict[str, object]:
@@ -513,7 +514,7 @@ def list_thread_agent_runs(
     items, next_cursor = agent_runs.list_thread_agent_runs(
         conn, tenant_id=user.tenant_id, thread_id=thread_id,
         turn_id=turn_id, run_id=run_id, kind=kind, state=state,
-        limit=limit, cursor=cursor,
+        limit=limit, cursor=cursor, exclude_chat=exclude_chat,
     )
     return {
         "items": items,

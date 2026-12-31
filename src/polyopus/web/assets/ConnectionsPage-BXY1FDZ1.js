@@ -1,4 +1,4 @@
-import{r as u,j as e,c as tt}from"./vendor-react-tMcgefMs.js";import{a6 as Ke,a7 as Ue,a8 as Be,a9 as He,aa as st,ab as at,ac as nt,ad as rt,ae as ot,af as lt,ag as it,ah as $e,g as ct,B as m,G as dt,D as Oe,Q as ut,_ as De,ai as pt,aj as mt,ak as ht,a as Re,k as gt,e as ft,T as xt,L as ke,E as Ee,p as jt,C as vt,P as bt}from"./index-D6nL6Q8f.js";import{c as i,u as Te}from"./connectivityI18n-kwek0JXE.js";import{a as yt}from"./vendor-query-C_ShZaSX.js";const we=`{
+import{r as u,j as e,c as tt}from"./vendor-react-tMcgefMs.js";import{a6 as Ke,a7 as Ue,a8 as Be,a9 as He,aa as st,ab as at,ac as nt,ad as rt,ae as ot,af as lt,ag as it,ah as $e,g as ct,B as m,G as dt,D as Oe,Q as ut,_ as De,ai as pt,aj as mt,ak as ht,a as Re,k as gt,e as ft,T as xt,L as ke,E as Ee,p as jt,C as vt,P as bt}from"./index-CVx3_c9m.js";import{c as i,u as Te}from"./connectivityI18n-DgIblPUb.js";import{a as yt}from"./vendor-query-C_ShZaSX.js";const we=`{
   "servers": {
     "my-mcp": {
       "type": "http",

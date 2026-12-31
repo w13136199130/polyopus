@@ -494,6 +494,50 @@ def test_unified_projection_filters_cursor_and_tenant_isolation(
         conn.close()
 
 
+def test_activity_filter_excludes_plain_chat_turns(
+    env: tuple[Path, TestClient],
+) -> None:
+    db, client = env
+    conn = m.connect(db)
+    try:
+        thread_id = _thread(client, "活动面板筛选")
+        _chat_turn, chat_run = _seed_main(
+            conn, thread_id=thread_id, started_at=1_700_000_010,
+        )
+        plan_turn, plan_run = _seed_main(
+            conn, thread_id=thread_id, started_at=1_700_000_020,
+        )
+        conn.execute(
+            "UPDATE turns SET plan_id = 'pl_activity_test',"
+            " plan_task_id = 't1' WHERE turn_id = ?",
+            (plan_turn,),
+        )
+        conn.commit()
+
+        everything = client.get(
+            f"/api/v1/threads/{thread_id}/agent-runs",
+            params={"limit": 200},
+        ).json()
+        assert {item["runId"] for item in everything["items"]} == {
+            chat_run, plan_run,
+        }
+        activity = client.get(
+            f"/api/v1/threads/{thread_id}/agent-runs",
+            params={"limit": 200, "excludeChat": "true"},
+        ).json()
+        assert [item["runId"] for item in activity["items"]] == [plan_run]
+        # Explicit kind filtering still composes with the activity filter.
+        main_only = client.get(
+            f"/api/v1/threads/{thread_id}/agent-runs",
+            params={
+                "limit": 200, "kind": "main", "excludeChat": "true",
+            },
+        ).json()
+        assert [item["runId"] for item in main_only["items"]] == [plan_run]
+    finally:
+        conn.close()
+
+
 def test_unified_projection_requires_thread_or_team_access(
     env: tuple[Path, TestClient],
 ) -> None:

@@ -517,10 +517,19 @@ export const plans = {
 export const agentRuns = {
   list: opRoute(
     "GET /api/v1/threads/{thread_id}/agent-runs",
-    (threadId: string, limit = 50) =>
+    (
+      threadId: string,
+      limit = 50,
+      cursor?: string | null,
+      excludeChat = false,
+    ) =>
       callOpenApi("GET /api/v1/threads/{thread_id}/agent-runs", {
         path: { thread_id: threadId },
-        query: { limit: Number(limit) },
+        query: {
+          limit: Number(limit),
+          ...(cursor ? { cursor } : {}),
+          ...(excludeChat ? { excludeChat: true } : {}),
+        },
       }),
   ),
   get: opRoute(

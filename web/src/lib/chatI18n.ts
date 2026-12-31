@@ -451,6 +451,10 @@ export const CHAT_EN: Record<string, string> = {
   "后台任务": "Background tasks",
   "暂无子智能体": "No subagents yet",
   "暂无后台任务": "No background tasks yet",
+  "暂无后台任务（普通聊天回合不计入）":
+    "No background tasks (ordinary chat turns are not listed)",
+  "加载更早": "Load older",
+  "加载中…": "Loading…",
   "{n} 进行中": "{n} active",
   "收起执行面板": "Collapse activity panel",
   "打开执行面板（子智能体 / 后台任务）":

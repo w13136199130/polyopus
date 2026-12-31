@@ -8,10 +8,11 @@ import type { AgentRunDto } from "./api";
 const mocks = vi.hoisted(() => ({
   retryStep: vi.fn().mockResolvedValue({}),
   stopTurn: vi.fn().mockResolvedValue({}),
+  listRuns: vi.fn(),
   run: {
     runId: "run_1", kind: "main", parentRunId: null, source: "chat",
     state: "running", sourceState: "running", threadId: "th_1",
-    turnId: "tu_1", teamId: null, taskId: null, planId: null,
+    turnId: "tu_1", teamId: null, taskId: null, planId: "pl_1",
     model: "m1", usage: { inputTokens: 3, outputTokens: 2 }, result: null,
     error: null, artifacts: [], startedAt: 100, endedAt: null,
     updatedAt: 101, task: "调查",
@@ -24,13 +25,18 @@ const mocks = vi.hoisted(() => ({
     artifacts: [], startedAt: 90, endedAt: 100, updatedAt: 100,
     task: "调研 A", agentName: "子智能体 A",
   } as AgentRunDto,
+  chat: {
+    runId: "run_chat", kind: "main", parentRunId: null, source: "chat",
+    state: "completed", sourceState: "completed", threadId: "th_1",
+    turnId: "tu_chat", teamId: null, taskId: null, planId: null,
+    model: "m1", usage: {}, result: null, error: null, artifacts: [],
+    startedAt: 80, endedAt: 82, updatedAt: 82, task: "普通对话",
+  } as AgentRunDto,
 }));
 
 vi.mock("@/lib/api/endpoints", () => ({
   agentRuns: {
-    list: vi.fn(async () => ({
-      items: [mocks.run, mocks.subagent], nextCursor: null,
-    })),
+    list: mocks.listRuns,
     get: vi.fn(),
   },
   runs: {
@@ -52,6 +58,10 @@ describe("RunPanel execution sidebar", () => {
   beforeEach(() => {
     mocks.retryStep.mockClear();
     mocks.stopTurn.mockClear();
+    mocks.listRuns.mockReset();
+    mocks.listRuns.mockResolvedValue({
+      items: [mocks.run, mocks.subagent, mocks.chat], nextCursor: null,
+    });
     mocks.run.state = "running";
     mocks.run.sourceState = "running";
     mocks.run.endedAt = null;
@@ -82,6 +92,7 @@ describe("RunPanel execution sidebar", () => {
     expect(subagents).toHaveTextContent("子智能体");
     expect(subagents).toHaveTextContent("1");
     expect(background).toHaveTextContent("后台任务");
+    expect(screen.queryByTestId("run-row-run_chat")).toBeNull();
     const subagentRow = screen.getByTestId("run-row-run_sub");
     expect(subagentRow).toHaveTextContent("✓");
     expect(subagentRow).toHaveAttribute("aria-label", "调研 A · 已完成");
@@ -103,5 +114,31 @@ describe("RunPanel execution sidebar", () => {
     expect(screen.getByTestId("run-row-run_sub")).toBeInTheDocument();
     await userEvent.click(screen.getByTestId("activity-hide"));
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("loads older activity pages only when requested", async () => {
+    mocks.listRuns.mockReset();
+    mocks.listRuns.mockResolvedValueOnce({
+      items: [mocks.run], nextCursor: "50",
+    });
+    mocks.listRuns.mockResolvedValueOnce({
+      items: [mocks.subagent], nextCursor: null,
+    });
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <RunPanel threadId="th_1" />
+      </QueryClientProvider>,
+    );
+    const more = await screen.findByTestId("runs-load-more");
+    expect(screen.queryByTestId("run-row-run_sub")).toBeNull();
+    await userEvent.click(more);
+    await waitFor(() => expect(mocks.listRuns).toHaveBeenCalledWith(
+      "th_1", 50, "50", true,
+    ));
+    await waitFor(() => expect(screen.getByTestId("run-row-run_sub")).toBeInTheDocument());
+    expect(screen.queryByTestId("runs-load-more")).toBeNull();
   });
 });

@@ -333,6 +333,7 @@ def _fetch_main_rows(
     run_id: str | None = None,
     state: str | None = None,
     limit: int | None = None,
+    exclude_chat: bool = False,
 ) -> list[sqlite3.Row]:
     sql = (
         "SELECT r.run_id, r.turn_id, r.attempt, r.status AS run_status,"
@@ -358,6 +359,10 @@ def _fetch_main_rows(
     if state:
         sql += f" AND {_MAIN_STATE_SQL} = ?"
         params.append(state)
+    if exclude_chat:
+        # Ordinary chat turns are the conversation itself, not background
+        # work. Plan-task turns remain visible in the activity panel.
+        sql += " AND t.plan_id IS NOT NULL"
     sql += " ORDER BY r.started_at DESC, r.run_id DESC"
     if limit is not None:
         sql += " LIMIT ?"
@@ -1180,6 +1185,7 @@ def list_thread_agent_runs(
     state: str | None = None,
     limit: int = 50,
     cursor: object = 0,
+    exclude_chat: bool = False,
 ) -> tuple[list[dict[str, Any]], int | None]:
     """List every run projection visible in one thread, newest first."""
     _validate(kind, state)
@@ -1191,6 +1197,7 @@ def list_thread_agent_runs(
         rows = _fetch_main_rows(
             conn, tenant_id=tenant_id, thread_id=thread_id,
             turn_id=turn_id, run_id=run_id, state=state, limit=window,
+            exclude_chat=exclude_chat,
         )
         items.extend(_project_main(conn, tenant_id, rows))
     if kind in (None, "subagent"):

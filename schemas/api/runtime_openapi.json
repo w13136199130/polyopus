@@ -27195,6 +27195,16 @@
               ],
               "title": "Cursor"
             }
+          },
+          {
+            "in": "query",
+            "name": "excludeChat",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Excludechat",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {

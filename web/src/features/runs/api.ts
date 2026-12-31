@@ -1,6 +1,11 @@
 /** P1-01/P1-06 run projections and step retry hooks. */
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { agentRuns, runs as runsApi } from "@/lib/api/endpoints";
 
 export type AgentRunState =
@@ -63,13 +68,19 @@ export const runKeys = {
   steps: (runId: string) => ["run-steps", runId] as const,
 };
 
-export function useThreadAgentRuns(threadId: string | null) {
-  return useQuery({
-    queryKey: runKeys.thread(threadId ?? "none"),
-    queryFn: async () => {
-      const response = await agentRuns.list(threadId as string);
+export function useThreadAgentRuns(
+  threadId: string | null, excludeChat = true,
+) {
+  return useInfiniteQuery({
+    queryKey: [...runKeys.thread(threadId ?? "none"), { excludeChat }],
+    queryFn: async ({ pageParam }) => {
+      const response = await agentRuns.list(
+        threadId as string, 50, pageParam, excludeChat,
+      );
       return response as unknown as { items: AgentRunDto[]; nextCursor: string | null };
     },
+    initialPageParam: null as string | null,
+    getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
     enabled: threadId !== null,
     staleTime: 1_000,
     refetchInterval: 2_000,

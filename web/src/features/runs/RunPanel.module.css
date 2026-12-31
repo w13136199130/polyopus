@@ -318,6 +318,29 @@
   border-top: 1px solid var(--line);
 }
 
+.more {
+  width: calc(100% - 16px);
+  margin: 8px 8px 2px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--text-2);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.more:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.more:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+
 .hide {
   width: 100%;
   padding: 9px 10px;

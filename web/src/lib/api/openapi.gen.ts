@@ -3144,7 +3144,7 @@ export interface OpenApiOperations {
     path: "/api/v1/threads/{thread_id}/agent-runs";
     parameters: {
       path: { thread_id: string };
-      query: { cursor?: string | null; kind?: string | null; limit?: number; runId?: string | null; state?: string | null; turnId?: string | null };
+      query: { cursor?: string | null; excludeChat?: boolean; kind?: string | null; limit?: number; runId?: string | null; state?: string | null; turnId?: string | null };
     };
     response: Record<string, unknown>;
     responses: {

@@ -168,7 +168,7 @@ export function RunPanel({
     subagents: false,
     background: false,
   });
-  const items = runsQuery.data?.items ?? [];
+  const items = runsQuery.data?.pages.flatMap((page) => page.items) ?? [];
   const selected = items.find((run) => run.runId === selectedId) ?? null;
   const mainSteps = useRunSteps(selected?.kind === "main" ? selected.runId : null);
   const retry = useRetryRunStep();
@@ -192,7 +192,7 @@ export function RunPanel({
     run.kind === "subagent" || run.kind === "team_member"
   )));
   const backgroundRuns = newestFirst(items.filter((run) => (
-    run.kind === "main" || run.kind === "team"
+    run.kind === "team" || (run.kind === "main" && Boolean(run.planId))
   )));
   const stateText = (state: string) => ct(STATE_LABEL[state] ?? "未知状态");
   const relativeTime = (ts: number | null): string => {
@@ -445,8 +445,22 @@ export function RunPanel({
           "subagents", ct("子智能体"), subagentRuns, ct("暂无子智能体"),
         )}
         {renderSection(
-          "background", ct("后台任务"), backgroundRuns, ct("暂无后台任务"),
+          "background", ct("后台任务"), backgroundRuns,
+          ct("暂无后台任务（普通聊天回合不计入）"),
         )}
+        {runsQuery.hasNextPage ? (
+          <button
+            type="button"
+            className={styles.more}
+            data-testid="runs-load-more"
+            disabled={runsQuery.isFetchingNextPage}
+            onClick={() => void runsQuery.fetchNextPage()}
+          >
+            {runsQuery.isFetchingNextPage
+              ? ct("加载中…")
+              : ct("加载更早")}
+          </button>
+        ) : null}
       </div>
       {onClose ? (
         <footer className={styles.footer}>
