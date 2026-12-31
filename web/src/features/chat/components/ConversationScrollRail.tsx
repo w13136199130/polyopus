@@ -29,6 +29,7 @@ export function ConversationScrollRail({
   const dragging = useRef(false);
   const [progress, setProgress] = useState(0);
   const [scrollable, setScrollable] = useState(false);
+  const [hoverTick, setHoverTick] = useState<number | null>(null);
 
   const update = useCallback(() => {
     const node = scrollRef.current;
@@ -65,17 +66,27 @@ export function ConversationScrollRail({
     node.scrollTop = ratio * Math.max(0, node.scrollHeight - node.clientHeight);
   }
 
+  function tickAt(clientY: number): number | null {
+    const rail = railRef.current;
+    if (!rail) return null;
+    const rect = rail.getBoundingClientRect();
+    if (rect.height <= 0) return null;
+    const ratio = Math.min(1, Math.max(0, (clientY - rect.top) / rect.height));
+    return Math.round(ratio * (TICKS.length - 1));
+  }
+
   function onPointerDown(event: PointerEvent<HTMLDivElement>) {
     if (event.button !== 0) return;
     event.preventDefault();
     dragging.current = true;
     event.currentTarget.setPointerCapture?.(event.pointerId);
+    setHoverTick(tickAt(event.clientY));
     scrollToPointer(event.clientY);
   }
 
   function onPointerMove(event: PointerEvent<HTMLDivElement>) {
-    if (!dragging.current) return;
-    scrollToPointer(event.clientY);
+    setHoverTick(tickAt(event.clientY));
+    if (dragging.current) scrollToPointer(event.clientY);
   }
 
   function stopDragging(event: PointerEvent<HTMLDivElement>) {
@@ -119,11 +130,18 @@ export function ConversationScrollRail({
       onPointerMove={onPointerMove}
       onPointerUp={stopDragging}
       onPointerCancel={stopDragging}
+      onPointerLeave={() => {
+        if (!dragging.current) setHoverTick(null);
+      }}
       onKeyDown={onKeyDown}
     >
       <div className={styles.track} aria-hidden="true">
         {TICKS.map((tick) => (
-          <span key={tick} className={styles.tick} />
+          <span
+            key={tick}
+            className={`${styles.tick} ${hoverTick === tick ? styles.tickHover : ""}`}
+            data-testid="scroll-rail-tick"
+          />
         ))}
         <span
           className={styles.thumb}

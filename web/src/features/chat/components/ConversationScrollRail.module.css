@@ -5,6 +5,7 @@
   transform: translateY(-50%);
   width: 24px;
   height: clamp(180px, 28vh, 368px);
+  max-height: 100%;
   display: flex;
   justify-content: center;
   z-index: 4;
@@ -33,8 +34,9 @@
   transition: background 0.12s ease;
 }
 
-.rail:hover .tick {
-  background: var(--text-4);
+.tickHover {
+  width: 14px;
+  background: var(--text-3);
 }
 
 .thumb {

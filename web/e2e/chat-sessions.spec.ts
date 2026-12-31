@@ -506,6 +506,8 @@ test("chat: transcript scroll rail sits on the left and follows scrolling", asyn
   await expect(rail).toBeVisible({ timeout: 10_000 });
   await expect(rail).toHaveAttribute("role", "scrollbar");
   await expect(rail).toHaveAttribute("aria-orientation", "vertical");
+  const ticks = rail.getByTestId("scroll-rail-tick");
+  await expect(ticks).toHaveCount(21);
   expect(await scroller.evaluate((el) => getComputedStyle(el).scrollbarWidth))
     .toBe("none");
 
@@ -521,6 +523,17 @@ test("chat: transcript scroll rail sits on the left and follows scrolling", asyn
     expect(railBox.y + railBox.height).toBeLessThanOrEqual(
       scrollBox.y + scrollBox.height,
     );
+    const tickColors = () => ticks.evaluateAll((els) =>
+      els.map((el) => getComputedStyle(el).backgroundColor));
+    const idleColors = await tickColors();
+    await page.mouse.move(
+      railBox.x + railBox.width / 2,
+      railBox.y + railBox.height * 0.3,
+    );
+    await expect.poll(async () => {
+      const colors = await tickColors();
+      return colors.filter((color, index) => color !== idleColors[index]).length;
+    }).toBe(1);
     await scroller.evaluate((el) => { el.scrollTop = 0; });
     await expect.poll(() => scroller.evaluate((el) => el.scrollTop)).toBe(0);
     await page.mouse.click(
