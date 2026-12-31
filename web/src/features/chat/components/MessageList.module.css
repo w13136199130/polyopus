@@ -16,7 +16,7 @@
   margin: 0 auto;
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 24px;
   min-height: 100%;
 }
 
@@ -82,18 +82,18 @@
   line-height: 1.82;
   letter-spacing: 0.012em;
   color: var(--text);
-  max-width: 840px;
+  max-width: 900px;
 }
 
 .userBubble {
-  max-width: 640px;
-  padding: 10px 14px;
-  border-radius: 12px 12px 3px 12px;
+  max-width: 560px;
+  padding: 10px 16px;
+  border-radius: 16px 16px 4px 16px;
   background: var(--primary-soft);
-  border: 1px solid var(--primary-border);
+  border: 1px solid color-mix(in srgb, var(--primary) 18%, transparent);
   color: var(--text);
   font-size: 14.5px;
-  line-height: 1.75;
+  line-height: 1.72;
   letter-spacing: 0.01em;
   white-space: pre-wrap;
   word-break: break-word;
@@ -677,8 +677,8 @@
 }
 
 @media (max-width: 1440px) {
-  .assistantText { max-width: 720px; }
-  .userBubble { max-width: 560px; }
+  .assistantText { max-width: 760px; }
+  .userBubble { max-width: 520px; }
 }
 
 @media (max-width: 960px) {
@@ -871,14 +871,14 @@
 .attachmentChip {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 3px 8px;
-  border: 1px solid var(--border, #ddd);
-  border-radius: 6px;
+  gap: 6px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
   font-size: 12px;
   color: inherit;
   text-decoration: none;
-  background: var(--surface, transparent);
+  background: var(--surface-2);
 }
 
 .attachmentChip:hover {
@@ -887,8 +887,8 @@
 
 .attachmentImage {
   display: inline-flex;
-  border: 1px solid var(--border, #ddd);
-  border-radius: 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
   overflow: hidden;
   background: var(--surface, transparent);
 }
@@ -899,7 +899,7 @@
 
 .attachmentThumb {
   display: block;
-  max-width: 220px;
-  max-height: 160px;
+  max-width: 180px;
+  max-height: 120px;
   object-fit: cover;
 }

@@ -410,6 +410,32 @@ test("chat: knowledge citations appear on the answer", async ({ page }) => {
   });
 });
 
+test("chat: switches between conversation, trace and more session views", async ({ page }) => {
+  await login(page);
+  await page.getByTestId("new-chat").click();
+  await page.waitForURL(/threadId=/);
+  const box = page.getByLabel("消息输入框");
+  await box.fill("查看会话视图");
+  await box.press("Enter");
+  await expect(page.getByTestId("bubble-assistant").last()).toContainText("echo[", {
+    timeout: 20_000,
+  });
+
+  await page.getByTestId("chat-view-trace").click();
+  await expect(page.getByTestId("trace-explorer")).toBeVisible();
+  await expect(page.getByLabel("消息输入框")).toHaveCount(0);
+  await expect(page.getByTestId("chat-view-trace")).toHaveAttribute(
+    "aria-selected", "true",
+  );
+
+  await page.getByTestId("chat-view-chat").click();
+  await expect(page.getByLabel("消息输入框")).toBeVisible();
+  await page.getByTestId("chat-more-views").click();
+  await expect(page.getByRole("menu", { name: "更多会话视图" })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "会话文件" })).toBeVisible();
+  await page.keyboard.press("Escape");
+});
+
 test("chat: 新建 reuses a conversation that never sent a message", async ({ page }) => {
   await login(page);
   await page.getByTestId("new-chat").click();
@@ -562,7 +588,7 @@ test("chat: rail drags with a cap, collapses and restores", async ({ page }) => 
   expect((await rail.boundingBox())?.width ?? 0).toBeLessThan(460);
   await expect(page.getByLabel("消息输入框")).toBeVisible();
 
-  await page.getByTestId("nav-chat-rail-toggle").click();
+  await page.getByTestId("rail-toggle").click();
   await expect(page.getByRole("complementary", { name: "会话列表" })).toHaveCount(0);
   await expect(page.getByTestId("chat-header")).toBeVisible();
   await page.getByTestId("rail-toggle").click();

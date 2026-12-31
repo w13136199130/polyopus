@@ -12,6 +12,7 @@ interface Props {
   threadTitle?: string;
   trace: TraceEvent[] | undefined;
   loading: boolean;
+  inline?: boolean;
 }
 
 const FILTERS: Array<[TraceKind | "all", string]> = [
@@ -58,7 +59,7 @@ function duration(ms?: number): string {
  * selected record's overview/input/output/raw JSON on the right.
  */
 export function TraceExplorer({
-  open, onOpenChange, threadTitle, trace, loading,
+  open, onOpenChange, threadTitle, trace, loading, inline = false,
 }: Props) {
   const ct = useChatT();
   const locale = useLocale();
@@ -107,10 +108,11 @@ export function TraceExplorer({
     setTab("overview");
   }
 
-  return (
+  const dialog = (
     <Dialog
       open={open}
       onOpenChange={onOpenChange}
+      inline={inline}
       title={ct("运行轨迹")}
       description={ct("{title} · 全部回合、模型、工具、审批与上下文记录", {
         title: threadTitle ?? ct("当前会话"),
@@ -284,4 +286,8 @@ export function TraceExplorer({
       )}
     </Dialog>
   );
+  if (inline) {
+    return <div className={styles.inlineWrap}>{dialog}</div>;
+  }
+  return dialog;
 }

@@ -100,27 +100,6 @@ export function ChatHeader({
           <path d="M9 4v16" />
         </svg>
       </button>
-      <div className={styles.who}>
-        <span className={styles.avatar} aria-hidden="true">
-          {initials(agent?.name)}
-        </span>
-        <div className={styles.whoText}>
-          <span className={styles.whoName} data-testid="chat-agent-chip">
-            {agentName}
-          </span>
-          <span className={styles.whoSub}>
-            {ct("{model} · {mode} 模式", {
-              model: modelLabel || ct("默认模型"),
-              mode,
-            })}
-          </span>
-        </div>
-      </div>
-
-      <span className={styles.modeTag}>
-        <span aria-hidden="true">✦</span> {mode}
-      </span>
-
       <div className={styles.titleBlock}>
         <h1 className={styles.title} title={title}>{title}</h1>
         <span className={styles.stateTag}>
@@ -143,6 +122,29 @@ export function ChatHeader({
             onExport={onExport}
           />
         ) : null}
+      </div>
+
+      <span className={styles.modeTag}>
+        <span aria-hidden="true">✦</span> {mode}
+      </span>
+
+      <div className={styles.spacer} />
+
+      <div className={styles.who}>
+        <span className={styles.avatar} aria-hidden="true">
+          {initials(agent?.name)}
+        </span>
+        <div className={styles.whoText}>
+          <span className={styles.whoName} data-testid="chat-agent-chip">
+            {agentName}
+          </span>
+          <span className={styles.whoSub}>
+            {ct("{model} · {mode} 模式", {
+              model: modelLabel || ct("默认模型"),
+              mode,
+            })}
+          </span>
+        </div>
       </div>
 
       <CapabilitySummary
@@ -189,20 +191,20 @@ export function ChatHeader({
         </Button>
       ) : null}
 
-      <div className={styles.spacer} />
-
       <NotificationBell />
       {thread && !thread.readOnly ? (
-        <Button
-          size="sm"
-          variant="secondary"
-          className={styles.shareBtn}
+        <button
+          type="button"
+          className={styles.sessionToggle}
           data-testid="thread-share-open"
           onClick={() => onShare(thread)}
           title={ct("设置会话共享范围")}
+          aria-label={ct("设置会话共享范围")}
         >
-          {ct("↗ 共享")}
-        </Button>
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 16V4m0 0L7 9m5-5 5 5M4 20h16" />
+          </svg>
+        </button>
       ) : null}
       {activityAvailable ? (
         <button
@@ -227,10 +229,13 @@ export function ChatHeader({
       ) : null}
       <button
         type="button"
-        className={`${styles.dockBtn} ${dockOpen ? styles.dockOn : ""}`}
+        className={styles.sessionToggle}
         data-testid="dock-toggle"
         onClick={onToggleDock}
         aria-pressed={dockOpen}
+        aria-label={dockOpen
+          ? ct("收起右侧 Dock")
+          : ct("打开右侧 Dock（文件/轨迹/终端）")}
         title={dockOpen
           ? ct("收起右侧 Dock")
           : ct("打开右侧 Dock（文件/轨迹/终端）")}
@@ -239,9 +244,6 @@ export function ChatHeader({
           <rect x="3" y="4" width="18" height="16" rx="2" />
           <path d="M15 4v16" />
         </svg>
-        <span className={styles.dockLabel}>
-          {dockOpen ? ct("收起 Dock") : ct("打开 Dock")}
-        </span>
       </button>
     </header>
   );

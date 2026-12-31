@@ -222,7 +222,7 @@ test("chat: welcome quick-start sends on click", async ({ page }) => {
   await expect(page.getByTestId("quick-prompt")).toHaveCount(0);
 });
 
-test("chat: 本会话允许 covers later write turns", async ({ page }) => {
+test("chat: high-risk writes require per-call approval, never session approval", async ({ page }) => {
   await login(page);
   await page.getByTestId("new-chat").click();
   await page.waitForURL(/threadId=/);
@@ -232,7 +232,8 @@ test("chat: 本会话允许 covers later write turns", async ({ page }) => {
   await box.press("Enter");
   const card = page.getByTestId("approval-card");
   await expect(card).toBeVisible({ timeout: 20_000 });
-  await card.getByRole("button", { name: "本会话允许" }).click();
+  await expect(card.getByTestId("approval-approve-session")).toHaveCount(0);
+  await card.getByTestId("approval-approve").click();
   await expect(card).toBeHidden({ timeout: 20_000 });
   await expect(page.getByTestId("bubble-assistant").last()).toContainText(
     "echo[",
@@ -242,9 +243,12 @@ test("chat: 本会话允许 covers later write turns", async ({ page }) => {
     timeout: 20_000,
   });
 
-  // The remembered tool key is now auto-approved for this conversation.
+  // A later high-risk write still asks; it cannot be remembered for the chat.
   await box.fill("请用 fs.write 工具把内容 'session-b' 写入 session-b.txt");
   await box.press("Enter");
+  await expect(card).toBeVisible({ timeout: 20_000 });
+  await expect(card.getByTestId("approval-approve-session")).toHaveCount(0);
+  await card.getByTestId("approval-approve").click();
   await expect(page.getByTestId("file-card").last()).toContainText("session-b.txt", {
     timeout: 20_000,
   });
@@ -252,7 +256,7 @@ test("chat: 本会话允许 covers later write turns", async ({ page }) => {
   await expect(page.getByTestId("composer-stop")).toBeHidden({ timeout: 20_000 });
 });
 
-test("chat: Plan mode produces a plan card and can execute in Act", async ({ page }) => {
+test("chat: Plan mode produces a plan card without one-click execution", async ({ page }) => {
   await login(page);
   await page.getByTestId("new-chat").click();
   await page.waitForURL(/threadId=/);
@@ -268,13 +272,10 @@ test("chat: Plan mode produces a plan card and can execute in Act", async ({ pag
   await page.getByLabel("消息输入框").press("Enter");
   const card = page.getByTestId("mode-card-plan");
   await expect(card).toBeVisible({ timeout: 20_000 });
-  await expect(card).toContainText("Plan 模式只输出计划");
+  await expect(card).toContainText("Plan 模式仅用只读工具收集证据");
 
-  await page.getByTestId("mode-execute").click();
-  await expect(page.getByTestId("bubble-user").last()).toContainText("请执行上面的计划");
-  await openTools(page);
-  await expect(page.getByTestId("composer-mode")).toContainText("Act");
-  await page.keyboard.press("Escape");
+  await expect(card.getByTestId("mode-ticket")).toBeVisible();
+  await expect(page.getByTestId("mode-execute")).toHaveCount(0);
 });
 
 test("chat: Ask mode asks first and can skip into Act", async ({ page }) => {

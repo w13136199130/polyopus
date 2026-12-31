@@ -17,6 +17,8 @@ export interface DialogProps {
   align?: "center" | "top";
   /** `plain` removes the footer divider for compact confirmation dialogs. */
   footerVariant?: "default" | "plain";
+  /** Render just the children in the page flow instead of a modal/Popover. */
+  inline?: boolean;
 }
 
 /**
@@ -33,8 +35,12 @@ export function Dialog({
   width = 480,
   align = "center",
   footerVariant = "default",
+  inline = false,
 }: DialogProps) {
   const t = useSharedUiT();
+  if (inline) {
+    return <div className={styles.inlineDialog}>{children}</div>;
+  }
   return (
     <RadixDialog.Root open={open} onOpenChange={onOpenChange}>
       <RadixDialog.Portal>

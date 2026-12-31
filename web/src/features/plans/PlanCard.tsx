@@ -187,7 +187,7 @@ export function PlanCard({
               {TASK_ICON[task.status] ?? "○"}
             </span>
             <div className={styles.taskBody}>
-              <div>
+              <div className={styles.taskText} title={task.description}>
                 <b>{task.taskId}</b> {task.description}
               </div>
               <small>

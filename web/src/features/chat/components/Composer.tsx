@@ -586,38 +586,6 @@ export function Composer({
           })}
         </div>
       ) : null}
-      {attachments.length ? (
-        <div className={styles.attachRow}>
-          {attachments.map((file, index) => (
-            <span
-              key={`${file.id}-${index}`}
-              className={styles.attachChip}
-              title={file.mime}
-            >
-              <span aria-hidden="true">▤</span> {file.name}
-              {file.workspaceError || file.reportError ? (
-                <button
-                  type="button"
-                  data-testid={`attachment-retry-${file.id}`}
-                  aria-label={ct("重试附件处理 {name}", { name: file.name })}
-                  onClick={() => void retryAttachment(index)}
-                  disabled={uploading > 0}
-                >
-                  {ct("重试")}
-                </button>
-              ) : null}
-              <button
-                type="button"
-                aria-label={ct("移除附件 {name}", { name: file.name })}
-                onClick={() => setAttachments((current) =>
-                  current.filter((_, i) => i !== index))}
-              >
-                ×
-              </button>
-            </span>
-          ))}
-        </div>
-      ) : null}
       {uploading > 0 ? (
         <p className={styles.fileError}>
           {ct("正在上传 {n} 个附件…", { n: uploading })}
@@ -1074,6 +1042,42 @@ export function Composer({
                 ) : null}
               </div>
             ) : null}
+          </div>
+        ) : null}
+
+        {attachments.length ? (
+          <div className={styles.attachRow}>
+            {attachments.map((file, index) => (
+              <span
+                key={`${file.id}-${index}`}
+                className={styles.attachChip}
+                title={file.mime}
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M6 2h8l4 4v16H6zM14 2v4h4" />
+                </svg>
+                {file.name}
+                {file.workspaceError || file.reportError ? (
+                  <button
+                    type="button"
+                    data-testid={`attachment-retry-${file.id}`}
+                    aria-label={ct("重试附件处理 {name}", { name: file.name })}
+                    onClick={() => void retryAttachment(index)}
+                    disabled={uploading > 0}
+                  >
+                    {ct("重试")}
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  aria-label={ct("移除附件 {name}", { name: file.name })}
+                  onClick={() => setAttachments((current) =>
+                    current.filter((_, i) => i !== index))}
+                >
+                  ×
+                </button>
+              </span>
+            ))}
           </div>
         ) : null}
 

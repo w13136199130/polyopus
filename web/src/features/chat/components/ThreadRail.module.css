@@ -10,6 +10,14 @@
   min-height: 0;
 }
 
+.inlineRail {
+  width: 100%;
+  flex: 1 1 auto;
+  min-height: 0;
+  border-right: 0;
+  background: transparent;
+}
+
 .searchRow {
   flex: none;
   padding: 12px 12px 8px;
@@ -549,6 +557,7 @@
 
 @media (max-width: 960px) {
   .rail { display: none; }
+  .rail.inlineRail { display: flex; }
   .rail.mobileRail {
     display: flex;
     width: 100%;

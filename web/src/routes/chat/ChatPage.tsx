@@ -62,6 +62,10 @@ import { useChatStream } from "@/features/chat/useChatStream";
 import type { Citation } from "@/features/chat/message-trace";
 import { quotaMessage } from "@/features/usage/quotaMessage";
 import { ChatHeader } from "@/features/chat/components/ChatHeader";
+import {
+  ChatViewTabs,
+  type ChatView,
+} from "@/features/chat/components/ChatViewTabs";
 import { BranchContextNotice } from "@/features/chat/components/BranchContextNotice";
 import { CitationSourceDrawer } from "@/features/chat/components/CitationSourceDrawer";
 import { ContextBudgetDialog } from "@/features/chat/components/ContextBudgetDialog";
@@ -76,7 +80,7 @@ import { PlanCard } from "@/features/plans/PlanCard";
 import { OrchestrationControls } from "@/features/plans/OrchestrationControls";
 import { RunPanel } from "@/features/runs/RunPanel";
 import { ThreadManageDialog } from "@/features/chat/components/ThreadManageDialog";
-import { ThreadRail } from "@/features/chat/components/ThreadRail";
+import { ChatSidebar } from "@/features/chat/components/ChatSidebar";
 import { WorkspacePage } from "@/routes/workspace/WorkspacePage";
 import {
   DOCK_DEFAULT,
@@ -158,6 +162,7 @@ export function ChatPage() {
   const [showScroll, setShowScroll] = useState(false);
   const queryClient = useQueryClient();
   const [traceOpen, setTraceOpen] = useState(false);
+  const [chatView, setChatView] = useState<ChatView>("chat");
   const [contextOpen, setContextOpen] = useState(false);
   /** Citation chip clicked in the transcript: its source is opened. */
   const [openCitation, setOpenCitation] = useState<Citation | null>(null);
@@ -170,6 +175,10 @@ export function ChatPage() {
   const [renameValue, setRenameValue] = useState("");
   const [deleteTarget, setDeleteTarget] = useState<Thread | null>(null);
   const [shareTarget, setShareTarget] = useState<Thread | null>(null);
+
+  useEffect(() => {
+    setChatView("chat");
+  }, [threadId]);
 
   const onRollback = useCallback((content: string) => setRestored(content), []);
   const onSendError = useCallback((error: unknown) => {
@@ -454,6 +463,13 @@ export function ChatPage() {
     updateThread.mutate({ threadId, settings: { ...session, ...patch } });
   }
 
+  function openDockTab(tab: "files" | "workspace" | "terminal") {
+    setWorkspaceOpen(false);
+    setActivityOpen(false);
+    setDockTab(tab);
+    setDockOpen(true);
+  }
+
   function toggleIn(key: "kbIds" | "connectorIds" | "subagentIds", id: string) {
     const list = (session[key] ?? []) as string[];
     const next = list.includes(id) ? list.filter((item) => item !== id) : [...list, id];
@@ -666,10 +682,12 @@ export function ChatPage() {
     }).catch(() => undefined);
   }, [threadId, activeThread, queryClient]);
 
+  const inTraceView = Boolean(threadId) && chatView === "trace";
+
   return (
     <div className={styles.root} ref={rootRef}>
       {railOpen ? (
-        <ThreadRail
+        <ChatSidebar
           width={railWidth}
           threads={threadsQuery.data?.items}
           loading={threadsQuery.isLoading}
@@ -758,6 +776,17 @@ export function ChatPage() {
 
         <div className={styles.bodyRow}>
           <div className={styles.chatCol}>
+            {threadId ? (
+              <ChatViewTabs
+                view={chatView}
+                onViewChange={setChatView}
+                onOpenContext={() => setContextOpen(true)}
+                onOpenFiles={() => openDockTab("files")}
+                onOpenWorkspace={() => openDockTab("workspace")}
+                onOpenTerminal={() => openDockTab("terminal")}
+                onOpenFullTrace={() => setTraceOpen(true)}
+              />
+            ) : null}
             <ChatColumnTopNotices
               reconnecting={snapshot.connection === "reconnecting"}
               threadReadOnly={threadReadOnly}
@@ -767,21 +796,23 @@ export function ChatPage() {
               onRetryStream={retry}
             />
             {threadId ? (
-              <>
-                <OrchestrationControls
-                  settings={session}
-                  mode={mode}
-                  threadId={threadId}
-                  readOnly={threadReadOnly || !canWrite}
-                  onChange={patchSession}
-                />
-                <BranchContextNotice branchMeta={activeThread?.branchMeta} />
-              </>
+              <BranchContextNotice branchMeta={activeThread?.branchMeta} />
             ) : null}
 
-            {threadId && messagesQuery.isLoading ? (
+            {inTraceView ? (
+              <TraceExplorer
+                open
+                inline
+                onOpenChange={() => setChatView("chat")}
+                threadTitle={activeThread?.title}
+                trace={traceQuery.data?.items}
+                loading={traceQuery.isLoading}
+              />
+            ) : null}
+
+            {!inTraceView && threadId && messagesQuery.isLoading ? (
               <PageLoading label={ct("载入消息…")} />
-            ) : threadId && messagesQuery.isError ? (
+            ) : !inTraceView && threadId && messagesQuery.isError ? (
               <div className={styles.chatError}>
                 <ErrorState
                   message={ct("消息加载失败；重试不会丢失当前草稿")}
@@ -791,7 +822,7 @@ export function ChatPage() {
                   {tr("page.chat.newConversation")}
                 </Button>
               </div>
-            ) : (
+            ) : !inTraceView ? (
               <MessageList
                 messages={threadId ? messagesQuery.data?.items : undefined}
                 snapshot={snapshot}
@@ -862,23 +893,38 @@ export function ChatPage() {
                 onCreateTask={threadReadOnly ? undefined : createTaskFromTurn}
                 onOpenTicket={(ticketId) => navigate(`/tasks/${encodeURIComponent(ticketId)}`)}
               />
-            )}
-
-            <ChatColumnBottomNotices
-              threadId={threadId}
-              showScroll={showScroll}
-              scrollRef={scrollRef}
-              onHideScrollHint={() => setShowScroll(false)}
-              simulated={simulated}
-              modelUnavailable={modelUnavailable}
-              missingProvider={modelSource === "none"}
-            />
-
-            {threadId ? (
-              <PlanCard threadId={threadId} readOnly={threadReadOnly || !canWrite} />
             ) : null}
 
-            <Composer
+            {!inTraceView ? (
+              <>
+                <ChatColumnBottomNotices
+                  threadId={threadId}
+                  showScroll={showScroll}
+                  scrollRef={scrollRef}
+                  onHideScrollHint={() => setShowScroll(false)}
+                  simulated={simulated}
+                  modelUnavailable={modelUnavailable}
+                  missingProvider={modelSource === "none"}
+                />
+
+                {threadId ? (
+                  <OrchestrationControls
+                    settings={session}
+                    mode={mode}
+                    threadId={threadId}
+                    readOnly={threadReadOnly || !canWrite}
+                    onChange={patchSession}
+                  />
+                ) : null}
+
+                {threadId ? (
+                  <PlanCard
+                    threadId={threadId}
+                    readOnly={threadReadOnly || !canWrite}
+                  />
+                ) : null}
+
+                <Composer
               disabled={!canWrite || threadReadOnly || modelUnavailable || messagesQuery.isError}
               status={snapshot.status}
               restoredInput={restored}
@@ -926,6 +972,8 @@ export function ChatPage() {
                 void handleQueue(content, attachmentIds)}
               onRemoveQueued={handleRemoveQueued}
             />
+              </>
+            ) : null}
           </div>
 
           {threadId && activityVisible ? (

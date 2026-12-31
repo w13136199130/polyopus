@@ -73,8 +73,6 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  padding-left: 12px;
-  border-left: 1px solid var(--line);
   min-width: 0;
 }
 
@@ -82,7 +80,7 @@
   margin: 0;
   font-size: 13px;
   font-weight: 600;
-  max-width: 220px;
+  max-width: 300px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -269,7 +267,7 @@
   color: var(--primary);
 }
 
-@media (max-width: 960px) {
+@media (max-width: 720px) {
   .railToggle { display: none; }
 }
 

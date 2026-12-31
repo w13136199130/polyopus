@@ -137,6 +137,14 @@
   flex-direction: column;
 }
 
+.inlineDialog {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
 .dialogTop {
   top: 15vh;
   transform: translateX(-50%);
