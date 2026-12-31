@@ -773,19 +773,19 @@ export function ChatPage() {
           onOpenContext={() => setContextOpen(true)}
           contextUsage={contextUsageQuery.data ?? null}
         />
+        {threadId ? (
+          <ChatViewTabs
+            view={chatView}
+            onViewChange={setChatView}
+            onOpenContext={() => setContextOpen(true)}
+            onOpenFiles={() => openDockTab("files")}
+            onOpenWorkspace={() => openDockTab("workspace")}
+            onOpenTerminal={() => openDockTab("terminal")}
+            onOpenFullTrace={() => setTraceOpen(true)}
+          />
+        ) : null}
         <div className={styles.bodyRow}>
           <div className={styles.chatCol}>
-            {threadId ? (
-              <ChatViewTabs
-                view={chatView}
-                onViewChange={setChatView}
-                onOpenContext={() => setContextOpen(true)}
-                onOpenFiles={() => openDockTab("files")}
-                onOpenWorkspace={() => openDockTab("workspace")}
-                onOpenTerminal={() => openDockTab("terminal")}
-                onOpenFullTrace={() => setTraceOpen(true)}
-              />
-            ) : null}
             <ChatColumnTopNotices
               reconnecting={snapshot.connection === "reconnecting"}
               threadReadOnly={threadReadOnly}

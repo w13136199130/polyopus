@@ -3,8 +3,8 @@
   flex: 0 0 336px;
   align-self: flex-start;
   min-height: 0;
-  max-height: calc(100vh - 130px);
-  margin: 62px 12px 0 0;
+  max-height: calc(100vh - 122px);
+  margin: 16px 12px 0 0;
   overflow: hidden;
   display: flex;
   flex-direction: column;

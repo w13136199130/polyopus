@@ -436,26 +436,33 @@ test("chat: switches between conversation, trace and more session views", async 
   await page.keyboard.press("Escape");
 });
 
-test("chat: header spans the workspace and session panel floats below it as a card", async ({ page }) => {
+test("chat: header and view tabs span the workspace with the session card below", async ({ page }) => {
   await login(page);
   await page.setViewportSize({ width: 1500, height: 900 });
   await page.getByTestId("new-chat").click();
   await page.waitForURL(/threadId=/);
 
   const header = page.getByTestId("chat-header");
+  const viewTabs = page.getByTestId("chat-view-tabs");
   const panel = page.getByTestId("run-panel");
+  await expect(viewTabs).toBeVisible();
   await expect(panel).toBeVisible();
   await expect(panel).toContainText("环境");
   const headerBox = await header.boundingBox();
+  const tabsBox = await viewTabs.boundingBox();
   const panelBox = await panel.boundingBox();
   expect(headerBox).not.toBeNull();
+  expect(tabsBox).not.toBeNull();
   expect(panelBox).not.toBeNull();
-  if (headerBox && panelBox) {
+  if (headerBox && tabsBox && panelBox) {
     // The top bar spans the whole workspace, including above the card.
     expect(headerBox.x + headerBox.width).toBeCloseTo(1500, 0);
+    // The view tabs row spans the full width too; the card starts below it.
+    expect(tabsBox.x + tabsBox.width).toBeCloseTo(1500, 0);
+    expect(panelBox.y).toBeGreaterThanOrEqual(tabsBox.y + tabsBox.height);
     // The card is anchored to the top-right below the view tabs.
     expect(panelBox.x + panelBox.width).toBeCloseTo(1488, 0);
-    expect(panelBox.y - (headerBox.y + headerBox.height)).toBeCloseTo(62, 0);
+    expect(panelBox.y - (tabsBox.y + tabsBox.height)).toBeCloseTo(16, 0);
     // A card keeps its content height and never stretches to the viewport bottom.
     expect(panelBox.y + panelBox.height).toBeLessThan(888.5);
   }
@@ -466,12 +473,14 @@ test("chat: header spans the workspace and session panel floats below it as a ca
   await expect(panel).toHaveCount(0);
   const dockBox = await dock.boundingBox();
   const dockHeaderBox = await header.boundingBox();
+  const dockTabsBox = await viewTabs.boundingBox();
   expect(dockBox).not.toBeNull();
   expect(dockHeaderBox).not.toBeNull();
-  if (dockBox && dockHeaderBox) {
-    // The Dock starts below the global chat header and fills the rest.
+  expect(dockTabsBox).not.toBeNull();
+  if (dockBox && dockHeaderBox && dockTabsBox) {
+    // The Dock starts below the header and view tabs row, then fills the rest.
     expect(dockBox.y).toBeCloseTo(
-      dockHeaderBox.y + dockHeaderBox.height, 0,
+      dockTabsBox.y + dockTabsBox.height, 0,
     );
     expect(dockBox.x + dockBox.width).toBeCloseTo(1500, 0);
     expect(dockBox.y + dockBox.height).toBeGreaterThanOrEqual(899.5);
