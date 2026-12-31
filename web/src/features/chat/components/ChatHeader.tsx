@@ -207,19 +207,22 @@ export function ChatHeader({
       {activityAvailable ? (
         <button
           type="button"
-          className={`${styles.dockBtn} ${activityOpen ? styles.dockOn : ""}`}
+          className={styles.sessionToggle}
           data-testid="activity-toggle"
           onClick={onToggleActivity}
           aria-pressed={activityOpen}
+          aria-label={activityOpen
+            ? ct("隐藏会话面板")
+            : ct("显示会话面板")}
           title={activityOpen
-            ? ct("收起执行面板")
-            : ct("打开执行面板（子智能体 / 后台任务）")}
+            ? ct("隐藏会话面板")
+            : ct("显示会话面板")}
         >
           <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M8 6h12M8 12h12M8 18h12" />
-            <path d="M4 6h.01M4 12h.01M4 18h.01" />
+            <rect x="3" y="4" width="18" height="16" rx="2" />
+            <path d="M14 4v16" />
+            <path d="M16.5 8h2M16.5 12h2M16.5 16h2" />
           </svg>
-          <span className={styles.dockLabel}>{ct("执行")}</span>
         </button>
       ) : null}
       <button

@@ -110,8 +110,15 @@ describe("ChatHeader activity rail toggle", () => {
     );
     const button = screen.getByTestId("activity-toggle");
     expect(button).toHaveAttribute("aria-pressed", "false");
+    expect(button).toHaveAttribute("aria-label", "显示会话面板");
     await userEvent.click(button);
     expect(onToggleActivity).toHaveBeenCalledTimes(1);
+    rerender(<ChatHeader {...props({
+      activityOpen: true, activityAvailable: true,
+    })} />);
+    expect(screen.getByTestId("activity-toggle")).toHaveAttribute(
+      "aria-label", "隐藏会话面板",
+    );
     rerender(<ChatHeader {...props({ activityAvailable: false })} />);
     expect(screen.queryByTestId("activity-toggle")).toBeNull();
   });

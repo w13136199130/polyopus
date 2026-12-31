@@ -403,10 +403,10 @@ export function RunPanel({
     <aside
       className={styles.rail}
       data-testid="run-panel"
-      aria-label={ct("执行面板")}
+      aria-label={ct("会话面板")}
     >
       <header className={styles.railHead}>
-        <strong>{ct("执行")}</strong>
+        <strong>{ct("会话面板")}</strong>
         <span className={styles.railCount} data-testid="run-counts">
           {active > 0 ? ct("{n} 进行中", { n: active }) : ct("空闲")}
         </span>
