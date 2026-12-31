@@ -736,245 +736,243 @@ export function ChatPage() {
       ) : null}
 
       <section className={styles.main}>
+        <ChatHeader
+          thread={activeThread}
+          agent={activeAgent}
+          modelLabel={selectedModel || modelLabel}
+          mode={mode === "ask" ? "Ask" : mode === "plan" ? "Plan" : "Act"}
+          activityOpen={activityOpen}
+          activityAvailable={activityAvailable}
+          onToggleActivity={() => {
+            const open = !activityOpen || dockOpen;
+            if (open) {
+              setWorkspaceOpen(false);
+              setDockOpen(false);
+            }
+            setActivityOpen(open);
+          }}
+          dockOpen={dockOpen}
+          onToggleDock={() => {
+            if (!dockOpen) {
+              setWorkspaceOpen(false);
+              setActivityOpen(false);
+            }
+            setDockOpen(!dockOpen);
+          }}
+          railOpen={railOpen}
+          onToggleRail={() => setRailOpen((open) => !open)}
+          compact={workspaceOpen}
+          onShare={handleShare}
+          onExport={(_thread, format) => void exportTranscript(format)}
+          onRename={openRename}
+          onPin={togglePin}
+          onBranch={handleBranch}
+          onDelete={setDeleteTarget}
+          onUpgrade={handleUpgrade}
+          onOpenSessions={() => setSessionsOpen(true)}
+          onOpenContext={() => setContextOpen(true)}
+          contextUsage={contextUsageQuery.data ?? null}
+        />
         <div className={styles.bodyRow}>
-          <div className={styles.chatPane}>
-            <ChatHeader
-              thread={activeThread}
-              agent={activeAgent}
-              modelLabel={selectedModel || modelLabel}
-              mode={mode === "ask" ? "Ask" : mode === "plan" ? "Plan" : "Act"}
-              activityOpen={activityOpen}
-              activityAvailable={activityAvailable}
-              onToggleActivity={() => {
-                const open = !activityOpen || dockOpen;
-                if (open) {
-                  setWorkspaceOpen(false);
-                  setDockOpen(false);
-                }
-                setActivityOpen(open);
-              }}
-              dockOpen={dockOpen}
-              onToggleDock={() => {
-                if (!dockOpen) {
-                  setWorkspaceOpen(false);
-                  setActivityOpen(false);
-                }
-                setDockOpen(!dockOpen);
-              }}
-              railOpen={railOpen}
-              onToggleRail={() => setRailOpen((open) => !open)}
-              compact={workspaceOpen}
-              onShare={handleShare}
-              onExport={(_thread, format) => void exportTranscript(format)}
-              onRename={openRename}
-              onPin={togglePin}
-              onBranch={handleBranch}
-              onDelete={setDeleteTarget}
-              onUpgrade={handleUpgrade}
-              onOpenSessions={() => setSessionsOpen(true)}
-              onOpenContext={() => setContextOpen(true)}
-              contextUsage={contextUsageQuery.data ?? null}
-            />
-            <div className={styles.chatCol}>
-              {threadId ? (
-                <ChatViewTabs
-                  view={chatView}
-                  onViewChange={setChatView}
-                  onOpenContext={() => setContextOpen(true)}
-                  onOpenFiles={() => openDockTab("files")}
-                  onOpenWorkspace={() => openDockTab("workspace")}
-                  onOpenTerminal={() => openDockTab("terminal")}
-                  onOpenFullTrace={() => setTraceOpen(true)}
-                />
-              ) : null}
-              <ChatColumnTopNotices
-                reconnecting={snapshot.connection === "reconnecting"}
-                threadReadOnly={threadReadOnly}
-                canWrite={canWrite}
-                streamStatus={snapshot.status}
-                streamError={snapshot.error}
-                onRetryStream={retry}
+          <div className={styles.chatCol}>
+            {threadId ? (
+              <ChatViewTabs
+                view={chatView}
+                onViewChange={setChatView}
+                onOpenContext={() => setContextOpen(true)}
+                onOpenFiles={() => openDockTab("files")}
+                onOpenWorkspace={() => openDockTab("workspace")}
+                onOpenTerminal={() => openDockTab("terminal")}
+                onOpenFullTrace={() => setTraceOpen(true)}
               />
-              {threadId ? (
-                <BranchContextNotice branchMeta={activeThread?.branchMeta} />
-              ) : null}
-
-              {inTraceView ? (
-                <TraceExplorer
-                  open
-                  inline
-                  onOpenChange={() => setChatView("chat")}
-                  threadTitle={activeThread?.title}
-                  trace={traceQuery.data?.items}
-                  loading={traceQuery.isLoading}
-                />
-              ) : null}
-
-              {!inTraceView && threadId && messagesQuery.isLoading ? (
-                <PageLoading label={ct("载入消息…")} />
-              ) : !inTraceView && threadId && messagesQuery.isError ? (
-                <div className={styles.chatError}>
-                  <ErrorState
-                    message={ct("消息加载失败；重试不会丢失当前草稿")}
-                    onRetry={() => void messagesQuery.refetch()}
-                  />
-                  <Button size="sm" variant="secondary" onClick={() => handleCreate(null)}>
-                    {tr("page.chat.newConversation")}
-                  </Button>
-                </div>
-              ) : !inTraceView ? (
-                <MessageList
-                  messages={threadId ? messagesQuery.data?.items : undefined}
-                  snapshot={snapshot}
-                  onScrollRef={(node) => {
-                    scrollRef.current = node;
-                    if (node) {
-                      node.onscroll = updateScrollHint;
-                      updateScrollHint();
-                    }
-                  }}
-                  onQuickPrompt={(prompt) => void handleSend(prompt)}
-                  trace={traceQuery.data?.items}
-                  workspaceScope={workspaceScope}
-                  onPreviewFile={(path) => {
-                    setDockOpen(true);
-                    setActivityOpen(false);
-                    setDockTab("workspace");
-                    setRequestedPreview({ path, key: Date.now() });
-                  }}
-                  agentName={activeAgent?.name}
-                  onFollowUp={handleFollowUp}
-                  onNotice={notify}
-                  readOnly={threadReadOnly}
-                  onRegenerate={threadReadOnly ? undefined : handleRegenerate}
-                  onContinue={threadReadOnly ? undefined : () => {
-                    void handleSend(ct("请从刚才截断处继续输出，不要重复已生成的内容。"));
-                  }}
-                  onRetryStep={handleRetryStep}
-                  onOpenCitation={setOpenCitation}
-                  onBranch={threadReadOnly ? undefined : handleBranchMessage}
-                  onEditMessage={threadReadOnly ? undefined : handleEditMessage}
-                  turnActive={composerBusy || snapshot.status === "waiting_approval"}
-                  latestTurnId={latestTurnId}
-                  approvals={approvals}
-                  approvalBusy={answerMutation.isPending}
-                  onModeAction={threadReadOnly ? undefined : (action, payload) => {
-                    if (action === "skip_ask") {
-                      patchSession({ mode: "act" });
-                      void handleSend(ct("跳过澄清，按你的理解直接执行。"), "act");
-                    } else if (action === "answer_ask") {
-                      if (payload?.trim()) void handleSend(payload, "ask");
-                    } else if (action === "create_ticket") {
-                      const plan = payload?.trim() ?? "";
-                      const title = plan.split("\n").map((line) => line.trim())
-                        .find(Boolean)?.replace(/^#+\s*/, "").slice(0, 80)
-                        || ct("执行计划");
-                      createTicket.mutate({ title, content: plan }, {
-                        onSuccess: (ticket) => {
-                          toast.success(ct("已创建任务 {id}", { id: ticket.ticketId }));
-                          navigate(`/tasks?ticketId=${encodeURIComponent(ticket.ticketId)}`);
-                        },
-                        onError: () => toast.error(ct("创建任务失败，请重试。")),
-                      });
-                    }
-                  }}
-                  onApprovalAnswer={threadReadOnly ? undefined : (attentionId, decision) =>
-                    answerMutation.mutate({ attentionId, decision })}
-                  taskCards={taskCards}
-                  dismissedTaskTurns={session.dismissedTaskTurns ?? []}
-                  onDismissTaskCard={threadReadOnly ? undefined : (turnId) => {
-                    const current = session.dismissedTaskTurns ?? [];
-                    if (current.includes(turnId)) return;
-                    patchSession({
-                      // Bounded: the settings blob is capped at 8KB server-side.
-                      dismissedTaskTurns: [...current, turnId].slice(-100),
-                    });
-                  }}
-                  onCreateTask={threadReadOnly ? undefined : createTaskFromTurn}
-                  onOpenTicket={(ticketId) => navigate(`/tasks/${encodeURIComponent(ticketId)}`)}
-                />
-              ) : null}
-
-              {!inTraceView ? (
-                <>
-                  <ChatColumnBottomNotices
-                    threadId={threadId}
-                    showScroll={showScroll}
-                    scrollRef={scrollRef}
-                    onHideScrollHint={() => setShowScroll(false)}
-                    simulated={simulated}
-                    modelUnavailable={modelUnavailable}
-                    missingProvider={modelSource === "none"}
-                  />
-
-                  {threadId ? (
-                    <OrchestrationControls
-                      settings={session}
-                      mode={mode}
-                      threadId={threadId}
-                      readOnly={threadReadOnly || !canWrite}
-                      onChange={patchSession}
-                    />
-                  ) : null}
-
-                  {threadId ? (
-                    <PlanCard
-                      threadId={threadId}
-                      readOnly={threadReadOnly || !canWrite}
-                    />
-                  ) : null}
-
-                  <Composer
-                disabled={!canWrite || threadReadOnly || modelUnavailable || messagesQuery.isError}
-                status={snapshot.status}
-                restoredInput={restored}
-                onConsumedRestore={() => setRestored(null)}
-                onSend={(content, attachmentIds) =>
-                  void handleSend(content, undefined, attachmentIds)}
-                threadId={threadId}
-                maxUploadMb={maxUploadMb}
-                modelLabel={modelLabel}
-                models={activeModels}
-                modelValue={selectedModel}
-                onModelChange={(model) => patchSession({ model })}
-                kbs={kbsQuery.data?.items ?? []}
-                kbIds={kbIds}
-                onToggleKb={(kbId) => toggleIn("kbIds", kbId)}
-                connectors={connectors}
-                connectorIds={connectorIds}
-                onToggleConnector={toggleConnector}
-                onClearConnectors={() => patchSession({ connectorIds: [] })}
-                experts={publishedAgents}
-                subagents={expertSubagents}
-                subagentIds={subagentIds}
-                onToggleSubagent={(id) => toggleIn("subagentIds", id)}
-                approvalPolicy={approvalPolicy}
-                onApprovalPolicyChange={(policy) =>
-                  patchSession({ approvalPolicy: policy })
-                }
-                mode={mode}
-                onModeChange={(next) => patchSession({ mode: next })}
-                workspaceScope={workspaceScope}
-                onAttachmentUploaded={() => void workspaceQuery.refetch()}
-                mentionFiles={workspaceQuery.data?.items ?? []}
-                onNewThread={newThreadFromComposer}
-                onExport={exportTranscript}
-                onCompact={compactFromComposer}
-                onNotice={notify}
-                slashCommands={slashCommandsQuery.data?.items ?? []}
-                slashCommandsLoading={slashCommandsQuery.isLoading}
-                onTextAssist={assistText}
-                streaming={composerBusy}
-                onStop={handleStop}
-                usage={chatUsage}
-                queued={composerQueued}
-                onQueue={(content, attachmentIds) =>
-                  void handleQueue(content, attachmentIds)}
-                onRemoveQueued={handleRemoveQueued}
-              />
-              </>
             ) : null}
-            </div>
+            <ChatColumnTopNotices
+              reconnecting={snapshot.connection === "reconnecting"}
+              threadReadOnly={threadReadOnly}
+              canWrite={canWrite}
+              streamStatus={snapshot.status}
+              streamError={snapshot.error}
+              onRetryStream={retry}
+            />
+            {threadId ? (
+              <BranchContextNotice branchMeta={activeThread?.branchMeta} />
+            ) : null}
+
+            {inTraceView ? (
+              <TraceExplorer
+                open
+                inline
+                onOpenChange={() => setChatView("chat")}
+                threadTitle={activeThread?.title}
+                trace={traceQuery.data?.items}
+                loading={traceQuery.isLoading}
+              />
+            ) : null}
+
+            {!inTraceView && threadId && messagesQuery.isLoading ? (
+              <PageLoading label={ct("载入消息…")} />
+            ) : !inTraceView && threadId && messagesQuery.isError ? (
+              <div className={styles.chatError}>
+                <ErrorState
+                  message={ct("消息加载失败；重试不会丢失当前草稿")}
+                  onRetry={() => void messagesQuery.refetch()}
+                />
+                <Button size="sm" variant="secondary" onClick={() => handleCreate(null)}>
+                  {tr("page.chat.newConversation")}
+                </Button>
+              </div>
+            ) : !inTraceView ? (
+              <MessageList
+                messages={threadId ? messagesQuery.data?.items : undefined}
+                snapshot={snapshot}
+                onScrollRef={(node) => {
+                  scrollRef.current = node;
+                  if (node) {
+                    node.onscroll = updateScrollHint;
+                    updateScrollHint();
+                  }
+                }}
+                onQuickPrompt={(prompt) => void handleSend(prompt)}
+                trace={traceQuery.data?.items}
+                workspaceScope={workspaceScope}
+                onPreviewFile={(path) => {
+                  setDockOpen(true);
+                  setActivityOpen(false);
+                  setDockTab("workspace");
+                  setRequestedPreview({ path, key: Date.now() });
+                }}
+                agentName={activeAgent?.name}
+                onFollowUp={handleFollowUp}
+                onNotice={notify}
+                readOnly={threadReadOnly}
+                onRegenerate={threadReadOnly ? undefined : handleRegenerate}
+                onContinue={threadReadOnly ? undefined : () => {
+                  void handleSend(ct("请从刚才截断处继续输出，不要重复已生成的内容。"));
+                }}
+                onRetryStep={handleRetryStep}
+                onOpenCitation={setOpenCitation}
+                onBranch={threadReadOnly ? undefined : handleBranchMessage}
+                onEditMessage={threadReadOnly ? undefined : handleEditMessage}
+                turnActive={composerBusy || snapshot.status === "waiting_approval"}
+                latestTurnId={latestTurnId}
+                approvals={approvals}
+                approvalBusy={answerMutation.isPending}
+                onModeAction={threadReadOnly ? undefined : (action, payload) => {
+                  if (action === "skip_ask") {
+                    patchSession({ mode: "act" });
+                    void handleSend(ct("跳过澄清，按你的理解直接执行。"), "act");
+                  } else if (action === "answer_ask") {
+                    if (payload?.trim()) void handleSend(payload, "ask");
+                  } else if (action === "create_ticket") {
+                    const plan = payload?.trim() ?? "";
+                    const title = plan.split("\n").map((line) => line.trim())
+                      .find(Boolean)?.replace(/^#+\s*/, "").slice(0, 80)
+                      || ct("执行计划");
+                    createTicket.mutate({ title, content: plan }, {
+                      onSuccess: (ticket) => {
+                        toast.success(ct("已创建任务 {id}", { id: ticket.ticketId }));
+                        navigate(`/tasks?ticketId=${encodeURIComponent(ticket.ticketId)}`);
+                      },
+                      onError: () => toast.error(ct("创建任务失败，请重试。")),
+                    });
+                  }
+                }}
+                onApprovalAnswer={threadReadOnly ? undefined : (attentionId, decision) =>
+                  answerMutation.mutate({ attentionId, decision })}
+                taskCards={taskCards}
+                dismissedTaskTurns={session.dismissedTaskTurns ?? []}
+                onDismissTaskCard={threadReadOnly ? undefined : (turnId) => {
+                  const current = session.dismissedTaskTurns ?? [];
+                  if (current.includes(turnId)) return;
+                  patchSession({
+                    // Bounded: the settings blob is capped at 8KB server-side.
+                    dismissedTaskTurns: [...current, turnId].slice(-100),
+                  });
+                }}
+                onCreateTask={threadReadOnly ? undefined : createTaskFromTurn}
+                onOpenTicket={(ticketId) => navigate(`/tasks/${encodeURIComponent(ticketId)}`)}
+              />
+            ) : null}
+
+            {!inTraceView ? (
+              <>
+                <ChatColumnBottomNotices
+                  threadId={threadId}
+                  showScroll={showScroll}
+                  scrollRef={scrollRef}
+                  onHideScrollHint={() => setShowScroll(false)}
+                  simulated={simulated}
+                  modelUnavailable={modelUnavailable}
+                  missingProvider={modelSource === "none"}
+                />
+
+                {threadId ? (
+                  <OrchestrationControls
+                    settings={session}
+                    mode={mode}
+                    threadId={threadId}
+                    readOnly={threadReadOnly || !canWrite}
+                    onChange={patchSession}
+                  />
+                ) : null}
+
+                {threadId ? (
+                  <PlanCard
+                    threadId={threadId}
+                    readOnly={threadReadOnly || !canWrite}
+                  />
+                ) : null}
+
+                <Composer
+              disabled={!canWrite || threadReadOnly || modelUnavailable || messagesQuery.isError}
+              status={snapshot.status}
+              restoredInput={restored}
+              onConsumedRestore={() => setRestored(null)}
+              onSend={(content, attachmentIds) =>
+                void handleSend(content, undefined, attachmentIds)}
+              threadId={threadId}
+              maxUploadMb={maxUploadMb}
+              modelLabel={modelLabel}
+              models={activeModels}
+              modelValue={selectedModel}
+              onModelChange={(model) => patchSession({ model })}
+              kbs={kbsQuery.data?.items ?? []}
+              kbIds={kbIds}
+              onToggleKb={(kbId) => toggleIn("kbIds", kbId)}
+              connectors={connectors}
+              connectorIds={connectorIds}
+              onToggleConnector={toggleConnector}
+              onClearConnectors={() => patchSession({ connectorIds: [] })}
+              experts={publishedAgents}
+              subagents={expertSubagents}
+              subagentIds={subagentIds}
+              onToggleSubagent={(id) => toggleIn("subagentIds", id)}
+              approvalPolicy={approvalPolicy}
+              onApprovalPolicyChange={(policy) =>
+                patchSession({ approvalPolicy: policy })
+              }
+              mode={mode}
+              onModeChange={(next) => patchSession({ mode: next })}
+              workspaceScope={workspaceScope}
+              onAttachmentUploaded={() => void workspaceQuery.refetch()}
+              mentionFiles={workspaceQuery.data?.items ?? []}
+              onNewThread={newThreadFromComposer}
+              onExport={exportTranscript}
+              onCompact={compactFromComposer}
+              onNotice={notify}
+              slashCommands={slashCommandsQuery.data?.items ?? []}
+              slashCommandsLoading={slashCommandsQuery.isLoading}
+              onTextAssist={assistText}
+              streaming={composerBusy}
+              onStop={handleStop}
+              usage={chatUsage}
+              queued={composerQueued}
+              onQueue={(content, attachmentIds) =>
+                void handleQueue(content, attachmentIds)}
+              onRemoveQueued={handleRemoveQueued}
+            />
+            </>
+            ) : null}
           </div>
 
           {threadId && activityVisible ? (

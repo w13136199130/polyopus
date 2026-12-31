@@ -436,7 +436,7 @@ test("chat: switches between conversation, trace and more session views", async 
   await page.keyboard.press("Escape");
 });
 
-test("chat: header stays in the chat column and session panel floats as a card", async ({ page }) => {
+test("chat: header spans the workspace and session panel floats below it as a card", async ({ page }) => {
   await login(page);
   await page.setViewportSize({ width: 1500, height: 900 });
   await page.getByTestId("new-chat").click();
@@ -451,11 +451,13 @@ test("chat: header stays in the chat column and session panel floats as a card",
   expect(headerBox).not.toBeNull();
   expect(panelBox).not.toBeNull();
   if (headerBox && panelBox) {
-    // The top bar ends at the chat column; the card floats beside it.
-    expect(panelBox.x).toBeCloseTo(headerBox.x + headerBox.width, 0);
-    expect(panelBox.y).toBeCloseTo(headerBox.y + 12, 0);
+    // The top bar spans the whole workspace, including above the card.
+    expect(headerBox.x + headerBox.width).toBeCloseTo(1500, 0);
+    // The card is anchored to the top-right below the view tabs.
+    expect(panelBox.x + panelBox.width).toBeCloseTo(1488, 0);
+    expect(panelBox.y - (headerBox.y + headerBox.height)).toBeCloseTo(62, 0);
     // A card keeps its content height and never stretches to the viewport bottom.
-    expect(panelBox.y + panelBox.height).toBeLessThan(899.5);
+    expect(panelBox.y + panelBox.height).toBeLessThan(888.5);
   }
 
   await page.getByTestId("dock-toggle").click();
@@ -467,10 +469,11 @@ test("chat: header stays in the chat column and session panel floats as a card",
   expect(dockBox).not.toBeNull();
   expect(dockHeaderBox).not.toBeNull();
   if (dockBox && dockHeaderBox) {
-    // The Dock stays a full-height column, separated by its 6px resize handle.
-    expect(dockBox.x).toBeGreaterThanOrEqual(dockHeaderBox.x + dockHeaderBox.width);
-    expect(dockBox.x).toBeLessThanOrEqual(dockHeaderBox.x + dockHeaderBox.width + 8);
-    expect(dockBox.y).toBeCloseTo(dockHeaderBox.y, 0);
+    // The Dock starts below the global chat header and fills the rest.
+    expect(dockBox.y).toBeCloseTo(
+      dockHeaderBox.y + dockHeaderBox.height, 0,
+    );
+    expect(dockBox.x + dockBox.width).toBeCloseTo(1500, 0);
     expect(dockBox.y + dockBox.height).toBeGreaterThanOrEqual(899.5);
   }
 });

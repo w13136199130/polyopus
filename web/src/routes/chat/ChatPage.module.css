@@ -20,16 +20,6 @@
   background: var(--surface);
 }
 
-.chatPane {
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  container-type: inline-size;
-  container-name: chat-pane;
-}
-
 .chatCol {
   flex: 1;
   position: relative;
