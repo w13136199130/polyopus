@@ -27,6 +27,9 @@ function props(overrides: Partial<Parameters<typeof ChatHeader>[0]> = {}) {
     thread,
     agent: undefined,
     modelLabel: "FakeModel",
+    activityOpen: false,
+    activityAvailable: true,
+    onToggleActivity: vi.fn(),
     dockOpen: false,
     onToggleDock: vi.fn(),
     railOpen: true,
@@ -94,5 +97,22 @@ describe("ChatHeader context ring (G-CHAT-03)", () => {
     );
     expect(button).toHaveAttribute("aria-label", "估算上下文用量 35%");
     expect(button).toHaveTextContent("估算 35%");
+  });
+});
+
+describe("ChatHeader activity rail toggle", () => {
+  it("opens the execution sidebar and hides the control when unavailable", async () => {
+    const onToggleActivity = vi.fn();
+    const { rerender } = render(
+      <ChatHeader
+        {...props({ activityAvailable: true, onToggleActivity })}
+      />,
+    );
+    const button = screen.getByTestId("activity-toggle");
+    expect(button).toHaveAttribute("aria-pressed", "false");
+    await userEvent.click(button);
+    expect(onToggleActivity).toHaveBeenCalledTimes(1);
+    rerender(<ChatHeader {...props({ activityAvailable: false })} />);
+    expect(screen.queryByTestId("activity-toggle")).toBeNull();
   });
 });

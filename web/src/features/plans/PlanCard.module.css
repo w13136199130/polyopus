@@ -2,10 +2,11 @@
   width: 100%;
   max-width: 920px;
   margin: 0 auto 10px;
-  padding: 12px 14px;
-  border: 1px solid var(--primary-border);
+  padding: 10px 12px;
+  border: 1px solid var(--line-2);
   border-radius: 12px;
-  background: var(--primary-soft);
+  background: var(--surface);
+  box-shadow: var(--shadow-1);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -24,6 +25,65 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
+}
+
+.headActions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+
+.progress {
+  padding: 1px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--text-3);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.progress[data-complete="true"] {
+  border-color: var(--green-border);
+  background: var(--green-soft);
+  color: var(--green);
+}
+
+.collapse {
+  width: 24px;
+  height: 24px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+}
+
+.collapse:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.chevron {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: transform 0.12s ease;
+}
+
+.chevronOpen {
+  transform: rotate(90deg);
 }
 
 .mark {
@@ -66,16 +126,16 @@
   list-style: none;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 2px;
 }
 
 .task {
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  padding: 6px 8px;
+  padding: 5px 2px;
   border-radius: 8px;
-  background: var(--surface);
+  background: transparent;
 }
 
 .taskIcon {
@@ -87,6 +147,10 @@
 
 .task[data-task-status="failed"] .taskIcon {
   color: var(--danger);
+}
+
+.task[data-task-status="done"] .taskIcon {
+  color: var(--green);
 }
 
 .task[data-task-status="needs_approval"] .taskIcon {

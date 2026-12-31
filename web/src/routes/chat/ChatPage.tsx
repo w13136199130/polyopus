@@ -182,6 +182,7 @@ export function ChatPage() {
   const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const {
     rootRef,
+    activityOpen, setActivityOpen, activityVisible, activityAvailable,
     dockOpen, setDockOpen,
     dockWidth, setDockWidth, dockResizing,
     railOpen, setRailOpen,
@@ -722,9 +723,22 @@ export function ChatPage() {
           agent={activeAgent}
           modelLabel={selectedModel || modelLabel}
           mode={mode === "ask" ? "Ask" : mode === "plan" ? "Plan" : "Act"}
+          activityOpen={activityOpen}
+          activityAvailable={activityAvailable}
+          onToggleActivity={() => {
+            const open = !activityOpen || dockOpen;
+            if (open) {
+              setWorkspaceOpen(false);
+              setDockOpen(false);
+            }
+            setActivityOpen(open);
+          }}
           dockOpen={dockOpen}
           onToggleDock={() => {
-            if (!dockOpen) setWorkspaceOpen(false);
+            if (!dockOpen) {
+              setWorkspaceOpen(false);
+              setActivityOpen(false);
+            }
             setDockOpen(!dockOpen);
           }}
           railOpen={railOpen}
@@ -762,12 +776,6 @@ export function ChatPage() {
                   onChange={patchSession}
                 />
                 <BranchContextNotice branchMeta={activeThread?.branchMeta} />
-                <RunPanel
-                  threadId={threadId}
-                  trace={traceQuery.data?.items}
-                  readOnly={threadReadOnly || !canWrite}
-                />
-                <PlanCard threadId={threadId} readOnly={threadReadOnly || !canWrite} />
               </>
             ) : null}
 
@@ -799,6 +807,7 @@ export function ChatPage() {
                 workspaceScope={workspaceScope}
                 onPreviewFile={(path) => {
                   setDockOpen(true);
+                  setActivityOpen(false);
                   setDockTab("workspace");
                   setRequestedPreview({ path, key: Date.now() });
                 }}
@@ -865,6 +874,10 @@ export function ChatPage() {
               missingProvider={modelSource === "none"}
             />
 
+            {threadId ? (
+              <PlanCard threadId={threadId} readOnly={threadReadOnly || !canWrite} />
+            ) : null}
+
             <Composer
               disabled={!canWrite || threadReadOnly || modelUnavailable || messagesQuery.isError}
               status={snapshot.status}
@@ -914,6 +927,15 @@ export function ChatPage() {
               onRemoveQueued={handleRemoveQueued}
             />
           </div>
+
+          {threadId && activityVisible ? (
+            <RunPanel
+              threadId={threadId}
+              trace={traceQuery.data?.items}
+              readOnly={threadReadOnly || !canWrite}
+              onClose={() => setActivityOpen(false)}
+            />
+          ) : null}
 
           {dockOpen ? (
             <div

@@ -72,6 +72,7 @@ describe("PlanCard", () => {
   it("renders task states and confirms execution by plan_id + revision", async () => {
     render(<PlanCard threadId="th_1" />);
     expect(screen.getByTestId("plan-card")).toHaveTextContent("发布检查计划");
+    expect(screen.getByTestId("plan-progress")).toHaveTextContent("任务 1/2 已完成");
     expect(screen.getByTestId("plan-task-t1")).toHaveAttribute(
       "data-task-status", "done",
     );
@@ -95,6 +96,18 @@ describe("PlanCard", () => {
     expect(input.planId).toBe("pl_1");
     expect(input.baseRevision).toBe(1);
     expect(input.payload.tasks[0].id).toBe("t1");
+  });
+
+  it("collapses the task list and keeps completion progress in the header", async () => {
+    render(<PlanCard threadId="th_1" />);
+    expect(screen.getByTestId("plan-task-t1")).toBeInTheDocument();
+    await userEvent.click(screen.getByTestId("plan-collapse"));
+    expect(screen.queryByTestId("plan-task-t1")).toBeNull();
+    expect(screen.getByTestId("plan-progress")).toHaveTextContent("任务 1/2 已完成");
+    expect(screen.getByTestId("plan-execute")).toBeInTheDocument();
+    expect(screen.getByTestId("plan-collapse")).toHaveAttribute(
+      "aria-expanded", "false",
+    );
   });
 
   it("cancels the current revision and hides execute once running", async () => {

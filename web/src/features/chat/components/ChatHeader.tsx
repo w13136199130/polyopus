@@ -14,6 +14,9 @@ interface Props {
   agent: AgentRow | undefined;
   modelLabel: string;
   mode?: string;
+  activityOpen: boolean;
+  activityAvailable: boolean;
+  onToggleActivity: () => void;
   dockOpen: boolean;
   onToggleDock: () => void;
   railOpen: boolean;
@@ -49,6 +52,7 @@ function initials(name: string | undefined): string {
  */
 export function ChatHeader({
   thread, fallbackTitle, agent, modelLabel, mode = "Act", dockOpen,
+  activityOpen, activityAvailable, onToggleActivity,
   onToggleDock, railOpen, onToggleRail, compact = false, onShare, onExport,
   onRename, onPin, onBranch, onDelete, onUpgrade, onOpenSessions, onOpenContext,
   contextUsage = null,
@@ -199,6 +203,24 @@ export function ChatHeader({
         >
           {ct("↗ 共享")}
         </Button>
+      ) : null}
+      {activityAvailable ? (
+        <button
+          type="button"
+          className={`${styles.dockBtn} ${activityOpen ? styles.dockOn : ""}`}
+          data-testid="activity-toggle"
+          onClick={onToggleActivity}
+          aria-pressed={activityOpen}
+          title={activityOpen
+            ? ct("收起执行面板")
+            : ct("打开执行面板（子智能体 / 后台任务）")}
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M8 6h12M8 12h12M8 18h12" />
+            <path d="M4 6h.01M4 12h.01M4 18h.01" />
+          </svg>
+          <span className={styles.dockLabel}>{ct("执行")}</span>
+        </button>
       ) : null}
       <button
         type="button"

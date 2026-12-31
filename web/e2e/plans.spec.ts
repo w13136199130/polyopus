@@ -4,6 +4,8 @@ import { expect, test } from "@playwright/test";
 
 const PASSWORD = "chat-e2e";
 
+test.use({ viewport: { width: 1500, height: 900 } });
+
 async function login(page: import("@playwright/test").Page) {
   await page.goto("/");
   await page.getByLabel("用户名").fill("admin");
@@ -47,16 +49,19 @@ test("plan: confirm a structured plan and follow task states", async ({ page }) 
   await expect(page.getByTestId("plan-task-t1"))
     .toHaveAttribute("data-task-status", "done", { timeout: 20_000 });
   await expect(page.getByTestId("plan-card")).toContainText("已完成");
-  await expect(page.getByTestId("run-panel")).toContainText(
-    "当前没有正在执行的任务",
+  await expect(page.getByTestId("run-section-background")).toContainText(
+    "后台任务",
   );
-  await page.getByTestId("run-history-toggle").click();
   const mainRun = page.locator(
     '[data-testid^="run-row-"][data-run-kind="main"]',
   ).first();
   await expect(mainRun).toHaveAttribute("data-run-state", "completed");
   await mainRun.click();
   await expect(page.getByTestId("run-detail")).toContainText("run_");
+  await page.getByTestId("activity-hide").click();
+  await expect(page.getByTestId("run-panel")).toHaveCount(0);
+  await page.getByTestId("activity-toggle").click();
+  await expect(page.getByTestId("run-panel")).toBeVisible();
   // The confirm button is tied to plan_id + revision and is idempotent.
   const replay = await page.request.post(
     `/api/v1/plans/${plan.planId}/execute`,

@@ -14,6 +14,7 @@ import {
 } from "react";
 import type { DockTab } from "@/features/chat/components/Dock";
 import {
+  ACTIVITY_OPEN_KEY,
   DOCK_KEY,
   DOCK_MIN,
   DOCK_TAB_KEY,
@@ -41,6 +42,12 @@ export interface ChatPageLayoutState {
   dockWidth: number;
   setDockWidth: Dispatch<SetStateAction<number>>;
   dockResizing: boolean;
+  activityOpen: boolean;
+  setActivityOpen: Dispatch<SetStateAction<boolean>>;
+  /** Activity rail is hidden on narrow viewports; state is remembered. */
+  activityVisible: boolean;
+  /** The execution rail can be opened at this viewport width. */
+  activityAvailable: boolean;
   railOpen: boolean;
   setRailOpen: Dispatch<SetStateAction<boolean>>;
   railWidth: number;
@@ -65,6 +72,9 @@ export function useChatPageLayout(): ChatPageLayoutState {
   const [dockOpen, setDockOpen] = useState(() => readBool(DOCK_KEY, false));
   const [dockWidth, setDockWidth] = useState(readDockWidth);
   const [dockResizing, setDockResizing] = useState(false);
+  const [activityOpen, setActivityOpen] = useState(
+    () => readBool(ACTIVITY_OPEN_KEY, true),
+  );
   const [railOpen, setRailOpen] = useState(() => readBool(RAIL_OPEN_KEY, true));
   const [railWidth, setRailWidth] = useState(readRailWidth);
   const [railResizing, setRailResizing] = useState(false);
@@ -74,6 +84,8 @@ export function useChatPageLayout(): ChatPageLayoutState {
   const [dockTab, setDockTab] = useState<DockTab>(readTab);
   const [workspaceOpen, setWorkspaceOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const activityAvailable = rootWidth === 0 || rootWidth >= 900;
+  const activityVisible = activityOpen && activityAvailable;
 
   useEffect(() => {
     const element = rootRef.current;
@@ -88,6 +100,16 @@ export function useChatPageLayout(): ChatPageLayoutState {
   useEffect(() => {
     writeStorage(DOCK_KEY, dockOpen ? "1" : "0");
   }, [dockOpen]);
+
+  useEffect(() => {
+    writeStorage(ACTIVITY_OPEN_KEY, activityOpen ? "1" : "0");
+  }, [activityOpen]);
+
+  // Dock and the execution rail both live on the right. Opening one replaces
+  // the other instead of squeezing the chat column below its usable minimum.
+  useEffect(() => {
+    if (dockOpen && activityOpen) setActivityOpen(false);
+  }, [dockOpen, activityOpen]);
 
   useEffect(() => {
     writeStorage(DOCK_TAB_KEY, dockTab);
@@ -119,16 +141,19 @@ export function useChatPageLayout(): ChatPageLayoutState {
     if (rootWidth <= 0) return;
     function clamp() {
       setDockWidth((current) => Math.min(
-        current, maxDockWidth(rootWidth, railWidth, railOpen),
+        current, maxDockWidth(rootWidth, railWidth, railOpen, activityVisible),
       ));
       setRailWidth((current) => Math.min(
         current,
         maxRailWidth(
           rootWidth, dockOpen, dockWidth, workspaceOpen, workspaceWidth,
+          activityVisible,
         ),
       ));
       setWorkspaceWidth((current) => Math.min(
-        current, maxWorkspaceWidth(rootWidth, railWidth, railOpen),
+        current, maxWorkspaceWidth(
+          rootWidth, railWidth, railOpen, activityVisible,
+        ),
       ));
     }
     clamp();
@@ -136,13 +161,15 @@ export function useChatPageLayout(): ChatPageLayoutState {
     return () => window.removeEventListener("resize", clamp);
   }, [
     rootWidth, railWidth, railOpen, dockOpen, dockWidth, workspaceOpen,
-    workspaceWidth,
+    workspaceWidth, activityVisible,
   ]);
 
   function beginDockResize(event: ReactPointerEvent<HTMLDivElement>) {
     event.preventDefault();
     setDockResizing(true);
-    const max = maxDockWidth(rootWidth, railWidth, railOpen);
+    const max = maxDockWidth(
+      rootWidth, railWidth, railOpen, activityVisible,
+    );
     document.body.style.cursor = "col-resize";
     document.body.style.userSelect = "none";
     function move(moveEvent: PointerEvent) {
@@ -170,6 +197,7 @@ export function useChatPageLayout(): ChatPageLayoutState {
     const startWidth = railWidth;
     const max = maxRailWidth(
       rootWidth, dockOpen, dockWidth, workspaceOpen, workspaceWidth,
+      activityVisible,
     );
     document.body.style.cursor = "col-resize";
     document.body.style.userSelect = "none";
@@ -196,7 +224,9 @@ export function useChatPageLayout(): ChatPageLayoutState {
     setWorkspaceResizing(true);
     const startX = event.clientX;
     const startWidth = workspaceWidth;
-    const max = maxWorkspaceWidth(rootWidth, railWidth, railOpen);
+    const max = maxWorkspaceWidth(
+      rootWidth, railWidth, railOpen, activityVisible,
+    );
     document.body.style.cursor = "col-resize";
     document.body.style.userSelect = "none";
     function move(moveEvent: PointerEvent) {
@@ -217,11 +247,16 @@ export function useChatPageLayout(): ChatPageLayoutState {
     window.addEventListener("pointerup", stop);
   }
 
-  const dockMaxWidth = maxDockWidth(rootWidth, railWidth, railOpen);
+  const dockMaxWidth = maxDockWidth(
+    rootWidth, railWidth, railOpen, activityVisible,
+  );
   const railMaxWidth = maxRailWidth(
     rootWidth, dockOpen, dockWidth, workspaceOpen, workspaceWidth,
+    activityVisible,
   );
-  const workspaceMaxWidth = maxWorkspaceWidth(rootWidth, railWidth, railOpen);
+  const workspaceMaxWidth = maxWorkspaceWidth(
+    rootWidth, railWidth, railOpen, activityVisible,
+  );
 
   return {
     rootRef,
@@ -230,6 +265,10 @@ export function useChatPageLayout(): ChatPageLayoutState {
     dockWidth,
     setDockWidth,
     dockResizing,
+    activityOpen,
+    setActivityOpen,
+    activityVisible,
+    activityAvailable,
     railOpen,
     setRailOpen,
     railWidth,

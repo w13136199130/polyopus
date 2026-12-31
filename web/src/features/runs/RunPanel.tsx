@@ -1,9 +1,9 @@
 /**
- * P1-06 run visibility, presented as live progress first and an optional
- * collapsed run history — not a permanent checklist of every finished run.
+ * P1-06 execution sidebar (DSH-style): collapsible subagent and background
+ * task sections with live state, completion marks and inline run details.
  */
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiErrorMessage } from "@/lib/api/client";
 import { threads, teams } from "@/lib/api/endpoints";
@@ -38,9 +38,50 @@ const STATE_LABEL: Record<string, string> = {
   skipped: "已跳过",
 };
 
+const STATE_GLYPH: Record<string, string> = {
+  pending: "○",
+  running: "◌",
+  waiting_approval: "⏸",
+  waiting_input: "⏸",
+  completed: "✓",
+  failed: "×",
+  cancelled: "–",
+  skipped: "–",
+  indeterminate: "?",
+};
+
 const ACTIVE_STATES = new Set([
   "pending", "running", "waiting_approval", "waiting_input",
 ]);
+
+type RunSection = "subagents" | "background";
+
+function stateTone(state: string): string {
+  if (state === "completed") return "completed";
+  if (state === "failed" || state === "indeterminate") return "failed";
+  if (ACTIVE_STATES.has(state)) return "active";
+  return "muted";
+}
+
+function StatusMark({
+  state, label, small = false,
+}: {
+  state: string;
+  label: string;
+  small?: boolean;
+}) {
+  return (
+    <span
+      className={`${styles.status} ${styles[`status_${stateTone(state)}`]} ${
+        small ? styles.statusSmall : ""
+      }`}
+      aria-label={label}
+      title={label}
+    >
+      {STATE_GLYPH[state] ?? "○"}
+    </span>
+  );
+}
 
 function duration(run: AgentRunDto): string {
   if (!run.startedAt) return "";
@@ -108,31 +149,23 @@ function deriveSteps(run: AgentRunDto, trace: TraceEvent[] | undefined): Derived
   return [...map.values()];
 }
 
-function depthOf(run: AgentRunDto, byId: Map<string, AgentRunDto>): number {
-  let depth = 0;
-  let parentId = run.parentRunId;
-  const seen = new Set([run.runId]);
-  while (parentId && byId.has(parentId) && !seen.has(parentId) && depth < 4) {
-    seen.add(parentId);
-    depth += 1;
-    parentId = byId.get(parentId)?.parentRunId ?? null;
-  }
-  return depth;
-}
-
 export function RunPanel({
-  threadId, trace, readOnly = false,
+  threadId, trace, readOnly = false, onClose,
 }: {
   threadId: string;
   trace?: TraceEvent[];
   readOnly?: boolean;
+  onClose?: () => void;
 }) {
   const ct = useChatT();
   const client = useQueryClient();
   const runsQuery = useThreadAgentRuns(threadId);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [showHistory, setShowHistory] = useState(false);
   const [error, setError] = useState("");
+  const [collapsed, setCollapsed] = useState<Record<RunSection, boolean>>({
+    subagents: false,
+    background: false,
+  });
   const items = runsQuery.data?.items ?? [];
   const selected = items.find((run) => run.runId === selectedId) ?? null;
   const mainSteps = useRunSteps(selected?.kind === "main" ? selected.runId : null);
@@ -144,13 +177,22 @@ export function RunPanel({
     queryFn: () => threads.messages(transcriptThread as string),
     enabled: transcriptThread !== null,
   });
-  if (!items.length) return null;
 
-  const activeItems = items.filter((run) => ACTIVE_STATES.has(run.state));
-  const historyItems = [...items].sort((left, right) => (
+  useEffect(() => {
+    setSelectedId(null);
+    setError("");
+  }, [threadId]);
+
+  const newestFirst = (runs: AgentRunDto[]) => [...runs].sort((left, right) => (
     (right.startedAt ?? right.updatedAt) - (left.startedAt ?? left.updatedAt)
   ));
-  const byId = new Map(items.map((run) => [run.runId, run]));
+  const subagentRuns = newestFirst(items.filter((run) => (
+    run.kind === "subagent" || run.kind === "team_member"
+  )));
+  const backgroundRuns = newestFirst(items.filter((run) => (
+    run.kind === "main" || run.kind === "team"
+  )));
+  const active = items.filter((run) => ACTIVE_STATES.has(run.state)).length;
   const stateText = (state: string) => ct(STATE_LABEL[state] ?? "未知状态");
   const titleOf = (run: AgentRunDto) => (
     run.task || run.agentName
@@ -167,13 +209,10 @@ export function RunPanel({
       }))
     : derived.map((step) => ({ ...step, retryable: false }));
 
-  const toggleHistory = () => {
-    if (showHistory && selected) {
-      setSelectedId((current) => (
-        current && !ACTIVE_STATES.has(selected.state) ? null : current
-      ));
-    }
-    setShowHistory((current) => !current);
+  const toggleSection = (section: RunSection) => {
+    setCollapsed((current) => ({
+      ...current, [section]: !current[section],
+    }));
   };
 
   const cancelRun = async (run: AgentRunDto) => {
@@ -192,209 +231,206 @@ export function RunPanel({
     }
   };
 
-  const idleSummary = (
-    <>
-      <span className={styles.count} data-testid="run-counts">
-        {ct("当前没有正在执行的任务")}
-      </span>
-      <button
-        type="button"
-        className={styles.historyToggle}
-        data-testid="run-history-toggle"
-        aria-expanded={showHistory}
-        onClick={toggleHistory}
-      >
-        {ct("运行记录 {n}", { n: items.length })}
-      </button>
-    </>
-  );
-
-  if (!activeItems.length && !showHistory && !selected) {
+  const renderDetail = () => {
+    if (!selected) return null;
     return (
-      <section className={`${styles.panel} ${styles.idlePanel}`} data-testid="run-panel">
-        <div className={styles.head}>{idleSummary}</div>
-      </section>
-    );
-  }
-
-  return (
-    <section className={styles.panel} data-testid="run-panel">
-      <header className={styles.head}>
-        <div className={styles.headCopy}>
-          <strong>{ct("当前进度")}</strong>
-          <span className={styles.count} data-testid="run-counts">
-            {activeItems.length
-              ? ct("{n} 个任务进行中", { n: activeItems.length })
-              : ct("当前没有正在执行的任务")}
-          </span>
+      <div className={styles.detail} data-testid="run-detail">
+        <div className={styles.detailMeta}>
+          <span>{selected.runId}</span>
+          {selected.taskId ? <span>{ct("任务 {id}", { id: selected.taskId })}</span> : null}
+          {selected.planId ? <span>{ct("计划 {id}", { id: selected.planId })}</span> : null}
         </div>
-        <button
-          type="button"
-          className={styles.historyToggle}
-          data-testid="run-history-toggle"
-          aria-expanded={showHistory}
-          onClick={toggleHistory}
-        >
-          {showHistory
-            ? ct("收起运行记录")
-            : ct("运行记录 {n}", { n: items.length })}
-        </button>
-      </header>
-      {activeItems.length ? (
-        <div className={styles.activeList} data-testid="run-active">
-          {activeItems.map((run) => {
-            const open = selectedId === run.runId;
-            return (
-              <article
-                key={run.runId}
-                className={styles.activeCard}
-                data-testid={`run-active-${run.runId}`}
+        {selected.result?.summary ? (
+          <p className={styles.result}>{selected.result.summary}</p>
+        ) : null}
+        {selected.error?.message || selected.error?.code ? (
+          <p className={styles.error} data-testid="run-error">
+            {selected.error.code ? `${selected.error.code}: ` : ""}
+            {selected.error.message ?? ""}
+          </p>
+        ) : null}
+        {selected.artifacts?.length ? (
+          <ul className={styles.artifacts}>
+            {selected.artifacts.map((item) => (
+              <li key={item.artifactId ?? item.ref}>
+                {item.kind} · {item.artifactId} {item.ref}
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        {stepRows.length ? (
+          <ul className={styles.steps} data-testid="run-steps">
+            {stepRows.map((step) => (
+              <li key={step.id} data-testid={`run-step-${step.id}`} data-step-status={step.status}>
+                <StatusMark
+                  state={step.status}
+                  label={stateText(step.status)}
+                  small
+                />
+                <span>{step.label}</span>
+                {step.error?.message ? (
+                  <span className={styles.error}>{step.error.code}: {step.error.message}</span>
+                ) : null}
+                {"retryable" in step && step.retryable && selected.kind === "main" ? (
+                  <button
+                    type="button"
+                    className={styles.link}
+                    data-testid={`run-retry-${step.id}`}
+                    disabled={retry.isPending}
+                    onClick={() => {
+                      retry.mutateAsync({
+                        runId: selected.runId, stepId: step.id,
+                      }).catch((reason: unknown) => setError(apiErrorMessage(reason)));
+                    }}
+                  >
+                    {ct("重试")}
+                  </button>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        {transcriptThread ? (
+          <details className={styles.transcript} data-testid="run-transcript">
+            <summary>{ct("子会话 transcript（只读）")}</summary>
+            {transcript.isLoading ? <p>{ct("加载中…")}</p> : null}
+            {((transcript.data as { items?: Array<{ messageId: string; role: string; content: string }> } | undefined)?.items ?? [])
+              .slice(-12)
+              .map((message) => (
+                <p key={message.messageId} className={styles.message}>
+                  <b>{message.role}</b> {message.content}
+                </p>
+              ))}
+          </details>
+        ) : null}
+        {!readOnly && ACTIVE_STATES.has(selected.state)
+          && (selected.kind === "main" || selected.kind === "team") ? (
+            <div className={styles.actions}>
+              <Button
+                size="sm"
+                variant="secondary"
+                data-testid="run-cancel"
+                onClick={() => void cancelRun(selected)}
+              >
+                {ct("取消运行")}
+              </Button>
+            </div>
+          ) : null}
+        {error ? <p className={styles.error} role="alert">{error}</p> : null}
+      </div>
+    );
+  };
+
+  const renderRuns = (runs: AgentRunDto[], empty: string) => {
+    if (!runs.length) return <p className={styles.empty}>{empty}</p>;
+    return (
+      <div className={styles.list}>
+        {runs.map((run) => {
+          const open = selectedId === run.runId;
+          return (
+            <div
+              key={run.runId}
+              className={styles.runItem}
+              data-testid={`run-item-${run.runId}`}
+            >
+              <button
+                type="button"
+                className={`${styles.run} ${open ? styles.runActive : ""}`}
+                data-testid={`run-row-${run.runId}`}
                 data-run-kind={run.kind}
                 data-run-state={run.state}
+                aria-expanded={open}
+                onClick={() => {
+                  setError("");
+                  setSelectedId(open ? null : run.runId);
+                }}
               >
-                <div className={styles.activeInfo}>
-                  <span className={styles.pulse} aria-hidden="true" />
-                  <div className={styles.activeCopy}>
-                    <span className={styles.activeTitle}>{titleOf(run)}</span>
-                    <span className={styles.meta}>
-                      {stateText(run.state)} · {ct(KIND_LABEL[run.kind] ?? run.kind)}
-                      {run.model ? ` · ${run.model}` : ""}{duration(run) ? ` · ${duration(run)}` : ""}
-                    </span>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  className={styles.link}
-                  data-testid={`run-process-${run.runId}`}
-                  aria-expanded={open}
-                  onClick={() => setSelectedId(open ? null : run.runId)}
-                >
-                  {open ? ct("收起过程") : ct("查看过程")}
-                </button>
-              </article>
-            );
-          })}
-        </div>
-      ) : null}
-      {showHistory ? (
-        <div className={styles.list} data-testid="run-history">
-          {historyItems.map((run) => (
-            <button
-              type="button"
-              key={run.runId}
-              className={`${styles.run} ${selectedId === run.runId ? styles.runActive : ""}`}
-              data-testid={`run-row-${run.runId}`}
-              data-run-kind={run.kind}
-              data-run-state={run.state}
-              style={{ paddingLeft: `${6 + Math.min(depthOf(run, byId), 4) * 14}px` }}
-              onClick={() => setSelectedId(selectedId === run.runId ? null : run.runId)}
-            >
-              <span className={styles.runMain}>
-                <span className={styles.runTitle}>{titleOf(run)}</span>
-                <span className={styles.meta}>
-                  {ct(KIND_LABEL[run.kind] ?? run.kind)}
-                  {run.model ? ` · ${run.model}` : ""}{duration(run) ? ` · ${duration(run)}` : ""}
-                  {run.usage?.inputTokens ? ` · ${run.usage.inputTokens}+${run.usage.outputTokens ?? 0}` : ""}
+                <StatusMark state={run.state} label={stateText(run.state)} />
+                <span className={styles.runMain}>
+                  <span className={styles.runTitle}>{titleOf(run)}</span>
+                  <span className={styles.meta}>
+                    {stateText(run.state)}
+                    {duration(run) ? ` · ${duration(run)}` : ""}
+                  </span>
                 </span>
-              </span>
-              <span className={styles.runState}>{stateText(run.state)}</span>
-            </button>
-          ))}
-        </div>
-      ) : null}
-      {selected ? (
-        <div className={styles.detail} data-testid="run-detail">
-          <div className={styles.detailHead}>
-            <strong className={styles.detailTitle}>{titleOf(selected)}</strong>
-            <button
-              type="button"
-              className={styles.link}
-              onClick={() => setSelectedId(null)}
-            >
-              {ct("收起")}
-            </button>
-          </div>
-          <div className={styles.detailMeta}>
-            <span>{stateText(selected.state)}</span>
-            <span>{selected.runId}</span>
-            {selected.taskId ? <span>{ct("任务 {id}", { id: selected.taskId })}</span> : null}
-            {selected.planId ? <span>{ct("计划 {id}", { id: selected.planId })}</span> : null}
-          </div>
-          {selected.result?.summary ? (
-            <p className={styles.result}>{selected.result.summary}</p>
-          ) : null}
-          {selected.error?.message || selected.error?.code ? (
-            <p className={styles.error} data-testid="run-error">
-              {selected.error.code ? `${selected.error.code}: ` : ""}
-              {selected.error.message ?? ""}
-            </p>
-          ) : null}
-          {selected.artifacts?.length ? (
-            <ul className={styles.artifacts}>
-              {selected.artifacts.map((item) => (
-                <li key={item.artifactId ?? item.ref}>
-                  {item.kind} · {item.artifactId} {item.ref}
-                </li>
-              ))}
-            </ul>
-          ) : null}
-          {stepRows.length ? (
-            <ul className={styles.steps} data-testid="run-steps">
-              {stepRows.map((step) => (
-                <li key={step.id} data-testid={`run-step-${step.id}`} data-step-status={step.status}>
-                  <span>{step.label}</span>
-                  <span className={styles.stepState}>{stateText(step.status)}</span>
-                  {step.error?.message ? (
-                    <span className={styles.error}>{step.error.code}: {step.error.message}</span>
-                  ) : null}
-                  {"retryable" in step && step.retryable && selected.kind === "main" ? (
-                    <button
-                      type="button"
-                      className={styles.link}
-                      data-testid={`run-retry-${step.id}`}
-                      disabled={retry.isPending}
-                      onClick={() => {
-                        retry.mutateAsync({
-                          runId: selected.runId, stepId: step.id,
-                        }).catch((reason: unknown) => setError(apiErrorMessage(reason)));
-                      }}
-                    >
-                      {ct("重试")}
-                    </button>
-                  ) : null}
-                </li>
-              ))}
-            </ul>
-          ) : null}
-          {transcriptThread ? (
-            <details className={styles.transcript} data-testid="run-transcript">
-              <summary>{ct("子会话 transcript（只读）")}</summary>
-              {transcript.isLoading ? <p>{ct("加载中…")}</p> : null}
-              {((transcript.data as { items?: Array<{ messageId: string; role: string; content: string }> } | undefined)?.items ?? [])
-                .slice(-12)
-                .map((message) => (
-                  <p key={message.messageId} className={styles.message}>
-                    <b>{message.role}</b> {message.content}
-                  </p>
-                ))}
-            </details>
-          ) : null}
-          {!readOnly && ACTIVE_STATES.has(selected.state)
-            && (selected.kind === "main" || selected.kind === "team") ? (
-              <div className={styles.actions}>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  data-testid="run-cancel"
-                  onClick={() => void cancelRun(selected)}
+                <svg
+                  className={`${styles.chevron} ${open ? styles.chevronOpen : ""}`}
+                  viewBox="0 0 24 24"
+                  aria-hidden="true"
                 >
-                  {ct("取消运行")}
-                </Button>
-              </div>
-            ) : null}
-          {error ? <p className={styles.error} role="alert">{error}</p> : null}
-        </div>
+                  <path d="m9 6 6 6-6 6" />
+                </svg>
+              </button>
+              {open ? renderDetail() : null}
+            </div>
+          );
+        })}
+      </div>
+    );
+  };
+
+  const renderSection = (
+    section: RunSection, title: string, runs: AgentRunDto[], empty: string,
+  ) => {
+    const open = !collapsed[section];
+    return (
+      <section
+        className={styles.section}
+        data-testid={`run-section-${section}`}
+      >
+        <button
+          type="button"
+          className={styles.sectionHead}
+          aria-expanded={open}
+          onClick={() => toggleSection(section)}
+        >
+          <span className={styles.sectionTitle}>{title}</span>
+          <span className={styles.sectionCount}>{runs.length}</span>
+          <svg
+            className={`${styles.chevron} ${open ? styles.chevronOpen : ""}`}
+            viewBox="0 0 24 24"
+            aria-hidden="true"
+          >
+            <path d="m9 6 6 6-6 6" />
+          </svg>
+        </button>
+        {open ? renderRuns(runs, empty) : null}
+      </section>
+    );
+  };
+
+  return (
+    <aside
+      className={styles.rail}
+      data-testid="run-panel"
+      aria-label={ct("执行面板")}
+    >
+      <header className={styles.railHead}>
+        <strong>{ct("执行")}</strong>
+        <span className={styles.railCount} data-testid="run-counts">
+          {active > 0 ? ct("{n} 进行中", { n: active }) : ct("空闲")}
+        </span>
+      </header>
+      <div className={styles.body}>
+        {renderSection(
+          "subagents", ct("子智能体"), subagentRuns, ct("暂无子智能体"),
+        )}
+        {renderSection(
+          "background", ct("后台任务"), backgroundRuns, ct("暂无后台任务"),
+        )}
+      </div>
+      {onClose ? (
+        <footer className={styles.footer}>
+          <button
+            type="button"
+            className={styles.hide}
+            data-testid="activity-hide"
+            onClick={onClose}
+          >
+            {ct("收起")}
+          </button>
+        </footer>
       ) : null}
-    </section>
+    </aside>
   );
 }

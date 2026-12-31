@@ -16,11 +16,21 @@ const mocks = vi.hoisted(() => ({
     error: null, artifacts: [], startedAt: 100, endedAt: null,
     updatedAt: 101, task: "调查",
   } as AgentRunDto,
+  subagent: {
+    runId: "run_sub", kind: "subagent", parentRunId: "run_1",
+    source: "delegation", state: "completed", sourceState: "completed",
+    threadId: "th_1", turnId: "tu_1", teamId: null, taskId: null,
+    planId: null, model: "m2", usage: {}, result: null, error: null,
+    artifacts: [], startedAt: 90, endedAt: 100, updatedAt: 100,
+    task: "调研 A", agentName: "子智能体 A",
+  } as AgentRunDto,
 }));
 
 vi.mock("@/lib/api/endpoints", () => ({
   agentRuns: {
-    list: vi.fn(async () => ({ items: [mocks.run], nextCursor: null })),
+    list: vi.fn(async () => ({
+      items: [mocks.run, mocks.subagent], nextCursor: null,
+    })),
     get: vi.fn(),
   },
   runs: {
@@ -38,7 +48,7 @@ vi.mock("@/lib/api/endpoints", () => ({
   teams: { stop: vi.fn() },
 }));
 
-describe("RunPanel", () => {
+describe("RunPanel execution sidebar", () => {
   beforeEach(() => {
     mocks.retryStep.mockClear();
     mocks.stopTurn.mockClear();
@@ -47,21 +57,32 @@ describe("RunPanel", () => {
     mocks.run.endedAt = null;
   });
 
-  it("shows running runs, real failed steps, retry and cancel", async () => {
+  it("groups subagents and background runs with completion marks and inline details", async () => {
+    const onClose = vi.fn();
     const client = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
     render(
       <QueryClientProvider client={client}>
-        <RunPanel threadId="th_1" />
+        <RunPanel threadId="th_1" onClose={onClose} />
       </QueryClientProvider>,
     );
     await waitFor(() => expect(screen.getByTestId("run-panel")).toBeInTheDocument());
-    expect(screen.getByTestId("run-counts")).toHaveTextContent("1 个任务进行中");
-    const active = screen.getByTestId("run-active-run_1");
-    expect(active).toHaveAttribute("data-run-state", "running");
-    expect(screen.queryByTestId("run-row-run_1")).toBeNull();
-    await userEvent.click(screen.getByTestId("run-process-run_1"));
+    await waitFor(() => expect(screen.getByTestId("run-counts")).toHaveTextContent(
+      "1 进行中",
+    ));
+    const subagents = screen.getByTestId("run-section-subagents");
+    const background = screen.getByTestId("run-section-background");
+    expect(subagents).toHaveTextContent("子智能体");
+    expect(subagents).toHaveTextContent("1");
+    expect(background).toHaveTextContent("后台任务");
+    const subagentRow = screen.getByTestId("run-row-run_sub");
+    expect(subagentRow).toHaveTextContent("✓");
+    expect(subagentRow).toHaveTextContent("已完成");
+    const mainRow = screen.getByTestId("run-row-run_1");
+    expect(mainRow).toHaveAttribute("data-run-state", "running");
+    expect(screen.queryByTestId("run-detail")).toBeNull();
+    await userEvent.click(mainRow);
     await waitFor(() => expect(screen.getByTestId("run-step-st_1")).toHaveAttribute(
       "data-step-status", "failed",
     ));
@@ -70,28 +91,11 @@ describe("RunPanel", () => {
     await waitFor(() => expect(mocks.retryStep).toHaveBeenCalledWith("run_1", "st_1"));
     await userEvent.click(screen.getByTestId("run-cancel"));
     await waitFor(() => expect(mocks.stopTurn).toHaveBeenCalledWith("th_1", "tu_1"));
-  });
 
-  it("keeps finished runs out of the chat until run history is opened", async () => {
-    mocks.run.state = "completed";
-    mocks.run.sourceState = "completed";
-    mocks.run.endedAt = 110;
-    const client = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
-    });
-    render(
-      <QueryClientProvider client={client}>
-        <RunPanel threadId="th_1" />
-      </QueryClientProvider>,
-    );
-    await waitFor(() => expect(screen.getByTestId("run-panel")).toBeInTheDocument());
-    expect(screen.getByTestId("run-counts")).toHaveTextContent("当前没有正在执行的任务");
+    await userEvent.click(screen.getByRole("button", { name: /后台任务/ }));
     expect(screen.queryByTestId("run-row-run_1")).toBeNull();
-    await userEvent.click(screen.getByTestId("run-history-toggle"));
-    expect(screen.getByTestId("run-row-run_1")).toHaveAttribute(
-      "data-run-state", "completed",
-    );
-    expect(screen.getByTestId("run-row-run_1")).toHaveTextContent("已完成");
-    expect(screen.getByTestId("run-row-run_1").textContent).not.toContain("✓");
+    expect(screen.getByTestId("run-row-run_sub")).toBeInTheDocument();
+    await userEvent.click(screen.getByTestId("activity-hide"));
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

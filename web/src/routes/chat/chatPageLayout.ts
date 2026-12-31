@@ -8,6 +8,7 @@ import type { DockTab } from "@/features/chat/components/Dock";
 export const DOCK_KEY = "poly:chat-dock";
 export const DOCK_TAB_KEY = "poly:chat-dock-tab";
 export const DOCK_WIDTH_KEY = "poly:chat-dock-width";
+export const ACTIVITY_OPEN_KEY = "poly:chat-activity-open";
 export const RAIL_OPEN_KEY = "poly:chat-rail-open";
 export const RAIL_WIDTH_KEY = "poly:chat-rail-width";
 export const WORKSPACE_WIDTH_KEY = "poly:chat-workspace-width";
@@ -20,6 +21,8 @@ export const WORKSPACE_MAX = 960;
 export const DOCK_DEFAULT = 400;
 export const RAIL_DEFAULT = 280;
 export const WORKSPACE_DEFAULT = 680;
+/** Width of the always-available execution sidebar (子智能体 / 后台任务). */
+export const ACTIVITY_WIDTH = 280;
 /** Fallback before the chat root has been measured. */
 const APP_SIDEBAR = 232;
 const CHAT_MIN = 320;
@@ -33,20 +36,22 @@ function availableWidth(rootWidth: number): number {
 
 export function maxDockWidth(
   rootWidth: number, railWidth: number, railOpen: boolean,
+  activityOpen = false,
 ): number {
   const rail = railOpen ? railWidth : 0;
+  const activity = activityOpen ? ACTIVITY_WIDTH : 0;
   return Math.max(
     DOCK_MIN,
     Math.min(
       DOCK_MAX,
-      availableWidth(rootWidth) - rail - CHAT_MIN - LAYOUT_GAP,
+      availableWidth(rootWidth) - rail - activity - CHAT_MIN - LAYOUT_GAP,
     ),
   );
 }
 
 export function maxRailWidth(
   rootWidth: number, dockOpen: boolean, dockWidth: number,
-  workspaceOpen = false, workspaceWidth = 0,
+  workspaceOpen = false, workspaceWidth = 0, activityOpen = false,
 ): number {
   return Math.max(
     RAIL_MIN,
@@ -54,6 +59,7 @@ export function maxRailWidth(
       RAIL_MAX,
       availableWidth(rootWidth)
         - (dockOpen ? dockWidth : 0)
+        - (activityOpen ? ACTIVITY_WIDTH : 0)
         - (workspaceOpen ? workspaceWidth : 0)
         - CHAT_MIN - LAYOUT_GAP,
     ),
@@ -62,12 +68,14 @@ export function maxRailWidth(
 
 export function maxWorkspaceWidth(
   rootWidth: number, railWidth: number, railOpen: boolean,
+  activityOpen = false,
 ): number {
   return Math.max(
     WORKSPACE_MIN,
     Math.min(
       WORKSPACE_MAX,
       availableWidth(rootWidth) - (railOpen ? railWidth : 0)
+        - (activityOpen ? ACTIVITY_WIDTH : 0)
         - CHAT_MIN - LAYOUT_GAP,
     ),
   );

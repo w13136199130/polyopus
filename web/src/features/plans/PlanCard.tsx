@@ -53,6 +53,7 @@ export function PlanCard({
   const revise = useRevisePlan();
   const cancel = useCancelPlan();
   const [editing, setEditing] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
   const [title, setTitle] = useState("");
   const [summary, setSummary] = useState("");
   const [tasksText, setTasksText] = useState("");
@@ -77,6 +78,8 @@ export function PlanCard({
     skipped: ct("跳过"),
     needs_approval: ct("等待审批"),
   } as Record<PlanTaskStatus, string>;
+  const totalTasks = plan.tasks.length;
+  const doneTasks = plan.tasks.filter((task) => task.status === "done").length;
 
   const openEditor = () => {
     setTitle(plan.title);
@@ -133,12 +136,42 @@ export function PlanCard({
             {planStatus}
           </span>
         </div>
-        <span className={styles.meta}>
-          {ct("确认计划后才会执行")}
-        </span>
+        <div className={styles.headActions}>
+          <span
+            className={styles.progress}
+            data-testid="plan-progress"
+            data-complete={totalTasks > 0 && doneTasks === totalTasks}
+          >
+            {totalTasks > 0
+              ? ct("任务 {done}/{total} 已完成", {
+                  done: doneTasks, total: totalTasks,
+                })
+              : ct("任务")}
+          </span>
+          {plan.status === "pending_confirmation" ? (
+            <span className={styles.meta}>{ct("确认计划后才会执行")}</span>
+          ) : null}
+          <button
+            type="button"
+            className={styles.collapse}
+            data-testid="plan-collapse"
+            aria-expanded={!collapsed}
+            aria-label={collapsed ? ct("展开任务列表") : ct("收起任务列表")}
+            title={collapsed ? ct("展开任务列表") : ct("收起任务列表")}
+            onClick={() => setCollapsed((current) => !current)}
+          >
+            <svg
+              className={`${styles.chevron} ${collapsed ? "" : styles.chevronOpen}`}
+              viewBox="0 0 24 24"
+              aria-hidden="true"
+            >
+              <path d="m9 6 6 6-6 6" />
+            </svg>
+          </button>
+        </div>
       </header>
-      {plan.summary ? <p className={styles.summary}>{plan.summary}</p> : null}
-      <ol className={styles.tasks}>
+      {!collapsed && plan.summary ? <p className={styles.summary}>{plan.summary}</p> : null}
+      {!collapsed ? <ol className={styles.tasks}>
         {plan.tasks.map((task) => (
           <li
             key={task.taskId}
@@ -178,8 +211,8 @@ export function PlanCard({
             </div>
           </li>
         ))}
-      </ol>
-      {plan.revisions.length > 1 ? (
+      </ol> : null}
+      {!collapsed && plan.revisions.length > 1 ? (
         <div className={styles.history}>
           {plan.revisions.map((item) => (
             <span key={item.revision}>
