@@ -50,7 +50,6 @@ for (const width of [1920, 1440, 1280, 1024]) {
 
 test("rail collapses and persists across reloads", async ({ page }) => {
   await login(page);
-  await page.goto("/tasks");
   await expect(page.getByTestId("rail-collapse")).toBeVisible();
   const chatLink = page.getByRole("link", { name: "对话" });
   // collapsed mode keeps the link reachable (title = accessible name) but

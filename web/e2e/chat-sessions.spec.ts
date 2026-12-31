@@ -588,7 +588,7 @@ test("chat: rail drags with a cap, collapses and restores", async ({ page }) => 
   expect((await rail.boundingBox())?.width ?? 0).toBeLessThan(460);
   await expect(page.getByLabel("消息输入框")).toBeVisible();
 
-  await page.getByTestId("rail-toggle").click();
+  await page.getByTestId("nav-chat-rail-toggle").click();
   await expect(page.getByRole("complementary", { name: "会话列表" })).toHaveCount(0);
   await expect(page.getByTestId("chat-header")).toBeVisible();
   await page.getByTestId("rail-toggle").click();

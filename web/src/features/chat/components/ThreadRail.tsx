@@ -42,8 +42,6 @@ interface Props {
   embedded?: boolean;
   /** Desktop rail width in px (drag handle in ChatPage). */
   width?: number;
-  /** Embedded inside the merged chat sidebar (no outer rail chrome). */
-  inline?: boolean;
 }
 
 interface ExpertGroup {
@@ -94,8 +92,7 @@ function sortThreads(list: Thread[], mode: SortMode): Thread[] {
 export function ThreadRail({
   threads, loading, activeId, error, agents, teams = [], teamsLoading,
   onSelect, onCreate, onRetry, onRename, onPin, onBranch, onDelete, onUpgrade,
-  selectedAgentId, onSelectAgent, onOpenTeam, onManage, className, embedded,
-  width, inline,
+  selectedAgentId, onSelectAgent, onOpenTeam, onManage, className, embedded, width,
 }: Props) {
   const ct = useChatT();
   const [query, setQuery] = useState("");
@@ -225,13 +222,10 @@ export function ThreadRail({
   }
 
   return (
-    <div
-      className={`${styles.rail} ${inline ? styles.inlineRail : ""} ${
-        embedded ? styles.mobileRail : ""
-      } ${className ?? ""}`}
-      role={inline ? undefined : "complementary"}
-      aria-label={inline ? undefined : ct("会话列表")}
-      style={!embedded && !inline && width ? { width, flexBasis: width } : undefined}
+    <aside
+      className={`${styles.rail} ${embedded ? styles.mobileRail : ""} ${className ?? ""}`}
+      aria-label={ct("会话列表")}
+      style={!embedded && width ? { width, flexBasis: width } : undefined}
     >
       <div className={styles.searchRow}>
         <input
@@ -561,9 +555,7 @@ export function ThreadRail({
         ) : null}
       </div>
 
-      {inline && tab === "expert" ? null : (
-        <div className={styles.footer}>{footer()}</div>
-      )}
-    </div>
+      <div className={styles.footer}>{footer()}</div>
+    </aside>
   );
 }

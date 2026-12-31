@@ -21,11 +21,9 @@ export function AppShell() {
   if (status === "anon") {
     return <Navigate to="/login" replace state={{ from: location.pathname }} />;
   }
-  const chatRoute = location.pathname === "/chat"
-    || location.pathname.startsWith("/chat/");
   return (
     <div className={styles.shell}>
-      {chatRoute ? null : <Sidebar />}
+      <Sidebar />
       <main className={styles.main}>
         <Outlet />
       </main>

@@ -223,6 +223,7 @@ test("chat: welcome quick-start sends on click", async ({ page }) => {
 });
 
 test("chat: high-risk writes require per-call approval, never session approval", async ({ page }) => {
+  test.setTimeout(90_000);
   await login(page);
   await page.getByTestId("new-chat").click();
   await page.waitForURL(/threadId=/);

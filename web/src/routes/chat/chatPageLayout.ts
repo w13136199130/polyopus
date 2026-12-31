@@ -19,7 +19,7 @@ export const RAIL_MAX = 420;
 export const WORKSPACE_MIN = 420;
 export const WORKSPACE_MAX = 960;
 export const DOCK_DEFAULT = 400;
-export const RAIL_DEFAULT = 264;
+export const RAIL_DEFAULT = 280;
 export const WORKSPACE_DEFAULT = 680;
 /** Floating session card width (336px) plus its 12px right gap. */
 export const ACTIVITY_WIDTH = 348;

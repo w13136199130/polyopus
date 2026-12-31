@@ -20,7 +20,6 @@ function renderAt(path: string) {
             <Route path="/login" element={<div>{LOGIN_MARK}</div>} />
             <Route path="/" element={<AppShell />}>
               <Route path="chat" element={<div>chat-body</div>} />
-              <Route path="tasks" element={<div>tasks-body</div>} />
             </Route>
           </Routes>
         </AuthProvider>
@@ -67,8 +66,8 @@ describe("AppShell auth guard", () => {
       ),
     );
 
-    renderAt("/tasks");
-    await waitFor(() => expect(screen.getByText("tasks-body")).toBeInTheDocument());
+    renderAt("/chat");
+    await waitFor(() => expect(screen.getByText("chat-body")).toBeInTheDocument());
     expect(screen.getByText(SHELL_MARK)).toBeInTheDocument();
   });
 });

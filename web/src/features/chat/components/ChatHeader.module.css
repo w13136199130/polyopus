@@ -267,7 +267,7 @@
   color: var(--primary);
 }
 
-@media (max-width: 720px) {
+@media (max-width: 960px) {
   .railToggle { display: none; }
 }
 

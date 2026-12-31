@@ -80,7 +80,7 @@ import { PlanCard } from "@/features/plans/PlanCard";
 import { OrchestrationControls } from "@/features/plans/OrchestrationControls";
 import { RunPanel } from "@/features/runs/RunPanel";
 import { ThreadManageDialog } from "@/features/chat/components/ThreadManageDialog";
-import { ChatSidebar } from "@/features/chat/components/ChatSidebar";
+import { ThreadRail } from "@/features/chat/components/ThreadRail";
 import { WorkspacePage } from "@/routes/workspace/WorkspacePage";
 import {
   DOCK_DEFAULT,
@@ -687,7 +687,7 @@ export function ChatPage() {
   return (
     <div className={styles.root} ref={rootRef}>
       {railOpen ? (
-        <ChatSidebar
+        <ThreadRail
           width={railWidth}
           threads={threadsQuery.data?.items}
           loading={threadsQuery.isLoading}
