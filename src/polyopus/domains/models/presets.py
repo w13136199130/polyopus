@@ -220,7 +220,7 @@ def sync_preset_models(
                     "INSERT OR IGNORE INTO models"
                     " (model_id, provider_id, name, caps_json, enabled,"
                     "  updated_by, preset_key)"
-                    " VALUES (?, ?, ?, '{}', 1, NULL, ?)",
+                    " VALUES (?, ?, ?, '{\"supports_tools\": true}', 1, NULL, ?)",
                     (
                         _deterministic_model_id(provider_id, name),
                         provider_id, name, str(preset["key"]),

@@ -516,3 +516,41 @@ def test_registry_reads_models_table(tmp_path: Path) -> None:
     assert resolved.caps.max_input_tokens == 131072
     assert resolved.caps.supports_tools is True
     conn.close()
+
+
+def test_registry_legacy_empty_caps_allow_tools_but_explicit_false_stays_off(
+    tmp_path: Path,
+) -> None:
+    conn = m.connect(tmp_path / "legacy-caps.db")
+    m.apply(conn, m.discover(MIGRATIONS))
+    now = 1
+    conn.execute(
+        "INSERT INTO providers (tenant_id, provider_id, name, kind, base_url,"
+        " status, models_json, created_at, updated_at)"
+        " VALUES ('default','pv_legacy','DeepSeek','openai_compat',"
+        " 'http://local/v1','authorized','[]',?,?)",
+        (now, now),
+    )
+    conn.execute(
+        "INSERT INTO models (model_id, provider_id, name, caps_json, is_default)"
+        " VALUES ('m_legacy','pv_legacy','deepseek-flash','{}',1)",
+    )
+    conn.execute(
+        "INSERT INTO models (model_id, provider_id, name, caps_json, is_default)"
+        " VALUES ('m_notools','pv_legacy','no-tool-model',"
+        " '{\"supports_tools\": false}',0)",
+    )
+    conn.commit()
+    try:
+        registry = Registry(conn, **NO_ENV)
+        assert registry.resolve("deepseek-flash").caps.supports_tools is True
+        assert registry.resolve("no-tool-model").caps.supports_tools is False
+        env_only = Registry(
+            None, env_base_url="http://local/v1", env_api_key="k",
+            env_model="deepseek-chat", allow_fake_model=False,
+        )
+        resolved_env = env_only.resolve(None)
+        assert resolved_env.provider_id == "env"
+        assert resolved_env.caps.supports_tools is True
+    finally:
+        conn.close()

@@ -146,6 +146,7 @@ export interface ModelFormState {
   enabled: boolean;
   displayName: string;
   supports_reasoning: boolean;
+  supports_tools: boolean;
   supports_vision: boolean;
   supports_audio: boolean;
   allow_disable_reasoning: boolean;
@@ -166,6 +167,7 @@ export function emptyModelForm(): ModelFormState {
     enabled: true,
     displayName: "",
     supports_reasoning: false,
+    supports_tools: true,
     supports_vision: false,
     supports_audio: false,
     allow_disable_reasoning: true,
@@ -188,6 +190,9 @@ export function modelFormOf(row: ProviderModelRow): ModelFormState {
     enabled: row.enabled,
     displayName: row.displayName ?? "",
     supports_reasoning: supportsReasoning,
+    // P1-08 compatibility: older rows used caps_json={} and historically
+    // received tools; only an explicit false disables tool calling.
+    supports_tools: caps.supports_tools !== false,
     supports_vision: Boolean(caps.supports_vision),
     supports_audio: Boolean(caps.supports_audio),
     allow_disable_reasoning: caps.allow_disable_reasoning ?? true,
@@ -204,6 +209,7 @@ export function modelFormOf(row: ProviderModelRow): ModelFormState {
 export function modelCapsPayload(form: ModelFormState): Record<string, unknown> {
   return {
     supports_reasoning: form.supports_reasoning,
+    supports_tools: form.supports_tools,
     supports_vision: form.supports_vision,
     supports_audio: form.supports_audio,
     allow_disable_reasoning: form.allow_disable_reasoning,
@@ -395,6 +401,17 @@ export function ModelCapabilityFields({
         <span>{ct("支持的输入类型")}</span>
         <div className={styles.multiSelectBox}>
           <span className={styles.multiChip}>{ct("文本")}</span>
+          <button
+            type="button"
+            className={`${styles.multiChipToggle} ${
+              value.supports_tools ? styles.multiChipOn : ""
+            }`}
+            data-testid={`${prefix}-tools`}
+            aria-pressed={value.supports_tools}
+            onClick={() => set({ supports_tools: !value.supports_tools })}
+          >
+            {ct("工具调用")}{value.supports_tools ? <span>×</span> : null}
+          </button>
           <button
             type="button"
             className={`${styles.multiChipToggle} ${

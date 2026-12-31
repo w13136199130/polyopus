@@ -18,7 +18,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from polyopus.domains.models.limits import ProviderAttemptLimiter
@@ -155,9 +155,16 @@ class Registry:
             try:
                 parsed = json.loads(str(row["caps_json"]))
                 if isinstance(parsed, dict):
+                    # P1-08 compatibility: pre-capability model rows stored
+                    # caps_json={} (or omitted supports_tools) and historically
+                    # received tool definitions. Only an explicit false opts a
+                    # model out of tool calling.
+                    parsed.setdefault("supports_tools", True)
                     caps = ModelCaps(**parsed)
             except (TypeError, ValueError):
-                caps = ModelCaps()
+                caps = ModelCaps(supports_tools=True)
+        else:
+            caps = ModelCaps(supports_tools=True)
         model = str(row["model"])
         if hasattr(provider, "set_caps"):
             provider.set_caps(model, caps)
@@ -184,7 +191,9 @@ class Registry:
             provider_id="env",
             model=model,
             gateway=self._env_provider,
-            caps=self._env_provider.capabilities(model),
+            caps=replace(
+                self._env_provider.capabilities(model), supports_tools=True,
+            ),
         )
 
     def _db_rows(self) -> list[sqlite3.Row]:

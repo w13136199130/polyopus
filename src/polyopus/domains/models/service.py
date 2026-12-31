@@ -51,14 +51,14 @@ def _now() -> int:
 
 
 def default_model_caps(name: str) -> dict[str, Any]:
-    """Capabilities/tags/context are configured explicitly per model.
+    """Default caps for a newly added OpenAI-compatible model.
 
-    The model name returned by a provider is not a reliable source for
-    reasoning/vision/context metadata, so new models start with no guessed
-    tags and the admin configures them in the model drawer.
+    Tool calling is on by default (existing deployments historically received
+    tool definitions); an admin can explicitly turn it off for models that do
+    not support function calling.  Other capabilities remain unguessed.
     """
     _ = name
-    return {}
+    return {"supports_tools": True}
 
 
 def _clean_caps(
